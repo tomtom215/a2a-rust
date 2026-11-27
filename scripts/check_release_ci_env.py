@@ -12,8 +12,9 @@ engineering* item 10; FND-09 step 2).
 
 The build environment is every variable named `RUSTFLAGS`, `RUSTDOCFLAGS` or
 `CARGO_*`, in the workflow's `env` and in the `env` of the jobs that build:
-`ci.yml`'s `test`, `clippy` and `doc`, and `release.yml`'s `ci`. Each must have
-the same value in both files, or be absent from both. Other variables
+`ci.yml`'s `test`, `clippy` and `doc`, and `release.yml`'s `ci`. Each of the
+three `ci.yml` jobs is compared with `release.yml`'s `ci` on its own: each
+variable must have the same value in both, or be absent from both. Other variables
 (`RUST_BACKTRACE`, `CARGO_TERM_COLOR`) change what a run prints, not what it
 builds, and are left out on purpose: `RUST_BACKTRACE` is set in `ci.yml` only.
 
@@ -42,35 +43,36 @@ BUILD_VAR = re.compile(r"^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_\w+)$")
 PRINT_ONLY = {"CARGO_TERM_COLOR"}
 
 
-def build_env(workflow: dict, jobs: tuple[str, ...], name: str) -> tuple[dict[str, str], list[str]]:
-    """The build variables `jobs` run under, and what could not be read."""
-    problems = []
-    env: dict[str, str] = {}
-    for key, value in (workflow.get("env") or {}).items():
-        env[key] = str(value)
-    for job in jobs:
-        spec = (workflow.get("jobs") or {}).get(job)
-        if spec is None:
-            problems.append(f"{name}: no job `{job}`")
-            continue
-        for key, value in (spec.get("env") or {}).items():
-            if key in env and env[key] != str(value):
-                problems.append(f"{name}: job `{job}` sets {key}={value!r} over the workflow's {env[key]!r}")
-            env[key] = str(value)
-    return {k: v for k, v in env.items() if BUILD_VAR.match(k) and k not in PRINT_ONLY}, problems
+def job_env(workflow: dict, job: str, name: str) -> tuple[dict[str, str] | None, list[str]]:
+    """The build variables `job` runs under (the workflow's `env`, then the
+    job's over it), or None and why when the job is missing."""
+    spec = (workflow.get("jobs") or {}).get(job)
+    if spec is None:
+        return None, [f"{name}: no job `{job}`"]
+    env = {k: str(v) for k, v in (workflow.get("env") or {}).items()}
+    env.update({k: str(v) for k, v in (spec.get("env") or {}).items()})
+    return {k: v for k, v in env.items() if BUILD_VAR.match(k) and k not in PRINT_ONLY}, []
 
 
 def compare(ci: dict, release: dict) -> list[str]:
-    ci_env, problems = build_env(ci, CI_JOBS, "ci.yml")
-    rel_env, more = build_env(release, RELEASE_JOBS, "release.yml")
+    """Each of ci.yml's building jobs against release.yml's `ci` job, one at a
+    time: merging the ci.yml jobs into one environment would let a variable
+    set in one of them stand for all three."""
+    problems: list[str] = []
+    rel_env, more = job_env(release, RELEASE_JOBS[0], "release.yml")
     problems += more
-    for key in sorted(set(ci_env) | set(rel_env)):
-        a, b = ci_env.get(key), rel_env.get(key)
-        if a != b:
-            problems.append(
-                f"{key}: ci.yml {'sets ' + repr(a) if a is not None else 'does not set it'}, "
-                f"release.yml {'sets ' + repr(b) if b is not None else 'does not set it'}"
-            )
+    for job in CI_JOBS:
+        ci_env, more = job_env(ci, job, "ci.yml")
+        problems += more
+        if ci_env is None or rel_env is None:
+            continue
+        for key in sorted(set(ci_env) | set(rel_env)):
+            a, b = ci_env.get(key), rel_env.get(key)
+            if a != b:
+                problems.append(
+                    f"{key}: ci.yml `{job}` {'sets ' + repr(a) if a is not None else 'does not set it'}, "
+                    f"release.yml `ci` {'sets ' + repr(b) if b is not None else 'does not set it'}"
+                )
     return problems
 
 
@@ -85,13 +87,21 @@ def self_test() -> int:
         ("agreeing files", base, rel, None),
         # The v0.16.0 defect itself: the release lacks the debug-info setting.
         ("missing in release", base, {"env": {"RUSTFLAGS": "-D warnings"}, "jobs": {"ci": {}}},
-         "CARGO_PROFILE_DEV_DEBUG: ci.yml sets '0', release.yml does not set it"),
+         "CARGO_PROFILE_DEV_DEBUG: ci.yml `test` sets '0', release.yml `ci` does not set it"),
         ("different value", base, {"env": {"RUSTFLAGS": "", "CARGO_PROFILE_DEV_DEBUG": 0}, "jobs": {"ci": {}}},
-         "RUSTFLAGS: ci.yml sets '-D warnings', release.yml sets ''"),
+         "RUSTFLAGS: ci.yml `test` sets '-D warnings', release.yml `ci` sets ''"),
         ("set in a building job", base,
          {"env": rel["env"], "jobs": {"ci": {"env": {"CARGO_INCREMENTAL": 0}}}},
-         "CARGO_INCREMENTAL: ci.yml does not set it, release.yml sets '0'"),
+         "CARGO_INCREMENTAL: ci.yml `test` does not set it, release.yml `ci` sets '0'"),
         ("job missing", base, {"env": rel["env"], "jobs": {}}, "release.yml: no job `ci`"),
+        # Set in one ci.yml job and in the release, but not in the others: the
+        # merged comparison this replaced reported agreement.
+        ("set in one ci.yml job only",
+         {"env": base["env"], "jobs": {"test": {"env": {"CARGO_INCREMENTAL": 0}}, "clippy": {}, "doc": {}}},
+         {"env": rel["env"], "jobs": {"ci": {"env": {"CARGO_INCREMENTAL": 0}}}},
+         "CARGO_INCREMENTAL: ci.yml `clippy` does not set it, release.yml `ci` sets '0'"),
+        ("ci.yml job missing", {"env": base["env"], "jobs": {"test": {}, "clippy": {}}}, rel,
+         "ci.yml: no job `doc`"),
     ]
     failed = 0
     for label, ci, release, want in cases:
@@ -117,8 +127,11 @@ def main() -> int:
         for p in problems:
             print(f"  {p}", file=sys.stderr)
         return 1
-    ci_env, _ = build_env(ci, CI_JOBS, "ci.yml")
-    print(f"check_release_ci_env: {len(ci_env)} build variable(s) agree: {', '.join(sorted(ci_env))}")
+    rel_env, _ = job_env(release, RELEASE_JOBS[0], "release.yml")
+    print(
+        f"check_release_ci_env: {len(rel_env or {})} build variable(s) agree in each of "
+        f"ci.yml's {', '.join(CI_JOBS)} and release.yml's ci: {', '.join(sorted(rel_env or {}))}"
+    )
     return 0
 
 
