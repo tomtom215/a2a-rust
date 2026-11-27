@@ -100,31 +100,48 @@ expiry or for ever (E03 R8).
 - **Who acts.** The claim reaper, which already looks every claim time to
   live on every replica with turn claims. No second timer. On each look it
   lists the lapsed leases (`LeaseStore::lapsed_leases`, one statement on the
-  SQL stores, so an idle replica's look makes one more than before) and, for a
+  SQL stores, in place of the sweep an idle look made before) and, for a
   task no turn on that replica runs, takes the task's claim, reads the task
   and the lease again under it, and, if the task is still parked behind a
   lapsed lease, cancels it.
+- **Every lapsed lease is read.** The list is the most recently lapsed first,
+  a page at a time. A look reads the first page, so a fresh lapse is acted on
+  at once, and, while that page is full, the page after where its last look
+  stopped, starting over once a page comes back short; rows it cannot act on
+  (a finished task's, a claimed one's) then hide nothing behind them. The
+  bulk sweep, which deleted every row lapsed over an hour whether a look had
+  read it or not, and so the lease of a parked task the batch had not reached
+  (an outside review, 2026-11-27), is no longer called: a look deletes such a
+  row once it has read its task and found it finished or gone.
 - **How it ends.** As `CancelTask` ends a task no turn runs, which is what ADR
   0056's *Alternatives* asked a handler-level cancel to write: the executor's
-  `cancel` hook (bounded by the claim's time to live; a hook that fails or
-  hangs does not keep the task parked, as a lapse stops a running turn
-  without asking), the status `canceled` with the cause `lease-lapsed`, the
+  `cancel` hook (given what is left of half the claim's time to live,
+  counted from before the claim was asked for, so the hook has returned or
+  been dropped while the claim holds and a second replica cannot run it
+  again; a look whose reads used that half leaves the task for its next look;
+  a hook that fails or hangs does not keep the task parked, as a lapse stops
+  a running turn without asking), the status `canceled` with the cause `lease-lapsed`, the
   ending in the log (and so the audit chain) and to the webhooks. Then the
   lease and the claim are released.
 - **The key.** A lease is now kept under the task's partition (the tenant,
   and the caller when callers are isolated), the scope of its turn claim, so
   the reaper can take the claim and read the task a lease names. It was the
-  tenant alone.
+  tenant alone. A renewal that finds no lease under the partition renews one
+  under the tenant alone, which a replica not yet upgraded still watches.
 - **Left as they are.** A running task (its own watcher stops it), a task
   another replica holds a claim on (a turn runs it or a send continues it),
-  and a live lease. A lapsed lease of a finished or missing task is left for
-  the sweep's margin; the list is the most recently lapsed first, so such rows
-  do not crowd out one that has just lapsed.
+  and a live lease. A lapsed lease of a finished or missing task is kept for
+  the margin (an hour), so an operator still finds it after an incident.
 - **Not covered.** A handler without turn claims has no reaper, and a parked
   child there still waits for its parent, `CancelTask` or ADR 0056's expiry.
   Root halts still pass parked tasks by (register X2-7).
 - **Tests.** `handler/claims/reaper/lapsed_tests.rs` (one look, in-memory:
   what it ends, leaves and releases, a hook that fails or hangs, the idle
-  look's calls) and `handler/lease/parked_tests.rs` (end to end on the
+  look's calls), its `walk` (more than a page after an outage, a parked task
+  behind pages of rows a look cannot act on, a list that grows between looks,
+  failures that keep the row) and `claim` (reads that use half the claim; two
+  reapers, the first one's hook hanging across the time to live: one hook, one
+  ending), `handler/lease/upgrade_tests.rs` (a renewal reaches a pre-upgrade
+  lease) and `handler/lease/parked_tests.rs` (end to end on the
   in-memory, SQLite and PostgreSQL lease stores: a quiet parent's parked
   child ends within three lease lifetimes; a renewing parent's stays).

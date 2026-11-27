@@ -218,6 +218,7 @@ pub(super) async fn the_reaper_completes_the_ending_of_a_finished_task(
         leases: None,
         executor: super::idle(),
         queues: crate::streaming::EventQueueManager::new(),
+        lapsed_cursor: super::super::LapsedCursor::default(),
         limits: crate::handler::limits::HandlerLimits::default(),
         metrics: Arc::clone(&finished) as Arc<dyn crate::metrics::Metrics>,
     };

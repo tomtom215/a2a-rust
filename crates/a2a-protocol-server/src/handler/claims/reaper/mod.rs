@@ -73,7 +73,8 @@ use crate::streaming::EventQueueManager;
 /// The tasks one look ends at most; the next look takes the rest.
 const BATCH: usize = 32;
 
-/// How long a lease stays lapsed before a look deletes it. A turn's watcher
+/// How long a lease stays lapsed before a look that reads it, and finds its
+/// task finished or gone, deletes it (`lapsed`). A turn's watcher
 /// checks its lease at least every second and stops the turn on a lapse, so
 /// an hour leaves every watcher, and every operator reading the table after
 /// an incident, a lapsed lease to see, while a fleet with churn no longer
@@ -106,6 +107,8 @@ pub struct Reaper {
     /// is canceled through the executor's `cancel` hook (`lapsed`).
     pub executor: Arc<dyn AgentExecutor>,
     pub queues: EventQueueManager,
+    /// Where the next look's second page of lapsed leases starts (`lapsed`).
+    pub lapsed_cursor: LapsedCursor,
     pub limits: HandlerLimits,
     pub metrics: Arc<dyn Metrics>,
 }
@@ -164,7 +167,6 @@ impl Reaper {
         }
         self.finish_ended(&claims).await;
         self.end_lapsed_parked(&claims).await;
-        self.sweep_leases().await;
         Some(ended)
     }
 
@@ -407,42 +409,22 @@ impl Reaper {
 }
 
 impl Reaper {
-    /// Deletes the ended task's lease row. The only other caller of
-    /// [`LeaseStore::release`] is the watcher task of the process that ran
-    /// the turn (`handler::lease`), which is the process that died: without
-    /// this the row stayed for good, and a `GetTask` carrying the lease
-    /// extension went on renewing it (audit H3, part b).
+    /// Deletes the ended task's lease row. The watcher task of the process
+    /// that ran the turn (`handler::lease`) releases it too, and that is the
+    /// process that died: without this the row stayed until it was past the
+    /// margin, and a `GetTask` carrying the lease extension went on renewing
+    /// it meanwhile (audit H3, part b).
     async fn release_lease(&self, task_id: &str) {
         let Some(leases) = &self.leases else { return };
         if let Err(_e) = leases.release(&TenantContext::partition(), task_id).await {
             trace_warn!(task_id, error = %_e, "the ended task's lease was not released");
         }
     }
-
-    /// Deletes the lease rows nobody will release: lapsed for longer than
-    /// [`LEASE_SWEEP_MARGIN`] (audit NEW-h-s0-6). A replica that died after
-    /// its task's terminal write, before its watcher released the lease,
-    /// leaves a row this look does not reach through a task, and so does a
-    /// child parked at `input-required` that is never continued.
-    async fn sweep_leases(&self) {
-        let Some(leases) = &self.leases else { return };
-        let margin = i64::try_from(LEASE_SWEEP_MARGIN.as_millis()).unwrap_or(i64::MAX);
-        match leases
-            .sweep(crate::store::lease::now_unix_ms(), margin)
-            .await
-        {
-            Ok(0) => {}
-            Ok(_swept) => {
-                trace_info!(swept = _swept, "swept lapsed leases");
-            }
-            Err(_e) => {
-                trace_warn!(error = %_e, "lapsed leases not swept; retrying next look");
-            }
-        }
-    }
 }
 
 mod lapsed;
+
+pub use lapsed::LapsedCursor;
 
 #[cfg(test)]
 mod lapsed_tests;

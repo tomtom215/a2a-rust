@@ -48,8 +48,10 @@ const RENEW_SQL: &str = "UPDATE a2a_leases SET deadline_ms = CASE
     WHERE tenant = ?1 AND task_id = ?2";
 
 /// Lapsed is `now_ms > deadline_ms`, as `deadline_lapsed` says.
-const LAPSED_LEASES_SQL: &str = "SELECT tenant, task_id FROM a2a_leases
-    WHERE deadline_ms < ?1 ORDER BY deadline_ms DESC, tenant, task_id LIMIT ?2";
+const LAPSED_LEASES_SQL: &str = "SELECT tenant, task_id, deadline_ms FROM a2a_leases
+    WHERE deadline_ms < ?1 AND (?2 IS NULL OR deadline_ms < ?2
+        OR (deadline_ms = ?2 AND (tenant > ?3 OR (tenant = ?3 AND task_id > ?4))))
+    ORDER BY deadline_ms DESC, tenant, task_id LIMIT ?5";
 
 /// Leases in a SQLite table, `a2a_leases`, created if absent.
 #[derive(Debug, Clone)]
@@ -183,19 +185,24 @@ impl LeaseStore for SqliteLeaseStore {
         })
     }
 
-    fn lapsed_leases(
-        &self,
+    fn lapsed_leases<'a>(
+        &'a self,
         now_ms: i64,
+        after: Option<&'a super::LapsedLease>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<super::LeaseKeys>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<super::LapsedLease>>> + Send + 'a>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         Box::pin(async move {
-            sqlx::query_as(LAPSED_LEASES_SQL)
+            let rows: Vec<(String, String, i64)> = sqlx::query_as(LAPSED_LEASES_SQL)
                 .bind(now_ms)
+                .bind(after.map(|a| a.deadline_ms))
+                .bind(after.map(|a| a.tenant.as_str()))
+                .bind(after.map(|a| a.task_id.as_str()))
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await
-                .map_err(|e| failed("read", &e))
+                .map_err(|e| failed("read", &e))?;
+            Ok(super::lapsed_rows(rows))
         })
     }
 }

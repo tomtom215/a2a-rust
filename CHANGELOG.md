@@ -39,11 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`LeaseStore::lapsed_leases`** (COR-08): the leases whose deadline has
-  passed, in every tenant, the most recently lapsed first. The claim reaper asks it
-  on every look. The in-memory, SQLite and PostgreSQL stores implement it; a
-  store of your own that takes the default lists nothing, and a parked child
-  of a dead parent then stays parked, as before.
+- **`LeaseStore::lapsed_leases`** and **`LapsedLease`** (COR-08): the leases
+  whose deadline has passed, in every tenant, the most recently lapsed first and
+  then by tenant and task, a page at a time: `after` starts the page after a
+  lease, so every lapsed lease can be read once however many share a deadline.
+  The claim reaper asks it on every look. The in-memory, SQLite and PostgreSQL
+  stores implement it; a store of your own that takes the default lists
+  nothing, and a parked child of a dead parent then stays parked, as before.
 
 - **`SqliteLeaseStore`** (feature `sqlite`, COR-09): leases of delegated tasks
   kept in a SQLite file, so the processes of one host can lease without
@@ -79,10 +81,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A lease is kept under the task's partition** (COR-08): the tenant, and
   the caller when callers are isolated (the default with an authenticator),
   as the task's turn claim is. It was the tenant alone. A lease granted
-  before the upgrade by a handler that isolates callers is not found after
-  it: a renewal renews nothing, the sweep deletes the old row an hour after
-  it lapses, and its task is no longer leased (a parked one stays parked, as
-  before).
+  before the upgrade by a handler that isolates callers stays under the
+  tenant alone: a renewal that finds no lease under the partition renews that
+  one, so a replica not yet upgraded, which watches it there, does not stop a
+  child whose parent is renewing it during a rolling upgrade. The reaper does
+  not end a task parked behind such a lease (as before), and deletes the row
+  an hour after it lapses.
+
+- **The claim reaper no longer calls `LeaseStore::sweep`** (COR-08). It deleted
+  every lease row lapsed for more than an hour, whether or not a look had read
+  it; a look now deletes such a row once it has read the row's task and found
+  it finished or gone. `sweep` stays on the trait for an operator who wants
+  the rows gone at once.
 
 - **A delegation always keys its message** (DEC-08, COR-06). `Delegation`
   starts gave a message a key only for an agent known to honour keys; now they
@@ -127,9 +137,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now cancels it once its lease has lapsed: it takes the task's claim, runs
   the executor's `cancel` hook, stores `canceled` with the cause
   `lease-lapsed`, writes the ending to the log and the webhooks, and releases
-  the lease. It needs turn claims (the SQL stores' own, or
-  `with_turn_claims`); an idle replica makes one statement more per look.
-  Root halts still pass parked tasks by (register X2-7).
+  the lease. The hook is given what is left of half the claim's time to live,
+  so it has returned or been dropped while the claim holds and no second
+  replica runs it again. Each look reads the most recently lapsed page and,
+  while that page is full, the next page of a walk through every lapsed
+  lease, so no number of rows it cannot act on hides a parked task, and no
+  row is deleted before a look has read it. It needs turn claims (the SQL
+  stores' own, or `with_turn_claims`); an idle replica's look makes one lease
+  statement, as before. Root halts still pass parked tasks by (register X2-7).
+
+- **A named in-memory SQLite database is no longer taken for a file.** The
+  SQLite stores' `is_process_local` read only the name sqlx gives
+  `sqlite::memory:`, so a database opened with `?mode=memory` under a name of
+  its own (`sqlite:file:name?mode=memory&cache=shared`) answered `false`, and
+  `Profile::Production` accepted it where it refuses a store that keeps its
+  state in this process.
 
 - **A halted agent is not sent a hand-off continuation again** (register X2-6).
   A `Delegation` whose handed-back child's continuation was refused because the

@@ -234,6 +234,7 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
         leases: None,
         executor: super::idle(),
         queues: crate::streaming::EventQueueManager::new(),
+        lapsed_cursor: super::super::LapsedCursor::default(),
         limits,
         metrics: Arc::new(crate::metrics::NoopMetrics),
     });

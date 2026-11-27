@@ -96,15 +96,26 @@ async fn a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not() {
         )
         .build()
         .expect("a lease store over a file");
-    let why = refusal(
-        on_file(&db).await.with_lease_store(
-            crate::store::SqliteLeaseStore::new("sqlite::memory:")
+    // Unnamed and named in-memory databases, opened by the store or passed
+    // in as a pool: each is refused. A named one was taken for a file until
+    // 2026-11-27.
+    for url in [
+        "sqlite::memory:",
+        "sqlite:file:a2a-leases-named?mode=memory",
+        "sqlite:file:a2a-leases-shared?mode=memory&cache=shared",
+    ] {
+        let pool = crate::sqlite_pool::sqlite_pool(url).await.unwrap();
+        for store in [
+            crate::store::SqliteLeaseStore::new(url).await.unwrap(),
+            crate::store::SqliteLeaseStore::from_pool(pool)
                 .await
                 .unwrap(),
-        ),
-    );
-    assert!(why.contains("the lease store"), "{why}");
-    assert!(why.contains("SqliteLeaseStore over a file"), "{why}");
+        ] {
+            let why = refusal(on_file(&db).await.with_lease_store(store));
+            assert!(why.contains("the lease store"), "{url}: {why}");
+            assert!(why.contains("SqliteLeaseStore over a file"), "{url}: {why}");
+        }
+    }
 }
 
 #[cfg(feature = "audit")]

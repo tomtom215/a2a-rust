@@ -25,16 +25,41 @@
 //!
 //! A lapsed lease of a task that is running is left alone: the turn's own
 //! watcher stops it, or, if its replica died, the abandoned-task pass ends
-//! it. One of a task that has finished, or no longer exists, is left for the
-//! sweep, which keeps a lapsed row for [`LEASE_SWEEP_MARGIN`] so an operator
-//! reading the table after an incident still finds it; the list puts the
-//! most recently lapsed first, so those rows do not crowd out a lease that
-//! has just lapsed.
+//! it. One of a task that has finished, or no longer exists, is kept for
+//! [`LEASE_SWEEP_MARGIN`], so an operator reading the table after an
+//! incident still finds it, and deleted by the first look that reads it
+//! after that. A row is deleted only by a look that has read its task: the
+//! sweep that deleted every row past the margin unread also deleted the
+//! lease of a parked task no look had reached yet, and with it the only
+//! record that the task was owed an ending.
 //!
-//! [`LEASE_SWEEP_MARGIN`]: super::LEASE_SWEEP_MARGIN
+//! # Every lapsed lease is read in turn
+//!
+//! A look reads the most recently lapsed [`BATCH`] first, so a lease that
+//! has just lapsed is acted on at once. Rows it cannot act on (a finished
+//! task's, kept for the margin; a task a turn runs; one claimed elsewhere)
+//! stay in that page, so when the page is full the look also reads the
+//! page after where its last look stopped, and the next look the page after
+//! that, back to the start once a page comes back short. However many rows
+//! there are, each is read within as many looks as there are pages, and none
+//! is deleted before it is read.
+//!
+//! # The ending stays inside the claim
+//!
+//! The claim is taken for the claim's time to live and is not renewed. The
+//! reads before the hook, and the hook itself, must end within half of it,
+//! measured from before the claim was asked for: the hook is given what is
+//! left of that half, and a look whose reads used it all gives the task up
+//! until its next look. So the hook has returned, or been dropped, while the
+//! claim still holds, and a second replica cannot take the claim and run the
+//! hook again while the first one's still runs. The writes after it are
+//! fenced by the claim.
+//!
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+
+use tokio::time::Instant;
 
 use a2a_protocol_types::cancel_cause::CancelCause;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
@@ -42,33 +67,109 @@ use a2a_protocol_types::message::{Message, MessageId, MessageRole};
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
 use super::super::TurnClaims;
-use super::{BATCH, Reaper};
+use super::{BATCH, LEASE_SWEEP_MARGIN, Reaper};
 use crate::handler::ExecutorTurn;
 use crate::handler::messaging::terminal::TerminalTracking;
 use crate::request_context::RequestContext;
 use crate::store::LeaseStore;
-use crate::store::lease::now_unix_ms;
+use crate::store::lease::{LapsedLease, now_unix_ms};
 use crate::store::tenant::TenantContext;
 
+/// What a look did with one lapsed lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// The task was canceled; whether its ending is still owed.
+    Ended { owed: bool },
+    /// Its task has finished, or is gone: nothing is owed to it.
+    Nothing,
+    /// Not now: the task is running, is claimed elsewhere, could not be read
+    /// or written, or is no longer behind a lapsed lease. A later look reads
+    /// it again.
+    Later,
+}
+
+/// Where the next look's second page starts: after this lease, or at the
+/// start.
+pub type LapsedCursor = std::sync::Mutex<Option<LapsedLease>>;
+
 impl Reaper {
-    /// Ends each parked task whose lease lapsed; see the module
+    /// Ends each parked task whose lease lapsed, and deletes the lapsed rows
+    /// nothing is owed to once they are past the margin; see the module
     /// documentation.
     pub(super) async fn end_lapsed_parked(&self, claims: &TurnClaims) {
         let Some(leases) = &self.leases else { return };
-        let found = match leases.lapsed_leases(now_unix_ms(), BATCH).await {
-            Ok(found) => found,
-            Err(_e) => {
-                trace_warn!(error = %_e, "lapsed leases not listed; retrying next look");
-                return;
-            }
+        let now = now_unix_ms();
+        let Some(head) = self.list_lapsed(&**leases, now, None).await else {
+            return;
         };
-        for (partition, task_id) in found {
+        self.read_lapsed(claims, &**leases, now, &head).await;
+        let Some(last) = head.last().filter(|_| head.len() == BATCH) else {
+            // Every lapsed lease was in this page: the walk starts over.
+            *self
+                .lapsed_cursor
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+            return;
+        };
+        let after = self
+            .lapsed_cursor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|cursor| cursor.order_key() > last.order_key())
+            .unwrap_or_else(|| last.clone());
+        let Some(page) = self.list_lapsed(&**leases, now, Some(&after)).await else {
+            return;
+        };
+        self.read_lapsed(claims, &**leases, now, &page).await;
+        *self
+            .lapsed_cursor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            page.last().filter(|_| page.len() == BATCH).cloned();
+    }
+
+    /// One page of lapsed leases, or `None` when the store cannot be read.
+    async fn list_lapsed(
+        &self,
+        leases: &dyn LeaseStore,
+        now: i64,
+        after: Option<&LapsedLease>,
+    ) -> Option<Vec<LapsedLease>> {
+        leases
+            .lapsed_leases(now, after, BATCH)
+            .await
+            .inspect_err(|_e| {
+                trace_warn!(error = %_e, "lapsed leases not listed; retrying next look");
+            })
+            .ok()
+    }
+
+    /// Acts on each lease of `page`: ends its task if it is parked, and
+    /// deletes the row if nothing is owed to it and it is past the margin.
+    async fn read_lapsed(
+        &self,
+        claims: &TurnClaims,
+        leases: &dyn LeaseStore,
+        now: i64,
+        page: &[LapsedLease],
+    ) {
+        let margin = i64::try_from(LEASE_SWEEP_MARGIN.as_millis()).unwrap_or(i64::MAX);
+        for lease in page {
             // A turn here runs the task: its watcher stops it.
-            if claims.holds_task(&task_id) {
+            if claims.holds_task(&lease.task_id) {
                 continue;
             }
-            self.end_parked(claims, &**leases, &partition, &task_id)
+            let ending = self
+                .end_parked(claims, leases, &lease.tenant, &lease.task_id)
                 .await;
+            if ending == Ending::Nothing && lease.deadline_ms < now.saturating_sub(margin) {
+                // Unconditional: a finished task, or one that is gone, is
+                // granted no new lease, so the row is the one just read.
+                if let Err(_e) = leases.release(&lease.tenant, &lease.task_id).await {
+                    trace_warn!(task_id = %lease.task_id, error = %_e, "lapsed lease not deleted; retrying when it is next read");
+                }
+            }
         }
     }
 
@@ -80,8 +181,11 @@ impl Reaper {
         leases: &dyn LeaseStore,
         partition: &str,
         task_id: &str,
-    ) {
+    ) -> Ending {
         let token = uuid::Uuid::new_v4().to_string();
+        // Before the claim is asked for: the store starts its time to live at
+        // some moment after this, so the hook's bound never overstates it.
+        let hook_by = Instant::now() + claims.ttl / 2;
         match claims
             .store
             .claim(partition, task_id, &claims.owner, &token, claims.ttl)
@@ -89,54 +193,72 @@ impl Reaper {
         {
             Ok(true) => {}
             // A turn runs it (its watcher stops it) or a send continues it.
-            Ok(false) => return,
+            Ok(false) => return Ending::Later,
             Err(_e) => {
                 trace_warn!(task_id, error = %_e, "parked task with a lapsed lease not claimed");
-                return;
+                return Ending::Later;
             }
         }
-        let owed = TenantContext::scope_partition(partition, &token, async {
+        let ending = TenantContext::scope_partition(partition, &token, async {
             self.settle_reservations(task_id).await;
-            self.cancel_parked(leases, task_id, claims.ttl).await
+            self.cancel_parked(leases, task_id, hook_by).await
         })
         .await;
         // Ended, and its ending not durable: the claim stays, and the next
         // look completes the ending of the now finished task (N05).
-        if owed {
-            return;
+        if ending == (Ending::Ended { owed: true }) {
+            return ending;
         }
         if let Err(_e) = claims.store.release(&token).await {
             trace_warn!(task_id, error = %_e, "reaper's claim not released; it expires");
         }
+        ending
     }
 
-    /// Cancels the task if it is parked and its lease has lapsed: whether its
-    /// ending is still owed (stored, not durably logged and queued).
-    async fn cancel_parked(&self, leases: &dyn LeaseStore, task_id: &str, bound: Duration) -> bool {
+    /// Cancels the task if it is parked and its lease has lapsed, running the
+    /// executor's hook until `hook_by` at the latest.
+    async fn cancel_parked(
+        &self,
+        leases: &dyn LeaseStore,
+        task_id: &str,
+        hook_by: Instant,
+    ) -> Ending {
         let id = TaskId::new(task_id);
         let task = match self.task_store.get(&id).await {
             Ok(Some(task)) => task,
-            // Gone (deleted, or purged by `parked_max_age`): the sweep takes
-            // its lease.
-            Ok(None) => return false,
+            // Gone (deleted, or purged by `parked_max_age`).
+            Ok(None) => return Ending::Nothing,
             Err(_e) => {
                 trace_warn!(task_id, error = %_e, "parked task with a lapsed lease not read");
-                return false;
+                return Ending::Later;
             }
         };
+        if task.status.state.is_terminal() {
+            return Ending::Nothing;
+        }
         if !task.status.state.is_interrupted() {
-            return false;
+            return Ending::Later;
         }
         // Read again under the claim: a continuation granted a new lease, or
         // a renewal moved the deadline, since the list was read.
         match leases.lapsed(&TenantContext::partition(), task_id).await {
             Ok(Some(true)) => {}
-            Ok(_) => return false,
+            Ok(_) => return Ending::Later,
             Err(_e) => {
                 trace_warn!(task_id, error = %_e, "lapsed lease not read again; the task stays parked");
-                return false;
+                return Ending::Later;
             }
         }
+        let Some(bound) = hook_by
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        else {
+            trace_warn!(
+                task_id,
+                "the reads took half the claim's time to live; the parked task is ended by a later look"
+            );
+            return Ending::Later;
+        };
         self.run_cancel_hook(&task, bound).await;
         let mut ended = task;
         ended.status = TaskStatus::with_timestamp(TaskState::Canceled);
@@ -150,7 +272,7 @@ impl Reaper {
         // and the fence if a send took the claim over since.
         if let Err(_e) = self.task_store.save_status_delta(&ended).await {
             trace_warn!(task_id, error = %_e, "parked task with a lapsed lease not ended");
-            return false;
+            return Ending::Later;
         }
         trace_warn!(task_id, "lease lapsed; ended the parked task: canceled");
         self.metrics
@@ -161,12 +283,14 @@ impl Reaper {
             ended.context_id.clone(),
             ended.status,
         ));
-        !self.announce(&id, &event).await
+        Ending::Ended {
+            owed: !self.announce(&id, &event).await,
+        }
     }
 
     /// Runs the executor's `cancel` hook for `task`, as `CancelTask` does for
-    /// a task no turn runs, bounded by `bound` (the claim's time to live, so
-    /// a hook that never returns does not stop every later look). What the
+    /// a task no turn runs, bounded by `bound` (what is left of half the
+    /// claim's time to live; see the module documentation). What the
     /// hook writes goes to a live queue of the task if one is open, else
     /// nowhere; the store's status is written by the caller. A hook that
     /// refuses is logged and the task is canceled all the same: a lapse

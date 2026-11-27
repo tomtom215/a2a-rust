@@ -96,11 +96,14 @@ const SWEEP_SQL: &str = concat!(
 );
 
 /// The leases whose deadline has passed on the database's clock, the most
-/// recently lapsed first (`LeaseStore::lapsed_leases`).
+/// recently lapsed first, after `$1`..`$3` when they are given
+/// (`LeaseStore::lapsed_leases`).
 const LAPSED_LEASES_SQL: &str = concat!(
-    "SELECT tenant, task_id FROM a2a_leases WHERE ",
+    "SELECT tenant, task_id, deadline_ms FROM a2a_leases WHERE ",
     now_ms!(),
-    " > deadline_ms ORDER BY deadline_ms DESC, tenant, task_id LIMIT $1"
+    " > deadline_ms AND ($1::BIGINT IS NULL OR deadline_ms < $1 ",
+    "OR (deadline_ms = $1 AND (tenant, task_id) > ($2::TEXT, $3::TEXT))) ",
+    "ORDER BY deadline_ms DESC, tenant, task_id LIMIT $4"
 );
 
 /// Leases in a PostgreSQL table, `a2a_leases`, created if absent.
@@ -275,21 +278,27 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn lapsed_leases(
-        &self,
+    fn lapsed_leases<'a>(
+        &'a self,
         _now_ms: i64,
+        after: Option<&'a super::LapsedLease>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<super::LeaseKeys>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<super::LapsedLease>>> + Send + 'a>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         Box::pin(async move {
             // Retried: a read.
-            crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
-                sqlx::query_as(LAPSED_LEASES_SQL)
-                    .bind(limit)
-                    .fetch_all(&self.pool)
-            })
-            .await
-            .map_err(|e| failed("read", &e))
+            let rows: Vec<(String, String, i64)> =
+                crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                    sqlx::query_as(LAPSED_LEASES_SQL)
+                        .bind(after.map(|a| a.deadline_ms))
+                        .bind(after.map(|a| a.tenant.as_str()))
+                        .bind(after.map(|a| a.task_id.as_str()))
+                        .bind(limit)
+                        .fetch_all(&self.pool)
+                })
+                .await
+                .map_err(|e| failed("read", &e))?;
+            Ok(super::lapsed_rows(rows))
         })
     }
 }

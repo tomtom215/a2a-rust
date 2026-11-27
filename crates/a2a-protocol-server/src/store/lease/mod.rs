@@ -195,9 +195,11 @@ pub trait LeaseStore: Send + Sync + 'static {
     /// or by the reaper for a task it ends. A replica that died after its
     /// terminal write and before its watcher released, or a child parked at
     /// `input-required` that its parent never continued, kept its row for
-    /// good (audit NEW-h-s0-6). The reaper calls this on every look, with a
-    /// margin far longer than a watcher takes to see a lapse, so a watcher
-    /// still reads every lapsed lease it acts on.
+    /// good (audit NEW-h-s0-6). The reaper no longer calls this: it deletes a
+    /// row lapsed longer than its margin only once it has read the row's task
+    /// and found it finished or gone, so a parked task's lease is not deleted
+    /// before the task is ended ([`lapsed_leases`](Self::lapsed_leases)). It
+    /// stays for an operator who wants the rows gone at once.
     ///
     /// The default deletes nothing: a store that does not sweep keeps every
     /// row, as before. A store that keeps its own clock ignores `now_ms`, as
@@ -215,15 +217,19 @@ pub trait LeaseStore: Send + Sync + 'static {
     }
 
     /// Up to `limit` leases, in every tenant, whose deadline has passed at
-    /// `now_ms`, as `(tenant, task)`: the most recently lapsed first, so the
-    /// rows a dead replica left behind, kept until the sweep's margin, do not
-    /// crowd out a lease that has just lapsed.
+    /// `now_ms`, in a fixed order: the most recently lapsed first, then by
+    /// tenant and task. With `after`, the list starts after that lease in this
+    /// order, so a caller can page through every lapsed lease, however many
+    /// share a deadline, without seeing one twice.
     ///
     /// The reaper asks this on every look, to end a task parked at
     /// `input-required` or `auth-required` whose parent stopped renewing it
     /// (COR-08): a parked task has no running turn, so the watcher that stops
-    /// a running one never reads its deadline. A store that takes the default
-    /// lists nothing, and such a child stays parked until its parent
+    /// a running one never reads its deadline. It reads the first page, so a
+    /// lease that has just lapsed is seen at once, and, while that page is
+    /// full, one more page after where its last look stopped, so every lapsed
+    /// lease is read in turn however many there are. A store that takes the
+    /// default lists nothing, and such a child stays parked until its parent
     /// continues it, a caller cancels it, or a retention policy's
     /// `parked_max_age` deletes it. A store that keeps its own clock ignores
     /// `now_ms` and judges on that clock, as [`lapsed`](Self::lapsed) does.
@@ -241,11 +247,12 @@ pub trait LeaseStore: Send + Sync + 'static {
     // stores this crate ships override the method, and each override is
     // tested.
     #[mutants::skip]
-    fn lapsed_leases(
-        &self,
+    fn lapsed_leases<'a>(
+        &'a self,
         _now_ms: i64,
+        _after: Option<&'a LapsedLease>,
         _limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<LeaseKeys>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<LapsedLease>>> + Send + 'a>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
@@ -254,9 +261,43 @@ pub trait LeaseStore: Send + Sync + 'static {
 /// has lapsed, by `(tenant, task)`.
 pub type LapsedLeases = HashMap<(String, String), bool>;
 
-/// What [`LeaseStore::lapsed_leases`] answers: `(tenant, task)` of each
-/// lapsed lease, the most recently lapsed first.
-pub type LeaseKeys = Vec<(String, String)>;
+/// A lapsed lease, as [`LeaseStore::lapsed_leases`] lists it, and the place
+/// in that list a later page starts after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LapsedLease {
+    /// The partition the lease is kept under: the tenant, and the caller
+    /// when callers are isolated.
+    pub tenant: String,
+    /// The task the lease is on.
+    pub task_id: String,
+    /// When it lapsed: the deadline, in milliseconds since the Unix epoch.
+    pub deadline_ms: i64,
+}
+
+/// The rows a SQL store's `lapsed_leases` statement reads, as leases.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn lapsed_rows(rows: Vec<(String, String, i64)>) -> Vec<LapsedLease> {
+    rows.into_iter()
+        .map(|(tenant, task_id, deadline_ms)| LapsedLease {
+            tenant,
+            task_id,
+            deadline_ms,
+        })
+        .collect()
+}
+
+impl LapsedLease {
+    /// Where this lease sorts in [`LeaseStore::lapsed_leases`]'s order: the
+    /// most recently lapsed first, then by tenant and task.
+    #[must_use]
+    pub fn order_key(&self) -> (std::cmp::Reverse<i64>, &str, &str) {
+        (
+            std::cmp::Reverse(self.deadline_ms),
+            &self.tenant,
+            &self.task_id,
+        )
+    }
+}
 
 /// `(ttl_ms, deadline_ms)` by `(tenant, task)`.
 type Leases = HashMap<(String, String), (i64, i64)>;
@@ -345,19 +386,25 @@ impl LeaseStore for InMemoryLeaseStore {
         Box::pin(async move { Ok(swept) })
     }
 
-    fn lapsed_leases(
-        &self,
+    fn lapsed_leases<'a>(
+        &'a self,
         now_ms: i64,
+        after: Option<&'a LapsedLease>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<LeaseKeys>> + Send + '_>> {
-        let mut lapsed: Vec<_> = self
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<LapsedLease>>> + Send + 'a>> {
+        let mut lapsed: Vec<LapsedLease> = self
             .map()
             .iter()
             .filter(|(_, (_, deadline))| deadline_lapsed(*deadline, now_ms))
-            .map(|(key, (_, deadline))| (std::cmp::Reverse(*deadline), key.clone()))
+            .map(|((tenant, task_id), (_, deadline))| LapsedLease {
+                tenant: tenant.clone(),
+                task_id: task_id.clone(),
+                deadline_ms: *deadline,
+            })
+            .filter(|lease| after.is_none_or(|after| lease.order_key() > after.order_key()))
             .collect();
-        lapsed.sort_unstable();
-        let found = lapsed.into_iter().take(limit).map(|(_, key)| key).collect();
-        Box::pin(async move { Ok(found) })
+        lapsed.sort_unstable_by(|a, b| a.order_key().cmp(&b.order_key()));
+        lapsed.truncate(limit);
+        Box::pin(async move { Ok(lapsed) })
     }
 }
