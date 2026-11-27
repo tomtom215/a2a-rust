@@ -8,6 +8,7 @@
 
 use super::super::super::Held;
 use super::super::BATCH;
+use super::super::lapsed::past_the_margin as past;
 use super::*;
 
 /// Stores `count` finished tasks named `{prefix}-{i}`, leased until
@@ -190,4 +191,17 @@ async fn a_list_out_of_date_by_the_read_under_the_claim_ends_nothing() {
     assert!(f.lease("unread").await.is_some());
     assert_eq!(f.executor.cancels.load(Ordering::SeqCst), before);
     assert!(f.claim_is_free("unread").await, "the claim is released");
+}
+
+/// A row is past the margin from the millisecond after it: one that lapsed
+/// exactly the margin ago is kept, as the sweep kept it, and the margin is
+/// counted from `now`, saturating rather than wrapping near `i64::MIN`.
+#[test]
+fn a_row_is_past_the_margin_from_the_millisecond_after_it() {
+    let margin = i64::try_from(super::super::LEASE_SWEEP_MARGIN.as_millis()).unwrap();
+    let now = 10 * margin;
+    assert!(!past(now - margin, now), "exactly the margin ago: kept");
+    assert!(past(now - margin - 1, now), "a millisecond more: past it");
+    assert!(!past(now, now));
+    assert!(!past(i64::MIN, i64::MIN), "saturates, never wraps");
 }

@@ -88,6 +88,14 @@ enum Ending {
     Later,
 }
 
+/// Whether a lease lapsed at `deadline_ms` lapsed longer ago than
+/// [`LEASE_SWEEP_MARGIN`] at `now_ms`: one that lapsed exactly the margin ago
+/// is kept, as the sweep kept it.
+pub(super) fn past_the_margin(deadline_ms: i64, now_ms: i64) -> bool {
+    let margin = i64::try_from(LEASE_SWEEP_MARGIN.as_millis()).unwrap_or(i64::MAX);
+    deadline_ms < now_ms.saturating_sub(margin)
+}
+
 /// Where the next look's second page starts: after this lease, or at the
 /// start.
 pub type LapsedCursor = std::sync::Mutex<Option<LapsedLease>>;
@@ -111,13 +119,22 @@ impl Reaper {
                 .unwrap_or_else(PoisonError::into_inner) = None;
             return;
         };
-        let after = self
+        // The further on of where the last look stopped and this page's end:
+        // a cursor the head has since reached (rows before it were deleted)
+        // is not read twice.
+        let cursor = self
             .lapsed_cursor
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .filter(|cursor| cursor.order_key() > last.order_key())
-            .unwrap_or_else(|| last.clone());
+            .clone();
+        let after = cursor.map_or_else(
+            || last.clone(),
+            |cursor| {
+                std::cmp::max_by(cursor, last.clone(), |a, b| {
+                    a.order_key().cmp(&b.order_key())
+                })
+            },
+        );
         let Some(page) = self.list_lapsed(&**leases, now, Some(&after)).await else {
             return;
         };
@@ -154,7 +171,6 @@ impl Reaper {
         now: i64,
         page: &[LapsedLease],
     ) {
-        let margin = i64::try_from(LEASE_SWEEP_MARGIN.as_millis()).unwrap_or(i64::MAX);
         for lease in page {
             // A turn here runs the task: its watcher stops it.
             if claims.holds_task(&lease.task_id) {
@@ -163,7 +179,7 @@ impl Reaper {
             let ending = self
                 .end_parked(claims, leases, &lease.tenant, &lease.task_id)
                 .await;
-            if ending == Ending::Nothing && lease.deadline_ms < now.saturating_sub(margin) {
+            if ending == Ending::Nothing && past_the_margin(lease.deadline_ms, now) {
                 // Unconditional: a finished task, or one that is gone, is
                 // granted no new lease, so the row is the one just read.
                 if let Err(_e) = leases.release(&lease.tenant, &lease.task_id).await {
