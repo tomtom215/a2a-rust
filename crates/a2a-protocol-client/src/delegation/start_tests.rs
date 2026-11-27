@@ -239,6 +239,23 @@ async fn a_500_and_a_gateways_502_and_504_are_ambiguous() {
     );
 }
 
+/// The edges of the rule: below `400`, any other `5xx` (`501`, `505`), and a
+/// gateway's `502` or `504` that names a delay are each ambiguous. Only a
+/// `503` naming one was raised before the request was processed (D-1).
+#[tokio::test(start_paused = true)]
+async fn the_edges_of_the_refusal_rule_are_ambiguous() {
+    let edges: [fn() -> ClientError; 5] = [
+        || status(399, None),
+        || status(501, None),
+        || status(505, None),
+        || status(502, Some(Duration::from_secs(1))),
+        || status(504, Some(Duration::from_secs(1))),
+    ];
+    for edge in edges {
+        assert_ambiguous(&start_failing(edge, Settle::Accept).await);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_lost_response_is_ambiguous() {
     let lost = || ClientError::Transport("the response was lost".into());
