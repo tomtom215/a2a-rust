@@ -78,7 +78,7 @@ async fn round_trip_through_sqlite(db_url: &str) -> Result<String, String> {
         Ok((client, server))
     }
 
-    let (writer, _writer_server) = endpoint(db_url, "Durable Agent A").await?;
+    let (writer, writer_server) = endpoint(db_url, "Durable Agent A").await?;
     let task_id = match writer
         .send_message(send_params(user_message("payments-api")))
         .await
@@ -88,11 +88,19 @@ async fn round_trip_through_sqlite(db_url: &str) -> Result<String, String> {
         other => return Err(format!("expected a Task from handler A, got {other:?}")),
     };
 
-    let (reader, _reader_server) = endpoint(db_url, "Durable Agent B").await?;
+    // A restart: the first handler is gone before the second one opens the
+    // file, so the task can only come back from the file.
+    drop(writer);
+    writer_server.stop("Durable Agent A").await?;
+    let (reader, reader_server) = endpoint(db_url, "Durable Agent B").await?;
     let found = reader
         .get_task(TaskQueryParams::new(task_id.clone()))
         .await
-        .map_err(|e| format!("task {task_id} did not survive the handler change: {e}"))?;
+        .map_err(|e| format!("task {task_id} did not survive the handler change: {e}"));
+    // Stopped before the caller removes the file.
+    drop(reader);
+    reader_server.stop("Durable Agent B").await?;
+    let found = found?;
 
     if found.id.0 == task_id {
         Ok(task_id)
@@ -148,7 +156,6 @@ async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
     use a2a_protocol_client::A2aClient;
     use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
     use a2a_protocol_server::tenant_resolver::HeaderTenantResolver;
-    use a2a_protocol_types::params::ListTasksParams;
     use a2a_protocol_types::responses::SendMessageResponse;
 
     use super::HeaderInterceptor;
@@ -185,7 +192,7 @@ async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
         Ok((clients, server))
     }
 
-    let (writers, _writer_server) = endpoints(db_url, "Partitioned Agent A").await?;
+    let (writers, writer_server) = endpoints(db_url, "Partitioned Agent A").await?;
     let mut owned = Vec::new();
     for (tenant, client) in TENANTS.iter().zip(&writers) {
         match client
@@ -198,9 +205,32 @@ async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
         }
     }
 
-    // A second handler over the same file — what a restart leaves behind.
-    let (readers, _reader_server) = endpoints(db_url, "Partitioned Agent B").await?;
-    for ((tenant, own_id), client) in owned.iter().zip(&readers) {
+    // A restart: the first handler is gone before a second one opens the
+    // same file.
+    drop(writers);
+    writer_server.stop("Partitioned Agent A").await?;
+    let (readers, reader_server) = endpoints(db_url, "Partitioned Agent B").await?;
+    let seen = read_back(&owned, &readers).await;
+    // Stopped before the caller removes the file.
+    drop(readers);
+    reader_server.stop("Partitioned Agent B").await?;
+    seen?;
+    Ok(format!(
+        "{} tenants written, handler replaced, each still sees only its own",
+        owned.len()
+    ))
+}
+
+/// Each tenant lists its tasks through `readers`: its own task is there and
+/// no other tenant's is.
+#[cfg(feature = "sqlite")]
+async fn read_back(
+    owned: &[(&str, String)],
+    readers: &[a2a_protocol_client::A2aClient],
+) -> Result<(), String> {
+    use a2a_protocol_types::params::ListTasksParams;
+
+    for ((tenant, own_id), client) in owned.iter().zip(readers) {
         let listed = client
             .list_tasks(ListTasksParams::default())
             .await
@@ -220,10 +250,7 @@ async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
             }
         }
     }
-    Ok(format!(
-        "{} tenants written, handler replaced, each still sees only its own",
-        owned.len()
-    ))
+    Ok(())
 }
 
 #[cfg(not(feature = "sqlite"))]
@@ -294,7 +321,7 @@ async fn postgres_round_trip(url: &str) -> Result<String, String> {
         Ok((client, server))
     }
 
-    let (writer, _writer_server) = endpoint(url, "Postgres Agent A").await?;
+    let (writer, writer_server) = endpoint(url, "Postgres Agent A").await?;
     let task_id = match writer
         .send_message(send_params(user_message("payments-api")))
         .await
@@ -304,11 +331,17 @@ async fn postgres_round_trip(url: &str) -> Result<String, String> {
         other => return Err(format!("expected a Task from handler A, got {other:?}")),
     };
 
-    let (reader, _reader_server) = endpoint(url, "Postgres Agent B").await?;
+    // A restart: the first handler is gone before the second one connects.
+    drop(writer);
+    writer_server.stop("Postgres Agent A").await?;
+    let (reader, reader_server) = endpoint(url, "Postgres Agent B").await?;
     let found = reader
         .get_task(TaskQueryParams::new(task_id.clone()))
         .await
-        .map_err(|e| format!("task {task_id} did not survive the handler change: {e}"))?;
+        .map_err(|e| format!("task {task_id} did not survive the handler change: {e}"));
+    drop(reader);
+    reader_server.stop("Postgres Agent B").await?;
+    let found = found?;
 
     if found.id.0 == task_id {
         Ok(task_id)
