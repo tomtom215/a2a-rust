@@ -1240,5 +1240,59 @@
   "blocker": "no",
   "basis": "read",
   "evidence": "crates/a2a-protocol-server/src/handler/halt.rs, module documentation: 'A task parked at input-required or auth-required is not running and is not cancelled'. A halt fires the tokens of running turns only, so a parked task of the halted root keeps its state until a caller cancels it, its lease lapses (COR-08: the claim reaper then cancels it), or ADR 0056's expiry deletes it. Not reproduced by a test."
+ },
+ {
+  "id": "X2-8",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "A parked child could lose its lapsed lease before any reaper look read it: a look read the 32 most recently lapsed leases, then swept every row lapsed over an hour, and rows a look cannot act on hid older ones",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs, end_lapsed_parked() and mod.rs look() at dd9d8e76: one newest-first page of BATCH, then sweep_leases(). Fixed in d50f7da1: LeaseStore::lapsed_leases pages with `after`, the reaper walks every lapsed lease (LapsedCursor) and deletes a row past the margin only once it has read its task. With the old shape put back, five of the seven lapsed_tests::walk tests fail (named in d50f7da1's message), among them more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended and a_parked_task_behind_pages_of_rows_a_look_cannot_act_on_is_reached."
+ },
+ {
+  "id": "X2-9",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "The reaper's cancel hook for a parked task could outlive the reaper's claim, so a second replica could take the claim and run the hook again",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "lapsed.rs at dd9d8e76: the claim was taken for its time to live and not renewed, and the hook was then given that whole time to live. Fixed in d50f7da1: the hook gets what is left of half of it, counted from before the claim was asked for. lapsed_tests::claim::a_second_reaper_does_not_run_the_hook_while_the_first_ones_runs fails with the old bound (the second reaper ran a hook: left 1, right 0) and passes with the fix."
+ },
+ {
+  "id": "X2-10",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "During a rolling upgrade, an upgraded replica's renewal did not reach a lease granted before leases moved under the task's partition, so a replica not yet upgraded could stop a child whose parent was renewing it",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/handler/lease.rs, renew_lease_if_asked() at dd9d8e76 renewed only TenantContext::partition(). Fixed in d50f7da1: a renewal that finds no lease there renews one under the tenant alone when callers are isolated. lease::upgrade_tests::a_renewal_reaches_a_lease_granted_before_the_upgrade fails without the fallback."
+ },
+ {
+  "id": "X2-11",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "A named in-memory SQLite database (?mode=memory under a name) was taken for a file, so Profile::Production accepted a SQLite store that keeps its state in this process",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/sqlite_pool.rs, is_in_memory() (in 0.16.0) read only sqlx's file name for sqlite::memory:. Fixed in d50f7da1 by reading sqlx's in-memory flag. With the old check, an_in_memory_database_is_told_from_a_file fails on sqlite://?mode=memory and a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not fails 'expected a refusal, got Ok(())'."
+ },
+ {
+  "id": "X2-12",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "scripts/check_release_ci_env.py ran before CI installed PyYAML, and merged the env of ci.yml's three build jobs, so a variable set in one of them stood for all three",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "ci.yml static-checks at dd9d8e76: the step preceded setup-python and the hash-pinned PyYAML install. Fixed in 5b3ca3ae: the step follows the install, and each job is compared with release.yml's ci on its own. The old compare() reports no problem for a ci.yml whose test job alone sets CARGO_INCREMENTAL beside a release that sets it; the new self-test case requires the mismatch."
+ },
+ {
+  "id": "X2-13",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "incident-response's durability checks did not restart the handler: the second handler read while the first still served the same database, and the temporary file was removed without waiting for either server to stop",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": "examples/incident-response/src/hardening/durability.rs at dd9d8e76. Fixed in 43097273: Served::stop waits for the server's task to end, and each check stops the first server before the second opens the database. `cargo run -p incident-response -- harden` with PostgreSQL 16: 16 passed, 0 failed."
  }
 ]
