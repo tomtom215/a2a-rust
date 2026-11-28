@@ -517,7 +517,7 @@
    "release": "none",
    "breaking": false,
    "status": "done",
-   "landed": "branch claude/keen-volta-gl3nc2, 2026-11-28: S3 and S9 (no pull request yet)"
+   "landed": "branches claude/keen-volta-gl3nc2 (S3) and claude/eager-knuth-smdpk4 (S9), 2026-11-28 (no pull request yet)"
   },
   {
    "id": "FND-09",
@@ -585,8 +585,8 @@
    "gates": [],
    "release": "none",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "partial",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-28: items 1-6 built; hosted Accept runs not run (no pull request yet)"
   },
   {
    "id": "OBS-01",

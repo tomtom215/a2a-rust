@@ -374,3 +374,17 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   new gate can fail. Every gate CI runs today still runs, or its replacement is named with the injected
   defect it still rejects.
 - **Out of scope.** Removing any platform, toolchain, feature or backend leg to shorten CI.
+- **Partial (2026-11-28, second session): items 1 to 6 built; the Accept checks that need a run on GitHub are
+  not run.** (1, 2) Every `test` leg runs unless the job was cancelled, through `scripts/ci/leg.sh NAME`, which
+  keeps the leg's JUnit report, its `cargo nextest list` and a meta file under `${RUNNER_TEMP}/a2a-legs/NAME/`;
+  `scripts/ci/check_leg_reports.py` fails on a missing, empty, partial, failing, other-commit or unnamed leg,
+  reading the legs from the job itself; one artifact per cell. (3) `.github/workflows/ci-debug.yml` runs one
+  `ci.yml` step, read by `scripts/ci/gate_command.py`. (4) `mutants-incremental-plan` lists the diff's mutants
+  and plans the shard matrix; the aggregate accounts for every mutant by identity
+  (`scripts/mutants/incremental.py`). (5) The ITK legs' dependency resolution is retried and Maven and Go are
+  cached; the tests are not retried. (6) `scripts/ci/run_costs.py` reports a run's job and queue minutes from the
+  Actions API's JSON. Proven here: each new script's self-test; `prove_gates_fail.sh --only check_leg_reports`
+  (2 proven); `prove_workflow_gates_fail.py --only mutants` (7 proven, the aggregate against four defects).
+  **What is left:** one CI run with failures planted in two independent `test` legs, to see both reported; a
+  labelled pull request whose plan and account run on GitHub; `python` on the Windows runner for the leg check
+  (PLAUSIBLE, not seen); the before-and-after measurement of item 1 with `run_costs.py` on two comparable runs.
