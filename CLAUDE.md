@@ -56,7 +56,9 @@ tree), then run the build-free gates, formatting, both ledgers and the file leng
 RUSTUP_TOOLCHAIN=$(cat .github/ci-stable.txt) scripts/preflight.sh --quick
 ```
 
-`python3 scripts/check_spec_ledger.py --fix-lines` re-points a ledger citation that moved. Commit only when
+A ledger citation names its target with no line (FND-07), so moving code fails a ledger gate only when the
+cited item is gone, renamed or no longer unique; `python3 scripts/check_spec_ledger.py --to-symbols` converts
+one written with a line. Commit only when
 the gates pass: run the commit after them, not beside them.
 
 ## Running tests

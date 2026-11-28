@@ -29,6 +29,14 @@ line has to be where that thing is:
   doc comment counts, as text. Non-Rust test evidence (a CI step, a script) is
   `path:line "fragment"` as above.
 
+**With no line** (FND-07, 2026-11-28): `path Symbol` for Rust implementation
+evidence (`path Symbol#n` for the n-th of several definitions of one name in
+the file, in order: the two directions of a `TryFrom`, say), `path name` for test evidence, and `path "fragment"` for any other
+file. The target must then be found exactly once in the file when the check
+runs, so an edit elsewhere in the file moves nothing; a symbol, test or
+fragment found more than once keeps a line, which picks one.
+`to_symbols` rewrites every citation whose target is unique into that form.
+
 `fix_lines` moves a citation's line number to where its symbol, `fn` or
 fragment now is when it is found exactly once in the file, and reports the
 rest for a person: a citation whose target is gone or ambiguous is a question
@@ -44,7 +52,11 @@ from spec_ledger import rust_items
 
 RUST_IMPL = re.compile(r"(?P<path>[\w./+-]+\.rs):(?P<line>\d+) (?P<sym>[A-Za-z_][\w]*(?:::[A-Za-z_]\w*)*)")
 QUOTED = re.compile(r'(?P<path>[\w./+-]+):(?P<line>\d+) "(?P<frag>.+)"')
-ANCHORED = re.compile(r'(?P<path>[\w./+-]+\.md) "(?P<frag>.+)"')
+ANCHORED = re.compile(r'(?P<path>[\w./+-]+) "(?P<frag>.+)"')
+RUST_BARE = re.compile(
+    r"(?P<path>[\w./+-]+\.rs) (?P<sym>[A-Za-z_][\w]*(?:::[A-Za-z_]\w*)*)(?:#(?P<nth>[1-9]\d*))?"
+)
+TEST_BARE = re.compile(r"(?P<path>[\w./+-]+\.rs) (?P<name>[A-Za-z_]\w*)(?P<remark> \(.*\))?")
 DIRECTORY = re.compile(r"(?P<path>[\w./+-]+)/")
 TEST = re.compile(
     r"(?P<path>[\w./+-]+\.rs):(?P<line>\d+) (?P<name>[A-Za-z_]\w*)(?P<remark> \(.*\))?"
@@ -86,17 +98,30 @@ def check_impl(root: Path, ev: str) -> str | None:
         if not where:
             return f"{sym!r} is not defined in {m['path']}"
         return f"line {n} is not where {sym!r} is defined (it is at {', '.join(map(str, where))})"
+    m = RUST_BARE.fullmatch(ev)
+    if m:
+        path = root / m["path"]
+        if not path.is_file():
+            return "no such file"
+        where = _symbol_lines(path, m["sym"])
+        if m["nth"]:
+            # `Symbol#n`: the n-th of several definitions, in file order.
+            n = int(m["nth"])
+            if len(where) < 2:
+                return f"{m['sym']!r} is defined {len(where)} time(s) in {m['path']}: #{n} names none of several"
+            return None if n <= len(where) else f"{m['sym']!r} has {len(where)} definitions in {m['path']}, not {n}"
+        return _once(where, f"{m['sym']!r} is", f"defined in {m['path']}")
     m = QUOTED.fullmatch(ev)
     if m and not m["path"].endswith(".rs"):
         return _check_fragment(root, m)
     m = ANCHORED.fullmatch(ev)
-    if m:
+    if m and not m["path"].endswith(".rs"):
         return _check_anchored(root, m)
     m = DIRECTORY.fullmatch(ev)
     if m and (root / m["path"]).is_dir():
         return None
     if re.match(r"[\w./+-]+\.rs\b", ev):
-        return "not `path:line Symbol`, the form a Rust citation takes"
+        return "not `path:line Symbol` or `path Symbol`, the forms a Rust citation takes"
     return 'not `path:line "fragment"` (or `dir/`), the form a non-Rust citation takes'
 
 
@@ -111,6 +136,17 @@ def _check_fragment(root: Path, m: re.Match[str]) -> str | None:
     where = _fragment_lines(path, m["frag"])
     found = f" (it is on {', '.join(map(str, where))})" if where else " (nor anywhere in the file)"
     return f"line {n} does not contain {m['frag']!r}{found}"
+
+
+def _once(where: list[int], what: str, place: str) -> str | None:
+    """None when `where` holds one line; else why a citation with no line
+    cannot name it."""
+    if len(where) == 1:
+        return None
+    if not where:
+        return f"{what} not {place}"
+    return (f"{what} {place} {len(where)} times ({', '.join(map(str, where))}); "
+            "a citation with no line needs a target found once: give the line")
 
 
 def _check_anchored(root: Path, m: re.Match[str]) -> str | None:
@@ -140,13 +176,24 @@ def check_test(root: Path, ev: str) -> str | None:
         if int(m["line"]) in where:
             return None
         return f"line {m['line']} is not the `fn {m['name']}` line (it is at {', '.join(map(str, where))})"
+    m = TEST_BARE.fullmatch(ev)
+    if m:
+        path = root / m["path"]
+        if not path.is_file():
+            return "no such file"
+        where = _fn_lines(path, m["name"])
+        if not where:
+            # The wording is load-bearing: prove_gates_fail.sh greps it.
+            return f"no `fn {m['name']}` in {m['path']}"
+        return _once(where, f"`fn {m['name']}` is", f"in {m['path']}")
     m = QUOTED.fullmatch(ev)
     if m and not m["path"].endswith(".rs"):
         return _check_fragment(root, m)
     m = ANCHORED.fullmatch(ev)
-    if m:
+    if m and not m["path"].endswith(".rs"):
         return _check_anchored(root, m)
-    return "not `path:line fn_name` (Rust) or `path:line \"fragment\"` (anything else)"
+    return ("not `path:line fn_name` or `path fn_name` (Rust), or `path:line \"fragment\"` "
+            "or `path \"fragment\"` (anything else)")
 
 
 def _relocate(root: Path, ev: str, test: bool) -> tuple[str | None, str]:
@@ -193,3 +240,58 @@ def fix_lines(root: Path, entries: list[dict]) -> tuple[int, list[str]]:
                                 f"{ev!r}: {why or check(root, ev)}")
             e[key] = out
     return fixed, left
+
+
+def _bare(ev: str, test: bool) -> str | None:
+    """`ev` without its line number, or None when it has none to drop."""
+    m = (TEST if test else RUST_IMPL).fullmatch(ev)
+    if m:
+        return ev[: m.start("line") - 1] + ev[m.end("line"):]
+    m = QUOTED.fullmatch(ev)
+    if m and not m["path"].endswith(".rs"):
+        return f'{m["path"]} "{m["frag"]}"'
+    return None
+
+
+def _nth(root: Path, ev: str) -> str | None:
+    """`path Symbol#n` for a valid line citation of one of several
+    definitions of its symbol, or None."""
+    m = RUST_IMPL.fullmatch(ev)
+    if not m:
+        return None
+    where = _symbol_lines(root / m["path"], m["sym"])
+    line = int(m["line"])
+    if len(where) < 2 or line not in where:
+        return None
+    return f"{m['path']} {m['sym']}#{sorted(where).index(line) + 1}"
+
+
+def to_symbols(root: Path, entries: list[dict]) -> tuple[int, list[str]]:
+    """Rewrites each valid citation whose target is found once into the
+    form with no line (FND-07); returns (converted, kept with their line
+    and why). A citation that is not valid now is left for `fix_lines` or a
+    person, and listed."""
+    converted, kept = 0, []
+    for e in entries:
+        for key, check, test in (("impl_evidence", check_impl, False), ("test_evidence", check_test, True)):
+            out = []
+            for ev in e.get(key, []):
+                bare = _bare(ev, test)
+                if bare is None:
+                    out.append(ev)
+                    continue
+                why_now = check(root, ev)
+                why_bare = check(root, bare) if why_now is None else None
+                if why_now is None and why_bare is not None and not test:
+                    nth = _nth(root, ev)
+                    if nth is not None:
+                        bare, why_bare = nth, check(root, nth)
+                if why_now is None and why_bare is None:
+                    out.append(bare)
+                    converted += 1
+                else:
+                    out.append(ev)
+                    kept.append(f"{e.get('source', 'after_release')}:{e.get('spec_line', e.get('section'))} "
+                                f"{ev!r}: {why_now or why_bare}")
+            e[key] = out
+    return converted, kept

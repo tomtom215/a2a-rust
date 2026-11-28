@@ -191,6 +191,17 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Accept.** The S1 acceptance check as written there. Both checkers print the same entry and status
   counts as before the change. A blank line inserted at the top of a cited source file leaves both green.
 - **Out of scope.** Changing any row's status.
+- **Done (2026-11-28).** `scripts/lib/spec_ledger/citations.py` accepts `path Symbol`, `path Symbol#2`-style ordinals (the
+  n-th of several definitions of one name in the file, for the two directions of a `TryFrom`), `path name` and
+  `path "fragment"` for any file, each found exactly once when the check runs; `to_symbols`, behind
+  `--to-symbols` on both checkers, converted 3,164 spec-ledger and 595 RFC-ledger citations, and two
+  Cargo.toml fragments that occurred more than once were made unique by hand; two `notes` lost prose line
+  numbers. Accept: S1's grep counts 0 in both JSON files; with a blank line inserted atop
+  `crates/a2a-protocol-server/src/builder.rs`, `crates/a2a-protocol-types/src/proto/convert/card.rs`,
+  `crates/a2a-protocol-server/src/auth/jwt.rs` and `crates/a2a-protocol-client/Cargo.toml` both checkers are green (before: 84 and 316
+  problems); both print the counts they printed before (510: 32, 19, 4, 455; 152 in 3 documents); the
+  self-test is 42 of 42 with the refusals of the forms with no line (missing, ambiguous, an n past the last definition), and the RFC
+  self-test names a test cited with no line in mutant evidence.
 
 ## FND-08: One source for the mutation test filter; retire `mutants.toml`
 
