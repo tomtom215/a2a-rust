@@ -21,6 +21,9 @@ import re
 import sys
 
 SUMMARY = re.compile(r"Summary \[[^\]]*\]\s+(\d+) tests? run")
+# nextest colours its output when it can: the codes sit inside the summary
+# line ("\x1b[32;1m     Summary\x1b[0m [ 1.0s] \x1b[1m8068\x1b[0m tests run").
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def selected(listing: dict) -> int:
@@ -35,7 +38,7 @@ def selected(listing: dict) -> int:
 
 def executed(log: str) -> int | None:
     """How many tests the run's last summary line says ran."""
-    found = SUMMARY.findall(log)
+    found = SUMMARY.findall(ANSI.sub("", log))
     return int(found[-1]) if found else None
 
 
@@ -50,6 +53,10 @@ def self_test() -> int:
         (executed("Summary [ 1.0s] 2 tests run: 2 passed, 1 skipped") == 2, "reads the summary"),
         (executed("Summary [ 0.1s] 1 test run: 1 passed") == 1, "reads a single test"),
         (executed("no summary here") is None, "no summary is unknown, not zero"),
+        # A summary as nextest wrote it to a preflight log on 2026-11-28,
+        # which the first version of this read as no summary at all.
+        (executed("\x1b[32;1m     Summary\x1b[0m [ 200.087s] \x1b[1m8068\x1b[0m tests run: "
+                  "\x1b[1m8068\x1b[0m \x1b[32;1mpassed\x1b[0m") == 8068, "reads a coloured summary"),
     ]
     failed = [why for ok, why in cases if not ok]
     for why in failed:
