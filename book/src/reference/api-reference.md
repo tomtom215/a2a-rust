@@ -33,6 +33,7 @@ are rustdoc's job.
 
 | Module | Contents |
 |--------|----------|
+| `acceptance` | A refusal made before any work, said so on the wire: `NOT_ACCEPTED_REASON`, `refused_before_work`, `is_not_accepted`, `body_says_not_accepted` |
 | `agent_card` | Agent card and capability discovery types |
 | `approval` | The approval extension: `ApprovalRequest`, `ApprovalDecision`, and `action_digest` (`signing` feature) for binding a person's answer to an exact action |
 | `artifact` | Artifact types for the A2A protocol |

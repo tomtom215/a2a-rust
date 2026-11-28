@@ -299,3 +299,49 @@ fn the_new_policy_fields_default_to_no_limit_and_their_setters_set_them() {
     assert_eq!(set.budget, Some(RetryBudget::new(0.2, 3.0)));
     assert_eq!(set.max_elapsed, Some(secs(7)));
 }
+
+// ── a send refused by the client's own cap ───────────────────────────────────
+
+fn full() -> ClientError {
+    ClientError::TooManyPendingRequests { limit: 1 }
+}
+
+/// One `SendMessage`, which is not idempotent: how many attempts it made.
+async fn send(transport: &RetryTransport, count: &AtomicUsize) -> usize {
+    let before = calls(count);
+    transport
+        .send_request("SendMessage", serde_json::json!({}), &HashMap::new())
+        .await
+        .expect_err("the transport always fails");
+    calls(count) - before
+}
+
+/// Decision 3 of the 2026-11-28 review: a send the client's own cap refused
+/// was never queued, so it is sent again, and only as far as the retry
+/// budget pays for: the cap's backpressure is not turned into a retry storm.
+#[tokio::test(start_paused = true)]
+async fn a_send_refused_by_the_cap_is_resent_only_as_the_budget_pays() {
+    let budget = RetryBudget::new(0.0, 0.0).with_reserve(2.0);
+    let (inner, count) = Failing::new(full);
+    let transport = RetryTransport::new(Box::new(inner), policy(5).with_budget(budget));
+    assert_eq!(
+        send(&transport, &count).await,
+        3,
+        "one attempt and two paid retries"
+    );
+    assert_eq!(send(&transport, &count).await, 1, "the budget is spent");
+}
+
+/// And `max_elapsed` and `max_retries` bound it as they bound any retry.
+#[tokio::test(start_paused = true)]
+async fn a_send_refused_by_the_cap_is_resent_within_the_policys_bounds() {
+    let (inner, count) = Failing::new(full);
+    let transport = RetryTransport::new(Box::new(inner), policy(2));
+    assert_eq!(send(&transport, &count).await, 3, "max_retries");
+    let (inner, count) = Failing::new(full);
+    let transport = RetryTransport::new(
+        Box::new(inner),
+        policy(5).with_max_elapsed(Duration::from_millis(15)),
+    );
+    assert_eq!(send(&transport, &count).await, 2, "max_elapsed");
+}

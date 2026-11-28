@@ -49,15 +49,24 @@ fn withhold_text(detail: &str) -> String {
 
 /// Withholds `e`'s message and data when its code is internal; anything
 /// else is the caller's to read, and is left as it is.
+///
+/// The mark of a refusal before any work
+/// ([`a2a_protocol_types::acceptance`]) is kept: this SDK writes it, it says
+/// nothing of the request, and without it a client cannot tell the rate
+/// limiter's refusal from a failure after work.
 pub fn withhold(e: &mut A2aError) {
     if e.code == ErrorCode::InternalError {
         e.message = withhold_text(&e.message);
-        e.data = None;
+        let marked = a2a_protocol_types::acceptance::is_not_accepted(e);
+        e.data = marked.then(a2a_protocol_types::acceptance::not_accepted_detail);
     }
 }
 
 /// [`withhold`], for an executor's failure: the log line names the task.
-/// Nothing is withheld when the handler `expose`s internal errors.
+///
+/// Nothing is withheld when the handler `expose`s internal errors. Unlike
+/// [`withhold`], no mark of a refusal before any work survives: an
+/// executor's failure follows work.
 pub fn withhold_for_task(
     e: &mut A2aError,
     task_id: &a2a_protocol_types::task::TaskId,

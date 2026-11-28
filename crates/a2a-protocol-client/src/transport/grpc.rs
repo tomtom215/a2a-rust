@@ -613,6 +613,9 @@ impl GrpcTransport {
         if a2a_protocol_types::halt::is_halted(&halted) {
             return ClientError::Protocol(halted);
         }
+        if let Some(refused) = marked_refusal(status) {
+            return refused;
+        }
         status
             .get_details_retry_info()
             .and_then(|i| i.retry_delay)
@@ -691,6 +694,9 @@ impl GrpcTransport {
             // asked. Clamped to the hour `parse_retry_after` allows.
             tonic::Code::ResourceExhausted => {
                 use tonic_types::StatusExt as _;
+                if let Some(refused) = marked_refusal(status) {
+                    return refused;
+                }
                 ClientError::UnexpectedStatus {
                     status: 429,
                     body: status.message().to_owned(),
@@ -1082,6 +1088,33 @@ async fn grpc_stream_reader_task<S>(
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+/// A `RESOURCE_EXHAUSTED` or `UNAVAILABLE` that carries this SDK's mark of a
+/// refusal before any work ([`a2a_protocol_types::acceptance`]), as a
+/// protocol error that keeps the mark and the `RetryInfo` delay; `None` for
+/// one without the mark. An HTTP-equivalent status would drop the details,
+/// and with them the proof that the call was not accepted.
+fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
+    use tonic_types::StatusExt as _;
+    let err = with_detail_data(
+        a2a_protocol_types::A2aError::new(
+            a2a_protocol_types::ErrorCode::InternalError,
+            status.message(),
+        ),
+        status,
+    );
+    if !a2a_protocol_types::acceptance::is_not_accepted(&err) {
+        return None;
+    }
+    let delay = status
+        .get_details_retry_info()
+        .and_then(|i| i.retry_delay)
+        .map(|d| d.min(std::time::Duration::from_secs(3600)));
+    Some(ClientError::Protocol(match delay {
+        Some(delay) => err.with_retry_after(delay),
+        None => err,
+    }))
+}
+
 /// `@type` of a `google.protobuf.Struct`, the detail an error's data
 /// travels in.
 const STRUCT_DETAIL_TYPE: &str = "type.googleapis.com/google.protobuf.Struct";
@@ -1171,6 +1204,10 @@ const fn grpc_code_to_error_code(code: tonic::Code) -> a2a_protocol_types::Error
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "grpc_refusal_tests.rs"]
+mod refusal_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1960,6 +1960,7 @@ impl RequestHandlerBuilder {
         }
         self.check_stores_are_shared()?;
         self.check_lease_store_serves_the_reaper()?;
+        self.check_parked_tasks_are_ended()?;
         if !self.outbound.signs() {
             return refuse(if cfg!(feature = "signing") {
                 "the production profile needs a content signer (with_content_signer): \

@@ -27,12 +27,20 @@
 //! `A2AError` its executor raises, after the task was saved, to that error's
 //! code. Nor is a bare HTTP status: a `400` or `403` may come from a gateway
 //! that forwarded the request first, and over gRPC a status without the A2A
-//! `ErrorInfo` may come from any proxy. What is left are refusals the client
-//! made itself before sending, and refusals that by their protocol meaning
-//! are made before the request is processed, which the retry layer already
-//! relies on to resend a call that is not idempotent.
+//! `ErrorInfo` may come from any proxy.
+//!
+//! Nor is a retry hint (2026-11-28 review). A `429`, a `503` with
+//! `Retry-After` and a `RetryInfo` detail each say "try later", not "nothing
+//! was done": a gateway answers `503` when its upstream reset after it
+//! forwarded the request, and a peer's executor may raise a rate-limit error
+//! after the task was stored. What is left are refusals the client made
+//! itself before sending, and refusals that say on the wire that they were
+//! made before any work: this SDK's mark
+//! ([`a2a_protocol_types::acceptance`], on its server's overload, rate-limit,
+//! throttle and shutdown refusals) and its typed refusals of idempotency
+//! keys and of a halted job or tenant.
 
-use a2a_protocol_types::{halt, idempotency};
+use a2a_protocol_types::{acceptance, halt, idempotency};
 
 use super::ClientError;
 
@@ -48,14 +56,16 @@ impl ClientError {
     /// [`InsecureTransport`](Self::InsecureTransport),
     /// [`CircuitOpen`](Self::CircuitOpen),
     /// [`TooManyPendingRequests`](Self::TooManyPendingRequests)), and for a
-    /// refusal made before processing: `429`, a `503` naming a delay
-    /// (`Retry-After`), an error carrying a `RetryInfo` delay, and this SDK's
-    /// typed refusals of idempotency keys and of a halted job or tenant (an
+    /// refusal that says it was made before any work: one carrying this
+    /// SDK's `NOT_ACCEPTED` mark ([`a2a_protocol_types::acceptance`]), in an
+    /// error's details or in the body of an HTTP status, and this SDK's typed
+    /// refusals of idempotency keys and of a halted job or tenant (an
     /// `ErrorInfo` in this SDK's domain, which its server raises before it
-    /// stores anything). `false` for everything else, which
-    /// may have followed accepted work: every other HTTP status, every other
-    /// A2A error code, a timeout, a lost connection, and an error after an
-    /// ambiguous attempt. See the [module documentation](self) for why.
+    /// stores anything). `false` for everything else, which may have followed
+    /// accepted work: every HTTP status without the mark, `429` and a `503`
+    /// naming a delay included, every A2A error code, a `RetryInfo` delay
+    /// alone, a timeout, a lost connection, and an error after an ambiguous
+    /// attempt. See the [module documentation](self) for why.
     #[must_use]
     pub fn proves_not_accepted(&self) -> bool {
         match self {
@@ -66,15 +76,10 @@ impl ClientError {
             | Self::InsecureWebhook(_)
             | Self::InsecureTransport(_)
             | Self::CircuitOpen { .. }
-            | Self::TooManyPendingRequests { .. }
-            | Self::UnexpectedStatus { status: 429, .. }
-            | Self::UnexpectedStatus {
-                status: 503,
-                retry_after: Some(_),
-                ..
-            } => true,
+            | Self::TooManyPendingRequests { .. } => true,
+            Self::UnexpectedStatus { body, .. } => acceptance::body_says_not_accepted(body),
             Self::Protocol(e) => {
-                e.retry_after().is_some() || idempotency::refuses_keys(e) || halt::is_halted(e)
+                acceptance::is_not_accepted(e) || idempotency::refuses_keys(e) || halt::is_halted(e)
             }
             _ => false,
         }
@@ -97,6 +102,20 @@ mod tests {
         }
     }
 
+    /// A status whose body carries this SDK's mark, as its server's HTTP+JSON
+    /// binding sends an overload or a rate limit.
+    fn marked_status(status: u16) -> ClientError {
+        let body = serde_json::json!({ "error": {
+            "code": status,
+            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        } });
+        ClientError::UnexpectedStatus {
+            status,
+            body: body.to_string(),
+            retry_after: Some(Duration::from_secs(1)),
+        }
+    }
+
     /// A halt refusal as this SDK's server sends it: an `ErrorInfo` in its
     /// domain.
     fn halted() -> ClientError {
@@ -109,10 +128,10 @@ mod tests {
     }
 
     /// Each answer, both ways. The ambiguous column is the D-1 revision:
-    /// every row in it but the transport failures was a refusal before.
+    /// every row in it but the transport failures was a refusal before, and
+    /// its first four rows were proof until the 2026-11-28 review.
     #[test]
     fn only_a_refusal_before_sending_or_before_processing_proves_it() {
-        let second = Some(Duration::from_secs(1));
         let proven = [
             ClientError::Config("no".into()),
             ClientError::InvalidEndpoint("no".into()),
@@ -128,16 +147,36 @@ mod tests {
                 retry_after: None,
             },
             ClientError::TooManyPendingRequests { limit: 1 },
-            status(429, None),
-            status(503, second),
-            A2aError::rate_limited("slow", Duration::from_secs(1)).into(),
+            marked_status(429),
+            marked_status(503),
+            a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+                "slow",
+                Duration::from_secs(1),
+            ))
+            .into(),
+            a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
             halted(),
             a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
         ];
         for e in &proven {
             assert!(e.proves_not_accepted(), "{e:?}");
         }
+    }
+
+    /// The other column: what may have followed accepted work.
+    #[test]
+    fn everything_else_is_ambiguous() {
+        let second = Some(Duration::from_secs(1));
         let ambiguous = [
+            status(429, None),
+            status(429, second),
+            status(503, second),
+            A2aError::rate_limited("slow", Duration::from_secs(1)).into(),
+            ClientError::UnexpectedStatus {
+                status: 503,
+                body: "{\"error\":{\"details\":[".into(),
+                retry_after: second,
+            },
             status(400, None),
             status(401, None),
             status(403, None),

@@ -100,20 +100,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A delegation refunds its budget and settles its record `not_started`
   only on proof that the send was not accepted** (decision D-1, revised;
-  register X2-19). New: `ClientError::proves_not_accepted()`. It is `true`
-  for a call the client refused before sending, and for a refusal made before
-  processing: `429`, a `503` naming a delay, a `RetryInfo` refusal, and this
-  SDK's typed halt and keys refusals. Before, every A2A error code and every
-  `4xx` counted, although a gateway may answer `400` or `403` after it
-  forwarded the send, and a peer may answer with any code after it stored
-  the task. This crate's server does that from its blocking collector, and
-  the official Python `a2a-sdk` returns whatever its executor raised.
-  **Behaviour change:** such an error now keeps the reservation as spent and
-  leaves the journal record open for the supervisor. A message the client
-  refuses before sending (no id, no parts) is refused before a record is
-  written. The retry layer resends a call that is not idempotent on the same
-  proof. It now also resends after `TooManyPendingRequests`, which is
-  refused before the frame is queued.
+  register X2-19, X2-23). New: `ClientError::proves_not_accepted()`. It is
+  `true` for a call the client refused before sending, and for a refusal that
+  says on the wire it was made before any work: one carrying this SDK's new
+  `NOT_ACCEPTED` mark (`a2a_protocol_types::acceptance`, an `ErrorInfo` in
+  the `a2a-rust.com` domain), and this SDK's typed halt and keys refusals.
+  This crate's server marks its overload, rate-limit, failed-authentication
+  throttle and shutdown refusals, on every binding. Before, every A2A error
+  code, every `4xx`, any `429`, a `503` naming a delay and any `RetryInfo`
+  counted, although a gateway may answer `400`, `403` or a `503` after it
+  forwarded the send, and a peer may answer with any code, a rate-limit
+  error included, after it stored the task. This crate's server does that
+  from its blocking collector, and the official Python `a2a-sdk` returns
+  whatever its executor raised. **Behaviour change:** such an error now keeps
+  the reservation as spent and leaves the journal record open for the
+  supervisor, and the retry layer no longer resends a call that is not
+  idempotent after an unmarked `429`, `503` or `RetryInfo` refusal; it still
+  retries an idempotent call, and a send carrying an idempotency key the peer
+  honours, after one. Against a peer that is not this SDK, a send without such
+  a key is therefore not resent after a rate limit: give it a key, or retry it
+  yourself. A message the client refuses before sending (no id, no parts) is
+  refused before a record is written. The retry layer also resends after
+  `TooManyPendingRequests`, which is refused before the frame is queued.
+  **Wire addition:** the marked refusals carry the extra detail (in
+  JSON-RPC `error.data`, HTTP+JSON `error.details`, and on gRPC as a
+  `google.protobuf.Struct` detail); a reader that ignores unknown details
+  is unaffected. The SEC-07 withholding of an internal error's text keeps
+  the mark and nothing else of its `data`; an executor's failure never
+  carries it. On gRPC an overload refusal now carries its `RetryInfo` too
+  (it carried no details).
+
+- **`Profile::Production` needs turn claims, and a task store that lists
+  its parked tasks** (register X2-24). The profile promises that a halt ends
+  the parked tasks it covers and that a task delegated here does not outlive
+  its parent; both are done by the handler's reaper, which runs only with
+  turn claims, and the halt half needs `TaskStore::parked_tasks`. `build()`
+  now refuses a handler with no turn claims (the in-memory task stores hand
+  out none; `without_turn_claims()` turns them off) and a task store whose
+  new `TaskStore::lists_parked_tasks()` is `false`. The method is defaulted
+  to `false`; the stores this crate ships answer `true` and its wrappers
+  forward it. `store::ParkedPage`, `parked_tasks`' return type, is exported.
+  **Action required under `Profile::Production`:** over an in-memory task
+  store, add `with_turn_claims(InMemoryTurnClaims::new())` if one process
+  serves every request for a task; over a task store of your own that
+  implements `parked_tasks`, answer `true` from `lists_parked_tasks()`.
 
 - **The strict profiles need a store to say what they rely on** (ENG-02).
   Each store trait gains `durability()`, answering `Durability::Volatile`,

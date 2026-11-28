@@ -49,6 +49,41 @@ impl RequestHandlerBuilder {
             _ => Ok(()),
         }
     }
+
+    /// Refuses a handler whose parked tasks nothing would end: one with no
+    /// turn claims runs no reaper, so neither a lapsed lease nor a halt ends
+    /// a task parked at `input-required` or `auth-required`; and a task store
+    /// that cannot list its parked tasks
+    /// ([`TaskStore::lists_parked_tasks`](crate::store::TaskStore::lists_parked_tasks))
+    /// leaves a halt unable to reach them. The profile promises both (the
+    /// 2026-11-28 review).
+    pub(super) fn check_parked_tasks_are_ended(&self) -> ServerResult<()> {
+        let claims = match &self.turn_claims {
+            super::TurnClaimsChoice::Off => false,
+            super::TurnClaimsChoice::Given(_) => true,
+            super::TurnClaimsChoice::FromStore => self
+                .task_store
+                .as_ref()
+                .is_some_and(|store| store.turn_claims().is_some()),
+        };
+        if !claims {
+            return Err(ServerError::Config(
+                "the production profile needs turn claims: without them the handler runs no                  reaper, so a parked task whose lease lapsed, or that a halt covers, is never                  ended. Use a task store that provides them (the SQL stores do), or                  with_turn_claims(InMemoryTurnClaims::new()) when one process serves every                  request for a task"
+                    .to_owned(),
+            ));
+        }
+        if self
+            .task_store
+            .as_ref()
+            .is_some_and(|store| !store.lists_parked_tasks())
+        {
+            return Err(ServerError::Config(
+                "the production profile found a task store whose `lists_parked_tasks()` is the                  trait's default, `false`: a halt cannot find the tasks parked at input-required                  or auth-required, and they stay parked until cancelled. A store of your own                  that implements `parked_tasks` answers `true`"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The store's durability, when it is not one the profile accepts.

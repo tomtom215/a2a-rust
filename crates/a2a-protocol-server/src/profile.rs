@@ -69,6 +69,13 @@ pub enum Profile {
     /// * the lease store says it serves the claim reaper
     ///   ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
     ///   otherwise a parked child whose parent stopped is never ended;
+    /// * the handler has turn claims, from its task store or
+    ///   [`with_turn_claims`](crate::RequestHandlerBuilder::with_turn_claims):
+    ///   otherwise it runs no reaper, and neither a lapsed lease nor a halt
+    ///   ends a parked task;
+    /// * a task store that is set says it lists its parked tasks
+    ///   ([`TaskStore::lists_parked_tasks`](crate::store::TaskStore::lists_parked_tasks)):
+    ///   otherwise a halt cannot find them;
     /// * a task store that is set says its `health` reaches its backend
     ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified)):
     ///   otherwise readiness can answer ready over a backend that is down.
@@ -236,7 +243,7 @@ pub use report::{ExternalControl, ProfileReport};
 #[cfg(test)]
 mod production_tests {
     use super::Profile;
-    use crate::store::{InMemoryHaltStore, InMemoryLeaseStore};
+    use crate::store::{InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims};
     use crate::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 
     struct Idle;
@@ -265,6 +272,7 @@ mod production_tests {
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new())
             .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(InMemoryTurnClaims::new())
     }
 
     #[cfg(feature = "signing")]
@@ -304,6 +312,16 @@ mod production_tests {
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new());
         assert!(refusal(unleased).contains("with_lease_store"));
+
+        // No turn claims: no reaper ends a parked task (2026-11-28 review).
+        // The in-memory task store hands out none; nor does one turned off.
+        let unreaped = base()
+            .with_interceptor(authenticated())
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(InMemoryLeaseStore::new());
+        assert!(refusal(unreaped).contains("needs turn claims"));
+        let off = unsigned().without_turn_claims();
+        assert!(refusal(off).contains("needs turn claims"));
 
         let why = refusal(unsigned());
         assert!(why.contains("content signer"), "{why}");

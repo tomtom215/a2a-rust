@@ -488,6 +488,10 @@ impl TaskStore for TenantAwarePostgresTaskStore {
         true
     }
 
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
     fn parked_tasks<'a>(&'a self, after: Option<&'a ParkedTask>, limit: usize) -> ParkedPage<'a> {
         Box::pin(super::parked(self, after, limit))
     }

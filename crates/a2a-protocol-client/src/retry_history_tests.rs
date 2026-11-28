@@ -35,15 +35,21 @@ fn a_send_after_an_ambiguous_attempt_keeps_it() {
     }
 }
 
-/// A send whose earlier attempt was refused before it was processed (a
-/// `429`, or a `503` naming a delay) has nothing unknown to keep; nor has a
-/// call of an idempotent method, whose errors are returned as they were.
+/// A send whose earlier attempt says it was refused before any work (a
+/// `429` or a `503` carrying this SDK's mark) has nothing unknown to keep;
+/// nor has a call of an idempotent method, whose errors are returned as they
+/// were.
 #[test]
 fn nothing_is_kept_when_nothing_is_unknown() {
-    for earlier in [
-        status(429, None),
-        status(503, Some(std::time::Duration::from_secs(1))),
-    ] {
+    let marked = |status| ClientError::UnexpectedStatus {
+        status,
+        body: serde_json::json!({ "error": {
+            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        } })
+        .to_string(),
+        retry_after: Some(std::time::Duration::from_secs(1)),
+    };
+    for earlier in [marked(429), marked(503)] {
         let mut history = History::new("SendMessage");
         history.retrying_after(&earlier);
         assert!(

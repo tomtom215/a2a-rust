@@ -35,7 +35,7 @@ pub use config::{
     DEFAULT_MAX_PAGE_SIZE, TaskStoreConfig,
 };
 pub use history::HistoryLimit;
-pub use parked::ParkedTask;
+pub use parked::{ParkedPage, ParkedTask};
 pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
 
 /// Trait for persisting and retrieving [`Task`] objects.
@@ -286,6 +286,20 @@ pub trait TaskStore: Send + Sync + 'static {
     ) -> parked::ParkedPage<'a> {
         let _ = (after, limit);
         Box::pin(async { Ok(None) })
+    }
+
+    /// Whether [`parked_tasks`](Self::parked_tasks) lists this store's
+    /// parked tasks, rather than answering `None`: what lets a halt end a
+    /// task parked at `input-required` or `auth-required`.
+    ///
+    /// `false`, the default, as `parked_tasks`' default answers `None`.
+    /// Not overriding it costs this: `build()` under
+    /// [`Profile::Production`](crate::profile::Profile::Production) refuses
+    /// the store, since that profile promises that a halt ends the parked
+    /// tasks it covers. A store that implements `parked_tasks` answers `true`;
+    /// a wrapper answers its inner store's. The stores this crate ships do.
+    fn lists_parked_tasks(&self) -> bool {
+        false
     }
 
     /// Whether this store partitions what it holds by tenant.

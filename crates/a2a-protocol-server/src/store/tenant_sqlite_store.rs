@@ -836,6 +836,10 @@ impl TaskStore for TenantAwareSqliteTaskStore {
         true
     }
 
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
     fn parked_tasks<'a>(
         &'a self,
         after: Option<&'a crate::store::ParkedTask>,

@@ -232,6 +232,10 @@ impl TaskStore for TracedTaskStore {
         self.inner.health_verified()
     }
 
+    fn lists_parked_tasks(&self) -> bool {
+        self.inner.lists_parked_tasks()
+    }
+
     fn parked_tasks<'a>(
         &'a self,
         after: Option<&'a super::ParkedTask>,

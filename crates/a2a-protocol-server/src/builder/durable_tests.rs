@@ -146,6 +146,7 @@ fn a_disabled_guarantee_is_not_also_listed_as_checked() {
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new())
             .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(crate::store::InMemoryTurnClaims::new())
             .with_content_signer(signer())
     };
     let shared_rule = |c: &&str| c.starts_with("over a task store several");

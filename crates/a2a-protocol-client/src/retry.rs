@@ -316,10 +316,11 @@ pub(crate) fn carries_idempotency_key(
 /// Returns `true` if a retryable `error` is safe to retry even for a
 /// **non-idempotent** method: the error proves the request was not accepted,
 /// so re-sending cannot duplicate work ([`ClientError::proves_not_accepted`],
-/// decision D-1). `429`, a `503` with `Retry-After`, a protocol error naming
-/// a `RetryInfo` delay, an open circuit and a full connection qualify; a bare
-/// 503 may come from a proxy, or after the request ran, and is ambiguous
-/// (2026-11-26), as are `Timeout`, connection errors, and `502`/`504` (a
+/// decision D-1). A refusal carrying this SDK's mark of a refusal before any
+/// work, an open circuit and a full connection qualify; a retry hint alone
+/// (`429`, a `503` with `Retry-After`, a `RetryInfo` delay) says "try later",
+/// not "nothing was done", and is ambiguous (2026-11-28 review), as are a
+/// bare 503 (2026-11-26), `Timeout`, connection errors, and `502`/`504` (a
 /// gateway may already have forwarded the request to a backend that
 /// processed it). A halt is never retried at all ([`ClientError::is_halted`]).
 fn safe_to_retry_non_idempotent(error: &ClientError) -> bool {
@@ -1651,27 +1652,30 @@ mod tests {
         }
     }
 
-    /// 429, and 503 with `Retry-After` (decision D-1, 2026-11-26; a bare 503
-    /// qualified until then).
+    /// Only a refusal marked as made before any work (the 2026-11-28
+    /// review; until then a `429` and a `503` with `Retry-After` qualified,
+    /// and a bare `503` until decision D-1 of 2026-11-26).
     #[test]
-    fn only_429_and_503_with_retry_after_are_safe_for_non_idempotent() {
+    fn only_a_marked_refusal_is_safe_for_non_idempotent() {
         let mk = |status| ClientError::UnexpectedStatus {
             status,
             body: String::new(),
             retry_after: None,
         };
-        assert!(safe_to_retry_non_idempotent(&mk(429)));
-        assert!(
-            !safe_to_retry_non_idempotent(&mk(503)),
-            "a bare 503 is ambiguous"
-        );
-        assert!(safe_to_retry_non_idempotent(
-            &ClientError::UnexpectedStatus {
-                status: 503,
-                body: String::new(),
-                retry_after: Some(Duration::from_secs(1)),
-            }
-        ));
+        let delayed = |status, body: &str| ClientError::UnexpectedStatus {
+            status,
+            body: body.to_owned(),
+            retry_after: Some(Duration::from_secs(1)),
+        };
+        let mark = serde_json::json!({ "error": {
+            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        } })
+        .to_string();
+        assert!(safe_to_retry_non_idempotent(&delayed(429, &mark)));
+        assert!(safe_to_retry_non_idempotent(&delayed(503, &mark)));
+        for hint in [mk(429), mk(503), delayed(429, ""), delayed(503, "")] {
+            assert!(!safe_to_retry_non_idempotent(&hint), "{hint:?}");
+        }
         // Ambiguous: the server may already have processed the request.
         assert!(!safe_to_retry_non_idempotent(&mk(502)));
         assert!(!safe_to_retry_non_idempotent(&mk(504)));
@@ -1828,57 +1832,70 @@ mod tests {
         assert_eq!(call_count.load(Ordering::SeqCst), 1);
     }
 
-    /// Decision D-1 (2026-11-26): a non-idempotent method is retried after a
-    /// 503 only when it carries `Retry-After`, the server asking to be called
-    /// again (the request was refused up front). A bare 503 may come from a
-    /// proxy after the request ran, and is not retried. Until D-1 this test
-    /// asserted that a bare 503 was retried.
+    /// Fails `n` times with a 503, then succeeds.
+    struct Fail503 {
+        remaining: Arc<AtomicUsize>,
+        calls: Arc<AtomicUsize>,
+        retry_after: Option<Duration>,
+        body: String,
+    }
+    impl crate::transport::Transport for Fail503 {
+        fn send_request<'a>(
+            &'a self,
+            _m: &'a str,
+            _p: serde_json::Value,
+            _h: &'a HashMap<String, String>,
+        ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let left = self.remaining.fetch_sub(1, Ordering::SeqCst);
+            let retry_after = self.retry_after;
+            let body = self.body.clone();
+            Box::pin(async move {
+                if left > 0 {
+                    Err(ClientError::UnexpectedStatus {
+                        status: 503,
+                        body,
+                        retry_after,
+                    })
+                } else {
+                    Ok(serde_json::json!({"ok": true}))
+                }
+            })
+        }
+        fn send_streaming_request<'a>(
+            &'a self,
+            _m: &'a str,
+            _p: serde_json::Value,
+            _h: &'a HashMap<String, String>,
+        ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+            Box::pin(async { Err(ClientError::Transport("n/a".into())) })
+        }
+    }
+
+    /// A non-idempotent method is retried after a 503 only when the refusal
+    /// carries this SDK's mark of a refusal before any work (the 2026-11-28
+    /// review). A bare 503, and one with only `Retry-After`, may come from a
+    /// proxy after the request ran, and are not retried. Until D-1
+    /// (2026-11-26) this test asserted that a bare 503 was retried, and until
+    /// the review that one with `Retry-After` was.
     #[tokio::test]
-    async fn non_idempotent_retried_on_503_only_with_retry_after() {
-        /// Fails `n` times with a 503, then succeeds.
-        struct Fail503 {
-            remaining: Arc<AtomicUsize>,
-            calls: Arc<AtomicUsize>,
-            retry_after: Option<Duration>,
-        }
-        impl crate::transport::Transport for Fail503 {
-            fn send_request<'a>(
-                &'a self,
-                _m: &'a str,
-                _p: serde_json::Value,
-                _h: &'a HashMap<String, String>,
-            ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>>
-            {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                let left = self.remaining.fetch_sub(1, Ordering::SeqCst);
-                let retry_after = self.retry_after;
-                Box::pin(async move {
-                    if left > 0 {
-                        Err(ClientError::UnexpectedStatus {
-                            status: 503,
-                            body: String::new(),
-                            retry_after,
-                        })
-                    } else {
-                        Ok(serde_json::json!({"ok": true}))
-                    }
-                })
-            }
-            fn send_streaming_request<'a>(
-                &'a self,
-                _m: &'a str,
-                _p: serde_json::Value,
-                _h: &'a HashMap<String, String>,
-            ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-                Box::pin(async { Err(ClientError::Transport("n/a".into())) })
-            }
-        }
-        for (retry_after, calls_made) in [(None, 1), (Some(Duration::from_millis(1)), 2)] {
+    async fn non_idempotent_retried_on_503_only_when_marked() {
+        let mark = serde_json::json!({ "error": {
+            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        } })
+        .to_string();
+        let delay = Some(Duration::from_millis(1));
+        for (retry_after, body, calls_made) in [
+            (None, String::new(), 1),
+            (delay, String::new(), 1),
+            (delay, mark, 2),
+        ] {
             let calls = Arc::new(AtomicUsize::new(0));
             let inner = Fail503 {
                 remaining: Arc::new(AtomicUsize::new(1)),
                 calls: Arc::clone(&calls),
                 retry_after,
+                body,
             };
             let transport = RetryTransport::new(
                 Box::new(inner),

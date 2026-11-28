@@ -85,6 +85,49 @@ async fn a_message_refused_before_it_is_sent_writes_no_record() {
     assert!(open.is_empty(), "{open:?}");
 }
 
+/// The same refusal with a budget: the grant comes back, since nothing was
+/// sent, and no record is begun (decision 2 of the 2026-11-28 review: a
+/// refusal before the record keeps the budget and the journal consistent).
+#[tokio::test]
+async fn a_message_refused_before_it_is_sent_returns_its_grant() {
+    use a2a_protocol_client::delegation::DelegationOptions;
+    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    let client = client_for(serve().await);
+    let journal = Probe::new(false);
+    let parent = BudgetHandle::start(&Budget::new().with_meter("tokens", 100).unwrap());
+    let grant = parent
+        .grant(&Budget::new().with_meter("tokens", 40).unwrap())
+        .unwrap();
+    let empty = MessageSendParams::new(Message::user(uuid::Uuid::new_v4().to_string(), vec![]));
+    let err = Delegation::start_with(
+        client,
+        empty,
+        DelegationOptions::new().with_budget(grant).with_journal(
+            journal.clone() as std::sync::Arc<dyn DelegationJournal>,
+            "supervisor-1",
+            "http://worker.example",
+        ),
+    )
+    .await
+    .expect_err("refused");
+    // The error is the client's own `InvalidParams`, which a peer may also
+    // answer after it made a child, so it does not prove it by itself
+    // (`proves_not_accepted` is `false`); the delegation, which made the
+    // check, returns the grant before it answers.
+    assert!(!err.proves_not_accepted(), "{err:?}");
+    assert_eq!(
+        parent.remaining("tokens"),
+        Some(100),
+        "{err}: the grant came back"
+    );
+    assert_eq!(
+        journal.began_at.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no record was begun"
+    );
+    assert!(journal.settled.lock().unwrap().is_empty());
+}
+
 /// An agent that cannot be reached may still have got the message: the record
 /// stays open, for the restarted supervisor to find.
 #[tokio::test]

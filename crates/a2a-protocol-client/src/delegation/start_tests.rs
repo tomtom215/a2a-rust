@@ -183,6 +183,20 @@ fn status(status: u16, retry_after: Option<Duration>) -> ClientError {
     }
 }
 
+/// A status whose body carries this SDK's mark of a refusal before any
+/// work, as its server's HTTP+JSON binding sends an overload.
+fn marked(status: u16, retry_after: Option<Duration>) -> ClientError {
+    let body = serde_json::json!({ "error": {
+        "code": status,
+        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+    } });
+    ClientError::UnexpectedStatus {
+        status,
+        body: body.to_string(),
+        retry_after,
+    }
+}
+
 fn assert_refused(after: &After) {
     assert_eq!(
         after.tokens_left,
@@ -240,8 +254,7 @@ async fn a_500_and_a_gateways_502_and_504_are_ambiguous() {
 }
 
 /// The edges of the rule: below `400`, any other `5xx` (`501`, `505`), and a
-/// gateway's `502` or `504` that names a delay are each ambiguous. Only a
-/// `503` naming one was raised before the request was processed (D-1).
+/// gateway's `502` or `504` that names a delay are each ambiguous.
 #[tokio::test(start_paused = true)]
 async fn the_edges_of_the_refusal_rule_are_ambiguous() {
     let edges: [fn() -> ClientError; 5] = [
@@ -262,21 +275,47 @@ async fn a_lost_response_is_ambiguous() {
     assert_ambiguous(&start_failing(lost, Settle::Accept).await);
 }
 
-/// The refusals made before processing return the grant and settle the
-/// record: a `429`, a `503` naming a delay, a refusal carrying a `RetryInfo`
-/// delay, an open circuit, and a message refused before it was sent (D-1).
+/// The refusals that say they were made before any work return the grant
+/// and settle the record: a `429` or a `503` carrying this SDK's mark, a
+/// marked rate-limit error, and an open circuit (D-1; the mark since the
+/// 2026-11-28 review).
 #[tokio::test(start_paused = true)]
 async fn refusals_made_before_processing_return_the_grant() {
-    assert_refused(&start_failing(|| status(429, None), Settle::Accept).await);
-    let delayed = start_failing(|| status(503, Some(Duration::from_secs(1))), Settle::Accept).await;
+    assert_refused(&start_failing(|| marked(429, None), Settle::Accept).await);
+    let delayed = start_failing(|| marked(503, Some(Duration::from_secs(1))), Settle::Accept).await;
     assert_refused(&delayed);
-    let rate_limited = || A2aError::rate_limited("slow down", Duration::from_secs(1)).into();
+    let rate_limited = || {
+        a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+            "slow down",
+            Duration::from_secs(1),
+        ))
+        .into()
+    };
     assert_refused(&start_failing(rate_limited, Settle::Accept).await);
     let open = || ClientError::CircuitOpen {
         origin: "http://agent".into(),
         retry_after: None,
     };
     assert_refused(&start_failing(open, Settle::Accept).await);
+}
+
+/// The 2026-11-28 review: a retry hint alone says "try later", not "nothing
+/// was done". A `429`, a `503` naming a delay and a `RetryInfo` delay, none
+/// carrying the mark, may each follow a child the agent made: a gateway's
+/// `503` after its upstream reset, a peer's executor raising a rate limit
+/// after the task was stored. Until then each returned the grant and
+/// settled the record `not_started`.
+#[tokio::test(start_paused = true)]
+async fn a_retry_hint_alone_is_ambiguous() {
+    let hints: [fn() -> ClientError; 4] = [
+        || status(429, None),
+        || status(429, Some(Duration::from_secs(1))),
+        || status(503, Some(Duration::from_secs(1))),
+        || A2aError::rate_limited("slow down", Duration::from_secs(1)).into(),
+    ];
+    for hint in hints {
+        assert_ambiguous(&start_failing(hint, Settle::Accept).await);
+    }
 }
 
 /// D-1, revised 2026-11-28: a `4xx` other than `429`, and an A2A error code,
@@ -317,7 +356,7 @@ async fn a_4xx_and_an_a2a_error_code_are_ambiguous() {
 #[tokio::test(start_paused = true)]
 async fn a_settle_that_never_answers_is_given_up_at_the_bound() {
     let began = tokio::time::Instant::now();
-    let after = start_failing(|| status(429, None), Settle::Hang).await;
+    let after = start_failing(|| marked(429, None), Settle::Hang).await;
     assert_eq!(began.elapsed(), WRITE_BOUND);
     assert!(
         matches!(
@@ -335,7 +374,7 @@ async fn a_settle_that_never_answers_is_given_up_at_the_bound() {
 #[tokio::test(start_paused = true)]
 async fn a_settle_that_fails_still_returns_the_refusal_at_once() {
     let began = tokio::time::Instant::now();
-    let after = start_failing(|| status(429, None), Settle::Fail).await;
+    let after = start_failing(|| marked(429, None), Settle::Fail).await;
     assert_eq!(began.elapsed(), Duration::ZERO);
     assert!(
         matches!(

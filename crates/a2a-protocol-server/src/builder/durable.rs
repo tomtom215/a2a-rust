@@ -44,12 +44,15 @@ const PRODUCTION: &[&str] = &[
     "the lease store says it serves the claim reaper (an expiry commit point, every lapsed lease \
      listed)",
     "a halt store and a lease store are set",
+    "the handler has turn claims, so its reaper ends a parked task whose lease lapsed or that a \
+     halt covers",
+    "a task store that is set says it lists its parked tasks",
     "what this agent sends is signed",
     SHARED_STORES,
 ];
 const PRODUCTION_UNSEEN: &[&str] = &[
-    "a store of your own that declares `Durability::Persistent`, `health_verified()` or \
-     `serves_the_reaper()` is what it declares",
+    "a store of your own that declares `Durability::Persistent`, `health_verified()`, \
+     `serves_the_reaper()` or `lists_parked_tasks()` is what it declares",
     "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
     "forwarded headers are trusted only from the proxies named",
 ];

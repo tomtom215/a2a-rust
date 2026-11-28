@@ -158,6 +158,10 @@ impl TaskStore for AuditedTaskStore {
         self.inner.health_verified()
     }
 
+    fn lists_parked_tasks(&self) -> bool {
+        self.inner.lists_parked_tasks()
+    }
+
     fn parked_tasks<'a>(
         &'a self,
         after: Option<&'a crate::store::ParkedTask>,

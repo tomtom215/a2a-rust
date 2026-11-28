@@ -324,12 +324,15 @@ impl AuthFailureThrottle {
             .is_some_and(|f| f.window == window && f.count >= self.config.max_failures);
         if throttled {
             let retry_after = self.config.window_secs - now % self.config.window_secs;
-            return Err(A2aError::rate_limited(
-                format!(
-                    "too many failed authentication attempts from this peer; \
-                     retry in {retry_after}s"
+            // Refused before the credential is checked: nothing was done.
+            return Err(a2a_protocol_types::acceptance::refused_before_work(
+                A2aError::rate_limited(
+                    format!(
+                        "too many failed authentication attempts from this peer; \
+                         retry in {retry_after}s"
+                    ),
+                    Duration::from_secs(retry_after),
                 ),
-                Duration::from_secs(retry_after),
             ));
         }
         Ok(())

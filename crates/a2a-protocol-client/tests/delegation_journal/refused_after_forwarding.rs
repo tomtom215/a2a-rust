@@ -32,7 +32,7 @@ content-length: 78\r\nconnection: close\r\n\r\n\
 
 /// A relay to `upstream` that answers each request with `reply` once the
 /// child has run.
-async fn replying(upstream: SocketAddr, reply: &'static [u8]) -> SocketAddr {
+pub(super) async fn replying(upstream: SocketAddr, reply: &'static [u8]) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
@@ -48,7 +48,12 @@ async fn replying(upstream: SocketAddr, reply: &'static [u8]) -> SocketAddr {
 /// `reply`; the error, and checks that one child ran, the grant stayed
 /// reserved and the record open.
 async fn start_through(reply: &'static [u8]) -> ClientError {
-    let client = client_for(replying(serve().await, reply).await);
+    start_with(client_for(replying(serve().await, reply).await)).await
+}
+
+/// [`start_through`] with a client of the caller's: its relay is the caller's
+/// too.
+pub(super) async fn start_with(client: Arc<a2a_protocol_client::A2aClient>) -> ClientError {
     let journal: Arc<dyn DelegationJournal> = Arc::new(InMemoryDelegationJournal::new());
     let parent = BudgetHandle::start(&Budget::new().with_meter("tokens", 100).unwrap());
     let grant = parent

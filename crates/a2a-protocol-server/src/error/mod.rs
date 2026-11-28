@@ -260,10 +260,15 @@ impl ServerError {
     #[must_use]
     pub(crate) fn not_retry_safe(self) -> Self {
         match self {
-            Self::Protocol(e) if e.is_unavailable() => Self::Protocol(match e.data {
-                Some(data) => A2aError::with_data(e.code, e.message, data),
-                None => A2aError::new(e.code, e.message),
-            }),
+            // The mark of a refusal before any work goes too: this error
+            // may follow work.
+            Self::Protocol(e) if e.is_unavailable() => {
+                let e = a2a_protocol_types::acceptance::without_mark(e);
+                Self::Protocol(match e.data {
+                    Some(data) => A2aError::with_data(e.code, e.message, data),
+                    None => A2aError::new(e.code, e.message),
+                })
+            }
             other => other,
         }
     }
@@ -349,7 +354,12 @@ impl ServerError {
             // treated a full server as a permanent failure (audit H1). The
             // gRPC dispatcher maps it to RESOURCE_EXHAUSTED, HTTP+JSON to 503
             // with `Retry-After`.
-            Self::Overloaded(msg) => A2aError::rate_limited(msg.clone(), OVERLOAD_RETRY_AFTER),
+            // Every `Overloaded` is raised before the request stored or ran
+            // anything (each site says why), so it is marked as such: the one
+            // refusal a client may read as proof the work was not accepted.
+            Self::Overloaded(msg) => a2a_protocol_types::acceptance::refused_before_work(
+                A2aError::rate_limited(msg.clone(), OVERLOAD_RETRY_AFTER),
+            ),
             // No A2A code means "stopped by an operator" either; the message
             // says so, the HTTP and gRPC bindings answer 503/UNAVAILABLE, and
             // an `ErrorInfo` detail with reason `HALTED` says it on every

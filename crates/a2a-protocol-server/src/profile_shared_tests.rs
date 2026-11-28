@@ -206,7 +206,8 @@ fn process_local_stores_are_accepted_when_the_task_store_is_not_shared() {
                 "t", "alice",
             )]))
             .with_halt_store(InMemoryHaltStore::new())
-            .with_lease_store(InMemoryLeaseStore::new()),
+            .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(crate::store::InMemoryTurnClaims::new()),
     );
 }
 

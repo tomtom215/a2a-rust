@@ -817,6 +817,18 @@ read `cargo deny check advisories` after the update, not before.
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-11-28, relayed by the maintainer from an outside review of this branch.** Three behaviour changes
+  are accepted, each subject to its regression test and a compatibility note: (1) a renewal-only operation
+  does not report success when it renewed nothing (register X2-21); (2) a message the client finds invalid
+  may be refused before a journal record is written, budget and journal staying consistent (X2-19,
+  `tests/delegation_journal/records.rs`); (3) `TooManyPendingRequests` may be retried for a call that is not
+  idempotent only where it was refused before any frame was queued, within the retry budget and backoff
+  (`retry/limits_tests.rs`, the cap's two tests). D-3 to D-6 stay open; their content, options and
+  implications are in triage §8a. The review also asked whether a `429`, a `503` with `Retry-After` or a
+  `RetryInfo` proves a send was not accepted: it does not, and X2-23 narrows the proof to this SDK's typed
+  mark. That is the conservative reading of the maintainer's own D-1 rule ("a refusal must prove the work
+  was not accepted"); it is a behaviour change for peers that are not this SDK, and the maintainer may
+  reverse it. The same day the maintainer decided D-1's revision and D-2 (as ENG-02b/02c; triage §8).
 - **2026-11-25, the plan of record and its fourteen decisions** (`docs/program/README.md` §4 has each with
   its reason; `docs/program/status.json` carries them for `plan_check.py`). The maintainer approved the plan
   and accepted every recommendation:

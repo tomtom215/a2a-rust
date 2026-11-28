@@ -44,6 +44,35 @@ fn only_an_internal_error_is_withheld() {
     assert_eq!(invalid.message, "name is required", "the caller's to read");
 }
 
+/// The mark of a refusal before any work survives the withholding, and
+/// nothing else in `data` does; an executor's failure keeps no mark.
+#[test]
+fn the_mark_of_a_refusal_before_work_is_kept_and_nothing_else() {
+    use a2a_protocol_types::acceptance::{is_not_accepted, refused_before_work};
+    let mut refused = refused_before_work(A2aError::with_data(
+        ErrorCode::InternalError,
+        format!("limit for {SECRET}"),
+        serde_json::json!({ "url": SECRET }),
+    ));
+    withhold(&mut refused);
+    assert!(is_not_accepted(&refused), "{refused:?}");
+    let data = refused
+        .data
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert!(!data.contains("hunter2"), "{data}");
+    assert!(!refused.message.contains("hunter2"), "{}", refused.message);
+
+    let mut unmarked = A2aError::internal("x");
+    withhold(&mut unmarked);
+    assert!(unmarked.data.is_none());
+
+    let mut failed = refused_before_work(A2aError::internal("after work"));
+    withhold_for_task(&mut failed, &"t".into(), false);
+    assert!(!is_not_accepted(&failed), "{failed:?}");
+}
+
 #[test]
 fn only_an_a2a_errors_text_is_withheld() {
     let withheld = ServerError::Protocol(A2aError::internal(SECRET)).withheld();
