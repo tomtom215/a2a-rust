@@ -402,7 +402,7 @@ prevent.
 | TCK conformance | `crates/a2a-protocol-types/tests/tck_wire_format.rs` | `cargo test -p a2a-protocol-types --test tck_wire_format` |
 | Property-based tests | `crates/a2a-protocol-types/tests/proptest_types.rs` | `cargo test -p a2a-protocol-types --test proptest_types` |
 | Corpus-based JSON tests | `crates/a2a-protocol-types/tests/corpus_json.rs` | `cargo test -p a2a-protocol-types --test corpus_json` |
-| Mutation tests | `.github/workflows/mutants.yml` + `.config/nextest.toml` (the root `mutants.toml` is **not** read — see below) | `cargo mutants -p <crate> --test-tool=nextest --all-features` |
+| Mutation tests | `.github/workflows/mutants.yml` + `.config/nextest.toml` (no cargo-mutants config file — see below) | `cargo mutants -p <crate> --test-tool=nextest --all-features` |
 | End-to-end examples | `examples/echo-agent`, `examples/agent-team`, `examples/multi-lang-team`, `examples/rig-agent`, `examples/genai-agent`, `examples/incident-response` | `cargo run -p echo-agent` |
 | Benchmarks | `crates/*/benches/` | `cargo bench` |
 
@@ -481,14 +481,14 @@ apply, and that file kills any single test at 45 seconds — without it a mutant
 that makes a test *hang* rather than fail is reported `TIMEOUT`, which the
 score counts in neither the numerator nor the denominator.
 
-**Configuration is not where it looks like it is.** There is a `mutants.toml` at
-the workspace root and cargo-mutants 27.1.0 does not read it — it discovers
-`.cargo/mutants.toml`. Its `examine_globs`, `exclude_globs` and timeout settings
-have never applied to a run; generated protobuf code is mutated like any other
-source, and the per-mutant timeout is the tool's default 5x baseline with no
-cap. The file's own header carries the two proofs, `ROADMAP.md` carries the plan
-for activating it, and what actually configures a sweep is the command line in
-`.github/workflows/mutants.yml` plus `.config/nextest.toml`.
+**What configures a sweep** is the command line in
+`.github/workflows/mutants.yml`, which passes `--no-config` so no
+`.cargo/mutants.toml` can change it, plus `.config/nextest.toml` (the per-test
+kill and the `mutation` profile's test filter). There is no cargo-mutants config
+file: generated protobuf code is mutated like any other source, and the
+per-mutant timeout is the tool's default 5x baseline with no cap. The root
+`mutants.toml` that was never read was retired 2026-11-28; its history is in
+`book/src/reference/mutation-history/gate-defects.md`.
 
 **Zero surviving mutants is the standard**, enforced at two different
 scopes. Know which one applies to you:

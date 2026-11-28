@@ -582,22 +582,6 @@ jobs:
       #     registered with that reason in
       #     `scripts/action_gate_exemptions.txt`, where an entry that stops
       #     naming a real step fails this gate.
-      # `mutants.toml` sits at the repository root; cargo-mutants reads
-      # `.cargo/mutants.toml`. Every exclusion, timeout and test-arg in it
-      # governs nothing, and the file's own banner says so — as prose, which
-      # does not re-measure itself. The moment `.cargo/mutants.toml` appears,
-      # that banner becomes a confident and wrong description of what the
-      # mutation gate measures, and the mutation gate prints a percentage this
-      # repository publishes.
-      #
-      # It also carries `cap_timeout` and `jobs`, which cargo-mutants 27.1.0
-      # rejects outright, so moving the file as it stands does not narrow the
-      # sweep — it stops every shard before it lists a mutant. This gate holds
-      # both halves: the status claim, and the keys that make the move more
-      # than a copy.
-      - name: mutants.toml says what it is
-        run: python3 scripts/check_mutants_config.py
-
       - name: Gate inventory is complete
         run: ./scripts/check_gate_inventory.sh
 

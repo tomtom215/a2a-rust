@@ -169,11 +169,6 @@ revert_all() {
     rm -f crates/a2a-protocol-types/src/gate_probe_model.gguf
     git rm -q --cached --ignore-unmatch crates/a2a-protocol-types/src/gate_probe_model.gguf \
         2>/dev/null || true
-    # The `mutants_config` injection's copy, and the directory it needed.
-    # `rmdir` and not `rm -rf`: if `.cargo/` ever holds a real config.toml,
-    # removing it would be the injection doing damage rather than undoing it.
-    rm -f .cargo/mutants.toml
-    rmdir .cargo 2>/dev/null || true
     if [ -n "$PACKAGE_CLONE" ]; then
         rm -rf "$PACKAGE_CLONE"
         PACKAGE_CLONE=""
@@ -370,8 +365,6 @@ injection_for() {
             echo "mutation_scope" ;;
         "./scripts/check_gate_inventory.sh")
             echo "gate_inventory" ;;
-        *"check_mutants_config.py"*)
-            echo "mutants_config" ;;
         "./scripts/check_benchmark_prose.sh")
             echo "benchmark_prose" ;;
         "./scripts/check_book_code.sh")
@@ -646,10 +639,6 @@ expected_marker() {
         # inventory drift — a job somebody added in the same branch, say — is
         # INCONCLUSIVE rather than counted as proof of this one.
         gate_inventory)   echo "Gate probe (unregistered action)" ;;
-        # The effective-config half specifically, not the headline. A run that
-        # went red because the banner had been edited would prove a different
-        # claim than the one this injection makes.
-        mutants_config)   echo ".cargo/mutants.toml is in effect and carries key(s) cargo-mutants rejects" ;;
         timeout_nesting)  echo "push_delivery_timeout / HttpPushSender" ;;
         pg_retry_unwrapped) echo "outside pg_retry::retry or checked" ;;
         doctest)          echo "gate probe: injected doctest failure" ;;
@@ -1153,28 +1142,6 @@ if s.count(old) != 1:
     sys.exit(f"expected exactly one ci.yml push trigger; found {s.count(old)}")
 p.write_text(s.replace(old, "  pull_request:"))
 PY
-            ;;
-        mutants_config)
-            # Make the root config effective without touching it: copy it to
-            # the location cargo-mutants actually reads. That is the defect
-            # verbatim — the file becomes live, `cap_timeout` and `jobs` come
-            # with it, and every mutation shard would abort on `unknown field`
-            # while the banner in the root file still says nothing here is in
-            # effect.
-            #
-            # A copy rather than a move, and no edit to mutants.toml, because
-            # the gate must object to the *situation* and not to a defect
-            # written into the text it reads. `revert_all` removes the copy and
-            # the directory; neither is tracked, so `git checkout HEAD --`
-            # could not.
-            if [ -e .cargo/mutants.toml ]; then
-                printf 'mutants_config: .cargo/mutants.toml already exists — refusing to\n' >&2
-                printf 'overwrite it. The repository has grown a real cargo-mutants config;\n' >&2
-                printf 'this injection needs rewriting against whatever it now contains.\n' >&2
-                return 1
-            fi
-            mkdir -p .cargo
-            cp mutants.toml .cargo/mutants.toml
             ;;
         gate_inventory)
             # A blocking `uses:` step nothing has registered — the exact hole

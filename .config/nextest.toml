@@ -78,9 +78,9 @@
 #   Ceiling — cargo-mutants must not kill nextest first, or the outcome is a
 #     TIMEOUT again. Its budget is 5.0x the baseline with no cap: `Auto-set test
 #     timeout to 328s` and `334s` on the two runs above. Note that this is the
-#     tool's *default*, not what `mutants.toml` says — that file is never read,
-#     which is the other finding this investigation turned up and which the
-#     file's own header now documents. 60s fires first with wide margin, and
+#     tool's *default*: the root `mutants.toml` that said otherwise was never
+#     read, the other finding of this investigation (retired 2026-11-28; the
+#     workflow passes `--no-config`). 60s fires first with wide margin, and
 #     would still fire if a shard's baseline came in several times faster.
 #
 # If a legitimate test ever trips this, raise the period rather than removing

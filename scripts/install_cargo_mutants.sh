@@ -147,7 +147,16 @@ if ! patch -d "$src" -p1 --forward --fuzz=0 --no-backup-if-mismatch --quiet < "$
 fi
 
 cargo install --locked --force --path "$src"
-cargo install --locked cargo-nextest --version "$CARGO_NEXTEST_VERSION"
-
 bin_dir="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin"
+# A nextest already installed at the pinned version (scripts/ci/install_nextest.sh
+# puts one there from its checked archive) is kept; any other version is replaced.
+# `cargo install` without `--force` refuses an existing binary of any version,
+# which ended this script after the cargo-mutants build (2026-11-28).
+if "$bin_dir/cargo-nextest" nextest --version 2>/dev/null | head -n 1 \
+     | grep -Eq "^cargo-nextest ${CARGO_NEXTEST_VERSION//./\\.}( |$)"; then
+    echo "install_cargo_mutants: cargo-nextest $CARGO_NEXTEST_VERSION already installed"
+else
+    cargo install --locked --force cargo-nextest --version "$CARGO_NEXTEST_VERSION"
+fi
+
 self_test "$bin_dir/cargo-mutants"

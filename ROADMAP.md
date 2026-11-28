@@ -1007,44 +1007,16 @@ This is the category most worth clearing before any external review.
   which is indistinguishable from a clean file. `scripts/preflight.sh` runs the
   CI gates locally; a live Postgres and `--run-ignored all` are required or
   every Postgres mutant survives for want of a database.
-* **`mutants.toml` is not read by cargo-mutants, and never has been.** Found
-  2026-08-14 while chasing the `destroy` timeout above. cargo-mutants 27.1.0
-  discovers `.cargo/mutants.toml`; this repository's file is at the root.
-  Individual keys were already documented as "silently ignored" — `test_tool`,
-  `profile`, `exclude_re` each carry a note saying so — but the cause was never
-  per-key. Two independent proofs, both in the file's own banner: `cargo mutants
-  -p a2a-protocol-types --all-features --list` lists 155 mutants under
-  `src/proto/`, the exact path `exclude_globs` claims to exclude, and the count
-  is identical under `--no-config`; and `cargo mutants --config mutants.toml`
-  aborts with `unknown field 'cap_timeout'`, so a discovered file would fail
-  every sweep rather than configure it.
-
-  What that means in practice, all measured the same day: the per-mutant budget
-  is cargo-mutants' default **5.0x baseline with no cap** (`baseline 65s test` →
-  `Auto-set test timeout to 328s`; 328 > the 300 `cap_timeout` claims, which
-  settles it independently of the multiplier), and **generated protobuf code is
-  mutated**, its mutants inside every score this project has published. Only the
-  `mutants-incremental` job passes `--timeout 300` on the command line, so the
-  PR gate is capped and the full sweep is not.
-
-  **Deliberately not fixed for 0.8.** Activating it changes what the sweep
-  measures — 155 fewer mutants in `a2a-protocol-types`, the only crate with a
-  `src/proto/`, and a budget cut from ~328s to 195s that is close to the ~120s
-  which previously reported trivial mutants as TIMEOUT. That needs a sweep to
-  land on, not a
-  tail-of-release edit, and it would make the number non-comparable with every
-  row of the mutation history until re-measured. The one thing `cap_timeout`
-  existed to prevent — a hung mutant burning the job timeout — is now handled
-  better a layer down, by the 45s per-test kill in `.config/nextest.toml`, which
-  bounds the hang *and* names the test.
-
-  When it is done: move the file to `.cargo/mutants.toml`, delete `cap_timeout`
-  first or nothing runs, re-measure with `--list` before and after so the scope
-  change is a number rather than an assumption, and record the new baseline as
-  its own row. Worth pairing with a check that the config is actually loaded —
-  the repository already treats "is this gate pointed at what it claims to
-  cover?" as a separate question from "can this gate fail?"
-  (`scripts/check_mutation_scope.sh`), and this is the same question again.
+* **~~`mutants.toml` is not read by cargo-mutants, and never has been.~~
+  Retired 2026-11-28 (FND-08).** The root file and its checker are deleted;
+  every `cargo mutants` invocation passes `--no-config`, so the workflow's
+  command line is the whole configuration. The findings (generated protobuf
+  code is mutated; the full sweep's per-mutant budget is the default 5.0x
+  baseline, uncapped) and the measurements are in
+  `book/src/reference/mutation-history/gate-defects.md`. Still open, as its own
+  measured change: whether to exclude `src/proto/` (155 mutants in
+  `a2a-protocol-types`), re-measured with `--list` before and after and recorded
+  as a new baseline row.
 * **~~The blocking send path's post-executor drain has no bound.~~ Done
   2026-09-10** — bounded by `HandlerLimits::executor_drain_timeout` (default
   5 s). The answer when it elapses is the task as collected so far — exactly

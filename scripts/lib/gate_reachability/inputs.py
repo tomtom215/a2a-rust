@@ -66,11 +66,6 @@ GATE_INPUTS: list[tuple[str, list[str]]] = [
                                    "scripts/lib/ci_gates.sh",
                                    "scripts/lib/ci_gate_audit.sh",
                                    "scripts/action_gate_exemptions.txt"]),
-    # `.cargo/mutants.toml` is deliberately absent from this list: the gate's
-    # whole subject is whether that path exists, and a tracked-file table
-    # cannot describe a file whose absence is the thing being asserted.
-    (r"check_mutants_config\.py", ["mutants.toml",
-                                   ".github/workflows/mutants.yml"]),
     (r"check_cancellation_release\.py", ["crates/*/src/**/*.rs",
                                          "bindings/*/src/**/*.rs"]),
     (r"check_doc_escapes\.py", ["crates/*/src/**/*.rs", "bindings/*/src/**/*.rs",

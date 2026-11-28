@@ -37,7 +37,7 @@ impl HandlerLimits {
     ///
     /// Spelled as a saturating offset from the floor rather than the
     /// `self.max_id_length > MIN_MESSAGE_ID_LENGTH` it reads as, for the
-    /// reason `mutants.toml` records for `InMemoryTaskStore::evict`: `>`
+    /// reason the mutation history records for `InMemoryTaskStore::evict`: `>`
     /// mutates to `>=`, and at exactly the floor both arms return the same
     /// number, so the weakened operator is an *equivalent* mutant that no
     /// test can kill. The arithmetic below has no such form —

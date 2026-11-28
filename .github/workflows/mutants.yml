@@ -135,15 +135,11 @@ jobs:
     # GitHub-hosted runners.
     #
     # Raising a timeout is not free — a genuinely stuck job now burns four
-    # hours instead of two. ~~That is bounded in practice: `cap_timeout = 300`
-    # in mutants.toml kills any single mutant after five minutes, so a shard
-    # can be slow but not hung.~~ **False, and measured false on 2026-08-14:**
-    # cargo-mutants never reads that file (it looks for `.cargo/mutants.toml`),
-    # so there is no cap and the per-mutant budget is the tool's default 5x
-    # baseline. What actually bounds a shard is `.config/nextest.toml`, which
-    # nextest does read and which kills any single *test* at 60s (45s until
-    # 2026-10-29). That is a
-    # tighter bound than `cap_timeout` ever described, and it names the test.
+    # hours instead of two. What bounds a shard is `.config/nextest.toml`,
+    # which kills any single *test* at 60s and names it; cargo-mutants' own
+    # per-mutant budget here is its default 5x baseline, uncapped. (The
+    # `cap_timeout` once believed to cap it lived in a file cargo-mutants
+    # never read: book/src/reference/mutation-history/gate-defects.md.)
     #
     # Note what the table shows: runtime tracks *unviable* mutants more than
     # total ones. Shard 2/12 and shard 3/12 both had 180 mutants and differed
@@ -182,14 +178,11 @@ jobs:
     # immediately and the 14th was a genuine boundary gap, now covered. The
     # file is at 14/14.
     #
-    # The alternative was excluding these files in mutants.toml. That would
-    # have recorded 18 real, checkable mutants as permanently out of scope on
-    # the strength of a CI limitation — the same trade that put a blanket
-    # `**/mod.rs` exclusion in this project's config and silently exempted
-    # ~2,800 lines. Measuring them costs one service container. (Post-2026-08-14
-    # footnote: an exclusion there would not have taken effect anyway, since
-    # cargo-mutants never reads that file. The judgement was right for the
-    # wrong reason, which is worth knowing before trusting the next one.)
+    # The alternative was excluding these files. That would have recorded 18
+    # real, checkable mutants as permanently out of scope on the strength of
+    # a CI limitation — the same trade that once put a blanket `**/mod.rs`
+    # exclusion in this project's config and exempted ~2,800 lines.
+    # Measuring them costs one service container.
     services:
       postgres:
         image: postgres:18
@@ -609,17 +602,12 @@ jobs:
           # what made this gate vacuous; the next step asserts the layout
           # rather than trusting this comment.
           #
-          # ~~Per-mutant timeout is controlled via `cap_timeout` in
-          # mutants.toml (raised from 120 → 300 because the a2a-server
-          # baseline test suite alone takes ~60s on GitHub-hosted runners;
-          # at 3x the auto-computed timeout already exceeds 120, so the
-          # previous cap was masking real CAUGHT results as TIMEOUT).~~
-          # **Measured false 2026-08-14** — mutants.toml is never read, so the
-          # per-mutant budget here is cargo-mutants' default 5x baseline with
-          # no cap (`baseline 65s test` → `Auto-set test timeout to 328s`,
-          # above the 300 that file claims). The reasoning about ~60s baselines
-          # still explains why a tight cap was a bad idea; it just never
-          # applied. `.config/nextest.toml` is what bounds a hang now.
+          # No per-mutant cap: cargo-mutants' default 5x baseline
+          # (`baseline 65s test` → `Auto-set test timeout to 328s`, measured
+          # 2026-08-14); `.config/nextest.toml` bounds a hang per test.
+          # `--no-config`: this command line is the whole configuration. A
+          # `.cargo/mutants.toml`, the one path cargo-mutants reads, would
+          # otherwise change the sweep without a change here (FND-08).
           # `--run-ignored all` so the Postgres suite actually runs against
           # the service container above; without it those tests stay
           # `#[ignore]`d and every Postgres mutant survives for want of a
@@ -627,9 +615,7 @@ jobs:
           # No `--exclude-re`: the sweep now has no exclusions at all. See the
           # note in the `env:` block above for what was here and why deleting
           # the branch beat excluding the mutant. If one is ever needed again it
-          # belongs on the command line, not as `exclude_re` in mutants.toml —
-          # cargo-mutants 27.1.0 silently ignores that config key, exactly as it
-          # ignores `test_tool` and `profile`.
+          # belongs on the command line, where `--no-config` keeps it.
           #
           # `--all-features` is cargo-mutants' own flag, not the test
           # command's. Passed after `--` it reached only the test step, so each
@@ -673,6 +659,7 @@ jobs:
           # carries the same filter.
           # `--build-timeout 1800`: see the incremental job's invocation.
           cargo mutants -p ${{ matrix.crate }} \
+            --no-config \
             --output . \
             --build-timeout 1800 \
             --shard ${{ matrix.shard }} \
@@ -1171,7 +1158,7 @@ jobs:
               echo "# A live database. Without one the baseline itself fails, and"
               echo "# cargo-mutants stops before testing a single mutant."
               echo "export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres"
-              echo "cargo mutants -p <crate-name> --test-tool=nextest --profile=mutants \\"
+              echo "cargo mutants -p <crate-name> --no-config --test-tool=nextest --profile=mutants \\"
               echo "  --all-features -- --profile mutation --run-ignored all"
               echo '```'
             } >> /tmp/final-summary.md
@@ -1471,10 +1458,9 @@ jobs:
           set -o pipefail
           # `--in-diff` restricts mutants to functions whose lines were added or
           # changed in this PR's diff, so renames contribute nothing and only
-          # genuinely edited code is mutated. `--timeout 300` was written to
-          # match `cap_timeout` in mutants.toml; since that file is never read
-          # (measured 2026-08-14), this flag is the only per-mutant cap either
-          # job has, and only this job has it. Keep it.
+          # genuinely edited code is mutated. `--timeout 300` is the only
+          # per-mutant cap either job has, and only this job has it. Keep it.
+          # `--no-config`: see the full-sweep job.
           # `--shard K/N` partitions the in-diff mutant set across the matrix
           # so each runner tests roughly 1/N of the mutants and fits the timeout;
           # `--sharding round-robin` deals them out one at a time, so every
@@ -1495,6 +1481,7 @@ jobs:
           # longest. A capped build is reported TIMEOUT, which the gate step
           # lists as a warning naming the mutant. Both invocations carry it.
           cargo mutants --in-diff pr-src.diff \
+            --no-config \
             -p ${{ matrix.crate }} \
             --output . \
             --timeout 300 \
@@ -1666,7 +1653,7 @@ jobs:
               echo "# A live database. Without one the baseline itself fails, and"
               echo "# cargo-mutants stops before testing a single mutant."
               echo "export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres"
-              echo "cargo mutants --file <path-to-file> --test-tool=nextest --profile=mutants \\"
+              echo "cargo mutants --file <path-to-file> --no-config --test-tool=nextest --profile=mutants \\"
               echo "  --all-features -- --profile mutation --run-ignored all"
               echo '```'
               echo ""

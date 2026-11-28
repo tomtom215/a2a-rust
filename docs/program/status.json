@@ -516,8 +516,8 @@
    "gates": [],
    "release": "none",
    "breaking": false,
-   "status": "partial",
-   "landed": "branch claude/keen-volta-gl3nc2, 2026-11-28: S3 (no pull request yet)"
+   "status": "done",
+   "landed": "branch claude/keen-volta-gl3nc2, 2026-11-28: S3 and S9 (no pull request yet)"
   },
   {
    "id": "FND-09",

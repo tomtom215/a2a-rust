@@ -98,14 +98,13 @@ cargo mutants --list --workspace
 
 ### Configuration
 
-**There is a `mutants.toml` at the workspace root and cargo-mutants does not
-read it.** Measured 2026-08-14 against cargo-mutants 27.1.0, which discovers
-`.cargo/mutants.toml` rather than a root-level file. Nothing in it — the
-`examine_globs`, the `exclude_globs`, the timeout multiplier and cap — has ever
-applied to a run. Two proofs and the consequences are recorded in
-[Mutation Testing History](../../reference/mutation-history.md); the file's own
-header carries them too, and `ROADMAP.md` carries the plan for activating it
-(which changes both the scope and the timeout, so it needs a sweep of its own).
+**There is no cargo-mutants config file.** Every invocation in
+`.github/workflows/mutants.yml` passes `--no-config`, so the command line is the
+whole configuration. A root-level `mutants.toml` that cargo-mutants never read
+(it discovers `.cargo/mutants.toml`) was retired on 2026-11-28; its history is
+in [Mutation Testing History](../../reference/mutation-history.md). Activating a
+config, which would change both the scope and the timeout, needs a sweep of its
+own.
 
 Read that as: **generated protobuf code under `crates/*/src/proto/` is mutated
 like any other source**, and, in the full sweep, the per-mutant timeout is

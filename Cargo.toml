@@ -104,9 +104,10 @@ opt-level     = 3
 codegen-units = 1
 strip         = true
 
-# Build profile for cargo-mutants (selected via `profile = "mutants"` in
-# mutants.toml). Mutant runs rebuild + relink the mutated crate hundreds of
-# times; debuginfo dominates that cost and is useless there.
+# Build profile for cargo-mutants (selected by `--profile=mutants` on the
+# command line in .github/workflows/mutants.yml). Mutant runs rebuild and
+# relink the mutated crate hundreds of times; debuginfo dominates that cost and
+# is useless there.
 [profile.mutants]
 inherits = "dev"
 debug = "none"

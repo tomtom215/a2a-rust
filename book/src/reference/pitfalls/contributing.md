@@ -67,8 +67,8 @@ one as unfinished work.
 ### The config file a tool ignores is worse than no config file
 
 cargo-mutants 27.1.0 discovers `.cargo/mutants.toml`. This repository's
-`mutants.toml` is at the workspace root, so none of it — file globs, exclusions,
-timeout multiplier, cap — has ever applied to a run. It was believed to for
+`mutants.toml` sat at the workspace root until 2026-11-28, so none of it — file
+globs, exclusions, timeout multiplier, cap — ever applied to a run. It was believed to for
 months, and three of its keys had individually been written off as "silently
 ignored" without anyone asking why three unrelated keys would all misbehave.
 
