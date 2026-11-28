@@ -15,10 +15,10 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use a2a_protocol_types::error::A2aResult;
 
+mod memory;
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "sqlite")]
@@ -26,6 +26,7 @@ mod sqlite;
 #[cfg(test)]
 mod tests;
 
+pub use memory::InMemoryLeaseStore;
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresLeaseStore;
 #[cfg(feature = "sqlite")]
@@ -63,6 +64,11 @@ pub const fn deadline_lapsed(deadline_ms: i64, now_ms: i64) -> bool {
 ///   without a lease. The handler asks this, not `deadline`, when it decides
 ///   to stop a task.
 /// - [`release`](Self::release) deletes the lease.
+/// - [`expire`](Self::expire) is the reaper's commit point for a parked task
+///   whose lease lapsed: once it answers `true`, a renewal is refused until a
+///   grant replaces the lease (see its documentation).
+/// - [`pre_partition_leases`](Self::pre_partition_leases) counts leases
+///   granted before leases were keyed by partition, if the store can tell.
 /// - An error is an error: a store that cannot be read must not answer with
 ///   a deadline in the past, which would stop a child whose parent is alive.
 ///
@@ -216,6 +222,60 @@ pub trait LeaseStore: Send + Sync + 'static {
         Box::pin(async { Ok(0) })
     }
 
+    /// Marks `task`'s lease expired if its deadline is still `deadline_ms`
+    /// and has passed: the claim reaper's commit point before it cancels a
+    /// parked task whose lease lapsed (COR-08). Whether the lease is now
+    /// expired at that deadline, which it already was if an earlier look
+    /// marked it and did not finish the ending.
+    ///
+    /// The mark is tied to the deadline it expired, so it decides a race
+    /// with a renewal one way or the other: a renewal before it moves the
+    /// deadline, and this answers `false`; a renewal after it answers `false`
+    /// and moves nothing. A grant moves the deadline, so a lease granted
+    /// again (a continuation's) is not expired. An expired lease still reads
+    /// lapsed, is still listed by [`lapsed_leases`](Self::lapsed_leases) and
+    /// is deleted by [`release`](Self::release), once the ending is durable.
+    ///
+    /// The default has no commit point: it answers whether the lease has
+    /// lapsed, [`lapsed`](Self::lapsed), and marks nothing, so a renewal that
+    /// races the reaper can report success for a child the reaper then
+    /// cancels. The stores this crate ships override it.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    fn expire<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = deadline_ms;
+        Box::pin(async move { Ok(self.lapsed(tenant, task).await? == Some(true)) })
+    }
+
+    /// How many leases this store holds that were granted before leases
+    /// were kept under the task's partition (2026-11-26): `None` when the
+    /// store cannot tell, which is the default.
+    ///
+    /// Such a lease is keyed by the tenant alone. On a handler that does not
+    /// isolate callers the two keys are the same and nothing changed; on one
+    /// that does, the lease is under a key no request now asks for, and its
+    /// task's partition cannot be read from it. So the handler's
+    /// [`readiness`](crate::RequestHandler::readiness) answers
+    /// `"pre_partition_leases"` while this is above zero, and the leases must
+    /// be drained before the upgrade (see ADR 0020's amendment). A store that
+    /// answers `None` is not checked, and the handler says so once.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    fn pre_partition_leases(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Up to `limit` leases, in every tenant, whose deadline has passed at
     /// `now_ms`, in a fixed order: the most recently lapsed first, then by
     /// tenant and task. With `after`, the list starts after that lease in this
@@ -296,115 +356,5 @@ impl LapsedLease {
             &self.tenant,
             &self.task_id,
         )
-    }
-}
-
-/// `(ttl_ms, deadline_ms)` by `(tenant, task)`.
-type Leases = HashMap<(String, String), (i64, i64)>;
-
-/// Leases kept in memory, shared by every handler holding a clone.
-#[derive(Debug, Clone, Default)]
-pub struct InMemoryLeaseStore {
-    leases: Arc<Mutex<Leases>>,
-}
-
-impl InMemoryLeaseStore {
-    /// An empty store.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn map(&self) -> std::sync::MutexGuard<'_, Leases> {
-        self.leases.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl LeaseStore for InMemoryLeaseStore {
-    fn is_process_local(&self) -> bool {
-        true
-    }
-
-    fn grant<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        ttl_ms: i64,
-        deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.map()
-            .insert((tenant.to_owned(), task.to_owned()), (ttl_ms, deadline_ms));
-        Box::pin(async { Ok(()) })
-    }
-
-    fn renew<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        now_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
-        let renewed = self
-            .map()
-            .get_mut(&(tenant.to_owned(), task.to_owned()))
-            .map(|(ttl, deadline)| *deadline = now_ms.saturating_add(*ttl))
-            .is_some();
-        Box::pin(async move { Ok(renewed) })
-    }
-
-    fn deadline<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<i64>>> + Send + 'a>> {
-        let deadline = self
-            .map()
-            .get(&(tenant.to_owned(), task.to_owned()))
-            .map(|(_, deadline)| *deadline);
-        Box::pin(async move { Ok(deadline) })
-    }
-
-    fn release<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.map().remove(&(tenant.to_owned(), task.to_owned()));
-        Box::pin(async { Ok(()) })
-    }
-
-    fn sweep(
-        &self,
-        now_ms: i64,
-        lapsed_for_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + '_>> {
-        let cutoff = now_ms.saturating_sub(lapsed_for_ms);
-        let mut leases = self.map();
-        let before = leases.len();
-        leases.retain(|_, (_, deadline)| *deadline >= cutoff);
-        let swept = u64::try_from(before - leases.len()).unwrap_or(u64::MAX);
-        drop(leases);
-        Box::pin(async move { Ok(swept) })
-    }
-
-    fn lapsed_leases<'a>(
-        &'a self,
-        now_ms: i64,
-        after: Option<&'a LapsedLease>,
-        limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<LapsedLease>>> + Send + 'a>> {
-        let mut lapsed: Vec<LapsedLease> = self
-            .map()
-            .iter()
-            .filter(|(_, (_, deadline))| deadline_lapsed(*deadline, now_ms))
-            .map(|((tenant, task_id), (_, deadline))| LapsedLease {
-                tenant: tenant.clone(),
-                task_id: task_id.clone(),
-                deadline_ms: *deadline,
-            })
-            .filter(|lease| after.is_none_or(|after| lease.order_key() > after.order_key()))
-            .collect();
-        lapsed.sort_unstable_by(|a, b| a.order_key().cmp(&b.order_key()));
-        lapsed.truncate(limit);
-        Box::pin(async move { Ok(lapsed) })
     }
 }

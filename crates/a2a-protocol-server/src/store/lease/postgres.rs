@@ -29,6 +29,28 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_leases (
     PRIMARY KEY (tenant, task_id)
 )";
 
+/// The deadline `LeaseStore::expire` marked (COR-08). Added to a table made
+/// before it; a 0.16.0 replica's statements name their columns, and leave
+/// it alone, and any deadline one of them writes voids the mark.
+const ADD_EXPIRED_SQL: &str =
+    "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS expired_deadline_ms BIGINT";
+
+/// Which key a row was granted under: 2 for the task's partition (since
+/// 2026-11-26), NULL for a row a 0.16.0 replica granted under the tenant
+/// alone (`LeaseStore::pre_partition_leases`).
+const ADD_KEY_VERSION_SQL: &str =
+    "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS key_version SMALLINT";
+
+/// Finds the rows a 0.16.0 replica granted without reading the others, so
+/// the readiness probe that counts them costs a lookup, not a scan.
+const CREATE_PRE_PARTITION_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS a2a_leases_pre_partition
+    ON a2a_leases (tenant) WHERE key_version IS NULL";
+
+/// The reaper's list (`LAPSED_LEASES_SQL`) reads this in its own order, so a
+/// look neither scans nor sorts the table.
+const CREATE_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS a2a_leases_deadline
+    ON a2a_leases (deadline_ms DESC, tenant, task_id)";
+
 /// The database's clock in whole milliseconds since the Unix epoch.
 macro_rules! now_ms {
     () => {
@@ -54,20 +76,35 @@ macro_rules! deadline_after {
 }
 
 const GRANT_SQL: &str = concat!(
-    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms)
+    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version)
     VALUES ($1, $2, $3, ",
     deadline_after!("$3::bigint"),
-    ")
+    ", 2)
     ON CONFLICT (tenant, task_id) DO UPDATE
-    SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms"
+    SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms,
+        expired_deadline_ms = NULL, key_version = 2"
 );
 
 const RENEW_SQL: &str = concat!(
     "UPDATE a2a_leases SET deadline_ms = ",
     deadline_after!("ttl_ms"),
     "
-    WHERE tenant = $1 AND task_id = $2"
+    WHERE tenant = $1 AND task_id = $2
+      AND expired_deadline_ms IS DISTINCT FROM deadline_ms"
 );
+
+/// Marks the lease expired at its deadline, if that is still `$3` and has
+/// passed on the database's clock (`LeaseStore::expire`).
+const EXPIRE_SQL: &str = concat!(
+    "UPDATE a2a_leases SET expired_deadline_ms = deadline_ms
+    WHERE tenant = $1 AND task_id = $2 AND deadline_ms = $3 AND ",
+    now_ms!(),
+    " > deadline_ms"
+);
+
+/// The rows a 0.16.0 replica granted, keyed by the tenant alone: it names
+/// the columns it writes and so leaves `key_version` NULL.
+const PRE_PARTITION_SQL: &str = "SELECT count(*) FROM a2a_leases WHERE key_version IS NULL";
 
 /// Whether the deadline has passed: it holds through its own millisecond,
 /// as [`deadline_lapsed`](super::deadline_lapsed) does.
@@ -95,14 +132,22 @@ const SWEEP_SQL: &str = concat!(
     " - $1"
 );
 
-/// The leases whose deadline has passed on the database's clock, the most
-/// recently lapsed first, after `$1`..`$3` when they are given
-/// (`LeaseStore::lapsed_leases`).
-const LAPSED_LEASES_SQL: &str = concat!(
+/// The first page of leases whose deadline has passed on the database's
+/// clock, the most recently lapsed first (`LeaseStore::lapsed_leases`), read
+/// along `a2a_leases_deadline` in its order.
+const LAPSED_HEAD_SQL: &str = concat!(
     "SELECT tenant, task_id, deadline_ms FROM a2a_leases WHERE ",
     now_ms!(),
-    " > deadline_ms AND ($1::BIGINT IS NULL OR deadline_ms < $1 ",
-    "OR (deadline_ms = $1 AND (tenant, task_id) > ($2::TEXT, $3::TEXT))) ",
+    " > deadline_ms ORDER BY deadline_ms DESC, tenant, task_id LIMIT $1"
+);
+
+/// The page after a lease whose deadline is `$1`: `deadline_ms <= $1` is an
+/// index condition, so the scan starts at that lease.
+const LAPSED_AFTER_SQL: &str = concat!(
+    "SELECT tenant, task_id, deadline_ms FROM a2a_leases WHERE ",
+    now_ms!(),
+    " > deadline_ms AND deadline_ms <= $1 ",
+    "AND (deadline_ms < $1 OR (tenant, task_id) > ($2::TEXT, $3::TEXT)) ",
     "ORDER BY deadline_ms DESC, tenant, task_id LIMIT $4"
 );
 
@@ -120,9 +165,18 @@ impl PostgresLeaseStore {
     ///
     /// [`A2aError::internal`] if the table cannot be created.
     pub async fn from_pool(pool: PgPool) -> A2aResult<Self> {
-        crate::store::pg_schema::apply(&pool, &[CREATE_TABLE_SQL])
-            .await
-            .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
+        crate::store::pg_schema::apply(
+            &pool,
+            &[
+                CREATE_TABLE_SQL,
+                ADD_EXPIRED_SQL,
+                ADD_KEY_VERSION_SQL,
+                CREATE_INDEX_SQL,
+                CREATE_PRE_PARTITION_INDEX_SQL,
+            ],
+        )
+        .await
+        .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
         Ok(Self { pool })
     }
 }
@@ -278,6 +332,42 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
+    fn expire<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            // Retried: marking the same deadline again changes nothing.
+            let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                sqlx::query(EXPIRE_SQL)
+                    .bind(tenant)
+                    .bind(task)
+                    .bind(deadline_ms)
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(|e| failed("expire", &e))?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn pre_partition_leases(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+        Box::pin(async move {
+            // Retried: a read.
+            let (count,): (i64,) =
+                crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                    sqlx::query_as(PRE_PARTITION_SQL).fetch_one(&self.pool)
+                })
+                .await
+                .map_err(|e| failed("read", &e))?;
+            Ok(Some(u64::try_from(count).unwrap_or(0)))
+        })
+    }
+
     fn lapsed_leases<'a>(
         &'a self,
         _now_ms: i64,
@@ -287,17 +377,28 @@ impl LeaseStore for PostgresLeaseStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         Box::pin(async move {
             // Retried: a read.
-            let rows: Vec<(String, String, i64)> =
-                crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
-                    sqlx::query_as(LAPSED_LEASES_SQL)
-                        .bind(after.map(|a| a.deadline_ms))
-                        .bind(after.map(|a| a.tenant.as_str()))
-                        .bind(after.map(|a| a.task_id.as_str()))
-                        .bind(limit)
-                        .fetch_all(&self.pool)
-                })
-                .await
-                .map_err(|e| failed("read", &e))?;
+            let read = match after {
+                None => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(LAPSED_HEAD_SQL)
+                            .bind(limit)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+                Some(after) => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(LAPSED_AFTER_SQL)
+                            .bind(after.deadline_ms)
+                            .bind(after.tenant.as_str())
+                            .bind(after.task_id.as_str())
+                            .bind(limit)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+            };
+            let rows: Vec<(String, String, i64)> = read.map_err(|e| failed("read", &e))?;
             Ok(super::lapsed_rows(rows))
         })
     }

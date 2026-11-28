@@ -47,6 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stores implement it; a store of your own that takes the default lists
   nothing, and a parked child of a dead parent then stays parked, as before.
 
+- **`LeaseStore::expire`** (COR-08): the reaper's commit point. It marks a
+  lease expired if its deadline is still the one the reaper read and has
+  passed; a renewal after it is refused and a grant voids it. The default has
+  no commit point (it answers whether the lease lapsed). **`LeaseStore::pre_partition_leases`**:
+  how many leases the store holds from before leases were keyed by partition,
+  `None` (the default) when it cannot tell. The SQL stores index the lapsed
+  list's order, and `SqliteLeaseStore::lapsed_many` reads every lease in one
+  statement (it inherited a statement per lease).
+
 - **`SqliteLeaseStore`** (feature `sqlite`, COR-09): leases of delegated tasks
   kept in a SQLite file, so the processes of one host can lease without
   PostgreSQL. Deadlines are the callers' times, read from that host's one clock;
@@ -80,13 +89,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A lease is kept under the task's partition** (COR-08): the tenant, and
   the caller when callers are isolated (the default with an authenticator),
-  as the task's turn claim is. It was the tenant alone. A lease granted
-  before the upgrade by a handler that isolates callers stays under the
-  tenant alone: a renewal that finds no lease under the partition renews that
-  one, so a replica not yet upgraded, which watches it there, does not stop a
-  child whose parent is renewing it during a rolling upgrade. The reaper does
-  not end a task parked behind such a lease (as before), and deletes the row
-  an hour after it lapses.
+  as the task's turn claim is. It was the tenant alone. **Action required if
+  you lease delegations through `PostgresLeaseStore` with callers isolated:**
+  nothing in a lease granted before says which caller's partition its task is
+  in, so it is not migrated; `readiness()` answers `pre_partition_leases`, and
+  `/ready` refuses traffic, while any remain. Drain leased delegations before
+  upgrading (the table is migrated in place; `SELECT count(*) FROM a2a_leases
+  WHERE key_version IS NULL` must be zero). A rolling upgrade under caller
+  isolation with live leases is not supported. A handler that shares tasks
+  across callers is unaffected. See ADR 0020's amendment.
 
 - **The claim reaper no longer calls `LeaseStore::sweep`** (COR-08). It deleted
   every lease row lapsed for more than an hour, whether or not a look had read
@@ -131,20 +142,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A parked child of a dead parent is stopped by its lease** (COR-08, E03
-  R8). A leased task parked at `input-required` or `auth-required` kept its
-  lease, and nothing read the deadline of a task no turn runs, so a child
-  whose parent died while it waited stayed parked for good. The claim reaper
-  now cancels it once its lease has lapsed: it takes the task's claim, runs
-  the executor's `cancel` hook, stores `canceled` with the cause
-  `lease-lapsed`, writes the ending to the log and the webhooks, and releases
-  the lease. The hook is given what is left of half the claim's time to live,
-  so it has returned or been dropped while the claim holds and no second
-  replica runs it again. Each look reads the most recently lapsed page and,
-  while that page is full, the next page of a walk through every lapsed
-  lease, so no number of rows it cannot act on hides a parked task, and no
-  row is deleted before a look has read it. It needs turn claims (the SQL
-  stores' own, or `with_turn_claims`); an idle replica's look makes one lease
-  statement, as before. Root halts still pass parked tasks by (register X2-7).
+  R8; register X2-8, X2-9, X2-10). A leased task parked at `input-required`
+  or `auth-required` kept its lease, and nothing read the deadline of a task
+  no turn runs, so a child whose parent died while it waited stayed parked for
+  good. The claim reaper's parked pass now cancels it once its lease has
+  lapsed, through the executor's `cancel` hook, with the cause
+  `lease-lapsed`, the ending logged and sent to the webhooks. It holds the
+  task's turn claim as a turn does, renewed, and stops on losing it; a
+  renewal before its commit point keeps the child and one after is refused; it
+  reads every lapsed lease in turn, a page at a time, and deletes no row
+  before reading it. The hook may run again on another replica if the first
+  dies or loses the claim mid-hook: make it idempotent. It needs turn claims
+  (the SQL stores' own, or `with_turn_claims`). Root halts still pass parked
+  tasks by (register X2-7).
+
+- **A dropped handler is not kept alive by a renewal in flight.** The turn
+  claims' renewer held the handler's claims across the store call, so a
+  handler dropped during a renewal outlived it by up to a claim time to live.
 
 - **A named in-memory SQLite database is no longer taken for a file.** The
   SQLite stores' `is_process_local` read only the name sqlx gives

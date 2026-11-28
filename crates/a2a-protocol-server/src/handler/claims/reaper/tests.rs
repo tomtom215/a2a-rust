@@ -264,6 +264,7 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         executor: idle(),
         queues: crate::streaming::EventQueueManager::new(),
         lapsed_cursor: super::LapsedCursor::default(),
+        callers_isolated: false,
         limits: crate::handler::limits::HandlerLimits::default(),
         metrics: Arc::clone(&claim_events) as Arc<dyn crate::metrics::Metrics>,
     };
@@ -354,6 +355,9 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         "nothing left to renew for an ended task"
     );
     assert!(leases.deadline(&tenant, &running).await.unwrap().is_some());
+    // NEW-h-s0-6: the parked pass, which reads every lapsed lease, deletes
+    // one of a task that is gone once it is past the margin.
+    reaper.look_parked().await.unwrap();
     assert_eq!(
         leases.deadline(&tenant, "left-behind").await.unwrap(),
         None,

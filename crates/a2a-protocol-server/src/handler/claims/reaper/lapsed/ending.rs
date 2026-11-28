@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+//! Under the claim: the commit point, the hook and the stored ending of one
+//! parked task whose lease lapsed (see the parent module).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use a2a_protocol_types::cancel_cause::CancelCause;
+use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
+use a2a_protocol_types::message::{Message, MessageId, MessageRole};
+use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
+
+use super::super::{HOOK_BUDGET, Reaper};
+use super::Ending;
+use crate::handler::ExecutorTurn;
+use crate::handler::messaging::terminal::TerminalTracking;
+use crate::request_context::RequestContext;
+use crate::store::LeaseStore;
+use crate::store::lease::LapsedLease;
+use crate::store::tenant::{CALLER_SEPARATOR, TenantContext};
+
+impl Reaper {
+    /// Cancels the task if it is parked, its lease is the one listed and it
+    /// is expired at the commit point; stops, writing nothing more, once
+    /// `lost` is cancelled.
+    pub(super) async fn cancel_parked(
+        &self,
+        leases: &dyn LeaseStore,
+        lease: &LapsedLease,
+        lost: &CancellationToken,
+        ttl: Duration,
+    ) -> Ending {
+        let task_id = lease.task_id.as_str();
+        let task = match self.task_store.get(&TaskId::new(task_id)).await {
+            Ok(Some(task)) => task,
+            // Gone (deleted, or purged by `parked_max_age`), or, keyed by the
+            // tenant alone on a handler that isolates callers, possibly a
+            // lease from before leases were keyed by partition.
+            Ok(None) if self.callers_isolated && !lease.tenant.contains(CALLER_SEPARATOR) => {
+                return Ending::Unresolved;
+            }
+            Ok(None) => return Ending::Nothing,
+            Err(_e) => {
+                trace_warn!(task_id, error = %_e, "parked task with a lapsed lease not read");
+                return Ending::Later;
+            }
+        };
+        if task.status.state.is_terminal() {
+            return Ending::Nothing;
+        }
+        if !task.status.state.is_interrupted() {
+            return Ending::Later;
+        }
+        // The commit point: expired at the deadline the list showed, or a
+        // renewal, a new grant or a release came first.
+        match leases
+            .expire(&TenantContext::partition(), task_id, lease.deadline_ms)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Ending::Later,
+            Err(_e) => {
+                trace_warn!(task_id, error = %_e, "lapsed lease not expired; the task stays parked");
+                return Ending::Later;
+            }
+        }
+        if !self
+            .run_cancel_hook(&task, lost, ttl.saturating_mul(HOOK_BUDGET))
+            .await
+        {
+            return Ending::Later;
+        }
+        // The claim's fence refuses the write if another replica holds the
+        // claim now; this stops before it when this replica knows already.
+        if lost.is_cancelled() {
+            return Ending::Later;
+        }
+        self.store_ending(task).await
+    }
+
+    /// Stores `task` canceled with the cause `lease-lapsed`, releases its
+    /// lease and announces the ending: whether that ending is still owed.
+    /// The terminal-state rule refuses the write if the task finished
+    /// meanwhile, and the claim's fence if the claim was taken over.
+    async fn store_ending(&self, task: Task) -> Ending {
+        let id = task.id.clone();
+        let mut ended = task;
+        ended.status = TaskStatus::with_timestamp(TaskState::Canceled);
+        crate::handler::cancel_cause::stamp_status(
+            &mut ended.status,
+            &ended.id,
+            &ended.context_id,
+            Some(CancelCause::LeaseLapsed),
+        );
+        if let Err(_e) = self.task_store.save_status_delta(&ended).await {
+            trace_warn!(task_id = %id, error = %_e, "parked task with a lapsed lease not ended");
+            return Ending::Later;
+        }
+        trace_warn!(task_id = %id, "lease lapsed; ended the parked task: canceled");
+        self.metrics
+            .on_lease(crate::metrics::control::lease::LAPSED);
+        self.release_lease(&id.0).await;
+        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            id.clone(),
+            ended.context_id.clone(),
+            ended.status,
+        ));
+        Ending::Ended {
+            owed: !self.announce(&id, &event).await,
+        }
+    }
+
+    /// Runs the executor's `cancel` hook for `task`, as `CancelTask` does for
+    /// a task no turn runs, for at most `budget`: whether the pass still owns
+    /// the claim afterwards. A hook that refuses, or does not return in time,
+    /// is logged and the task is canceled all the same (a lapse stops a
+    /// running turn without asking its executor either); once `lost` is
+    /// cancelled the hook's future is dropped and the pass stops. What the
+    /// hook writes goes to a live queue of the task if one is open, else
+    /// nowhere; the store's status is written by the caller.
+    async fn run_cancel_hook(
+        &self,
+        task: &Task,
+        lost: &CancellationToken,
+        budget: Duration,
+    ) -> bool {
+        let turn = ExecutorTurn::default();
+        turn.lapse_lease();
+        let writer = TerminalTracking::new(
+            self.queues.writer_for_cancel(&task.id).await,
+            Arc::new(turn),
+        );
+        let ctx = RequestContext::new(
+            Message::new(
+                MessageId::new(uuid::Uuid::new_v4().to_string()),
+                MessageRole::User,
+                vec![],
+            )
+            .with_task_id(task.id.clone())
+            .with_context_id(task.context_id.clone()),
+            task.id.clone(),
+            task.context_id.0.clone(),
+        );
+        tokio::select! {
+            biased;
+            () = lost.cancelled() => {
+                trace_warn!(task_id = %task.id, "the reaper lost the task's claim during its cancel hook; a later pass ends it");
+                false
+            }
+            hooked = tokio::time::timeout(budget, writer.cancel_with(&*self.executor, &ctx)) => {
+                match hooked {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_e)) => {
+                        trace_warn!(task_id = %task.id, error = %_e, "the executor's cancel hook failed; the task is canceled");
+                    }
+                    Err(_) => {
+                        trace_warn!(task_id = %task.id, "the executor's cancel hook did not return in time; the task is canceled");
+                    }
+                }
+                true
+            }
+        }
+    }
+}

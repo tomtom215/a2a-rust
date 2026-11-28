@@ -1248,25 +1248,25 @@
   "finding": "A parked child could lose its lapsed lease before any reaper look read it: a look read the 32 most recently lapsed leases, then swept every row lapsed over an hour, and rows a look cannot act on hid older ones",
   "blocker": "no",
   "basis": "reproduced",
-  "evidence": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs, end_lapsed_parked() and mod.rs look() at dd9d8e76: one newest-first page of BATCH, then sweep_leases(). Fixed in d50f7da1: LeaseStore::lapsed_leases pages with `after`, the reaper walks every lapsed lease (LapsedCursor) and deletes a row past the margin only once it has read its task. With the old shape put back, five of the seven lapsed_tests::walk tests fail (named in d50f7da1's message), among them more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended and a_parked_task_behind_pages_of_rows_a_look_cannot_act_on_is_reached."
+  "evidence": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs, end_lapsed_parked() and mod.rs look() at dd9d8e76: one newest-first page of BATCH, then sweep_leases(). Fixed in d50f7da1: LeaseStore::lapsed_leases pages with `after`, the reaper walks every lapsed lease (LapsedCursor) and deletes a row past the margin only once it has read its task. With the old shape put back, five of the seven lapsed_tests::walk tests fail (named in d50f7da1's message), among them more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended and a_parked_task_behind_pages_of_rows_a_look_cannot_act_on_is_reached. Revised 2026-11-28: the parked pass runs on its own loop with CONCURRENCY tasks at a time; LeaseStore::expire is the commit point, and a lease whose ending is not done (ownership lost, a failed write) stays for a later pass (lapsed_tests::walk, ::commit, ::persistent on SQLite and PostgreSQL)."
  },
  {
   "id": "X2-9",
   "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
   "status": "fixed (recorded 2026-11-27)",
-  "finding": "The reaper's cancel hook for a parked task could outlive the reaper's claim, so a second replica could take the claim and run the hook again",
+  "finding": "The reaper's cancel hook for a parked task could outlive the reaper's claim, which was taken for its time to live and not renewed, so a second replica could take the claim and run the hook again",
   "blocker": "no",
   "basis": "reproduced",
-  "evidence": "lapsed.rs at dd9d8e76: the claim was taken for its time to live and not renewed, and the hook was then given that whole time to live. Fixed in d50f7da1: the hook gets what is left of half of it, counted from before the claim was asked for. lapsed_tests::claim::a_second_reaper_does_not_run_the_hook_while_the_first_ones_runs fails with the old bound (the second reaper ran a hook: left 1, right 0) and passes with the fix."
+  "evidence": "handler/claims/reaper/lapsed.rs at dd9d8e76: the claim was taken for its time to live and not renewed. A first fix (d50f7da1) bounded the hook by half the time to live; the 2026-11-28 review called that a timing mitigation, and it is replaced: the reaper's claim is registered with the renewer (TurnClaims::hold_for_reaper), renewed while held, and its loss cancels a token the pass waits on, so the hook is dropped and nothing more is written. With the registration removed, four tests fail: lapsed_tests::claim::a_second_reaper_does_not_run_the_hook_while_the_first_ones_runs and persistent::{sqlite,postgres}::*_one_hook_across_two_replicas (the second replica ran a hook: left 1, right 0) and claim::a_pass_that_loses_the_claim_stops_and_a_later_one_ends_the_task (Canceled stored after the loss). The SDK does not run an external side effect once: a hook may run again after a replica dies or loses the claim (documented, ADR 0020)."
  },
  {
   "id": "X2-10",
   "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
   "status": "fixed (recorded 2026-11-27)",
-  "finding": "During a rolling upgrade, an upgraded replica's renewal did not reach a lease granted before leases moved under the task's partition, so a replica not yet upgraded could stop a child whose parent was renewing it",
+  "finding": "Leases granted before leases moved under the task's partition were silently unprotected on a handler that isolates callers: no request asks for them by their old key",
   "blocker": "no",
   "basis": "reproduced",
-  "evidence": "crates/a2a-protocol-server/src/handler/lease.rs, renew_lease_if_asked() at dd9d8e76 renewed only TenantContext::partition(). Fixed in d50f7da1: a renewal that finds no lease there renews one under the tenant alone when callers are isolated. lease::upgrade_tests::a_renewal_reaches_a_lease_granted_before_the_upgrade fails without the fallback."
+  "evidence": "handler/lease.rs at dd9d8e76 keyed leases by TenantContext::partition(). A first fix (d50f7da1) renewed the tenant-only key as a fallback; the 2026-11-28 review rejected it (a task id's uniqueness is not an authorization, and only renewal was covered), and it is removed. Nothing in an old row says which partition its task is in, so there is no migration by guesswork: PostgresLeaseStore marks rows it grants (key_version), migrates a 0.16.0 table in place, and LeaseStore::pre_partition_leases counts unmarked rows; readiness() answers pre_partition_leases on a handler that isolates callers while any remain (an enforced drain), and the reaper keeps and reports a tenant-only lapsed lease it cannot place (lease event unresolved). Tests: store/lease/tests/upgrade.rs (a 0.16.0 table and 0.16.0 grants, PostgreSQL), handler/lease/upgrade_tests.rs (readiness), lapsed_tests::commit::an_unplaceable_tenant_only_lease_is_kept_and_reported_when_callers_are_isolated."
  },
  {
   "id": "X2-11",
@@ -1275,7 +1275,7 @@
   "finding": "A named in-memory SQLite database (?mode=memory under a name) was taken for a file, so Profile::Production accepted a SQLite store that keeps its state in this process",
   "blocker": "no",
   "basis": "reproduced",
-  "evidence": "crates/a2a-protocol-server/src/sqlite_pool.rs, is_in_memory() (in 0.16.0) read only sqlx's file name for sqlite::memory:. Fixed in d50f7da1 by reading sqlx's in-memory flag. With the old check, an_in_memory_database_is_told_from_a_file fails on sqlite://?mode=memory and a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not fails 'expected a refusal, got Ok(())'."
+  "evidence": "crates/a2a-protocol-server/src/sqlite_pool.rs, is_in_memory() (in 0.16.0) read only sqlx's file name for sqlite::memory:. Fixed in d50f7da1 by reading sqlx's in-memory flag. With the old check, an_in_memory_database_is_told_from_a_file fails on sqlite://?mode=memory and a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not fails 'expected a refusal, got Ok(())'. The 2026-11-28 revision reads sqlx's in-memory flag from the options' Debug output: ConnectOptions::to_url_lossy, tried first, panics on a file: name in sqlx 0.9.1 (\"BUG: generated un-parseable URL: InvalidPort\"). Every SQLite store and wrapper uses the one helper (sqlite_pool::is_in_memory)."
  },
  {
   "id": "X2-12",
@@ -1294,5 +1294,23 @@
   "blocker": "no",
   "basis": "read",
   "evidence": "examples/incident-response/src/hardening/durability.rs at dd9d8e76. Fixed in 43097273: Served::stop waits for the server's task to end, and each check stops the first server before the second opens the database. `cargo run -p incident-response -- harden` with PostgreSQL 16: 16 passed, 0 failed."
+ },
+ {
+  "id": "X2-14",
+  "source": "found while closing X2-9, 2026-11-28",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "The turn claims' renewer held the handler's claims across the store call, so a handler dropped during a renewal outlived it by up to a claim time to live",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/renewal.rs renew_loop upgraded its Weak<TurnClaims> before awaiting store.renew and dropped it after. Exposed once the reaper's claim started the renewer: reaper::tests::{,tenant_aware_}postgres_the_reaper_ends_only_what_nobody_runs failed 2 of 6 parallel runs at 'the loop stops with its handler' (left Some(0), right None). The loop now copies the store, owner and tokens, awaits without the claims, and upgrades again after: 10 of 10 runs pass."
+ },
+ {
+  "id": "X2-15",
+  "source": "external pre-PR review of 2026-11-27 (R2)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "FND-06's lint-toolchain pin step used bash syntax with no shell on a job that runs on windows-latest, whose default shell is PowerShell",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": ".github/workflows/ci.yml clippy job, matrix os includes windows-latest; the step 'Read the lint toolchain pin' had no shell: and uses `<` redirection. Fixed in cbfb2b77 (shell: bash on all three pin steps). Not run on a Windows runner: scripts/run_workflow_job.py runs steps on this Linux container."
  }
 ]

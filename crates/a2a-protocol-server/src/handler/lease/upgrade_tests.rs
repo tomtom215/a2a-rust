@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A lease granted before leases moved under the task's partition, while
-//! callers were isolated, is kept under the tenant alone. A replica not yet
-//! upgraded watches it there; an upgraded replica's renewal must reach it,
-//! or that watcher stops a child whose parent is renewing it.
+//! Leases granted before leases were kept under the task's partition
+//! (2026-11-26) are keyed by the tenant alone. On a handler that isolates
+//! callers no request asks for them by that key and nothing in them says
+//! which caller's partition their task is in, so they are not migrated by
+//! guesswork: readiness refuses traffic while the store holds any, until an
+//! operator drains them (ADR 0020's amendment of 2026-11-27).
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::lease::LEASE_EXTENSION_URI;
+use a2a_protocol_types::error::{A2aError, A2aResult};
 
-use super::tests::TTL;
+use crate::auth::BearerTokenAuthInterceptor;
 use crate::builder::RequestHandlerBuilder;
-use crate::call_context::CallContext;
-use crate::store::lease::now_unix_ms;
-use crate::store::tenant::{CALLER_SEPARATOR, TenantContext};
+use crate::store::claim::InMemoryTurnClaims;
 use crate::store::{InMemoryLeaseStore, LeaseStore};
 use crate::{EventEmitter, RequestHandler, agent_executor};
 
@@ -29,89 +26,100 @@ agent_executor!(Idle, |ctx, queue| async {
         .await
 });
 
-fn handler(leases: &InMemoryLeaseStore) -> RequestHandler {
-    RequestHandlerBuilder::new(Idle)
-        .without_agent_card()
-        .with_lease_store(leases.clone())
-        .build()
-        .expect("handler")
+/// What `pre_partition_leases` answers.
+#[derive(Clone, Copy)]
+enum Answer {
+    Count(u64),
+    Unknown,
+    Fails,
 }
 
-/// Renews `task` as a `GetTask` activating the extension does, in `partition`.
-async fn renew_in(h: &RequestHandler, partition: &str, task: &str) {
-    let call = CallContext::new("GetTask").with_extensions(vec![LEASE_EXTENSION_URI.to_owned()]);
-    TenantContext::scope_partition(partition, "", h.renew_lease_if_asked(&call, task)).await;
-}
-
-/// The pre-upgrade lease, under the tenant alone, is renewed by a caller's
-/// renewal; a lease under the partition is renewed there, and the old key
-/// is then not touched.
-#[tokio::test]
-async fn a_renewal_reaches_a_lease_granted_before_the_upgrade() {
-    let leases = InMemoryLeaseStore::new();
-    let h = handler(&leases);
-    let ttl = i64::try_from(TTL.as_millis()).unwrap();
-    let soon = now_unix_ms() + 10;
-    let partition = format!("t{CALLER_SEPARATOR}alice");
-
-    leases.grant("t", "old", ttl, soon).await.unwrap();
-    renew_in(&h, &partition, "old").await;
-    let renewed = leases.deadline("t", "old").await.unwrap().unwrap();
-    assert!(renewed >= soon - 10 + ttl, "the old key's lease is renewed");
-    assert_eq!(leases.deadline(&partition, "old").await.unwrap(), None);
-
-    leases.grant(&partition, "new", ttl, soon).await.unwrap();
-    leases.grant("t", "new", ttl, soon).await.unwrap();
-    renew_in(&h, &partition, "new").await;
-    assert!(leases.deadline(&partition, "new").await.unwrap().unwrap() > soon);
-    assert_eq!(
-        leases.deadline("t", "new").await.unwrap(),
-        Some(soon),
-        "found under the partition: the old key is not renewed"
-    );
-}
-
-/// Counts the renewals it is asked for.
-#[derive(Clone, Default)]
-struct Counting {
-    inner: InMemoryLeaseStore,
-    renews: Arc<AtomicUsize>,
-}
+/// The in-memory lease store, answering `pre_partition_leases` as told.
+struct Reports(InMemoryLeaseStore, Answer);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl LeaseStore for Counting {
+impl LeaseStore for Reports {
     fn grant<'a>(&'a self, t: &'a str, k: &'a str, ttl: i64, d: i64) -> Fut<'a, ()> {
-        self.inner.grant(t, k, ttl, d)
+        self.0.grant(t, k, ttl, d)
     }
     fn renew<'a>(&'a self, t: &'a str, k: &'a str, now: i64) -> Fut<'a, bool> {
-        self.renews.fetch_add(1, Ordering::SeqCst);
-        self.inner.renew(t, k, now)
+        self.0.renew(t, k, now)
     }
     fn deadline<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, Option<i64>> {
-        self.inner.deadline(t, k)
+        self.0.deadline(t, k)
     }
     fn release<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, ()> {
-        self.inner.release(t, k)
+        self.0.release(t, k)
+    }
+    fn pre_partition_leases(&self) -> Fut<'_, Option<u64>> {
+        let answer = self.1;
+        Box::pin(async move {
+            match answer {
+                Answer::Count(n) => Ok(Some(n)),
+                Answer::Unknown => Ok(None),
+                Answer::Fails => Err(A2aError::internal("store down")),
+            }
+        })
     }
 }
 
-/// Without a caller the partition is the tenant: there is no other key, so
-/// a renewal that finds no lease asks the store once, not twice.
-#[tokio::test]
-async fn without_a_caller_there_is_no_other_key() {
-    let leases = Counting::default();
-    let h = RequestHandlerBuilder::new(Idle)
+fn handler(answer: Answer, isolated: bool) -> RequestHandler {
+    let builder = RequestHandlerBuilder::new(Idle)
         .without_agent_card()
-        .with_lease_store(leases.clone())
-        .build()
-        .expect("handler");
-    renew_in(&h, "t", "none").await;
-    assert_eq!(leases.renews.load(Ordering::SeqCst), 1);
-    renew_in(&h, &format!("t{CALLER_SEPARATOR}alice"), "none").await;
+        .with_turn_claims(InMemoryTurnClaims::new())
+        .with_lease_store(Reports(InMemoryLeaseStore::new(), answer));
+    let builder = if isolated {
+        builder
+            .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([(
+                "t-alice", "alice",
+            )]))
+            .isolate_tasks_by_caller()
+    } else {
+        builder.share_tasks_across_callers()
+    };
+    builder.build().expect("handler")
+}
+
+/// Isolating callers: not ready while the store holds leases from before
+/// the change; ready with none; ready, and said once, when the store cannot
+/// tell; not ready when it cannot be read.
+#[tokio::test]
+async fn an_isolating_handler_is_not_ready_while_pre_partition_leases_remain() {
     assert_eq!(
-        leases.renews.load(Ordering::SeqCst),
-        3,
-        "with a caller: the partition, then the tenant"
+        handler(Answer::Count(2), true).readiness().await,
+        Err("pre_partition_leases")
     );
+    assert_eq!(handler(Answer::Count(0), true).readiness().await, Ok(()));
+    assert_eq!(handler(Answer::Unknown, true).readiness().await, Ok(()));
+    assert_eq!(
+        handler(Answer::Fails, true).readiness().await,
+        Err("lease_store")
+    );
+}
+
+/// Sharing tasks across callers, a lease's key did not change: such leases
+/// are leases like any other.
+#[tokio::test]
+async fn a_sharing_handler_keys_them_as_it_always_did() {
+    assert_eq!(handler(Answer::Count(2), false).readiness().await, Ok(()));
+}
+
+/// A handler built outside a runtime cannot start its reaper at `build`
+/// (which starts it when a runtime is running, audit NEW-h-s0-5); before
+/// this it waited for the first request. The readiness probe, the first
+/// thing a load balancer sends a new replica, now starts it.
+#[test]
+fn the_readiness_probe_starts_a_reaper_build_could_not() {
+    let h = handler(Answer::Count(0), true);
+    let claims = h.turn_claims.as_ref().expect("claims");
+    assert!(!claims.reaper_started(), "built outside a runtime");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        h.readiness().await.unwrap();
+    });
+    assert!(claims.reaper_started());
 }

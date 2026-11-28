@@ -104,12 +104,24 @@ async fn renew_loop(claims: Weak<TurnClaims>, every: Duration) {
     let mut renewals: u32 = 0;
     loop {
         tick.tick().await;
-        let Some(claims) = claims.upgrade() else {
-            return;
+        // The handler's claims are held only between awaits: a renewal in
+        // flight when the handler is dropped must not keep it alive (it did,
+        // for up to a time to live, until 2026-11-28).
+        let (store, owner, ttl, sent) = {
+            let Some(claims) = claims.upgrade() else {
+                return;
+            };
+            // Judged against the tokens held when the renewal was sent: a
+            // claim taken while it was in flight is not in its answer, and is
+            // not lost.
+            let sent: Vec<String> = claims.held().keys().cloned().collect();
+            (
+                Arc::clone(&claims.store),
+                claims.owner.clone(),
+                claims.ttl,
+                sent,
+            )
         };
-        // Judged against the tokens held when the renewal was sent: a claim
-        // taken while it was in flight is not in its answer, and is not lost.
-        let sent: Vec<String> = claims.held().keys().cloned().collect();
         if sent.is_empty() {
             continue;
         }
@@ -119,11 +131,10 @@ async fn renew_loop(claims: Weak<TurnClaims>, every: Duration) {
         // Bounded by the time to live: a statement stuck on a dead connection
         // must not stop the next attempt for longer than any claim could
         // have lived. (The watchdog does not wait for this call.)
-        let renewal = tokio::time::timeout(
-            claims.ttl,
-            claims.store.renew(&claims.owner, &sent, claims.ttl),
-        )
-        .await;
+        let renewal = tokio::time::timeout(ttl, store.renew(&owner, &sent, ttl)).await;
+        let Some(claims) = claims.upgrade() else {
+            return;
+        };
         match renewal {
             Ok(Ok(report)) => act_on(&claims, &sent, &report, sent_at),
             Ok(Err(_e)) => {
@@ -137,9 +148,10 @@ async fn renew_loop(claims: Weak<TurnClaims>, every: Duration) {
                 trace_warn!("turn claims not renewed within their time to live; retrying");
             }
         }
+        drop(claims);
         renewals = renewals.wrapping_add(1);
         if renewals.is_multiple_of(RENEWALS_PER_SWEEP)
-            && let Err(_e) = claims.store.sweep(SWEEP_AFTER).await
+            && let Err(_e) = store.sweep(SWEEP_AFTER).await
         {
             trace_warn!(error = %_e, "expired turn claims not swept");
         }

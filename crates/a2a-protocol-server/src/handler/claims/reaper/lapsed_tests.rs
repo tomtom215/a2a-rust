@@ -31,12 +31,32 @@ enum Hook {
     Returns,
     Fails,
     Hangs,
+    /// Never returns the first time, returns after that.
+    HangsOnce,
+    /// Returns after this long.
+    #[cfg_attr(
+        not(any(feature = "sqlite", feature = "postgres")),
+        allow(dead_code, reason = "used by the persistent-store tests")
+    )]
+    Sleeps(Duration),
 }
 
 /// Counts the `cancel` hooks it is asked to run.
 struct Executor {
     hook: Hook,
     cancels: AtomicUsize,
+    /// Notified as each hook begins: a barrier, not a sleep.
+    started: tokio::sync::Notify,
+}
+
+impl Executor {
+    fn new(hook: Hook) -> Self {
+        Self {
+            hook,
+            cancels: AtomicUsize::new(0),
+            started: tokio::sync::Notify::new(),
+        }
+    }
 }
 
 impl AgentExecutor for Executor {
@@ -53,11 +73,16 @@ impl AgentExecutor for Executor {
         _ctx: &'a RequestContext,
         _queue: &'a dyn EventQueueWriter,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.cancels.fetch_add(1, Ordering::SeqCst);
-        match self.hook {
-            Hook::Returns => Box::pin(async { Ok(()) }),
-            Hook::Fails => Box::pin(async { Err(A2aError::internal("will not")) }),
-            Hook::Hangs => Box::pin(std::future::pending()),
+        let before = self.cancels.fetch_add(1, Ordering::SeqCst);
+        self.started.notify_one();
+        match (self.hook, before) {
+            (Hook::Fails, _) => Box::pin(async { Err(A2aError::internal("will not")) }),
+            (Hook::Hangs, _) | (Hook::HangsOnce, 0) => Box::pin(std::future::pending()),
+            (Hook::Sleeps(d), _) => Box::pin(async move {
+                tokio::time::sleep(d).await;
+                Ok(())
+            }),
+            (Hook::Returns | Hook::HangsOnce, _) => Box::pin(async { Ok(()) }),
         }
     }
 }
@@ -76,10 +101,15 @@ struct Counting {
     stale: std::sync::Mutex<Option<Vec<LapsedLease>>>,
     /// `lapsed_leases` fails.
     list_fails: std::sync::atomic::AtomicBool,
-    /// `lapsed` (the read under the claim) fails.
+    /// `expire` (the commit point, under the claim) fails.
     reread_fails: std::sync::atomic::AtomicBool,
-    /// How long `lapsed` takes.
+    /// How long `expire` takes.
     reread_takes: std::sync::Mutex<Duration>,
+    /// A renewal lands just before the commit point.
+    renew_before_expire: std::sync::atomic::AtomicBool,
+    /// A renewal lands just after it; whether that renewal was stored.
+    renew_after_expire: std::sync::atomic::AtomicBool,
+    renewed_after: std::sync::Mutex<Option<bool>>,
 }
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
@@ -97,7 +127,7 @@ impl LeaseStore for Counting {
         self.other.fetch_add(1, Ordering::SeqCst);
         self.inner.deadline(t, k)
     }
-    fn lapsed<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, Option<bool>> {
+    fn expire<'a>(&'a self, t: &'a str, k: &'a str, deadline: i64) -> Fut<'a, bool> {
         self.other.fetch_add(1, Ordering::SeqCst);
         let takes = *self.reread_takes.lock().unwrap();
         let fails = self.reread_fails.load(Ordering::SeqCst);
@@ -106,7 +136,15 @@ impl LeaseStore for Counting {
             if fails {
                 return Err(A2aError::internal("store down"));
             }
-            self.inner.lapsed(t, k).await
+            if self.renew_before_expire.load(Ordering::SeqCst) {
+                self.inner.renew(t, k, now_unix_ms()).await?;
+            }
+            let expired = self.inner.expire(t, k, deadline).await?;
+            if self.renew_after_expire.load(Ordering::SeqCst) {
+                let renewed = self.inner.renew(t, k, now_unix_ms()).await?;
+                *self.renewed_after.lock().unwrap() = Some(renewed);
+            }
+            Ok(expired)
         })
     }
     fn lapsed_many<'a>(&'a self, leases: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
@@ -154,11 +192,14 @@ fn fixture(hook: Hook) -> Fixture {
     let tasks = Arc::new(InMemoryTaskStore::new());
     let leases = Arc::new(Counting::default());
     let claim_store = Arc::new(InMemoryTurnClaims::new());
-    let executor = Arc::new(Executor {
-        hook,
-        cancels: AtomicUsize::new(0),
-    });
-    let (reaper, claims) = reaper_over(&tasks, &leases, &claim_store, &executor, TTL);
+    let executor = Arc::new(Executor::new(hook));
+    let (reaper, claims) = reaper_over(
+        &tasks,
+        &leases,
+        Arc::clone(&claim_store) as Arc<dyn TurnClaimStore>,
+        &executor,
+        TTL,
+    );
     Fixture {
         reaper,
         tasks,
@@ -174,15 +215,17 @@ fn fixture(hook: Hook) -> Fixture {
 fn reaper_over(
     tasks: &Arc<InMemoryTaskStore>,
     leases: &Arc<Counting>,
-    claim_store: &Arc<InMemoryTurnClaims>,
+    claim_store: Arc<dyn TurnClaimStore>,
     executor: &Arc<Executor>,
     ttl: Duration,
 ) -> (Reaper, Arc<TurnClaims>) {
+    // Renewed five times a time to live, as the handler's default renews a
+    // 15 s claim every second or so.
     let claims = Arc::new(TurnClaims::new(
-        Arc::clone(claim_store) as Arc<dyn TurnClaimStore>,
+        claim_store,
         Some(uuid::Uuid::new_v4().to_string()),
         ttl,
-        Duration::from_secs(1),
+        ttl / 5,
     ));
     let reaper = Reaper {
         claims: Arc::downgrade(&claims),
@@ -194,6 +237,7 @@ fn reaper_over(
         executor: Arc::clone(executor) as Arc<dyn AgentExecutor>,
         queues: crate::streaming::EventQueueManager::new(),
         lapsed_cursor: super::LapsedCursor::default(),
+        callers_isolated: false,
         limits: crate::handler::limits::HandlerLimits::default(),
         metrics: Arc::new(crate::metrics::NoopMetrics),
     };
@@ -279,7 +323,7 @@ async fn a_parked_task_whose_lease_lapsed_is_canceled() {
     let f = fixture(Hook::Returns);
     f.task("asks", TaskState::InputRequired, lapsed()).await;
     f.task("signs", TaskState::AuthRequired, lapsed()).await;
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     for id in ["asks", "signs"] {
         let task = f.tasks.get(&TaskId::new(id)).await.unwrap().unwrap();
         assert_eq!(task.status.state, TaskState::Canceled, "{id}");
@@ -310,7 +354,7 @@ async fn what_a_live_lease_a_held_claim_or_a_running_turn_protects_is_left() {
             .await
             .unwrap()
     );
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("renewed").await, TaskState::InputRequired);
     assert_eq!(f.state("continued").await, TaskState::InputRequired);
     assert_eq!(f.state("running").await, TaskState::Working);
@@ -337,7 +381,7 @@ async fn the_lapsed_lease_of_a_finished_or_missing_task_is_deleted_past_the_marg
     for (id, deadline) in [("gone", lapsed()), ("gone-long-ago", past)] {
         f.leases.inner.grant("", id, 1_000, deadline).await.unwrap();
     }
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("done").await, TaskState::Completed);
     assert_eq!(f.logged("done").await, []);
     assert!(f.lease("done").await.is_some(), "inside the margin: kept");
@@ -349,20 +393,20 @@ async fn the_lapsed_lease_of_a_finished_or_missing_task_is_deleted_past_the_marg
 
 /// A hook that fails, or never returns, does not keep the task parked: the
 /// lapse is not a request the executor may refuse, as for a running turn.
-/// The hook that hangs is given up at half the claim's time to live, so
-/// the claim still holds when it is dropped (`claim`).
+/// The hook that hangs is given up at its budget, `HOOK_BUDGET` claim
+/// times to live; the claim is renewed meanwhile (`claim`).
 #[tokio::test(start_paused = true)]
 async fn a_hook_that_fails_or_hangs_still_ends_the_task() {
     for hook in [Hook::Fails, Hook::Hangs] {
         let f = fixture(hook);
         f.task("t", TaskState::InputRequired, lapsed()).await;
         let began = tokio::time::Instant::now();
-        f.reaper.look().await.unwrap();
+        f.reaper.look_parked().await.unwrap();
         assert_eq!(f.state("t").await, TaskState::Canceled);
         assert_eq!(f.executor.cancels.load(Ordering::SeqCst), 1);
         let waited = began.elapsed();
         match hook {
-            Hook::Hangs => assert_eq!(waited, TTL / 2),
+            Hook::Hangs => assert_eq!(waited, TTL * super::HOOK_BUDGET),
             _ => assert_eq!(waited, Duration::ZERO),
         }
     }
@@ -374,11 +418,14 @@ async fn a_hook_that_fails_or_hangs_still_ends_the_task() {
 #[tokio::test]
 async fn an_idle_look_asks_the_lease_store_once() {
     let f = fixture(Hook::Returns);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.leases.sweeps.load(Ordering::SeqCst), 0);
     assert_eq!(f.leases.lapsed_leases.load(Ordering::SeqCst), 1);
     assert_eq!(f.leases.other.load(Ordering::SeqCst), 0);
 }
 
 mod claim;
+mod commit;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod persistent;
 mod walk;

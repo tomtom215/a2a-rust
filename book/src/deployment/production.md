@@ -176,6 +176,17 @@ refuses an in-memory halt, lease, push-config (when the card declares push) or
 audit store, naming the store and the one to use. A deployment that routes
 every request for a task to one replica calls `allow_process_local_stores()`
 (ADR 0025, amended 2026-11-01).
+Leases moved from the tenant's key to the task's partition (the tenant, and
+the caller when callers are isolated) after 0.16.0. A `PostgresLeaseStore`
+table from 0.16.0 is migrated in place when the new release opens it, and its
+old rows still count as granted under the tenant alone. On a handler that
+isolates callers (the default with an authenticator) `readiness()` answers
+`pre_partition_leases`, and `/ready` refuses traffic, while any such row
+remains, because no request asks for it by that key. So drain leased
+delegations before the upgrade: let them finish or cancel them, and check that
+`SELECT count(*) FROM a2a_leases WHERE key_version IS NULL` is zero once the
+new release has migrated the table. A rolling upgrade under caller isolation
+while leases are live is not supported (ADR 0020, amendment of 2026-11-27).
 `SqliteHaltStore` and `SqliteLeaseStore` (feature `sqlite`) keep halts and
 leases across a restart, and serve the processes of one host that open the same
 file (a lease's deadlines are read from that host's clock), but a SQLite file is

@@ -217,6 +217,10 @@ impl Drop for TurnClaim {
     fn drop(&mut self) {
         let claims = Arc::clone(&self.claims);
         let token = std::mem::take(&mut self.token);
+        // Released already (`release_now`).
+        if token.is_empty() {
+            return;
+        }
         if self.keep.load(Ordering::SeqCst) {
             claims.held().remove(&token);
             trace_warn!(
@@ -414,17 +418,7 @@ fn busy(task_id: &TaskId) -> ServerError {
 /// the request's writes with it. `started` is when the attempt that won it
 /// began: the proof, from then, that this replica held it.
 fn hold(claims: &Arc<TurnClaims>, task_id: &TaskId, token: String, started: Instant) -> TurnClaim {
-    claims.held().insert(
-        token.clone(),
-        Held {
-            task_id: task_id.clone(),
-            cancel: None,
-            turn: None,
-            fresh_at: started,
-            lapsed: false,
-        },
-    );
-    claims.start_renewer();
+    owned::register(claims, task_id, &token, started, None);
     if !TenantContext::set_fence(&token) {
         // A send is always made inside a request scope, which has an empty
         // fence slot: unreachable unless a request takes two claims, which
@@ -437,6 +431,14 @@ fn hold(claims: &Arc<TurnClaims>, task_id: &TaskId, token: String, started: Inst
         claims: Arc::clone(claims),
         token,
         keep: AtomicBool::new(false),
+    }
+}
+
+#[cfg(test)]
+impl TurnClaims {
+    /// Whether this handler's reaper was started.
+    pub(crate) fn reaper_started(&self) -> bool {
+        self.reaper_started.load(Ordering::Acquire)
     }
 }
 
@@ -460,6 +462,7 @@ impl RequestHandler {
             executor: Arc::clone(&self.executor),
             queues: self.event_queue_manager.clone(),
             lapsed_cursor: reaper::LapsedCursor::default(),
+            callers_isolated: self.caller_isolation != crate::builder::CallerIsolation::Shared,
             limits: self.limits.clone(),
             metrics: Arc::clone(&self.metrics),
         };
@@ -467,6 +470,7 @@ impl RequestHandler {
     }
 }
 
+mod owned;
 mod reaper;
 mod renewal;
 mod steering;

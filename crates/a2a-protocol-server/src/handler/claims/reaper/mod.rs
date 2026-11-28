@@ -73,6 +73,17 @@ use crate::streaming::EventQueueManager;
 /// The tasks one look ends at most; the next look takes the rest.
 const BATCH: usize = 32;
 
+/// The parked tasks one pass ends at once (`lapsed`): a hook that hangs
+/// holds up its own task, not the others of its page.
+const CONCURRENCY: usize = 8;
+
+/// How many claim times to live a parked task's `cancel` hook may take
+/// (`lapsed`). The claim is renewed while the hook runs, so this bounds the
+/// pass, not the claim: one hook that hangs delays its own task by this much
+/// and, with [`CONCURRENCY`], a page of them by at most
+/// `BATCH / CONCURRENCY` times this.
+const HOOK_BUDGET: u32 = 2;
+
 /// How long a lease stays lapsed before a look that reads it, and finds its
 /// task finished or gone, deletes it (`lapsed`). A turn's watcher
 /// checks its lease at least every second and stops the turn on a lapse, so
@@ -107,6 +118,10 @@ pub struct Reaper {
     /// is canceled through the executor's `cancel` hook (`lapsed`).
     pub executor: Arc<dyn AgentExecutor>,
     pub queues: EventQueueManager,
+    /// Whether the handler keeps a partition per caller: a lease keyed by
+    /// the tenant alone whose task cannot be found is then not taken for
+    /// one of a deleted task (`lapsed`, *What is kept*).
+    pub callers_isolated: bool,
     /// Where the next look's second page of lapsed leases starts (`lapsed`).
     pub lapsed_cursor: LapsedCursor,
     pub limits: HandlerLimits,
@@ -114,23 +129,18 @@ pub struct Reaper {
 }
 
 impl Reaper {
-    /// Looks every claim time to live, until the handler is dropped.
+    /// Looks every claim time to live, until the handler is dropped: the
+    /// abandoned-task pass ([`look`](Self::look)) and the parked pass
+    /// ([`look_parked`](Self::look_parked)) on loops of their own, so a hook
+    /// the parked pass waits on does not delay the other.
     pub async fn run(self) {
         let Some(every) = self.claims.upgrade().map(|c| c.ttl) else {
             return;
         };
-        let mut tick = tokio::time::interval(every);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // The first tick is immediate; a replica that just started should
-        // not end what a replica that just stopped left a moment ago, before
-        // a send could take it over.
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            if self.look().await.is_none() {
-                return;
-            }
-        }
+        tokio::join!(
+            every_tick(every, || async { self.look().await.map(|_| ()) }),
+            every_tick(every, || self.look_parked()),
+        );
     }
 
     /// One look: ends what it finds. `None` once the handler is gone.
@@ -166,7 +176,6 @@ impl Reaper {
             }
         }
         self.finish_ended(&claims).await;
-        self.end_lapsed_parked(&claims).await;
         Some(ended)
     }
 
@@ -418,6 +427,25 @@ impl Reaper {
         let Some(leases) = &self.leases else { return };
         if let Err(_e) = leases.release(&TenantContext::partition(), task_id).await {
             trace_warn!(task_id, error = %_e, "the ended task's lease was not released");
+        }
+    }
+}
+
+/// Runs `pass` every `every`, until it answers `None`. The first tick is
+/// skipped: a replica that just started should not end what a replica that
+/// just stopped left a moment ago, before a send could take it over.
+async fn every_tick<F, Fut>(every: std::time::Duration, pass: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<()>>,
+{
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        if pass().await.is_none() {
+            return;
         }
     }
 }

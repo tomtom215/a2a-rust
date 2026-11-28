@@ -42,7 +42,7 @@ async fn more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended()
         )
         .await;
     }
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     for id in &ids {
         assert_eq!(f.state(id).await, TaskState::Canceled, "{id}");
         assert_eq!(f.lease(id).await, None, "{id}");
@@ -60,9 +60,9 @@ async fn a_parked_task_behind_pages_of_rows_a_look_cannot_act_on_is_reached() {
     finished(&f, "done", 2 * BATCH, lapsed()).await;
     f.task("parked", TaskState::InputRequired, lapsed() - 600_000)
         .await;
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("parked").await, TaskState::InputRequired);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("parked").await, TaskState::Canceled);
     for i in 0..2 * BATCH {
         assert!(f.lease(&format!("done-{i}")).await.is_some(), "done-{i}");
@@ -81,7 +81,7 @@ async fn a_list_that_grows_between_looks_still_reaches_its_oldest_row() {
     for look in 0..3 {
         // Newer than everything stored before: the head of the list.
         finished(&f, &format!("new{look}"), BATCH, now_unix_ms() - 1).await;
-        f.reaper.look().await.unwrap();
+        f.reaper.look_parked().await.unwrap();
         if f.state("parked").await == TaskState::Canceled {
             return;
         }
@@ -103,11 +103,11 @@ async fn a_parked_task_not_ended_now_keeps_its_row_past_the_margin() {
             .await
             .unwrap()
     );
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("parked").await, TaskState::InputRequired);
     assert!(f.lease("parked").await.is_some(), "kept, past the margin");
     f.claim_store.release("token-b").await.unwrap();
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("parked").await, TaskState::Canceled);
     assert_eq!(f.lease("parked").await, None);
 }
@@ -129,7 +129,7 @@ async fn a_task_a_turn_here_runs_is_not_claimed() {
             lapsed: false,
         },
     );
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("mine").await, TaskState::InputRequired);
     assert!(f.lease("mine").await.is_some());
     assert!(f.claim_is_free("mine").await, "the look took no claim");
@@ -145,11 +145,11 @@ async fn a_list_that_fails_deletes_nothing() {
     f.task("parked", TaskState::InputRequired, past_the_margin())
         .await;
     f.leases.list_fails.store(true, Ordering::SeqCst);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert!(f.lease("done").await.is_some());
     assert_eq!(f.state("parked").await, TaskState::InputRequired);
     f.leases.list_fails.store(false, Ordering::SeqCst);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.lease("done").await, None);
     assert_eq!(f.state("parked").await, TaskState::Canceled);
 }
@@ -175,7 +175,7 @@ async fn a_list_out_of_date_by_the_read_under_the_claim_ends_nothing() {
         deadline_ms: past_the_margin(),
     };
     *f.leases.stale.lock().unwrap() = Some(vec![listed("renewed"), listed("released")]);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     for id in ["renewed", "released"] {
         assert_eq!(f.state(id).await, TaskState::InputRequired, "{id}");
     }
@@ -186,7 +186,7 @@ async fn a_list_out_of_date_by_the_read_under_the_claim_ends_nothing() {
     *f.leases.stale.lock().unwrap() = Some(vec![listed("unread")]);
     f.leases.reread_fails.store(true, Ordering::SeqCst);
     let before = f.executor.cancels.load(Ordering::SeqCst);
-    f.reaper.look().await.unwrap();
+    f.reaper.look_parked().await.unwrap();
     assert_eq!(f.state("unread").await, TaskState::InputRequired);
     assert!(f.lease("unread").await.is_some());
     assert_eq!(f.executor.cancels.load(Ordering::SeqCst), before);

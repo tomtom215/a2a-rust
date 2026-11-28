@@ -24,9 +24,11 @@
 //! claim reaper, which ends a parked task whose lease lapsed (COR-08), can
 //! take the claim and read the task the lease names. Until 2026-11-26 it was
 //! the tenant alone, which named no claim scope once callers were isolated.
-//! A renewal that finds no lease under the partition renews one under the
-//! tenant alone, if there is one: a lease granted before that change, which a
-//! replica not yet upgraded still watches there (`renew_lease_if_asked`).
+//! A lease granted under the tenant alone, before the change, is not looked
+//! for under it: nothing in it says which caller's partition its task is in.
+//! On a handler that isolates callers, readiness refuses traffic while the
+//! store holds such leases, so they are drained before the upgrade (ADR
+//! 0020's amendment of 2026-11-27).
 //!
 //! A store that cannot be read counts as a live parent: an outage is not
 //! evidence that the parent died, and stopping every leased child for one
@@ -144,31 +146,12 @@ impl RequestHandler {
         if !asked(LEASE_EXTENSION_URI) {
             return false;
         }
-        let partition = TenantContext::partition();
-        let now = now_unix_ms();
-        match leases.store.renew(&partition, task, now).await {
-            // Granted before the upgrade that moved leases under the
-            // partition, while callers were isolated: kept under the tenant
-            // alone. Renewed there, so a replica not yet upgraded, whose
-            // watcher reads it there, does not stop a child whose parent is
-            // renewing it. The task was just read in this partition, and the
-            // server makes every task id (a v4 UUID; a send naming an unknown
-            // one is refused, `messaging::continuation`), so the row is this
-            // task's.
-            Ok(false) if TenantContext::caller().is_some() => {
-                if let Err(_e) = leases
-                    .store
-                    .renew(&TenantContext::current(), task, now)
-                    .await
-                {
-                    trace_warn!(task, error = %_e, "lease renewal not stored");
-                }
-            }
-            // Renewed, or no lease and no other key to look under.
-            Ok(_) => {}
-            Err(_e) => {
-                trace_warn!(task, error = %_e, "lease renewal not stored");
-            }
+        if let Err(_e) = leases
+            .store
+            .renew(&TenantContext::partition(), task, now_unix_ms())
+            .await
+        {
+            trace_warn!(task, error = %_e, "lease renewal not stored");
         }
         asked(LEASE_RENEWAL_ONLY_URI)
     }

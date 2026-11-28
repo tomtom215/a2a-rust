@@ -371,9 +371,16 @@ A child parked at `input-required` or `auth-required` has no running turn
 to stop. On an agent with turn claims (the SQL task stores' own, or
 `with_turn_claims`), the claim reaper cancels it once its lease has lapsed,
 at its next look (one claim time to live, 15 seconds by default), with the
-cause `lease-lapsed`, through the executor's `cancel` hook. Without turn
-claims a parked child waits for its parent, a `CancelTask`, or a retention
-policy's `parked_max_age`.
+cause `lease-lapsed`, through the executor's `cancel` hook. A renewal that
+reaches the agent before the reaper commits to the cancel keeps the child; one
+that arrives after is refused, so `renew_lease` does not report a lease the
+child no longer has. The SDK does not promise the hook runs once: if the
+replica ending the child dies, or loses the task's claim, while the hook runs,
+another replica runs it again, so make it idempotent, as a repeated
+`CancelTask` already requires. Without turn claims a parked child waits for
+its parent, a `CancelTask`, or a retention policy's `parked_max_age`
+([ADR 0020](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0020-delegation-lease.md),
+amendments of 2026-11-26 and 2026-11-27).
 
 Whose clock decides: `PostgresLeaseStore` takes a lease's deadline from the
 database's `now()` for the grant and for every renewal, and asks the database

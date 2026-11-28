@@ -7,7 +7,13 @@
 
 use super::*;
 
+#[cfg(feature = "sqlite")]
+mod batched;
+mod commit;
 mod lapsed;
+#[cfg(feature = "postgres")]
+#[cfg(test)]
+mod upgrade;
 
 /// The contract for a store that takes its times from its callers: every
 /// deadline is the number the caller passed, so the values are exact.
@@ -54,6 +60,7 @@ async fn caller_clock_contract(store: &dyn LeaseStore) {
     store.release("u", "a").await.unwrap();
 
     lapsed::contract(store).await;
+    commit::contract(store).await;
 }
 
 /// A lease holds through its deadline's millisecond and lapses after it.
@@ -67,6 +74,7 @@ fn a_lease_lapses_after_its_deadline_not_on_it() {
 #[tokio::test]
 async fn in_memory_keeps_the_contract() {
     caller_clock_contract(&InMemoryLeaseStore::new()).await;
+    commit::knows_it_holds_no_pre_partition_lease(&InMemoryLeaseStore::new()).await;
 }
 
 /// A sweep deletes the leases whose deadline passed more than the margin
@@ -269,6 +277,7 @@ async fn postgres_keeps_the_contract_on_the_database_clock() {
     store.release("u", "a").await.unwrap();
     store.release("t", "big").await.unwrap();
 
+    commit::contract(&store).await;
     sweep_and_read_many(&store, &pool).await;
 }
 
@@ -345,6 +354,7 @@ async fn sweep_and_read_many(store: &PostgresLeaseStore, pool: &sqlx::postgres::
 async fn sqlite_keeps_the_contract() {
     let store = SqliteLeaseStore::new("sqlite::memory:").await.unwrap();
     caller_clock_contract(&store).await;
+    commit::knows_it_holds_no_pre_partition_lease(&store).await;
 }
 
 /// The sweep's margin is the in-memory store's: one lapsed exactly the margin
