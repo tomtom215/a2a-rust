@@ -395,11 +395,11 @@ tier_default() {
     # run) in a step of their own. This line named `cargo test --workspace
     # --all-features` until 2026-10-29, after ci.yml had moved to nextest,
     # and every preflight run refused with "gate drift detected".
-    require_ci_gate 'cargo nextest run --profile ci --workspace --all-features'
+    require_ci_gate 'scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features'
     # With no default features too: an import used only under a default
     # feature is dead without it, and `-D warnings` fails that build, which
     # the all-features run cannot see (730c26bf; E5 of the 2026-11-27 review).
-    require_ci_gate 'cargo nextest run --profile ci --workspace --no-default-features'
+    require_ci_gate 'scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features'
     require_ci_gate 'cargo test --doc --workspace --all-features'
 }
 
