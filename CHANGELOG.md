@@ -177,6 +177,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A parked task's ending could be lost when the replica ending it died
+  after storing `canceled`** (register X2-20). The parked pass of another
+  replica took over the dead replica's claim, read the task finished, and
+  released the claim, which was the last record that the ending (its log
+  entry and webhooks) was still owed. A finished task is now read before
+  its claim is taken and left to the look that completes abandoned endings,
+  and a task found finished under the claim has its ending completed there.
+
 - **A send whose lease the lease store refused kept its queue and its
   cancellation token** (register X2-18). The send was refused, as it should
   be, but the commit guard is disarmed on an error and the grant's error

@@ -212,7 +212,7 @@ async fn an_interrupted_pass_is_finished_by_another_replica(
 mod sqlite {
     use super::*;
 
-    async fn stores() -> (Arc<dyn TaskStore>, Arc<dyn LeaseStore>, std::path::PathBuf) {
+    pub(super) async fn stores() -> (Arc<dyn TaskStore>, Arc<dyn LeaseStore>, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("a2a-parked-{}.db", uuid::Uuid::new_v4()));
         let url = format!("sqlite://{}?mode=rwc", path.display());
         let tasks: Arc<dyn TaskStore> =
@@ -222,7 +222,7 @@ mod sqlite {
         (tasks, leases, path)
     }
 
-    fn remove(path: &std::path::Path) {
+    pub(super) fn remove(path: &std::path::Path) {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
@@ -250,7 +250,7 @@ mod postgres {
 
     /// Task and lease stores in a schema of their own: the parked pass reads
     /// every lapsed lease in its table, so not another test's.
-    async fn stores() -> (Arc<dyn TaskStore>, Arc<dyn LeaseStore>, String) {
+    pub(super) async fn stores() -> (Arc<dyn TaskStore>, Arc<dyn LeaseStore>, String) {
         let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
         let admin = sqlx::PgPool::connect(&url).await.unwrap();
         let schema = format!("a2a_parked_{}", uuid::Uuid::new_v4().simple());
@@ -271,7 +271,7 @@ mod postgres {
         (tasks, leases, schema)
     }
 
-    async fn drop_schema(schema: &str) {
+    pub(super) async fn drop_schema(schema: &str) {
         let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
         let admin = sqlx::PgPool::connect(&url).await.unwrap();
         sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
@@ -296,3 +296,6 @@ mod postgres {
         drop_schema(&schema).await;
     }
 }
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod killed;

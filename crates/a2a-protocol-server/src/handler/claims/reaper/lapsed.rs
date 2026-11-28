@@ -234,6 +234,18 @@ impl Reaper {
         lease: &LapsedLease,
     ) -> Ending {
         let (partition, task_id) = (lease.tenant.as_str(), lease.task_id.as_str());
+        // Read before the claim: a task that has finished is not claimed.
+        // If a replica stopped after storing its ending and before logging
+        // it, its stale claim is the abandoned-claim look's record that the
+        // ending is owed; taken here and released, it was lost (X2-20). A
+        // read that fails, or finds nothing, is decided under the claim.
+        let read = TenantContext::scope_partition(partition, "", async {
+            self.task_store.get(&TaskId::new(task_id)).await
+        })
+        .await;
+        if matches!(&read, Ok(Some(task)) if task.status.state.is_terminal()) {
+            return Ending::Nothing;
+        }
         let token = uuid::Uuid::new_v4().to_string();
         // Before the claim is asked for: the store starts its time to live at
         // some moment after this, so the proof is never overstated.

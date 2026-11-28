@@ -42,8 +42,8 @@ one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/READ
   were not run here and are left to CI's labelled gate. `cb51cc3a` was re-checked with the default preflight tier: 6 of 6 gates, 8100 tests with all
   features and 8068 with none, each all it selected.
 - **Not verified here:** Windows and macOS (no such runner; `cbfb2b77` fixed a Windows-only defect this container could not
-  see), `cargo-deny` (an action), PostgreSQL other than 16, the Java and Go TCK peers, a process killed without cleanup in
-  the middle of a parked task's ending (the interrupted-pass test drops the pass's future, which releases its claim).
+  see), `cargo-deny` (an action), PostgreSQL other than 16, the Java and Go TCK peers, the push outbox's delivery after a replica is killed in a
+  parked task's ending (the kill tests, `lapsed_tests/persistent/killed.rs`, have no outbox).
 - **Open, recorded, not fixed:** X2-7 (a root halt passes parked tasks by); `LeaseStore::pre_partition_leases` answers `None` for a
   store of your own, and readiness then only warns.
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.

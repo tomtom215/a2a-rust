@@ -50,7 +50,17 @@ impl Reaper {
             }
         };
         if task.status.state.is_terminal() {
-            return Ending::Nothing;
+            // It finished after the read before the claim: a claim taken
+            // over from a replica that stored the ending meanwhile and
+            // stopped before logging and announcing it, or a turn that ended.
+            // Complete the ending under this claim, as the abandoned-claim
+            // look would; released without it, the claim was the last
+            // record that the ending was owed (X2-20).
+            return if self.complete_ending(task_id).await {
+                Ending::Nothing
+            } else {
+                Ending::Ended { owed: true }
+            };
         }
         if !task.status.state.is_interrupted() {
             return Ending::Later;

@@ -1348,5 +1348,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "delegation::refused (client delegation/mod.rs at 1e0ad9e2) returned true for any Protocol error and any 400-499. Reproduced over real HTTP: tests/delegation_journal/refused_after_forwarding.rs, a relay that lets a real server create and run the child and then answers a gateway 403, or a JSON-RPC -32602 envelope; at 1e0ad9e2 both fail 'the grant stays reserved' (left Some(100), right Some(60)). Third-party evidence: the official a2a-sdk 1.2.3 (itk/agents/python-sdk/refuses_after_accept.py) answers SendMessage with -32602 and an a2a-protocol.org ErrorInfo while ListTasks shows the task it stored (curl, 2026-11-28); over the streaming send a delegation follows that task to failed (tests/delegation_journal/third_party_peer.rs, ignored, needs the peer; run 2026-11-28, passed). This crate's server also returns InvalidParams, UnsupportedOperation, TaskNotFound and InternalError after a task row is saved (handler/messaging/create.rs register_inline_push_config for a new task; the blocking collector). Fixed by ClientError::proves_not_accepted, used by the delegation and, as the non-idempotent retry rule, by the retry layer."
+ },
+ {
+  "id": "X2-20",
+  "source": "the maintainer's correctness qualification of 2026-11-28 (a replica killed after the lease-expiry decision)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A replica killed after storing a parked task's canceled status, and before logging and announcing the ending, left an ending no replica completed: another replica's parked pass took over the stale claim, read the task finished, and released the claim, which removed it from the abandoned-ending look",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/reaper/lapsed_tests/persistent/killed.rs: a replica whose task store stops at a chosen point and whose claim is neither renewed nor released (a process that died), killed before the terminal status, after it, and while the ending is appended; another replica must finish with the task canceled and one ending. Before the fix, on SQLite and on PostgreSQL 16, 'AfterTerminal: never finished: Canceled, 0 endings' after ten claim times to live (the first point passed). Fixed in lapsed.rs end_parked (a finished task is read before the claim and not claimed) and lapsed/ending.rs (one found finished under the claim has its ending completed, Reaper::complete_ending). The second branch: finished_between_the_reads, which fails with it removed ((Canceled, 0) for (Canceled, 1)). Not covered: the push outbox's delivery after such a kill (the fixture has no outbox)."
  }
 ]
