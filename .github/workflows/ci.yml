@@ -83,6 +83,9 @@ jobs:
       # `stable`, so a new release that breaks the build is still seen at once.
       - name: Read the lint toolchain pin
         id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -618,6 +621,9 @@ jobs:
       # is the pin's (see `static-checks`).
       - name: Read the lint toolchain pin
         id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -684,6 +690,9 @@ jobs:
       # The pinned clippy, as in `clippy` (see `static-checks`).
       - name: Read the lint toolchain pin
         id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
