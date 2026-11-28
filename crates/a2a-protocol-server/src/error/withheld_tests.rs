@@ -18,6 +18,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::call_context::CallContext;
 use crate::handler::SendMessageResult;
 use crate::interceptor::{CallOutcome, ServerInterceptor};
+use crate::streaming::EventQueueReader as _;
 
 const SECRET: &str = "postgres://app:hunter2@db.internal/a2a";
 
@@ -295,7 +296,6 @@ async fn an_executors_error_never_carries_the_mark_of_a_refusal_before_work() {
         else {
             panic!("internal {internal}, expose {expose}: not a stream");
         };
-        use crate::streaming::EventQueueReader as _;
         let mut events = String::new();
         while let Some(event) = reader.read().await {
             events += &match event {
