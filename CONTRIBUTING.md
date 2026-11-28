@@ -120,6 +120,19 @@ list may only shrink:
 Until 2026-08-10 this rule had no gate at all, and the count quoted below had
 drifted from `46 of 139` to `77 of 310` with nothing to notice.
 
+**What crossing 500 asks for** (reassessed 2026-11-28, at the maintainer's
+request). The gate is a prompt to look, not a target. Split a file when it
+holds responsibilities that can be named apart (a trait and its unrelated
+helpers, two independent test groups, a parser and a renderer); say in the
+commit which. A file that is one cohesive unit and a few lines over is recorded
+with `--update` and the reason in the commit message, not cut in two to pass:
+a split that scatters one concern across files makes the next change harder,
+which is what the rule exists to prevent. The improvement worth making is
+structural (less coupling, a smaller interface, one owner for an invariant),
+and when it shrinks a recorded file below 500 the gate asks for the entry to go,
+so the list records only what is still long. No line count is a measure of
+quality, and none is added as one.
+
 ### Thin `mod.rs` files
 
 `mod.rs` files should primarily contain `mod` declarations and `pub use`
