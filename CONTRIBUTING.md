@@ -456,11 +456,11 @@ scripts/install_cargo_mutants.sh
 export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres
 
 # What CI runs, per crate. Match it before drawing conclusions —
-# a narrower invocation measures a smaller feature set. The filter's source
-# is .github/workflows/mutants.yml; this copy was matched to it on 2026-11-25.
+# a narrower invocation measures a smaller feature set. Which tests a mutant
+# is run against is the nextest profile `mutation` in .config/nextest.toml,
+# its one copy (FND-08); `--profile=mutants` is cargo-mutants' build profile.
 cargo mutants -p a2a-protocol-server --test-tool=nextest --profile=mutants \
-  --all-features -- --run-ignored all \
-     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'
+  --all-features -- --profile mutation --run-ignored all
 
 # Run on a specific file
 cargo mutants --file crates/a2a-protocol-types/src/task.rs \

@@ -78,14 +78,15 @@ export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgre
 # anything about a survivor — a narrower invocation measures a smaller
 # feature set and reports survivors that a full one kills.
 #
-# The -E filter is part of "exactly". Both invocations in mutants.yml carry
-# it, because --run-ignored all otherwise picks up the soak and swarm-scale
-# binaries, whose tests run for 30 to 140 seconds EACH, once per mutant, and
-# the audit cost measurement, which asserts nothing and, at the then 45s test kill,
-# scored mutants as caught without the suite having run.
+# The nextest profile `mutation` is part of "exactly": its default-filter
+# (.config/nextest.toml, the filter's one copy since 2026-11-28) keeps out the
+# soak, scale and readiness-bar harnesses, whose tests run for 30 to 140
+# seconds EACH, once per mutant, the live-model suites, and the audit cost
+# measurement, which asserts nothing and, at the then 45s test kill, scored
+# mutants as caught without the suite having run. Until then this page held
+# its own copy of the filter, which had fallen behind the workflow's.
 cargo mutants -p a2a-protocol-server --test-tool=nextest --profile=mutants --all-features \
-  -- --run-ignored all \
-     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'
+  -- --profile mutation --run-ignored all
 
 # Test a specific file
 cargo mutants --file crates/a2a-protocol-types/src/task.rs \

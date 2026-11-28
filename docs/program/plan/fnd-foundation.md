@@ -219,6 +219,15 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   that a harness binary named in the single filter is excluded. `./scripts/check_gate_inventory.sh` exits 0.
 - **Out of scope.** Changing which tests the filter excludes; the zero-survivor rule; shard counts (S8 is
   worth doing and is left as a follow-up row in the register, since it changes CI cost and not correctness).
+- **Partial (2026-11-28).** S3: the filter is the nextest profile `mutation`'s `default-filter` in
+  `.config/nextest.toml`, its one copy; the four `mutants.yml` sites pass `-- --profile mutation --run-ignored all`,
+  and `CONTRIBUTING.md` and `book/src/deployment/testing/contributors.md` (a sixth copy, which had fallen behind:
+  no `readiness_bar`, no live-model suites) cite it. S3's grep totals 0 for the workflow and `CONTRIBUTING.md`.
+  The profile selects what the `-E` expression selected: the same count for `a2a-protocol-types` and
+  `a2a-protocol-client`; for `a2a-protocol-server`, where the excluded binaries are, 5447 tests either way and none of them in the nine
+  harness binaries (5479 with no filter, 31 of them in those binaries). Open: S9 (the sites are
+  in `docs/handoff.md` *First, next*), and the probe: `prove_workflow_gates_fail.py` runs decision steps on synthetic
+  data, and the filter acts inside the `cargo mutants` step, so a listing per crate is the check.
 
 ## FND-09: Release-engineering rows that can refuse or corrupt a tag
 

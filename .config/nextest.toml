@@ -109,6 +109,19 @@ slow-timeout = { period = "20s", terminate-after = 3 }
 [profile.default.junit]
 path = "junit.xml"
 
+# ── Mutation testing ────────────────────────────────────────────────────────
+#
+# The tests a mutant is run against: every test except the harnesses that
+# measure rather than check (soak, scale, readiness bar), the live-model
+# suites, and one cost measurement. The one copy of that filter (FND-08):
+# `.github/workflows/mutants.yml` runs `cargo mutants ... -- --profile
+# mutation --run-ignored all`, and CONTRIBUTING.md cites this profile. Until
+# 2026-11-28 five hand-synced copies of the `-E` expression lived in the
+# workflow and in CONTRIBUTING.md. Inherits the default profile's per-test
+# kill.
+[profile.mutation]
+default-filter = "not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))"
+
 [profile.ci]
 slow-timeout = { period = "30s", terminate-after = 4 }
 fail-fast = false
