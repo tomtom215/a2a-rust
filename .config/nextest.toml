@@ -113,14 +113,18 @@ path = "junit.xml"
 #
 # The tests a mutant is run against: every test except the harnesses that
 # measure rather than check (soak, scale, readiness bar), the live-model
-# suites, and one cost measurement. The one copy of that filter (FND-08):
+# suites, one cost measurement, and the one client test that needs a live
+# Python a2a-sdk peer (third_party_peer: without the peer the unmutated
+# baseline failed and no client mutant was graded, register X2-25; it runs
+# with its peer in tck.yml's `third-party-peer` job). The one copy of that
+# filter (FND-08):
 # `.github/workflows/mutants.yml` runs `cargo mutants ... -- --profile
 # mutation --run-ignored all`, and CONTRIBUTING.md cites this profile. Until
 # 2026-11-28 five hand-synced copies of the `-E` expression lived in the
 # workflow and in CONTRIBUTING.md. Inherits the default profile's per-test
 # kill.
 [profile.mutation]
-default-filter = "not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))"
+default-filter = "not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append) or (binary(delegation_journal) and test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)))"
 
 [profile.ci]
 slow-timeout = { period = "30s", terminate-after = 4 }

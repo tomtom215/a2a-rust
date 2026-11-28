@@ -820,6 +820,8 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "benchmarks.yml::bench::Install mdBook",
         "docs.yml::build::Install mdBook",
         "deploy.yml::manifests::Install kubeconform",
+        # scripts/ci/install_nextest.sh downloads through fetch_verified.sh.
+        "tck.yml::third-party-peer::Install cargo-nextest",
     ):
         reg[key] = Exempt(
             "its verdict is scripts/ci/fetch_verified.sh's exit status, proved by "
@@ -828,6 +830,9 @@ def build_registry() -> dict[str, Probe | Exempt]:
     for key in (
         "itk.yml::itk-current-mount::Clone upstream ITK",
         "official-tck.yml::official-tck::Clone the official TCK",
+        # A hash-pinned pip install under the same wrapper: a wrong hash is
+        # pip's own refusal (--require-hashes), not a verdict this step makes.
+        "tck.yml::third-party-peer::Install the peer's SDK",
     ):
         reg[key] = Exempt(
             "a network clone of a pinned upstream under scripts/ci/retry.sh, which "
@@ -1706,6 +1711,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ("tck-all-bindings", "Start the credential-requiring SUT"),
         ("tck-cross-language", "Wait for agent to be ready"),
         ("official-client-vs-rust-server", "Build and start our echo agent"),
+        ("third-party-peer", "Start the refusing peer"),
         # The example-agent matrix, added 2026-09-17. Same shape and same
         # reasoning as its siblings: a poll whose only verdict is "the agent
         # never came up", guarding the a2a-tck run that follows.

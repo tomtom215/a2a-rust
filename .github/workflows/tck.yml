@@ -394,6 +394,47 @@ jobs:
           --binding rest
           ${{ matrix.skip_rest && format('--skip {0}', matrix.skip_rest) || '' }}
 
+  # The client's delegation against a third-party peer that stores a task and
+  # then refuses (itk/agents/python-sdk/refuses_after_accept.py, the official
+  # a2a-sdk): the grant stays reserved and the record open (decision D-1). The
+  # test needs the peer, so the mutation profile leaves it out (register
+  # X2-25) and it runs here, with the peer, pinned by hash.
+  third-party-peer:
+    name: Client delegation vs a refusing a2a-sdk peer
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install cargo-nextest
+        run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
+      - name: Install the peer's SDK
+        run: scripts/ci/retry.sh 3 -- pip install --require-hashes -r .github/requirements/a2a-sdk-peer.txt
+      - name: Start the refusing peer
+        run: |
+          cd itk/agents/python-sdk
+          PORT=9311 python refuses_after_accept.py > "$RUNNER_TEMP/peer.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9311/.well-known/agent-card.json > /dev/null; then
+              echo "peer ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "the peer did not start"; cat "$RUNNER_TEMP/peer.log"; exit 1
+      - name: The delegation keeps its grant against the peer
+        env:
+          A2A_TEST_PYTHON_REFUSING_PEER_URL: http://127.0.0.1:9311
+        run: >
+          cargo nextest run --profile ci -p a2a-protocol-client --test delegation_journal
+          --run-ignored only -E 'test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)'
+
   official-client-vs-rust-server:
     name: Official Python SDK client vs our server
     runs-on: ubuntu-latest
