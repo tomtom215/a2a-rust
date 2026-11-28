@@ -613,7 +613,7 @@
     "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:25 RequestHandler::on_get_task"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:125 get_task_not_found_returns_error",
+    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:129 get_task_not_found_returns_error",
     "tck/src/tests/errors.rs:88 test_get_unknown_task_returns_error"
    ],
    "notes": "",
@@ -1485,7 +1485,7 @@
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/src/handler/helpers.rs:408 truncate_history_zero_omits_rather_than_emptying",
-    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:200 get_task_history_length_zero_returns_no_history",
+    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:204 get_task_history_length_zero_returns_no_history",
     "crates/a2a-protocol-server/src/handler/lifecycle/list_tasks_tests.rs:193 list_tasks_history_length_zero_omits_history_from_every_task"
    ],
    "notes": "truncate_history returns None for n==0, so the field is omitted (not []) on GetTask, ListTasks and SendMessage responses.",
@@ -4668,7 +4668,7 @@
     "crates/a2a-protocol-server/src/serve/graceful/tls.rs:38 Server::with_tls",
     "crates/a2a-protocol-server/src/serve/graceful/tls.rs:55 Server::with_tls_pem",
     "crates/a2a-protocol-server/src/serve/graceful/connection.rs:20 spawn_connection",
-    "book/src/deployment/production.md:221 \"The **server** terminates TLS itself\""
+    "book/src/deployment/production.md:230 \"The **server** terminates TLS itself\""
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/serve_tls.rs:28 the_agent_card_is_served_over_https_on_http1_and_http2",
@@ -11110,8 +11110,8 @@
     "crates/a2a-protocol-server/src/handler/helpers.rs:274 truncate_history"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:221 get_task_history_length_truncates_to_most_recent",
-    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:200 get_task_history_length_zero_returns_no_history"
+    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:225 get_task_history_length_truncates_to_most_recent",
+    "crates/a2a-protocol-server/src/handler/lifecycle/get_task.rs:204 get_task_history_length_zero_returns_no_history"
    ],
    "notes": "",
    "auditor": "G",

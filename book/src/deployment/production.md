@@ -195,7 +195,16 @@ remains, because no request asks for it by that key. So drain leased
 delegations before the upgrade: let them finish or cancel them, and check that
 `SELECT count(*) FROM a2a_leases WHERE key_version IS NULL` is zero once the
 new release has migrated the table. A rolling upgrade under caller isolation
-while leases are live is not supported (ADR 0020, amendment of 2026-11-27).
+while leases are live is not supported (ADR 0020, amendment of 2026-11-27):
+stop every 0.16.0 replica before starting the new ones, since a 0.16.0
+replica that still runs keeps granting such rows, and each one makes the new
+replicas unready again. A request that reaches a new replica directly,
+bypassing `/ready`, is still served, but a renewal that asks for the lease
+alone and renews nothing (no live lease of the task under the caller's
+partition) is refused rather than answered as renewed, so the parent retries
+it instead of believing its child is protected. The reaper keeps and reports
+such a row rather than cancel its task. Rolling back to 0.16.0 after the new
+release has granted leases is not tested.
 `SqliteHaltStore` and `SqliteLeaseStore` (feature `sqlite`) keep halts and
 leases across a restart, and serve the processes of one host that open the same
 file (a lease's deadlines are read from that host's clock), but a SQLite file is

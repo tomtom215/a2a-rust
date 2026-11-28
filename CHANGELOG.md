@@ -177,6 +177,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A renewal that renewed nothing was answered as renewed** (register
+  X2-21). A `GetTask` that asks for the lease alone was answered with the
+  task when the store held no live lease of it under the caller's
+  partition: one released, one expired at the reaper's commit point, or one
+  granted by 0.16.0 under the tenant alone, which a replica refused traffic
+  by `/ready` still answers when a request reaches it directly. Its parent
+  then took the child for protected. Such a renewal of a task that has not
+  ended is now refused (`UnsupportedOperation`), and the client's renewal
+  loop retries it at its next tick; an ended task's renewal is answered, and
+  a read that asked for more is answered and the miss logged.
+
 - **A parked task's ending could be lost when the replica ending it died
   after storing `canceled`** (register X2-20). The parked pass of another
   replica took over the dead replica's claim, read the task finished, and

@@ -1357,5 +1357,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "handler/claims/reaper/lapsed_tests/persistent/killed.rs: a replica whose task store stops at a chosen point and whose claim is neither renewed nor released (a process that died), killed before the terminal status, after it, and while the ending is appended; another replica must finish with the task canceled and one ending. Before the fix, on SQLite and on PostgreSQL 16, 'AfterTerminal: never finished: Canceled, 0 endings' after ten claim times to live (the first point passed). Fixed in lapsed.rs end_parked (a finished task is read before the claim and not claimed) and lapsed/ending.rs (one found finished under the claim has its ending completed, Reaper::complete_ending). The second branch: finished_between_the_reads, which fails with it removed ((Canceled, 0) for (Canceled, 1)). Not covered: the push outbox's delivery after such a kill (the fixture has no outbox)."
+ },
+ {
+  "id": "X2-21",
+  "source": "R5 enforceability, the maintainer's 2026-11-28 verification request (readiness and direct admission must not contradict each other)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A lease renewal that renewed nothing was answered as renewed: renew_lease_if_asked ignored the store's Ok(false) without a log, and a store error with one, so a renewal-only GetTask through a replica refused traffic by readiness (a 0.16.0 tenant-only lease under caller isolation), or of an expired or released lease, told the parent its child was protected",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/lease.rs at 1a1c4116. renewal_only_tests::a_renewal_only_read_that_renews_nothing_is_refused fails before the fix ('renewed nothing: Task { ... state: Working ... }'). Fixed: a renewal-only call of a task that has not ended which renewed nothing, or whose renewal the store failed, is refused (UnsupportedOperation); the client's Renewal treats an error as a missed renewal and retries. Also verified, not changed: readiness re-reads pre_partition_leases on every probe (upgrade_tests::a_ready_replica_turns_unready_when_a_pre_partition_lease_appears). ADR 0020's amendment of 2026-11-28 states what the drain enforces and that a mixed 0.16.0 fleet with live leases under caller isolation, and a rollback, are not supported or tested."
  }
 ]

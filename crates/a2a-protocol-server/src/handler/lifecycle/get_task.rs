@@ -54,7 +54,11 @@ impl RequestHandler {
                     self.ensure_review_sees_a_waiting_task(&call_ctx, &task)?;
                     // A read that activates the lease extension renews the
                     // task's lease (`lease`, ADR 0020).
-                    if self.renew_lease_if_asked(&call_ctx, &task_id.0).await {
+                    let terminal = task.status.state.is_terminal();
+                    if self
+                        .renew_lease_if_asked(&call_ctx, &task_id.0, terminal)
+                        .await?
+                    {
                         // A renewal that asks for the lease alone is answered
                         // with the status alone, before anything is signed
                         // (ADR 0044): its caller reads only whether the task

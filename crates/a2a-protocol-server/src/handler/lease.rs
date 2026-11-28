@@ -132,28 +132,58 @@ impl RequestHandler {
     }
 
     /// Renews the lease of `task` in the current partition when `call` activates
-    /// the lease extension. A failed renewal is logged, not returned: the
-    /// read it rode on succeeded.
+    /// the lease extension; `terminal` is whether the task read has ended.
     ///
     /// Whether the call is a renewal that asked for the lease alone
     /// ([`LEASE_RENEWAL_ONLY_URI`] beside the lease extension, on a handler
     /// that grants leases), to be answered with [`renewal_only`].
-    pub(crate) async fn renew_lease_if_asked(&self, call: &CallContext, task: &str) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// A renewal that asked for the lease alone, of a task that has not
+    /// ended, which renewed nothing: the store holds no live lease of the
+    /// task in this partition (never granted, expired at the reaper's commit
+    /// point, or granted before leases were kept under the partition, ADR
+    /// 0020), or could not be written. The call's only purpose failed, and
+    /// answering it with the task would tell the parent its child is still
+    /// protected. A read that asked for more is answered as before: the
+    /// read succeeded, and the miss is logged. Until 2026-11-28 both were
+    /// answered as renewed (R5).
+    pub(crate) async fn renew_lease_if_asked(
+        &self,
+        call: &CallContext,
+        task: &str,
+        terminal: bool,
+    ) -> ServerResult<bool> {
         let Some(leases) = &self.leases else {
-            return false;
+            return Ok(false);
         };
         let asked = |uri: &str| call.extensions().iter().any(|u| u == uri);
         if !asked(LEASE_EXTENSION_URI) {
-            return false;
+            return Ok(false);
         }
-        if let Err(_e) = leases
+        let only = asked(LEASE_RENEWAL_ONLY_URI);
+        let renewed = leases
             .store
             .renew(&TenantContext::partition(), task, now_unix_ms())
-            .await
-        {
-            trace_warn!(task, error = %_e, "lease renewal not stored");
+            .await;
+        let missed = match &renewed {
+            Ok(true) => return Ok(only),
+            // An ended task's lease was released with its ending.
+            Ok(false) if terminal => return Ok(only),
+            Ok(false) => "no live lease of the task is held in this partition",
+            Err(_e) => {
+                trace_warn!(task, error = %_e, "lease renewal not stored");
+                "the lease store could not be written"
+            }
+        };
+        trace_warn!(task, why = missed, "a lease renewal renewed nothing");
+        if only {
+            return Err(ServerError::UnsupportedOperation(format!(
+                "the lease was not renewed: {missed}"
+            )));
         }
-        asked(LEASE_RENEWAL_ONLY_URI)
+        Ok(false)
     }
 }
 

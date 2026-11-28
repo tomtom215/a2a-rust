@@ -167,3 +167,34 @@ follows; the code is `handler/claims/reaper/lapsed.rs`.
   PostgreSQL table migrated in place), `handler/lease/upgrade_tests.rs`
   (readiness and the reaper's start) and `handler/lease/parked_tests.rs` (end
   to end on the in-memory, SQLite and PostgreSQL lease stores).
+
+## Amendment, 2026-11-28: what the drain enforces, verified (R5)
+
+The 2026-11-27 amendment chose an enforced drain over a migration. Checked
+against the code and tests on 2026-11-28:
+
+- *Readiness and direct admission.* `readiness()` refuses traffic while
+  `pre_partition_leases()` counts any row, on every probe, so a 0.16.0
+  replica granting one after the new fleet is ready makes the new replicas
+  unready again
+  (`upgrade_tests::a_ready_replica_turns_unready_when_a_pre_partition_lease_appears`). A request that reaches a
+  new replica directly is still served. Until this amendment a renewal it
+  could not apply (no live lease under the caller's partition) was answered
+  as renewed; a renewal that asks for the lease alone is now refused instead
+  (`renewal_only_tests::a_renewal_only_read_that_renews_nothing_is_refused`,
+  which fails before), and the client's renewal loop treats the refusal as a
+  missed renewal and tries again at its next tick. A read that asked for
+  more is answered, and the miss is logged.
+- *Tasks during the transition.* A turn running on a 0.16.0 replica is
+  watched there, by the key that replica granted. A parked task whose
+  tenant-only lease lapses is not cancelled by a new replica's reaper on a
+  handler that isolates callers: the row is kept and reported
+  (`UNRESOLVED`).
+- *Schema and behaviour.* The PostgreSQL table gains `key_version` in place,
+  so a 0.16.0 replica can still read and write it: the schema is compatible.
+  The behaviour is not: the two versions key a lease differently, and that
+  is what the drain is for.
+- *Not supported, and enforced only as above:* a fleet that mixes 0.16.0 and
+  later replicas while leased delegations are live under caller isolation.
+  Rolling back to 0.16.0 after the new release granted leases is not
+  tested: a 0.16.0 replica does not read a partition-keyed lease.
