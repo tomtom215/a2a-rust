@@ -147,7 +147,10 @@ These belong to FND-03.
 
 ## 8. Decisions this triage needs
 
-- **D-1 (503 for a non-idempotent send).** *Decided 2026-11-26: option (b); built in COR-05. Revised 2026-11-28 by the maintainer: a definitive refusal must prove the work was not accepted, and no A2A error code or bare 4xx does (`ClientError::proves_not_accepted`, register X2-19).* COR-05's Accept keeps any 503 retry-safe; the review and the
+- **D-1 (503 for a non-idempotent send).** *Decided 2026-11-26: option (b); built in COR-05. Revised 2026-11-28 by the maintainer: a definitive refusal must prove the work was not accepted, and no A2A error code or bare 4xx does (`ClientError::proves_not_accepted`, register X2-19). Narrowed the same day
+  on the outside review's question (register X2-23): a `429`, a `503` with `Retry-After` and a `RetryInfo` are
+  retry hints, not proof; only this SDK's typed `NOT_ACCEPTED` mark (`a2a_protocol_types::acceptance`) and its
+  halt and keys refusals prove it. The maintainer may reverse this; the handoff's decision log says so.* COR-05's Accept keeps any 503 retry-safe; the review and the
   gRPC client's own reasoning say a 503 without a typed refusal may follow execution. Options: (a) keep;
   (b) align HTTP with gRPC: a 503 is retry-safe for a non-idempotent send only with `Retry-After` (this
   server's overload refusal carries one, `error/mod.rs` `OVERLOAD_RETRY_AFTER`; its halt does not), else

@@ -20,8 +20,10 @@ Read this first. It is short on purpose; the documents it points to are binding.
   [`docs/program/evidence/07-engineering-system.md`](docs/program/evidence/07-engineering-system.md),
   sections A1, A2 and A3.
 
-Take a ready package, finish it to its Accept checks, record it, take the next. Nothing in the plan is a
-quota or a limit on how much a session does.
+Take a ready package, finish it to its Accept checks, record it, take the next, and keep going: a session
+takes as many ready packages as it can, and neither a session nor a pull request is limited to one. Nothing
+in the plan is a quota or a limit on how much a session does. The outside review's packet, and which
+packages carry each of its items, is [`docs/program/evidence/10-engineering-packet.md`](docs/program/evidence/10-engineering-packet.md).
 
 ## Commits
 
@@ -60,6 +62,11 @@ A ledger citation names its target with no line (FND-07), so moving code fails a
 cited item is gone, renamed or no longer unique; `python3 scripts/check_spec_ledger.py --to-symbols` converts
 one written with a line. Commit only when
 the gates pass: run the commit after them, not beside them.
+
+Read a gate's own exit status: `check | tail -1` reports `tail`'s, and a failing check then reads as passed
+(a 506-line `preflight.sh` reached a commit that way on 2026-11-28). For a targeted mutation check of a diff,
+`scripts/mutants/local.py --diff D --crate C` runs the gate's own command in resumable shards, checks free
+disk before each, and accounts for every mutant the diff selects.
 
 ## Running tests
 
