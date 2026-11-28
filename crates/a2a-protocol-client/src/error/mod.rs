@@ -183,9 +183,26 @@ pub enum ClientError {
         /// How long until the ejection ends; `None` while a probe is running.
         retry_after: Option<std::time::Duration>,
     },
+
+    /// A call that carries an idempotency key ended in `error` after an
+    /// earlier attempt of it, `earlier`, failed in a way that does not show
+    /// the agent did not process it (a timeout, a lost connection, a bare
+    /// `503`, a gateway's `502` or `504`): the agent may have done what was
+    /// asked, whatever `error` says. A later refusal, a `429` or a `400`
+    /// from a gateway, refuses that attempt only. Not retryable: the retries
+    /// are spent. `is_halted` and `is_stream_lagged` answer for `error`.
+    AfterAmbiguousAttempt {
+        /// What the last attempt ended in.
+        error: Box<Self>,
+        /// The first earlier attempt whose outcome is unknown.
+        earlier: Box<Self>,
+    },
 }
 
 impl fmt::Display for ClientError {
+    // One arm per variant of a non-exhaustive enum: a table, which no
+    // extraction would make shorter to read.
+    #[expect(clippy::too_many_lines, reason = "one arm per ClientError variant")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Http(e) => write!(f, "HTTP error: {e}"),
@@ -246,6 +263,10 @@ impl fmt::Display for ClientError {
                 "push config not sent: webhook {origin} is plaintext http:// to a \
                  non-loopback host, and this client requires https webhooks"
             ),
+            Self::AfterAmbiguousAttempt { error, earlier } => write!(
+                f,
+                "{error}, after an earlier attempt that may have reached the agent ({earlier})"
+            ),
         }
     }
 }
@@ -256,6 +277,7 @@ impl std::error::Error for ClientError {
             Self::Http(e) => Some(e),
             Self::Serialization(e) => Some(e),
             Self::Protocol(e) => Some(e),
+            Self::AfterAmbiguousAttempt { error, .. } => Some(&**error),
             _ => None,
         }
     }
@@ -268,7 +290,11 @@ impl ClientError {
     /// health. The same on every binding.
     #[must_use]
     pub fn is_halted(&self) -> bool {
-        matches!(self, Self::Protocol(e) if a2a_protocol_types::halt::is_halted(e))
+        match self {
+            Self::Protocol(e) => a2a_protocol_types::halt::is_halted(e),
+            Self::AfterAmbiguousAttempt { error, .. } => error.is_halted(),
+            _ => false,
+        }
     }
 
     /// Server-requested retry delay, if this error carries one: a
@@ -314,7 +340,11 @@ impl ClientError {
     /// ```
     #[must_use]
     pub fn is_stream_lagged(&self) -> bool {
-        matches!(self, Self::Protocol(e) if e.is_stream_lagged())
+        match self {
+            Self::Protocol(e) => e.is_stream_lagged(),
+            Self::AfterAmbiguousAttempt { error, .. } => error.is_stream_lagged(),
+            _ => false,
+        }
     }
 
     /// Number of events the server dropped, when this is a consumer-lag
@@ -326,41 +356,6 @@ impl ClientError {
             _ => None,
         }
     }
-}
-
-/// Parses a `Retry-After` header value into a delay.
-///
-/// Both forms of RFC 9110 section 10.2.3 are read: delta-seconds
-/// (`Retry-After: 120`) and an HTTP-date (`Retry-After: Wed, 21 Oct 2026
-/// 07:28:00 GMT`, in any of the three date formats HTTP allows), which is
-/// the time left until that date, and zero if it has passed. Anything else
-/// yields `None` and the client falls back to its computed backoff. The delay
-/// is clamped to an hour so that a hostile or misconfigured header cannot park
-/// a retry for as long as it likes.
-#[must_use]
-pub(crate) fn parse_retry_after(headers: &hyper::HeaderMap) -> Option<std::time::Duration> {
-    parse_retry_after_at(headers, std::time::SystemTime::now())
-}
-
-/// [`parse_retry_after`] with the current time given, so that the date form
-/// is tested against a fixed clock.
-fn parse_retry_after_at(
-    headers: &hyper::HeaderMap,
-    now: std::time::SystemTime,
-) -> Option<std::time::Duration> {
-    let raw = headers
-        .get(hyper::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim();
-    let delay = match raw.parse::<u64>() {
-        Ok(secs) => std::time::Duration::from_secs(secs),
-        Err(_) => httpdate::parse_http_date(raw)
-            .ok()?
-            .duration_since(now)
-            .unwrap_or(std::time::Duration::ZERO),
-    };
-    Some(delay.min(std::time::Duration::from_secs(3600)))
 }
 
 impl From<A2aError> for ClientError {
@@ -468,6 +463,12 @@ impl From<serde_json::Error> for ClientError {
 pub type ClientResult<T> = Result<T, ClientError>;
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+mod retry_after;
+
+pub(crate) use retry_after::parse_retry_after;
+#[cfg(test)]
+use retry_after::parse_retry_after_at;
 
 #[cfg(test)]
 mod chain_tests;

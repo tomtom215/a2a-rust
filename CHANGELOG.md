@@ -156,6 +156,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (the SQL stores' own, or `with_turn_claims`). Root halts still pass parked
   tasks by (register X2-7).
 
+- **A delegation start refused after an attempt that may have reached the
+  agent keeps its grant and its record** (register X2-16). With a retry
+  policy and an agent that honours idempotency keys, a keyed start is sent
+  again after a bare `503`, a timeout or a gateway's `502`/`504`; when a
+  gateway or a rate limit then refused the retry, the start judged that last
+  error alone, returned the budget grant and settled the journal record
+  `not_started`, although the first attempt may have made the child. The
+  retry layer now returns `ClientError::AfterAmbiguousAttempt` (new; the
+  enum is `#[non_exhaustive]`) for a keyed call of a non-idempotent method
+  that ends after such an attempt; its `is_halted` and `is_stream_lagged`
+  answer for the last error, and an idempotent method's errors are returned
+  as before.
+
 - **A dropped handler is not kept alive by a renewal in flight.** The turn
   claims' renewer held the handler's claims across the store call, so a
   handler dropped during a renewal outlived it by up to a claim time to live.

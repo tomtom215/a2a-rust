@@ -1312,5 +1312,14 @@
   "blocker": "no",
   "basis": "read",
   "evidence": ".github/workflows/ci.yml clippy job, matrix os includes windows-latest; the step 'Read the lint toolchain pin' had no shell: and uses `<` redirection. Fixed in cbfb2b77 (shell: bash on all three pin steps). Not run on a Windows runner: scripts/run_workflow_job.py runs steps on this Linux container."
+ },
+ {
+  "id": "X2-16",
+  "source": "external pre-PR review of 2026-11-27 (R6)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A delegation start whose keyed send was retried after an ambiguous attempt and then refused judged the last error alone: it refunded the budget grant and settled the journal record not_started although the first attempt may have made the child",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-client/src/retry.rs returned only the last attempt's error; delegation::refused takes a 4xx as proof that no child exists. Reproduced only with a retry policy configured (the default client does not retry) and a peer that honours keys: tests/delegation_journal/substituted_503.rs a_refused_retry_after_an_ambiguous_attempt_keeps_the_grant_and_the_record (a relay passes the first attempt, answers a bare 503 once the child ran, refuses the retry with a gateway 403) fails before the fix with the final error UnexpectedStatus 403, and with that assertion moved last, at 'the grant stays reserved' (left Some(100), right Some(60)). Fixed by retry::History and ClientError::AfterAmbiguousAttempt; retry::history_tests pins which calls keep the attempt. The broader question the review raised, whether every Protocol error and every 4xx is a definitive refusal from any peer or intermediary, is not settled here and stays with decision D-1."
  }
 ]

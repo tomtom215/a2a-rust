@@ -227,7 +227,8 @@ impl ClientError {
             | Self::InsecureWebhook(_)
             | Self::InsecureTransport(_)
             | Self::ContentNotVerified(_)
-            | Self::InvalidAgentResponse(_) => false,
+            | Self::InvalidAgentResponse(_)
+            | Self::AfterAmbiguousAttempt { .. } => false,
         }
     }
 }
@@ -534,12 +535,13 @@ impl Transport for RetryTransport {
             // avoiding deep-clone of the serde_json::Value tree on every retry.
             let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
             let started = Instant::now();
+            let mut history = History::new(method);
             self.call_made();
 
             for attempt in 0..=self.policy.max_retries {
                 if attempt > 0 {
                     let Some(delay) = self.retry_in(started, backoff, last_err.as_ref()) else {
-                        return Err(last_err.expect("a retry follows an error"));
+                        return Err(history.ended(last_err.expect("a retry follows an error")));
                     };
                     trace_info!(method, attempt, ?delay, "retrying after backoff");
                     tokio::time::sleep(delay).await;
@@ -570,13 +572,14 @@ impl Transport for RetryTransport {
                         if e.is_retryable() && (idempotent || safe_to_retry_non_idempotent(&e)) =>
                     {
                         trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                        history.retrying_after(&e);
                         last_err = Some(e);
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => return Err(history.ended(e)),
                 }
             }
 
-            Err(last_err.expect("at least one attempt was made"))
+            Err(history.ended(last_err.expect("at least one attempt was made")))
         })
     }
 
@@ -597,12 +600,13 @@ impl Transport for RetryTransport {
             // avoiding deep-clone of the serde_json::Value tree on every retry.
             let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
             let started = Instant::now();
+            let mut history = History::new(method);
             self.call_made();
 
             for attempt in 0..=self.policy.max_retries {
                 if attempt > 0 {
                     let Some(delay) = self.retry_in(started, backoff, last_err.as_ref()) else {
-                        return Err(last_err.expect("a retry follows an error"));
+                        return Err(history.ended(last_err.expect("a retry follows an error")));
                     };
                     trace_info!(
                         method,
@@ -634,14 +638,54 @@ impl Transport for RetryTransport {
                         if e.is_retryable() && (idempotent || safe_to_retry_non_idempotent(&e)) =>
                     {
                         trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                        history.retrying_after(&e);
                         last_err = Some(e);
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => return Err(history.ended(e)),
                 }
             }
 
-            Err(last_err.expect("at least one attempt was made"))
+            Err(history.ended(last_err.expect("at least one attempt was made")))
         })
+    }
+}
+
+/// The first attempt of a call whose outcome is unknown, kept for the error
+/// the call ends in (R6, 2026-11-27 review). Only a call of a non-idempotent
+/// method can be retried after such an attempt, and only because it carries
+/// an idempotency key the agent honours; a later refusal, from a gateway or
+/// a rate limit, refuses that later attempt alone, so the call's error says
+/// so ([`ClientError::AfterAmbiguousAttempt`]). The errors of idempotent
+/// methods are returned as they were.
+struct History {
+    tracked: bool,
+    earlier: Option<ClientError>,
+}
+
+impl History {
+    fn new(method: &str) -> Self {
+        Self {
+            tracked: !is_idempotent_method(method),
+            earlier: None,
+        }
+    }
+
+    /// Notes an attempt that failed and is to be retried.
+    fn retrying_after(&mut self, e: &ClientError) {
+        if self.tracked && self.earlier.is_none() && !safe_to_retry_non_idempotent(e) {
+            self.earlier = Some(crate::token_provider::flight::replicate(e));
+        }
+    }
+
+    /// The call's error, given what its last attempt ended in.
+    fn ended(self, error: ClientError) -> ClientError {
+        match self.earlier {
+            Some(earlier) => ClientError::AfterAmbiguousAttempt {
+                error: Box::new(error),
+                earlier: Box::new(earlier),
+            },
+            None => error,
+        }
     }
 }
 
@@ -712,6 +756,10 @@ mod limits_tests;
 
 #[cfg(test)]
 mod shared_budget_tests;
+
+#[cfg(test)]
+#[path = "retry_history_tests.rs"]
+mod history_tests;
 
 #[cfg(test)]
 mod tests {
