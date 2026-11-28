@@ -47,6 +47,23 @@ SCORE = re.compile(r"\((\d+)/0\)")
 TEST_PATH = re.compile(r"(^|/)(tests|benches|examples)/|(^|/)[^/]*_?tests?\.rs$|_tests/")
 
 
+def is_generated(path: str) -> bool:
+    """A build script's output (outside the tree: prost, tonic) or a file
+    whose head says it is generated (`src/generated/`, the codegen's)."""
+    full = Path(path) if Path(path).is_absolute() else ROOT / path
+    try:
+        full.relative_to(ROOT)
+    except ValueError:
+        return True
+    if "/out/" in path or "/generated/" in path:
+        return True
+    try:
+        head = full.read_text(encoding="utf-8", errors="replace")[:600]
+    except OSError:
+        return False
+    return "@generated" in head or "Code generated" in head or "DO NOT EDIT" in head
+
+
 def is_test(path: str, line: int) -> bool:
     if TEST_PATH.search(path):
         return True
@@ -77,7 +94,12 @@ def parse(messages: list[dict]) -> list[dict]:
         fn["cognitive" if code.endswith("complexity") else "lines"] = int(score.group(1))
     out = sorted(fns.values(), key=lambda f: (f["file"], f["line"]))
     for f in out:
-        f["test"] = is_test(f["file"], f["line"])
+        # clippy scores a closure's complexity apart from its function, and
+        # measures length for functions only: a scored line that declares no
+        # `fn` is a closure, reported but not counted as a function.
+        f["closure"] = "lines" not in f and not re.search(r"\bfn\b", f["name"])
+        f["generated"] = is_generated(f["file"])
+        f["test"] = not f["generated"] and is_test(f["file"], f["line"])
     return out
 
 
@@ -111,31 +133,36 @@ def pct(values: list[int], q: float) -> int:
 
 
 def report(data: dict, history: dict | None) -> str:
-    fns = data["functions"]
-    lines = [f"Functions at `{data['sha'][:12]}` ({data['rustc']}): {len(fns)}; functions under an `allow` of "
-             f"either lint, not seen: up to {data['allow_attributes']}.", "",
+    closures = sum(1 for f in data["functions"] if f.get("closure"))
+    fns = [f for f in data["functions"] if not f.get("closure")]
+    lines = [f"Functions at `{data['sha'][:12]}` ({data['rustc']}, every feature): {len(fns)}, and {closures} "
+             f"closures scored apart and not counted here; functions under an `allow` of either lint, not seen: up "
+             f"to {data['allow_attributes']}.", "",
              "| Crate | Kind | Functions | Cognitive p50 / p90 / max | Lines p50 / p90 / max |",
              "|---|---|---:|---|---|"]
     groups = defaultdict(list)
     for f in fns:
-        groups[(f["crate"], "test" if f["test"] else "production")].append(f)
+        kind = "generated" if f.get("generated") else "test" if f["test"] else "production"
+        groups[(f["crate"], kind)].append(f)
     for (crate, kind), fs in sorted(groups.items()):
         cc = [f.get("cognitive", 0) for f in fs]
         ln = [f.get("lines", 0) for f in fs]
         lines.append(f"| {crate} | {kind} | {len(fs)} | {pct(cc, .5)} / {pct(cc, .9)} / {max(cc)} | "
                      f"{pct(ln, .5)} / {pct(ln, .9)} / {max(ln)} |")
-    prod = [f for f in fns if not f["test"]]
+    prod = [f for f in fns if not f["test"] and not f.get("generated")]
     cut = pct([f.get("cognitive", 0) for f in prod], .9)
     if history:
-        files = sorted(history["files"]["rust_production"], key=lambda r: -r["commits"])
-        hot = {r["path"]: r for r in files[: max(1, len(files) // 10)]}
+        # The history baseline keeps its own most-changed files (`--top`), so
+        # that list is the churn side as given, not a fraction of it.
+        hot = {r["path"]: r for r in history["files"]["rust_production"]}
         both = sorted((f for f in prod if f.get("cognitive", 0) >= cut and f["file"] in hot),
                       key=lambda f: (-f.get("cognitive", 0), f["file"]))
-        lines += ["", f"Production functions in the top tenth by complexity (>= {cut}) whose file is in the top "
-                  f"tenth by commits since {history['since']} ({len(hot)} files): {len(both)}.", "",
+        lines += ["", f"Production functions in the top tenth by complexity (>= {cut}) in one of the "
+                  f"{len(hot)} production files changed most since {history['since']} "
+                  f"(change_history.py's list): {len(both)}.", "",
                   "| Function | File:line | Cognitive | Lines | File commits (fix-linked) |",
                   "|---|---|---:|---:|---|"]
-        lines += [f"| `{f['name']}` | {f['file']}:{f['line']} | {f.get('cognitive', 0)} | {f.get('lines', 0)} | "
+        lines += [f"| `{f['name']}` | {f['file']}:{f['line']} | {f.get('cognitive', 0)} | {f.get('lines', '—')} | "
                   f"{hot[f['file']]['commits']} ({hot[f['file']]['fix_linked']}) |" for f in both]
     return "\n".join(lines) + "\n"
 
