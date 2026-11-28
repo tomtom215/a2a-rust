@@ -16,6 +16,34 @@
 //! reason [`NOT_ACCEPTED_REASON`] in the `a2a-rust.com` domain, on every
 //! binding, and a client reads that detail as the proof. A peer in another
 //! language may send it on the same terms.
+//!
+//! # The peer contract
+//!
+//! The mark is a peer's assertion, trusted as such: not universal and not
+//! cryptographic proof. By sending it a peer asserts that it stored nothing
+//! and ran nothing for the request it refuses, and a client acting on it
+//! resends a call that is not idempotent and returns a budget reserved for
+//! it. So:
+//!
+//! * Send it only from a point before any work: this SDK's server marks its
+//!   overload, rate-limit, failed-authentication throttle and shutdown
+//!   refusals, and never an executor's failure (an executor runs after the
+//!   task exists; a marked error an executor returns, such as a delegated
+//!   peer's refusal passed on with `?`, does not reach the caller marked).
+//! * Trust it only as far as the peer is trusted, and only from the peer: an
+//!   intermediary that forwards the peer's error forwards the peer's
+//!   assertion; one that writes the mark itself makes an assertion of its
+//!   own, which a deployment must not configure it to make.
+//! * It is exact: the typed detail ([`not_accepted_detail`]) in an error's
+//!   details, as a list or alone. Anything near it (another domain or reason,
+//!   no `@type`, inside a `Struct` or another field, in a success body) is not
+//!   it, and proves nothing.
+//!
+//! Each binding carries it as it carries details: JSON-RPC and WebSocket in
+//! `error.data`; HTTP+JSON in the AIP-193 body's `error.details`, which a
+//! client keeps in the body of its status error; gRPC as a
+//! `google.protobuf.Struct` detail, which this SDK's client turns back into
+//! the same body under the same `429` or `503`.
 
 use crate::error::A2aError;
 use crate::halt::A2A_RUST_ERROR_DOMAIN;
@@ -201,6 +229,57 @@ mod tests {
             serde_json::json!({ "reason": NOT_ACCEPTED_REASON, "domain": A2A_RUST_ERROR_DOMAIN }),
         );
         assert!(!is_not_accepted(&untyped), "no @type");
+    }
+
+    /// The peer contract is exact: the typed detail, in an error, in the
+    /// `a2a-rust.com` domain, reason `NOT_ACCEPTED` as written. Extra fields
+    /// on it (an `ErrorInfo` may carry `metadata`) and a second copy do not
+    /// change it; anything near it is not it.
+    #[test]
+    fn malformed_and_conflicting_marks() {
+        let detail = not_accepted_detail();
+        let mut with_metadata = detail.clone();
+        with_metadata["metadata"] = serde_json::json!({ "why": "overloaded" });
+        let lower = serde_json::json!({ "@type": ERROR_INFO, "reason": "not_accepted", "domain": A2A_RUST_ERROR_DOMAIN });
+        let wrapped = serde_json::json!({ "@type": "type.googleapis.com/google.protobuf.Struct", "value": detail.clone() });
+        let err =
+            |data: serde_json::Value| A2aError::with_data(ErrorCode::InternalError, "x", data);
+        assert!(
+            is_not_accepted(&err(serde_json::json!([with_metadata]))),
+            "metadata"
+        );
+        assert!(
+            is_not_accepted(&err(serde_json::json!([detail.clone(), detail.clone()]))),
+            "twice"
+        );
+        assert!(
+            is_not_accepted(&err(serde_json::json!([
+                crate::halt::halted_detail(),
+                detail.clone()
+            ]))),
+            "beside a halt: both say nothing was done"
+        );
+        assert!(
+            !is_not_accepted(&err(serde_json::json!([lower.clone()]))),
+            "lowercase"
+        );
+        assert!(
+            !is_not_accepted(&err(serde_json::json!([wrapped.clone()]))),
+            "inside a Struct"
+        );
+        assert!(
+            !is_not_accepted(&err(serde_json::json!({ "details": [detail.clone()] }))),
+            "nested"
+        );
+        for body in [
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": { "data": [detail.clone()] } }),
+            serde_json::json!({ "error": { "details": [lower] } }),
+            serde_json::json!({ "error": { "details": [wrapped] } }),
+            serde_json::json!({ "error": "busy", "details": [detail.clone()] }),
+            serde_json::json!([{ "error": { "details": [detail] } }]),
+        ] {
+            assert!(!body_says_not_accepted(&body.to_string()), "{body}");
+        }
     }
 
     #[test]
