@@ -18,7 +18,7 @@
 # CI three pushes later.
 #
 # Usage:
-#   scripts/preflight.sh              # default tier: fmt + clippy + tests
+#   scripts/preflight.sh              # default tier: fmt + clippy + tests (all and no default features)
 #   scripts/preflight.sh --quick      # the gates that fail on a file other than the
 #                                     # one edited; no build, no target/ (the hook's)
 #   scripts/preflight.sh --fmt        # formatting only (seconds)
@@ -237,6 +237,19 @@ run_gate() {
         status=$?
     fi
     local elapsed=$((SECONDS - start))
+    # A nextest run that exited 0 has passed only if it ran every test its
+    # command selects (scripts/lib/nextest_counts.py): otherwise INCOMPLETE.
+    if [ "$status" -eq 0 ] && [[ "$cmd" == "cargo nextest run "* ]]; then
+        local listing="$log.list.json"
+        if (cd "$REPO_ROOT" && eval "${cmd/cargo nextest run /cargo nextest list } --message-format json") \
+            >"$listing" 2>>"$log" \
+            && python3 "$REPO_ROOT/scripts/lib/nextest_counts.py" "$listing" "$log" >>"$log"; then
+            :
+        else
+            status=3
+            printf '  INCOMPLETE: %s\n' "$(tail -1 "$log")"
+        fi
+    fi
 
     # One line per gate, written as the gate finishes, for a wrapper that wants
     # every gate's own exit status (scripts/preflight_all.sh). Appended rather
@@ -366,6 +379,10 @@ tier_default() {
     # --all-features` until 2026-10-29, after ci.yml had moved to nextest,
     # and every preflight run refused with "gate drift detected".
     require_ci_gate 'cargo nextest run --profile ci --workspace --all-features'
+    # With no default features too: an import used only under a default
+    # feature is dead without it, and `-D warnings` fails that build, which
+    # the all-features run cannot see (730c26bf; E5 of the 2026-11-27 review).
+    require_ci_gate 'cargo nextest run --profile ci --workspace --no-default-features'
     require_ci_gate 'cargo test --doc --workspace --all-features'
 }
 

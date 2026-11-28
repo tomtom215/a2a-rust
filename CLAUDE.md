@@ -49,12 +49,33 @@ a harness suggests:
 
 ## Before every commit
 
+Stage the paths the change is (`git add <paths>`, not `git add -A`: another session's files may be in the
+tree), then run the build-free gates, formatting, both ledgers and the file lengths among them:
+
 ```sh
-cargo fmt --all -- --check
-python3 scripts/check_spec_ledger.py    # after the last CHANGELOG edit; --fix-lines if a citation moved
-python3 scripts/check_rfc_ledger.py
-git add -A && ./scripts/check_file_lengths.sh
+RUSTUP_TOOLCHAIN=$(cat .github/ci-stable.txt) scripts/preflight.sh --quick
 ```
+
+`python3 scripts/check_spec_ledger.py --fix-lines` re-points a ledger citation that moved. Commit only when
+the gates pass: run the commit after them, not beside them.
+
+## Running tests
+
+- CI's test legs run through `scripts/preflight.sh` (the default tier, or `--full --jobs test`): it takes
+  each command from `ci.yml` as written, and reports a nextest run that executed fewer tests than it
+  selected as INCOMPLETE. A hand-written loop over the legs once ran almost no tests per leg and exited 0.
+- A result is its count, not its exit code: say how many tests ran, and name every leg, platform and
+  service that was not run.
+
+## Distributed state
+
+A change to state more than one replica, process or request can touch (claims, leases, task status, event
+logs, journals, outboxes, retries) is not complete until it has been examined for each of: concurrency
+(interleavings, decided by a deterministic test, not a sleep), ownership and fencing (who may write, and
+what stops a stale owner), retries and their history, crashes and restarts at each boundary, recovery of
+what was owed, migration of persisted state and mixed versions, tenant and caller isolation, resource
+bounds, and observability of what was kept or given up. Test it on the real persistent stores together,
+not an in-memory fixture alone.
 
 ## Pull requests
 

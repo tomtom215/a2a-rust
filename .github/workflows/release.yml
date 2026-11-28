@@ -345,12 +345,18 @@ jobs:
             command: cargo test --workspace --all-features
           - name: "clippy"
             os: ubuntu-latest
-            toolchain: stable
+            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
+            # by the step below: a lint verdict is the verdict of the clippy
+            # that gives it, so the release lints with the one CI linted with.
+            toolchain: pin
             components: clippy
             command: cargo clippy --workspace --all-targets --all-features -- -D warnings
           - name: "fmt"
             os: ubuntu-latest
-            toolchain: stable
+            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
+            # by the step below: a lint verdict is the verdict of the clippy
+            # that gives it, so the release lints with the one CI linted with.
+            toolchain: pin
             components: rustfmt
             command: cargo fmt --all -- --check
           - name: "doc"
@@ -363,9 +369,14 @@ jobs:
             command: cargo check --workspace
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        # Bash on every runner: this matrix runs on windows-latest too.
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: ${{ matrix.toolchain }}
+          toolchain: ${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
           components: ${{ matrix.components || '' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # protoc is bundled via the `protoc-bin-vendored` crate.

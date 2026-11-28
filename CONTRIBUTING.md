@@ -611,7 +611,7 @@ Run with `cargo bench -p a2a-protocol-types`, `cargo bench -p a2a-protocol-clien
 Run them with one command rather than by hand:
 
 ```bash
-scripts/preflight.sh          # fmt + clippy (default and all-features) + all-features tests
+scripts/preflight.sh          # fmt + clippy (default and all-features) + tests (all and no default features)
 scripts/preflight.sh --full   # every gate ci.yml runs
 scripts/preflight.sh --list   # the gate inventory, and what each tier covers
 ```

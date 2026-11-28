@@ -54,6 +54,72 @@ def job_env(workflow: dict, job: str, name: str) -> tuple[dict[str, str] | None,
     return {k: v for k, v in env.items() if BUILD_VAR.match(k) and k not in PRINT_ONLY}, []
 
 
+PIN_STEP = "Read the lint toolchain pin"
+PIN_FILE = ".github/ci-stable.txt"
+PINNED = "${{ steps.pin.outputs.version }}"
+# Where a lint verdict is given, and so must come from the pinned toolchain.
+CI_LINT_JOBS = ("static-checks", "clippy", "features", "slimrpc-binding")
+RELEASE_LINT_ROWS = ("clippy", "fmt")
+
+
+def step_overrides(workflow: dict, jobs: tuple[str, ...], name: str) -> list[str]:
+    """A build variable a step sets over its job's: the job's env is then not
+    the environment that step builds under, so the comparison would not hold."""
+    problems = []
+    for job in jobs:
+        effective, _ = job_env(workflow, job, name)
+        for step in ((workflow.get("jobs") or {}).get(job) or {}).get("steps") or []:
+            for key, value in (step.get("env") or {}).items():
+                if not BUILD_VAR.match(key) or key in PRINT_ONLY:
+                    continue
+                # The same value as the job's own is no override.
+                if (effective or {}).get(key) == str(value):
+                    continue
+                problems.append(
+                    f"{name}: a step of `{job}` ({step.get('name', step.get('uses', '?'))!r}) sets {key}={value!r}"
+                )
+    return problems
+
+
+def toolchain_problems(job: dict, where: str, expected: str) -> list[str]:
+    """The job reads the pin, under bash, and installs `expected`."""
+    steps = job.get("steps") or []
+    problems = []
+    pin = next((st for st in steps if st.get("name") == PIN_STEP), None)
+    if pin is None:
+        return [f"{where}: no step {PIN_STEP!r}"]
+    if PIN_FILE not in str(pin.get("run", "")) or pin.get("id") != "pin":
+        problems.append(f"{where}: {PIN_STEP!r} does not read {PIN_FILE} as step `pin`")
+    if pin.get("shell") != "bash":
+        problems.append(f"{where}: {PIN_STEP!r} has no `shell: bash` (its `<` fails on PowerShell)")
+    installs = [st for st in steps if str(st.get("uses", "")).startswith("dtolnay/rust-toolchain")]
+    if not installs or any(str((st.get("with") or {}).get("toolchain", "")) != expected for st in installs):
+        problems.append(f"{where}: the toolchain installed is not {expected!r}")
+    return problems
+
+
+def lint_toolchains(ci: dict, release: dict) -> list[str]:
+    """Every mandatory lint verdict comes from the pinned toolchain."""
+    problems = []
+    for job in CI_LINT_JOBS:
+        spec = (ci.get("jobs") or {}).get(job)
+        if spec is None:
+            problems.append(f"ci.yml: no job `{job}`")
+            continue
+        problems += toolchain_problems(spec, f"ci.yml `{job}`", PINNED)
+    rel = (release.get("jobs") or {}).get(RELEASE_JOBS[0]) or {}
+    rows = {r.get("name"): r for r in ((rel.get("strategy") or {}).get("matrix") or {}).get("include") or []}
+    for row in RELEASE_LINT_ROWS:
+        if (rows.get(row) or {}).get("toolchain") != "pin":
+            problems.append(f"release.yml `ci` row {row!r}: toolchain is not `pin`")
+    problems += toolchain_problems(
+        rel,
+        "release.yml `ci`",
+        "${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}",
+    )
+    return problems
+
+
 def compare(ci: dict, release: dict) -> list[str]:
     """Each of ci.yml's building jobs against release.yml's `ci` job, one at a
     time: merging the ci.yml jobs into one environment would let a variable
@@ -61,6 +127,7 @@ def compare(ci: dict, release: dict) -> list[str]:
     problems: list[str] = []
     rel_env, more = job_env(release, RELEASE_JOBS[0], "release.yml")
     problems += more
+    problems += step_overrides(ci, CI_JOBS, "ci.yml") + step_overrides(release, RELEASE_JOBS, "release.yml")
     for job in CI_JOBS:
         ci_env, more = job_env(ci, job, "ci.yml")
         problems += more
@@ -102,6 +169,13 @@ def self_test() -> int:
          "CARGO_INCREMENTAL: ci.yml `clippy` does not set it, release.yml `ci` sets '0'"),
         ("ci.yml job missing", {"env": base["env"], "jobs": {"test": {}, "clippy": {}}}, rel,
          "ci.yml: no job `doc`"),
+        ("a step overrides a build variable", base,
+         {"env": rel["env"], "jobs": {"ci": {"steps": [{"name": "Build", "env": {"RUSTFLAGS": ""}}]}}},
+         "release.yml: a step of `ci` ('Build') sets RUSTFLAGS=''"),
+        # The same value as the job's own is no override.
+        ("a step repeats the job's value", base,
+         {"env": rel["env"], "jobs": {"ci": {"steps": [{"name": "Build", "env": {"RUSTFLAGS": "-D warnings"}}]}}},
+         None),
     ]
     failed = 0
     for label, ci, release, want in cases:
@@ -110,8 +184,37 @@ def self_test() -> int:
         if not ok:
             failed += 1
             print(f"check_release_ci_env self-test FAIL: {label}: wanted {want or 'no problem'!r}, got {got}")
-    print(f"check_release_ci_env self-test: {len(cases) - failed} of {len(cases)} passed")
+    failed += toolchain_self_test()
+    print(f"check_release_ci_env self-test: {len(cases) - failed} of {len(cases)} env cases passed, and the toolchain cases")
     return 1 if failed else 0
+
+
+def toolchain_self_test() -> int:
+    """Each refusal of `lint_toolchains`, shown on a workflow pair that
+    otherwise agrees; the agreeing pair is refused nothing."""
+    pin = {"name": PIN_STEP, "id": "pin", "shell": "bash", "run": f"tr -d x < {PIN_FILE}"}
+    lint = {"steps": [pin, {"uses": "dtolnay/rust-toolchain@x", "with": {"toolchain": PINNED}}]}
+    ci = {"jobs": {j: lint for j in CI_LINT_JOBS}}
+    rel_expr = "${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}"
+    rel = {"jobs": {"ci": {"strategy": {"matrix": {"include": [{"name": "clippy", "toolchain": "pin"},
+                                                             {"name": "fmt", "toolchain": "pin"}]}},
+                           "steps": [pin, {"uses": "dtolnay/rust-toolchain@x", "with": {"toolchain": rel_expr}}]}}}
+    import copy
+    cases = [("agreeing", ci, rel, None)]
+    c = copy.deepcopy(ci); c["jobs"]["clippy"]["steps"][0].pop("shell")
+    cases.append(("pin step without bash", c, rel, "has no `shell: bash`"))
+    c = copy.deepcopy(ci); c["jobs"]["slimrpc-binding"]["steps"][1]["with"]["toolchain"] = "stable"
+    cases.append(("floating stable", c, rel, "ci.yml `slimrpc-binding`: the toolchain installed is not"))
+    r = copy.deepcopy(rel); r["jobs"]["ci"]["strategy"]["matrix"]["include"][0]["toolchain"] = "stable"
+    cases.append(("release clippy on stable", ci, r, "row 'clippy': toolchain is not `pin`"))
+    failed = 0
+    for label, c, r, want in cases:
+        got = lint_toolchains(c, r)
+        ok = (not got) if want is None else any(want in g for g in got)
+        if not ok:
+            failed += 1
+            print(f"check_release_ci_env self-test FAIL: {label}: wanted {want or 'no problem'!r}, got {got}")
+    return failed
 
 
 def main() -> int:
@@ -121,7 +224,7 @@ def main() -> int:
         return 1
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
     release = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))
-    problems = compare(ci, release)
+    problems = compare(ci, release) + lint_toolchains(ci, release)
     if problems:
         print("check_release_ci_env: release.yml does not build as ci.yml does:", file=sys.stderr)
         for p in problems:

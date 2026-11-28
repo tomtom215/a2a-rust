@@ -344,6 +344,17 @@ jobs:
           python3 scripts/ci/test_fetch_verified.py
           python3 scripts/ci/test_retry.py
           python3 scripts/check_workflow_downloads.py --self-test
+
+      # Local verification refuses what it did not check (E4 and the vacuous
+      # test runs of the 2026-11-27 review): the pre-push hook checks the
+      # working tree, so it refuses a push unless every ref pushed is HEAD and
+      # the tree is clean, tested against the real hook in a throwaway
+      # repository; and preflight reads a nextest run's count against the
+      # count its command selects.
+      - name: Local verification refuses what it did not check
+        run: |
+          python3 scripts/ci/test_pre_push.py
+          python3 scripts/lib/nextest_counts.py --self-test
           python3 scripts/check_workflow_downloads.py
 
       # The local stand-in for `cargo mutants` on the server crate, where the
@@ -1259,9 +1270,15 @@ jobs:
     # node or network is needed here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+      # The binding's clippy and rustfmt verdicts are mandatory: the pinned
+      # lint toolchain gives them, as it gives the workspace's.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

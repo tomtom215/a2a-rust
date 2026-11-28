@@ -154,7 +154,8 @@ async fn bind() -> (tokio::net::TcpListener, String) {
     (listener, format!("http://{addr}"))
 }
 
-/// Serves `handler` over JSON-RPC on `listener` for the life of the process.
+/// Serves `handler` over JSON-RPC on `listener` until the [`Served`] it
+/// returns is stopped or dropped.
 fn serve(listener: tokio::net::TcpListener, handler: Arc<RequestHandler>) -> Served {
     let dispatcher = Arc::new(a2a_protocol_server::dispatch::JsonRpcDispatcher::new(
         handler,

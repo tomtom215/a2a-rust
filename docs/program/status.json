@@ -574,6 +574,21 @@
       "landed": null
     },
     {
+      "id": "FND-13",
+      "workstream": "foundation",
+      "title": "CI that finds every independent failure in one run",
+      "file": "plan/fnd-foundation.md",
+      "deps": [
+        "FND-08",
+        "FND-09"
+      ],
+      "gates": [],
+      "release": "none",
+      "breaking": false,
+      "status": "todo",
+      "landed": null
+    },
+    {
       "id": "OBS-01",
       "workstream": "observability",
       "title": "The series budget, as a gate",

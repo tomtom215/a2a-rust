@@ -304,3 +304,49 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   site of E07 §B9. On the tree as it stands the check passes.
 - **Out of scope.** Replacing the string literals with the enum (a refactor across six dispatchers; propose
   it separately with a measurement of what it removes).
+
+## FND-13: CI that finds every independent failure in one run
+
+- **Goal.** One CI run reports every independent failure, with each configuration's evidence, and no
+  green that rests on absent, empty or stale results; a failure can be re-checked alone, on the commit,
+  without the whole pipeline.
+- **Evidence.** The 2026-11-27 reviews of this branch (CI architecture, and E6, E7 of the pre-PR
+  review): PR #233's CI used 324 job minutes, about two thirds of it in the four `test` jobs, and the
+  mutation workflow 213 more; the `test` job runs its feature legs as steps, so a failing leg skips every
+  later one; one JUnit file per matrix job is uploaded, overwritten by later legs; the incremental
+  mutation matrix is a fixed 40 server shards whatever the diff selects; Maven Central `429`s failed the
+  Java TCK on `main` (N26-09). The engineering-excellence packet of 2026-11-27, ENG-03.
+- **Gates.** none. **Depends.** FND-08 (one mutation filter), FND-09. **Release.** internal.
+- **Done on the branch that wrote this package (2026-11-28).** The pre-push hook checks the commit it
+  pushes (every ref pushed must be HEAD, the tree clean; `scripts/ci/test_pre_push.py` in
+  `static-checks`); the default preflight tier runs the `--no-default-features` tests; preflight's
+  nextest gates are INCOMPLETE, not PASS, when fewer tests ran than their command selects
+  (`scripts/lib/nextest_counts.py`); the release and SLIMRPC lints use the pinned toolchain and
+  `scripts/check_release_ci_env.py` compares job by job, step overrides and lint toolchains included.
+- **Do.**
+  1. The `test` job's independent legs run to the end whatever an earlier one did: steps marked to
+     continue, and a last step that fails the job naming every leg that failed; or legs as matrix cells.
+     Measure the job before and after on one commit.
+  2. One nextest JUnit report and summary per leg, toolchain and platform, each uploaded under its own
+     name; an aggregator that fails on a missing, empty, duplicated or stale (other-SHA) report.
+  3. A `workflow_dispatch` workflow that runs one named gate of `.github/workflows/ci.yml` (job, OS, toolchain, leg) by
+     calling the same command, inputs allowlisted and never interpolated into a shell; it reports its SHA
+     and is not a merge check.
+  4. The incremental mutation gate plans its shards from the `--list` of the mutants it will run (the
+     same binary, diff, features and filter), sized by measured per-mutant cost; the aggregator accounts
+     for every listed mutant exactly once by identity (not line number) and fails on a missing report, a
+     duplicate, a survivor or an unresolved timeout. The full sweep is unchanged.
+  5. Bounded retries and a cache for dependency resolution in the Java and Go interop jobs; behavioural
+     assertions are not retried.
+  6. A short report, from the Actions API, of each run's job durations, queue time and cancelled or
+     superseded runs, to measure 1 to 5 against.
+- **Touch.** `.github/workflows/ci.yml`, `.github/workflows/mutants.yml`, a new
+  `.github/workflows/ci-debug.yml`,
+  `scripts/mutants_*`, `scripts/prove_workflow_gates_fail.py`, `scripts/check_gate_inventory.sh`,
+  `.config/nextest.toml`.
+- **Accept.** Planted failures in two independent `test` legs are both reported by one run; an empty, a
+  missing and an other-SHA report each fail the aggregate; a diff selecting no, few and many mutants each
+  plans a matching shard count and accounts for every mutant; `scripts/prove_workflow_gates_fail.py` proves each
+  new gate can fail. Every gate CI runs today still runs, or its replacement is named with the injected
+  defect it still rejects.
+- **Out of scope.** Removing any platform, toolchain, feature or backend leg to shorten CI.
