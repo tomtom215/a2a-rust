@@ -44,6 +44,24 @@ fn dup() {}
 mod again {
     fn dup() {}
 }
+
+mod pb {
+    pub struct Card;
+}
+pub struct Card;
+impl From<pb::Card> for Card {
+    fn from(_: pb::Card) -> Self {
+        Card
+    }
+}
+impl<T> From<Card> for pb::Card
+where
+    T: Sized,
+{
+    fn from(_: Card) -> Self {
+        pb::Card
+    }
+}
 '''
 
 DOC = "# Title\n\nThe card MUST be served over TLS.\n\n## Twice\n\n## Twice\n"
@@ -68,10 +86,18 @@ CASES = [
     ("src/lib.rs Thing", False, None),
     ("src/lib.rs Thing::go", False, None),
     ("src/lib.rs dup", False, "'dup' is defined in src/lib.rs 2 times"),
-    ("src/lib.rs dup#1", False, None),
-    ("src/lib.rs dup#2", False, None),
-    ("src/lib.rs dup#3", False, "'dup' has 2 definitions in src/lib.rs, not 3"),
-    ("src/lib.rs Thing#1", False, "#1 names none of several"),
+    # An ordinal names a position, which an impl added above it changes
+    # (2026-11-28 review): refused, naming the qualified form when there is one.
+    ("src/lib.rs dup#1", False, "`#1` names a position"),
+    ("src/lib.rs dup#3", False, "`#3` names a position"),
+    ("src/lib.rs Thing#1", False, "`#1` names a position"),
+    ("src/lib.rs Card::from#2", False, "write `src/lib.rs Card::from in impl From<Card> for pb::Card`"),
+    ("src/lib.rs Card::from", False, "'Card::from' is defined in src/lib.rs 2 times"),
+    ("src/lib.rs Card::from in impl From<pb::Card> for Card", False, None),
+    ("src/lib.rs Card::from in impl From<Card> for pb::Card", False, None),
+    ("src/lib.rs Card::from in impl  From<pb::Card>   for Card", False, None),
+    ("src/lib.rs Card::from in impl From<u8> for Card", False, "in `impl From<u8> for Card` is not defined"),
+    ("src/lib.rs go in impl Thing", False, None),
     ("src/lib.rs Gone", False, "'Gone' is not defined in src/lib.rs"),
     ('doc.md:2 "MUST be served over TLS"', False, "line 2 does not contain 'MUST be served over TLS' (it is on 3)"),
     ("doc.md", False, 'not `path:line "fragment"`'),
@@ -127,20 +153,24 @@ def _run_to_symbols(root: Path) -> list[str]:
     entries = [{
         "source": "spec", "spec_line": 1,
         "impl_evidence": ["src/lib.rs:3 Thing", "src/lib.rs:22 dup", 'doc.md:3 "MUST be served"',
-                          "src/lib.rs:9 Thing::go", "src/lib.rs:4 Thing", "src/"],
+                          "src/lib.rs:9 Thing::go", "src/lib.rs:4 Thing", "src/",
+                          "src/lib.rs:40 Card::from"],
         "test_evidence": ["src/lib.rs:16 it_works (kept remark)", 'doc.md:5 "## Twice"'],
     }]
     converted, kept = citations.to_symbols(root, entries)
     failed = []
-    want_impl = ["src/lib.rs Thing", "src/lib.rs dup#1", 'doc.md "MUST be served"',
-                 "src/lib.rs Thing::go", "src/lib.rs:4 Thing", "src/"]
+    # One of two definitions is named by its impl's header; two module-level
+    # functions have none, and keep their line.
+    want_impl = ["src/lib.rs Thing", "src/lib.rs:22 dup", 'doc.md "MUST be served"',
+                 "src/lib.rs Thing::go", "src/lib.rs:4 Thing", "src/",
+                 "src/lib.rs Card::from in impl From<Card> for pb::Card"]
     if entries[0]["impl_evidence"] != want_impl:
         failed.append(f"to_symbols impl: {entries[0]['impl_evidence']}")
     if entries[0]["test_evidence"] != ["src/lib.rs it_works (kept remark)", 'doc.md:5 "## Twice"']:
         failed.append(f"to_symbols tests: {entries[0]['test_evidence']}")
-    if any("dup" in k for k in kept):
-        failed.append(f"to_symbols names the first of two definitions dup#1: {kept}")
-    if converted != 5 or len(kept) != 2:
+    if not any("dup" in k for k in kept):
+        failed.append(f"to_symbols dropped the line of a definition it cannot qualify: {kept}")
+    if converted != 5 or len(kept) != 3:
         failed.append(f"to_symbols counts: converted {converted}, kept {kept}")
     return failed
 
@@ -157,7 +187,8 @@ def self_test() -> int:
         # (`mod` then `e`), for an item: the second once made a call site
         # in messaging/mod.rs a module named `e`.
         names = {it.name for it in rust_items.items_of(root / "src/lib.rs")}
-        if names & {"fake", "e"} or names != {"Thing", "go", "it_works", "inner", "twice", "dup", "again"}:
+        expected = {"Thing", "go", "it_works", "inner", "twice", "dup", "again", "pb", "Card", "from"}
+        if names & {"fake", "e"} or names != expected:
             failed.append(f"scanner found {sorted(names)}")
     total = len(CASES) + 3
     for f in failed:

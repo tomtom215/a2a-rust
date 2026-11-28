@@ -191,8 +191,10 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Accept.** The S1 acceptance check as written there. Both checkers print the same entry and status
   counts as before the change. A blank line inserted at the top of a cited source file leaves both green.
 - **Out of scope.** Changing any row's status.
-- **Done (2026-11-28).** `scripts/lib/spec_ledger/citations.py` accepts `path Symbol`, `path Symbol#2`-style ordinals (the
-  n-th of several definitions of one name in the file, for the two directions of a `TryFrom`), `path name` and
+- **Done (2026-11-28).** `scripts/lib/spec_ledger/citations.py` accepts `path Symbol`, `path Symbol in impl Header` (one
+  of several definitions of one name in the file, for the two directions of a `TryFrom`, named by its impl's header;
+  until the same day's outside review an ordinal, `path Symbol#2`, which an impl added above would have moved to
+  another declaration silently: the ordinal is now refused, and the 30 in the spec ledger were converted), `path name` and
   `path "fragment"` for any file, each found exactly once when the check runs; `to_symbols`, behind
   `--to-symbols` on both checkers, converted 3,164 spec-ledger and 595 RFC-ledger citations, and two
   Cargo.toml fragments that occurred more than once were made unique by hand; two `notes` lost prose line

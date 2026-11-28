@@ -39,6 +39,15 @@ class Item:
     line: int  # 1-based line of the head
     end: int  # 1-based line of the body's last line
     parent: "Item | None" = field(default=None, repr=False)
+    # For an impl, its header without `impl`, its generic parameters and its
+    # `where` clause, whitespace collapsed: `TryFrom<pb::Task> for Task`.
+    header: str | None = None
+
+    @property
+    def impl_header(self) -> str | None:
+        """The header of the impl this item is in, if it is in one."""
+        p = self.parent
+        return p.header if p is not None and p.kind == "impl" else None
 
     @property
     def owner(self) -> str | None:
@@ -174,6 +183,7 @@ def scan(text: str) -> list[Item]:
             head = " ".join(code[off:brace].split())
             head = re.sub(r"\bwhere\b.*$", "", head).strip()
             head = re.sub(r"^(?:unsafe\s+)?impl\s*(<(?:[^<>]|<[^<>]*>)*>)?\s*", "", head)
+            header = head
             if re.search(r"\sfor\s", " " + head + " "):
                 head = re.split(r"\sfor\s", " " + head + " ")[-1].strip()
             head = head.lstrip("&").removeprefix("mut ").removeprefix("dyn ").strip()
@@ -187,7 +197,7 @@ def scan(text: str) -> list[Item]:
             tm = IMPL_TYPE.search(plain.strip())
             name = tm.group(1) if tm else plain.strip()
             end = bisect.bisect_right(line_starts, _body_end(code, off, "impl"))
-            items.append(Item("impl", name, idx + 1, end))
+            items.append(Item("impl", name, idx + 1, end, header=header))
     # Parents: the innermost earlier item whose span contains this one.
     stack: list[Item] = []
     for it in items:

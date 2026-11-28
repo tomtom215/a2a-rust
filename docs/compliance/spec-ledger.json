@@ -4601,7 +4601,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/dispatch/rest/mod.rs RestDispatcher::dispatch_unlabelled",
-    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch#1",
+    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch in impl JsonRpcDispatcher",
     "crates/a2a-protocol-server/src/dispatch/axum_adapter.rs A2aRouter::into_router"
    ],
    "test_evidence": [
@@ -5265,7 +5265,7 @@
    "impl_evidence": [
     "crates/a2a-protocol-server/src/builder.rs RequestHandlerBuilder::build",
     "crates/a2a-protocol-server/src/builder.rs CardSetting",
-    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch#1",
+    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch in impl JsonRpcDispatcher",
     "crates/a2a-protocol-server/src/dispatch/rest/mod.rs RestDispatcher::dispatch_unlabelled",
     "crates/a2a-protocol-server/src/dispatch/axum_adapter.rs card_handler",
     "crates/a2a-protocol-server/src/dispatch/well_known.rs respond",
@@ -5566,8 +5566,8 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/agent_card.rs AgentCapabilities",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#2"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard",
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<AgentCard> for pb::AgentCard"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/signing/presence/tests.rs the_specification_example_canonicalizes_as_published",
@@ -6234,7 +6234,7 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch#1",
+    "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch in impl JsonRpcDispatcher",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch_inner",
     "crates/a2a-protocol-server/src/dispatch/mod.rs header_fields",
     "crates/a2a-protocol-client/src/transport/jsonrpc.rs JsonRpcTransport::build_request"
@@ -6670,7 +6670,7 @@
    "impl_evidence": [
     "crates/a2a-protocol-server/src/dispatch/rest/media_type.rs ResponseMediaType::negotiate",
     "crates/a2a-protocol-server/src/dispatch/rest/media_type.rs asks_for_event_stream",
-    "crates/a2a-protocol-server/src/dispatch/rest/mod.rs RestDispatcher::dispatch#1",
+    "crates/a2a-protocol-server/src/dispatch/rest/mod.rs RestDispatcher::dispatch in impl RestDispatcher",
     "crates/a2a-protocol-server/src/dispatch/axum_adapter.rs negotiate_media_type",
     "crates/a2a-protocol-types/src/lib.rs A2A_CONTENT_TYPE",
     "crates/a2a-protocol-types/src/lib.rs JSON_CONTENT_TYPE",
@@ -9227,7 +9227,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/task.rs Task",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from in impl TryFrom<pb::Task> for Task",
     "crates/a2a-protocol-client/src/methods/get_task.rs A2aClient::read_task",
     "crates/a2a-protocol-types/src/required.rs check_task",
     "crates/a2a-protocol-client/src/received.rs task"
@@ -9253,7 +9253,7 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from in impl TryFrom<pb::Task> for Task",
     "crates/a2a-protocol-types/src/generated/task.rs Task"
    ],
    "test_evidence": [
@@ -9273,7 +9273,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/task.rs Task",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Task::try_from in impl TryFrom<pb::Task> for Task"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/proto/convert/messaging.rs task_without_status_is_rejected",
@@ -9330,7 +9330,7 @@
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/task.rs TaskStatus",
     "crates/a2a-protocol-types/src/task.rs TaskState::can_transition_to",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatus::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatus::try_from in impl TryFrom<pb::TaskStatus> for TaskStatus",
     "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs SyncCollector::process_event",
     "crates/a2a-protocol-types/src/required.rs check_status",
     "crates/a2a-protocol-types/src/proto/convert/messaging.rs required_enum"
@@ -9360,7 +9360,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/message.rs PartVisitor::visit_map",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Part::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Part::try_from in impl TryFrom<pb::Part> for Part",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/response.rs parse_params",
     "crates/a2a-protocol-server/src/portable.rs standard_base64",
     "crates/a2a-protocol-server/src/streaming/event_queue/content.rs portable_parts"
@@ -9413,7 +9413,7 @@
     "crates/a2a-protocol-types/src/generated/message.rs Message",
     "crates/a2a-protocol-server/src/handler/messaging/validation.rs RequestHandler::validate_send_params",
     "crates/a2a-protocol-server/src/handler/ids.rs validate_id",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Message::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Message::try_from in impl TryFrom<pb::Message> for Message",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/response.rs parse_params",
     "crates/a2a-protocol-server/src/dispatch/rest/mod.rs RestDispatcher::handle_cancel_task",
     "crates/a2a-protocol-server/src/dispatch/rest/error_response.rs bad_request_response",
@@ -9441,7 +9441,7 @@
     "crates/a2a-protocol-types/src/generated/message.rs Message",
     "crates/a2a-protocol-types/src/generated/message.rs MessageRole",
     "crates/a2a-protocol-types/src/proto/convert/messaging.rs MessageRole::try_from",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Message::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Message::try_from in impl TryFrom<pb::Message> for Message",
     "crates/a2a-protocol-server/src/handler/messaging/validation.rs RequestHandler::validate_send_params",
     "crates/a2a-protocol-types/src/required.rs check_message"
    ],
@@ -9508,7 +9508,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/artifact.rs Artifact",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Artifact::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs Artifact::try_from in impl TryFrom<pb::Artifact> for Artifact",
     "crates/a2a-protocol-server/src/executor_helpers.rs EventEmitter::artifact",
     "crates/a2a-protocol-types/src/required.rs check_artifact"
    ],
@@ -9592,7 +9592,7 @@
     "crates/a2a-protocol-server/src/executor_helpers.rs EventEmitter::artifact",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueWriter::check_identity",
     "crates/a2a-protocol-types/src/generated/events.rs TaskStatusUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<pb::TaskStatusUpdateEvent> for TaskStatusUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/event_identity.rs empty_ids_are_filled_and_foreign_ones_refused",
@@ -9616,7 +9616,7 @@
     "crates/a2a-protocol-server/src/executor_helpers.rs EventEmitter::artifact",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueWriter::check_identity",
     "crates/a2a-protocol-types/src/generated/events.rs TaskStatusUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<pb::TaskStatusUpdateEvent> for TaskStatusUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/event_identity.rs empty_ids_are_filled_and_foreign_ones_refused",
@@ -9636,9 +9636,9 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#1",
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<pb::TaskStatusUpdateEvent> for TaskStatusUpdateEvent",
     "crates/a2a-protocol-types/src/generated/events.rs TaskStatusUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#2"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<TaskStatusUpdateEvent> for pb::TaskStatusUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/tests/required_fields.rs a_grpc_update_event_without_its_status_or_artifact_is_refused",
@@ -9663,7 +9663,7 @@
     "crates/a2a-protocol-server/src/handler/messaging/commit.rs RequestHandler::commit_task",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueWriter::check_identity",
     "crates/a2a-protocol-types/src/generated/events.rs TaskArtifactUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<pb::TaskStatusUpdateEvent> for TaskStatusUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/event_identity.rs empty_ids_are_filled_and_foreign_ones_refused",
@@ -9690,7 +9690,7 @@
     "crates/a2a-protocol-server/src/handler/messaging/commit.rs RequestHandler::commit_task",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueWriter::check_identity",
     "crates/a2a-protocol-types/src/generated/events.rs TaskArtifactUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskStatusUpdateEvent::try_from in impl TryFrom<pb::TaskStatusUpdateEvent> for TaskStatusUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/event_identity.rs empty_ids_are_filled_and_foreign_ones_refused",
@@ -9713,7 +9713,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/events.rs TaskArtifactUpdateEvent",
-    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskArtifactUpdateEvent::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/messaging.rs TaskArtifactUpdateEvent::try_from in impl TryFrom<pb::TaskArtifactUpdateEvent> for TaskArtifactUpdateEvent"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/tests/required_fields.rs a_grpc_update_event_without_its_status_or_artifact_is_refused",
@@ -9757,7 +9757,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/handler/push_config.rs refuse_an_unservable_config",
-    "crates/a2a-protocol-types/src/proto/convert/requests.rs AuthenticationInfo::from#1",
+    "crates/a2a-protocol-types/src/proto/convert/requests.rs AuthenticationInfo::from in impl From<pb::AuthenticationInfo> for AuthenticationInfo",
     "crates/a2a-protocol-types/src/generated/push.rs AuthenticationInfo"
    ],
    "test_evidence": [
@@ -9802,7 +9802,7 @@
     "crates/a2a-protocol-types/src/agent_card/mod.rs AgentCard::validate",
     "crates/a2a-protocol-types/src/generated/agent_card.rs AgentInterface",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/agent_card/tests.rs validate_refuses_each_empty_required_string",
@@ -9833,7 +9833,7 @@
     "crates/a2a-protocol-types/src/agent_card/mod.rs AgentCard::validate",
     "crates/a2a-protocol-types/src/generated/agent_card.rs AgentInterface",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/agent_card/tests.rs validate_refuses_each_empty_required_string",
@@ -9892,7 +9892,7 @@
     "crates/a2a-protocol-types/src/agent_card/mod.rs AgentCard::validate",
     "crates/a2a-protocol-types/src/generated/agent_card.rs AgentInterface",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/agent_card/tests.rs validate_refuses_each_empty_required_string",
@@ -9924,7 +9924,7 @@
     "crates/a2a-protocol-server/src/agent_card/dynamic_handler/mod.rs DynamicAgentCardHandler::valid_card",
     "crates/a2a-protocol-client/src/discovery.rs fetch_card_with_metadata",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "tck/src/tests/agent_card.rs test_agent_card_required_fields",
@@ -9953,7 +9953,7 @@
     "crates/a2a-protocol-server/src/agent_card/dynamic_handler/mod.rs DynamicAgentCardHandler::valid_card",
     "crates/a2a-protocol-client/src/discovery.rs fetch_card_with_metadata",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "tck/src/tests/agent_card.rs test_agent_card_required_fields",
@@ -10006,7 +10006,7 @@
     "crates/a2a-protocol-server/src/agent_card/dynamic_handler/mod.rs DynamicAgentCardHandler::valid_card",
     "crates/a2a-protocol-client/src/discovery.rs fetch_card_with_metadata",
     "crates/a2a-protocol-types/src/required.rs check_card",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "tck/src/tests/agent_card.rs test_agent_card_required_fields",
@@ -10031,7 +10031,7 @@
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/agent_card.rs AgentCard",
     "crates/a2a-protocol-client/src/discovery.rs fetch_card_with_metadata",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs AgentCard::try_from in impl TryFrom<pb::AgentCard> for AgentCard"
    ],
    "test_evidence": [
     "tck/src/tests/agent_card.rs test_agent_card_required_fields",
@@ -10566,7 +10566,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/generated/security.rs OAuth2SecurityScheme",
-    "crates/a2a-protocol-types/src/proto/convert/card.rs SecurityScheme::try_from#1"
+    "crates/a2a-protocol-types/src/proto/convert/card.rs SecurityScheme::try_from in impl TryFrom<pb::SecurityScheme> for SecurityScheme"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/proto/convert/card.rs oauth2_missing_flows_rejected"

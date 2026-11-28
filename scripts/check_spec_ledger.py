@@ -37,7 +37,7 @@ the vendored proto:
    a 444-line file for six days). `--fix-lines` moves line numbers whose
    target is found exactly once and lists the rest. Since FND-07
    (2026-11-28) a citation names its target with no line (`path Symbol`,
-   `path Symbol#n` for the n-th of several definitions, `path name`,
+   `path Symbol in impl Header` for one of several definitions, `path name`,
    `path "fragment"`), found when the check runs, so an edit elsewhere in a
    cited file moves nothing; `--to-symbols` converted the ledgers, and
    converts any citation still written with a line.
