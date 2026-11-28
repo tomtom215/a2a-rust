@@ -229,6 +229,17 @@ run_gate() {
 
     printf '\n\033[1m▶ %s\033[0m\n' "$cmd"
     reclaim_before_gate "$cmd"
+    # The JUnit report the run will write (`.config/nextest.toml`), removed
+    # first so that one an earlier run left is never counted as this one's.
+    local junit=""
+    if [[ "$cmd" == "cargo nextest run "* ]]; then
+        local profile=default
+        if [[ "$cmd" =~ --profile[=\ ]([A-Za-z0-9_-]+) ]]; then
+            profile="${BASH_REMATCH[1]}"
+        fi
+        junit="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/nextest/$profile/junit.xml"
+        rm -f "$junit"
+    fi
     # Exit status is captured directly. Never pipe a gate through tee/head —
     # the pipeline's status is the last command's, which is how a failing gate
     # reports success.
@@ -238,13 +249,16 @@ run_gate() {
         status=$?
     fi
     local elapsed=$((SECONDS - start))
-    # A nextest run that exited 0 has passed only if it ran every test its
-    # command selects (scripts/lib/nextest_counts.py): otherwise INCOMPLETE.
-    if [ "$status" -eq 0 ] && [[ "$cmd" == "cargo nextest run "* ]]; then
+    # A nextest run that exited 0 has passed only if its JUnit report records
+    # every test its command selects, none failed (scripts/lib/nextest_counts.py):
+    # otherwise INCOMPLETE. The report is kept beside the gate's log, one per
+    # configuration.
+    if [ "$status" -eq 0 ] && [ -n "$junit" ]; then
         local listing="$log.list.json"
+        [ -f "$junit" ] && cp "$junit" "$log.junit.xml"
         if (cd "$REPO_ROOT" && eval "${cmd/cargo nextest run /cargo nextest list } --message-format json") \
             >"$listing" 2>>"$log" \
-            && python3 "$REPO_ROOT/scripts/lib/nextest_counts.py" "$listing" "$log" >>"$log"; then
+            && python3 "$REPO_ROOT/scripts/lib/nextest_counts.py" "$listing" "$log.junit.xml" >>"$log"; then
             :
         else
             status=3

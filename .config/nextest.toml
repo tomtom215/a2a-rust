@@ -103,6 +103,12 @@ slow-timeout = { period = "20s", terminate-after = 3 }
 #
 # No retries: a test that passes on its second try is a flaky test, and a
 # retry would turn it green.
+# Every run writes a JUnit report (`target/nextest/<profile>/junit.xml`):
+# what preflight counts a run's tests from (`scripts/lib/nextest_counts.py`),
+# not its terminal output.
+[profile.default.junit]
+path = "junit.xml"
+
 [profile.ci]
 slow-timeout = { period = "30s", terminate-after = 4 }
 fail-fast = false
