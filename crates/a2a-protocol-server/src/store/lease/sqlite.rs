@@ -124,6 +124,10 @@ fn failed(what: &str, e: &dyn std::fmt::Display) -> A2aError {
 }
 
 impl LeaseStore for SqliteLeaseStore {
+    fn serves_the_reaper(&self) -> bool {
+        true
+    }
+
     /// A database file outlives the process; one in memory does not.
     fn durability(&self) -> crate::store::Durability {
         if self.is_process_local() {

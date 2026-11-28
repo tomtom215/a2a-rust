@@ -87,6 +87,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`Profile::Production` needs a lease store that serves the claim reaper**
+  (register X2-22). New: `LeaseStore::serves_the_reaper()`, defaulted to
+  `false`, `true` on the three stores this crate ships. The profile requires
+  a lease store so that a task delegated here does not outlive the agent
+  that delegated it, and a store of your own that kept the trait's defaults
+  did not give a parked child that: its `expire` has no commit point, its
+  `lapsed_leases` lists nothing and its `pre_partition_leases` cannot count.
+  **Action required if you use a lease store of your own under the
+  production profile:** implement those three and answer `true`, a
+  declaration `profile_report()` lists as not verifiable.
+
 - **A delegation refunds its budget and settles its record `not_started`
   only on proof that the send was not accepted** (decision D-1, revised;
   register X2-19). New: `ClientError::proves_not_accepted()`. It is `true`

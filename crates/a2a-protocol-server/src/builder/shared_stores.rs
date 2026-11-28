@@ -29,6 +29,28 @@ fn refusal(store: &str, durability: Durability, effect: &str, fix: &str) -> Serv
     ))
 }
 
+impl RequestHandlerBuilder {
+    /// Refuses a lease store that does not say it serves the claim reaper
+    /// ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
+    /// the profile requires a lease store so that a task delegated here does
+    /// not outlive the agent that delegated it, which a store keeping the
+    /// trait's defaults does not give a parked child (ENG-02).
+    pub(super) fn check_lease_store_serves_the_reaper(&self) -> ServerResult<()> {
+        match &self.lease_store {
+            Some(leases) if !leases.serves_the_reaper() => Err(ServerError::Config(
+                "the production profile found a lease store whose `serves_the_reaper()` is the \
+                 trait's default, `false`: its `expire` has no commit point (a renewal racing the \
+                 reaper can be answered as renewed for a child the reaper then cancels), its \
+                 `lapsed_leases` lists nothing (a parked child whose parent stopped is never \
+                 ended), and its `pre_partition_leases` cannot count. A store of your own that \
+                 implements the three answers `true` from `serves_the_reaper()`"
+                    .to_owned(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// The store's durability, when it is not one the profile accepts.
 fn unless_persistent(durability: Durability) -> Option<Durability> {
     (!durability.is_persistent()).then_some(durability)

@@ -66,6 +66,9 @@ pub enum Profile {
     ///   otherwise nothing the agent sends says it made it, and an
     ///   intermediary can alter it unseen (ADR 0027). Without the feature
     ///   the profile cannot be met, and `build()` says to enable it;
+    /// * the lease store says it serves the claim reaper
+    ///   ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
+    ///   otherwise a parked child whose parent stopped is never ended;
     /// * a task store that is set says its `health` reaches its backend
     ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified)):
     ///   otherwise readiness can answer ready over a backend that is down.

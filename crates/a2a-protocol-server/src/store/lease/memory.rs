@@ -55,6 +55,10 @@ fn key(tenant: &str, task: &str) -> (String, String) {
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
 impl LeaseStore for InMemoryLeaseStore {
+    fn serves_the_reaper(&self) -> bool {
+        true
+    }
+
     fn is_process_local(&self) -> bool {
         true
     }

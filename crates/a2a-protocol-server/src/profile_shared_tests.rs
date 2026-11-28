@@ -40,6 +40,9 @@ impl LeaseStore for DeclaredLeases {
     fn durability(&self) -> crate::store::Durability {
         crate::store::Durability::Persistent
     }
+    fn serves_the_reaper(&self) -> bool {
+        true
+    }
     fn grant<'a>(&'a self, t: &'a str, task: &'a str, ttl: i64, deadline: i64) -> Fut<'a, ()> {
         self.0.grant(t, task, ttl, deadline)
     }

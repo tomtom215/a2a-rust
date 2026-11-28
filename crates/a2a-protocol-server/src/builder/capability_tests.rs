@@ -140,6 +140,63 @@ fn production_refuses_a_task_store_whose_health_probe_is_unverified() {
     assert!(why.contains("health_verified()"), "{why}");
 }
 
+/// A lease store of the caller's own: the four required methods, every
+/// capability default kept, or `serves_the_reaper` declared.
+struct Leases(crate::store::InMemoryLeaseStore, bool);
+
+impl crate::store::LeaseStore for Leases {
+    fn serves_the_reaper(&self) -> bool {
+        self.1
+    }
+    fn grant<'a>(&'a self, t: &'a str, k: &'a str, ttl: i64, d: i64) -> Fut<'a, ()> {
+        self.0.grant(t, k, ttl, d)
+    }
+    fn renew<'a>(&'a self, t: &'a str, k: &'a str, now: i64) -> Fut<'a, bool> {
+        self.0.renew(t, k, now)
+    }
+    fn deadline<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, Option<i64>> {
+        self.0.deadline(t, k)
+    }
+    fn release<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, ()> {
+        self.0.release(t, k)
+    }
+}
+
+fn production_with(leases: impl crate::store::LeaseStore) -> crate::RequestHandlerBuilder {
+    crate::RequestHandlerBuilder::new(super::Idle)
+        .without_agent_card()
+        .with_profile(crate::profile::Profile::Production)
+        .with_interceptor(authenticated())
+        .with_halt_store(crate::store::InMemoryHaltStore::new())
+        .with_lease_store(leases)
+        .share_tasks_across_callers()
+}
+
+/// Before, the profile accepted any lease store it was given, so one whose
+/// `expire`, `lapsed_leases` and `pre_partition_leases` were the trait's
+/// defaults passed, and a parked child whose parent stopped was never
+/// ended. It is refused, naming the method to answer; declared, it passes
+/// this check, and the shipped stores pass it.
+#[test]
+fn production_refuses_a_lease_store_that_does_not_serve_the_reaper() {
+    use crate::store::LeaseStore as _;
+    let why = refusal(production_with(Leases(
+        crate::store::InMemoryLeaseStore::new(),
+        false,
+    )));
+    assert!(why.contains("serves_the_reaper()"), "{why}");
+    for declared in [
+        refusal(production_with(Leases(
+            crate::store::InMemoryLeaseStore::new(),
+            true,
+        ))),
+        refusal(production_with(crate::store::InMemoryLeaseStore::new())),
+    ] {
+        assert!(!declared.contains("serves_the_reaper"), "{declared}");
+    }
+    assert!(crate::store::InMemoryLeaseStore::new().serves_the_reaper());
+}
+
 /// Each wrapper answers for the store it wraps: both capabilities, either
 /// way, so a wrapper neither invents a guarantee nor hides one.
 #[cfg(any(feature = "tracing", feature = "encryption"))]
@@ -278,6 +335,13 @@ mod sqlite {
             both!("audit", SqliteAuditStore);
         }
         out
+    }
+
+    #[tokio::test]
+    async fn the_sqlite_lease_store_serves_the_reaper() {
+        use crate::store::LeaseStore as _;
+        let store = SqliteLeaseStore::new("sqlite::memory:").await.unwrap();
+        assert!(store.serves_the_reaper());
     }
 
     #[tokio::test]

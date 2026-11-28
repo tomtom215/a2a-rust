@@ -22,6 +22,10 @@ async fn lapsed_lease(store: &dyn LeaseStore, tenant: &str, task: &str) -> i64 {
 }
 
 pub(super) async fn contract(store: &dyn LeaseStore) {
+    assert!(
+        store.serves_the_reaper(),
+        "a store this crate ships serves the reaper"
+    );
     expire_contract(store).await;
 }
 

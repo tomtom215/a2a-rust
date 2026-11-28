@@ -41,13 +41,15 @@ const AUDITABLE_UNSEEN: &[&str] = &[
 const PRODUCTION: &[&str] = &[
     AUTHENTICATED,
     "a task store that is set says its health probe reaches its backend",
+    "the lease store says it serves the claim reaper (an expiry commit point, every lapsed lease \
+     listed)",
     "a halt store and a lease store are set",
     "what this agent sends is signed",
     SHARED_STORES,
 ];
 const PRODUCTION_UNSEEN: &[&str] = &[
-    "a store of your own that declares `Durability::Persistent` or `health_verified()` is \
-     what it declares",
+    "a store of your own that declares `Durability::Persistent`, `health_verified()` or \
+     `serves_the_reaper()` is what it declares",
     "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
     "forwarded headers are trusted only from the proxies named",
 ];

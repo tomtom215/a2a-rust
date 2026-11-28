@@ -112,6 +112,24 @@ pub trait LeaseStore: Send + Sync + 'static {
         crate::store::Durability::from_process_local(self.is_process_local())
     }
 
+    /// Whether this store implements what the claim reaper relies on: an
+    /// [`expire`](Self::expire) that is a commit point,
+    /// [`lapsed_leases`](Self::lapsed_leases) listing every lapsed lease in
+    /// its order, and [`pre_partition_leases`](Self::pre_partition_leases)
+    /// counting (ENG-02).
+    ///
+    /// Defaults to `false`, because their defaults do none of that: `expire`
+    /// marks nothing, so a renewal racing the reaper can be answered as
+    /// renewed for a child the reaper then cancels; `lapsed_leases` lists
+    /// nothing, so a parked child whose parent stopped is never ended; and
+    /// `pre_partition_leases` cannot tell. The stores this crate ships answer
+    /// `true`. [`Profile::Production`](crate::profile::Profile::Production)
+    /// refuses a store that answers `false`. A store of your own that
+    /// implements the three answers `true`: a declaration the SDK cannot check.
+    fn serves_the_reaper(&self) -> bool {
+        false
+    }
+
     /// Grants `task` a lease of `ttl_ms`, ending at `deadline_ms`.
     ///
     /// # Errors

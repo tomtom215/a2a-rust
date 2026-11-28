@@ -1366,5 +1366,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "handler/lease.rs at 1a1c4116. renewal_only_tests::a_renewal_only_read_that_renews_nothing_is_refused fails before the fix ('renewed nothing: Task { ... state: Working ... }'). Fixed: a renewal-only call of a task that has not ended which renewed nothing, or whose renewal the store failed, is refused (UnsupportedOperation); the client's Renewal treats an error as a missed renewal and retries. Also verified, not changed: readiness re-reads pre_partition_leases on every probe (upgrade_tests::a_ready_replica_turns_unready_when_a_pre_partition_lease_appears). ADR 0020's amendment of 2026-11-28 states what the drain enforces and that a mixed 0.16.0 fleet with live leases under caller isolation, and a rollback, are not supported or tested."
+ },
+ {
+  "id": "X2-22",
+  "source": "the maintainer's 2026-11-28 request to reassess the new defaulted LeaseStore methods against custom-store compatibility and production guarantees",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "Profile::Production accepted a lease store of the caller's own that kept the defaults of expire (no commit point), lapsed_leases (lists nothing) and pre_partition_leases (cannot count), so the guarantee the profile requires a lease store for, that a delegated task does not outlive its parent, did not hold for a parked child",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": "store/lease/mod.rs at 67410f24: the three defaults as documented there; builder.rs check_production checked only that a lease store was set. Fixed by LeaseStore::serves_the_reaper (default false; the in-memory, SQLite and PostgreSQL stores true, asserted by the lease contract on each) and check_lease_store_serves_the_reaper. Test: capability_tests::production_refuses_a_lease_store_that_does_not_serve_the_reaper. Reviewed with it: SqliteLeaseStore::lapsed_many binds one JSON array, so SQLite's bound-parameter limit does not apply (1000 and 5000 leases answered; keys that JSON escapes, and duplicates, answered once each: tests/batched.rs); it only reads, so dropping its future mid-statement leaves nothing half-written."
  }
 ]
