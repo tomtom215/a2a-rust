@@ -103,6 +103,8 @@ pub(crate) enum CallerIsolation {
 }
 
 #[cfg(test)]
+mod claim_timing_tests;
+#[cfg(test)]
 mod dead_webhook_tests;
 mod durable;
 #[cfg(test)]
@@ -1274,7 +1276,12 @@ impl RequestHandlerBuilder {
         if !matches!(self.turn_claims, TurnClaimsChoice::Off)
             && (self.turn_claim_ttl < crate::handler::MIN_TURN_CLAIM_TTL
                 || self.turn_claim_renewal.is_zero()
-                || self.turn_claim_renewal * 3 > self.turn_claim_ttl)
+                // Checked: three times a renewal near `Duration::MAX` does not
+                // fit, and is more than any time to live.
+                || self
+                    .turn_claim_renewal
+                    .checked_mul(3)
+                    .is_none_or(|thrice| thrice > self.turn_claim_ttl))
         {
             return Err(crate::error::ServerError::Config(format!(
                 "a turn claim's time to live must be at least {} ms, and its renewal \

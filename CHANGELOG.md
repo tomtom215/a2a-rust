@@ -169,6 +169,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer for the last error, and an idempotent method's errors are returned
   as before.
 
+- **Turn-claim timing near `Duration::MAX` is refused, not a panic.** `build()`
+  compared three times the renewal interval with the time to live, and three
+  times a renewal near the end of `Duration`'s range overflowed:
+  `with_turn_claim_timing(Duration::MAX, Duration::MAX)` panicked ("overflow
+  when multiplying duration by scalar") where it returns
+  `ServerError::Config` now.
+
 - **A dropped handler is not kept alive by a renewal in flight.** The turn
   claims' renewer held the handler's claims across the store call, so a
   handler dropped during a renewal outlived it by up to a claim time to live.
