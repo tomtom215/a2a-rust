@@ -756,6 +756,11 @@ jobs:
       # Installed from its release archive, checked against a pinned digest
       # (`scripts/ci/install_nextest.sh`): building it took 6-7 minutes on
       # Windows and macOS.
+      # Python for scripts/ci/check_leg_reports.py, on every platform: the
+      # same interpreter on Windows as elsewhere, not whichever is on PATH.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install cargo-nextest
         id: nextest
         shell: bash
@@ -844,9 +849,8 @@ jobs:
       - name: Every test leg left its own complete report
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         shell: bash
-        # `python3` where there is one: a Windows runner may have `python` only.
-        run: |
-          "$(command -v python3 || command -v python)" scripts/ci/check_leg_reports.py
+        # `python`: setup-python above puts that name on PATH on every platform.
+        run: python scripts/ci/check_leg_reports.py
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
