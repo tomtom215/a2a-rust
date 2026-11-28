@@ -19,62 +19,46 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-27: branch `claude/keen-volta-gl3nc2` on `main` `f3d2c420`, pushed, no pull request (the maintainer did not ask
-for one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/README.md`](program/README.md) §6.
+**2026-11-28: branch `claude/keen-volta-gl3nc2` on `main` `f3d2c420`; no pull request (the maintainer has not asked for
+one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/README.md`](program/README.md) §6.
 
-- **Source of this branch's work:** a second packet from the outside reviewer (an execution supplement to the 2026-11-25
-  review: 17 work packets, N26-01 to N26-17, with a local slice queue). Its anchor was `f3d2c420`, this branch's base, so nothing
-  had drifted. The packet is a supplement: the plan and `status.json` stay the authority. Three of its regression slices found
-  real client defects, fixed here with failing-first tests: register X2-4 (N26-01), X2-5 (N26-04) and X2-6 (N26-03).
-- **Packages done on the branch** (each section has its *Done* note; `status.json` gives the branch as `landed`): FND-02 (the
-  changelog cited by heading), FND-04 (`scripts/preflight.sh --quick`, now the `pre-push` default), FND-06 (the lint
-  toolchain pinned in `.github/ci-stable.txt`), COR-08 (the claim reaper
-  cancels a parked child whose lease lapsed; a lease is now kept under the task's partition), COR-09 (`SqliteLeaseStore`),
-  COR-12 (CI1 closed, did not recur). **FND-09 is `partial`**: steps 2 to 5 built, step 1 waits on E06 §6 row 12.
-- **Also fixed on the branch, pre-existing:** `scripts/check_dco.sh` and `scripts/provenance_manifest.sh` read a signed commit as
-  unsigned when `grep -q` exited before `git`'s last write (the cause of ROADMAP *Release engineering* item 3); the
-  `provenance_manifest.sh --self-test` compared against `dco.yml`, which no longer holds the rules, and failed two checks on every
-  run; `scripts/check_pg_retry.py` took a comment naming `Postgres` for PostgreSQL code; `plan_check.py`'s 63 unresolved
-  citations are 24, every one a file a package will create or a path in another repository; `incident-response`'s hardening
-  checks no longer serve for ever (see below).
-- **Local evidence for the branch's last push** (2026-11-27, Rust 1.100.0, PostgreSQL 16; no workflow has run on the branch,
-  because CI runs on pull requests): `cargo nextest run --profile ci --workspace` passed 8067 of 8067 with `--all-features` and
-  8035 of 8035 with `--no-default-features`; the three doc-test legs and the six PostgreSQL steps of `ci.yml` each exit 0
-  (turn claims 29 tests, `rate_limit::shared` 10); `cargo semver-checks` 0.51.0 with all features reads "no semver update
-  required" for types, client, server and sdk against 0.16.0. A local `cargo mutants --in-diff` run over COR-09 and COR-08
-  (server, all features) graded 38: 35 caught, 2 unviable, 1 missed, an equivalent mutant of the default
-  `LeaseStore::lapsed_leases`, now skipped with its proof and registered in `ROADMAP.md`. The per-feature legs of the `test` job
-  (`ci.yml`, signing to `auth-jwt,tls-rustls`) were not run locally. The `--no-default-features` leg found that `d865be6e` (the
-  `incident-response` guard below) broke that build with an unused import; fixed in `730c26bf`.
-- **Reconciled:** COR-05 and COR-06 landed in #233, FND-01 in #228 (`status.json` had `null` and a branch name).
-- **Read from GitHub on 2026-11-26, read-only:** the nightly Official TCK has passed 3 of 3 scheduled runs since #220 merged;
-  #233's merge commit had one red check, `TCK cross-language (java-sdk)`, a Maven Central `429` while resolving the Quarkus BOM
-  (N26-09, infrastructure); the ruleset `protect-main` exists with enforcement **disabled** and no required checks, and the
-  branch-protection endpoint answers 403 to a session token (a maintainer matter: N26-08, D-5).
+- **What the branch holds.** FND-02, FND-04, FND-06, COR-08, COR-09 and COR-12 done, FND-09 `partial`; the client fixes of
+  register X2-4 to X2-6; and the fixes of two outside reviews before a pull request (2026-11-27: a pre-PR review of
+  `dd9d8e76`, and an engineering-excellence packet), registered X2-8 to X2-16 in
+  [`docs/audits/0.16.0-release/findings.json`](audits/0.16.0-release/findings.json), each with the test seen failing first
+  and the fix commit. The CI engineering those reviews asked for is FND-13 in the plan, not started.
+- **COR-08 as it stands** ([ADR 0020](adr/0020-delegation-lease.md), amendment of 2026-11-26, revised 2026-11-27): the
+  reaper's parked pass holds the task's claim renewed and stops on losing it; `LeaseStore::expire` is the commit point
+  against a renewal; every lapsed lease is read in turn and none deleted unread; leases granted before leases were keyed by
+  partition are not migrated by guesswork, and `readiness()` refuses traffic on a caller-isolating handler while
+  `PostgresLeaseStore` holds any (drain them before upgrading; see the book's *Production* page).
+- **Verification of record:** at `f699027e`, PostgreSQL 16, through `scripts/preflight.sh`
+  (commands taken from `ci.yml`; each nextest run's count checked against its selection): `--full` under Rust 1.100.0,
+  109 of 109 gates (the SPIFFE suites against SPIRE 1.11.2, fetched by CI's pinned digest, 10 tests), and `--full --jobs
+  test` under 1.94.1, 19 of 19; every nextest leg ran all it selected (8095 with all features, 8063 with none, 8068
+  default). `cargo semver-checks` 0.51.0, all features, at `cb51cc3a`: "no semver update required" for the four crates
+  against 0.16.0. Mutation: a pass over the whole branch diff was stopped after the client's 39 mutants and 151 of the
+  server's 234 (five missed, closed in `cb51cc3a`, re-run on the touched files: 33, none missed); the server's other 83
+  were not run here and are left to CI's labelled gate. `cb51cc3a` was re-checked with the default preflight tier: 6 of 6 gates, 8100 tests with all
+  features and 8068 with none, each all it selected.
+- **Not verified here:** Windows and macOS (no such runner; `cbfb2b77` fixed a Windows-only defect this container could not
+  see), `cargo-deny` (an action), PostgreSQL other than 16, the Java and Go TCK peers, a process killed without cleanup in
+  the middle of a parked task's ending (the interrupted-pass test drops the pass's future, which releases its claim).
+- **Open, recorded, not fixed:** X2-7 (a root halt passes parked tasks by); the default `TaskStore::health` and `count`, and
+  `LeaseStore::pre_partition_leases`, answer for a store of your own that keeps their defaults (packet ENG-02b/02c: a
+  capability model that says "unknown" is a compatibility decision, D-1-like, for the maintainer); whether every protocol
+  error and 4xx is a definitive refusal from any peer (X2-16, decision D-1).
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
-
-Small defects found and not yet fixed, or not shown fixed (each low):
-
-- `incident-response`: the handler of a hardening check outlived the check (served with a shutdown future that never
-  resolves); fixed on this branch by a guard each check holds. The logged symptom recorded here on 2026-11-26 (`claims::reaper
-  ... unable to open database file` every 15 s) did **not** reproduce: HEAD's binary ran `demo` for 900 s and logged it 0 times.
-  CONJECTURED: it needs the SQLite pool to open a new connection after the file is unlinked.
-- Cargo 1.100 warns `unused dependency` on each advisory floor in the published manifests (`cargo::unused_dependencies`).
-  Unused on purpose; the lint cannot be silenced per dependency, so the warnings stand.
-- The full `test` job alone fills this container's disk allowance: its feature legs accumulate in `target/` and the run ends in
-  a linker `No space left on device` (twice on 2026-11-26). Run its legs one at a time after `rm -rf target/debug`.
-- Register X2-7 (recorded with COR-08, open): a root halt does not stop a task of its job parked at `input-required`; only its
-  continuation is refused. A lapsed lease now ends such a child; a halt still does not.
-- FND-06's text did not say it depends on FND-04 (its *Accept* runs `--quick`); corrected. FND-08 was not started on purpose:
-  it removes a `ci.yml` gate and rewrites the four filter sites of `mutants.yml`, which only CI can run (its steps use `sudo`,
-  which `scripts/run_workflow_job.py` refuses); take it in a session that will watch that workflow's run.
 
 ### First, next
 
-1. The maintainer: review the branch; open a pull request if wanted, and add the `mutation-test` label at once.
-2. The next ready packages: `python3 docs/program/tools/plan_check.py . --next`. COR-07 is the next correctness one.
-3. The maintainer's decisions D-2 to D-6 (triage §8), E06 §6 row 12 (FND-09 step 1, EXT-02, EXT-13), and whether to enforce
-   `protect-main`.
+1. The maintainer: review the branch. To see CI without a pull request: `gh workflow run ci.yml --ref
+   claude/keen-volta-gl3nc2` (macOS and Windows among it); open a pull request if wanted and add the `mutation-test` label at
+   once (an unlabelled one fails the mutation gate on purpose).
+2. The maintainer's decisions: the capability model of ENG-02 (above), D-2 to D-6 (triage §8), E06 §6 row 12, and whether to
+   enforce `protect-main`.
+3. The next ready packages: `python3 docs/program/tools/plan_check.py . --next`; FND-13 and FND-07 cut the most CI and
+   co-update cost (a five-line edit of `builder.rs` moved 56 ledger citations on 2026-11-28).
 
 ### Environment facts that still hold
 
