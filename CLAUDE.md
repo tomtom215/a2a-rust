@@ -51,20 +51,25 @@ a harness suggests:
 
 ## Before every commit
 
-Stage the paths the change is (`git add <paths>`, not `git add -A`: another session's files may be in the
-tree), then run the build-free gates, formatting, both ledgers and the file lengths among them:
+Once per clone: `git config core.hooksPath .githooks`. Then commit with
 
 ```sh
-RUSTUP_TOOLCHAIN=$(cat .github/ci-stable.txt) scripts/preflight.sh --quick
+scripts/commit.sh -F MESSAGE_FILE PATH...
 ```
+
+It stages exactly those paths, runs `.githooks/pre-commit` (preflight's quick tier: formatting, both ledgers,
+file lengths and every tier's drift check against `ci.yml`; it refuses unstaged changes to tracked files,
+which it would check and the commit would not hold), commits as the maintainer with one `Signed-off-by`,
+and checks the sign-offs. A failed step stops the rest, whatever is chained after it.
 
 A ledger citation names its target with no line (FND-07), so moving code fails a ledger gate only when the
 cited item is gone, renamed or no longer unique; `python3 scripts/check_spec_ledger.py --to-symbols` converts
-one written with a line. Commit only when
-the gates pass: run the commit after them, not beside them.
+one written with a line.
 
-Read a gate's own exit status: `check | tail -1` reports `tail`'s, and a failing check then reads as passed
-(a 506-line `preflight.sh` reached a commit that way on 2026-11-28). For a targeted mutation check of a diff,
+A preflight run's result is its verdict file, `target/preflight/verdict.json` (or `$PREFLIGHT_VERDICT`), not
+its terminal output: deleted when a run starts, written when it ends, naming the run's invocation id, HEAD
+and a fingerprint of what is uncommitted, and INVALID (exit 3) if the source changed under it. Read that, not
+a log a pipe or an earlier run may have shaped. For a targeted mutation check of a diff,
 `scripts/mutants/local.py --diff D --crate C` runs the gate's own command in resumable shards, checks free
 disk before each, and accounts for every mutant the diff selects.
 

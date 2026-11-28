@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# Refuses a commit unless what it commits passes preflight's quick tier
+# (formatting, both ledgers, file lengths, every tier's drift check: the
+# build-free gates). Enable once per clone, with the pre-push hook:
+#     git config core.hooksPath .githooks
+# scripts/commit.sh runs this hook itself when it is not enabled.
+#
+# Why a hook and not a reminder: on 2026-11-28 a commit followed a failed
+# length check twice, chained with `;` instead of `&&`. The hook makes the
+# check the commit's own precondition, whatever the shell around it says.
+#
+# The tree checked must be the commit made: unstaged changes to tracked files
+# would be checked and not committed, so they refuse the commit.
+#
+# Escape hatch for a genuine emergency, used knowingly:
+#     SKIP_PREFLIGHT=1 git commit
+
+set -Eeuo pipefail
+
+if [ "${SKIP_PREFLIGHT:-}" = 1 ]; then
+    echo "pre-commit: SKIP_PREFLIGHT=1; the commit is not checked" >&2
+    exit 0
+fi
+root=$(git rev-parse --show-toplevel)
+if ! git -C "$root" diff --quiet; then
+    echo "pre-commit: refused: tracked files have unstaged changes, which the gates would check" >&2
+    echo "  and the commit would not hold. Stage them or stash them, then commit again:" >&2
+    git -C "$root" diff --name-only | sed 's/^/    /' >&2
+    exit 1
+fi
+RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-$(tr -d '[:space:]' < "$root/.github/ci-stable.txt")} \
+PREFLIGHT_VERDICT="$root/target/preflight/pre-commit.json" \
+    "$root/scripts/preflight.sh" --quick

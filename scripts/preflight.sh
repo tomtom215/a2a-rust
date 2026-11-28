@@ -428,6 +428,8 @@ tier_full() {
 # it sources.
 # shellcheck source=lib/preflight_prechecks.sh
 . "$REPO_ROOT/scripts/lib/preflight_prechecks.sh"
+# shellcheck source=lib/preflight_verdict.sh
+. "$REPO_ROOT/scripts/lib/preflight_verdict.sh"
 
 # ── Entry point ──────────────────────────────────────────────────────────────
 
@@ -441,12 +443,7 @@ while [ $# -gt 0 ]; do
         --force)     FORCE=1 ;;
         --list)
             note_skipped_steps
-            # Derived from GATE_JOBS, not restated. The literal that stood
-            # here read "fmt, clippy, test, doc" and had not mentioned
-            # test-postgres, package, dogfood or example-surface since they
-            # were added — the header under-reported this script's own
-            # coverage by half, in the output a reader consults to find out
-            # what it covers.
+            # Derived from GATE_JOBS: a restated list once named half the jobs.
             printf 'CI gate commands in %s (jobs: %s):\n\n' \
                 "${CI_YML#"$REPO_ROOT"/}" \
                 "$(printf '%s' "$GATE_JOBS" | tr -d '^$()' | tr '|' ' ' \
@@ -485,16 +482,18 @@ apply_ci_env
 
 printf '\033[1mpreflight: %s tier\033[0m  (logs in %s)\n' "$TIER" "$LOG_DIR"
 
-# Resolve the gate list in THIS shell, not in a process substitution. A drift
-# failure inside `tier_*` calls `exit`, and from a subshell that only kills the
-# subshell — leaving the loop with nothing to read and the summary scoring an
-# empty run as a pass. Assigning first makes that exit status observable here.
+# Every tier is checked against ci.yml whichever runs (a drift once passed the
+# quick tier, f5400242), in THIS shell: a drift `exit` in a subshell is lost.
+for tier in fmt quick default; do ("tier_$tier" >/dev/null) || exit 2; done
 if ! GATES=$("tier_$TIER"); then
     exit 2
 fi
+verdict_begin
 
 while IFS= read -r gate; do
     [ -n "$gate" ] && run_gate "$gate"
 done <<<"$GATES"
 
-summarise
+status=0
+summarise || status=$?
+verdict_end "$status" || exit $?

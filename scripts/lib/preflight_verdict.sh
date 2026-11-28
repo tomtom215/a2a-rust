@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# The identity of a preflight run and its verdict, as a file (sourced by
+# scripts/preflight.sh).
+#
+# A caller reads the verdict from `${PREFLIGHT_VERDICT:-target/preflight/verdict.json}`,
+# not from the terminal: on 2026-11-28 a background watcher read an earlier
+# run's log and reported its result as the new run's, and a `| tail -1` turned
+# a failing check's status into tail's. So:
+#
+#   * each run has a fresh invocation id, printed when it starts and written
+#     in the verdict;
+#   * the verdict file is deleted when a run starts and written, atomically,
+#     only when it ends: a file present is the latest run's, and a run that
+#     was killed leaves none;
+#   * the verdict names the source it judged: HEAD, and a fingerprint of
+#     everything not committed (`clean` when nothing is); a tree that changed
+#     while the run ran is INVALID, exit 3, not a pass.
+
+VERDICT_FILE="${PREFLIGHT_VERDICT:-$REPO_ROOT/target/preflight/verdict.json}"
+
+# HEAD's uncommitted changes and untracked files, hashed; `clean` for none.
+source_fingerprint() {
+    local changes
+    changes=$( (git -C "$REPO_ROOT" diff HEAD --binary
+                git -C "$REPO_ROOT" ls-files --others --exclude-standard) 2>/dev/null)
+    if [ -z "$changes" ]; then
+        echo clean
+    else
+        printf '%s' "$changes" | sha256sum | cut -c1-16
+    fi
+}
+
+verdict_begin() {
+    INVOCATION=$(cat /proc/sys/kernel/random/uuid 2>/dev/null \
+        || python3 -c 'import uuid; print(uuid.uuid4())')
+    rm -f "$VERDICT_FILE"
+    mkdir -p "$(dirname "$VERDICT_FILE")"
+    SOURCE_HEAD=$(git -C "$REPO_ROOT" rev-parse HEAD)
+    SOURCE_TREE=$(source_fingerprint)
+    STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    printf 'preflight: invocation %s, %s tier, at %s (uncommitted: %s); verdict to %s\n' \
+        "$INVOCATION" "$TIER" "${SOURCE_HEAD:0:12}" "$SOURCE_TREE" "$VERDICT_FILE"
+}
+
+# Writes the verdict for the run's exit status $1, and returns the status the
+# run should exit with: $1, or 3 when the source changed under the run.
+verdict_end() {
+    local status=$1 now
+    now=$(source_fingerprint)
+    if [ "$(git -C "$REPO_ROOT" rev-parse HEAD)" != "$SOURCE_HEAD" ] || [ "$now" != "$SOURCE_TREE" ]; then
+        printf '\033[31mpreflight: INVALID: the source changed while it ran (%s, %s -> %s); nothing it checked stands.\033[0m\n' \
+            "${SOURCE_HEAD:0:12}" "$SOURCE_TREE" "$now" >&2
+        status=3
+    fi
+    # The rows go through the environment: the heredoc below is Python's
+    # stdin, so a pipe into it would be lost (and was, the first time).
+    VERDICT_ROWS=$(printf '%s\n' "${RESULTS[@]-}") python3 - "$VERDICT_FILE" "$INVOCATION" "$TIER" \
+        "$SOURCE_HEAD" "$SOURCE_TREE" "$STARTED" "$status" <<'PY'
+import json, os, sys, datetime
+path, invocation, tier, head, tree, started, status = sys.argv[1:]
+gates = []
+for row in os.environ.get("VERDICT_ROWS", "").splitlines():
+    if row:
+        verdict, code, secs, cmd = row.split("|", 3)
+        gates.append({"verdict": verdict, "exit": int(code), "seconds": int(secs.rstrip("s")), "command": cmd})
+code = int(status)
+doc = {"invocation": invocation, "tier": tier, "head": head, "uncommitted": tree, "started": started,
+       "finished": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "verdict": {0: "PASS", 3: "INVALID"}.get(code, "FAIL"), "exit": code,
+       "gates_run": len(gates), "gates_failed": sum(g["verdict"] != "PASS" for g in gates), "gates": gates}
+tmp = f"{path}.{invocation}.tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(doc, f, indent=1)
+os.replace(tmp, path)
+PY
+    printf 'preflight verdict: %s, invocation %s, at %s (uncommitted: %s)\n' \
+        "$([ "$status" -eq 0 ] && echo PASS || { [ "$status" -eq 3 ] && echo INVALID || echo FAIL; })" \
+        "$INVOCATION" "${SOURCE_HEAD:0:12}" "$SOURCE_TREE"
+    return "$status"
+}
