@@ -1393,5 +1393,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "profile.rs production_tests::each_missing_piece_is_named and builder/capability_tests.rs production_refuses_a_task_store_that_cannot_list_its_parked_tasks: with the new check removed from check_production both fail (the configuration without turn claims is not refused for them; the store keeping the default is accepted). Fixed by RequestHandlerBuilder::check_parked_tasks_are_ended (builder/shared_stores.rs) and the new defaulted TaskStore::lists_parked_tasks, answered true by the six stores this crate ships and forwarded by the audited, traced and encrypted wrappers; ParkedPage is exported so a store of one's own can name parked_tasks' return type."
+ },
+ {
+  "id": "X2-25",
+  "source": "scripts/mutants/local.py's first real client run, 2026-11-28",
+  "status": "OPEN (the fix is the maintainer's decision: the session's change to the mutation filter was refused by its permission layer)",
+  "finding": "Every mutation run of a2a-protocol-client measures nothing: the gate runs tests with --run-ignored all, which selects tests/delegation_journal/third_party_peer.rs (an #[ignore]d test that needs the Python a2a-sdk peer at A2A_TEST_PYTHON_REFUSING_PEER_URL and panics without it), so the unmutated baseline fails and no client mutant is graded, in the incremental shards and the full sweep alike",
+  "blocker": "yes for the first labelled pull request carrying client changes: its client shards fail with zero graded",
+  "basis": "reproduced",
+  "evidence": "python3 scripts/mutants/local.py --diff <client diff of this branch> --crate a2a-protocol-client: Baseline Failure; baseline.log: 1270/1599 run, 1 failed, third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant panicked at third_party_peer.rs:24:10 (the env var); all 13 listed mutants ungraded. The test was added on claude/keen-volta-gl3nc2 (X2-19). Options: (a) exclude it in the `mutation` nextest profile, as the live-model suites are (`or (binary(delegation_journal) and test(/^third_party_peer::/))` in .config/nextest.toml; recommended, the class the profile already excludes); (b) run the peer in the mutation jobs; (c) make the test return early without the peer, which turns a needed peer into a silent pass and is not recommended."
  }
 ]

@@ -17,10 +17,16 @@ GITHUB_OUTPUT, `matrix=` and `total=` lines on stdout.
 
     incremental.py account --expected DIR/expected.json SHARDS_DIR
 
-reads every shard's `outcomes.json` under SHARDS_DIR and fails, listing each,
-on a listed mutant no shard graded, one graded twice, one graded that was
-not listed, a survivor, a timeout, a failed baseline, and a shard directory
-with no `outcomes.json`. Unviable mutants are counted, not failures.
+reads every shard's `outcomes.json` under SHARDS_DIR (in each directory, or in
+its `mutants.out/`) and fails, listing each, on a listed mutant no shard
+graded, one graded twice, one graded that was not listed, a survivor, a
+timeout, a failed baseline, a shard directory with no `outcomes.json`, and an
+outcome the machine made rather than the code: an unviable mutant whose build
+log says the disk was full, or a timeout whose log says it waited on the build
+directory's lock (two workers sharing one target directory). Those were each
+counted as results on this repository's runs (2026-11-26, 2026-11-28); they
+are infrastructure failures, and the mutant is ungraded. Other unviable
+mutants are counted, not failures.
 
 A mutant's identity is its package, file, function, genre, replacement and
 the start of its span: not its name's text, and not the line alone. The plan
@@ -84,15 +90,37 @@ def plan(listings: dict[str, list[dict]]) -> tuple[list[dict], dict[str, str]]:
     return include, expected
 
 
+# What a mutant's own log says when the machine, not the code, decided it.
+INFRASTRUCTURE = {
+    "Unviable": ("No space left on device", "the disk was full while it built"),
+    "Timeout": ("Blocking waiting for file lock", "it waited on another build's lock"),
+}
+
+
+def infrastructure(base: Path, outcome: dict) -> str | None:
+    """Why `outcome` is the machine's, from its log, or None."""
+    signature = INFRASTRUCTURE.get(outcome.get("summary"))
+    if signature is None or not outcome.get("log_path"):
+        return None
+    try:
+        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return signature[1] if signature[0] in log else None
+
+
 def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]:
     problems, tally, graded = [], Counter(), Counter()
     for d in sorted(p for p in shards.iterdir() if p.is_dir()) if shards.is_dir() else []:
+        if not (d / "outcomes.json").is_file() and (d / "mutants.out" / "outcomes.json").is_file():
+            d = d / "mutants.out"
         try:
             outcomes = json.loads((d / "outcomes.json").read_text(encoding="utf-8"))["outcomes"]
         except (OSError, ValueError, KeyError) as e:
             problems.append(f"{d.name}: no readable outcomes.json ({e.__class__.__name__})")
             continue
         mutants, summaries = [], []
+        machine = {}
         for o in outcomes:
             scenario = o.get("scenario")
             if scenario == "Baseline":
@@ -100,9 +128,16 @@ def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]
                     problems.append(f"{d.name}: the unmutated baseline did not pass ({o.get('summary')})")
                 continue
             if isinstance(scenario, dict) and "Mutant" in scenario:
+                why = infrastructure(d, o)
+                if why:
+                    machine[len(mutants)] = why
                 mutants.append(scenario["Mutant"])
                 summaries.append(o.get("summary"))
-        for ident, summary, m in zip(identities(mutants), summaries, mutants):
+        for k, (ident, summary, m) in enumerate(zip(identities(mutants), summaries, mutants)):
+            if k in machine:
+                tally["Infrastructure"] += 1
+                problems.append(f"infrastructure, not graded ({summary}: {machine[k]}): {m.get('name')}")
+                continue
             graded[ident] += 1
             tally[summary] += 1
             if summary == "MissedMutant":
@@ -142,14 +177,23 @@ def self_test() -> int:
     if identities([_mutant("s.rs", 1)]) == identities([_mutant("s.rs", 1, fn="g")]):
         failures.append("an identity ignores the function")
 
-    def run(outcomes_by_shard: dict[str, list], exp: dict[str, str]) -> list[str]:
+    def run(outcomes_by_shard: dict[str, list], exp: dict[str, str], logs: dict[str, str] | None = None,
+            nested: bool = False) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, outs in outcomes_by_shard.items():
-                (root / name).mkdir()
+                base = root / name / ("mutants.out" if nested else "")
+                base.mkdir(parents=True)
+                for log, text in (logs or {}).items():
+                    (base / "log").mkdir(exist_ok=True)
+                    (base / "log" / log).write_text(text)
                 if outs is not None:
-                    (root / name / "outcomes.json").write_text(json.dumps({"outcomes": outs}))
+                    (base / "outcomes.json").write_text(json.dumps({"outcomes": outs}))
             return account(exp, root)[0]
+
+    def logged(ms: list[dict], summary: str, log: str) -> list[dict]:
+        return [dict(o, log_path=f"log/{log}") if "Mutant" in str(o["scenario"]) else o
+                for o in graded(ms, summary)]
 
     def graded(ms: list[dict], summary: str = "CaughtMutant") -> list[dict]:
         return [{"scenario": "Baseline", "summary": "Success"}] + [
@@ -171,6 +215,15 @@ def self_test() -> int:
         ("a failed baseline", run({"a": [{"scenario": "Baseline", "summary": "Failure"}]}, exp2),
          "baseline did not pass"),
         ("no outcomes.json", run({"a": graded(two), "b": None}, exp2), "no readable outcomes.json"),
+        ("a local run's layout", run({"a": graded(two)}, exp2, nested=True), None),
+        ("unviable for want of disk", run({"a": logged(two, "Unviable", "m.log")}, exp2,
+                                          {"m.log": "error: No space left on device (os error 28)"}),
+         "the disk was full"),
+        ("a timeout on another build's lock", run({"a": logged(two, "Timeout", "m.log")}, exp2,
+                                                  {"m.log": "Blocking waiting for file lock on build directory"}),
+         "waited on another build's lock"),
+        ("a genuinely unviable mutant", run({"a": logged(two, "Unviable", "m.log")}, exp2,
+                                            {"m.log": "error[E0308]: mismatched types"}), None),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)
