@@ -332,7 +332,10 @@ async fn a_send_refused_by_the_cap_is_resent_only_as_the_budget_pays() {
     assert_eq!(send(&transport, &count).await, 1, "the budget is spent");
 }
 
-/// And `max_elapsed` and `max_retries` bound it as they bound any retry.
+/// And `max_elapsed` and `max_retries` bound it as they bound any retry. The
+/// jitter draws each 10 ms backoff from 5 to 10 ms, so a `max_elapsed` of
+/// 4 ms admits no retry whatever it draws (a 15 ms bound admitted one or two,
+/// half the time each: this test's first form, a coin flip).
 #[tokio::test(start_paused = true)]
 async fn a_send_refused_by_the_cap_is_resent_within_the_policys_bounds() {
     let (inner, count) = Failing::new(full);
@@ -341,7 +344,7 @@ async fn a_send_refused_by_the_cap_is_resent_within_the_policys_bounds() {
     let (inner, count) = Failing::new(full);
     let transport = RetryTransport::new(
         Box::new(inner),
-        policy(5).with_max_elapsed(Duration::from_millis(15)),
+        policy(5).with_max_elapsed(Duration::from_millis(4)),
     );
-    assert_eq!(send(&transport, &count).await, 2, "max_elapsed");
+    assert_eq!(send(&transport, &count).await, 1, "max_elapsed");
 }
