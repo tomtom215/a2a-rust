@@ -283,3 +283,25 @@ report_dirty_worktree() {
     printf '           refuse a dirty tree. Commit first, or expect that failure to be\n' >&2
     printf '           the working tree rather than the diff.\n' >&2
 }
+
+# Before a gate that builds: when free space has fallen below
+# PREFLIGHT_RECLAIM_BELOW_GB (15 by default), delete target/debug, so the
+# gate rebuilds rather than fails with "No space left on device". Each
+# feature set and toolchain the full tier builds adds its own artifacts; a
+# full run filled a 55 GB allowance twice on 2026-11-28 and its last gates
+# failed on the disk, not the code. Printed, so a slow gate says why.
+reclaim_before_gate() {
+    local cmd=$1 where avail_kb floor=${PREFLIGHT_RECLAIM_BELOW_GB:-15}
+    case "$cmd" in
+        cargo\ *) ;;
+        *) return 0 ;;
+    esac
+    where=${CARGO_TARGET_DIR:-$REPO_ROOT/target}
+    [ -d "$where/debug" ] || return 0
+    avail_kb=$(df -Pk "$where" 2>/dev/null | awk 'NR==2 {print $4}')
+    [ -n "$avail_kb" ] || return 0
+    [ $((avail_kb / 1024 / 1024)) -ge "$floor" ] && return 0
+    printf '  reclaiming: %s GB free, under %s GB; deleting %s/debug before this gate\n' \
+        "$((avail_kb / 1024 / 1024))" "$floor" "${where#"$REPO_ROOT"/}"
+    rm -rf "$where/debug"
+}

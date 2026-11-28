@@ -228,6 +228,7 @@ run_gate() {
     local start=$SECONDS status
 
     printf '\n\033[1m▶ %s\033[0m\n' "$cmd"
+    reclaim_before_gate "$cmd"
     # Exit status is captured directly. Never pipe a gate through tee/head —
     # the pipeline's status is the last command's, which is how a failing gate
     # reports success.
