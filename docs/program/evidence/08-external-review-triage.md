@@ -154,7 +154,7 @@ These belong to FND-03.
   ambiguous; (c) only a typed `ErrorInfo`/`RetryInfo` refusal is retry-safe. Recommended: (b), amending
   COR-05's Accept to "a 503 with `Retry-After` and no halt reason is still retried". Sends that carry an
   idempotency key a peer honours stay retryable either way.
-- **D-2 (custom store durability default).** Options: (a) keep "durable unless it says otherwise", add a
+- **D-2 (custom store durability default).** *Decided 2026-11-28 as neither option: ENG-02b/02c, a `durability()` whose default is `Unknown`, which the strict profiles refuse (register X2-17); no custom store stops compiling.* Options: (a) keep "durable unless it says otherwise", add a
   store contract-test kit and report the store's durability as declared in `profile_report`; (b) flip the
   default to process-local (breaking for every custom store; 0.17). Recommended: (a).
 - **D-3 (scope).** EXT-05's durable distributed budget, EXT-16 entirely, EXT-15's DAG/compensation/queues,

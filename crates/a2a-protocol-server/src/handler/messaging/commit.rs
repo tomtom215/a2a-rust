@@ -266,8 +266,16 @@ impl RequestHandler {
             // now, so stop this turn the way the walk would have (`halt`).
             self.stop_if_halted(&turn, &ctx.cancellation_token, &ctx.lineage.root);
             if let Some(lease) = lease {
-                self.start_lease(&task_id.0, lease, &turn, &ctx.cancellation_token)
-                    .await?;
+                // A refused grant releases the queue and token, as a refused
+                // save does: the guard is disarmed on an error, so it would
+                // not (X2-18).
+                if let Err(e) = self
+                    .start_lease(&task_id.0, lease, &turn, &ctx.cancellation_token)
+                    .await
+                {
+                    self.release_admission(&task_id).await;
+                    return Err(e);
+                }
             }
             // Before the save, so that nothing is awaited between a
             // continuation's save and its executor starting: a drop there

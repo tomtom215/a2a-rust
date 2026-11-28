@@ -335,7 +335,7 @@ impl RequestHandler {
 
     /// Releases the queue and cancellation token admitted for a task whose
     /// commit failed part-way.
-    async fn release_admission(&self, task_id: &TaskId) {
+    pub(super) async fn release_admission(&self, task_id: &TaskId) {
         self.event_queue_manager.destroy(task_id).await;
         self.cancellation_tokens.write().await.remove(task_id);
     }

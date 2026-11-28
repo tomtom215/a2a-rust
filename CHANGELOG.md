@@ -160,6 +160,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A send whose lease the lease store refused kept its queue and its
+  cancellation token** (register X2-18). The send was refused, as it should
+  be, but the commit guard is disarmed on an error and the grant's error
+  path released only the idempotency key: every later continuation of the
+  task was refused as "already being processed", and the queue counted
+  against `max_concurrent_queues` until the process stopped. The refusal
+  now releases both, as a refused save does.
+
 - **A parked child of a dead parent is stopped by its lease** (COR-08, E03
   R8; register X2-8, X2-9, X2-10). A leased task parked at `input-required`
   or `auth-required` kept its lease, and nothing read the deadline of a task

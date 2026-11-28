@@ -287,7 +287,7 @@ async fn an_unreadable_store_does_not_stop_the_task() {
 }
 
 /// A grant the store refuses refuses the send: no task runs with a lease
-/// nobody could renew.
+/// nobody could renew, and the queue and token the send took are released.
 #[tokio::test]
 async fn a_grant_the_store_refuses_refuses_the_send() {
     let store = Arc::new(Unreadable {
@@ -299,6 +299,9 @@ async fn a_grant_the_store_refuses_refuses_the_send() {
         start(&h, Some(TTL)).await,
         Err(ServerError::Internal(why)) if why.contains("lease")
     ));
+    let queues = h.active_queue_count().await;
+    let released = (queues, h.cancellation_token_count().await) == (0, 0);
+    assert!(released, "the queue lease and the token are released");
 }
 
 fn with(
