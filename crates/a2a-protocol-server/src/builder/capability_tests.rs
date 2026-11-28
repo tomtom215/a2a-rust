@@ -142,31 +142,35 @@ fn production_refuses_a_task_store_whose_health_probe_is_unverified() {
 
 /// Each wrapper answers for the store it wraps: both capabilities, either
 /// way, so a wrapper neither invents a guarantee nor hides one.
+#[cfg(any(feature = "tracing", feature = "encryption"))]
 #[test]
 fn wrappers_answer_for_the_store_they_wrap() {
     let expect = |name: &str, store: &dyn TaskStore, durability: Durability, verified: bool| {
         assert_eq!(store.durability(), durability, "{name}");
         assert_eq!(store.health_verified(), verified, "{name}");
     };
-    let traced = crate::store::traced::TracedTaskStore::wrap;
-    expect(
-        "traced legacy",
-        &*traced(Arc::new(Legacy(InMemoryTaskStore::new()))),
-        Durability::Unknown,
-        false,
-    );
-    expect(
-        "traced declared",
-        &*traced(Arc::new(Declared(InMemoryTaskStore::new()))),
-        Durability::Persistent,
-        true,
-    );
-    expect(
-        "traced memory",
-        &*traced(Arc::new(InMemoryTaskStore::new())),
-        Durability::Volatile,
-        true,
-    );
+    #[cfg(feature = "tracing")]
+    {
+        let traced = crate::store::traced::TracedTaskStore::wrap;
+        expect(
+            "traced legacy",
+            &*traced(Arc::new(Legacy(InMemoryTaskStore::new()))),
+            Durability::Unknown,
+            false,
+        );
+        expect(
+            "traced declared",
+            &*traced(Arc::new(Declared(InMemoryTaskStore::new()))),
+            Durability::Persistent,
+            true,
+        );
+        expect(
+            "traced memory",
+            &*traced(Arc::new(InMemoryTaskStore::new())),
+            Durability::Volatile,
+            true,
+        );
+    }
     #[cfg(feature = "encryption")]
     {
         use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore};

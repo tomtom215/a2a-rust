@@ -237,6 +237,7 @@ fn reaper_over(
         executor: Arc::clone(executor) as Arc<dyn AgentExecutor>,
         queues: crate::streaming::EventQueueManager::new(),
         lapsed_cursor: super::LapsedCursor::default(),
+        halted: super::HaltedPass::default(),
         callers_isolated: false,
         limits: crate::handler::limits::HandlerLimits::default(),
         metrics: Arc::new(crate::metrics::NoopMetrics),
@@ -426,6 +427,7 @@ async fn an_idle_look_asks_the_lease_store_once() {
 
 mod claim;
 mod commit;
+mod halted;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod persistent;
 mod walk;

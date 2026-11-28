@@ -1235,11 +1235,11 @@
  {
   "id": "X2-7",
   "source": "COR-08 (E03 R8), out of scope there, recorded 2026-11-26",
-  "status": "OPEN (recorded 2026-11-26)",
+  "status": "fixed (recorded 2026-11-28)",
   "finding": "A root halt does not stop a task of its job parked at input-required or auth-required: the parked child stays parked, and only a send that would continue it is refused",
   "blocker": "no",
-  "basis": "read",
-  "evidence": "crates/a2a-protocol-server/src/handler/halt.rs, module documentation: 'A task parked at input-required or auth-required is not running and is not cancelled'. A halt fires the tokens of running turns only, so a parked task of the halted root keeps its state until a caller cancels it, its lease lapses (COR-08: the claim reaper then cancels it), or ADR 0056's expiry deletes it. Not reproduced by a test."
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/handler/halt.rs, module documentation: 'A task parked at input-required or auth-required is not running and is not cancelled'. A halt fires the tokens of running turns only, so a parked task of the halted root keeps its state until a caller cancels it, its lease lapses (COR-08: the claim reaper then cancels it), or ADR 0056's expiry deletes it. Not reproduced by a test. 2026-11-28: fixed by the reaper's halted pass (handler/claims/reaper/halted.rs) and TaskStore::parked_tasks. lapsed_tests::halted::a_root_halt_ends_the_parked_tasks_of_its_job_and_no_other fails with the pass reduced to doing nothing, as the handler did before (left InputRequired, right Canceled); a_halt_resumed_before_the_claim_ends_nothing fails with the check under the claim removed (left Canceled, right InputRequired). Real stores: persistent::halted (two replicas, one hook, SQLite and PostgreSQL 16; a caller partition of a tenant-aware SQLite store). Not covered: handlers without turn claims, which run no reaper."
  },
  {
   "id": "X2-8",

@@ -27,6 +27,7 @@ pub(crate) use in_memory::TaskBudget;
 
 mod config;
 mod history;
+pub(crate) mod parked;
 mod records;
 
 pub use config::{
@@ -34,6 +35,7 @@ pub use config::{
     DEFAULT_MAX_PAGE_SIZE, TaskStoreConfig,
 };
 pub use history::HistoryLimit;
+pub use parked::ParkedTask;
 pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
 
 /// Trait for persisting and retrieving [`Task`] objects.
@@ -260,6 +262,30 @@ pub trait TaskStore: Send + Sync + 'static {
     /// that it cannot tell whether the store is reachable.
     fn health_verified(&self) -> bool {
         false
+    }
+
+    /// The tasks parked at `input-required` or `auth-required` in every
+    /// partition this store keeps, in `(partition, id)` order after `after`,
+    /// at most `limit`: what a halt reaches that no turn runs (X2-7). Not
+    /// scoped by [`TenantContext`](crate::store::TenantContext): the reaper
+    /// reads each task in its own partition afterwards.
+    ///
+    /// `None` when the store cannot list them, the default: a halt then
+    /// stops what runs and refuses what would continue a parked task, and a
+    /// parked task stays parked until it is cancelled, its lease lapses or
+    /// it expires. The stores this crate ships list them; a wrapper answers
+    /// its inner store's.
+    ///
+    /// # Errors
+    ///
+    /// The storage's.
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a ParkedTask>,
+        limit: usize,
+    ) -> parked::ParkedPage<'a> {
+        let _ = (after, limit);
+        Box::pin(async { Ok(None) })
     }
 
     /// Whether this store partitions what it holds by tenant.

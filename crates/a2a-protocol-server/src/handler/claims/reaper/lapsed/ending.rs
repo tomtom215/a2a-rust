@@ -78,8 +78,22 @@ impl Reaper {
                 return Ending::Later;
             }
         }
+        self.cancel_parked_task(task, CancelCause::LeaseLapsed, lost, ttl)
+            .await
+    }
+
+    /// Runs the executor's `cancel` hook for a parked `task` and stores it
+    /// canceled with `cause`, under a claim held renewed: the lapsed-lease
+    /// pass's ending, and the halted pass's (`halted`).
+    pub(in crate::handler::claims::reaper) async fn cancel_parked_task(
+        &self,
+        task: Task,
+        cause: CancelCause,
+        lost: &CancellationToken,
+        ttl: Duration,
+    ) -> Ending {
         if !self
-            .run_cancel_hook(&task, lost, ttl.saturating_mul(HOOK_BUDGET))
+            .run_cancel_hook(&task, cause, lost, ttl.saturating_mul(HOOK_BUDGET))
             .await
         {
             return Ending::Later;
@@ -89,14 +103,14 @@ impl Reaper {
         if lost.is_cancelled() {
             return Ending::Later;
         }
-        self.store_ending(task).await
+        self.store_ending(task, cause).await
     }
 
-    /// Stores `task` canceled with the cause `lease-lapsed`, releases its
-    /// lease and announces the ending: whether that ending is still owed.
-    /// The terminal-state rule refuses the write if the task finished
-    /// meanwhile, and the claim's fence if the claim was taken over.
-    async fn store_ending(&self, task: Task) -> Ending {
+    /// Stores `task` canceled with `cause`, releases its lease and
+    /// announces the ending: whether that ending is still owed. The
+    /// terminal-state rule refuses the write if the task finished meanwhile,
+    /// and the claim's fence if the claim was taken over.
+    async fn store_ending(&self, task: Task, cause: CancelCause) -> Ending {
         let id = task.id.clone();
         let mut ended = task;
         ended.status = TaskStatus::with_timestamp(TaskState::Canceled);
@@ -104,15 +118,17 @@ impl Reaper {
             &mut ended.status,
             &ended.id,
             &ended.context_id,
-            Some(CancelCause::LeaseLapsed),
+            Some(cause),
         );
         if let Err(_e) = self.task_store.save_status_delta(&ended).await {
-            trace_warn!(task_id = %id, error = %_e, "parked task with a lapsed lease not ended");
+            trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not ended");
             return Ending::Later;
         }
-        trace_warn!(task_id = %id, "lease lapsed; ended the parked task: canceled");
-        self.metrics
-            .on_lease(crate::metrics::control::lease::LAPSED);
+        trace_warn!(task_id = %id, cause = %cause, "ended the parked task: canceled");
+        if cause == CancelCause::LeaseLapsed {
+            self.metrics
+                .on_lease(crate::metrics::control::lease::LAPSED);
+        }
         self.release_lease(&id.0).await;
         let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
             id.clone(),
@@ -135,11 +151,16 @@ impl Reaper {
     async fn run_cancel_hook(
         &self,
         task: &Task,
+        cause: CancelCause,
         lost: &CancellationToken,
         budget: Duration,
     ) -> bool {
         let turn = ExecutorTurn::default();
-        turn.lapse_lease();
+        if cause == CancelCause::Halted {
+            turn.halt();
+        } else {
+            turn.lapse_lease();
+        }
         let writer = TerminalTracking::new(
             self.queues.writer_for_cancel(&task.id).await,
             Arc::new(turn),

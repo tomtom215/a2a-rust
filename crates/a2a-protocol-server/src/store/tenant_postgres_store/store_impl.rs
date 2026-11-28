@@ -24,10 +24,12 @@ use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{SAVE_SQL, TenantAwarePostgresTaskStore, to_a2a_error};
+use crate::store::ParkedTask;
 use crate::store::event_log_sql::{
     decode_json_row, encode_json, limit_to_i64, report_no_op_append, seq_from_i64, seq_to_i64,
 };
 use crate::store::log_notify;
+use crate::store::task_store::parked::ParkedPage;
 use crate::store::task_store::{RecordedEvent, TaskStore};
 use crate::store::tenant::TenantContext;
 use crate::store::tenant_event_log as evlog;
@@ -472,18 +474,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     }
 
     fn count<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            let row: (i64,) = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as("SELECT COUNT(*) FROM tenant_tasks WHERE tenant_id = $1")
-                    .bind(&tenant)
-                    .fetch_one(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            #[allow(clippy::cast_sign_loss)]
-            Ok(row.0 as u64)
-        })
+        Box::pin(super::count(self))
     }
 
     fn health<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
@@ -495,5 +486,9 @@ impl TaskStore for TenantAwarePostgresTaskStore {
 
     fn health_verified(&self) -> bool {
         true
+    }
+
+    fn parked_tasks<'a>(&'a self, after: Option<&'a ParkedTask>, limit: usize) -> ParkedPage<'a> {
+        Box::pin(super::parked(self, after, limit))
     }
 }

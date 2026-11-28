@@ -124,6 +124,8 @@ pub struct Reaper {
     pub callers_isolated: bool,
     /// Where the next look's second page of lapsed leases starts (`lapsed`).
     pub lapsed_cursor: LapsedCursor,
+    /// The halts the halted pass ends parked tasks for (`halted`, X2-7).
+    pub halted: halted::HaltedPass,
     pub limits: HandlerLimits,
     pub metrics: Arc<dyn Metrics>,
 }
@@ -140,6 +142,7 @@ impl Reaper {
         tokio::join!(
             every_tick(every, || async { self.look().await.map(|_| ()) }),
             every_tick(every, || self.look_parked()),
+            every_tick(every, || self.look_halted()),
         );
     }
 
@@ -450,8 +453,10 @@ where
     }
 }
 
+mod halted;
 mod lapsed;
 
+pub use halted::HaltedPass;
 pub use lapsed::LapsedCursor;
 
 #[cfg(test)]

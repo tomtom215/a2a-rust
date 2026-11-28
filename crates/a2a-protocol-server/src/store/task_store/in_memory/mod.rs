@@ -1471,6 +1471,21 @@ impl TaskStore for InMemoryTaskStore {
     fn health_verified(&self) -> bool {
         true
     }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let data = self.data.read().await;
+            let tasks = data.entries.iter().map(|(id, e)| (id.0.as_str(), &e.task));
+            let page = super::parked::unpartitioned(tasks, after, limit);
+            drop(data);
+            Ok(Some(page))
+        })
+    }
 }
 
 #[cfg(test)]

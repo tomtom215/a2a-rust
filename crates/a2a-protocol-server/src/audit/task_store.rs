@@ -158,6 +158,14 @@ impl TaskStore for AuditedTaskStore {
         self.inner.health_verified()
     }
 
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Fut<'a, Option<Vec<crate::store::ParkedTask>>> {
+        self.inner.parked_tasks(after, limit)
+    }
+
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }

@@ -232,6 +232,14 @@ impl TaskStore for TracedTaskStore {
         self.inner.health_verified()
     }
 
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a super::ParkedTask>,
+        limit: usize,
+    ) -> Fut<'a, Option<Vec<super::ParkedTask>>> {
+        self.run("parked_tasks", self.inner.parked_tasks(after, limit))
+    }
+
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }

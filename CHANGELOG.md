@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A halt now ends the parked tasks it covers** (register X2-7). A task
+  parked at `input-required` or `auth-required` has no running turn, so a
+  halt of its job, tenant or server reached it only by refusing the send
+  that would continue it, and it stayed parked. On a handler with turn
+  claims, while any halt is in force, the reaper pages through the store's
+  parked tasks and cancels each covered one through the executor's `cancel`
+  hook, with the cause `halted`, under the task's claim, as it ends a parked
+  task whose lease lapsed. New: `TaskStore::parked_tasks` and
+  `store::ParkedTask`, defaulted to `None` (a store of your own keeps the
+  old behaviour, and the handler says so once), listed by every store this
+  crate ships and forwarded by every wrapper.
+
 - **A renewal that renewed nothing was answered as renewed** (register
   X2-21). A `GetTask` that asks for the lease alone was answered with the
   task when the store held no live lease of it under the caller's

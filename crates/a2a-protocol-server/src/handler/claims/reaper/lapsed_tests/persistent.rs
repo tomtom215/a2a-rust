@@ -84,6 +84,7 @@ fn replica(
         executor: Arc::clone(executor) as Arc<dyn AgentExecutor>,
         queues: crate::streaming::EventQueueManager::new(),
         lapsed_cursor: super::super::LapsedCursor::default(),
+        halted: super::super::HaltedPass::default(),
         callers_isolated: false,
         limits: crate::handler::limits::HandlerLimits::default(),
         metrics: Arc::new(crate::metrics::NoopMetrics),
@@ -297,5 +298,7 @@ mod postgres {
     }
 }
 
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod halted;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod killed;

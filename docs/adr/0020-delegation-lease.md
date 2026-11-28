@@ -159,7 +159,8 @@ follows; the code is `handler/claims/reaper/lapsed.rs`.
   it is not checked, and the handler says so once.
 - **Not covered.** A handler without turn claims has no reaper, and a parked
   child there still waits for its parent, `CancelTask` or ADR 0056's expiry.
-  Root halts still pass parked tasks by (register X2-7).
+  Root halts passed parked tasks by (register X2-7) until 2026-11-28; the
+  halted pass ends them through this ending (ADR 0034, amendment of that date).
 - **Tests.** `handler/claims/reaper/lapsed_tests/` (the walk, the commit point
   and its races, ownership loss, two replicas over real SQLite and PostgreSQL
   task, claim and lease stores, an interrupted pass), `store/lease/tests/`

@@ -800,4 +800,24 @@ impl TaskStore for PostgresTaskStore {
     fn health_verified(&self) -> bool {
         true
     }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            crate::store::task_store::parked::postgres(
+                &self.pool,
+                &*self.metrics,
+                false,
+                after,
+                limit,
+            )
+            .await
+            .map(Some)
+            .map_err(to_a2a_error)
+        })
+    }
 }

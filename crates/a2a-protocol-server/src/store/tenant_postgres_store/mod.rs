@@ -267,6 +267,32 @@ impl TenantAwarePostgresTaskStore {
     }
 }
 
+/// `TaskStore::parked_tasks`: every partition's.
+async fn parked(
+    store: &TenantAwarePostgresTaskStore,
+    after: Option<&crate::store::ParkedTask>,
+    limit: usize,
+) -> A2aResult<Option<Vec<crate::store::ParkedTask>>> {
+    crate::store::task_store::parked::postgres(&store.pool, &*store.metrics, true, after, limit)
+        .await
+        .map(Some)
+        .map_err(|e| to_a2a_error(&e))
+}
+
+/// `TaskStore::count`: the tasks of the current partition.
+async fn count(store: &TenantAwarePostgresTaskStore) -> A2aResult<u64> {
+    let tenant = TenantContext::partition();
+    let row: (i64,) = crate::store::pg_retry::retry(&*store.metrics, || {
+        sqlx::query_as("SELECT COUNT(*) FROM tenant_tasks WHERE tenant_id = $1")
+            .bind(&tenant)
+            .fetch_one(&store.pool)
+    })
+    .await
+    .map_err(|e| to_a2a_error(&e))?;
+    #[allow(clippy::cast_sign_loss)]
+    Ok(row.0 as u64)
+}
+
 fn to_a2a_error(e: &sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Postgres, "postgres error", e)
 }

@@ -697,6 +697,46 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
     fn health_verified(&self) -> bool {
         true
     }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let mut stores: Vec<(String, Arc<InMemoryTaskStore>)> = self
+                .stores
+                .read()
+                .await
+                .iter()
+                .map(|(partition, store)| (partition.clone(), Arc::clone(store)))
+                .collect();
+            stores.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            let mut page = Vec::new();
+            for (partition, store) in stores {
+                if page.len() >= limit || after.is_some_and(|a| partition < a.partition) {
+                    continue;
+                }
+                let within =
+                    after
+                        .filter(|a| a.partition == partition)
+                        .map(|a| crate::store::ParkedTask {
+                            partition: String::new(),
+                            task_id: a.task_id.clone(),
+                        });
+                let found = store
+                    .parked_tasks(within.as_ref(), limit - page.len())
+                    .await?
+                    .unwrap_or_default();
+                page.extend(found.into_iter().map(|p| crate::store::ParkedTask {
+                    partition: partition.clone(),
+                    task_id: p.task_id,
+                }));
+            }
+            Ok(Some(page))
+        })
+    }
 }
 
 #[cfg(test)]
