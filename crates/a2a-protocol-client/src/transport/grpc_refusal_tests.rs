@@ -35,10 +35,19 @@ fn refusal(code: tonic::Code, marked: bool) -> tonic::Status {
     tonic::Status::with_details(code, "busy", carried.encode_to_vec().into())
 }
 
+/// The same status an unmarked one gets (a caller matching on `429` or `503`
+/// is unaffected), proving it, with its delay.
 #[test]
 fn a_marked_refusal_proves_it_and_keeps_its_delay() {
-    for code in [tonic::Code::ResourceExhausted, tonic::Code::Unavailable] {
+    for (code, status) in [
+        (tonic::Code::ResourceExhausted, 429),
+        (tonic::Code::Unavailable, 503),
+    ] {
         let err = GrpcTransport::status_to_error(&refusal(code, true));
+        assert!(
+            matches!(err, ClientError::UnexpectedStatus { status: s, .. } if s == status),
+            "{code:?}: {err:?}"
+        );
         assert!(err.proves_not_accepted(), "{code:?}: {err:?}");
         assert!(err.is_retryable(), "{code:?}: {err:?}");
         assert_eq!(

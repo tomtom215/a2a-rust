@@ -1088,11 +1088,12 @@ async fn grpc_stream_reader_task<S>(
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-/// A `RESOURCE_EXHAUSTED` or `UNAVAILABLE` that carries this SDK's mark of a
-/// refusal before any work ([`a2a_protocol_types::acceptance`]), as a
-/// protocol error that keeps the mark and the `RetryInfo` delay; `None` for
-/// one without the mark. An HTTP-equivalent status would drop the details,
-/// and with them the proof that the call was not accepted.
+/// A `RESOURCE_EXHAUSTED` (`429`) or `UNAVAILABLE` (`503`) that carries this
+/// SDK's mark of a refusal before any work ([`a2a_protocol_types::acceptance`]):
+/// the same HTTP-equivalent status an unmarked one gets, so a caller matching
+/// on it is unaffected, with the mark in `body` as the HTTP+JSON binding
+/// carries it (an AIP-193 error), where `proves_not_accepted` reads it; `None`
+/// for one without the mark.
 fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
     use tonic_types::StatusExt as _;
     let err = with_detail_data(
@@ -1109,10 +1110,21 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
         .get_details_retry_info()
         .and_then(|i| i.retry_delay)
         .map(|d| d.min(std::time::Duration::from_secs(3600)));
-    Some(ClientError::Protocol(match delay {
-        Some(delay) => err.with_retry_after(delay),
-        None => err,
-    }))
+    let code = if status.code() == tonic::Code::ResourceExhausted {
+        429
+    } else {
+        503
+    };
+    let body = serde_json::json!({ "error": {
+        "code": code,
+        "message": status.message(),
+        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+    } });
+    Some(ClientError::UnexpectedStatus {
+        status: code,
+        body: body.to_string(),
+        retry_after: delay,
+    })
 }
 
 /// `@type` of a `google.protobuf.Struct`, the detail an error's data

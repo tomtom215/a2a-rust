@@ -34,6 +34,19 @@ fn text_response(status: StatusCode, body: &'static str) -> Response<Full<Bytes>
     resp
 }
 
+/// A refusal as this SDK's server sends one it made before any work.
+fn marked_response(status: StatusCode) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({ "error": {
+        "code": status.as_u16(),
+        "status": "RESOURCE_EXHAUSTED",
+        "message": "busy",
+        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+    } });
+    let mut resp = Response::new(Full::new(Bytes::from(body.to_string())));
+    *resp.status_mut() = status;
+    resp
+}
+
 // ── Webhook sink ─────────────────────────────────────────────────────────────
 
 /// Counts for a [`webhook_sink`].
@@ -110,10 +123,15 @@ pub async fn webhook_sink(refusals: u32, status: StatusCode) -> (String, Arc<Sin
 /// How the proxy faults a request.
 #[derive(Debug, Clone, Copy)]
 pub enum Fault {
-    /// Answer with this HTTP status and no upstream call, as a server that
-    /// refuses before any work: with `Retry-After: 0`, which is what lets a
-    /// client re-send a non-idempotent call after a `503` (decision D-1).
+    /// Answer with this HTTP status and `Retry-After: 0`, and no upstream
+    /// call: what a gateway sends. A retry hint, not proof that nothing ran,
+    /// so a client does not re-send a non-idempotent call after it.
     Status(StatusCode),
+    /// The same, with the body this SDK's server sends when it refuses before
+    /// any work: an AIP-193 error carrying the `NOT_ACCEPTED` mark
+    /// (`a2a_protocol_types::acceptance`), which lets a client re-send even a
+    /// non-idempotent call (decision D-1, register X2-23).
+    MarkedStatus(StatusCode),
     /// Accept the connection and close it without answering — the transport
     /// error a dying peer or a mid-request network blip produces.
     DropConnection,
@@ -193,10 +211,19 @@ pub async fn faulting_proxy(
                         // alive and sends its retry down the same socket. The
                         // first version decided at accept time and faulted
                         // every retry too.
-                        if let Fault::Status(status) = fault
+                        let (status, marked) = match fault {
+                            Fault::Status(s) => (Some(s), false),
+                            Fault::MarkedStatus(s) => (Some(s), true),
+                            Fault::DropConnection => (None, false),
+                        };
+                        if let Some(status) = status
                             && tally.take_fault()
                         {
-                            let mut refused = text_response(status, "upstream unavailable");
+                            let mut refused = if marked {
+                                marked_response(status)
+                            } else {
+                                text_response(status, "upstream unavailable")
+                            };
                             refused.headers_mut().insert(
                                 hyper::header::RETRY_AFTER,
                                 hyper::header::HeaderValue::from_static("0"),
