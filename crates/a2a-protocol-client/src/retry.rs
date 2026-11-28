@@ -314,37 +314,16 @@ pub(crate) fn carries_idempotency_key(
 }
 
 /// Returns `true` if a retryable `error` is safe to retry even for a
-/// **non-idempotent** method — that is, the error proves the server rejected
-/// the request *without processing it*, so re-sending cannot duplicate work.
-///
-/// `429 Too Many Requests` qualifies: it signals the request was refused up
-/// front. `503 Service Unavailable` qualifies only with `Retry-After`, the
-/// server asking to be called again (this SDK's server answers an overload
-/// so, and a halt without it); a bare 503 may come from a proxy, or after the
-/// request ran, and is ambiguous (decision D-1, 2026-11-26). A halt is never
-/// retried at all ([`ClientError::is_halted`]). So does a protocol error carrying a
-/// `RetryInfo` delay, the JSON-RPC and WebSocket form of a rate-limit refusal:
-/// an executor's own failure reaches the caller as a `Failed` task, not as an
-/// error response, so a response error that names a delay was raised before
-/// the request was processed. `Timeout`, connection errors, and `502`/`504` (a
-/// gateway may already have forwarded the request to a backend that processed
-/// it) are all ambiguous and are therefore *not* retried for non-idempotent
-/// methods.
-const fn safe_to_retry_non_idempotent(error: &ClientError) -> bool {
-    match error {
-        // An open circuit refuses before anything is sent.
-        ClientError::UnexpectedStatus { status: 429, .. }
-        | ClientError::UnexpectedStatus {
-            status: 503,
-            retry_after: Some(_),
-            ..
-        }
-        | ClientError::CircuitOpen { .. } => true,
-        // A rate-limit refusal names a delay because the request was not
-        // processed: the JSON-RPC and WebSocket form of a 429.
-        ClientError::Protocol(e) => e.retry_after().is_some(),
-        _ => false,
-    }
+/// **non-idempotent** method: the error proves the request was not accepted,
+/// so re-sending cannot duplicate work ([`ClientError::proves_not_accepted`],
+/// decision D-1). `429`, a `503` with `Retry-After`, a protocol error naming
+/// a `RetryInfo` delay, an open circuit and a full connection qualify; a bare
+/// 503 may come from a proxy, or after the request ran, and is ambiguous
+/// (2026-11-26), as are `Timeout`, connection errors, and `502`/`504` (a
+/// gateway may already have forwarded the request to a backend that
+/// processed it). A halt is never retried at all ([`ClientError::is_halted`]).
+fn safe_to_retry_non_idempotent(error: &ClientError) -> bool {
+    error.proves_not_accepted()
 }
 
 /// Computes the delay before the next retry: the server's `Retry-After` (from

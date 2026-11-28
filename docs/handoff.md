@@ -45,8 +45,7 @@ one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/READ
   see), `cargo-deny` (an action), PostgreSQL other than 16, the Java and Go TCK peers, a process killed without cleanup in
   the middle of a parked task's ending (the interrupted-pass test drops the pass's future, which releases its claim).
 - **Open, recorded, not fixed:** X2-7 (a root halt passes parked tasks by); `LeaseStore::pre_partition_leases` answers `None` for a
-  store of your own, and readiness then only warns; whether every protocol
-  error and 4xx is a definitive refusal from any peer (X2-16, decision D-1).
+  store of your own, and readiness then only warns.
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
 
 ### First, next

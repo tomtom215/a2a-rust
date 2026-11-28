@@ -1339,5 +1339,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "handler::lease::tests::a_grant_the_store_refuses_refuses_the_send, extended to read active_queue_count() and cancellation_token_count() after the refusal, fails before the fix: 'the queue lease is released', left 1, right 0. Fixed by releasing the queue and token (release_admission) when start_lease fails, as persist_initial_task does on a refused save."
+ },
+ {
+  "id": "X2-19",
+  "source": "decision D-1, revised by the maintainer 2026-11-28 (the 2026-11-27 review's R6 question)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A delegation start took every A2A error code and every 4xx as proof that no child existed, refunding the budget grant and settling the journal record not_started, although a gateway may answer after forwarding the send and a peer may answer with any code after it stored the task",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "delegation::refused (client delegation/mod.rs at 1e0ad9e2) returned true for any Protocol error and any 400-499. Reproduced over real HTTP: tests/delegation_journal/refused_after_forwarding.rs, a relay that lets a real server create and run the child and then answers a gateway 403, or a JSON-RPC -32602 envelope; at 1e0ad9e2 both fail 'the grant stays reserved' (left Some(100), right Some(60)). Third-party evidence: the official a2a-sdk 1.2.3 (itk/agents/python-sdk/refuses_after_accept.py) answers SendMessage with -32602 and an a2a-protocol.org ErrorInfo while ListTasks shows the task it stored (curl, 2026-11-28); over the streaming send a delegation follows that task to failed (tests/delegation_journal/third_party_peer.rs, ignored, needs the peer; run 2026-11-28, passed). This crate's server also returns InvalidParams, UnsupportedOperation, TaskNotFound and InternalError after a task row is saved (handler/messaging/create.rs register_inline_push_config for a new task; the blocking collector). Fixed by ClientError::proves_not_accepted, used by the delegation and, as the non-idempotent retry rule, by the retry layer."
  }
 ]

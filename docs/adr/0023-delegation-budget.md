@@ -112,8 +112,12 @@ Option 2.
     keeps the whole reservation as spent, the conservative direction: a
     lost stream, a cancel answered by `CancelTask` (whose `Canceled` update
     carries no report), an unreachable child, a detached or dropped handle.
-    A failed start returns the reservation only when the agent's answer
-    shows it refused the send; after a transport error a child may run.
+    A failed start returns the reservation only when the error proves the
+    send was not accepted; after a transport error a child may run.
+    *Revised 2026-11-28 (decision D-1, register X2-19):* "the agent's
+    answer shows it refused" had included every A2A error and every `4xx`,
+    which a gateway or a peer may answer after the child exists; the proof
+    is now `ClientError::proves_not_accepted`.
 - **Reporting spend.** On every status update of the turn, the server
   writes `{"remainingMs", "meters", "spent"}` under `a2a-rust.com/budget`
   in the update's `metadata`. A streaming caller, a push receiver or a

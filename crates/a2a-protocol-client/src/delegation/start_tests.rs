@@ -262,22 +262,52 @@ async fn a_lost_response_is_ambiguous() {
     assert_ambiguous(&start_failing(lost, Settle::Accept).await);
 }
 
-/// The refusals: a `503` naming a delay was raised before the request was
-/// processed (D-1), and a `4xx` is the agent saying no.
+/// The refusals made before processing return the grant and settle the
+/// record: a `429`, a `503` naming a delay, a refusal carrying a `RetryInfo`
+/// delay, an open circuit, and a message refused before it was sent (D-1).
 #[tokio::test(start_paused = true)]
-async fn a_4xx_and_a_503_naming_a_delay_are_refusals() {
-    assert_refused(&start_failing(|| status(400, None), Settle::Accept).await);
+async fn refusals_made_before_processing_return_the_grant() {
     assert_refused(&start_failing(|| status(429, None), Settle::Accept).await);
-    assert_refused(&start_failing(|| status(499, None), Settle::Accept).await);
     let delayed = start_failing(|| status(503, Some(Duration::from_secs(1))), Settle::Accept).await;
     assert_refused(&delayed);
-    assert_refused(
-        &start_failing(
-            || A2aError::invalid_params("no parts").into(),
-            Settle::Accept,
-        )
-        .await,
-    );
+    let rate_limited = || A2aError::rate_limited("slow down", Duration::from_secs(1)).into();
+    assert_refused(&start_failing(rate_limited, Settle::Accept).await);
+    let open = || ClientError::CircuitOpen {
+        origin: "http://agent".into(),
+        retry_after: None,
+    };
+    assert_refused(&start_failing(open, Settle::Accept).await);
+}
+
+/// D-1, revised 2026-11-28: a `4xx` other than `429`, and an A2A error code,
+/// prove nothing about the child. A gateway may forward the request before
+/// it answers `400` or `403`, and a peer may answer `InvalidParams`,
+/// `UnsupportedOperation` or `InternalError` after it stored the task (this
+/// crate's server does from its blocking collector; the Python `a2a-sdk`
+/// returns whatever its executor raised). Before, each returned the grant
+/// and settled the record `not_started`.
+#[tokio::test(start_paused = true)]
+async fn a_4xx_and_an_a2a_error_code_are_ambiguous() {
+    let statuses: [fn() -> ClientError; 6] = [
+        || status(400, None),
+        || status(401, None),
+        || status(403, None),
+        || status(404, None),
+        || status(409, None),
+        || status(499, None),
+    ];
+    for refused_by_someone in statuses {
+        assert_ambiguous(&start_failing(refused_by_someone, Settle::Accept).await);
+    }
+    let codes: [fn() -> ClientError; 4] = [
+        || A2aError::invalid_params("no parts").into(),
+        || A2aError::unsupported_operation("busy").into(),
+        || A2aError::task_not_found("t").into(),
+        || A2aError::internal("after the save").into(),
+    ];
+    for code in codes {
+        assert_ambiguous(&start_failing(code, Settle::Accept).await);
+    }
 }
 
 /// N26-04: the settle after a refusal had no bound, so a journal that
@@ -287,12 +317,12 @@ async fn a_4xx_and_a_503_naming_a_delay_are_refusals() {
 #[tokio::test(start_paused = true)]
 async fn a_settle_that_never_answers_is_given_up_at_the_bound() {
     let began = tokio::time::Instant::now();
-    let after = start_failing(|| status(400, None), Settle::Hang).await;
+    let after = start_failing(|| status(429, None), Settle::Hang).await;
     assert_eq!(began.elapsed(), WRITE_BOUND);
     assert!(
         matches!(
             after.error,
-            ClientError::UnexpectedStatus { status: 400, .. }
+            ClientError::UnexpectedStatus { status: 429, .. }
         ),
         "the refusal is returned: {:?}",
         after.error
@@ -305,12 +335,12 @@ async fn a_settle_that_never_answers_is_given_up_at_the_bound() {
 #[tokio::test(start_paused = true)]
 async fn a_settle_that_fails_still_returns_the_refusal_at_once() {
     let began = tokio::time::Instant::now();
-    let after = start_failing(|| status(400, None), Settle::Fail).await;
+    let after = start_failing(|| status(429, None), Settle::Fail).await;
     assert_eq!(began.elapsed(), Duration::ZERO);
     assert!(
         matches!(
             after.error,
-            ClientError::UnexpectedStatus { status: 400, .. }
+            ClientError::UnexpectedStatus { status: 429, .. }
         ),
         "{:?}",
         after.error

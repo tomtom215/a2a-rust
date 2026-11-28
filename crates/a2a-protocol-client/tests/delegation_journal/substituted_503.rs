@@ -36,13 +36,15 @@ async fn substituting_503(upstream: SocketAddr) -> SocketAddr {
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
             let server = TcpStream::connect(upstream).await.expect("upstream");
-            tokio::spawn(substitute(client, server));
+            tokio::spawn(substitute(client, server, BARE_503));
         }
     });
     addr
 }
 
-async fn substitute(client: TcpStream, server: TcpStream) {
+/// Relays `client` to `server` until the server has sent the first event of
+/// its stream (the child exists and ran), then answers `client` with `reply`.
+pub(super) async fn substitute(client: TcpStream, server: TcpStream, reply: &'static [u8]) {
     let (mut cr, mut cw) = client.into_split();
     let (mut sr, mut sw) = server.into_split();
     let up = tokio::spawn(async move { tokio::io::copy(&mut cr, &mut sw).await });
@@ -56,7 +58,7 @@ async fn substitute(client: TcpStream, server: TcpStream) {
             Ok(n) => seen.extend_from_slice(&buf[..n]),
         }
     }
-    let _ = cw.write_all(BARE_503).await;
+    let _ = cw.write_all(reply).await;
     let _ = cw.shutdown().await;
     up.abort();
 }
@@ -71,7 +73,7 @@ async fn substituting_503_then_refusing(upstream: SocketAddr) -> SocketAddr {
         while let Ok((mut client, _)) = listener.accept().await {
             if std::mem::take(&mut first) {
                 let server = TcpStream::connect(upstream).await.expect("upstream");
-                tokio::spawn(substitute(client, server));
+                tokio::spawn(substitute(client, server, BARE_503));
             } else {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];

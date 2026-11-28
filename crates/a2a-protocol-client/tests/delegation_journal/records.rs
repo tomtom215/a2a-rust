@@ -59,13 +59,15 @@ async fn a_key_the_caller_set_is_kept_even_for_an_agent_that_honours_keys() {
     );
 }
 
-/// An agent that answers with a refusal created no child: the record is
-/// settled `not_started`, not left open for a restarted supervisor to chase.
+/// A message the client refuses before sending it (no parts) creates no
+/// child, and no record is written for it: the refusal is the client's own,
+/// made before the record (D-1). Before 2026-11-28 the record was written
+/// and settled `not_started`, on the A2A error code the check answers with,
+/// which a peer may also answer after it made a child.
 #[tokio::test]
-async fn a_send_the_agent_refuses_settles_its_record_not_started() {
+async fn a_message_refused_before_it_is_sent_writes_no_record() {
     let client = client_for(serve().await);
     let journal = Probe::new(false);
-    // A message with no parts is invalid; the server answers with an error.
     let empty = MessageSendParams::new(Message::user(uuid::Uuid::new_v4().to_string(), vec![]));
     let err = Delegation::start_journaled(
         client,
@@ -76,13 +78,9 @@ async fn a_send_the_agent_refuses_settles_its_record_not_started() {
     )
     .await
     .expect_err("refused");
+    assert!(err.to_string().contains("parts"), "{err}");
     let settled = journal.settled.lock().unwrap().clone();
-    assert_eq!(settled.len(), 1, "{settled:?} after {err}");
-    assert_eq!(settled[0].1, "not_started");
-    assert!(
-        journal.inner.get(&settled[0].0).unwrap().outcome.is_some(),
-        "and the record says so"
-    );
+    assert!(settled.is_empty(), "{settled:?}");
     let open = journal.inner.open("supervisor-1").await.expect("open");
     assert!(open.is_empty(), "{open:?}");
 }

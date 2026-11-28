@@ -464,6 +464,7 @@ pub type ClientResult<T> = Result<T, ClientError>;
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+mod acceptance;
 mod retry_after;
 
 pub(crate) use retry_after::parse_retry_after;

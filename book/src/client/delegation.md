@@ -427,10 +427,16 @@ left and spent, under `a2a-rust.com/budget` in its `metadata`. When the
 update that settles the child reports its spend, the parent is charged that
 in place of the reservation. Any other ending (a lost stream, a cancel, a
 detached or dropped handle) refunds nothing. If `start_budgeted` itself fails,
-the reservation goes back to the parent only when the error shows the agent
-refused the send (an A2A error, an HTTP error status, an authentication
-challenge or an unusable endpoint); after a transport error or a timeout a
-child may be running, and the reservation is kept as spent. Pass `Some(ttl)` as
+the reservation goes back to the parent only when the error proves the send
+was not accepted (`ClientError::proves_not_accepted`): the client refused it
+before sending (an unusable endpoint, an open circuit, a message with no
+parts), or the answer is a refusal made before processing (`429`, a `503`
+naming a delay, a `RetryInfo` refusal, this SDK's typed halt or keys
+refusal). After any other error a child may be running, and the reservation
+is kept as spent: a gateway can answer `400` or `403` after forwarding the
+send, and a peer can answer with any A2A error code after it stored the task
+(the official Python `a2a-sdk` returns whatever its executor raised, under
+its code). A journal record is settled `not_started` on the same proof only. Pass `Some(ttl)` as
 the last argument to grant a lease as well.
 
 The SDK's tool loop charges each model reply's reported token usage to the

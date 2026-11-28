@@ -87,6 +87,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A delegation refunds its budget and settles its record `not_started`
+  only on proof that the send was not accepted** (decision D-1, revised;
+  register X2-19). New: `ClientError::proves_not_accepted()`. It is `true`
+  for a call the client refused before sending, and for a refusal made before
+  processing: `429`, a `503` naming a delay, a `RetryInfo` refusal, and this
+  SDK's typed halt and keys refusals. Before, every A2A error code and every
+  `4xx` counted, although a gateway may answer `400` or `403` after it
+  forwarded the send, and a peer may answer with any code after it stored
+  the task. This crate's server does that from its blocking collector, and
+  the official Python `a2a-sdk` returns whatever its executor raised.
+  **Behaviour change:** such an error now keeps the reservation as spent and
+  leaves the journal record open for the supervisor. A message the client
+  refuses before sending (no id, no parts) is refused before a record is
+  written. The retry layer resends a call that is not idempotent on the same
+  proof. It now also resends after `TooManyPendingRequests`, which is
+  refused before the frame is queued.
+
 - **The strict profiles need a store to say what they rely on** (ENG-02).
   Each store trait gains `durability()`, answering `Durability::Volatile`,
   `Persistent` or `Unknown` (new, `store::Durability`), and `TaskStore`

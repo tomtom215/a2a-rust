@@ -24,7 +24,7 @@ use a2a_protocol_types::lease::Lease;
 use a2a_protocol_types::lineage::Lineage;
 
 use super::renewal::Renewal;
-use super::{Delegation, HandOffPolicy, ResumePolicy, journal, refused};
+use super::{Delegation, HandOffPolicy, ResumePolicy, journal};
 use crate::client::A2aClient;
 use crate::error::{ClientError, ClientResult};
 
@@ -201,13 +201,17 @@ impl Delegation {
     /// is sent then), and [`ClientError::Config`] when `options` names an
     /// existing journal record, which only
     /// [`reattach_with`](Self::reattach_with) can keep, or resends for a
-    /// record whose child was named, or that has no key to resend under. When
-    /// the agent refuses the request (an A2A error, a `4xx`, or a `503`
-    /// naming a delay), a budget reservation is returned and a new record is
-    /// settled `not_started`: no child exists. A resent record's is left
-    /// open: an earlier send may have made a child. Any other `5xx` may come
-    /// after the agent made the child, so the reservation is kept and the
-    /// record left open, as for a lost response.
+    /// record whose child was named, or that has no key to resend under.
+    /// When the error proves the request was not accepted
+    /// ([`ClientError::proves_not_accepted`]: refused before it was sent, a
+    /// `429`, a `503` naming a delay, a `RetryInfo` refusal), a budget
+    /// reservation is returned and a new record is settled `not_started`: no
+    /// child exists. A resent record's is left open: an earlier send may have
+    /// made a child. Any other error, an A2A error code or a `4xx` among them,
+    /// may come after the agent made the child (a gateway that forwarded the
+    /// request, a peer whose executor failed after the task was stored), so
+    /// the reservation is kept and the record left open, as for a lost
+    /// response (decision D-1, revised 2026-11-28).
     pub async fn start_with(
         client: Arc<A2aClient>,
         mut params: MessageSendParams,
@@ -223,6 +227,15 @@ impl Delegation {
             hand_off,
         } = options;
         let (new_record, resent) = new_record_of(journal)?;
+        // Refused here, before a record or a send, so the refusal proves
+        // that no child exists: the client's own check, made again below,
+        // answers with an A2A error code, which proves nothing (D-1).
+        if let Err(e) = crate::methods::send_message::require_well_formed(&params) {
+            if let Some(grant) = budget {
+                grant.release();
+            }
+            return Err(e);
+        }
         if let Some(lineage) = &lineage {
             lineage.attach(&mut params.message);
         }
@@ -247,7 +260,7 @@ impl Delegation {
         let mut this = match Self::start_keyed(Arc::clone(&client), params, added).await {
             Ok(this) => this,
             Err(e) => {
-                if refused(&e) {
+                if e.proves_not_accepted() {
                     if let Some(grant) = budget {
                         grant.release();
                     }
@@ -364,11 +377,11 @@ impl Delegation {
     /// # Errors
     ///
     /// As [`start`](Self::start). The reservation is returned only when the
-    /// error shows the agent refused the request, so no child exists: an
-    /// A2A error, an HTTP error status, an authentication challenge, or an
-    /// endpoint the client cannot use.
-    /// After a transport error or a timeout a child may be running, and the
-    /// reservation is kept.
+    /// error proves the request was not accepted, so no child exists
+    /// ([`ClientError::proves_not_accepted`]), or when the message is refused
+    /// before it is sent (no id, no parts). After any other error a child may
+    /// be running, and the reservation is kept: an A2A error code or an HTTP
+    /// status may come after the agent made the child (decision D-1).
     pub async fn start_budgeted(
         client: Arc<A2aClient>,
         params: MessageSendParams,

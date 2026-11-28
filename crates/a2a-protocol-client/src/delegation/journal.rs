@@ -160,8 +160,9 @@ impl Delegation {
     ///
     /// As [`start`](Self::start); also the journal's error, as
     /// [`ClientError::Protocol`], when the record cannot be written. When the
-    /// agent refuses the request the record is settled `not_started`: no
-    /// child exists.
+    /// error proves the request was not accepted
+    /// ([`ClientError::proves_not_accepted`]) the record is settled
+    /// `not_started`: no child exists. After any other error it is left open.
     pub async fn start_journaled(
         client: Arc<A2aClient>,
         params: MessageSendParams,
