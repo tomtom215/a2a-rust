@@ -1182,6 +1182,58 @@ jobs:
           echo ""
           echo "All mutants caught across all crates."
 
+  # Lists the mutants the pull request's diff selects, crate by crate, with
+  # the pinned, patched cargo-mutants the shards run, the same diff, all
+  # features and no config, and plans the shard matrix from the counts
+  # (FND-13 item 4; scripts/mutants/incremental.py has the sizing and the
+  # measurements behind it). A diff that selects nothing plans no shards. The
+  # list is uploaded for the gate below, which accounts for every mutant on
+  # it exactly once.
+  mutants-incremental-plan:
+    name: "Mutants incremental (plan)"
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for diff
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: stable
+      - name: Install cargo-mutants and nextest
+        run: scripts/install_cargo_mutants.sh
+      - name: List the mutants the diff selects, and plan the shards
+        id: plan
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p plan
+          args=()
+          for crate in a2a-protocol-types a2a-protocol-client a2a-protocol-sdk a2a-protocol-discovery a2a-protocol-server; do
+            # The shard job's diff, for its crate (check_mutation_scope.sh reads that one).
+            git diff -M "origin/${BASE_REF}...HEAD" -- ":(glob)crates/${crate}/src/**/*.rs" > "plan/${crate}.diff"
+            if grep -qE '^\+[^+]' "plan/${crate}.diff"; then
+              cargo mutants --in-diff "plan/${crate}.diff" --no-config -p "$crate" --all-features \
+                --list --json > "plan/${crate}.json"
+            else
+              : > "plan/${crate}.json"
+            fi
+            args+=(--listing "${crate}=plan/${crate}.json")
+          done
+          python3 scripts/mutants/incremental.py plan "${args[@]}" --out plan >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - name: Upload the plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
+          retention-days: 14
+
   # ── Incremental mutation testing (PR only) ────────────────────────────────
   #
   # A large PR can produce hundreds of in-diff mutants; a single job at 4-way
@@ -1194,7 +1246,8 @@ jobs:
   # and fails if any shard failed.
   mutants-incremental-shard:
     name: "Mutants incremental (${{ matrix.crate }} shard ${{ matrix.shard }}/${{ matrix.of }})"
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test')
+    needs: mutants-incremental-plan
+    if: needs.mutants-incremental-plan.outputs.total != '0'
     runs-on: ubuntu-latest
     # 75, raised from 45 on 2026-08-07. Unlike the full sweep's 240, this one
     # is **not** measured — no recent PR has produced enough in-diff mutants to
@@ -1242,124 +1295,13 @@ jobs:
           - 5432:5432
     strategy:
       fail-fast: false # a survivor in one shard must not cancel the others
-      matrix:
-        # 8-way (the full sweep's a2a-server count when this was written): a
-        # large PR diff generates enough in-diff mutants that a 4-way split
-        # pushed the heaviest shards past the 45-minute timeout. Doubling the
-        # shard count halves each runner's mutant load so every shard finishes
-        # in time.
-        #
-        # Dealt round-robin (`--sharding round-robin` below) since 2026-10-14,
-        # as the full sweep is. The default slicing gives each shard a run of
-        # consecutive files, so on a PR touching several crates one shard can
-        # hold only a2a-types mutants, which run only that crate's tests, and
-        # another only a2a-server ones, which run the server and Postgres
-        # suites. The slowest shard of runs 38447468013, 38481386658 and
-        # 38495126684 held only a2a-server mutants and took 114-120 minutes (in
-        # the first, shard 4 used 7,193 s of its 7,200); in the last, the two
-        # shards holding only a2a-types mutants took 20 and 27. Listed with the
-        # pinned binary at a later head of the same PR, its 1,160 in-diff
-        # mutants sliced put 145 a2a-server mutants in each of four shards and
-        # only a2a-types ones in two; round-robin puts 91-92 a2a-server, 41-42
-        # a2a-types and 11-12 a2a-client mutants in every shard, and the eight
-        # listings partition the 1,160 exactly. Measured on those same 1,160
-        # (the source did not change between the two pushes): sliced, run
-        # 38515154450 lost four shards to the timeout at 7,229-7,237 s;
-        # round-robin, run 38516495025 finished all eight in 4,755-6,571 s and
-        # passed. Its slowest shard took 110 minutes, not the 77 first projected
-        # by dividing run 38495126684's total evenly, which assumed a mutant's
-        # cost does not depend on the one before it; round-robin used 787
-        # runner-minutes against the sliced run's 722, cut short. The likely
-        # cause, not measured, is rebuilds: an a2a-types mutant makes the next
-        # a2a-server one rebuild what depends on it. Ten minutes of headroom is
-        # thin; splitting this job by crate, as the full sweep is, would keep
-        # round-robin within one crate.
-        #
-        # Split by crate since 2026-10-18, as the full sweep is: each job
-        # mutates only its own crate's diff (`-p` and a pathspec scoped to
-        # `crates/<crate>/src`), so no a2a-protocol-types mutant makes the
-        # next a2a-protocol-server one rebuild what depends on it, and a
-        # shard's cost is one crate's per-mutant cost times its count.
-        # a2a-protocol-server keeps the most shards because each of its
-        # mutants runs the server and Postgres suites: on the 1,160-mutant PR
-        # above it held ~733 of them, which 10 shards put at ~73 each against
-        # the 91-92 in the round-robin shard that took 110 minutes. That is a
-        # projection from that run, not a measurement; re-measure from the
-        # first large PR after this change. A crate whose diff is empty skips
-        # at "Build PR source diff", as before.
-        #
-        # 10 was not enough for pull request #173 (run 39343090044, 2026-10-19):
-        # the ten a2a-protocol-server shards' mutation steps took 115-173
-        # minutes (mean 146), shard 3 used 175 of its 180 minutes, and shard 7
-        # finished its mutation step at 161 and was then cancelled at the limit
-        # while its runner hung stopping the Postgres container (its re-run
-        # passed). That is ~1,460 shard-minutes for the server's part of a large
-        # diff. At that run's spread (slowest 1.2 times the mean), 20 shards put
-        # the slowest at ~1,460 / 20 x 1.2 = ~88 minutes, half the timeout;
-        # a shard whose slice is empty skips in a minute or two. Re-measure on
-        # the next large pull request.
-        #
-        # 20 was not enough for pull request #197 (run 42130035411, 2026-11-06,
-        # head e3105ea4, the 0.16.0 release PR: 838 files). Of the twenty
-        # a2a-protocol-server shards, 19 ran their mutation step for 116.6-177.9
-        # minutes (read from the job steps' start and end times), and two of
-        # those, 16/20 and 18/20, were cancelled at the 180-minute job limit
-        # with no verdict; shard 8/20 stopped at 5.2 minutes on a failing
-        # baseline. Those 19 steps add up to 2,895 shard-minutes, a lower bound
-        # because two were cut off. At the slowest-to-mean ratio of 1.17 that run
-        # showed, 40 shards put the mean at about 72 minutes and the slowest at
-        # about 85, under half the timeout, as the 20 above were meant to; 30
-        # would leave the slowest near 113. That is a projection from the run, not a
-        # measurement; re-measure on the next large pull request. The mutant
-        # time is the same at any shard count; each extra shard adds only its
-        # own setup and build, so what more shards buy is headroom.
-        include:
-          - { crate: a2a-protocol-types, shard: 0, of: 2 }
-          - { crate: a2a-protocol-types, shard: 1, of: 2 }
-          - { crate: a2a-protocol-client, shard: 0, of: 2 }
-          - { crate: a2a-protocol-client, shard: 1, of: 2 }
-          - { crate: a2a-protocol-sdk, shard: 0, of: 1 }
-          - { crate: a2a-protocol-discovery, shard: 0, of: 1 }
-          - { crate: a2a-protocol-server, shard: 0, of: 40 }
-          - { crate: a2a-protocol-server, shard: 1, of: 40 }
-          - { crate: a2a-protocol-server, shard: 2, of: 40 }
-          - { crate: a2a-protocol-server, shard: 3, of: 40 }
-          - { crate: a2a-protocol-server, shard: 4, of: 40 }
-          - { crate: a2a-protocol-server, shard: 5, of: 40 }
-          - { crate: a2a-protocol-server, shard: 6, of: 40 }
-          - { crate: a2a-protocol-server, shard: 7, of: 40 }
-          - { crate: a2a-protocol-server, shard: 8, of: 40 }
-          - { crate: a2a-protocol-server, shard: 9, of: 40 }
-          - { crate: a2a-protocol-server, shard: 10, of: 40 }
-          - { crate: a2a-protocol-server, shard: 11, of: 40 }
-          - { crate: a2a-protocol-server, shard: 12, of: 40 }
-          - { crate: a2a-protocol-server, shard: 13, of: 40 }
-          - { crate: a2a-protocol-server, shard: 14, of: 40 }
-          - { crate: a2a-protocol-server, shard: 15, of: 40 }
-          - { crate: a2a-protocol-server, shard: 16, of: 40 }
-          - { crate: a2a-protocol-server, shard: 17, of: 40 }
-          - { crate: a2a-protocol-server, shard: 18, of: 40 }
-          - { crate: a2a-protocol-server, shard: 19, of: 40 }
-          - { crate: a2a-protocol-server, shard: 20, of: 40 }
-          - { crate: a2a-protocol-server, shard: 21, of: 40 }
-          - { crate: a2a-protocol-server, shard: 22, of: 40 }
-          - { crate: a2a-protocol-server, shard: 23, of: 40 }
-          - { crate: a2a-protocol-server, shard: 24, of: 40 }
-          - { crate: a2a-protocol-server, shard: 25, of: 40 }
-          - { crate: a2a-protocol-server, shard: 26, of: 40 }
-          - { crate: a2a-protocol-server, shard: 27, of: 40 }
-          - { crate: a2a-protocol-server, shard: 28, of: 40 }
-          - { crate: a2a-protocol-server, shard: 29, of: 40 }
-          - { crate: a2a-protocol-server, shard: 30, of: 40 }
-          - { crate: a2a-protocol-server, shard: 31, of: 40 }
-          - { crate: a2a-protocol-server, shard: 32, of: 40 }
-          - { crate: a2a-protocol-server, shard: 33, of: 40 }
-          - { crate: a2a-protocol-server, shard: 34, of: 40 }
-          - { crate: a2a-protocol-server, shard: 35, of: 40 }
-          - { crate: a2a-protocol-server, shard: 36, of: 40 }
-          - { crate: a2a-protocol-server, shard: 37, of: 40 }
-          - { crate: a2a-protocol-server, shard: 38, of: 40 }
-          - { crate: a2a-protocol-server, shard: 39, of: 40 }
+      # Planned from the diff's mutants (mutants-incremental-plan): as many
+      # shards per crate as its count needs, none for a crate with none.
+      # Dealt round-robin (`--sharding round-robin` below) since 2026-10-14,
+      # so every shard of a crate gets the same mix of files. Until
+      # 2026-11-28 a fixed list: 40 server shards and 6 others whatever the
+      # diff selected (FND-13).
+      matrix: ${{ fromJSON(needs.mutants-incremental-plan.outputs.matrix) }}
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
@@ -1730,22 +1672,37 @@ jobs:
   # so it still runs — and can fail — when a shard reports survivors.
   mutants-incremental:
     name: "Mutation Testing (incremental)"
-    needs: mutants-incremental-shard
+    needs: [mutants-incremental-plan, mutants-incremental-shard]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the plan
+        if: needs.mutants-incremental-plan.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
       - name: Download shard reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mutation-report-incremental-shard-*
           path: shards/
 
+      # Passes only when the plan ran and every mutant it listed was graded
+      # by exactly one shard, caught or unviable (scripts/mutants/incremental.py
+      # account): a lost or cancelled shard, a duplicate, a mutant no one
+      # listed, a survivor, a timeout and a failed baseline each fail it, by
+      # name. A diff the plan found no mutants in passes with no shards.
       - name: Aggregate shard results and gate
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') }}
+          PLAN_RESULT: ${{ needs.mutants-incremental-plan.result }}
+          PLANNED: ${{ needs.mutants-incremental-plan.outputs.total }}
+          SHARD_RESULT: ${{ needs.mutants-incremental-shard.result }}
         run: |
-          # Unlabelled, the shards were skipped, and a skipped required check
-          # counts as passing, so this job must fail rather than skip.
-          if [ "${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') }}" != "true" ]; then
+          if [ "$LABELLED" != "true" ]; then
             {
               echo "# Mutation Testing — incremental"
               echo ""
@@ -1754,80 +1711,31 @@ jobs:
             echo "::error::Incremental mutation testing has not run: the PR has no 'mutation-test' label. Add it once the code is ready for review."
             exit 1
           fi
-
-          # See the full-sweep job for why the previous one-liner was unsafe.
-          count() {
-            if [ ! -f "$1" ]; then echo 0; return; fi
-            local n
-            n=$(grep -c . "$1" 2>/dev/null || true)
-            echo "${n:-0}"
-          }
-
-          # Every outcome across every shard's report (if any ran): a
-          # mutant is caught, missed, timed out or unviable. A timeout is not
-          # a kill: it is a mutant the tests did not catch that ran the suite
-          # past its limit, and in this repository's cycles 4 and 5 every
-          # survivor had first appeared as a timeout in a shard that passed
-          # (docs/handoff.md). So timeouts are listed and fail the gate, as
-          # survivors do (adversarial review N15, 2026-11-13).
-          TOTAL_CAUGHT=0; TOTAL_MISSED=0; TOTAL_TIMEOUT=0; TOTAL_UNVIABLE=0; REPORTS=0
-          shopt -s nullglob
-          for d in shards/*/; do
-            if [ -f "${d}caught.txt" ] || [ -f "${d}missed.txt" ]; then REPORTS=$((REPORTS + 1)); fi
-            TOTAL_CAUGHT=$((TOTAL_CAUGHT + $(count "${d}caught.txt")))
-            TOTAL_MISSED=$((TOTAL_MISSED + $(count "${d}missed.txt")))
-            TOTAL_TIMEOUT=$((TOTAL_TIMEOUT + $(count "${d}timeout.txt")))
-            TOTAL_UNVIABLE=$((TOTAL_UNVIABLE + $(count "${d}unviable.txt")))
-          done
-
+          if [ "$PLAN_RESULT" != "success" ] || [ ! -f plan/expected.json ]; then
+            echo "::error::the mutation plan did not complete (${PLAN_RESULT}): nothing says which mutants this diff selects."
+            exit 1
+          fi
+          echo "Planned: ${PLANNED} mutant(s); shard matrix result: ${SHARD_RESULT}"
+          set +e
+          python3 scripts/mutants/incremental.py account --expected plan/expected.json shards > account.txt
+          ACCOUNT=$?
+          set -e
+          cat account.txt
           {
             echo "# Mutation Testing — incremental (aggregated)"
             echo ""
-            echo "Sharded across parallel runners; only PR-diff changes were mutated."
+            echo "Only the pull request's diff was mutated; every mutant the plan listed is accounted for by identity."
             echo ""
-            echo "| Shard reports | Caught | Missed | Timed out | Unviable |"
-            echo "|---|---|---|---|---|"
-            echo "| ${REPORTS} | ${TOTAL_CAUGHT} | ${TOTAL_MISSED} | ${TOTAL_TIMEOUT} | ${TOTAL_UNVIABLE} |"
-            echo ""
-            if [ "$TOTAL_MISSED" -gt 0 ]; then
-              echo "## ${TOTAL_MISSED} surviving mutant(s)"
-              echo ""
-              echo '```'
-              cat shards/*/missed.txt 2>/dev/null
-              echo '```'
-            fi
-            if [ "$TOTAL_TIMEOUT" -gt 0 ]; then
-              echo "## ${TOTAL_TIMEOUT} mutant(s) timed out: not killed, inconclusive"
-              echo ""
-              echo '```'
-              cat shards/*/timeout.txt 2>/dev/null
-              echo '```'
-            fi
+            echo '```'
+            cat account.txt
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-          # Gate 1: any shard that failed (survivors OR an error) makes the
-          # matrix result non-success. This is the authoritative gate.
-          SHARD_RESULT="${{ needs.mutants-incremental-shard.result }}"
-          echo "Shard matrix result: ${SHARD_RESULT}"
-          echo "Aggregated: caught ${TOTAL_CAUGHT}, missed ${TOTAL_MISSED}, timed out ${TOTAL_TIMEOUT}, unviable ${TOTAL_UNVIABLE}"
-
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "::error::Incremental mutation testing failed (a shard reported survivors or errored). See the per-shard jobs."
+          if [ "$ACCOUNT" -ne 0 ]; then
+            echo "::error::the incremental mutation gate does not hold: see the problems above."
             exit 1
           fi
-
-          # Gate 2: defence in depth — fail if any survivor slipped through even
-          # though the shard job reported success.
-          if [ "$TOTAL_MISSED" -gt 0 ]; then
-            echo "::error::${TOTAL_MISSED} mutant(s) survived in changed files."
+          if [ "$PLANNED" != "0" ] && [ "$SHARD_RESULT" != "success" ]; then
+            echo "::error::a shard did not succeed (${SHARD_RESULT}). See the per-shard jobs."
             exit 1
           fi
-
-          # Gate 3: a timeout is inconclusive, not caught. Each needs a test
-          # that kills it inside the limit, or a written reason it cannot.
-          if [ "$TOTAL_TIMEOUT" -gt 0 ]; then
-            echo "::error::${TOTAL_TIMEOUT} mutant(s) timed out in changed files: not killed by any test; see the summary."
-            exit 1
-          fi
-
-          echo "All ${TOTAL_CAUGHT} incremental mutants caught by a test across all shards (${TOTAL_UNVIABLE} unviable)."
+          echo "Every planned mutant graded once, none survived or timed out."

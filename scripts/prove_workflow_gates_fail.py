@@ -426,11 +426,27 @@ def sweep_shard_count() -> int:
 MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test')"
 
 
-def incremental_shards(root: Path, n: int, *, missed_in: int = 0) -> None:
-    for i in range(n):
-        d = root / "shards" / f"mutation-report-incremental-shard-a2a-protocol-server-{i}"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "missed.txt").write_text("src/lib.rs:2: replace bar\n" * (missed_in if i == 0 else 0))
+def incremental_plan(root: Path, *, graded: int, missed: int = 0) -> None:
+    """A plan of two server mutants, and one shard's outcomes grading the
+    first `graded` of them, `missed` of those surviving; with the planner
+    the step runs, copied in."""
+    tool = root / "scripts" / "mutants" / "incremental.py"
+    tool.parent.mkdir(parents=True, exist_ok=True)
+    tool.write_text((REPO / "scripts" / "mutants" / "incremental.py").read_text(encoding="utf-8"))
+    mutants = [{"package": "a2a-protocol-server", "file": "src/lib.rs", "function": {"function_name": "f"},
+                "genre": "FnValue", "replacement": "()", "name": f"src/lib.rs:{n}:5: replace f with ()",
+                "span": {"start": {"line": n, "column": 5}}} for n in (1, 2)]
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "list.json").write_text(json.dumps(mutants))
+    subprocess.run([sys.executable, str(tool), "plan", "--listing", f"a2a-protocol-server={plan / 'list.json'}",
+                    "--out", str(plan)], check=True, capture_output=True)
+    outcomes = [{"scenario": "Baseline", "summary": "Success"}] + [
+        {"scenario": {"Mutant": m}, "summary": "MissedMutant" if k < missed else "CaughtMutant"}
+        for k, m in enumerate(mutants[:graded])]
+    shard = root / "shards" / "mutation-report-incremental-shard-a2a-protocol-server-0"
+    shard.mkdir(parents=True, exist_ok=True)
+    (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 
 
 def git_repo(root: Path, commits: list[tuple]) -> tuple[str, str]:
@@ -1196,7 +1212,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # on a clean install into a scratch root). A probe here would download
     # and compile cargo-mutants and cargo-nextest on every run of this
     # harness, and the healthy path is exercised by every mutation run.
-    for job in ("mutants-crate", "mutants-incremental-shard"):
+    for job in ("mutants-crate", "mutants-incremental-plan", "mutants-incremental-shard"):
         reg[f"mutants.yml::{job}::Install cargo-mutants and nextest"] = Exempt(
             "installs pinned tools; its three failure modes (checksum, "
             "patch drift, unpatched binary) were each shown to fail by hand, "
@@ -1359,23 +1375,46 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ],
         context={"matrix.shard": "0", "matrix.of": "10", "matrix.crate": "a2a-protocol-server"},
     )
+    # The plan's listing runs cargo-mutants against the real diff; what it
+    # decides (the shard count and the list) is scripts/mutants/incremental.py
+    # plan, which its --self-test proves (ci.yml static-checks), and a list
+    # that disagrees with what the shards graded fails the aggregate below
+    # ("graded but not listed", "graded by no shard").
+    reg["mutants.yml::mutants-incremental-plan::List the mutants the diff selects, and plan the shards"] = Exempt(
+        "runs the pinned cargo-mutants on the pull request's diff; its planning is "
+        "incremental.py plan, proved by incremental.py --self-test in ci.yml, and a "
+        "wrong list fails the aggregate step's account, which the probe below proves"
+    )
     reg["mutants.yml::mutants-incremental::Aggregate shard results and gate"] = Probe(
-        healthy=lambda d: incremental_shards(d, 4),
+        healthy=lambda d: incremental_plan(d, graded=2),
         defects=[
             Defect(
                 "a survivor slipped through a 'successful' shard",
-                lambda d: incremental_shards(d, 4, missed_in=1),
-                "survived in changed files",
+                lambda d: incremental_plan(d, graded=2, missed=1),
+                "survived:",
+            ),
+            Defect(
+                "a shard's report lost: a listed mutant no shard graded",
+                lambda d: incremental_plan(d, graded=1),
+                "graded by no shard",
             ),
             # The shards are skipped on an unlabelled PR, and a skipped
             # required check counts as passing; this step must fail instead.
             Defect(
                 "a PR without the mutation-test label",
-                lambda d: (incremental_shards(d, 0), {MUTATION_LABELLED: "false"})[1],
+                lambda d: (incremental_plan(d, graded=2), {MUTATION_LABELLED: "false"})[1],
                 "no 'mutation-test' label",
+            ),
+            Defect(
+                "the plan did not complete",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"needs.mutants-incremental-plan.result": "failure"})[1],
+                "the mutation plan did not complete",
             ),
         ],
         context={
+            "needs.mutants-incremental-plan.result": "success",
+            "needs.mutants-incremental-plan.outputs.total": "2",
             "needs.mutants-incremental-shard.result": "success",
             MUTATION_LABELLED: "true",
         },
