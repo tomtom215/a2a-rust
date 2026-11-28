@@ -779,6 +779,16 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "on a shallow clone rather than reporting a flattering figure"
     )
 
+    # A diagnostic, not a gate on any event (FND-13 item 3): what it can
+    # refuse is a job or step ci.yml does not have, and that refusal is proved
+    # by scripts/ci/gate_command.py --self-test, run in ci.yml static-checks.
+    reg["ci-debug.yml::gate::Look the gate up in ci.yml"] = Exempt(
+        "a manual diagnostic that re-runs one ci.yml step and is no merge check; "
+        "its lookup's refusals (no such job or step, not bash, services, an "
+        "expression it cannot evaluate) are proved by gate_command.py --self-test "
+        "in ci.yml static-checks"
+    )
+
     # ── Downloads and clones (2026-11-11) ────────────────────────────────────
     #
     # A step that fetches a tool or a pinned upstream checkout fails the job

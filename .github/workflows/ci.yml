@@ -357,6 +357,7 @@ jobs:
           python3 scripts/ci/test_pre_push.py
           python3 scripts/lib/nextest_counts.py --self-test
           python3 scripts/ci/check_leg_reports.py --self-test
+          python3 scripts/ci/gate_command.py --self-test
           python3 scripts/check_workflow_downloads.py
 
       # The local stand-in for `cargo mutants` on the server crate, where the

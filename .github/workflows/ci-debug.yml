@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# One gate of ci.yml, run on its own (FND-13 item 3): a failure seen in CI is
+# re-checked on the platform and toolchain it failed on, without the whole
+# pipeline. It runs the command ci.yml holds for that step, read from ci.yml
+# by scripts/ci/gate_command.py, with ci.yml's and the job's environment and
+# the job's own install steps before it. It is not a merge check and proves
+# nothing about a pull request: CI on the commit is the qualification.
+#
+# The inputs reach no shell: the job and step are passed as environment
+# variables and matched against ci.yml, so only a command ci.yml holds can
+# run; the platform and toolchain are choices. A job with `services:`
+# (test-postgres) is refused: run the job in ci.yml.
+
+name: CI gate, alone
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: The ci.yml job the step is in
+        type: choice
+        options: [static-checks, clippy, features, test, doc, package, dogfood, slimrpc-binding, example-surface, example-surface-ops, go-sdk-interop]
+        required: true
+      step:
+        description: The step's name, exactly as ci.yml writes it
+        type: string
+        required: true
+      os:
+        type: choice
+        options: [ubuntu-latest, macos-latest, windows-latest]
+        default: ubuntu-latest
+      rust:
+        description: The toolchain; `pinned` is the one .github/ci-stable.txt names
+        type: choice
+        options: [pinned, stable, "1.94"]
+        default: pinned
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: ${{ inputs.job }} / ${{ inputs.step }} (${{ inputs.os }}, ${{ inputs.rust }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Read the toolchain
+        id: toolchain
+        shell: bash
+        env:
+          RUST_INPUT: ${{ inputs.rust }}
+        run: |
+          if [ "$RUST_INPUT" = pinned ]; then
+            echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$RUST_INPUT" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Look the gate up in ci.yml
+        shell: bash
+        env:
+          GATE_JOB: ${{ inputs.job }}
+          GATE_STEP: ${{ inputs.step }}
+          GATE_OS: ${{ inputs.os }}
+          GATE_RUST: ${{ inputs.rust }}
+        run: |
+          python -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
+          python scripts/ci/gate_command.py "$GATE_JOB" "$GATE_STEP" \
+            --matrix os="$GATE_OS" --matrix rust="$GATE_RUST" --out "$RUNNER_TEMP/gate"
+      - name: Run the gate
+        shell: bash
+        env:
+          GATE_JOB: ${{ inputs.job }}
+          GATE_STEP: ${{ inputs.step }}
+        run: |
+          while IFS= read -r line; do export "$line"; done < "$RUNNER_TEMP/gate/env"
+          echo "commit $(git rev-parse HEAD); ci.yml ${GATE_JOB} / ${GATE_STEP}; $(rustc -V); ${RUNNER_OS}"
+          bash "$RUNNER_TEMP/gate/run.sh"
