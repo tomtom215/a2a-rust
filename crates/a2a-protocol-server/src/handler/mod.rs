@@ -370,8 +370,7 @@ impl RequestHandler {
         &self,
         call_ctx: &crate::call_context::CallContext,
     ) -> ServerResult<()> {
-        use crate::builder::CallerIsolation;
-        if self.caller_isolation == CallerIsolation::Shared {
+        if !self.caller_isolation.isolates() {
             return Ok(());
         }
         let Some(caller) = call_ctx.caller_identity() else {
@@ -386,7 +385,7 @@ impl RequestHandler {
                     ),
                 ));
             }
-            if self.caller_isolation == CallerIsolation::IdentifiedCallers {
+            if self.caller_isolation == crate::builder::CallerIsolation::IdentifiedCallers {
                 return Ok(());
             }
             return Err(crate::error::ServerError::Protocol(

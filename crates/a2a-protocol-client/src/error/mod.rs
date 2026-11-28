@@ -476,3 +476,5 @@ mod chain_tests;
 mod retry_after_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wrapper_tests;

@@ -462,7 +462,7 @@ impl RequestHandler {
             executor: Arc::clone(&self.executor),
             queues: self.event_queue_manager.clone(),
             lapsed_cursor: reaper::LapsedCursor::default(),
-            callers_isolated: self.caller_isolation != crate::builder::CallerIsolation::Shared,
+            callers_isolated: self.caller_isolation.isolates(),
             limits: self.limits.clone(),
             metrics: Arc::clone(&self.metrics),
         };

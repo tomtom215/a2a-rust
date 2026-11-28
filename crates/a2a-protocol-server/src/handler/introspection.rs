@@ -142,7 +142,7 @@ impl RequestHandler {
         let Some(leases) = &self.leases else {
             return Ok(());
         };
-        if self.caller_isolation == crate::builder::CallerIsolation::Shared {
+        if !self.caller_isolation.isolates() {
             return Ok(());
         }
         match leases.store.pre_partition_leases().await {
@@ -155,7 +155,7 @@ impl RequestHandler {
                 Err("pre_partition_leases")
             }
             Ok(None) => {
-                if !UNKNOWN_REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if first_time(&UNKNOWN_REPORTED) {
                     trace_warn!(
                         "the lease store cannot say whether it holds leases granted before leases                          were kept under the caller's partition; drain them before the upgrade (ADR 0020)"
                     );
@@ -181,4 +181,18 @@ impl RequestHandler {
     pub fn is_draining(&self) -> bool {
         self.draining.load(std::sync::atomic::Ordering::Acquire)
     }
+}
+
+/// Whether this is the first time `flag` is asked: it is set from now on.
+fn first_time(flag: &std::sync::atomic::AtomicBool) -> bool {
+    !flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+#[test]
+fn first_time_is_true_once() {
+    let flag = std::sync::atomic::AtomicBool::new(false);
+    assert!(first_time(&flag));
+    assert!(!first_time(&flag));
+    assert!(!first_time(&flag));
 }

@@ -102,6 +102,22 @@ pub(crate) enum CallerIsolation {
     EveryCaller,
 }
 
+impl CallerIsolation {
+    /// Whether a caller gets a partition of its own: every isolation but
+    /// [`Shared`](Self::Shared).
+    pub(crate) const fn isolates(self) -> bool {
+        !matches!(self, Self::Shared)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_shared_isolates_no_caller() {
+    assert!(!CallerIsolation::Shared.isolates());
+    assert!(CallerIsolation::IdentifiedCallers.isolates());
+    assert!(CallerIsolation::EveryCaller.isolates());
+}
+
 #[cfg(test)]
 mod claim_timing_tests;
 #[cfg(test)]
