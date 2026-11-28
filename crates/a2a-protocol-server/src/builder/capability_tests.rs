@@ -140,61 +140,6 @@ fn production_refuses_a_task_store_whose_health_probe_is_unverified() {
     assert!(why.contains("health_verified()"), "{why}");
 }
 
-/// Declares durability and health, and lists its parked tasks or not.
-struct Parks(InMemoryTaskStore, bool);
-
-impl TaskStore for Parks {
-    required!();
-    fn durability(&self) -> Durability {
-        Durability::Persistent
-    }
-    fn health_verified(&self) -> bool {
-        true
-    }
-    fn parked_tasks<'a>(
-        &'a self,
-        after: Option<&'a crate::store::ParkedTask>,
-        limit: usize,
-    ) -> crate::store::ParkedPage<'a> {
-        self.0.parked_tasks(after, limit)
-    }
-    fn lists_parked_tasks(&self) -> bool {
-        self.1
-    }
-}
-
-/// The production profile promises that a halt ends the parked tasks it
-/// covers: a store keeping `lists_parked_tasks()`'s default is refused, and
-/// the same store declaring it is not (2026-11-28 review).
-#[test]
-fn production_refuses_a_task_store_that_cannot_list_its_parked_tasks() {
-    let production = |lists| {
-        crate::RequestHandlerBuilder::new(super::Idle)
-            .without_agent_card()
-            .with_profile(crate::profile::Profile::Production)
-            .with_interceptor(authenticated())
-            .with_halt_store(crate::store::InMemoryHaltStore::new())
-            .with_lease_store(crate::store::InMemoryLeaseStore::new())
-            .with_turn_claims(crate::store::InMemoryTurnClaims::new())
-            .with_task_store(Parks(InMemoryTaskStore::new(), lists))
-    };
-    let why = refusal(production(false));
-    assert!(why.contains("lists_parked_tasks()"), "{why}");
-    // Declared, it passes this check; what is refused next is the signer.
-    let next = refusal(production(true));
-    assert!(!next.contains("lists_parked_tasks()"), "{next}");
-    assert!(next.contains("content signer"), "{next}");
-}
-
-/// The stores this crate ships list their parked tasks; a wrapper answers its
-/// inner store's (the audited store's forwarding test).
-#[test]
-fn the_shipped_stores_and_wrappers_list_their_parked_tasks() {
-    assert!(InMemoryTaskStore::new().lists_parked_tasks());
-    assert!(crate::store::TenantAwareInMemoryTaskStore::new().lists_parked_tasks());
-    assert!(!Parks(InMemoryTaskStore::new(), false).lists_parked_tasks());
-}
-
 /// A lease store of the caller's own: the four required methods, every
 /// capability default kept, or `serves_the_reaper` declared.
 struct Leases(crate::store::InMemoryLeaseStore, bool);
@@ -257,9 +202,13 @@ fn production_refuses_a_lease_store_that_does_not_serve_the_reaper() {
 #[cfg(any(feature = "tracing", feature = "encryption"))]
 #[test]
 fn wrappers_answer_for_the_store_they_wrap() {
+    // Legacy and Declared keep `lists_parked_tasks`' default; the in-memory
+    // store lists its parked tasks.
     let expect = |name: &str, store: &dyn TaskStore, durability: Durability, verified: bool| {
         assert_eq!(store.durability(), durability, "{name}");
         assert_eq!(store.health_verified(), verified, "{name}");
+        let lists = durability == Durability::Volatile;
+        assert_eq!(store.lists_parked_tasks(), lists, "{name}");
     };
     #[cfg(feature = "tracing")]
     {
@@ -462,3 +411,6 @@ mod sqlite {
         }
     }
 }
+
+#[path = "capability_parked_tests.rs"]
+mod parked;

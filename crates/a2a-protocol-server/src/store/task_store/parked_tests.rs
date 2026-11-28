@@ -51,6 +51,8 @@ async fn all(store: &dyn TaskStore, limit: usize) -> Vec<ParkedTask> {
 /// `partitions` holds the partitions the store keeps (`[""]` for one that
 /// keeps none).
 async fn contract(store: &dyn TaskStore, partitions: &[&str]) {
+    // A store that lists them says so: `Profile::Production` reads this.
+    assert!(store.lists_parked_tasks());
     let mut expected = Vec::new();
     for partition in partitions {
         put(store, partition, "b-asks", TaskState::InputRequired).await;
@@ -111,6 +113,7 @@ async fn the_default_cannot_list_them() {
         }
     }
     assert_eq!(Plain.parked_tasks(None, 10).await.unwrap(), None);
+    assert!(!Plain.lists_parked_tasks(), "and says it cannot");
 }
 
 #[cfg(feature = "sqlite")]
