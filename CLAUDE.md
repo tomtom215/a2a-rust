@@ -58,8 +58,8 @@ scripts/commit.sh -F MESSAGE_FILE PATH...
 ```
 
 It stages exactly those paths, runs `.githooks/pre-commit` (preflight's quick tier: formatting, both ledgers,
-file lengths and every tier's drift check against `ci.yml`; it refuses unstaged changes to tracked files,
-which it would check and the commit would not hold), commits as the maintainer with one `Signed-off-by`,
+file lengths and every tier's drift check against `ci.yml`, on the staged tree, with unstaged changes set
+aside while it runs and put back after), commits as the maintainer with one `Signed-off-by`,
 and checks the sign-offs. A failed step stops the rest, whatever is chained after it.
 
 A ledger citation names its target with no line (FND-07), so moving code fails a ledger gate only when the

@@ -13,7 +13,7 @@
 # check the commit's own precondition, whatever the shell around it says.
 #
 # The tree checked must be the commit made: unstaged changes to tracked files
-# would be checked and not committed, so they refuse the commit.
+# are set aside while it runs and put back after (see below).
 #
 # Escape hatch for a genuine emergency, used knowingly:
 #     SKIP_PREFLIGHT=1 git commit
@@ -25,12 +25,28 @@ if [ "${SKIP_PREFLIGHT:-}" = 1 ]; then
     exit 0
 fi
 root=$(git rev-parse --show-toplevel)
-if ! git -C "$root" diff --quiet; then
-    echo "pre-commit: refused: tracked files have unstaged changes, which the gates would check" >&2
-    echo "  and the commit would not hold. Stage them or stash them, then commit again:" >&2
-    git -C "$root" diff --name-only | sed 's/^/    /' >&2
-    exit 1
+cd "$root"
+# Unstaged changes to tracked files are set aside while the gates run, so the
+# tree checked is the commit made, and put back after, as the pre-commit
+# framework does. The patch is kept under .git/ until it is applied again; if
+# that fails, it is left there and named.
+patch=""
+if ! git diff --quiet; then
+    patch="$(git rev-parse --git-dir)/pre-commit-unstaged-$$.patch"
+    git diff --binary > "$patch"
+    git checkout -- .
+    echo "pre-commit: checking the staged tree; unstaged changes set aside in $patch" >&2
 fi
+restore() {
+    if [ -n "$patch" ]; then
+        if git apply --whitespace=nowarn "$patch"; then
+            rm -f "$patch"
+        else
+            echo "pre-commit: could not put back the unstaged changes; they are in $patch" >&2
+        fi
+    fi
+}
+trap restore EXIT
 RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-$(tr -d '[:space:]' < "$root/.github/ci-stable.txt")} \
 PREFLIGHT_VERDICT="$root/target/preflight/pre-commit.json" \
     "$root/scripts/preflight.sh" --quick

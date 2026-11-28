@@ -7,7 +7,7 @@
 #     scripts/commit.sh -F MESSAGE_FILE PATH...
 #
 # Stages PATH... (nothing else), runs .githooks/pre-commit on that tree (the
-# quick tier; it refuses unstaged changes to tracked files), commits authored
+# quick tier, with unstaged changes set aside while it runs), commits authored
 # by the maintainer with one Signed-off-by, and checks the sign-off of every
 # commit since origin/main. Each step's failure stops the rest: no commit
 # follows a failed check, whatever the caller chains after this script.
