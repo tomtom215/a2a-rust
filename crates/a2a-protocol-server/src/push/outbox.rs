@@ -126,13 +126,28 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// Whether this outbox keeps its rows in this process alone, so that a
     /// delivery owed when the process stops is never made.
     ///
-    /// The default is `false`, as for the store traits: an outbox this crate
-    /// cannot see into is taken to be durable. [`InMemoryPushOutbox`] answers
-    /// `true`, and so does a `SqlitePushOutbox` over `sqlite::memory:`.
+    /// The default is `false`, as for the store traits, which says only that
+    /// the outbox does not know itself to be process-local, not that it is
+    /// durable (ENG-02). [`InMemoryPushOutbox`] answers `true`, and so does a
+    /// `SqlitePushOutbox` over `sqlite::memory:`.
     /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-    /// refuses an outbox that answers `true`.
+    /// reads [`durability`](Self::durability), and refuses an outbox that
+    /// does not answer `Persistent`.
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// Records `deliveries`, in order. A delivery whose `delivery_id` is already

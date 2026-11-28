@@ -25,7 +25,7 @@ pub(crate) mod pool;
 mod store_impl;
 
 use a2a_protocol_types::error::A2aResult;
-pub(in crate::store) use pool::to_a2a_error;
+pub(in crate::store) use pool::{to_a2a_error, writable};
 use sqlx::postgres::PgPool;
 
 /// `PostgreSQL`-backed [`TaskStore`](crate::store::TaskStore).

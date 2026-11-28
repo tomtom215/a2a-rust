@@ -65,13 +65,19 @@ pub enum Profile {
     /// * a content signer is set (`with_content_signer`, feature `signing`):
     ///   otherwise nothing the agent sends says it made it, and an
     ///   intermediary can alter it unseen (ADR 0027). Without the feature
-    ///   the profile cannot be met, and `build()` says to enable it.
+    ///   the profile cannot be met, and `build()` says to enable it;
+    /// * a task store that is set says its `health` reaches its backend
+    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified)):
+    ///   otherwise readiness can answer ready over a backend that is down.
     ///
     /// Over a task store several processes share (one that hands out turn
-    /// claims, as the SQL stores do), `build()` also refuses a halt, lease,
-    /// push-config (when the card declares push notifications) or audit store
-    /// that keeps its state in this process, naming the store to use: a halt
-    /// given to one replica would not reach the tasks another runs.
+    /// claims, as the SQL stores do, and is not known to be process-local),
+    /// `build()` also refuses a halt, lease, push-config (when the card
+    /// declares push notifications) or audit store whose
+    /// [`durability`](crate::store::Durability) is not `Persistent`, naming
+    /// the store to use: a halt given to one replica would not reach the tasks
+    /// another runs. A store of your own that keeps the trait's defaults is
+    /// `Unknown`, and refused (ENG-02).
     /// [`allow_process_local_stores`](crate::RequestHandlerBuilder::allow_process_local_stores)
     /// accepts them for a deployment that routes every request for a task to
     /// one replica (ADR 0025, amended 2026-11-01).
@@ -142,17 +148,21 @@ pub enum Profile {
     /// * an interceptor that authenticates is installed;
     /// * a task store is set
     ///   ([`with_task_store`](crate::RequestHandlerBuilder::with_task_store))
-    ///   and it does not keep its tasks in this process alone
-    ///   ([`TaskStore::is_process_local`](crate::store::TaskStore::is_process_local));
+    ///   whose state outlives this process
+    ///   ([`TaskStore::durability`](crate::store::TaskStore::durability) is
+    ///   `Persistent`), and whose `health` reaches its backend
+    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified));
     /// * when the agent card declares push notifications, a push-config store
-    ///   and a push outbox are set and neither is process-local: otherwise a
+    ///   and a push outbox are set and both are `Persistent`: otherwise a
     ///   webhook registered, or a delivery owed, is lost with the process;
-    /// * a halt, lease or audit store, when one is set, is not process-local.
+    /// * a halt, lease or audit store, when one is set, is `Persistent`.
     ///
     /// The bundled in-memory stores, and the SQLite stores over
     /// `sqlite::memory:`, are process-local; the SQLite stores over a file and
-    /// the PostgreSQL stores are not. A store of your own is taken to be
-    /// durable unless it says otherwise.
+    /// the PostgreSQL stores are not. A store of your own is refused unless its
+    /// `durability()` answers `Persistent`, and a task store unless its
+    /// `health_verified()` answers `true` (ENG-02): the trait defaults establish
+    /// neither.
     ///
     /// For several replicas, combine it with [`Production`](Self::Production),
     /// which also refuses a store only one replica can see, and with

@@ -129,6 +129,11 @@ impl PostgresPushConfigStore {
 
 #[allow(clippy::manual_async_fn)]
 impl PushConfigStore for PostgresPushConfigStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn set<'a>(
         &'a self,
         mut config: TaskPushNotificationConfig,

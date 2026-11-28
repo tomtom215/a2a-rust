@@ -104,6 +104,10 @@ impl AuditedTaskStore {
 }
 
 impl TaskStore for AuditedTaskStore {
+    fn durability(&self) -> crate::store::Durability {
+        self.inner.durability()
+    }
+
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -148,6 +152,10 @@ impl TaskStore for AuditedTaskStore {
 
     fn health(&self) -> Fut<'_, ()> {
         self.inner.health()
+    }
+
+    fn health_verified(&self) -> bool {
+        self.inner.health_verified()
     }
 
     fn isolates_tenants(&self) -> bool {

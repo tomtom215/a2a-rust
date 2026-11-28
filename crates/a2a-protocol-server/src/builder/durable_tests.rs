@@ -126,6 +126,10 @@ fn the_in_memory_stores_say_they_are_process_local() {
 #[path = "durable_sqlite_tests.rs"]
 mod sqlite;
 
+#[cfg(test)]
+#[path = "capability_tests.rs"]
+mod capability;
+
 /// A hatch that turns a guarantee off removes it from what was checked, and
 /// is reported with what it gives up.
 #[cfg(feature = "signing")]

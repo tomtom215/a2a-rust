@@ -9,14 +9,29 @@
 
 use super::{CardSetting, RequestHandlerBuilder};
 use crate::error::{ServerError, ServerResult};
+use crate::store::Durability;
 
-/// The refusal for `store`, which keeps its state in this process.
-fn refusal(store: &str, effect: &str, fix: &str) -> ServerError {
+/// The refusal for `store`, which keeps its state in this process or does
+/// not say whether it does.
+fn refusal(store: &str, durability: Durability, effect: &str, fix: &str) -> ServerError {
+    let what = if durability == Durability::Volatile {
+        "which keeps its state in this process".to_owned()
+    } else {
+        "which does not say whether its state outlives this process (its `durability()` is the \
+         trait's default, `Unknown`; a store of your own whose state every replica reads \
+         answers `Durability::Persistent`)"
+            .to_owned()
+    };
     ServerError::Config(format!(
-        "the production profile found {store}, which keeps its state in this process, \
-         over a task store that several processes share: {effect}. {fix}, or call \
-         allow_process_local_stores() if one process serves every request for a task"
+        "the production profile found {store}, {what}, over a task store that several \
+         processes share: {effect}. {fix}, or call allow_process_local_stores() if one process \
+         serves every request for a task"
     ))
+}
+
+/// The store's durability, when it is not one the profile accepts.
+fn unless_persistent(durability: Durability) -> Option<Durability> {
+    (!durability.is_persistent()).then_some(durability)
 }
 
 impl RequestHandlerBuilder {
@@ -25,12 +40,14 @@ impl RequestHandlerBuilder {
     /// unless [`allow_process_local_stores`](Self::allow_process_local_stores)
     /// was called.
     pub(super) fn check_stores_are_shared(&self) -> ServerResult<()> {
+        if let Some(store) = &self.task_store {
+            super::durable::unverified_health("production", store.health_verified())?;
+        }
         // Turn claims say the store can be shared; one this process alone
         // holds (`sqlite::memory:`) still cannot be, whatever it claims.
-        let shared = self
-            .task_store
-            .as_ref()
-            .is_some_and(|store| store.turn_claims().is_some() && !store.is_process_local());
+        let shared = self.task_store.as_ref().is_some_and(|store| {
+            store.turn_claims().is_some() && store.durability() != Durability::Volatile
+        });
         if !shared || self.allow_process_local_stores {
             return Ok(());
         }
@@ -42,25 +59,27 @@ impl RequestHandlerBuilder {
     }
 
     fn check_halt_and_lease(&self) -> ServerResult<()> {
-        if self
+        if let Some(d) = self
             .halt_store
             .as_ref()
-            .is_some_and(|s| s.is_process_local())
+            .and_then(|s| unless_persistent(s.durability()))
         {
             return Err(refusal(
                 "the halt store",
+                d,
                 "a halt given to one replica does not reach the tasks another one runs, and a \
                  restart forgets it",
                 "Use PostgresHaltStore (feature `postgres`) or SqliteHaltStore (feature `sqlite`)",
             ));
         }
-        if self
+        if let Some(d) = self
             .lease_store
             .as_ref()
-            .is_some_and(|s| s.is_process_local())
+            .and_then(|s| unless_persistent(s.durability()))
         {
             return Err(refusal(
                 "the lease store",
+                d,
                 "a task delegated to this agent is leased only on the replica that accepted it, \
                  and its deadline is lost with that replica",
                 "Use PostgresLeaseStore (feature `postgres`), or SqliteLeaseStore (feature `sqlite`) \
@@ -77,14 +96,15 @@ impl RequestHandlerBuilder {
             &self.agent_card,
             CardSetting::Card(card) if card.capabilities.push_notifications == Some(true)
         );
-        if card_pushes
-            && self
-                .push_config_store
-                .as_ref()
-                .is_some_and(|s| s.is_process_local())
+        if let Some(d) = self
+            .push_config_store
+            .as_ref()
+            .and_then(|s| unless_persistent(s.durability()))
+            .filter(|_| card_pushes)
         {
             return Err(refusal(
                 "the push-config store",
+                d,
                 "a webhook registered through one replica is never sent by the replica that runs \
                  the task, and none survives a restart",
                 "Use the push-config store that matches the task store (PostgresPushConfigStore, \
@@ -96,13 +116,14 @@ impl RequestHandlerBuilder {
 
     #[cfg(feature = "audit")]
     fn check_audit(&self) -> ServerResult<()> {
-        if self
+        if let Some(d) = self
             .audit
             .as_ref()
-            .is_some_and(|log| log.store().is_process_local())
+            .and_then(|log| unless_persistent(log.store().durability()))
         {
             return Err(refusal(
                 "the audit store",
+                d,
                 "each replica would keep a hash chain of its own, and no one of them is the \
                  record of what the agent did",
                 "Use PostgresAuditStore or SqliteAuditStore",

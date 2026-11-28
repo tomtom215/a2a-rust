@@ -34,6 +34,11 @@ use crate::store::tenant_event_log as evlog;
 use crate::store::tenant_idempotency as idem;
 
 impl TaskStore for TenantAwarePostgresTaskStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn isolates_tenants(&self) -> bool {
         true
     }
@@ -482,18 +487,13 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     }
 
     fn health<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async move {
-            let (standby,): (bool,) = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as("SELECT pg_is_in_recovery()").fetch_one(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            if standby {
-                return Err(A2aError::unavailable(
-                    "the task store's database is a standby (pg_is_in_recovery), which takes no writes",
-                ));
-            }
-            Ok(())
-        })
+        Box::pin(crate::store::postgres_store::writable(
+            &self.pool,
+            &*self.metrics,
+        ))
+    }
+
+    fn health_verified(&self) -> bool {
+        true
     }
 }

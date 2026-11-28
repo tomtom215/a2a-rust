@@ -1467,6 +1467,10 @@ impl TaskStore for InMemoryTaskStore {
             Ok(store.len() as u64)
         })
     }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

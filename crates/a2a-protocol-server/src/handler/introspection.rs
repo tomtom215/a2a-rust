@@ -80,10 +80,23 @@ impl RequestHandler {
     /// [`metric_label`](a2a_protocol_types::error::A2aError::metric_label)
     /// rather than the message, which may name a host or a connection string.
     ///
+    /// A store whose [`health_verified`](crate::store::TaskStore::health_verified)
+    /// is `false` is still probed, as before, and the log says once that the
+    /// answer may not reach its backend.
+    ///
     /// Records no span: a probe is not a call, and every one would otherwise
     /// be a trace of its own (a readiness probe every 5 s per replica, seen
     /// in Tempo, 2026-10-28). The store's duration metric is still recorded.
     pub async fn task_store_health(&self) -> a2a_protocol_types::error::A2aResult<()> {
+        static UNVERIFIED_REPORTED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !self.task_store.health_verified() && first_time(&UNVERIFIED_REPORTED) {
+            trace_warn!(
+                "the task store does not say that its health probe reaches its backend \
+                 (TaskStore::health_verified is false): readiness may answer ready while the \
+                 store is down (ENG-02)"
+            );
+        }
         crate::rpc_span::quietly(self.task_store.health()).await
     }
 

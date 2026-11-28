@@ -693,6 +693,10 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
             }
         })
     }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

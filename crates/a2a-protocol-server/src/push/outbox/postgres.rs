@@ -238,6 +238,11 @@ impl PostgresPushOutbox {
 }
 
 impl PushOutbox for PostgresPushOutbox {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
         Box::pin(self.insert(deliveries, per_webhook, None))
     }

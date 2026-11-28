@@ -1321,5 +1321,14 @@
   "blocker": "no",
   "basis": "reproduced",
   "evidence": "crates/a2a-protocol-client/src/retry.rs returned only the last attempt's error; delegation::refused takes a 4xx as proof that no child exists. Reproduced only with a retry policy configured (the default client does not retry) and a peer that honours keys: tests/delegation_journal/substituted_503.rs a_refused_retry_after_an_ambiguous_attempt_keeps_the_grant_and_the_record (a relay passes the first attempt, answers a bare 503 once the child ran, refuses the retry with a gateway 403) fails before the fix with the final error UnexpectedStatus 403, and with that assertion moved last, at 'the grant stays reserved' (left Some(100), right Some(60)). Fixed by retry::History and ClientError::AfterAmbiguousAttempt; retry::history_tests pins which calls keep the attempt. The broader question the review raised, whether every Protocol error and every 4xx is a definitive refusal from any peer or intermediary, is not settled here and stays with decision D-1."
+ },
+ {
+  "id": "X2-17",
+  "source": "engineering-excellence packet ENG-02b/02c, approved by the maintainer 2026-11-28",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A store of the caller's own that kept the store traits' defaults satisfied Profile::Production and Profile::DurableProduction: is_process_local() defaulted to false, which the profiles read as durable and shared, and TaskStore::health() defaulted to count(), whose default answers Ok(0) without contacting anything",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "A TaskStore over InMemoryTaskStore implementing only the five required methods, under DurableProduction with an authenticator and share_tasks_across_callers(), built at 66b7b7c0 (test durable_tests::eng02_before, run in a worktree at that commit: 'a volatile store keeping the defaults was accepted'). Fixed by store::Durability with a durability() default of Unknown on all six store traits (Volatile when is_process_local() says true), TaskStore::health_verified() defaulting to false, every shipped store and wrapper answering for itself, and both profiles refusing what is not declared. Tests: builder/capability_tests.rs (the defaults refused with the method to answer, a store declaring both accepted, wrappers forwarding both answers either way, every SQLite store opened by URL and from a pool over unnamed, named and shared-named memory and a file, a reopen that finds the task over a file and not over memory) and profile_shared_tests::a_store_that_does_not_declare_its_durability_is_refused. ENG-02a (named in-memory SQLite) is X2-11. A declaration is not a certification: the profiles list declared capabilities as not verifiable."
  }
 ]

@@ -180,6 +180,10 @@ impl EncryptedTaskStore {
 }
 
 impl TaskStore for EncryptedTaskStore {
+    fn durability(&self) -> crate::store::Durability {
+        self.inner.durability()
+    }
+
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         Box::pin(async move {
             let sealed = self.sealer().seal_task(task).await?;
@@ -235,6 +239,10 @@ impl TaskStore for EncryptedTaskStore {
 
     fn health(&self) -> Fut<'_, ()> {
         self.inner.health()
+    }
+
+    fn health_verified(&self) -> bool {
+        self.inner.health_verified()
     }
 
     fn isolates_tenants(&self) -> bool {

@@ -124,6 +124,15 @@ fn failed(what: &str, e: &dyn std::fmt::Display) -> A2aError {
 }
 
 impl LeaseStore for SqliteLeaseStore {
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }

@@ -87,6 +87,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The strict profiles need a store to say what they rely on** (ENG-02).
+  Each store trait gains `durability()`, answering `Durability::Volatile`,
+  `Persistent` or `Unknown` (new, `store::Durability`), and `TaskStore`
+  gains `health_verified()`: whether its `health()` reaches its backend. Both
+  are defaulted, so every store of your own still compiles: `durability()`
+  answers `Volatile` when `is_process_local()` says `true` and `Unknown`
+  otherwise, and `health_verified()` answers `false`. The stores this crate
+  ships answer for themselves, and every wrapper (encrypted, traced, audited)
+  answers its inner store's. **Action required if you use a store of your own
+  under `Profile::Production` or `Profile::DurableProduction`:** the trait's
+  old default, `is_process_local() == false`, was taken to mean "durable and
+  shared", so a store over memory that kept it passed both profiles;
+  `build()` now refuses a store whose `durability()` is not `Persistent`
+  where the profile needs its state to outlive the process, and a task store
+  whose `health_verified()` is `false`, saying which method to answer. Both
+  answers are declarations the SDK cannot check, and `profile_report()` lists
+  them as such. Without a strict profile nothing is refused, and `readiness()`
+  says once in the log when the task store's health probe is unverified.
+
 - **A lease is kept under the task's partition** (COR-08): the tenant, and
   the caller when callers are isolated (the default with an authenticator),
   as the task's turn claim is. It was the tenant alone. **Action required if

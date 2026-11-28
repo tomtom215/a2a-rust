@@ -35,6 +35,11 @@ use crate::store::terminal::{refusal, sql_write_allowed};
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for PostgresTaskStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn supports_idempotency(&self) -> bool {
         true
     }
@@ -789,18 +794,10 @@ impl TaskStore for PostgresTaskStore {
     }
 
     fn health<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async move {
-            let (standby,): (bool,) = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as("SELECT pg_is_in_recovery()").fetch_one(&self.pool)
-            })
-            .await
-            .map_err(to_a2a_error)?;
-            if standby {
-                return Err(A2aError::unavailable(
-                    "the task store's database is a standby (pg_is_in_recovery), which takes no writes",
-                ));
-            }
-            Ok(())
-        })
+        Box::pin(super::pool::writable(&self.pool, &*self.metrics))
+    }
+
+    fn health_verified(&self) -> bool {
+        true
     }
 }

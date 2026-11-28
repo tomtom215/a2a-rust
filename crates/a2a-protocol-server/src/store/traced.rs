@@ -192,6 +192,10 @@ fn target(db: &StoreDatabase) -> String {
 const DURATION_BUCKETS: [f64; 9] = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0];
 
 impl TaskStore for TracedTaskStore {
+    fn durability(&self) -> crate::store::Durability {
+        self.inner.durability()
+    }
+
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.run("save", self.inner.save(task))
     }
@@ -222,6 +226,10 @@ impl TaskStore for TracedTaskStore {
 
     fn health(&self) -> Fut<'_, ()> {
         self.run("health", self.inner.health())
+    }
+
+    fn health_verified(&self) -> bool {
+        self.inner.health_verified()
     }
 
     fn isolates_tenants(&self) -> bool {

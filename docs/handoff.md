@@ -44,9 +44,8 @@ one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/READ
 - **Not verified here:** Windows and macOS (no such runner; `cbfb2b77` fixed a Windows-only defect this container could not
   see), `cargo-deny` (an action), PostgreSQL other than 16, the Java and Go TCK peers, a process killed without cleanup in
   the middle of a parked task's ending (the interrupted-pass test drops the pass's future, which releases its claim).
-- **Open, recorded, not fixed:** X2-7 (a root halt passes parked tasks by); the default `TaskStore::health` and `count`, and
-  `LeaseStore::pre_partition_leases`, answer for a store of your own that keeps their defaults (packet ENG-02b/02c: a
-  capability model that says "unknown" is a compatibility decision, D-1-like, for the maintainer); whether every protocol
+- **Open, recorded, not fixed:** X2-7 (a root halt passes parked tasks by); `LeaseStore::pre_partition_leases` answers `None` for a
+  store of your own, and readiness then only warns; whether every protocol
   error and 4xx is a definitive refusal from any peer (X2-16, decision D-1).
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
 
@@ -55,7 +54,7 @@ one).** Start a session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/READ
 1. The maintainer: review the branch. To see CI without a pull request: `gh workflow run ci.yml --ref
    claude/keen-volta-gl3nc2` (macOS and Windows among it); open a pull request if wanted and add the `mutation-test` label at
    once (an unlabelled one fails the mutation gate on purpose).
-2. The maintainer's decisions: the capability model of ENG-02 (above), D-2 to D-6 (triage §8), E06 §6 row 12, and whether to
+2. The maintainer's decisions: D-2 to D-6 (triage §8), E06 §6 row 12, and whether to
    enforce `protect-main`.
 3. The next ready packages: `python3 docs/program/tools/plan_check.py . --next`; FND-13 and FND-07 cut the most CI and
    co-update cost (a five-line edit of `builder.rs` moved 56 ledger citations on 2026-11-28).

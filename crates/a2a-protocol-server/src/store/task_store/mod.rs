@@ -241,6 +241,27 @@ pub trait TaskStore: Send + Sync + 'static {
         Box::pin(async move { self.count().await.map(|_| ()) })
     }
 
+    /// Whether [`health`](Self::health) asks what this store's reads and
+    /// writes depend on, so that a store that cannot take them fails it
+    /// (ENG-02).
+    ///
+    /// Defaults to `false`, because the default `health` asks
+    /// [`count`](Self::count), whose default answers `Ok(0)` without asking
+    /// anything: a store that keeps both defaults reports healthy over a
+    /// backend that is down. The stores this crate ships answer `true` (the
+    /// in-memory ones have nothing to reach), and a wrapper answers its inner
+    /// store's. A store of your own whose `health` reaches its backend answers
+    /// `true`: a declaration the SDK cannot check.
+    ///
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse a store that answers `false`, and
+    /// [`readiness`](crate::RequestHandler::readiness) says once, in the log,
+    /// that it cannot tell whether the store is reachable.
+    fn health_verified(&self) -> bool {
+        false
+    }
+
     /// Whether this store partitions what it holds by tenant.
     ///
     /// A store answering `true` reads
@@ -321,16 +342,28 @@ pub trait TaskStore: Send + Sync + 'static {
     /// Whether this store keeps its tasks in this process alone, so that they
     /// are gone when it stops and no other process can read them.
     ///
-    /// The default is `false`: a store this crate cannot see into (yours, over
-    /// Redis, say) is taken to be durable and shared, as the other store traits
-    /// take theirs. The in-memory stores answer `true`, and so do the SQLite
-    /// stores over `sqlite::memory:`.
-    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-    /// refuses a store that answers `true`.
+    /// The default is `false`, which says only that the store does not know
+    /// itself to be process-local, not that its tasks are durable or shared
+    /// (ENG-02): the profiles read [`durability`](Self::durability). The
+    /// in-memory stores answer `true`, and so do the SQLite stores over
+    /// `sqlite::memory:`.
     ///
     /// A wrapper that forwards to another store must forward this too.
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// Whether this store seals the content of every task before it is

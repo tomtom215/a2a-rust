@@ -268,6 +268,15 @@ fn to_a2a_error(e: &sqlx::Error) -> A2aError {
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for TenantAwareSqliteTaskStore {
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }
@@ -821,6 +830,10 @@ impl TaskStore for TenantAwareSqliteTaskStore {
                 .map_err(|e| to_a2a_error(&e))?;
             Ok(())
         })
+    }
+
+    fn health_verified(&self) -> bool {
+        true
     }
 }
 

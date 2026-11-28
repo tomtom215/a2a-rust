@@ -49,11 +49,20 @@ configuration that does not fit it. Profiles combine; none changes a default.
 | Several replicas, tenants kept apart | `DurableProduction` + `Production` + `MultiTenant` | All of the above, and [below](#the-production-profile), and [multi-tenancy](./multi-tenancy.md)'s |
 | Personal or otherwise regulated data | `RegulatedData`, usually with `DurableProduction` | No authenticator; an audit log that is missing, not required, or without privacy; task content not sealed (`EncryptedTaskStore`) and not declared encrypted at rest; private file URLs accepted; a push sender that allows private addresses or plain HTTP; a missing declaration of trusted proxies, key custody, backups or retention |
 
-"In this process" means a store whose `is_process_local()` answers `true`: the
-in-memory stores, and the SQLite stores over `sqlite::memory:`. The SQLite
-stores over a file and the PostgreSQL stores answer `false`, and so does a
-store of your own unless you override it. A SQLite database named with
-`?mode=memory` is not recognised as in memory.
+"In this process" means a store whose `durability()` is not
+`Durability::Persistent`. The in-memory stores, and the SQLite stores over any
+in-memory database (`sqlite::memory:`, or one named with `?mode=memory`, with
+`cache=shared` or not), answer `Volatile`; the SQLite stores over a file and
+the PostgreSQL stores answer `Persistent`, whether they opened their pool or
+were handed one. A store of your own that keeps the trait's default answers
+`Unknown` and is refused: answer `Persistent` from `durability()` for a store
+whose writes outlive the process, and, for a task store, `true` from
+`health_verified()` when its `health()` fails while its backend cannot take
+reads or writes. Both are declarations, and `profile_report()` lists them as
+not verified. `Persistent` says nothing about the host: the SQLite pools this
+crate opens use WAL with `synchronous=NORMAL`, so the last transactions before
+a power loss can be rolled back, and a SQLite file on a network filesystem is
+not supported.
 
 `RequestHandler::profile_report()` says what the handler was built to
 promise: what `build()` checked, each escape hatch it was given and what that

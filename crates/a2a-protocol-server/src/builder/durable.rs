@@ -9,6 +9,7 @@
 use super::{CallerIsolation, CardSetting, RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
 use crate::profile::{ProfileKind, ProfileReport};
+use crate::store::Durability;
 
 /// The guarantees an escape hatch can turn off, named once so that the list
 /// of what was checked and the hatch that removes it from that list agree.
@@ -39,11 +40,14 @@ const AUDITABLE_UNSEEN: &[&str] = &[
 ];
 const PRODUCTION: &[&str] = &[
     AUTHENTICATED,
+    "a task store that is set says its health probe reaches its backend",
     "a halt store and a lease store are set",
     "what this agent sends is signed",
     SHARED_STORES,
 ];
 const PRODUCTION_UNSEEN: &[&str] = &[
+    "a store of your own that declares `Durability::Persistent` or `health_verified()` is \
+     what it declares",
     "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
     "forwarded headers are trusted only from the proxies named",
 ];
@@ -60,12 +64,15 @@ const MULTI_TENANT_UNSEEN: &[&str] = &[
 ];
 const DURABLE: &[&str] = &[
     AUTHENTICATED,
-    "the task store keeps its tasks beyond this process",
+    "the task store keeps its tasks beyond this process, and its health probe reaches its \
+     backend",
     "with push notifications declared, the push-config store and the push outbox keep their \
      rows beyond this process",
     "a halt, lease or audit store that is set keeps its state beyond this process",
 ];
 const DURABLE_UNSEEN: &[&str] = &[
+    "a store of your own that declares `Durability::Persistent` or `health_verified()` is \
+     what it declares",
     "the databases are backed up and a restore has been rehearsed",
     "the database outlives the loss of its host",
     "a tool loop's step journal is durable (it belongs to the executor, which the handler \
@@ -110,11 +117,39 @@ const fn guarantees(
 }
 
 /// The refusal for a store that keeps its state in this process.
-fn process_local(store: &str, effect: &str, fix: &str) -> ServerError {
+fn not_durable(store: &str, durability: Durability, effect: &str, fix: &str) -> ServerError {
+    if durability == Durability::Volatile {
+        return ServerError::Config(format!(
+            "the durable-production profile found {store}, which keeps its state in this \
+             process alone: {effect}. {fix}"
+        ));
+    }
     ServerError::Config(format!(
-        "the durable-production profile found {store}, which keeps its state in this \
-         process alone: {effect}. {fix}"
+        "the durable-production profile found {store}, which does not say whether its state \
+         outlives this process (its `durability()` is the trait's default, `Unknown`): if it \
+         does not, {effect}. A store of your own whose writes are durable when they return \
+         answers `Durability::Persistent` from `durability()`. {fix}"
     ))
+}
+
+/// The store's durability, when it is not one the profile accepts.
+fn unless_persistent(durability: Durability) -> Option<Durability> {
+    (!durability.is_persistent()).then_some(durability)
+}
+
+/// Refuses a task store whose `health` does not say it reaches its backend:
+/// readiness over it can answer ready while the backend is down (ENG-02).
+pub(super) fn unverified_health(profile: &str, verified: bool) -> ServerResult<()> {
+    if verified {
+        return Ok(());
+    }
+    Err(ServerError::Config(format!(
+        "the {profile} profile found a task store whose `health_verified()` is the trait's \
+         default, `false`: its `health()` may answer healthy without reaching its backend \
+         (the default asks `count()`, whose default answers 0 without asking anything), so \
+         readiness cannot tell that the store is down. A store of your own whose `health()` \
+         fails when its reads or writes would answers `true` from `health_verified()`"
+    )))
 }
 
 /// The refusal for a store the profile needs and the builder was not given.
@@ -176,13 +211,14 @@ impl RequestHandlerBuilder {
                 "with_task_store",
                 "the default keeps every task in this process, and a restart loses them",
             )),
-            Some(store) if store.is_process_local() => Err(process_local(
+            Some(store) if !store.durability().is_persistent() => Err(not_durable(
                 "the task store",
+                store.durability(),
                 "a restart loses every task, and its event log",
                 "Use SqliteTaskStore over a file (feature `sqlite`) or PostgresTaskStore \
                  (feature `postgres`), or their TenantAware forms",
             )),
-            Some(_) => Ok(()),
+            Some(store) => unverified_health("durable-production", store.health_verified()),
         }
     }
 
@@ -200,9 +236,10 @@ impl RequestHandlerBuilder {
                     &format!("{promised} the default keeps every webhook in this process"),
                 ));
             }
-            Some(s) if s.is_process_local() => {
-                return Err(process_local(
+            Some(s) if !s.durability().is_persistent() => {
+                return Err(not_durable(
                     "the push-config store",
+                    s.durability(),
                     &format!("{promised} every webhook registered is lost at a restart"),
                     "Use SqlitePushConfigStore over a file or PostgresPushConfigStore, or \
                      their TenantAware forms",
@@ -218,8 +255,9 @@ impl RequestHandlerBuilder {
                     "{promised} without one a delivery owed when the process stops is never made"
                 ),
             )),
-            Some(o) if o.is_process_local() => Err(process_local(
+            Some(o) if !o.durability().is_persistent() => Err(not_durable(
                 "the push outbox",
+                o.durability(),
                 &format!("{promised} a delivery owed when the process stops is never made"),
                 "Use SqlitePushOutbox over a file or PostgresPushOutbox",
             )),
@@ -229,36 +267,39 @@ impl RequestHandlerBuilder {
 
     /// The halt, lease and audit stores, each only when one is set.
     fn check_durable_side_stores(&self) -> ServerResult<()> {
-        if self
+        if let Some(d) = self
             .halt_store
             .as_ref()
-            .is_some_and(|s| s.is_process_local())
+            .and_then(|s| unless_persistent(s.durability()))
         {
-            return Err(process_local(
+            return Err(not_durable(
                 "the halt store",
+                d,
                 "a restart forgets every halt",
                 "Use SqliteHaltStore over a file or PostgresHaltStore",
             ));
         }
-        if self
+        if let Some(d) = self
             .lease_store
             .as_ref()
-            .is_some_and(|s| s.is_process_local())
+            .and_then(|s| unless_persistent(s.durability()))
         {
-            return Err(process_local(
+            return Err(not_durable(
                 "the lease store",
+                d,
                 "a restart forgets every lease, and a delegated task runs on unwatched",
                 "Use SqliteLeaseStore over a file or PostgresLeaseStore",
             ));
         }
         #[cfg(feature = "audit")]
-        if self
+        if let Some(d) = self
             .audit
             .as_ref()
-            .is_some_and(|log| log.store().is_process_local())
+            .and_then(|log| unless_persistent(log.store().durability()))
         {
-            return Err(process_local(
+            return Err(not_durable(
                 "the audit store",
+                d,
                 "a restart loses the record of what the agent did",
                 "Use SqliteAuditStore over a file or PostgresAuditStore",
             ));

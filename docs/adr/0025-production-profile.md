@@ -121,6 +121,11 @@ own check was blind to this.
 - Each of the four store traits has `is_process_local()`, default `false`. The
   in-memory stores answer `true`. A store this crate cannot see into is taken
   to be shared, because the other default would refuse every custom store.
+  *Superseded 2026-11-28 (ENG-02, register X2-17):* the default `false` was no
+  evidence, and a store over memory that kept it passed. The profiles now read
+  `durability()`, which is `Unknown` for such a store and is refused; a custom
+  store answers `Durability::Persistent` to pass, a declaration the report
+  lists as not verifiable.
 - `build()` names the store, what it costs and the store to use.
   Push-config stores are checked only when the card declares
   `pushNotifications`, since otherwise nothing reads them. The halt, lease

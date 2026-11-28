@@ -6,6 +6,7 @@
 //! Task storage backend.
 
 pub mod applied;
+pub mod capability;
 pub mod claim;
 pub(crate) mod database;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -69,6 +70,7 @@ mod event_log_sql;
 mod tenant_event_log;
 
 pub use applied::AppliedPosition;
+pub use capability::Durability;
 pub use claim::{
     ClaimLost, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
 };

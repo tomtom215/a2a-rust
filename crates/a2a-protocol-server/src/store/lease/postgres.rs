@@ -186,6 +186,11 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 }
 
 impl LeaseStore for PostgresLeaseStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn grant<'a>(
         &'a self,
         tenant: &'a str,

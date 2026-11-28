@@ -28,9 +28,31 @@ agent_executor!(Idle, |_ctx, _q| async { Ok(()) });
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-/// A lease store this crate knows nothing about, as one over Redis would be:
-/// it keeps `is_process_local`'s default, which takes a store to be shared.
+/// A lease store this crate knows nothing about, as one over Redis would be,
+/// that keeps every capability default: its `durability()` is `Unknown`.
 struct ForeignLeases(InMemoryLeaseStore);
+
+/// The same store, declaring what a store whose state every replica reads
+/// declares: `Durability::Persistent`.
+struct DeclaredLeases(InMemoryLeaseStore);
+
+impl LeaseStore for DeclaredLeases {
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+    fn grant<'a>(&'a self, t: &'a str, task: &'a str, ttl: i64, deadline: i64) -> Fut<'a, ()> {
+        self.0.grant(t, task, ttl, deadline)
+    }
+    fn renew<'a>(&'a self, t: &'a str, task: &'a str, now: i64) -> Fut<'a, bool> {
+        self.0.renew(t, task, now)
+    }
+    fn deadline<'a>(&'a self, t: &'a str, task: &'a str) -> Fut<'a, Option<i64>> {
+        self.0.deadline(t, task)
+    }
+    fn release<'a>(&'a self, t: &'a str, task: &'a str) -> Fut<'a, ()> {
+        self.0.release(t, task)
+    }
+}
 
 impl LeaseStore for ForeignLeases {
     fn grant<'a>(&'a self, t: &'a str, task: &'a str, ttl: i64, deadline: i64) -> Fut<'a, ()> {
@@ -108,7 +130,7 @@ async fn a_halt_store_in_memory_is_refused_over_a_shared_task_store() {
         shared()
             .await
             .with_halt_store(InMemoryHaltStore::new())
-            .with_lease_store(ForeignLeases(InMemoryLeaseStore::new())),
+            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new())),
     );
     assert!(why.contains("the halt store"), "{why}");
     assert!(why.contains("SqliteHaltStore"), "{why}");
@@ -128,15 +150,33 @@ async fn a_lease_store_in_memory_is_refused_over_a_shared_task_store() {
     assert!(why.contains("allow_process_local_stores()"), "{why}");
 }
 
-/// A store this crate cannot see into is taken to be shared, and a store that
-/// is shared is accepted.
+/// ENG-02: a store that does not say whether its state outlives the process
+/// is refused, with a message naming `durability()`, not taken to be shared.
+/// Before, the trait's default `is_process_local() == false` was read as
+/// "shared", so an in-memory store behind a wrapper of the caller's own passed.
 #[tokio::test]
-async fn shared_stores_and_stores_of_unknown_kind_are_accepted() {
-    accepted(
+async fn a_store_that_does_not_declare_its_durability_is_refused() {
+    let why = refusal(
         shared()
             .await
             .with_halt_store(shared_halt().await)
             .with_lease_store(ForeignLeases(InMemoryLeaseStore::new())),
+    );
+    assert!(why.contains("the lease store"), "{why}");
+    assert!(why.contains("durability()"), "{why}");
+    assert!(why.contains("Durability::Persistent"), "{why}");
+    assert!(!why.contains("keeps its state in this process"), "{why}");
+}
+
+/// A store of the caller's own that declares `Persistent` is accepted, as
+/// the shared stores this crate ships are.
+#[tokio::test]
+async fn shared_stores_and_stores_that_declare_persistence_are_accepted() {
+    accepted(
+        shared()
+            .await
+            .with_halt_store(shared_halt().await)
+            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new())),
     );
 }
 
@@ -190,7 +230,7 @@ fn pushing_card() -> a2a_protocol_types::agent_card::AgentCard {
 
 async fn with_stores(b: RequestHandlerBuilder) -> RequestHandlerBuilder {
     b.with_halt_store(shared_halt().await)
-        .with_lease_store(ForeignLeases(InMemoryLeaseStore::new()))
+        .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new()))
         .with_push_sender(crate::push::HttpPushSender::new())
 }
 

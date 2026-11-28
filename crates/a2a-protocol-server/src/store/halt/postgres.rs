@@ -234,6 +234,11 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 }
 
 impl HaltStore for PostgresHaltStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn load(&self) -> Pin<Box<dyn Future<Output = A2aResult<Vec<StoredHalt>>> + Send + '_>> {
         Box::pin(async move {
             let rows: Vec<(String, String, String, i64)> =
