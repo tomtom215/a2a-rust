@@ -349,12 +349,14 @@ jobs:
       # test runs of the 2026-11-27 review): the pre-push hook checks the
       # working tree, so it refuses a push unless every ref pushed is HEAD and
       # the tree is clean, tested against the real hook in a throwaway
-      # repository; and preflight reads a nextest run's count against the
-      # count its command selects.
+      # repository; preflight reads a nextest run's count against the count
+      # its command selects; and the test job's report check refuses each
+      # defect its self-test plants (FND-13).
       - name: Local verification refuses what it did not check
         run: |
           python3 scripts/ci/test_pre_push.py
           python3 scripts/lib/nextest_counts.py --self-test
+          python3 scripts/ci/check_leg_reports.py --self-test
           python3 scripts/check_workflow_downloads.py
 
       # The local stand-in for `cargo mutants` on the server crate, where the
@@ -752,68 +754,102 @@ jobs:
       # (`scripts/ci/install_nextest.sh`): building it took 6-7 minutes on
       # Windows and macOS.
       - name: Install cargo-nextest
+        id: nextest
         shell: bash
         run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
       - name: Test (default features)
-        run: cargo nextest run --profile ci --workspace
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh default cargo nextest run --profile ci --workspace
       - name: Test (signing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features signing
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh signing cargo nextest run --profile ci --workspace --features signing
       - name: Test (tracing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features tracing
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh tracing cargo nextest run --profile ci --workspace --features tracing
       - name: Test (tls-rustls feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh client-tls-rustls cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
       - name: Test (tls-rustls feature, server — live-TLS push E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh server-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
       - name: Test (sqlite feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh sqlite cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
       - name: Test (postgres feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features postgres
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh postgres cargo nextest run --profile ci -p a2a-protocol-server --features postgres
       - name: Test (axum feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features axum
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh axum cargo nextest run --profile ci -p a2a-protocol-server --features axum
       - name: Test (tool-loop feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh tool-loop cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
       - name: Test (skills feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features skills
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh skills cargo nextest run --profile ci -p a2a-protocol-server --features skills
       # Dedicated websocket/grpc legs: --all-features also compiles these,
       # but a feature-specific regression (missing gate, dep drift) only
       # surfaces when the feature is built in isolation.
       - name: Test (websocket feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features websocket
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
       - name: Test (grpc feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features grpc
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (auth-jwt feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh auth-jwt cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
       - name: Test (auth-jwt + tls-rustls — live-TLS JWKS E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh auth-jwt-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
       - name: Test (all features)
-        run: cargo nextest run --profile ci --workspace --all-features
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features
       - name: Test (no default features)
-        run: cargo nextest run --profile ci --workspace --no-default-features
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features
       - name: Doctests (default features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace
       - name: Doctests (all features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --all-features
       - name: Doctests (no default features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --no-default-features
-      - name: Upload test report
+      # Every leg left its own report, of this commit, recording every test its
+      # command selects, none failed (scripts/ci/check_leg_reports.py, which
+      # reads the legs from this job). A failed leg already fails the job;
+      # this also fails one whose evidence is missing, empty, partial, stale
+      # or of a leg nothing here names.
+      - name: Every test leg left its own complete report
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        # `python3` where there is one: a Windows runner may have `python` only.
+        run: |
+          "$(command -v python3 || command -v python)" scripts/ci/check_leg_reports.py
+      - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-${{ matrix.os }}-${{ matrix.rust }}
-          path: target/nextest/ci/junit.xml
+          name: test-legs-${{ matrix.os }}-${{ matrix.rust }}
+          path: ${{ runner.temp }}/a2a-legs/
           if-no-files-found: ignore
 
   # ── PostgreSQL-backed store integration tests ───────────────────────────

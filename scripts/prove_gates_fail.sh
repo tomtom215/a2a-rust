@@ -321,6 +321,11 @@ injection_for() {
     local cmd="$1" prefix="${2-}"
     # The test matrix runs under nextest; its rows are the `cargo test` rows
     # they replaced, run by another harness, so they take the same injections.
+    # A test leg runs through scripts/ci/leg.sh NAME, which runs the command
+    # after the name unchanged: it takes that command's injection.
+    case "$cmd" in
+        "scripts/ci/leg.sh "*) cmd=${cmd#scripts/ci/leg.sh }; cmd=${cmd#* } ;;
+    esac
     case "$cmd" in
         "cargo nextest run --profile ci "*) cmd="cargo test ${cmd#cargo nextest run --profile ci }" ;;
     esac
@@ -397,6 +402,8 @@ injection_for() {
             echo "net_copies" ;;
         *"check_workflow_downloads.py"*)
             echo "workflow_downloads" ;;
+        *"check_leg_reports.py"*)
+            echo "leg_reports" ;;
         *"hand_mutate.py"*)
             echo "hand_mutate" ;;
         *"check_example_servers.py"*)
@@ -607,6 +614,7 @@ expected_marker() {
         # the label is the pair of paths, which any drift in that pair shares.
         net_copies)       echo "\`truthy\` differs between the client's and the server's copy" ;;
         workflow_downloads) echo "D1 download without the verified helper" ;;
+        leg_reports)      echo "a report of commit '0000000000000000000000000000000000000000'" ;;
         # The self-test's own line for the mutant it must skip. It reads
         # MISSED only if the ambiguous pattern was applied and the command,
         # which cannot fail on it, ran: a self-test that died for any other
@@ -777,6 +785,18 @@ if s.count(old) != 1:
     sys.exit(f"workflow_downloads: expected exactly one `{old.strip()}` in {p}; found {s.count(old)}")
 p.write_text(s.replace(old, new), encoding="utf-8")
 PY
+            ;;
+        # One test leg's report recorded for another commit: what a cached or
+        # re-uploaded report from an earlier run looks like. The healthy set
+        # was written by prepare_baseline into the gate's own RUNNER_TEMP,
+        # which revert_all removes.
+        leg_reports)
+            local meta="${GATE_RUNNER_TEMP:?leg_reports: no directory prepared}/a2a-legs/default/meta"
+            if ! grep -q '^sha=' "$meta"; then
+                printf 'leg_reports: %s has no sha line to replace\n' "$meta" >&2
+                return 1
+            fi
+            sed -i 's/^sha=.*/sha=0000000000000000000000000000000000000000/' "$meta"
             ;;
         # The self-test proves the tool's own rules refuse what they must, so
         # the defect is one of those rules gone: a mutant whose pattern occurs
@@ -1762,6 +1782,13 @@ prepare_baseline() {
     case "${1%%:*}" in
         promtool_pin)
             GATE_RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/a2a-promprobe.XXXXXX") ;;
+        # The legs' reports the gate reads, complete and passing for this
+        # commit, in a RUNNER_TEMP of its own: the baseline reads them, the
+        # injection makes one of them another commit's.
+        leg_reports)
+            GATE_RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/a2a-legprobe.XXXXXX")
+            python3 "$REPO_ROOT/scripts/ci/check_leg_reports.py" \
+                --healthy-fixture "$GATE_RUNNER_TEMP/a2a-legs" ;;
     esac
 }
 

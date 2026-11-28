@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+"""Whether every test leg of ci.yml's `test` job ran and left its own evidence.
+
+Each leg runs through `scripts/ci/leg.sh NAME ...`, which keeps the leg's JUnit
+report, its `cargo nextest list` and a `meta` file in
+`${RUNNER_TEMP:-target}/a2a-legs/NAME/` (FND-13). This reads them all and fails
+when a leg the workflow names for this platform:
+
+  * left nothing (it did not run, or its evidence was lost);
+  * left a report of another commit;
+  * left no JUnit report, an empty one, or one that records fewer tests than
+    its listing selects (an argument lost or turned into a filter);
+  * recorded a failed test, or exited non-zero;
+
+and when a directory names a leg the workflow does not (a stale or renamed
+leg), or the workflow names one leg twice. Every problem is listed, not the
+first. The legs and the platforms each runs on are read from the workflow's
+own `run: scripts/ci/leg.sh NAME` lines and their `if:`, so the list here
+cannot drift from what runs.
+
+    check_leg_reports.py [DIR]            DIR defaults to ${RUNNER_TEMP:-target}/a2a-legs
+    check_leg_reports.py --healthy-fixture DIR
+    check_leg_reports.py --self-test
+
+The commit expected is `GITHUB_SHA` when set, else `git rev-parse HEAD`; the
+platform is `RUNNER_OS` when set, else this machine's. Standard library only:
+it runs on every runner, Windows included.
+
+Exit 0 when every leg holds, 1 when not, 2 on a usage or workflow error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import nextest_counts  # noqa: E402
+
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+LEG_RUN = re.compile(r"^\s+run: scripts/ci/leg\.sh ([a-z0-9][a-z0-9-]*) ")
+
+
+def expected_legs(text: str) -> dict[str, bool]:
+    """{leg: runs on Linux only} for the `test` job of the workflow `text`."""
+    legs: dict[str, bool] = {}
+    in_job, step_if = False, ""
+    for line in text.split("\n"):
+        if re.match(r"^  [a-z0-9_-]+:\s*$", line):
+            in_job = line.strip() == "test:"
+            continue
+        if not in_job:
+            continue
+        if re.match(r"^\s+- ", line):
+            step_if = ""
+        m = re.match(r"^\s+(?:- )?if:\s*(.*)$", line)
+        if m:
+            step_if = m.group(1)
+        m = LEG_RUN.match(line)
+        if m:
+            name = m.group(1)
+            if name in legs:
+                raise ValueError(f"the workflow names leg {name!r} twice")
+            legs[name] = "runner.os == 'Linux'" in step_if
+    return legs
+
+
+def this_os() -> str:
+    return os.environ.get("RUNNER_OS") or {"Darwin": "macOS"}.get(platform.system(), platform.system())
+
+
+def head_sha() -> str:
+    return os.environ.get("GITHUB_SHA") or subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def read_meta(path: Path) -> dict[str, str]:
+    meta = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, _, value = line.partition("=")
+        meta[key] = value
+    return meta
+
+
+def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str) -> list[str]:
+    want = {leg for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only}
+    found = {p.name for p in directory.iterdir() if p.is_dir()} if directory.is_dir() else set()
+    out = [f"{leg}: the workflow names it and it left no evidence (did it run?)" for leg in sorted(want - found)]
+    out += [f"{leg}: a leg the workflow does not name on {os_name} (stale, renamed or duplicated)"
+            for leg in sorted(found - want)]
+    for leg in sorted(want & found):
+        d = directory / leg
+        if not (d / "meta").is_file():
+            out.append(f"{leg}: no meta file")
+            continue
+        meta = read_meta(d / "meta")
+        if meta.get("leg") != leg:
+            out.append(f"{leg}: its meta names leg {meta.get('leg')!r}")
+        if meta.get("sha") != sha:
+            out.append(f"{leg}: a report of commit {meta.get('sha')!r}, not of {sha}")
+        if meta.get("exit") != "0":
+            out.append(f"{leg}: the run exited {meta.get('exit')!r}")
+        try:
+            ran, failed = nextest_counts.recorded((d / "junit.xml").read_text(encoding="utf-8"))
+        except (OSError, ET.ParseError) as e:
+            out.append(f"{leg}: no readable JUnit report ({e.__class__.__name__})")
+            continue
+        if failed:
+            out.append(f"{leg}: {failed} test(s) failed")
+        try:
+            selected = nextest_counts.selected(json.loads((d / "list.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError) as e:
+            out.append(f"{leg}: no readable listing of what it selects ({e.__class__.__name__})")
+            continue
+        if selected == 0:
+            out.append(f"{leg}: its command selects no tests")
+        elif ran != selected:
+            out.append(f"{leg}: the report records {ran} test(s) run of {selected} selected")
+    return out
+
+
+def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str) -> None:
+    """A complete, passing set of leg reports for `os_name`: one test each."""
+    for leg, linux_only in legs.items():
+        if linux_only and os_name != "Linux":
+            continue
+        d = directory / leg
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={os_name}\ntoolchain=rustc\nexit=0\ncommand=x\n",
+                                encoding="utf-8")
+        (d / "junit.xml").write_text('<testsuites><testsuite name="s"><testcase name="t"/>'
+                                     "</testsuite></testsuites>", encoding="utf-8")
+        listing = {"rust-suites": {"s": {"testcases": {"t": {"filter-match": {"status": "matches"}}}}}}
+        (d / "list.json").write_text(json.dumps(listing), encoding="utf-8")
+
+
+def self_test() -> int:
+    workflow = ("jobs:\n  test:\n    steps:\n"
+                "      - name: A\n        run: scripts/ci/leg.sh all cargo nextest run --profile ci\n"
+                "      - name: B\n        if: ${{ !cancelled() && runner.os == 'Linux' }}\n"
+                "        shell: bash\n        run: scripts/ci/leg.sh linux cargo nextest run --profile ci\n"
+                "  other:\n    steps:\n      - run: scripts/ci/leg.sh elsewhere cargo nextest run\n")
+    legs = expected_legs(workflow)
+    failures = []
+    if legs != {"all": False, "linux": True}:
+        failures.append(f"parsed {legs}")
+    sha = "a" * 40
+
+    def verdict(os_name: str, defect=None) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            write_healthy(d, legs, os_name, sha)
+            if defect:
+                defect(d)
+            return problems(legs, d, os_name, sha)
+
+    def edit(leg: str, file: str, old: str, new: str):
+        def apply(d: Path) -> None:
+            p = d / leg / file
+            p.write_text(p.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        return apply
+
+    cases = [
+        ("healthy on Linux", verdict("Linux"), None),
+        ("healthy on Windows, where the Linux leg does not run", verdict("Windows"), None),
+        ("missing leg", verdict("Linux", lambda d: __import__("shutil").rmtree(d / "linux")), "left no evidence"),
+        ("another commit", verdict("Linux", edit("all", "meta", sha, "b" * 40)), "a report of commit"),
+        ("empty report", verdict("Linux", edit("all", "junit.xml", '<testcase name="t"/>', "")),
+         "records 0 test(s) run of 1 selected"),
+        ("nothing selected", verdict("Linux", edit("all", "list.json", '"matches"', '"mismatch"')),
+         "selects no tests"),
+        ("a failed test", verdict("Linux", edit("all", "junit.xml", '<testcase name="t"/>',
+                                                '<testcase name="t"><failure/></testcase>')), "1 test(s) failed"),
+        ("a non-zero exit", verdict("Linux", edit("all", "meta", "exit=0", "exit=101")), "exited '101'"),
+        ("no report", verdict("Linux", lambda d: (d / "all" / "junit.xml").unlink()), "no readable JUnit"),
+        ("no listing", verdict("Linux", lambda d: (d / "all" / "list.json").unlink()), "no readable listing"),
+        ("a stale leg", verdict("Linux", lambda d: (d / "renamed").mkdir()), "does not name"),
+        ("a Linux leg on Windows", verdict("Windows", lambda d: write_healthy(d, legs, "Linux", sha)),
+         "does not name on Windows"),
+        ("meta of another leg", verdict("Linux", edit("all", "meta", "leg=all", "leg=linux")),
+         "its meta names leg 'linux'"),
+    ]
+    for what, got, want in cases:
+        ok = not got if want is None else any(want in p for p in got)
+        if not ok:
+            failures.append(f"{what}: wanted {'nothing' if want is None else want!r}, got {got}")
+    try:
+        expected_legs(workflow.replace("leg.sh linux", "leg.sh all"))
+        failures.append("a leg named twice was accepted")
+    except ValueError:
+        pass
+    for f in failures:
+        print(f"check_leg_reports self-test FAIL: {f}")
+    total = len(cases) + 2
+    print(f"check_leg_reports self-test: {total - len(failures)} of {total} passed")
+    return 1 if failures else 0
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["--self-test"]:
+        return self_test()
+    try:
+        legs = expected_legs(WORKFLOW.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"check_leg_reports: {e}", file=sys.stderr)
+        return 2
+    if not legs:
+        print(f"check_leg_reports: {WORKFLOW} names no `scripts/ci/leg.sh` legs", file=sys.stderr)
+        return 2
+    if len(argv) == 2 and argv[0] == "--healthy-fixture":
+        write_healthy(Path(argv[1]), legs, this_os(), head_sha())
+        return 0
+    if len(argv) > 1 or (argv and argv[0].startswith("-")):
+        print(__doc__, file=sys.stderr)
+        return 2
+    base = os.environ.get("RUNNER_TEMP") or str(ROOT / "target")
+    directory = Path(argv[0]) if argv else Path(base) / "a2a-legs"
+    os_name, sha = this_os(), head_sha()
+    found = problems(legs, directory, os_name, sha)
+    for p in found:
+        print(f"check_leg_reports: {p}")
+    ran = sum(1 for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only)
+    verdict = "FAIL" if found else "ok"
+    print(f"check_leg_reports: {verdict}, {ran} leg(s) expected on {os_name} at {sha[:12]}, "
+          f"{len(found)} problem(s)")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

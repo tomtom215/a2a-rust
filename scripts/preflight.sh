@@ -232,9 +232,11 @@ run_gate() {
     # The JUnit report the run will write (`.config/nextest.toml`), removed
     # first so that one an earlier run left is never counted as this one's.
     local junit=""
-    if [[ "$cmd" == "cargo nextest run "* ]]; then
+    # A ci.yml test leg (`scripts/ci/leg.sh NAME CMD`) is counted as CMD.
+    local inner=$cmd; [[ "$cmd" == "scripts/ci/leg.sh "* ]] && { inner=${cmd#scripts/ci/leg.sh }; inner=${inner#* }; }
+    if [[ "$inner" == "cargo nextest run "* ]]; then
         local profile=default
-        if [[ "$cmd" =~ --profile[=\ ]([A-Za-z0-9_-]+) ]]; then
+        if [[ "$inner" =~ --profile[=\ ]([A-Za-z0-9_-]+) ]]; then
             profile="${BASH_REMATCH[1]}"
         fi
         junit="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/nextest/$profile/junit.xml"
@@ -256,7 +258,7 @@ run_gate() {
     if [ "$status" -eq 0 ] && [ -n "$junit" ]; then
         local listing="$log.list.json"
         [ -f "$junit" ] && cp "$junit" "$log.junit.xml"
-        if (cd "$REPO_ROOT" && eval "${cmd/cargo nextest run /cargo nextest list } --message-format json") \
+        if (cd "$REPO_ROOT" && eval "${inner/cargo nextest run /cargo nextest list } --message-format json") \
             >"$listing" 2>>"$log" \
             && python3 "$REPO_ROOT/scripts/lib/nextest_counts.py" "$listing" "$log.junit.xml" >>"$log"; then
             :

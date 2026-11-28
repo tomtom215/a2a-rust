@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# Runs one test leg of ci.yml's `test` job and keeps its evidence apart from
+# every other leg's (FND-13, review findings E6 and E7).
+#
+#   scripts/ci/leg.sh NAME cargo nextest run --profile ci ARGS...
+#
+# The command runs exactly as given and its exit status is this script's.
+# Afterwards, whatever it did, `${RUNNER_TEMP:-target}/a2a-legs/NAME/` holds:
+#
+#   junit.xml   the run's JUnit report, copied from where the nextest profile
+#               writes it (`.config/nextest.toml`), which every leg overwrote
+#   list.json   `cargo nextest list` for the same arguments: what the run
+#               was asked to select, so an empty or partial run is visible
+#   meta        leg, commit, OS, toolchain, exit status and command
+#
+# `scripts/ci/check_leg_reports.py` reads them: a leg whose report is missing,
+# empty, partial, failing or of another commit fails the job, as does a leg
+# the workflow names that left nothing.
+
+set -uo pipefail
+
+if [ "$#" -lt 4 ] || [ "$2 $3 $4" != "cargo nextest run" ]; then
+    echo "usage: $0 NAME cargo nextest run [ARGS...]" >&2
+    exit 2
+fi
+name=$1
+shift
+if ! [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    echo "leg.sh: leg name '$name' is not lowercase letters, digits and hyphens" >&2
+    exit 2
+fi
+
+root=$(git rev-parse --show-toplevel)
+profile=default
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+        --profile) profile="${args[i + 1]:-default}" ;;
+        --profile=*) profile="${args[i]#--profile=}" ;;
+    esac
+done
+junit="${CARGO_TARGET_DIR:-$root/target}/nextest/$profile/junit.xml"
+out="${RUNNER_TEMP:-$root/target}/a2a-legs/$name"
+rm -rf "$out"
+mkdir -p "$out"
+# A report an earlier leg left is never this leg's.
+rm -f "$junit"
+
+"$@"
+status=$?
+
+[ -f "$junit" ] && cp "$junit" "$out/junit.xml"
+list=("${args[@]}")
+list[2]=list
+"${list[@]}" --message-format json >"$out/list.json" 2>"$out/list.err" || rm -f "$out/list.json"
+
+{
+    printf 'leg=%s\n' "$name"
+    printf 'sha=%s\n' "$(git -C "$root" rev-parse HEAD)"
+    printf 'os=%s\n' "${RUNNER_OS:-$(uname -s)}"
+    printf 'toolchain=%s\n' "$(rustc -V 2>/dev/null | tr -d '\r')"
+    printf 'exit=%s\n' "$status"
+    printf 'command=%s\n' "$*"
+} >"$out/meta"
+
+exit "$status"
