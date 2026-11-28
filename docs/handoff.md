@@ -19,57 +19,45 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-28: branch `claude/keen-volta-gl3nc2` on `main` `f3d2c420`; no pull request (the maintainer has not asked for
-one). The push of this branch was refused by the session's permission boundary: every commit is local to the session's
-container and on the remote only once the maintainer pushes it.** Start a session at [`CLAUDE.md`](../CLAUDE.md), then
-[`docs/program/README.md`](program/README.md) §6.
+**2026-11-28: branch `claude/eager-knuth-smdpk4`, which is `claude/keen-volta-gl3nc2` (`c70c53a4`, on `main`
+`f3d2c420`) and this session's commits after it; no pull request (the maintainer has not asked for one). The push of this branch was refused by the session's permission layer, as the previous session's was: the commits are in the session's container until the maintainer pushes them.** Start a
+session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/README.md`](program/README.md) §6. The outside review's
+packet, and which packages carry its items, is [`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md).
 
-- **What the branch holds.** FND-02, FND-04, FND-06, FND-07, COR-08, COR-09 and COR-12 done, FND-09 `partial`, FND-08
-  `partial` (one mutation filter: the nextest profile `mutation`; `mutants.toml` not yet retired); the client fixes of
-  register X2-4 to X2-6; the fixes of two outside reviews (X2-8 to X2-16); and, from the maintainer's decisions of
-  2026-11-28, ENG-02 (X2-17: `Durability` and `TaskStore::health_verified`, refused by the strict profiles when not
-  declared), D-1 revised (X2-19: `ClientError::proves_not_accepted`; no A2A error code or bare `4xx` proves a send was not
-  accepted), R5's drain verified and its renewal path made truthful (X2-21), X2-7 (a halt ends the parked tasks it
-  covers, through the reaper; `TaskStore::parked_tasks`), the kill-after-expiry tests and the lost ending they found
-  (X2-20), a leak on a refused lease grant (X2-18), and `LeaseStore::serves_the_reaper` under `Production` (X2-22), each in
-  [`docs/audits/0.16.0-release/findings.json`](audits/0.16.0-release/findings.json) with the test seen failing first.
-  Verification engineering: preflight counts each nextest leg from its JUnit report (`67410f24`). ENG-04b: a reproducible
-  change-history baseline, [`program/evidence/09-change-history.md`](program/evidence/09-change-history.md).
-- **Verification of record** (Rust 1.100.0, PostgreSQL 16): `scripts/preflight.sh` default tier at `76ce186c`, 6 of 6
-  gates (8132 tests with all features and 8100 with none, each all it selected; 539 doctests); CI's `test-postgres` job
-  through `--full --jobs test-postgres` on the ENG-02 tree, 6 of 6. Later commits, each with its own targeted runs (in
-  their messages): the server crate with all features ran 5197 of 5197 at `51680246`. Last: the default tier at
-  `83eb7f7b`, 6 of 6 gates, each nextest leg counted from its JUnit report (8136 of 8136 with all features, 8104 of 8104
-  with none), 539 doctests.
-- **Mutation, targeted** (cargo-mutants 27.1.0, the decision logic this session added; the mechanical forwards and
-  the full set are left to CI's labelled gate): the client's `error/acceptance.rs`, 6 of 6 caught. The server's 84 in the
-  diff of `builder/shared_stores.rs`, `handler/lease.rs`, `store/task_store/parked.rs`, `store/capability.rs`,
-  `handler/claims/reaper/halted.rs` and `lapsed/ending.rs`: stopped after 31 by choice (the rest would have taken more than
-  an hour here), 23 caught, 3 that cannot compile, and 5 that failed to build for want of disk, then applied by hand (4
-  killed, 1 cannot compile); none missed. `halted.rs` and `ending.rs` were not reached; their key branches were checked by
-  hand mutants (in the commits' messages).
-- **Not verified here:** Windows and macOS (no such runner), `cargo-deny` (an action), PostgreSQL other than 16, the Java
-  and Go TCK peers, the push outbox's delivery after a replica is killed in a parked task's ending (the kill tests have
-  no outbox), a rollback to 0.16.0 after the new release granted leases (ADR 0020, amendment of 2026-11-28), a handler
-  without turn claims (it runs no reaper: neither lapsed leases nor halts end its parked tasks). The Python a2a-sdk peer
-  test (`tests/delegation_journal/third_party_peer.rs`) is `#[ignore]`d and needs the peer running; it passed here.
+- **What this session added** (each commit's message has its evidence): FND-08 done (`mutants.toml` retired,
+  `--no-config` on every `cargo mutants`); X2-23 (a retry hint is not proof that a send was not accepted; this SDK's
+  `NOT_ACCEPTED` mark is) and X2-24 (`Profile::Production` needs turn claims and a task store that lists its parked
+  tasks; `TaskStore::lists_parked_tasks`); the review's three accepted behaviour changes pinned by tests, and D-3 to
+  D-6 written out (triage §8a); ledger citations by impl header, not ordinal; FND-13 `partial` (independent test legs
+  with per-leg reports and a checker, `ci-debug.yml`, planned mutation shards with identity accounting, retried
+  dependency resolution, `run_costs.py`); `scripts/mutants/local.py` and infrastructure outcomes refused by the
+  mutation accountant; a flaky test of this session's own fixed (`0965e417`); ENG-04a's script.
+- **Open and blocking:** X2-25, the client crate's mutation baseline fails on `third_party_peer.rs` (needs a live
+  peer) under `--run-ignored all`, so no client mutant is graded in CI. The fix (exclude it in the `mutation` profile,
+  as the live-model suites are) was refused by this session's permission layer: the maintainer's call.
+- **Verification of record:** not yet a full tier on this session's tree. Each commit carries its targeted runs (the server crate's lib with all features 3718 of 3718 and its full suite 5200 of 5200 before the profile change; types and client with all features 2501; clippy with all and no features clean). Targeted mutation with `scripts/mutants/local.py`: a2a-protocol-types 20 in-diff mutants, 18 caught, 2 unviable; a2a-protocol-client 13, 10 caught, 3 unviable (the live-peer test excluded on that run's command line, X2-25); a2a-protocol-server's 31 in progress when this was written.
+- **Not verified here:** Windows and macOS (no runner; `python` on the Windows runner for the leg check is
+  PLAUSIBLE), every changed workflow on GitHub (no pull request: the legs, `ci-debug.yml`, the mutation plan and
+  account, the ITK retries), `cargo-deny`, PostgreSQL other than 16, the Java and Go TCK peers, the push outbox's
+  delivery after a replica is killed in a parked task's ending, a rollback to 0.16.0 after the new release granted
+  leases, R5's operational upgrade enforcement (direct requests, old replicas granting legacy leases, an interrupted
+  upgrade), `cargo semver-checks` (not run: the session's public additions are `acceptance`, `TaskStore::lists_parked_tasks` with a default, and `store::ParkedPage`).
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
 
 ### First, next
 
-1. The maintainer: push the branch if wanted, and review it. Then CI without a pull request: `gh workflow run ci.yml
-   --ref claude/keen-volta-gl3nc2`; open a pull request if wanted and add the `mutation-test` label at once.
-2. FND-08's rest: delete `mutants.toml` and `scripts/check_mutants_config.py` (S9). Its sites: the `ci.yml` step "mutants.toml
-   says what it is" and its comment; the `mutants_config` injection in `scripts/prove_gates_fail.sh` (it copies the file
-   to `.cargo/`); comments in `mutants.yml` and `Cargo.toml`; `book/src/reference/pitfalls/contributing.md`,
-   `book/src/deployment/testing/contributors.md`, `book/src/reference/mutation-history.md`, `ROADMAP.md`. Accept: `cargo
-   mutants --list --all-features` counts unchanged (1812 types, 2318 client, 14880 server at `0a8b354e`). The package's
-   probe that a harness binary is excluded does not fit `prove_workflow_gates_fail.py`, which runs decision steps on
-   synthetic data: the filter acts inside the `cargo mutants` step. What proves it is a listing: `cargo nextest list
-   --profile mutation --run-ignored all` against the old `-E` expression, per crate.
-3. The packet's next work, in its order: ENG-03 (FND-13; E6 and E7 in `ci.yml`), ENG-04a (a Rust-aware analyzer, not yet
-   run: check `rust-code-analysis-cli`'s edition-2024 support first), ENG-05 to ENG-17.
-4. The maintainer's decisions still open: D-3 to D-6 (triage §8), E06 §6 row 12, whether to enforce `protect-main`.
+1. The maintainer: push the branch if wanted; decide X2-25 (the recommended one-line filter change is in its row) and
+   whether X2-23's narrowing of D-1 stands; then CI without a pull request (`gh workflow run ci.yml --ref
+   claude/eager-knuth-smdpk4`), or a pull request with the `mutation-test` label at once.
+2. FND-13's hosted Accept checks: plant a failure in two `test` legs on a throwaway branch and see both reported; read
+   one run with `scripts/ci/run_costs.py` before and after; a labelled pull request runs the mutation plan and account.
+3. ENG-04a: run `python3 scripts/metrics/rust_complexity.py run > docs/program/evidence/metrics/complexity.json`
+   (minutes; a fresh target directory) and `report` it beside `change-history.json`; then fan-in, fan-out, cycles and
+   public API surface (rustdoc JSON or `cargo modules`), and ENG-04c.
+4. ENG-05: FND-05 (one register) and FND-10 (the changelog split, DEC-07); the handoff's *Next, in order*, *Waiting on
+   the maintainer* and *Open engineering* sections predate 2026-11-17 and belong in that register.
+5. The rest of the packet's queue through `plan_check.py --next`: R5's upgrade enforcement and the outbox kill test
+   (ENG-01/ENG-12), ENG-07 to ENG-17.
 
 ### Environment facts that still hold
 
@@ -79,8 +67,10 @@ with `rustup toolchain install $(cat .github/ci-stable.txt) --profile minimal -c
 `RUSTUP_TOOLCHAIN` set to it. `static-checks`
 needs `ssh-keygen` (`apt-get update && apt-get install -y openssh-client`) and mdBook (`scripts/ci/install_mdbook.sh
 "$HOME/.local/bin"`, then put that directory on `PATH`). A clone may be shallow (`git rev-parse --is-shallow-repository`); if it is, `git fetch --unshallow --tags origin` first.
-PostgreSQL 16 starts with `pg_ctlcluster 16 main start`; this image has `ssl = on`, so set `PGSSLMODE=disable` (the
-`statement_count` test now refuses TLS by name). Build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+PostgreSQL 16 starts with `pg_ctlcluster 16 main start`; its `postgres` user then has no password, so run `su postgres -c
+"psql -c \"ALTER USER postgres PASSWORD 'postgres'\""` once; this image has `ssl = on`, so set `PGSSLMODE=disable` (the
+`statement_count` test now refuses TLS by name). A server mutation worker builds its own copy of the tree (about 17 GB):
+with `--jobs 2`, free about 40 GB first (`rm -rf target/debug/{deps,build,incremental}`), or use one job. Build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 CARGO_PROFILE_TEST_DEBUG=0`. The spec ledger cites `CHANGELOG.md` by heading since FND-02, so a changelog entry no longer
 moves a citation; `scripts/preflight.sh --quick` runs the build-free gates in seconds. `git stash` refuses to run while an
 intent-to-add entry (`git add -N`) is in the index, and says only "not uptodate. Cannot merge": unstage it first. Never set
