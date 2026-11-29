@@ -284,7 +284,9 @@ the whole pull request changed, and one run then covers them all.
 8. Use the co-update set for your kind of change (E07 §A4.2): a bug fix, a new public API, a wire change, a
    new ADR and a new feature flag each oblige a different list of files.
 9. Stay inside the package's "Out of scope". If you find another defect, add a row to
-   `docs/audits/0.16.0-release/findings.json` (or the register FND-05 creates) and leave it.
+   `docs/backlog/register.json`, its id namespaced, and leave it; `python3 scripts/check_backlog.py --write`
+   then regenerates ROADMAP's block. An audit finding keeps its evidence in
+   `docs/audits/0.16.0-release/findings.json` as well.
 
 ### Before pushing
 
@@ -303,7 +305,7 @@ the whole pull request changed, and one run then covers them all.
 13. In the same pull request: set the package's `status` in `status.json` (`done`, with the pull request
     number in `landed`), run `python3 docs/program/tools/plan_check.py .` (after `--write` if you changed a
     package's dependencies, gates or title), add the `CHANGELOG.md` entry under `[Unreleased]` if it is user-visible, update the
-    register row it closes, and rewrite `docs/handoff.md` *Now* and *First, next*.
+    row it closes in `docs/backlog/register.json` (status, `closed_by` with its test, `last_verified`), and rewrite `docs/handoff.md` *Now* and *First, next*.
 14. If the package ends without meeting an Accept check, the status is `partial` and the section gains a
     dated "What is left" paragraph. A package is `done` only when every Accept check ran and passed.
 

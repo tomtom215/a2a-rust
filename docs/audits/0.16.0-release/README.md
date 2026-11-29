@@ -3,6 +3,10 @@
 
 # Release register for 0.16.0
 
+> **Status of what is open now lives in [`docs/backlog/register.json`](../../backlog/register.json)** (since
+> 2026-11-29, FND-05): E06's rows, this register's among them, under the same ids. `findings.json` stays
+> the record of each finding's evidence.
+
 Written on 2026-11-18, while 0.16.0 was prepared, to answer one question for every row that was still open in the audit
 registers: **does it block this release?** `findings.json` has one row per open item, with `id`, `source`, `status`, `finding`,
 `blocker`, `basis` and `evidence`.

@@ -474,8 +474,8 @@
    "gates": [],
    "release": "0.16.x",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "partial",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: Do steps 1-6 built (246 rows: E06's 206 less AA22-unmarked, the 41 AA22 rows, the 86 partial and 12 stale-claim rows re-checked at HEAD); every local Accept check passes; the counts are not yet printed in a pull request (none open)"
   },
   {
    "id": "FND-06",

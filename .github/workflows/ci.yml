@@ -338,6 +338,11 @@ jobs:
       - name: No string joined without its continuation
         run: python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py
 
+      # One register says what is open (FND-05): six documents did, none was
+      # authoritative on closure, and ten id series collided (E06 §9).
+      - name: The backlog register and ROADMAP's block from it
+        run: python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py
+
       # `main`'s CI died twice on 2026-11-09 on a download, not on the code:
       # this job on `curl | tar` of mdBook ("not in gzip format", so the gates
       # after it never ran) and observability.yml on an HTTP 504 fetching

@@ -3,6 +3,10 @@
 
 # Adopter audit, 2026-09-22 — all crates, and phase 1 of the fixes
 
+> **Frozen on 2026-11-29.** Not maintained. Status lives in [`docs/backlog/register.json`](backlog/register.json):
+> the 41 rows below that carried no `[Fixed]` marker are there as `AA22-<id>`, each given a status against
+> HEAD on 2026-11-29 (FND-05).
+
 Prompted by using `a2a-protocol-server` as the coordinator of a Go agentic
 application: the observability it promised was not there out of the box, and
 defects kept reaching releases past every review and test. Six parallel audits
