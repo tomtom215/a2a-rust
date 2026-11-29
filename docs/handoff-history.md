@@ -6399,3 +6399,290 @@ session start.
   other trailer (DCO). This harness's system reminders and stop hook ask for `Co-Authored-By` and
   `Claude-Session` trailers; the maintainer's rule wins.
 
+## Moved from `docs/handoff.md` on 2026-11-29 (FND-10)
+
+These sections were the handoff's backlog and history; what is open now lives in [`backlog/register.json`](backlog/register.json). Moved verbatim from `docs/handoff.md` on 2026-11-29 (FND-10), the text unchanged; `git blame -C -C` and `git log --follow -M10% -C10%` reach the commits that wrote it.
+
+## Next, in order
+
+1. **The APPLICATION and NOT_APPLICABLE entries** were reviewed twice, the
+   second time on 2026-10-24 by independent readers (32 and 20 entries
+   against the v1.0.1 text and the code): no APPLICATION entry changed
+   status (29 of 32 agreed; three notes were stale and are corrected), and
+   NOT_APPLICABLE lost one (§1.4's migration-guidance MUST, now TESTED by
+   `book-tests/tests/upgrading_guide.rs`). Built from the findings: the §5.2
+   check is public (`RequestHandler::undeclared_binding`,
+   `warn_if_undeclared`) and `SlimRpcServer` calls it; every listener's call
+   is pinned by a test; the lint's IANA allowlist lost four tokens that are
+   not schemes. Built since (0.16.0, ADR 0052): the plaintext warning and the ADR 0025
+   refusal on the gRPC and WebSocket listeners, through
+   `with_serve_config(ServeConfig::production())`. Not checked in this
+   session: `CombinedDispatcher` and SLIMRPC. `spec_line` N is line N + 31 of
+   the vendored file (the header ends at line 30, then one blank line).
+2. **The four PARTIAL entries cannot all be closed from this repository.**
+   §12.4 waits on agntcy-slim-rpc (3.4.6, the newest release, drops error
+   details; draft `docs/upstream/agntcy-slim-rpc-error-details.md`); §5.7 is
+   a contradiction inside the specification (a REQUIRED array that a
+   no-match listing leaves empty; draft
+   `docs/upstream/a2a-required-empty-array-report.md`); §3.5.2 is short by a
+   design limit (a stream lagging past the held-events ceiling ends with
+   `streamLagged`); §7.6.1 is short by a design conflict between the
+   section's two SHOULDs (an executor still waiting for an out-of-band
+   credential cannot also take the next message; closing it means an
+   executor mailbox, an ADR and a decision). The TCK baseline was re-read
+   against a2a-tck `d4d6fae` on 2026-10-24: all seven still fail on a defect
+   of the suite (`official-tck-findings.md` §25), and upstream already
+   tracks CORE-SEND-003 as issue #202. MAY entries relabelled SUPPORTED are
+   not started.
+3. **OpenTelemetry, still open** (2026-11-05: the 0.16.0 observability work changed parts of this
+   list, see the register's section O and `CHANGELOG.md`'s `### Fixed`; what is open below was not re-derived): `error.type` on a store span is the A2A
+   code or `unavailable`, not the database's SQLSTATE, which the
+   conventions prefer; carrying it would need the stores to keep it past
+   the `A2aError` conversion. Done on this branch: store spans and
+   `db.client.operation.duration`, the GenAI and task-store dashboard
+   panels, `server.address`
+   (from `Host`) and `network.peer.*` on server spans, a test that an
+   exported log record carries its span's trace and span ids
+   (`telemetry_export`), push `http.client.request.duration`, gRPC
+   conversion failures recorded as failures, the tool loop's `GenAI` metrics,
+   JSON-RPC client span attributes, the card-fetch and webhook-receiver
+   spans, delegation spawns kept in the parent's trace, and default
+   metrics that follow the global meter provider at each measurement; the
+   task store a handler builds for itself reports to the handler's `Metrics`
+   (`handler/default_store_metrics_tests.rs`), and a tenant refusal is
+   counted as an answered error by all ten methods
+   (`handler/tenant_refusal_metrics_tests.rs`; without it
+   `A2ARequestsUnanswered` fired on refusals).
+   **Open from the 2026-10-24 wiring audit** (a read-only static reading of
+   the tree at `9a14939`; no binary was run, so each is a reading, not a
+   measurement; the report is not in the repository). Fixed since: `live-model`
+   starts `Telemetry` (H1), the SLIMRPC binding and `itk` ask for the
+   client's `otel` (H4, M13; `bindings/a2a-protocol-slimrpc/tests/
+   client_telemetry.rs`), the exemptions (`a2a-tck`, the MCP stdio server,
+   benches, codegen) are recorded with reasons and enforced by
+   `scripts/check_otel_wiring.py` (H2, M14, L2, L13), and the two stale
+   README claims are corrected; `with_additional_metrics` keeps the
+   OpenTelemetry default beside a custom `Metrics` and `agent-team` and
+   `resilient-agent` use it (M1), and `incident-response` puts the global
+   meter provider back after its two OpenTelemetry checks (M2); the client
+   records a call as it ended for the caller: a dropped call and an
+   early-dropped stream are `cancelled`, a refused answer is a failure (M9 a,
+   b, d; `call_span/in_flight.rs`). Still open: the SLIMRPC multicast fan-out has
+   no span or duration (H3); WebSocket upgrade refusals (`Origin`,
+   `A2A-Version`, timeout) and oversize-message closes are logged but not
+   metered (M6, the rest of it; M5 and the binary and busy answers are
+   fixed); SLIMRPC refusals before the span (M7: they need `record_unrouted`
+   and `RpcSystem` public, an API decision) and the refusals tonic itself
+   makes (an oversize message, an unknown method, the connection limit; M8: a
+   tower layer that can tell them from calls the service ran) record
+   nothing; client
+   retries are not visible (M10); refusals before anything is sent
+   (undeclared capability, malformed message, a failing `before` hook such as
+   a token provider) are not recorded by decision, not being RPCs (M9 (c);
+   the token exchange itself is M12); push-config, audit, halt, lease and retention stores have no DB
+   span (M11); card fetch, JWKS and token exchange have no duration metric
+   (M12); the per-operation by binding matrix (M15) is now asserted for all
+   eleven operations on JSON-RPC, HTTP+JSON, gRPC and WebSocket
+   (`tests/operation_matrix`; it found the gRPC `with_custom_transport` gap,
+   fixed), but not for the axum `A2aRouter` or SLIMRPC (SLIMRPC's own
+   `tests/telemetry.rs` reads SendMessage and GetTask only); and the low items L1, L3 to L12 (an
+   `OTEL_*_EXPORTER=prometheus` env that panics every binary, no flush on
+   SIGTERM for four binaries, a stale `RpcCall::duration` doc line, and the
+   rest).
+4. **Mutation testing.** The full sweep deals `a2a-server` across 60 shards
+   and the incremental gate across 20 (`mutants.yml`, measured from runs
+   39193157308 and 39343090044). The three 2026-10-19 survivors were
+   re-verified killed on this branch by hand mutants (2026-10-20). Read the
+   next scheduled sweep's logs.
+5. **Official TCK** after any wire change. **Superseded:** the floors are 87 full and 65 minimal now, and the pinned `70f6f73` was run on 2026-11-13 (*Now* has the
+   figures; `book/src/reference/conformance-statement.md` states them). The run described next is the last one of this file's: 2026-10-20 at `1305674b`, after the auth-ordering,
+   streaming-span and WebSocket trace-context changes, against a2a-tck
+   `5daf014` (the workflow tracks `main`; the seven baselined failures were re-read against `d4d6fae` on 2026-10-24, `official-tck-findings.md` §25): full 88 graded, 81 passed, the
+   9 baselined (requirement, transport) failures and no other; minimal 66
+   graded, 8 of the 9 baselined failing (STREAM-SUB-003 not graded there);
+   required-extension CORE-CAP-004 passed on JSON-RPC and HTTP+JSON. All
+   three gates exit 0. Re-run after any further wire change.
+6. **After 0.15.0:** `benches/sdk-comparison/harness/agent-a2a-rust` is pinned
+   `=0.14.1` and the results under `benches/sdk-comparison/results/` were
+   measured at 0.14.1, so moving the pin means re-measuring *(superseded
+   2026-11-25: since `e089619c`, 2026-11-11, the harness is a path dependency
+   on this tree's `a2a-protocol-sdk`, and this tree's figures in
+   `docs/sdk-comparison-2026-11-11.md` were measured with it, 0.14.1 being
+   run there as a separate control)*
+   (`benches/sdk-comparison/README.md`); decide whether to publish the SLIMRPC
+   binding (it is not on crates.io, and `book/src/bindings/slimrpc.md` shows a
+   path dependency until it is). Then debt, starting with the changelog's size
+   (*Open engineering* below).
+
+## In flight outside this repository
+
+- **adk-rust:** a patch on `claude/adk-rust-0.12-patch` (`6fbdd2f`), built
+  against 0.12; it needs porting to 0.15 and a session with access to that
+  repository. `adk-server` is the only external crate depending on ours.
+- **rig #391:** a comment drafted, not posted. **AutoAgents #52:** a comment
+  posted 2026-09-12, unanswered when last checked (2026-09-13).
+- **`claude/a2a-rig-held`:** a rig integration crate, held unpublished
+  (*Decisions* below); built against 0.12.
+
+## Open engineering, not committed
+
+None of this is in `ROADMAP.md`. Each line names where its evidence is. Entries dated before 2026-11-04 were not re-derived
+against the 0.16.0 work: check `CHANGELOG.md`'s `### Fixed` and the register's section O before acting on one.
+
+- **Cross-replica, after turn claims (2026-10-28):** streaming on a replica
+  not running the task is still fed by polling the event log every
+  `subscribe_reattach_interval` (250 ms); `LISTEN`/`NOTIFY` could push it,
+  unbuilt. A cancel reaches another replica's executor at the owner's next
+  renewal (1 s), not at once, unless a halt store pushes it. Measured through
+  a local proxy adding latency and cutting links (`handoff-history.md`, last section); not measured: a
+  real network. Through PgBouncer 1.26.1 in transaction mode
+  (`max_prepared_statements = 200`), 2026-10-29, the claim, replica and store
+  suites pass (book, *Behind PgBouncer*), the upgrade guard's included; the
+  one failure was `ALTER DATABASE … SET a2a.legacy_claim_ttl` not reaching
+  backends the pooler opened before it, now documented, and the test sets it
+  before anything connects. A send and a read
+  now make 19 round trips (new task) or 25 (continuation), down from 45
+  (CHANGELOG *Fixed*): 8 and 11 statements, the ping sqlx makes as each
+  connection returns to the pool, and a ping before a connection idle a
+  second or more (`store::pg_retry`, whose module docs say why each kind of
+  statement may run twice). `tests/statement_count.rs` (CI, through
+  `run_postgres_suites.py`) fails when the 8 or the 11 changes, counting
+  round trips that run a statement on the wire. `scripts/check_pg_retry.py` (a CI step) fails
+  on a statement on those pools outside `pg_retry::retry` or `checked`, and
+  checks every PostgreSQL module by default: one that runs on a pool of its
+  own with sqlx's ping is listed in its `EXCLUDED` with the reason. It reads
+  the source, not types: a statement reached through a helper that takes the
+  pool as a plain argument is caught only if the helper's own file is in
+  scope, which every file under `store/` with `postgres` or `pg_` in its
+  path is. A turn's event writes are
+  retried while the store is unavailable, up to `store_write_retry`; during
+  an outage sqlx itself waits in `acquire` (30 s by default) before any
+  statement fails, so that retry is what covers statement-level failures (a
+  timeout, a lock, a deadlock) and outages past the acquire timeout. An
+  executor that fills its queue meanwhile waits as long as that retry
+  (`HandlerLimits::store_write_retry` says how long one write can take, about
+  a minute with the defaults). An outage longer than the retry still loses
+  an ordinary event being written; since COR-01 (2026-11-26) a task's ending
+  is kept and written again until the store takes it, and a breaker tries the
+  events behind a spent budget once each, so the queue no longer drains in
+  N times the retry. The
+  live scripts behind these figures (round trips, outages, partitions, the
+  upgrade, the soak matrix) are in `scripts/live/`, with a README saying what
+  each needs; `tests/transient_store_errors` holds the CI-sized outage
+  cases.
+  From the review, left as
+  they are: a send to a task whose executor was cancelled but
+  is still winding down is refused at once rather than waited for (the
+  cancel paths store a terminal state, after which it is refused anyway; not
+  tested); a continuation of a task parked in this process waits about one
+  20 ms retry for the claim's release, which runs on a spawned task.
+- **AES-GCM nonce budget is per process** (encryption verification,
+  2026-10-21, medium, design). The 2^32-seal limit per key is counted per
+  process and resets on restart, so R replicas can seal R × 2^32 under one
+  key: a repeat probability R² times the NIST target (R = 10: 1.2e-8). The
+  proposed fix seals each value under an HKDF-derived key with a random
+  salt, marked by a leading `0x00` byte no current value can start with;
+  it is a format change that needs a two-step rollout (readers first,
+  then writers behind a flag), so it waits. The book tells deployers to
+  give each replica its share of the limit meanwhile.
+- **Tool loop:** spans record no content, because the handler's
+  content-capture setting does not reach an executor (the caller-facing
+  `Failed` message no longer carries the provider's error body, 2026-10-24).
+  `CONTRIBUTING.md` says twenty public traits with every feature and fifteen
+  by default (2026-10-24, from `cargo doc`'s `trait.*.html`; a grep of `pub
+  trait` gives 21, one of them unreachable).
+- **Privacy:** audit protection (`AuditLog::with_privacy`) leaves what its
+  module docs list: an erased person's records stay linkable, keys survive
+  in backups and logs, erasure is not serialised across replicas.
+  `erase_caller` (2026-10-18) removes a caller's partitions but not what a
+  caller left in a tenant's shared partition. `EncryptedTaskStore` leaves
+  ids, states, timestamps, `metadata` and order unprotected, and its seal
+  limit is per process while the true budget is per key across processes.
+- **Measurement:** `docs/readiness-bar.md` records R1 to R4 and C1 to C5 as
+  measured on 2026-11-12 (over HTTP JSON-RPC, under L1, L3 and L4) and the
+  first half of F1 on 2026-11-11; R5 to R7, F2 to F5 and F1's second half are not measured
+  (each unmet, not assumed; corrected 2026-11-25: this said none of R1 to R7,
+  C1 to C5 and F1 to F5 was measured);
+  the 0.9–1.8 µs `ListTasks` gap at 10K tasks is unmeasured. The send
+  slowdown is measured (2026-10-24, pinned core, interleaved rounds, five
+  runs; the section "the CPU cost of a blocking send"): not slower than
+  0.14.1 (102.0 against 106.2 µs), 11.5–16.0% slower than `6ce5dc9a`, which
+  was 13.9% faster than 0.14.1; this branch's share is inside the noise
+  (+1.4%, 12 rounds); default telemetry is 4.6–6.6% of a send. Cause of the
+  rise since `6ce5dc9a`: not isolated.
+- **Interop:** `itk/interop/card_signature_interop.py` checks Python only.
+  `scripts/go_sdk_interop.sh` last passed both directions 2026-10-20 at
+  `4101bb55`, after the auth-ordering change: leg 1 52 checks, leg 1b
+  38, leg 2 33 cells exercised (11 WebSocket cells not applicable), 0
+  failures.
+- **Control map:** 15 supported, 4 documented, 29 partial, 0 gap, 40
+  integrator's duty, of 88 rows (the table at the top of the generated
+  `docs/compliance/control-map.md`, counted from `controls.toml` 2026-10-24;
+  `check_compliance_map.py` prints no counts). This line said 13, 2, 11 and
+  22 until then, which matched no version of the file we could find. The
+  partial rows' remaining gaps are in each row's `gap`. Narrowed on
+  2026-10-24 (no row changed status): task deletions, erasures and legal
+  holds are audit records (GDPR-5-2) and the SQLite stores zero deleted
+  content in the file (CRA-AI-I-2m). Not built, and the reason each: a
+  per-caller export (GDPR-15-20); a bounded cancel deadline (AIA-14-4e);
+  sealing `metadata` in `EncryptedTaskStore` (CRA-AI-I-2e); erased audit
+  records unlinkable from each other, which needs a per-record handle, a
+  format change; erasure serialised across replicas, which needs the
+  compare-and-set writes of 0.16 (decided); attribution of a tenant's shared
+  partition, which has no caller to attribute it to. A reading of each of
+  the 29 partial rows' `gap` (2026-10-24, a judgement, not a check) found
+  none that SDK code alone moves to supported: the gaps are an integrator's
+  or a model provider's (AIA-15-4, AIA-15-5, AIA-50-2, CRA-13-16-18,
+  CRA-AI-I-2b, -2d, -2f, -2h-2i, -2j, -2k, -2l, GDPR-5-1f-32-1b, ASI03,
+  ASI07, ASI08, ASI10), a default settled as off (GDPR-25-2), the
+  protocol's (no method to correct or delete a task: GDPR-5-1d-16,
+  GDPR-5-1e), something only the maintainer can supply (the RustSec entry
+  CRA-AI-I-2a and CRA-AI-II-2-4-8, a release key CRA-AI-II-7), or a feature
+  that would narrow the row without closing it (GDPR-15-20, GDPR-18-21,
+  CRA-AI-I-2e, CRA-AI-I-2m, ASI04, AIA-14-4e, GDPR-5-2).
+- **Release bar, measured 2026-10-24 on the final tree** (after the `InFlight`
+  restructure, the last code change; each line is a run, not a reading):
+  `cargo semver-checks` in CI's form (`--all-features`, four crates) exits 0;
+  with `--release-type patch` (the default skips a 0.14 to 0.15 bump as
+  already major) against the published 0.14.1 it reports 7 major-level lints
+  and 5 minor-level ones, the SDK crate none. The 7 are the six entries of
+  `### Breaking Changes` in `CHANGELOG.md` (`ClientRequest.query_params`,
+  `SseParseError` non-exhaustive, `Server` no longer `UnwindSafe`,
+  `TenantLimits.max_stored_tasks` removed, which is three lints with its two
+  builder methods, `TaskState` discriminants, `ConvertError`
+  non-exhaustive); the 5 are deprecations. This line said 6 major-level
+  differences until the lints were listed rather than counted. Also run:
+  clippy (workspace all features and default, `--each-feature` on four
+  crates), tests (workspace all features: 6089 passed, 0 failed; the client
+  and SDK crates with no, default and all features), docs (both forms), the
+  SLIMRPC binding (fmt, clippy in two forms, 133 tests, the in-process
+  example), `itk` clippy, the four offline examples, `cargo deny` as CI runs it
+  (the workspace and the binding), `cargo package` as CI runs it, `cargo check`
+  of the four crates on Rust 1.94 (all targets, all features),
+  `prove_workflow_gates_fail.py` (30 proven, 0 unproven, 23 exempt of 53),
+  and `scripts/go_sdk_interop.sh` (both directions, 33 cells exercised, 11
+  not applicable, 0 failures). The incremental mutation gate's invocation
+  (`mutants.yml`, `--in-diff` against `origin/main`, with PostgreSQL) was run
+  locally on the whole diff: the client has 39 mutants (12 caught, 27
+  unviable, 0 missed), the server 82 (12 caught, 70 unviable, 0 missed, 0
+  timeouts), the types crate none. Not run locally: the official TCK, ACTS,
+  the Windows and macOS legs, the full mutation sweep, and
+  `prove_gates_fail.sh` in full (the one gate added this cycle was proven when
+  it was added). The CI run of the pull request is the check of those.
+- **Gates:** a mutation shard that starts after its PR merges grades
+  nothing (low); the Windows stress-test connect failure, cause unknown; the
+  benchmark comparison harness pinned `=0.14.1`, the newest release on
+  crates.io (checked 2026-10-20); since 2026-11-11 (`e089619c`) it is a path
+  dependency on this tree (corrected 2026-11-25);
+  `prove_workflow_gates_fail.py` needs `ssh-keygen`: a fresh cloud container
+  has none, and `apt-get install openssh-client` finds no candidate until
+  `apt-get update` has run (it installed 1:9.6p1 after one, 2026-10-24).
+
+## History
+
+[`handoff-history.md`](handoff-history.md) holds the file as it stood on
+2026-10-15, before this rewrite, verbatim: every branch section from
+`claude/relaxed-planck-c4hsn0` to `claude/funny-heisenberg-e6tl83`, the
+observability review, the future ideas (Part B, "What not to chase"), and
+each branch's verification of record. Each branch's merged content is also in
+`CHANGELOG.md` under its release, in its pull request, and in its commits.
