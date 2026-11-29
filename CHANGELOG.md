@@ -233,6 +233,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tenant, caller, task, push config and event, so recording it again keeps
   one row, or delivers it again under the same id. Other events keep a new
   id per row.
+- **Five configuration and drain messages no longer carry a run of spaces
+  mid-sentence** (three of the builder's refusals, both warnings of the lease
+  drain): each had been rejoined without its `\` continuation.
+  `scripts/check_string_joins.py`, in CI's static checks, refuses another.
 - **A halt now ends the parked tasks it covers** (register X2-7). A task
   parked at `input-required` or `auth-required` has no running turn, so a
   halt of its job, tenant or server reached it only by refusing the send

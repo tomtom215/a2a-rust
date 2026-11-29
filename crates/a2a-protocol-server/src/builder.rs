@@ -1585,7 +1585,9 @@ impl RequestHandlerBuilder {
             // that fence, and every turn's first write would be refused.
             TurnClaimsChoice::Given(_) if task_store.turn_claims().is_some() => {
                 return Err(crate::error::ServerError::Config(
-                    "with_turn_claims: this task store provides its own turn claims and                      fences its writes against them, so claims kept elsewhere would refuse                      every write; drop with_turn_claims to use the store's own"
+                    "with_turn_claims: this task store provides its own turn claims and \
+                     fences its writes against them, so claims kept elsewhere would refuse \
+                     every write; drop with_turn_claims to use the store's own"
                         .to_owned(),
                 ));
             }

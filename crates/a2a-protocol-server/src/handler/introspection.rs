@@ -163,14 +163,16 @@ impl RequestHandler {
             Ok(Some(_n)) => {
                 trace_warn!(
                     leases = _n,
-                    "the lease store holds leases granted before leases were kept under the                      caller's partition; this replica is not ready until they are drained (ADR 0020)"
+                    "the lease store holds leases granted before leases were kept under the \
+                     caller's partition; this replica is not ready until they are drained (ADR 0020)"
                 );
                 Err("pre_partition_leases")
             }
             Ok(None) => {
                 if first_time(&UNKNOWN_REPORTED) {
                     trace_warn!(
-                        "the lease store cannot say whether it holds leases granted before leases                          were kept under the caller's partition; drain them before the upgrade (ADR 0020)"
+                        "the lease store cannot say whether it holds leases granted before leases \
+                         were kept under the caller's partition; drain them before the upgrade (ADR 0020)"
                     );
                 }
                 Ok(())

@@ -68,7 +68,11 @@ impl RequestHandlerBuilder {
         };
         if !claims {
             return Err(ServerError::Config(
-                "the production profile needs turn claims: without them the handler runs no                  reaper, so a parked task whose lease lapsed, or that a halt covers, is never                  ended. Use a task store that provides them (the SQL stores do), or                  with_turn_claims(InMemoryTurnClaims::new()) when one process serves every                  request for a task"
+                "the production profile needs turn claims: without them the handler runs no \
+                 reaper, so a parked task whose lease lapsed, or that a halt covers, is never \
+                 ended. Use a task store that provides them (the SQL stores do), or \
+                 with_turn_claims(InMemoryTurnClaims::new()) when one process serves every \
+                 request for a task"
                     .to_owned(),
             ));
         }
@@ -78,7 +82,10 @@ impl RequestHandlerBuilder {
             .is_some_and(|store| !store.lists_parked_tasks())
         {
             return Err(ServerError::Config(
-                "the production profile found a task store whose `lists_parked_tasks()` is the                  trait's default, `false`: a halt cannot find the tasks parked at input-required                  or auth-required, and they stay parked until cancelled. A store of your own                  that implements `parked_tasks` answers `true`"
+                "the production profile found a task store whose `lists_parked_tasks()` is the \
+                 trait's default, `false`: a halt cannot find the tasks parked at input-required \
+                 or auth-required, and they stay parked until cancelled. A store of your own \
+                 that implements `parked_tasks` answers `true`"
                     .to_owned(),
             ));
         }

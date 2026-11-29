@@ -11,9 +11,11 @@
 #
 #   * each run has a fresh invocation id, printed when it starts and written
 #     in the verdict;
-#   * the verdict file is deleted when a run starts and written, atomically,
-#     only when it ends: a file present is the latest run's, and a run that
-#     was killed leaves none;
+#   * the verdict file is deleted when a run starts, before its arguments
+#     and toolchain are checked, and written, atomically, only when it
+#     ends: a file present is the latest run's, and a run that was refused
+#     or killed leaves none (until 2026-11-29 a refused run left the last
+#     run's verdict in place);
 #   * the verdict names the source it judged: HEAD, and a fingerprint of
 #     everything not committed (`clean` when nothing is); a tree that changed
 #     while the run ran is INVALID, exit 3, not a pass.

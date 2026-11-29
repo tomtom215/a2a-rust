@@ -385,16 +385,16 @@ tier_quick() {
     require_ci_gate 'python3 scripts/check_doc_versions.py --self-test && python3 scripts/check_doc_versions.py'
     require_ci_gate 'python3 scripts/check_feature_tables.py'
     require_ci_gate './scripts/check_lockfiles.sh'
+    require_ci_gate 'python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py'
 }
 
 tier_default() {
     tier_fmt
     require_ci_gate 'cargo clippy --workspace --all-targets -- -D warnings'
     require_ci_gate 'cargo clippy --workspace --all-targets --all-features -- -D warnings'
-    # CI's test job runs nextest, with the doctests (which nextest does not
-    # run) in a step of their own. This line named `cargo test --workspace
-    # --all-features` until 2026-10-29, after ci.yml had moved to nextest,
-    # and every preflight run refused with "gate drift detected".
+    # One server feature alone: an import one feature's tests use is dead under the other (2026-11-29).
+    require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features sqlite -- -D warnings'
+    require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features postgres -- -D warnings'
     require_ci_gate 'scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features'
     # With no default features too: an import used only under a default
     # feature is dead without it, and `-D warnings` fails that build, which
@@ -430,6 +430,7 @@ tier_full() {
 . "$REPO_ROOT/scripts/lib/preflight_prechecks.sh"
 # shellcheck source=lib/preflight_verdict.sh
 . "$REPO_ROOT/scripts/lib/preflight_verdict.sh"
+rm -f "$VERDICT_FILE"  # a run refused before it starts leaves no verdict, not the last one
 
 # ── Entry point ──────────────────────────────────────────────────────────────
 

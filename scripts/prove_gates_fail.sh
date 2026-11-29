@@ -400,6 +400,8 @@ injection_for() {
             echo "no_model_artifacts" ;;
         *"check_net_copies.py"*)
             echo "net_copies" ;;
+        *"check_string_joins.py"*)
+            echo "string_joins" ;;
         *"check_workflow_downloads.py"*)
             echo "workflow_downloads" ;;
         *"check_leg_reports.py"*)
@@ -613,6 +615,7 @@ expected_marker() {
         # The function's name and the verb, not the label that opens the line:
         # the label is the pair of paths, which any drift in that pair shares.
         net_copies)       echo "\`truthy\` differs between the client's and the server's copy" ;;
+        string_joins)     echo "a string joined without its continuation" ;;
         workflow_downloads) echo "D1 download without the verified helper" ;;
         leg_reports)      echo "a report of commit '0000000000000000000000000000000000000000'" ;;
         # The self-test's own line for the mutant it must skip. It reads
@@ -762,6 +765,21 @@ old = '"1" | "true" | "yes" | "on"'
 if s.count(old) != 1:
     sys.exit(f"net_copies: expected exactly one `{old}` in {p}; found {s.count(old)}")
 p.write_text(s.replace(old, '"1" | "true" | "yes"'), encoding="utf-8")
+PY
+            ;;
+        # One of the five strings found on 2026-11-29, rejoined as it was:
+        # anchored on its continuation so a reworded message aborts here.
+        string_joins)
+            local f=crates/a2a-protocol-server/src/builder.rs
+            note_touched "$f"
+            python3 - "$f" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+old = "provides its own turn claims and \\\n                     fences"
+if s.count(old) != 1:
+    sys.exit(f"string_joins: expected exactly one continuation in {p}; found {s.count(old)}")
+p.write_text(s.replace(old, "provides its own turn claims and                      fences"), encoding="utf-8")
 PY
             ;;
         # The line that failed on 2026-11-09, verbatim: docs.yml installing

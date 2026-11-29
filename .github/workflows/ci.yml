@@ -331,6 +331,13 @@ jobs:
       - name: Client and server outbound-HTTP copies agree
         run: python3 scripts/check_net_copies.py --self-test && python3 scripts/check_net_copies.py
 
+      # A message split over lines with a `\` continuation, rejoined without
+      # it: the compiler and a test matching a fragment both accept it, and
+      # five builder and drain messages read with a run of spaces mid-sentence
+      # until 2026-11-29.
+      - name: No string joined without its continuation
+        run: python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py
+
       # `main`'s CI died twice on 2026-11-09 on a download, not on the code:
       # this job on `curl | tar` of mdBook ("not in gzip format", so the gates
       # after it never ran) and observability.yml on an HTTP 504 fetching

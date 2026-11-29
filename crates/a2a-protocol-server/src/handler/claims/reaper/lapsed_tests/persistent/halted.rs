@@ -11,7 +11,9 @@ use std::sync::RwLock;
 use super::super::super::HaltedPass;
 use super::*;
 use crate::handler::halt::{HaltScope, Halts};
-use crate::store::tenant::{CALLER_SEPARATOR, TenantContext};
+#[cfg(feature = "sqlite")]
+use crate::store::tenant::CALLER_SEPARATOR;
+use crate::store::tenant::TenantContext;
 
 fn halted(scope: &HaltScope) -> Arc<RwLock<Halts>> {
     let halts = Arc::new(RwLock::new(Halts::default()));
