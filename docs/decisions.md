@@ -192,10 +192,35 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-11-29, the maintainer, on this branch's round of 2026-11-29:**
+  - **ENG07-D8 approved:** a per-grant lease generation, with the SQLite and PostgreSQL schema migrations.
+    A stale owner must not release, expire or otherwise change a newer grant, enforced atomically by the
+    store; not by notification timing, an ownership flag, or a check followed by an unconditional write.
+    Existing data, an interrupted migration, mixed versions and rollback are to be qualified on the real
+    stores, with deterministic takeover races.
+  - **X3-9 approved:** a delivery sent from memory keeps its row's delivery identity; the assertion that it
+    carried none was not a guarantee. Stable identity is not durability: an outbox failure must not
+    silently drop a durability obligation a production profile promises. Recovery of one event keeps its
+    identity; distinct events must not collide.
+  - **ENG07-D6 approved:** `CancelTask` may answer before the webhook is told. Ordered delivery through the
+    task's lane is kept; bounded waiting, saturation, shutdown and the recovery of a terminal delivery are
+    to be verified, and the timing change documented.
+  - **DVX-01 approved** with `io::Result<()>`; the full `ServeReport` stays available to a caller that needs
+    it. **DVX-06 approved**, the JSON-RPC probes and their shared semantics kept. **DVX-10 approved subject
+    to verification:** inheriting metrics must not overwrite explicit configuration or move instrumentation
+    when a store is shared by handlers, and `with_bearer_auth` must not weaken an existing requirement.
+  - **D-3 (triage §8a) decided as (a):** the SDK's scope exclusions stay; no general-purpose distributed
+    execution runtime. **D-4 as (a):** measurement first; an unmeasured threshold is not a release
+    blocker (DEC-03 stands). **D-5 as (a):** no second release-gate taxonomy; the existing release and
+    readiness mechanisms are strengthened. **D-6 as (a):** N-2 (compare-and-set on the stale save) and N-3
+    (transitive advisory floors) proceed; the security and recovery guarantees already promised are
+    completed; unrelated runtime expansion is not admitted on an outside review's proposal.
+  - ENG-07 is not complete with its trace's findings closed: its steps 2 to 6 proceed. The maintainer
+    keeps push authorization, review, DCO certification and signing; history is not rewritten.
 - **2026-11-28, later, the maintainer:** X2-23 approved (retryability is not proof of non-acceptance; keep the
   stricter rule; keep the public error variants; NOT_ACCEPTED a trusted assertion under a documented peer contract,
   tested at its edges and across bindings). X2-25 approved in principle: the live-peer test leaves the mutation
-  profile provided it runs with its peer elsewhere, accounted for. D-3 to D-6 stay open. The maintainer keeps push,
+  profile provided it runs with its peer elsewhere, accounted for. D-3 to D-6 stayed open (decided 2026-11-29, above). The maintainer keeps push,
   DCO certification and signing; history is not rewritten for a hook.
 - **2026-11-28, relayed by the maintainer from an outside review of this branch.** Three behaviour changes
   are accepted, each subject to its regression test and a compatibility note: (1) a renewal-only operation
@@ -203,7 +228,7 @@ it.
   may be refused before a journal record is written, budget and journal staying consistent (X2-19,
   `tests/delegation_journal/records.rs`); (3) `TooManyPendingRequests` may be retried for a call that is not
   idempotent only where it was refused before any frame was queued, within the retry budget and backoff
-  (`retry/limits_tests.rs`, the cap's two tests). D-3 to D-6 stay open; their content, options and
+  (`retry/limits_tests.rs`, the cap's two tests). D-3 to D-6 stayed open then (decided 2026-11-29); their content, options and
   implications are in triage §8a. The review also asked whether a `429`, a `503` with `Retry-After` or a
   `RetryInfo` proves a send was not accepted: it does not, and X2-23 narrows the proof to this SDK's typed
   mark. That is the conservative reading of the maintainer's own D-1 rule ("a refusal must prove the work

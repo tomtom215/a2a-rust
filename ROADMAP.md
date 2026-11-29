@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 294 rows: 81 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 106 fixed, 1 stale. The 184 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 295 rows: 82 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 106 fixed, 1 stale. The 185 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -191,6 +191,8 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `BL-043` (open): Spec ledger: MAY entries relabelled SUPPORTED are not started
   - `BL-048` (open): Interop: card_signature_interop.py checks Python only
   - `X-22` (decision): Decide whether itk.yml pins A2A_ITK_REVISION as acts.yml does; record this repository's own ACTS counts per binding
+- **supply-chain**
+  - `N-3` (open): scripts/check_advisory_floors.py checks the published crates' direct requirements only: an advisory in a transitive dependency a consumer resolves is invisible to it while CI is green
 - **testing-verification**
   - `AA22-OW11` (open): The coordinator end-to-end test against a2a-go that phase 1 promised and did not build
   - `BL-006` (open): Qualify what the qualification matrix lists as not covered: multi-host network, SQLite under faults, disk full, OOM kills, clock skew, slow database, 60 replicas, a provider other than llama.cpp

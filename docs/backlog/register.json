@@ -8357,7 +8357,35 @@
    "by": "the finding"
   },
   "verification": "read-only",
-  "note": "status in findings.json: OPEN. Evidence there, under this id."
+  "note": "status in findings.json: OPEN. Evidence there, under this id. Admitted to the plan as N-2 by D-6 (a), 2026-11-29."
+ },
+ {
+  "id": "N-3",
+  "aliases": [],
+  "title": "scripts/check_advisory_floors.py checks the published crates' direct requirements only: an advisory in a transitive dependency a consumer resolves is invisible to it while CI is green",
+  "area": "supply-chain",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/check_advisory_floors.py",
+    "anchor": "def requirements("
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/08-external-review-triage.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "60386972",
+   "date": "2026-11-29",
+   "by": "the triage's reading of requirements(); admitted to the plan by D-6 (a), 2026-11-29"
+  },
+  "verification": "read-only",
+  "note": "Decided to proceed 2026-11-29 (D-6 (a)), with N-2 (register X2-2)."
  },
  {
   "id": "X2-3",
@@ -9425,7 +9453,7 @@
    "by": "its test, failing first (left: None); the killed-replica outbox test 0 of 128 under load after, 2 of 32 before"
   },
   "verification": "executed",
-  "note": "Found 2026-11-29 by sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id failing 2 of 32 runs under 16 parallel jobs: the ending sent twice, once without an id. Each row is now delivered from memory under its own id."
+  "note": "Found 2026-11-29 by sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id failing 2 of 32 runs under 16 parallel jobs: the ending sent twice, once without an id. Each row is now delivered from memory under its own id. Approved 2026-11-29; the durability obligation under the strict profiles is still to be verified."
  },
  {
   "aliases": [],
@@ -9650,7 +9678,7 @@
    "by": "watch_tests::a_turn_whose_claim_lapsed_releases_nothing and ::a_turn_whose_claim_was_taken_over_releases_nothing, failing first; claims::tests::a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor"
   },
   "verification": "executed",
-  "note": "Reproduced at the watcher 2026-11-29: a turn whose claim lapsed or was taken over released its task's lease by key at its end, which may delete the grant of the replica that took the task over. Fixed for that path: such a turn releases nothing (ExecutorTurn::owns_task). Open: the store keys a lease by (tenant, task) with no generation, so a takeover this replica has not yet noticed (between the claim's expiry and its next renewal answer) still releases by key; closing that needs a grant generation in the lease tables, a schema migration for SQLite and PostgreSQL. CONJECTURED: the row a lapsed turn leaves is deleted by the reaper once its task is finished."
+  "note": "Reproduced at the watcher 2026-11-29: a turn whose claim lapsed or was taken over released its task's lease by key at its end, which may delete the grant of the replica that took the task over. Fixed for that path: such a turn releases nothing (ExecutorTurn::owns_task). Open: the store keys a lease by (tenant, task) with no generation, so a takeover this replica has not yet noticed (between the claim's expiry and its next renewal answer) still releases by key; closing that needs a grant generation in the lease tables, a schema migration for SQLite and PostgreSQL. CONJECTURED: the row a lapsed turn leaves is deleted by the reaper once its task is finished. Approved 2026-11-29: a per-grant generation with the SQLite and PostgreSQL migrations, enforced atomically by the store."
  },
  {
   "id": "ENG07-D9",

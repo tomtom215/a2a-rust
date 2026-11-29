@@ -173,6 +173,9 @@ These belong to FND-03.
 
 ### 8a. D-3 to D-6 in full (2026-11-28)
 
+> **Decided 2026-11-29, each as (a)** (`docs/decisions.md`, *Decisions the maintainer made*): D-3 keeps the
+> exclusions; D-4 keeps measurement first; D-5 adds no second gate taxonomy; D-6 adds N-2 and N-3 only.
+
 Stated because the outside review of 2026-11-28 asked for each one's content, alternatives and
 implications; none is decided, and the work they would gate is not started. Each line says what a
 choice changes in the plan, not how long it takes.
