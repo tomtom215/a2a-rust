@@ -12,8 +12,8 @@
 # length check twice, chained with `;` instead of `&&`. The hook makes the
 # check the commit's own precondition, whatever the shell around it says.
 #
-# The tree checked must be the commit made: unstaged changes to tracked files
-# are set aside while it runs and put back after (see below).
+# The tree checked must be the commit made: unstaged changes to tracked files,
+# and untracked files, are set aside while it runs and put back after.
 #
 # Escape hatch for a genuine emergency, used knowingly:
 #     SKIP_PREFLIGHT=1 git commit
@@ -31,12 +31,7 @@ cd "$root"
 # framework does. The patch is kept under .git/ until it is applied again; if
 # that fails, it is left there and named.
 patch=""
-if ! git diff --quiet; then
-    patch="$(git rev-parse --git-dir)/pre-commit-unstaged-$$.patch"
-    git diff --binary > "$patch"
-    git checkout -- .
-    echo "pre-commit: checking the staged tree; unstaged changes set aside in $patch" >&2
-fi
+aside=""
 restore() {
     if [ -n "$patch" ]; then
         if git apply --whitespace=nowarn "$patch"; then
@@ -45,8 +40,36 @@ restore() {
             echo "pre-commit: could not put back the unstaged changes; they are in $patch" >&2
         fi
     fi
+    if [ -n "$aside" ]; then
+        if (cd "$aside" && find . -type f -print0 | while IFS= read -r -d '' file; do
+                mkdir -p "$root/$(dirname "$file")" && mv "$file" "$root/$file" || exit 1
+            done); then
+            rm -rf "$aside"
+        else
+            echo "pre-commit: could not put back the untracked files; they are in $aside" >&2
+        fi
+    fi
 }
 trap restore EXIT
+if ! git diff --quiet; then
+    patch="$(git rev-parse --git-dir)/pre-commit-unstaged-$$.patch"
+    git diff --binary > "$patch"
+    git checkout -- .
+    echo "pre-commit: checking the staged tree; unstaged changes set aside in $patch" >&2
+fi
+# Untracked files are set aside too, under .git/, and moved back after: one
+# the commit does not hold is not in the tree it makes (until 2026-11-29 a new
+# test file stayed while the change that included it was set aside, and the
+# panic-path gate read it as library code).
+untracked=$(git ls-files --others --exclude-standard -z | tr '\0' '\n')
+if [ -n "$untracked" ]; then
+    aside="$(git rev-parse --git-dir)/pre-commit-untracked-$$"
+    while IFS= read -r file; do
+        mkdir -p "$aside/$(dirname "$file")"
+        mv "$file" "$aside/$file"
+    done <<< "$untracked"
+    echo "pre-commit: untracked files set aside in $aside" >&2
+fi
 RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-$(tr -d '[:space:]' < "$root/.github/ci-stable.txt")} \
 PREFLIGHT_VERDICT="$root/target/preflight/pre-commit.json" \
     "$root/scripts/preflight.sh" --quick

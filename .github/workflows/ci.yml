@@ -368,6 +368,7 @@ jobs:
         run: |
           python3 scripts/ci/test_pre_push.py
           python3 scripts/ci/test_commit_sh.py
+          python3 scripts/ci/test_pre_commit.py
           python3 scripts/lib/nextest_counts.py --self-test
           python3 scripts/ci/check_leg_reports.py --self-test
           python3 scripts/ci/gate_command.py --self-test
