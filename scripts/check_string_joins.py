@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+STRING = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\\?$)')
 JOINED = re.compile(r"[\w,.;:)`'] {8,}[\w(`]")
 
 
@@ -34,19 +34,26 @@ def hits(text: str) -> list[tuple[int, str]]:
     for n, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("//"):
             continue
-        for literal in STRING.findall(line):
-            if JOINED.search(literal):
-                out.append((n, literal[:100]))
+        # A literal on the line, or one that runs on to a `\` continuation;
+        # a line that ends in one is inside a string throughout.
+        literals = STRING.findall(line)
+        if line.rstrip().endswith("\\"):
+            literals.append(line.strip())
+        if any(JOINED.search(literal) for literal in literals):
+            out.append((n, line.strip()[:100]))
     return out
 
 
 def self_test() -> int:
     bad = '    "provides its own turn claims and                      fences its writes"\n'
+    first = '    "provides its own turn claims and                      fences its writes \\\n     more"\n'
+    middle = '    "a \\\n     second line and                      third line \\\n     end"\n'
     good = '    "provides its own turn claims and \\\n     fences its writes"\n'
     table = '    println!("  [ok]        {:<58} {detail}", label);\n'
     comment = '    // "a         b"\n'
-    ok = len(hits(bad)) == 1 and not hits(good) and not hits(comment) and not hits(table)
-    print(f"check_string_joins self-test: {'4 of 4 passed' if ok else 'FAIL'}")
+    ok = (len(hits(bad)) == 1 and len(hits(first)) == 1 and len(hits(middle)) == 1 and not hits(good)
+          and not hits(comment) and not hits(table))
+    print(f"check_string_joins self-test: {'6 of 6 passed' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 
