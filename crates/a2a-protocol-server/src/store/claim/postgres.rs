@@ -6,6 +6,9 @@
 //! [`TurnClaimStore`] in PostgreSQL, in the task store's own database: the
 //! fence in each task write reads this table.
 
+#[path = "postgres_release.rs"]
+mod release;
+
 use std::time::Duration;
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -286,6 +289,10 @@ impl TurnClaimStore for PostgresTurnClaims {
             }
             Ok(())
         })
+    }
+
+    fn release_unless_ended<'a>(&'a self, token: &'a str) -> Fut<'a, super::ClaimRelease> {
+        Box::pin(release::unless_ended(self, token))
     }
 
     fn renew<'a>(

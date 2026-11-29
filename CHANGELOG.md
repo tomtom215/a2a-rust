@@ -299,9 +299,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frees this replica's turn claims so other replicas can take the tasks at
   once. A turn that had stored its task's ending but not yet logged it then
   had its append refused, and the claim that would have told the reaper to
-  finish it was already gone. Shutdown now reads each task again after
-  freeing its claim and leaves a claim behind any that has ended, which the
-  reaper completes; a task still running is freed at once, as before.
+  finish it was already gone. Now a claim is released unless its task is
+  stored ended, in one atomic step (`TurnClaimStore::release_unless_ended`,
+  new and defaulted; the SQL stores implement it): a claim behind an ended
+  task is kept, the turn can still append its ending, and the reaper
+  completes what is left. A store that cannot decide (the in-memory claims)
+  releases, reads the task again and leaves a claim behind one that ended. A
+  task still running is freed at once, as before.
+- **A cancel of a task no turn runs records its owed ending before it writes
+  `canceled`** (ENG-07), so an error or a stop between the write and the
+  announce no longer leaves an ended task whose ending nothing completes.
 - **A webhook delivery the push outbox could not record keeps its delivery
   id.** When the outbox refused a write, the deliveries were sent from
   memory with no `A2A-Delivery-Id` of their own, so a later repeat of the

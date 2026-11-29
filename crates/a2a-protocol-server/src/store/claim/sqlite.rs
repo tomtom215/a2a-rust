@@ -92,6 +92,21 @@ const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_ta
       AND c.expires_at_ms < ?1
     ORDER BY c.expires_at_ms LIMIT ?2";
 
+/// The claim `?1` names, deleted unless its task is stored ended: one
+/// statement, and `SQLite` runs one writer at a time, so no terminal write
+/// lands between the check and the delete (`TurnClaimStore::release_unless_ended`).
+const RELEASE_UNLESS_ENDED_PLAIN_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
+    AND NOT EXISTS (SELECT 1 FROM tasks t
+        WHERE a2a_task_claims.scope = '' AND t.id = a2a_task_claims.task_id
+          AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
+                          'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
+
+const RELEASE_UNLESS_ENDED_TENANT_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
+    AND NOT EXISTS (SELECT 1 FROM tenant_tasks t
+        WHERE t.tenant_id = a2a_task_claims.scope AND t.id = a2a_task_claims.task_id
+          AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
+                          'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
+
 /// Turn claims in a SQLite table, `a2a_task_claims`.
 #[derive(Debug, Clone)]
 pub struct SqliteTurnClaims {
@@ -222,6 +237,42 @@ impl TurnClaimStore for SqliteTurnClaims {
                 steering::forget(&self.pool, token).await?;
             }
             Ok(())
+        })
+    }
+
+    fn release_unless_ended<'a>(&'a self, token: &'a str) -> Fut<'a, super::ClaimRelease> {
+        Box::pin(async move {
+            let Some(tasks) = self.tasks else {
+                return Ok(super::ClaimRelease::Unsupported);
+            };
+            let sql = match tasks {
+                super::ClaimedTasks::Plain => RELEASE_UNLESS_ENDED_PLAIN_SQL,
+                super::ClaimedTasks::Tenant => RELEASE_UNLESS_ENDED_TENANT_SQL,
+            };
+            let deleted = sqlx::query(sql)
+                .bind(token)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("release", &e))?
+                .rows_affected();
+            if deleted > 0 {
+                if self.steering_ready.initialized() {
+                    steering::forget(&self.pool, token).await?;
+                }
+                return Ok(super::ClaimRelease::Released);
+            }
+            // Nothing deleted: the claim was kept, or there was none.
+            let held: Option<(i64,)> =
+                sqlx::query_as("SELECT 1 FROM a2a_task_claims WHERE token = ?1")
+                    .bind(token)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| failed("release", &e))?;
+            Ok(if held.is_some() {
+                super::ClaimRelease::KeptEnded
+            } else {
+                super::ClaimRelease::Released
+            })
         })
     }
 

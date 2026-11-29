@@ -167,7 +167,22 @@ impl RequestHandler {
                     // `save` erased whatever another replica appended meanwhile —
                     // a history message, an artifact part. Every shipped store's
                     // delta keeps the terminal-state refusal.
+                    // No turn runs it here: claim it before the write, as
+                    // the record that its ending is owed. Held, it also says
+                    // no turn runs it anywhere (a turn holds its claim). Taken
+                    // after the write, an error or a kill between the two left
+                    // an ended task with nothing saying so (ENG07-D4, the
+                    // review of 2026-11-29). A stale one behind a task that
+                    // never ended (killed before the write) is the reaper's,
+                    // as a dead turn's claim is.
+                    let marker = match (&self.turn_claims, runs_here) {
+                        (Some(claims), false) => claims.mark_ending_owed(&task_id).await,
+                        _ => None,
+                    };
                     if let Err(e) = self.task_store.save_status_delta(&updated).await {
+                        if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
+                            claims.ending_told(token).await;
+                        }
                         return Err(match crate::store::TerminalStateConflict::from_error(&e) {
                             Some(_) => ServerError::TaskNotCancelable(task_id),
                             None => e.into(),
@@ -175,6 +190,10 @@ impl RequestHandler {
                     }
                     let remote = if runs_here {
                         None
+                    } else if marker.is_some() {
+                        // Ours: no live claim was held by any turn.
+                        self.publish_cancel(&task_id).await;
+                        Some(RemoteTurn::None)
                     } else {
                         self.publish_cancel(&task_id).await;
                         Some(self.request_remote_cancel(&task_id).await)
@@ -201,7 +220,9 @@ impl RequestHandler {
                         Some(RemoteTurn::Running) | None => false,
                     };
                     if unattended && final_task.status.state == TaskState::Canceled {
-                        self.announce_cancel(&final_task).await;
+                        self.announce_cancel(&final_task, marker).await;
+                    } else if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
+                        claims.ending_told(token).await;
                     }
 
                     Ok(final_task)
@@ -242,16 +263,13 @@ impl RequestHandler {
     /// `GetTask` and a polling subscriber read; the ending is owed to the log
     /// and the webhooks until told.
     ///
-    /// With turn claims, a claim row records that it is owed while it is
-    /// told, and stays if it was not, so the reaper completes it once the row
+    /// With turn claims, `marker` is the claim row `on_cancel_task` took
+    /// before its write, which records that the ending is owed while it is
+    /// told and stays if it was not, so the reaper completes it once the row
     /// is stale (ENG07-D4). Until 2026-11-29 a failure was only logged, and
     /// nothing later found the task. Without turn claims there is no reaper
     /// to find it, and the failure is only logged.
-    async fn announce_cancel(&self, task: &Task) {
-        let marker = match &self.turn_claims {
-            Some(claims) => claims.mark_ending_owed(&task.id).await,
-            None => None,
-        };
+    async fn announce_cancel(&self, task: &Task, marker: Option<String>) {
         let event = a2a_protocol_types::events::StreamResponse::StatusUpdate(
             a2a_protocol_types::events::TaskStatusUpdateEvent::new(
                 task.id.clone(),

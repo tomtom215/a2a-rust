@@ -15,15 +15,23 @@ impl RequestHandler {
     /// running then has its next write refused, as after a takeover.
     ///
     /// A turn that stored its task's ending before the release may not have
-    /// logged or announced it yet, and its fenced writes are refused from
-    /// then on, its `keep_for_repair` included in effect: the row it would
-    /// have kept is gone. So each task is read again once its claim is
-    /// released, and one found ended is left an owed-ending claim
-    /// ([`mark_ending_owed`](super::TurnClaims::mark_ending_owed)), which the
-    /// reaper completes once it is stale, or releases if the log already ends
-    /// with it (ENG07-D7, 2026-11-29). Read after the release, the state is
-    /// final for this replica's turn: its later terminal write is fenced out.
-    /// A task that cannot be read is marked too.
+    /// logged or announced it yet, and once its claim is gone its fenced
+    /// writes are refused, and the row that said the ending is owed with it.
+    /// So the claim is released unless its task is stored ended, in one
+    /// atomic step ([`TurnClaimStore::release_unless_ended`](crate::store::TurnClaimStore::release_unless_ended)):
+    /// a claim behind an ended task is kept, the turn can still append its
+    /// ending under it, and the reaper completes what is left once it is
+    /// stale. A process killed at any point leaves the claim or no claim
+    /// behind a task that had not ended; there is no step between them
+    /// (ENG07-D7, the review of 2026-11-29).
+    ///
+    /// A store that cannot decide (no task table: the in-memory claims)
+    /// releases, reads the task again, and leaves an owed-ending claim
+    /// ([`mark_ending_owed`](super::TurnClaims::mark_ending_owed)) behind one
+    /// found ended or unreadable. Read after the release, the state is final
+    /// for this replica's turn, whose later terminal write is fenced out.
+    /// Such a store is process-local, so a process killed between the two
+    /// steps loses the claims with it.
     pub(crate) async fn release_turn_claims(&self, budget: Duration) {
         let Some(claims) = &self.turn_claims else {
             return;
@@ -31,6 +39,17 @@ impl RequestHandler {
         let held: Vec<(String, super::Held)> = claims.held().drain().collect();
         let release = async {
             for (token, held) in &held {
+                match claims.store.release_unless_ended(token).await {
+                    Ok(crate::store::ClaimRelease::Unsupported) => {}
+                    Ok(_) => continue,
+                    Err(_e) => {
+                        trace_warn!(
+                            error = %_e,
+                            "turn claim not released at shutdown; its task waits for it to expire"
+                        );
+                        continue;
+                    }
+                }
                 if let Err(_e) = claims.store.release(token).await {
                     trace_warn!(
                         error = %_e,

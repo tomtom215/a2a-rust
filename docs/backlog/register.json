@@ -9548,7 +9548,7 @@
    "by": "its test, failing first (no claim row recorded the owed ending)"
   },
   "verification": "executed",
-  "note": "Found by ENG-07's read-only trace; reproduced and fixed 2026-11-29 on SQLite: with turn claims the cancel holds an unrenewed claim while it tells the ending and keeps it on failure, so the reaper's finish_ended completes it. Residual, CONJECTURED: a process death between the Canceled write and the claim leaves no record (the window is two store calls); without turn claims there is no reaper and the failure is only logged. Not run on PostgreSQL."
+  "note": "Found by ENG-07's read-only trace; reproduced and fixed 2026-11-29 on SQLite: with turn claims the cancel holds an unrenewed claim while it tells the ending and keeps it on failure, so the reaper's finish_ended completes it. Residual, CONJECTURED: a process death between the Canceled write and the claim leaves no record (the window is two store calls); without turn claims there is no reaper and the failure is only logged. Not run on PostgreSQL. Review of 2026-11-29: the marker was taken after the Canceled write, so an error or a kill between them lost it (owed_cancel::a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed, failing first). Now taken before the write; held, it also shows no turn holds the task."
  },
  {
   "id": "ENG07-D5",
@@ -9632,6 +9632,10 @@
    {
     "path": "crates/a2a-protocol-server/src/handler/claims/shutdown.rs",
     "anchor": "release_turn_claims"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/claim/mod.rs",
+    "anchor": "fn release_unless_ended<"
    }
   ],
   "sources": [],
@@ -9639,7 +9643,7 @@
    "commit": null,
    "test": {
     "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/owed_shutdown.rs",
-    "name": "a_turn_whose_ending_shutdown_cut_off_is_completed_by_the_reaper"
+    "name": "a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper"
    }
   },
   "last_verified": {
@@ -9648,7 +9652,7 @@
    "by": "its test, failing first (no claim row recorded the owed ending)"
   },
   "verification": "executed",
-  "note": "Found by ENG-07's read-only trace; reproduced deterministically on SQLite 2026-11-29: a turn that stored its ending before shutdown's release has its append refused by the fence (the claim row is gone), and its keep_for_repair keeps nothing. Fixed: shutdown reads each task again after the release and leaves an owed-ending claim behind any that is ended or unreadable; a running task's claim is still freed at once. Not run on PostgreSQL."
+  "note": "Found by ENG-07's read-only trace; reproduced deterministically on SQLite 2026-11-29: a turn that stored its ending before shutdown's release has its append refused by the fence (the claim row is gone), and its keep_for_repair keeps nothing. Fixed: shutdown reads each task again after the release and leaves an owed-ending claim behind any that is ended or unreadable; a running task's claim is still freed at once. Not run on PostgreSQL. Review of 2026-11-29: the release then the marker left a window a kill fell into. Now one atomic step on the SQL stores (release_unless_ended: SQLite one DELETE; PostgreSQL the claim row locked FOR UPDATE before the task is read), tested on all four SQL stores in both orders and, on PostgreSQL, with a fenced terminal write held open (the release waits, then keeps the claim; without the lock the test fails). The two-step path remains for stores that cannot decide (in-memory, process-local)."
  },
  {
   "id": "ENG07-D8",

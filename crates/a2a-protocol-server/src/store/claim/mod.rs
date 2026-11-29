@@ -70,8 +70,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use a2a_protocol_types::error::{A2aError, A2aResult, ErrorCode};
-use a2a_protocol_types::task::TaskId;
+use a2a_protocol_types::error::A2aResult;
 
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres;
@@ -84,8 +83,22 @@ mod sqlite_steering;
 #[cfg(feature = "postgres")]
 pub(crate) mod upgrade;
 
+mod lost;
 mod memory;
+pub use lost::{CLAIM_LOST_MARKER, ClaimLost};
 pub use memory::InMemoryTurnClaims;
+
+/// What [`TurnClaimStore::release_unless_ended`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClaimRelease {
+    /// The claim is gone: released now, or it held no claim.
+    Released,
+    /// Its task is stored ended: the claim is kept, to expire.
+    KeptEnded,
+    /// The store cannot decide; nothing was changed.
+    Unsupported,
+}
 #[cfg(test)]
 use memory::{live, swept};
 #[cfg(feature = "postgres")]
@@ -165,6 +178,26 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     ///
     /// The storage's.
     fn release<'a>(&'a self, token: &'a str) -> Fut<'a, ()>;
+
+    /// Deletes the claim `token` names unless its task is stored ended, in one
+    /// atomic step (ENG07-D7): a claim behind a finished task is the record
+    /// that its ending may still be owed, which the reaper's
+    /// [`ended_unreleased`](Self::ended_unreleased) completes, so it is kept;
+    /// a claim behind a task still running is released, and the turn's later
+    /// writes, fenced by it, are refused. No terminal write lands between the
+    /// check and the delete. Shutdown frees a replica's claims this way.
+    ///
+    /// The default answers [`ClaimRelease::Unsupported`] and changes nothing:
+    /// a store with no task table to look in cannot decide, and the caller
+    /// releases and checks in two steps. The SQL stores override it.
+    ///
+    /// # Errors
+    ///
+    /// The storage's.
+    fn release_unless_ended<'a>(&'a self, token: &'a str) -> Fut<'a, ClaimRelease> {
+        let _ = token;
+        Box::pin(async { Ok(ClaimRelease::Unsupported) })
+    }
 
     /// Extends the claims among `tokens` that `owner` still holds to `ttl`
     /// from now, and reports each one. A token missing from the answer was
@@ -362,53 +395,6 @@ pub(crate) enum ClaimedTasks {
     Plain,
     /// `tenant_tasks`, scoped by `tenant_id`.
     Tenant,
-}
-
-/// The marker a [`ClaimLost`] error carries in its `data`.
-pub const CLAIM_LOST_MARKER: &str = "turnClaimLost";
-
-/// A turn's write was refused because its claim on the task was taken over:
-/// another replica runs the task now. See the [module documentation](self).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ClaimLost {
-    /// The task the refused write named.
-    pub task_id: TaskId,
-}
-
-impl ClaimLost {
-    /// The refusal of a write to `task_id`.
-    #[must_use]
-    pub const fn new(task_id: TaskId) -> Self {
-        Self { task_id }
-    }
-
-    /// The error a store returns for it: `InternalError`, with the task in
-    /// `data` under [`CLAIM_LOST_MARKER`].
-    #[must_use]
-    pub fn into_error(self) -> A2aError {
-        A2aError::with_data(
-            ErrorCode::InternalError,
-            format!(
-                "task {} is now run by another replica; this turn's write was refused",
-                self.task_id
-            ),
-            serde_json::json!({ CLAIM_LOST_MARKER: { "taskId": self.task_id.0 } }),
-        )
-    }
-
-    /// The refusal `err` reports, if it is one.
-    #[must_use]
-    pub fn from_error(err: &A2aError) -> Option<Self> {
-        let body = err.data.as_ref()?.get(CLAIM_LOST_MARKER)?;
-        Some(Self::new(TaskId::new(body.get("taskId")?.as_str()?)))
-    }
-}
-
-impl From<ClaimLost> for A2aError {
-    fn from(lost: ClaimLost) -> Self {
-        lost.into_error()
-    }
 }
 
 /// The token of the turn whose write is being made, if the write is made

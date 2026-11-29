@@ -50,6 +50,8 @@ fn down() -> A2aError {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Fault {
     TaskRead,
+    /// The task read after this many more succeed.
+    LaterTaskRead(usize),
     LogRead,
     Append,
 }
@@ -58,6 +60,10 @@ pub(super) enum Fault {
 pub(super) struct Faulty {
     pub(super) inner: Arc<SqliteTaskStore>,
     pub(super) fault: Mutex<Option<Fault>>,
+    /// Hand out the SQLite claims behind a store that cannot release
+    /// conditionally (`release_unless_ended`'s default), as the in-memory
+    /// claims are: what a handler built after it is set takes.
+    pub(super) undecided_claims: AtomicBool,
 }
 
 impl Faulty {
@@ -90,6 +96,16 @@ impl TaskStore for Faulty {
         self.inner.try_save_artifact_delta(t, delta)
     }
     fn get<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<Task>> {
+        {
+            let mut fault = self.fault.lock().unwrap();
+            if let Some(Fault::LaterTaskRead(n)) = *fault {
+                *fault = if n == 0 {
+                    Some(Fault::TaskRead)
+                } else {
+                    Some(Fault::LaterTaskRead(n - 1))
+                };
+            }
+        }
         if self.trips(Fault::TaskRead) {
             return Box::pin(async { Err(down()) });
         }
@@ -114,7 +130,11 @@ impl TaskStore for Faulty {
         true
     }
     fn turn_claims(&self) -> Option<Arc<dyn TurnClaimStore>> {
-        self.inner.turn_claims()
+        let inner = self.inner.turn_claims()?;
+        if self.undecided_claims.load(Ordering::SeqCst) {
+            return Some(Arc::new(super::owed_shutdown::Undecided(inner)));
+        }
+        Some(inner)
     }
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self.trips(Fault::Append) {
@@ -278,6 +298,7 @@ pub(super) async fn rig_with(state: TaskState, left_claim: bool) -> Rig {
     let store = Arc::new(Faulty {
         inner: sqlite,
         fault: Mutex::new(None),
+        undecided_claims: AtomicBool::new(false),
     });
     let id = format!("left-{}", uuid::Uuid::new_v4());
     store.save(&task(&id, state)).await.unwrap();

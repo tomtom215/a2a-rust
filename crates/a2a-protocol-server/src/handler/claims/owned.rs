@@ -81,7 +81,10 @@ impl TurnClaim {
 impl TurnClaims {
     /// Takes a claim on `task_id` that nothing renews and no turn holds, as
     /// the record that its ending is owed, before something other than a
-    /// turn tells that ending (an unattended `CancelTask`, ENG07-D4). Told,
+    /// turn writes that ending and tells it (an unattended `CancelTask`,
+    /// ENG07-D4: taken before its terminal write, so no step lies between
+    /// the write and the record). Held, it also shows that no turn held the
+    /// task's claim when it was taken. Told,
     /// the caller hands the token to [`ending_told`](Self::ending_told); not
     /// told, it keeps the row, which goes stale after the time to live, and
     /// the reaper's `finish_ended` completes the ending, as it does for a

@@ -96,3 +96,51 @@ async fn an_unattended_cancel_told_leaves_no_claim() {
     assert!(rig.claim_free().await, "a told ending keeps no marker");
     remove_sqlite(&rig.path);
 }
+
+/// The cancel stored `canceled` and then failed before it announced (the
+/// read after its write refused, as a process killed there would stop): the
+/// ending must still be recorded as owed, and the reaper completes it. Until
+/// 2026-11-29 the record was taken after the write (ENG07-D4's first fix),
+/// and an error or a kill between the two left an ended task with nothing
+/// saying its ending was owed (the review of 2026-11-29).
+#[tokio::test]
+async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let handler = RequestHandlerBuilder::new(Cancelable)
+        .without_agent_card()
+        .with_task_store_arc(std::sync::Arc::clone(&rig.store) as std::sync::Arc<dyn TaskStore>)
+        .with_turn_claim_timing(HANDLER_TTL, Duration::from_secs(1))
+        .build()
+        .expect("builds");
+    // The cancel's reads: before, after the cancel hook, and after its write.
+    *rig.store.fault.lock().unwrap() = Some(Fault::LaterTaskRead(2));
+    let answer = handler
+        .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
+        .await;
+    assert!(
+        answer.is_err(),
+        "the read after the write failed: {answer:?}"
+    );
+    assert_eq!(
+        rig.store
+            .inner
+            .get(&a2a_protocol_types::task::TaskId::new(rig.id.as_str()))
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .state,
+        TaskState::Canceled,
+        "the write landed"
+    );
+    assert!(
+        !rig.claim_free().await,
+        "nothing records that the cancel's ending is owed"
+    );
+    tokio::time::sleep(HANDLER_TTL + Duration::from_millis(1300)).await;
+    rig.reaper.look().await;
+    let logged = rig.ending().await;
+    assert_eq!(logged.len(), 1, "the ending is appended once: {logged:?}");
+    assert!(rig.claim_free().await);
+    remove_sqlite(&rig.path);
+}
