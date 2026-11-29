@@ -19,10 +19,8 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-29: branch `claude/eager-knuth-smdpk4`. Pushed on the maintainer's instruction at `ff4efa3d`; the commits
-after it, to `cd8d6514`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
-CI's workspace clippy fails (`a2140519` fixes it) and so does its PostgreSQL job (`84167947`). No pull request and
-no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
+**2026-11-29: branch `claude/eager-knuth-smdpk4`, pushed on the maintainer's instruction with the commit that last
+changed this file (the earlier push was `ff4efa3d`). No pull request and no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
 review's packet, and which packages carry each item:
 [`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md). What is open:
 [`backlog/register.json`](backlog/register.json) (`python3 scripts/check_backlog.py`), not this file.
@@ -54,13 +52,34 @@ review's packet, and which packages carry each item:
     D6, so `CancelTask` no longer waits for the webhook; a turn that lost its claim not releasing the task's
     lease, D8, partial: closing it fully needs a lease generation, a schema migration), and D9 a documentation
     correction (the kept claim, not the lease, records an owed ending once the task is stored ended);
-  - found while verifying: CI's workspace clippy red since `05eea6ef`; CI's PostgreSQL script missing a
+  - the maintainer's decisions of 2026-11-29 (`docs/decisions.md`), carried out: ENG07-D8 closed fully, a lease
+    grant has a generation (SQLite and PostgreSQL migrations, interrupted migration, mixed versions and rollback
+    qualified on both stores; the Production profile refuses a store that does not fence its grants, `ed1b9568`);
+    X3-9's durability obligation under DurableProduction (the memory fallback keeps a delivery the outbox refused
+    until the outbox takes it, same id), D6's lane qualified (bounded waiting, saturation, shutdown), DVX-10's
+    conditions (`with_bearer_auth` never weakens a requirement; a shared store keeps the first handler's metrics)
+    (`15814fec`); the D4 and D7 crash windows closed (`TurnClaimStore::release_unless_ended`; the owed marker taken
+    before the Canceled write, `4632df75`), with the reaper scenarios run on PostgreSQL too (`dbffdd6a`);
+  - the killed-replica test's load-sensitive failure separated: fixture defects fixed, and a product defect
+    reproduced and fixed, the SQLite outbox's deferred transaction failing with SQLITE_BUSY (5) and
+    SQLITE_BUSY_SNAPSHOT (517) under a concurrent writer, now `BEGIN IMMEDIATE` (`1adcaac5`; X3-10 revised,
+    X3-11);
+  - the pre-commit hook verifying a detached-worktree snapshot of the index, leaving the working tree untouched,
+    and tested through `git commit` itself (`aba83764`); `run_postgres_suites.py` defaulting `PGSSLMODE=disable`;
+  - found while verifying: CI's workspace clippy red again, 43 `large_futures` errors from one inline fold that
+    only a workspace build's feature unification pushes past the bound (`fd2413d7`; per-crate clippy had passed);
+    CI's workspace clippy red since `05eea6ef`; CI's PostgreSQL script missing a
     `#[path]`-included module; the pre-commit hook judging untracked files the commit does not hold; register
     citations FND-10's move broke (now `check_backlog` is in the quick tier, which the hook runs); the outbox's
     memory fallback sending without a delivery id (X3-9) and the killed-replica tests hanging when a pass ended
     short of its kill point (X3-10), both found as a load-dependent failure of one test (2 of 32, then 1 of 64,
     under 16 parallel jobs; 0 of 128 after).
 - **Verification of record** (Rust 1.100.0, PostgreSQL 16, `CARGO_PROFILE_DEV_DEBUG=0` as CI):
+  - at `fd2413d7`'s tree: the server crate, all features, 5262 of 5262 (nextest); every clippy command of
+    `ci.yml`'s clippy job, 14, each exiting 0. At `1adcaac5`'s tree: the rest of the workspace, all features, 2970 of
+    2970; CI's PostgreSQL script 15 targets and 38 modules each running at least one, exit 0 (run with
+    `PGSSLMODE` unset, relying on the new default); `scripts/ci/test_pre_commit.py` 9 of 9 at `aba83764`. The
+    preflight default tier was not run this round;
   - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
     default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
     there (fixed in `a2140519`, both commands exiting 0 after);
@@ -83,13 +102,12 @@ review's packet, and which packages carry each item:
 
 ### First, next
 
-1. The maintainer: push (two commits fix CI on the pushed branch), then a hosted run: a pull request with the
-   `mutation-test` label, or `gh workflow run ci.yml --ref claude/eager-knuth-smdpk4`. Commits are the
-   maintainer's, one sign-off, not cryptographically signed.
+1. A hosted run: a pull request with the `mutation-test` label, or `gh workflow run ci.yml --ref
+   claude/eager-knuth-smdpk4`. Commits are the maintainer's, one sign-off, not cryptographically signed.
 2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
-3. The maintainer's review of two changed test assertions (`40426d3a`: the outbox's memory fallback now
-   sends a delivery id; `875262e6`: `CancelTask` no longer waits for the webhook) and a decision on `ENG07-D8`'s
-   lease generation. Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
+3. ENG-07 steps 2 to 6 (lifecycle consolidation, as the maintainer's directive of 2026-11-29 frames it: no second
+   lifecycle framework); reconciling N1 to N7; `scripts/preflight.sh` choosing the pinned toolchain itself rather
+   than refusing another. Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
 
 ### Environment facts that still hold
 
