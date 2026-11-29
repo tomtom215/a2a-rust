@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 93 fixed, 1 stale. The 183 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 284 rows: 81 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 97 fixed, 1 stale. The 183 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)

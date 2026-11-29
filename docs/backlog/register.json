@@ -5896,7 +5896,7 @@
     "anchor": "idna>=3.15"
    },
    {
-    "path": "docs/handoff.md",
+    "path": "docs/decisions.md",
     "anchor": "the alerts API is not readable from a session"
    }
   ],
@@ -6567,19 +6567,19 @@
     "anchor": "## Now"
    },
    {
-    "path": "docs/handoff.md",
+    "path": "docs/handoff-history.md",
     "anchor": "since `e089619c`, 2026-11-11, the harness is a path dependency"
    },
    {
-    "path": "docs/handoff.md",
+    "path": "docs/decisions.md",
     "anchor": "The branch `claude/nifty-gauss-acarbw` (2026-11-11), your calls"
    },
    {
-    "path": "docs/handoff.md",
+    "path": "docs/decisions.md",
     "anchor": "Pull request #203 (2026-11-09), your calls"
    },
    {
-    "path": "docs/handoff.md",
+    "path": "docs/decisions.md",
     "anchor": "One decision for the maintainer: the"
    },
    {
@@ -9275,5 +9275,129 @@
   },
   "verification": "executed",
   "note": "The 2026-11-29 source review of ff4efa3d, item 7."
+ },
+ {
+  "id": "ENG07-D2",
+  "aliases": [],
+  "title": "A blocking send whose terminal event the store refused (another replica's CancelTask stored the ending first) logged and audited the refused ending, and never logged or announced the stored one",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs",
+    "anchor": "async fn end_here("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector_ending_tests.rs",
+    "name": "a_refused_ending_is_replaced_in_the_log_and_the_webhook_hears_the_stored_one"
+   }
+  },
+  "last_verified": {
+   "commit": "a2140519",
+   "date": "2026-11-29",
+   "by": "its test, failing first"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's lifecycle trace (a read-only trace, 2026-11-29); reproduced before the fix."
+ },
+ {
+  "id": "ENG07-D3",
+  "aliases": [],
+  "title": "The blocking path logged an ending before recording it in the outbox: a replica that died between the two left a log that ends the task and webhooks never told (the order N06 fixed on the other paths)",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs",
+    "anchor": "async fn end_here("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector_ending_tests.rs",
+    "name": "an_ending_is_in_the_outbox_before_it_is_in_the_log"
+   }
+  },
+  "last_verified": {
+   "commit": "a2140519",
+   "date": "2026-11-29",
+   "by": "its test, failing first"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's lifecycle trace (a read-only trace, 2026-11-29); reproduced before the fix."
+ },
+ {
+  "id": "ENG07-D11",
+  "aliases": [],
+  "title": "An error in a blocking send's stream stored the task failed and neither logged nor announced the ending; the request's buffered deliveries were dropped with the error",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs",
+    "anchor": "async fn end_here("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector_ending_tests.rs",
+    "name": "an_error_in_the_stream_is_an_ending_logged_and_announced"
+   }
+  },
+  "last_verified": {
+   "commit": "a2140519",
+   "date": "2026-11-29",
+   "by": "its test, failing first"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's lifecycle trace (a read-only trace, 2026-11-29); reproduced before the fix."
+ },
+ {
+  "id": "X3-8",
+  "aliases": [],
+  "title": "scripts/run_postgres_suites.py named a #[path]-included test file by its file name (store::task_store::parked_tests), so its filter matched nothing and the PostgreSQL job refused it as running no test",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "artifact": {
+    "path": "scripts/run_postgres_suites.py",
+    "anchor": "included with `#[path = \"file.rs\"] mod name;`",
+    "kind": "check"
+   }
+  },
+  "last_verified": {
+   "commit": "a2140519",
+   "date": "2026-11-29",
+   "by": "run_postgres_suites.py, ran no test before, 125 passed after"
+  },
+  "verification": "executed",
+  "note": "Found by running CI's PostgreSQL job locally on 2026-11-29."
  }
 ]

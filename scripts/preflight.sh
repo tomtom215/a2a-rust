@@ -386,6 +386,7 @@ tier_quick() {
     require_ci_gate 'python3 scripts/check_feature_tables.py'
     require_ci_gate './scripts/check_lockfiles.sh'
     require_ci_gate 'python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py'
+    require_ci_gate 'python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py'
 }
 
 tier_default() {
@@ -396,9 +397,7 @@ tier_default() {
     require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features sqlite -- -D warnings'
     require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features postgres -- -D warnings'
     require_ci_gate 'scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features'
-    # With no default features too: an import used only under a default
-    # feature is dead without it, and `-D warnings` fails that build, which
-    # the all-features run cannot see (730c26bf; E5 of the 2026-11-27 review).
+    # No default features: an import only a default feature uses is dead there (730c26bf).
     require_ci_gate 'scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features'
     require_ci_gate 'cargo test --doc --workspace --all-features'
 }

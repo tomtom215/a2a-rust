@@ -225,6 +225,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A blocking send's ending reaches the log and the webhooks as the store
+  holds it** (ENG-07). A terminal event the store refused, because another
+  replica's `CancelTask` had stored the ending, was logged and audited as
+  sent, and the stored ending was never logged or announced; now a terminal
+  event is logged once the store has ruled, and the stored ending takes the
+  refused one's place, as the streaming path already did. An error in a
+  blocking send's stream fails the task and is now logged and announced like
+  any ending, and the request's earlier deliveries are no longer dropped
+  with it. With a push outbox, a blocking send's ending is recorded in the
+  outbox before it is logged, as on every other path.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;
