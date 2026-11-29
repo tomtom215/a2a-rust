@@ -177,6 +177,8 @@ async fn record_with_ids(
     if rows.is_empty() {
         return Recorded::NoSubscribers;
     }
+    // Kept for a delivery from memory, which carries each row's id.
+    let unrecorded = rows.clone();
     match outboxed
         .outbox
         .record(rows, lanes.limits.push_queue_capacity)
@@ -195,20 +197,7 @@ async fn record_with_ids(
                 error = %_err,
                 "the push outbox did not take these deliveries; delivering them from memory"
             );
-            let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
-            for event in events {
-                super::deliver_to_every_config(
-                    task_id,
-                    &*lanes.sender,
-                    &configs,
-                    event,
-                    lanes.limits.push_delivery_timeout,
-                    configs.len(),
-                    &*lanes.metrics,
-                    timeout_label,
-                )
-                .await;
-            }
+            super::from_memory::deliver(lanes, task_id, &configs, &unrecorded).await;
             Recorded::FromMemory
         }
     }

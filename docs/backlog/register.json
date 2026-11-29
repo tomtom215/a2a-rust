@@ -9401,6 +9401,60 @@
   "note": "Found by running CI's PostgreSQL job locally on 2026-11-29."
  },
  {
+  "aliases": [],
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "id": "X3-9",
+  "title": "A push delivery the outbox refused was delivered from memory with no delivery id, so a later repeat of the same ending through the outbox reached the webhook as a second event",
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/tests/outbox/faults.rs",
+    "name": "an_ending_delivered_from_memory_keeps_its_derived_id"
+   }
+  },
+  "last_verified": {
+   "commit": "23770548",
+   "date": "2026-11-29",
+   "by": "its test, failing first (left: None); the killed-replica outbox test 0 of 128 under load after, 2 of 32 before"
+  },
+  "verification": "executed",
+  "note": "Found 2026-11-29 by sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id failing 2 of 32 runs under 16 parallel jobs: the ending sent twice, once without an id. Each row is now delivered from memory under its own id."
+ },
+ {
+  "aliases": [],
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "id": "X3-10",
+  "title": "The killed-replica tests waited on the kill point with no deadline: a doomed pass that ended without reaching it (a store call refused under load) left the test hanging until nextest killed it at 60 seconds",
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/persistent/killed/outbox.rs",
+    "name": "sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id"
+   }
+  },
+  "last_verified": {
+   "commit": "23770548",
+   "date": "2026-11-29",
+   "by": "repeat runs under 16 parallel jobs on 4 CPUs: 1 of 64 timed out before, 0 of 128 after"
+  },
+  "verification": "executed",
+  "note": "Found 2026-11-29 as a timeout in two of three full server-crate runs. A pass that ends early now ends the attempt, and the kill point is set up again on fresh stores, at most five times."
+ },
+ {
   "id": "ENG07-D1",
   "aliases": [],
   "title": "Invalid transition (a move back to submitted): the blocking path refuses the event and writes nothing, the streaming path fails the task; fail_invalid_transition's comment says they agree",

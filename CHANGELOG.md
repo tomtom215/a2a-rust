@@ -253,6 +253,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finish it was already gone. Shutdown now reads each task again after
   freeing its claim and leaves a claim behind any that has ended, which the
   reaper completes; a task still running is freed at once, as before.
+- **A webhook delivery the push outbox could not record keeps its delivery
+  id.** When the outbox refused a write, the deliveries were sent from
+  memory with no `A2A-Delivery-Id` of their own, so a later repeat of the
+  same ending through the outbox looked to the webhook like a second event.
+  Each is now sent under the id its outbox row was given, and an ending under
+  the id derived from it, which its repeat carries too.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;

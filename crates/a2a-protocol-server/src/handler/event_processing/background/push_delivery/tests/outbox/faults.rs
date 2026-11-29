@@ -112,47 +112,90 @@ async fn an_outbox_that_cannot_update_a_row_is_warned_about() {
     }
 }
 
-/// An outbox that will not take a delivery costs nothing more than the
-/// lanes did: it is delivered from memory, now.
-#[tokio::test(start_paused = true)]
-async fn an_outbox_that_refuses_a_record_is_delivered_from_memory() {
-    struct Refuses;
-    impl PushOutbox for Refuses {
-        fn record(&self, _: Vec<NewDelivery>, _: usize) -> OutboxFuture<'_, usize> {
-            Box::pin(async { Err(A2aError::internal("database is down")) })
-        }
-        fn claim<'a>(
-            &'a self,
-            _: &'a str,
-            _: usize,
-            _: Duration,
-        ) -> OutboxFuture<'a, Vec<crate::push::outbox::ClaimedDelivery>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-        fn complete(&self, _: i64) -> OutboxFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn retry_after<'a>(&'a self, _: i64, _: &'a str, _: Duration) -> OutboxFuture<'a, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn pending(&self) -> OutboxFuture<'_, usize> {
-            Box::pin(async { Ok(0) })
-        }
+/// An outbox that takes no row.
+struct Refuses;
+
+impl PushOutbox for Refuses {
+    fn record(&self, _: Vec<NewDelivery>, _: usize) -> OutboxFuture<'_, usize> {
+        Box::pin(async { Err(A2aError::internal("database is down")) })
     }
-    let mut s = setup(&["http://a.example.com/h"]).await;
-    let lanes = PushLanes::with_outbox(
+    fn claim<'a>(
+        &'a self,
+        _: &'a str,
+        _: usize,
+        _: Duration,
+    ) -> OutboxFuture<'a, Vec<crate::push::outbox::ClaimedDelivery>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn complete(&self, _: i64) -> OutboxFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn retry_after<'a>(&'a self, _: i64, _: &'a str, _: Duration) -> OutboxFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn pending(&self) -> OutboxFuture<'_, usize> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
+fn refusing(s: &Setup) -> PushLanes {
+    PushLanes::with_outbox(
         Arc::clone(&s.store) as Arc<dyn PushConfigStore>,
         Some(Arc::clone(&s.sender) as Arc<dyn PushSender>),
         HandlerLimits::default(),
         Arc::clone(&s.metrics) as Arc<dyn Metrics>,
         TaskTracker::new(),
         Some((Arc::new(Refuses) as Arc<dyn PushOutbox>, s.shutdown.clone())),
-    );
+    )
+}
+
+/// An outbox that will not take a delivery costs nothing more than the
+/// lanes did: it is delivered from memory, now, under the delivery id its
+/// row was given. Until 2026-11-29 it went with none (a sender then makes
+/// one up per attempt), so a repeat through the outbox later was, to the
+/// webhook, a second event.
+#[tokio::test(start_paused = true)]
+async fn an_outbox_that_refuses_a_record_is_delivered_from_memory() {
+    let mut s = setup(&["http://a.example.com/h"]).await;
+    let lanes = refusing(&s);
     lanes.push(
         &TaskId::new("t1"),
         &make_status_event("t1", TaskState::Working),
     );
     let seen = s.seen.recv().await.unwrap();
-    assert_eq!(seen.delivery_id, None, "from memory, no outbox row");
+    assert!(
+        seen.delivery_id.is_some(),
+        "from memory, under its row's id"
+    );
     assert_eq!(seen.state, TaskState::Working);
+}
+
+/// An ending the outbox refused is delivered from memory under the id
+/// derived from it, the id its later recording (the reaper completing an
+/// owed ending) gives it: the webhook can tell the two are one delivery.
+/// Found by `sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id`,
+/// which failed 2 of 32 runs under load with the ending sent twice, once
+/// without an id.
+#[tokio::test(start_paused = true)]
+async fn an_ending_delivered_from_memory_keeps_its_derived_id() {
+    let mut s = setup(&["http://a.example.com/h"]).await;
+    let lanes = refusing(&s);
+    let ending = make_status_event("t1", TaskState::Completed);
+    let recorded = lanes.record_now(&TaskId::new("t1"), &ending).await;
+    assert!(
+        recorded.is_some_and(|r| !r.is_durable()),
+        "a refused recording is not durable"
+    );
+    let seen = s.seen.recv().await.unwrap();
+    assert_eq!(seen.state, TaskState::Completed);
+    assert_eq!(
+        seen.delivery_id,
+        Some(super::super::super::delivery_ids::derived(
+            "",
+            None,
+            &TaskId::new("t1"),
+            "c0",
+            &ending
+        ))
+    );
 }

@@ -328,8 +328,9 @@ pub(super) fn wire_push(
 }
 
 /// Kills a replica at `at` with the outbox wired into both replicas, and
-/// checks what the webhook was sent once the survivor has finished.
-async fn killed_with_an_outbox(at: Point, stores: &Stores) {
+/// checks what the webhook was sent once the survivor has finished; `false`
+/// if the replica's pass ended before it reached `at`.
+async fn killed_with_an_outbox(at: Point, stores: &Stores) -> bool {
     let id = format!("parked-{}", uuid::Uuid::new_v4());
     subscribe(&stores.configs, &id).await;
     let (dead_sink, sink) = (Arc::new(Sink::default()), Arc::new(Sink::default()));
@@ -349,28 +350,36 @@ async fn killed_with_an_outbox(at: Point, stores: &Stores) {
         Role::Doomed => wire_push(reaper, stores, &dead_lanes, &dead_sink),
         Role::Survivor => wire_push(reaper, stores, &live_lanes, &sink),
     };
-    killed_at_wired(
+    if !killed_at_wired(
         at,
         Arc::clone(&stores.tasks),
         Arc::clone(&stores.leases),
         &id,
         &wire,
     )
-    .await;
+    .await
+    {
+        return false;
+    }
     delivered_once(stores, &sink, &id, at).await;
     assert!(
         dead_sink.0.lock().unwrap().is_empty(),
         "{at:?}: the dead replica delivered"
     );
+    true
 }
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id() {
     for at in POINTS {
-        let (url, path) = sqlite_database();
-        killed_with_an_outbox(at, &open(&url).await).await;
-        super::super::sqlite::remove(&path);
+        established(at, || async {
+            let (url, path) = sqlite_database();
+            let reached = killed_with_an_outbox(at, &open(&url).await).await;
+            super::super::sqlite::remove(&path);
+            reached
+        })
+        .await;
     }
 }
 
@@ -379,8 +388,12 @@ async fn sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id()
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn postgres_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id() {
     for at in POINTS {
-        let (url, schema) = postgres_database().await;
-        killed_with_an_outbox(at, &open(&url).await).await;
-        super::super::postgres::drop_schema(&schema).await;
+        established(at, || async {
+            let (url, schema) = postgres_database().await;
+            let reached = killed_with_an_outbox(at, &open(&url).await).await;
+            super::super::postgres::drop_schema(&schema).await;
+            reached
+        })
+        .await;
     }
 }
