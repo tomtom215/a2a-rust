@@ -36,6 +36,7 @@ mod outbox;
 mod owed_cancel;
 mod owed_shutdown;
 mod repair;
+mod repair_cases;
 
 /// Records what it was asked to deliver.
 #[derive(Default)]

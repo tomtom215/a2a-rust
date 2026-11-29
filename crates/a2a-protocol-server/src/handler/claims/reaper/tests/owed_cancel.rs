@@ -18,7 +18,9 @@ use a2a_protocol_types::params::CancelTaskParams;
 use a2a_protocol_types::task::TaskState;
 
 use super::remove_sqlite;
-use super::repair::{Fault, rig_with};
+use super::repair::{Fault, Rig, rig_with};
+#[cfg(feature = "postgres")]
+use super::repair_cases::{drop_pg_schema, pg_rig_with};
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::store::TaskStore;
@@ -32,11 +34,7 @@ agent_executor!(Cancelable,
 /// The handler's claims live this long: the shortest `build` accepts.
 const HANDLER_TTL: Duration = Duration::from_secs(3);
 
-#[tokio::test]
-async fn an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper() {
-    // A `working` task with no claim row: its replica is gone and its claim
-    // was swept, so the cancel finds no turn running it.
-    let rig = rig_with(TaskState::Working, false).await;
+async fn an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper_on(rig: Rig) {
     let handler = RequestHandlerBuilder::new(Cancelable)
         .without_agent_card()
         .with_task_store_arc(std::sync::Arc::clone(&rig.store) as std::sync::Arc<dyn TaskStore>)
@@ -75,13 +73,29 @@ async fn an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper() 
         rig.claim_free().await,
         "the repaired task's marker is released"
     );
-    remove_sqlite(&rig.path);
+}
+
+#[tokio::test]
+async fn an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper() {
+    // A `working` task with no claim row: its replica is gone and its claim
+    // was swept, so the cancel finds no turn running it.
+    let rig = rig_with(TaskState::Working, false).await;
+    let path = rig.path.clone();
+    an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper_on(rig).await;
+    drop_pg_schema(&schema).await;
 }
 
 /// An announce that succeeds leaves no marker: nothing is owed.
-#[tokio::test]
-async fn an_unattended_cancel_told_leaves_no_claim() {
-    let rig = rig_with(TaskState::Working, false).await;
+async fn an_unattended_cancel_told_leaves_no_claim_on(rig: Rig) {
     let handler = RequestHandlerBuilder::new(Cancelable)
         .without_agent_card()
         .with_task_store_arc(std::sync::Arc::clone(&rig.store) as std::sync::Arc<dyn TaskStore>)
@@ -94,7 +108,23 @@ async fn an_unattended_cancel_told_leaves_no_claim() {
         .expect("cancelable");
     assert_eq!(rig.ending().await.len(), 1, "the ending is logged");
     assert!(rig.claim_free().await, "a told ending keeps no marker");
-    remove_sqlite(&rig.path);
+}
+
+#[tokio::test]
+async fn an_unattended_cancel_told_leaves_no_claim() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let path = rig.path.clone();
+    an_unattended_cancel_told_leaves_no_claim_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_an_unattended_cancel_told_leaves_no_claim() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    an_unattended_cancel_told_leaves_no_claim_on(rig).await;
+    drop_pg_schema(&schema).await;
 }
 
 /// The cancel stored `canceled` and then failed before it announced (the
@@ -103,9 +133,7 @@ async fn an_unattended_cancel_told_leaves_no_claim() {
 /// 2026-11-29 the record was taken after the write (ENG07-D4's first fix),
 /// and an error or a kill between the two left an ended task with nothing
 /// saying its ending was owed (the review of 2026-11-29).
-#[tokio::test]
-async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed() {
-    let rig = rig_with(TaskState::Working, false).await;
+async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed_on(rig: Rig) {
     let handler = RequestHandlerBuilder::new(Cancelable)
         .without_agent_card()
         .with_task_store_arc(std::sync::Arc::clone(&rig.store) as std::sync::Arc<dyn TaskStore>)
@@ -142,5 +170,21 @@ async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed() {
     let logged = rig.ending().await;
     assert_eq!(logged.len(), 1, "the ending is appended once: {logged:?}");
     assert!(rig.claim_free().await);
-    remove_sqlite(&rig.path);
+}
+
+#[tokio::test]
+async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let path = rig.path.clone();
+    a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed_on(rig).await;
+    drop_pg_schema(&schema).await;
 }

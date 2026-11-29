@@ -20,6 +20,8 @@ use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
 
 use super::repair::{Fault, Rig, rig_with};
+#[cfg(feature = "postgres")]
+use super::repair_cases::{drop_pg_schema, pg_rig_with};
 use super::{remove_sqlite, task};
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
@@ -55,12 +57,26 @@ async fn shut_down_holding(handler: &crate::handler::RequestHandler, id: &TaskId
 
 /// A task still running is freed for another replica at once, as before:
 /// no claim is left behind it.
+async fn a_running_task_is_freed_at_shutdown_on(rig: Rig) {
+    shut_down_holding(&handler(&rig), &TaskId::new(rig.id.as_str())).await;
+    assert!(rig.claim_free().await, "a running task's claim was kept");
+}
+
 #[tokio::test]
 async fn a_running_task_is_freed_at_shutdown() {
     let rig = rig_with(TaskState::Working, false).await;
-    shut_down_holding(&handler(&rig), &TaskId::new(rig.id.as_str())).await;
-    assert!(rig.claim_free().await, "a running task's claim was kept");
-    remove_sqlite(&rig.path);
+    let path = rig.path.clone();
+    a_running_task_is_freed_at_shutdown_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_running_task_is_freed_at_shutdown() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_running_task_is_freed_at_shutdown_on(rig).await;
+    drop_pg_schema(&schema).await;
 }
 
 /// SQLite's claims behind a store that cannot release conditionally: every
@@ -123,9 +139,7 @@ fn undecided(rig: &Rig) -> crate::handler::RequestHandler {
 
 /// The two-step path: a task shutdown cannot read again may have ended, so
 /// it is marked.
-#[tokio::test]
-async fn a_task_shutdown_cannot_read_is_marked() {
-    let rig = rig_with(TaskState::Working, false).await;
+async fn a_task_shutdown_cannot_read_is_marked_on(rig: Rig) {
     let handler = undecided(&rig);
     let id = TaskId::new(rig.id.as_str());
     TenantContext::scope_request("", async {
@@ -139,7 +153,23 @@ async fn a_task_shutdown_cannot_read_is_marked() {
     })
     .await;
     assert!(!rig.claim_free().await, "an unread task was not marked");
-    remove_sqlite(&rig.path);
+}
+
+#[tokio::test]
+async fn a_task_shutdown_cannot_read_is_marked() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let path = rig.path.clone();
+    a_task_shutdown_cannot_read_is_marked_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_task_shutdown_cannot_read_is_marked() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_task_shutdown_cannot_read_is_marked_on(rig).await;
+    drop_pg_schema(&schema).await;
 }
 
 /// The turn stored its ending, then shutdown freed the claims, then the
@@ -184,26 +214,54 @@ async fn killed_after_shutdown(rig: &Rig, handler: &crate::handler::RequestHandl
     );
 }
 
+async fn a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper_on(rig: Rig) {
+    killed_after_shutdown(&rig, &handler(&rig)).await;
+}
+
 #[tokio::test]
 async fn a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper() {
     let rig = rig_with(TaskState::Working, false).await;
-    killed_after_shutdown(&rig, &handler(&rig)).await;
-    remove_sqlite(&rig.path);
+    let path = rig.path.clone();
+    a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_turn_killed_after_shutdown_released_atomically_is_completed_by_the_reaper_on(rig).await;
+    drop_pg_schema(&schema).await;
+}
+
+async fn a_turn_killed_after_shutdown_released_in_two_steps_is_completed_by_the_reaper_on(
+    rig: Rig,
+) {
+    let handler = undecided(&rig);
+    killed_after_shutdown(&rig, &handler).await;
 }
 
 #[tokio::test]
 async fn a_turn_killed_after_shutdown_released_in_two_steps_is_completed_by_the_reaper() {
     let rig = rig_with(TaskState::Working, false).await;
-    let handler = undecided(&rig);
-    killed_after_shutdown(&rig, &handler).await;
-    remove_sqlite(&rig.path);
+    let path = rig.path.clone();
+    a_turn_killed_after_shutdown_released_in_two_steps_is_completed_by_the_reaper_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_turn_killed_after_shutdown_released_in_two_steps_is_completed_by_the_reaper() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_turn_killed_after_shutdown_released_in_two_steps_is_completed_by_the_reaper_on(rig).await;
+    drop_pg_schema(&schema).await;
 }
 
 /// With the atomic release the turn keeps its claim and appends its ending
 /// itself, after shutdown freed the others: nothing waits for the reaper.
-#[tokio::test]
-async fn a_turn_ending_after_shutdown_appends_under_its_kept_claim() {
-    let rig = rig_with(TaskState::Working, false).await;
+async fn a_turn_ending_after_shutdown_appends_under_its_kept_claim_on(rig: Rig) {
     let handler = handler(&rig);
     let id = TaskId::new(rig.id.as_str());
     TenantContext::scope_request("", async {
@@ -228,5 +286,21 @@ async fn a_turn_ending_after_shutdown_appends_under_its_kept_claim() {
     })
     .await;
     assert_eq!(rig.ending().await.len(), 1);
-    remove_sqlite(&rig.path);
+}
+
+#[tokio::test]
+async fn a_turn_ending_after_shutdown_appends_under_its_kept_claim() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let path = rig.path.clone();
+    a_turn_ending_after_shutdown_appends_under_its_kept_claim_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_turn_ending_after_shutdown_appends_under_its_kept_claim() {
+    let (rig, schema) = pg_rig_with(TaskState::Working, false).await;
+    a_turn_ending_after_shutdown_appends_under_its_kept_claim_on(rig).await;
+    drop_pg_schema(&schema).await;
 }

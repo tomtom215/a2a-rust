@@ -58,7 +58,7 @@ pub(super) enum Fault {
 
 /// A SQLite task store that fails one call once, when armed.
 pub(super) struct Faulty {
-    pub(super) inner: Arc<SqliteTaskStore>,
+    pub(super) inner: Arc<dyn TaskStore>,
     pub(super) fault: Mutex<Option<Fault>>,
     /// Hand out the SQLite claims behind a store that cannot release
     /// conditionally (`release_unless_ended`'s default), as the in-memory
@@ -160,10 +160,10 @@ impl TaskStore for Faulty {
 }
 
 /// A push-config store that cannot be read while it is down.
-struct Configs {
+pub(super) struct Configs {
     inner: InMemoryPushConfigStore,
-    down: AtomicBool,
-    reads: AtomicUsize,
+    pub(super) down: AtomicBool,
+    pub(super) reads: AtomicUsize,
 }
 
 impl PushConfigStore for Configs {
@@ -202,7 +202,7 @@ impl PushConfigStore for Configs {
 
 /// Counts what it is asked to deliver.
 #[derive(Default)]
-struct Sent(Mutex<Vec<StreamResponse>>);
+pub(super) struct Sent(pub(super) Mutex<Vec<StreamResponse>>);
 
 impl PushSender for Sent {
     fn send<'a>(
@@ -223,8 +223,8 @@ const TTL: Duration = Duration::from_secs(1);
 
 pub(super) struct Rig {
     pub(super) store: Arc<Faulty>,
-    configs: Arc<Configs>,
-    sent: Arc<Sent>,
+    pub(super) configs: Arc<Configs>,
+    pub(super) sent: Arc<Sent>,
     pub(super) reaper: super::super::Reaper,
     claims_store: Arc<dyn TurnClaimStore>,
     pub(super) id: String,
@@ -255,7 +255,7 @@ fn lanes(
     )
 }
 
-async fn rig() -> Rig {
+pub(super) async fn rig() -> Rig {
     rig_from(TaskState::Canceled).await
 }
 
@@ -285,7 +285,7 @@ async fn configs_with_a_hook(id: &str) -> Arc<Configs> {
 
 /// A task left in `state` by a dead replica: `canceled` (its ending owed,
 /// the repair path) or `working` (left running, the path that fails it).
-async fn rig_from(state: TaskState) -> Rig {
+pub(super) async fn rig_from(state: TaskState) -> Rig {
     rig_with(state, true).await
 }
 
@@ -294,9 +294,19 @@ async fn rig_from(state: TaskState) -> Rig {
 pub(super) async fn rig_with(state: TaskState, left_claim: bool) -> Rig {
     let (url, path) = sqlite_url();
     let sqlite = Arc::new(SqliteTaskStore::new(&url).await.unwrap());
-    let claims_store = sqlite.turn_claims().expect("SQL stores claim turns");
+    rig_on(sqlite, path, state, left_claim).await
+}
+
+/// The rig over `inner`, a SQL task store.
+pub(super) async fn rig_on(
+    inner: Arc<dyn TaskStore>,
+    path: std::path::PathBuf,
+    state: TaskState,
+    left_claim: bool,
+) -> Rig {
+    let claims_store = inner.turn_claims().expect("SQL stores claim turns");
     let store = Arc::new(Faulty {
-        inner: sqlite,
+        inner,
         fault: Mutex::new(None),
         undecided_claims: AtomicBool::new(false),
     });
@@ -394,7 +404,7 @@ impl Rig {
 
     /// After a failed first look: the marker is kept, nothing is logged; then,
     /// the fault gone and the claim stale, the next look completes the ending.
-    async fn repaired_on_the_next_look(self) {
+    pub(super) async fn repaired_on_the_next_look(self) {
         assert!(
             !self.claim_free().await,
             "the failed repair released its marker"
@@ -421,76 +431,4 @@ impl Rig {
         );
         remove_sqlite(&self.path);
     }
-}
-
-#[tokio::test]
-async fn a_repair_that_cannot_read_the_task_keeps_its_marker() {
-    let rig = rig().await;
-    *rig.store.fault.lock().unwrap() = Some(Fault::TaskRead);
-    rig.reaper.look().await;
-    rig.repaired_on_the_next_look().await;
-}
-
-#[tokio::test]
-async fn a_repair_that_cannot_read_the_log_keeps_its_marker() {
-    let rig = rig().await;
-    *rig.store.fault.lock().unwrap() = Some(Fault::LogRead);
-    rig.reaper.look().await;
-    rig.repaired_on_the_next_look().await;
-}
-
-#[tokio::test]
-async fn a_repair_whose_append_fails_keeps_its_marker() {
-    let rig = rig().await;
-    *rig.store.fault.lock().unwrap() = Some(Fault::Append);
-    rig.reaper.look().await;
-    rig.repaired_on_the_next_look().await;
-}
-
-/// N06: the configs are unreadable past their retries, so no outbox row is
-/// written; the ending is not logged and the marker is kept, and the webhook
-/// is told once they can be read.
-#[tokio::test]
-async fn a_repair_whose_deliveries_are_not_durably_queued_keeps_its_marker() {
-    let rig = rig().await;
-    rig.configs.down.store(true, Ordering::SeqCst);
-    rig.reaper.look().await;
-    assert!(
-        rig.configs.reads.load(Ordering::SeqCst) >= 1,
-        "the configs were not asked"
-    );
-    assert_eq!(rig.sent.0.lock().unwrap().len(), 0);
-    rig.configs.down.store(false, Ordering::SeqCst);
-    rig.repaired_on_the_next_look().await;
-}
-
-/// A task its replica left running is failed by the reaper, which then
-/// releases its own claim: nothing is owed once the ending is logged and its
-/// webhook queued.
-#[tokio::test]
-async fn a_task_left_running_and_failed_cleanly_releases_the_claim() {
-    let rig = rig_from(TaskState::Working).await;
-    rig.reaper.look().await;
-    let logged = rig.ending().await;
-    assert_eq!(logged.len(), 1, "the ending is appended once: {logged:?}");
-    assert!(matches!(
-        &logged[0].event,
-        StreamResponse::StatusUpdate(e) if e.status.state == TaskState::Failed
-    ));
-    assert!(
-        rig.claim_free().await,
-        "an ending that is logged and queued keeps no claim"
-    );
-    remove_sqlite(&rig.path);
-}
-
-/// The same, with the ending's append failing: the task is stored `failed`
-/// but its ending is owed, so the claim is kept, and the next look completes
-/// the ending of the now finished task.
-#[tokio::test]
-async fn a_task_left_running_whose_ending_append_fails_keeps_the_claim() {
-    let rig = rig_from(TaskState::Working).await;
-    *rig.store.fault.lock().unwrap() = Some(Fault::Append);
-    rig.reaper.look().await;
-    rig.repaired_on_the_next_look().await;
 }
