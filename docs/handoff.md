@@ -20,7 +20,7 @@ only: when something here is done, delete it rather than annotating it.
 ## Now
 
 **2026-11-29: branch `claude/eager-knuth-smdpk4`. Pushed on the maintainer's instruction at `ff4efa3d`; the commits
-after it, to `875262e6`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
+after it, to `def1c353`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
 CI's workspace clippy fails (`a2140519` fixes it) and so does its PostgreSQL job (`84167947`). No pull request and
 no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
 review's packet, and which packages carry each item:
@@ -39,6 +39,12 @@ review's packet, and which packages carry each item:
     RUSTSEC-2026-0459 waiver: documents corrected, `package_binding.py --for-publish` refuses it until fixed or
     accepted);
   - FND-05's register and checker; FND-10 step 1 (this file split by rate of change);
+  - devex: DVX-06 (`JsonRpcDispatcher` serves `/health`, `/ready`, `/load`, DEC-11), DVX-01
+    (`ServeReport::into_result`, returning `io::Result<()>` because `ServeReport` is `#[must_use]`, and the
+    `check_dropped_serve.py` gate), DVX-10 in part (`AgentCard::with_bearer_auth`, a supplied store adopting the
+    handler's metrics, the discovery crate's docs.rs metadata, the facade's sentence, two outgrown documents);
+    found doing it: the book's Production example had been refused by `build()` since the profile began to
+    require turn claims (`a350a293`, now pinned by a test);
   - ENG-07: the lifecycle trace ([`program/evidence/12-lifecycle-trace.md`](program/evidence/12-lifecycle-trace.md))
     and its eleven findings closed, ten reproduced first (a blocking send's endings logged and announced as the
     store holds them, D2, D3, D11; one delivery id per ending, D10; an invalid transition failing the task, D1;
@@ -57,8 +63,10 @@ review's packet, and which packages carry each item:
   - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
     default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
     there (fixed in `a2140519`, both commands exiting 0 after);
-  - after it, per change: the server crate 5226 of 5226 (`875262e6`'s tree); CI's PostgreSQL script on
-    `875262e6`'s tree, 125 passed, 0 failed, 15 targets and 33 modules (with `PGSSLMODE=disable`: the local server
+  - after it, per change: the server crate 5241 of 5241 (`39bc8096`'s tree, before two clippy rewrites
+    whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, 15 targets and
+    33 modules; the in-repo TCK on debug builds, JSON-RPC, REST and WebSocket 21 of 21 and gRPC 20 of 20,
+    against echo-agent and the SUT (`2a6ecd19`); the book's doctests 352 passed, 4 ignored (with `PGSSLMODE=disable`: the local server
     accepts TLS and `statement_count` refuses it, see *Environment facts*); CI's PostgreSQL script 125 passed,
     every module running at least one; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`); clippy on
     each changed crate under CI's feature sets;
