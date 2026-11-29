@@ -270,30 +270,10 @@ async fn finished_by(survivor: &Reaper, tasks: &Arc<dyn TaskStore>, id: &str, at
 }
 
 /// Kills a replica at `at` inside the ending of a parked task whose lease
-/// lapsed, and has a second replica finish it; `false` if the replica's
-/// pass ended before it reached `at` (see [`killed_at_wired`]).
-async fn killed_at(at: Point, tasks: Arc<dyn TaskStore>, leases: Arc<dyn LeaseStore>) -> bool {
+/// lapsed, and has a second replica finish it.
+async fn killed_at(at: Point, tasks: Arc<dyn TaskStore>, leases: Arc<dyn LeaseStore>) {
     let id = format!("parked-{}", uuid::Uuid::new_v4());
-    killed_at_wired(at, tasks, leases, &id, &|_, _| {}).await
-}
-
-/// How many times a kill point is set up on fresh stores before the test
-/// gives up on reaching it.
-const ATTEMPTS: usize = 5;
-
-/// Runs `attempt` until it reaches its kill point, at most [`ATTEMPTS`]
-/// times, each on fresh stores.
-async fn established<F, Fut>(at: Point, mut attempt: F)
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    for _ in 0..ATTEMPTS {
-        if attempt().await {
-            return;
-        }
-    }
-    panic!("{at:?}: the doomed replica's pass never reached the point in {ATTEMPTS} attempts");
+    let _ = killed_at_wired(at, tasks, leases, &id, &|_, _| {}).await;
 }
 
 /// Which of the two replicas `wire` is given.
@@ -304,8 +284,9 @@ enum Role {
 }
 
 /// [`killed_at`] for task `id`, each replica passed to `wire` once it is
-/// built and before the task is parked; `false`, with nothing asserted, if
-/// the doomed replica's pass ended before it reached `at`.
+/// built and before the task is parked; whether the doomed replica's pass
+/// reached `at` (killed where it stopped otherwise, and recovered all the
+/// same).
 async fn killed_at_wired(
     at: Point,
     tasks: Arc<dyn TaskStore>,
@@ -344,22 +325,25 @@ async fn killed_at_wired(
         let doomed = Arc::clone(&doomed);
         async move { doomed.look_parked().await }
     });
-    // A pass can end without reaching the point: under load a store call in
-    // it fails (the push configs unread, the outbox refusing), the ending is
-    // left owed and is not appended, and the lease is already released, so
-    // no later parked pass finds the task (`look`'s `finish_ended` does).
-    // The scenario was then never set up, and the caller sets it up again on
-    // fresh stores (`established`). Until 2026-11-29 the test waited on the
-    // point alone, and nextest killed it at 60 seconds (1 of 64 runs under
-    // 16 parallel jobs on 4 CPUs).
-    tokio::select! {
-        () = dies.reached.notified() => {}
-        _ended = &mut looking => return false,
-    }
+    // A pass can end without reaching the point: a store call in it fails,
+    // the ending is left owed and not appended, and the claim is kept. That
+    // is a state production can be left in, so it is not set up again: the
+    // replica dies there instead, and the survivor must recover it as from
+    // any other. Until 2026-11-29 the test waited on the point alone, and
+    // nextest killed it at 60 seconds (1 of 64 runs under 16 parallel jobs);
+    // the cause, reproduced, was the SQLite outbox refusing rows with
+    // `SQLITE_BUSY` / `SQLITE_BUSY_SNAPSHOT`, fixed in the outbox, not here.
+    let reached = tokio::select! {
+        () = dies.reached.notified() => true,
+        _ended = &mut looking => false,
+    };
     // The process dies: its claim stays as it is, and its pass stops.
     dying.dead.store(true, Ordering::SeqCst);
-    looking.abort();
-    let _ = looking.await;
+    // A pass that ended has been awaited by the select above.
+    if reached {
+        looking.abort();
+        let _ = looking.await;
+    }
     drop(doomed_claims);
     assert_eq!(doomed_hook.cancels.load(Ordering::SeqCst), 1, "{at:?}");
     assert!(
@@ -371,7 +355,7 @@ async fn killed_at_wired(
     let rerun = returns.cancels.load(Ordering::SeqCst);
     let expected = usize::from(at == Point::BeforeTerminal);
     assert_eq!(rerun, expected, "{at:?}: the survivor's hooks");
-    true
+    reached
 }
 
 const POINTS: [Point; 3] = [
@@ -384,13 +368,9 @@ const POINTS: [Point; 3] = [
 #[tokio::test]
 async fn sqlite_a_replica_killed_after_the_commit_point_is_finished_by_another() {
     for at in POINTS {
-        established(at, || async {
-            let (tasks, leases, path) = super::sqlite::stores().await;
-            let reached = killed_at(at, tasks, leases).await;
-            super::sqlite::remove(&path);
-            reached
-        })
-        .await;
+        let (tasks, leases, path) = super::sqlite::stores().await;
+        killed_at(at, tasks, leases).await;
+        super::sqlite::remove(&path);
     }
 }
 
@@ -399,13 +379,9 @@ async fn sqlite_a_replica_killed_after_the_commit_point_is_finished_by_another()
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn postgres_a_replica_killed_after_the_commit_point_is_finished_by_another() {
     for at in POINTS {
-        established(at, || async {
-            let (tasks, leases, schema) = super::postgres::stores().await;
-            let reached = killed_at(at, tasks, leases).await;
-            super::postgres::drop_schema(&schema).await;
-            reached
-        })
-        .await;
+        let (tasks, leases, schema) = super::postgres::stores().await;
+        killed_at(at, tasks, leases).await;
+        super::postgres::drop_schema(&schema).await;
     }
 }
 

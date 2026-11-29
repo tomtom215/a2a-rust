@@ -68,7 +68,10 @@ async fn child_replica() {
     let dead_lanes = lanes(
         &stores.configs,
         &sink,
-        Arc::new(ClaimsNothing(Arc::clone(&stores.outbox))),
+        Arc::new(ClaimsNothing(
+            Arc::clone(&stores.outbox),
+            super::outbox::Refuse::Nothing,
+        )),
         &stores.tasks,
     );
     wire_push(&mut doomed, &stores, &dead_lanes, &sink);

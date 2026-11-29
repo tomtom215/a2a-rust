@@ -53,7 +53,15 @@ impl PushSender for Sink {
 /// The dead replica's view of the shared outbox: what it writes reaches the
 /// outbox, and it claims and settles nothing, so every delivery is the
 /// survivor's.
-pub(super) struct ClaimsNothing(pub(super) Arc<dyn PushOutbox>);
+pub(super) struct ClaimsNothing(pub(super) Arc<dyn PushOutbox>, pub(super) Refuse);
+
+/// Whether the dead replica's view refuses every record, as an outbox that
+/// is down at that moment does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Refuse {
+    Nothing,
+    Records,
+}
 
 impl PushOutbox for ClaimsNothing {
     fn is_process_local(&self) -> bool {
@@ -63,6 +71,13 @@ impl PushOutbox for ClaimsNothing {
         self.0.durability()
     }
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
+        if self.1 == Refuse::Records {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::internal(
+                    "the outbox is down",
+                ))
+            });
+        }
         self.0.record(deliveries, per_webhook)
     }
     fn claim<'a>(
@@ -266,7 +281,12 @@ pub(super) async fn subscribe(configs: &Arc<dyn PushConfigStore>, id: &str) {
 /// What the webhook was sent, once the survivor's worker has emptied the
 /// outbox: the ending, under one delivery id, from the outbox; and, with
 /// the audit feature, the ending once in a chain that verifies.
-pub(super) async fn delivered_once(stores: &Stores, sink: &Sink, id: &str, at: Point) {
+pub(super) async fn delivered_once(
+    stores: &Stores,
+    sink: &Sink,
+    id: &str,
+    at: Point,
+) -> Option<String> {
     let sent = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let sent = sink.0.lock().unwrap().clone();
@@ -313,6 +333,7 @@ pub(super) async fn delivered_once(stores: &Stores, sink: &Sink, id: &str, at: P
     }
     #[cfg(not(feature = "audit"))]
     let _ = id;
+    ids.into_iter().next().flatten()
 }
 
 /// Wires `reaper` to deliver through `lanes` to `sink`.
@@ -328,16 +349,21 @@ pub(super) fn wire_push(
 }
 
 /// Kills a replica at `at` with the outbox wired into both replicas, and
-/// checks what the webhook was sent once the survivor has finished; `false`
-/// if the replica's pass ended before it reached `at`.
-async fn killed_with_an_outbox(at: Point, stores: &Stores) -> bool {
+/// checks what the webhook was sent once the survivor has finished.
+async fn killed_with_an_outbox(at: Point, stores: &Stores) {
+    killed_with_an_outbox_refusing(at, stores, Refuse::Nothing).await;
+}
+
+/// [`killed_with_an_outbox`], the dead replica's outbox refusing records
+/// when `refuse` says so.
+async fn killed_with_an_outbox_refusing(at: Point, stores: &Stores, refuse: Refuse) {
     let id = format!("parked-{}", uuid::Uuid::new_v4());
     subscribe(&stores.configs, &id).await;
     let (dead_sink, sink) = (Arc::new(Sink::default()), Arc::new(Sink::default()));
     let dead_lanes = lanes(
         &stores.configs,
         &dead_sink,
-        Arc::new(ClaimsNothing(Arc::clone(&stores.outbox))),
+        Arc::new(ClaimsNothing(Arc::clone(&stores.outbox), refuse)),
         &stores.tasks,
     );
     let live_lanes = lanes(
@@ -350,36 +376,35 @@ async fn killed_with_an_outbox(at: Point, stores: &Stores) -> bool {
         Role::Doomed => wire_push(reaper, stores, &dead_lanes, &dead_sink),
         Role::Survivor => wire_push(reaper, stores, &live_lanes, &sink),
     };
-    if !killed_at_wired(
+    let reached = killed_at_wired(
         at,
         Arc::clone(&stores.tasks),
         Arc::clone(&stores.leases),
         &id,
         &wire,
     )
-    .await
-    {
-        return false;
+    .await;
+    let sent = delivered_once(stores, &sink, &id, at).await;
+    let dead = dead_sink.0.lock().unwrap().clone();
+    if reached {
+        assert!(dead.is_empty(), "{at:?}: the dead replica delivered");
+    } else {
+        // Its pass ended early because the outbox refused the ending: it
+        // sent it once from memory, under the id the survivor's row has.
+        assert!(
+            dead.iter().all(|(_, id)| id.is_some() && *id == sent),
+            "{at:?}: the dead replica's delivery is the same delivery: {dead:?}"
+        );
     }
-    delivered_once(stores, &sink, &id, at).await;
-    assert!(
-        dead_sink.0.lock().unwrap().is_empty(),
-        "{at:?}: the dead replica delivered"
-    );
-    true
 }
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id() {
     for at in POINTS {
-        established(at, || async {
-            let (url, path) = sqlite_database();
-            let reached = killed_with_an_outbox(at, &open(&url).await).await;
-            super::super::sqlite::remove(&path);
-            reached
-        })
-        .await;
+        let (url, path) = sqlite_database();
+        killed_with_an_outbox(at, &open(&url).await).await;
+        super::super::sqlite::remove(&path);
     }
 }
 
@@ -388,12 +413,32 @@ async fn sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id()
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn postgres_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id() {
     for at in POINTS {
-        established(at, || async {
-            let (url, schema) = postgres_database().await;
-            let reached = killed_with_an_outbox(at, &open(&url).await).await;
-            super::super::postgres::drop_schema(&schema).await;
-            reached
-        })
-        .await;
+        let (url, schema) = postgres_database().await;
+        killed_with_an_outbox(at, &open(&url).await).await;
+        super::super::postgres::drop_schema(&schema).await;
     }
+}
+
+/// The state the load-sensitive failure left (2026-11-29), made on purpose:
+/// the dead replica's outbox refuses its ending, so its pass stores the task
+/// canceled, sends the ending once from memory, keeps the claim and stops
+/// before the log, never reaching the kill point. The survivor recovers it:
+/// one ending in the log, and every delivery under one id.
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_a_replica_whose_outbox_refused_its_ending_is_recovered() {
+    let (url, path) = sqlite_database();
+    killed_with_an_outbox_refusing(Point::BeforeLogEnding, &open(&url).await, Refuse::Records)
+        .await;
+    super::super::sqlite::remove(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_replica_whose_outbox_refused_its_ending_is_recovered() {
+    let (url, schema) = postgres_database().await;
+    killed_with_an_outbox_refusing(Point::BeforeLogEnding, &open(&url).await, Refuse::Records)
+        .await;
+    super::super::postgres::drop_schema(&schema).await;
 }

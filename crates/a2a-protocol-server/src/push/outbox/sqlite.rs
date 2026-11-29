@@ -231,7 +231,17 @@ impl SqlitePushOutbox {
             let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
             bodies.push(self.body.encode(&d.event, &ctx).await?);
         }
-        let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
+        // IMMEDIATE: the write lock is taken at the start, waiting under the
+        // busy timeout. A deferred transaction reads first (`record_one`
+        // checks a delivery id) and then upgrades to write, which fails at
+        // once with `SQLITE_BUSY` while another connection writes, or with
+        // `SQLITE_BUSY_SNAPSHOT` once it has committed: the outbox refused
+        // rows it could have taken (2026-11-29).
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
         let mut dropped = 0;
         for (d, event) in deliveries.iter().zip(&bodies) {
             dropped += Self::record_one(&mut tx, d, event, per_webhook, reserve.as_ref())

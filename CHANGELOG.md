@@ -274,6 +274,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The SQLite push outbox no longer refuses rows because another
+  connection is writing.** Its insert ran in a deferred transaction that
+  read before it wrote; beside another writer the upgrade failed at once
+  (`SQLITE_BUSY`, or `SQLITE_BUSY_SNAPSHOT` once that writer committed), so
+  deliveries were sent once from memory instead of queued. It now takes the
+  write lock at the start (`BEGIN IMMEDIATE`) and waits under the busy
+  timeout, as do the caller-key migrations, which also read before writing.
 - **A blocking send's ending reaches the log and the webhooks as the store
   holds it** (ENG-07). A terminal event the store refused, because another
   replica's `CancelTask` had stored the ending, was logged and audited as

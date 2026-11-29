@@ -9466,7 +9466,7 @@
   "evidence": [],
   "sources": [],
   "id": "X3-10",
-  "title": "The killed-replica tests waited on the kill point with no deadline: a doomed pass that ended without reaching it (a store call refused under load) left the test hanging until nextest killed it at 60 seconds",
+  "title": "The killed-replica tests waited on the kill point with no deadline; a doomed pass that ended without reaching it (the SQLite outbox refusing its ending with SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT) left the test hanging until nextest killed it at 60 seconds",
   "closed_by": {
    "commit": null,
    "test": {
@@ -9475,12 +9475,44 @@
    }
   },
   "last_verified": {
-   "commit": "23770548",
+   "commit": "dbffdd6a",
    "date": "2026-11-29",
-   "by": "repeat runs under 16 parallel jobs on 4 CPUs: 1 of 64 timed out before, 0 of 128 after"
+   "by": "instrumented repeat runs under 16 parallel jobs (3 early ends in 160 runs, each the outbox refusing: codes 517 twice and 5 once); after the outbox fix and the fixture change, 0 of 128 runs of both killed-replica tests failed"
   },
   "verification": "executed",
-  "note": "Found 2026-11-29 as a timeout in two of three full server-crate runs. A pass that ends early now ends the attempt, and the kill point is set up again on fresh stores, at most five times."
+  "note": "Found 2026-11-29 as a timeout in two of three full server-crate runs. The first fixture change (retrying the scenario on fresh stores) hid the product defect, X3-11; replaced: a pass that ends early dies there, and the survivor must recover that state, which sqlite_/postgres_a_replica_whose_outbox_refused_its_ending_is_recovered forces on purpose (it found a second-await panic in the fixture's own branch)."
+ },
+ {
+  "id": "X3-11",
+  "aliases": [],
+  "title": "The SQLite push outbox recorded rows in a deferred transaction that read before it wrote: beside another writer the upgrade failed at once with SQLITE_BUSY, or with SQLITE_BUSY_SNAPSHOT after that writer committed, which no busy timeout waits out, and the outbox refused rows it could have taken",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/push/outbox/sqlite.rs",
+    "anchor": "BEGIN IMMEDIATE"
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/push/outbox/sqlite_tests.rs",
+    "name": "a_record_waits_for_another_writer_instead_of_failing_on_a_stale_snapshot"
+   }
+  },
+  "last_verified": {
+   "commit": "dbffdd6a",
+   "date": "2026-11-29",
+   "by": "its test, failing first (code 5, database is locked); reproduced under load as codes 517 and 5"
+  },
+  "verification": "executed",
+  "note": "Found 2026-11-29 by instrumenting the killed-replica outbox test's early ends. BEGIN IMMEDIATE for the outbox insert and the three caller-key migrations that also read before they write (the push-config and task stores'); the other SQLite transactions write first, or only read."
  },
  {
   "id": "ENG07-D1",
