@@ -9399,5 +9399,213 @@
   },
   "verification": "executed",
   "note": "Found by running CI's PostgreSQL job locally on 2026-11-29."
+ },
+ {
+  "id": "ENG07-D1",
+  "aliases": [],
+  "title": "Invalid transition (a move back to submitted): the blocking path refuses the event and writes nothing, the streaming path fails the task; fail_invalid_transition's comment says they agree",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/state_machine.rs",
+    "anchor": "fail_invalid_transition"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced."
+ },
+ {
+  "id": "ENG07-D4",
+  "aliases": [],
+  "title": "An unattended CancelTask whose announce fails only logs it: no claim row is kept, so nothing retries the ending (the reaper's callers of announce_ending keep the claim)",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs",
+    "anchor": "announce_cancel"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED: no other path finds the task later."
+ },
+ {
+  "id": "ENG07-D5",
+  "aliases": [],
+  "title": "The cancel cause depends on where the cancel landed: a remote cancel's owner fires only the token, so its executor's canceled carries no cause and may overwrite the stamped one",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/renewal.rs",
+    "anchor": "act_on"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED on each store's same-state write."
+ },
+ {
+  "id": "ENG07-D6",
+  "aliases": [],
+  "title": "Without an outbox, announce_ending delivers inline, not behind the task's per-task lane: an ending may overtake earlier deliveries, and CancelTask waits on the delivery budget",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/ending.rs",
+    "anchor": "deliver_push_bg"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED reachability."
+ },
+ {
+  "id": "ENG07-D7",
+  "aliases": [],
+  "title": "Shutdown releases every claim this replica holds, ignoring TurnClaim::keep, and does not wait for background processors: an ending owed by a kept claim can be lost",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/mod.rs",
+    "anchor": "release_turn_claims"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED on timing."
+ },
+ {
+  "id": "ENG07-D8",
+  "aliases": [],
+  "title": "A turn's lease is released by (tenant, task) with no generation: after a claim loss the old turn's release can delete the new owner's lease",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/lease/watch.rs",
+    "anchor": "store.release(&key.0, &key.1)"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED; ENG-01 territory (fencing)."
+ },
+ {
+  "id": "ENG07-D9",
+  "aliases": [],
+  "title": "The reaper releases a task's lease before announcing its ending; when the ending is owed the claim carries the debt, but the lapsed pass's documents call the lease row that record",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed/ending.rs",
+    "anchor": "release_lease"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. Likely benign; the documents and the code disagree."
+ },
+ {
+  "id": "ENG07-D10",
+  "aliases": [],
+  "title": "After a crash, the reaper arms the dead turn's reserved rows (fresh ids) and then records the ending again under derived ids: a webhook can receive the ending twice under two delivery ids (X2-26 covers two record_ending calls only)",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/mod.rs",
+    "anchor": "settle_reservations"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "f0957991",
+   "date": "2026-11-29",
+   "by": "ENG-07's lifecycle trace (read-only)"
+  },
+  "verification": "read-only",
+  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED; the X2-26 follow-on."
  }
 ]

@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 284 rows: 81 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 97 fixed, 1 stale. The 183 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 292 rows: 89 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 97 fixed, 1 stale. The 191 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -92,6 +92,15 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `NEW-g-docs-7` (partial): When a release section exceeds 120,000 characters the GitHub release body keeps only '### (Known Limitations|Breaking Changes|Deprecated|Security)' and drops the preamble
   - `WT-D-16` (open): Dead anchors and links in design records (plan.md 11, spec/slimrpc_v1 1, vendored spec 10)
   - `WT-D-6` (open): Server and SDK crate READMEs: hidden "# " lines show on crates.io; SDK Quick Start has no dependency line or fn main
+- **eng07-lifecycle**
+  - `ENG07-D1` (open): Invalid transition (a move back to submitted): the blocking path refuses the event and writes nothing, the streaming path fails the task; fail_invalid_transition's comment says they agree
+  - `ENG07-D10` (open): After a crash, the reaper arms the dead turn's reserved rows (fresh ids) and then records the ending again under derived ids: a webhook can receive the ending twice under two delivery ids (X2-26 covers two record_ending calls only)
+  - `ENG07-D4` (open): An unattended CancelTask whose announce fails only logs it: no claim row is kept, so nothing retries the ending (the reaper's callers of announce_ending keep the claim)
+  - `ENG07-D5` (open): The cancel cause depends on where the cancel landed: a remote cancel's owner fires only the token, so its executor's canceled carries no cause and may overwrite the stamped one
+  - `ENG07-D6` (open): Without an outbox, announce_ending delivers inline, not behind the task's per-task lane: an ending may overtake earlier deliveries, and CancelTask waits on the delivery budget
+  - `ENG07-D7` (open): Shutdown releases every claim this replica holds, ignoring TurnClaim::keep, and does not wait for background processors: an ending owed by a kept claim can be lost
+  - `ENG07-D8` (open): A turn's lease is released by (tenant, task) with no generation: after a claim loss the old turn's release can delete the new owner's lease
+  - `ENG07-D9` (open): The reaper releases a task's lease before announcing its ending; when the ending is owed the claim carries the debt, but the lapsed pass's documents call the lease row that record
 - **fleet-correctness**
   - `B-10` (partial): Quiet WebSocket and gRPC streams still carry no traffic by default on either side, so an L7 load balancer's idle timeout (often 60 s) closes them. Turning keepalive on by
   - `B-12` (partial): The direct WebSocket dial is still tokio's sequential connect with no happy eyeballs and no TCP keepalive.
