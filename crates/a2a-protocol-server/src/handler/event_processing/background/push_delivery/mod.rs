@@ -16,6 +16,7 @@ use crate::metrics::{Metrics, push_outcome};
 use crate::push::gate::admission::Admission;
 use crate::push::{PushConfigStore, PushSender};
 
+mod delivery_ids;
 mod lanes;
 mod outbox_worker;
 mod reservation;

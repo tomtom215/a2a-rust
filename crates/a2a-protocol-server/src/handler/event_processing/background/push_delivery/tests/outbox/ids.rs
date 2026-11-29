@@ -6,7 +6,7 @@
 //! one id (X2-26).
 
 use super::*;
-use crate::handler::event_processing::background::push_delivery::outbox_worker::derived_delivery_id;
+use crate::handler::event_processing::background::push_delivery::delivery_ids::derived as derived_delivery_id;
 
 /// Every field that names a row changes the id; nothing else does.
 #[test]

@@ -414,3 +414,56 @@ async fn the_abandoned_phase_settles_a_dead_replicas_reservations_before_its_end
 async fn the_finish_phase_settles_a_dead_replicas_reservations_before_its_ending() {
     the_reaper_settles_before_its_ending(TaskState::Canceled, TaskState::Canceled).await;
 }
+
+/// ENG-07's trace, D10: the dead replica reserved its terminal event's rows
+/// and stored it, and died before logging it. The reaper arms those rows (the
+/// event is stored) and then records the ending again, the log lacking it:
+/// one ending, so one delivery id, however often it is delivered. Until
+/// 2026-11-29 the reserved rows had a fresh id and the reaper's a derived one,
+/// so the webhook received the ending twice under two ids (X2-26 covered two
+/// `record_ending` calls only).
+#[tokio::test]
+async fn an_armed_ending_and_the_reapers_are_one_delivery_id() {
+    let rig = rig_with(TaskState::Canceled, Some(1)).await;
+    let stored = rig
+        .store
+        .get(&TaskId::new(&*rig.id))
+        .await
+        .unwrap()
+        .expect("stored");
+    let ending =
+        StreamResponse::StatusUpdate(a2a_protocol_types::events::TaskStatusUpdateEvent::new(
+            TaskId::new(&*rig.id),
+            stored.context_id.clone(),
+            stored.status.clone(),
+        ));
+    let reserved = rig
+        .lanes
+        .reserve(&TaskId::new(&*rig.id), Some(1), &ending)
+        .await
+        .expect("reserved");
+    drop(reserved);
+
+    let _ = rig.reaper.look().await;
+    let sent = delivered(&rig.sender).await;
+    // Give a second delivery, if one is coming, the time to arrive.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let sent = {
+        let later = rig.sender.0.lock().unwrap().clone();
+        if later.len() > sent.len() {
+            later
+        } else {
+            sent
+        }
+    };
+    assert!(
+        sent.iter().all(|(event, _)| matches!(
+            event,
+            StreamResponse::StatusUpdate(e) if e.status.state == TaskState::Canceled
+        )),
+        "{sent:?}"
+    );
+    let ids: std::collections::BTreeSet<_> = sent.iter().map(|(_, id)| id.clone()).collect();
+    assert_eq!(ids.len(), 1, "one ending, one delivery id: {sent:?}");
+    remove_sqlite(&rig.path);
+}

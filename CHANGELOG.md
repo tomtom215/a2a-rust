@@ -271,9 +271,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, which recorded a second row under a new `A2A-Delivery-Id`, so the
   webhook received the ending twice and could not tell a retry from a
   second ending. Such an ending's delivery id is now derived from its
-  tenant, caller, task, push config and event, so recording it again keeps
-  one row, or delivers it again under the same id. Other events keep a new
-  id per row.
+  tenant, caller, task, push config and status, so recording it again keeps
+  one row, or delivers it again under the same id; the rows a turn reserved
+  for its ending take the same id, so the reaper arming them and recording
+  the ending again after a crash is one delivery id too (ENG-07, D10). Other
+  events keep a new id per row.
 - **Five configuration and drain messages no longer carry a run of spaces
   mid-sentence** (three of the builder's refusals, both warnings of the lease
   drain): each had been rejoined without its `\` continuation.

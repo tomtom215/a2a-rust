@@ -223,41 +223,6 @@ pub(super) fn rows(
     rows_with_ids(task_id, configs, events, Ids::Fresh)
 }
 
-/// The delivery id of `event`'s row for `config_id`, derived from all that
-/// names the row: the same ending recorded twice gets the same id. A SHA-256
-/// over whether there is a caller and the fields, each prefixed with its
-/// length, as a version 8 UUID; a new id if the event does not serialize.
-pub(super) fn derived_delivery_id(
-    tenant: &str,
-    caller: Option<&str>,
-    task_id: &TaskId,
-    config_id: &str,
-    event: &StreamResponse,
-) -> String {
-    use sha2::{Digest as _, Sha256};
-    let Ok(body) = serde_json::to_vec(event) else {
-        return uuid::Uuid::new_v4().to_string();
-    };
-    let mut hash = Sha256::new();
-    hash.update([u8::from(caller.is_some())]);
-    for field in [
-        tenant.as_bytes(),
-        caller.unwrap_or_default().as_bytes(),
-        task_id.as_ref().as_bytes(),
-        config_id.as_bytes(),
-        &body,
-    ] {
-        hash.update((field.len() as u64).to_be_bytes());
-        hash.update(field);
-    }
-    let digest = hash.finalize();
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    uuid::Builder::from_custom_bytes(bytes)
-        .into_uuid()
-        .to_string()
-}
-
 /// [`rows`], each row's delivery id as `ids` says.
 fn rows_with_ids(
     task_id: &TaskId,
@@ -271,13 +236,30 @@ fn rows_with_ids(
         // Every store gives a config an id when it is set.
         for config_id in configs.iter().filter_map(|c| c.id.clone()) {
             let delivery_id = match ids {
-                Ids::Derived => {
-                    derived_delivery_id(&tenant, caller.as_deref(), task_id, &config_id, event)
-                }
+                Ids::Derived => super::delivery_ids::derived(
+                    &tenant,
+                    caller.as_deref(),
+                    task_id,
+                    &config_id,
+                    event,
+                ),
                 Ids::Kept(ids) => ids
                     .iter()
                     .find(|(config, _)| *config == config_id)
                     .map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id)| id.clone()),
+                // An ending has one identity however it is recorded (a
+                // turn's reservation, a lane, `record_now`): rows the reaper
+                // arms and the ending it records again are one delivery id
+                // (D10, 2026-11-29). Other events keep a new one each.
+                Ids::Fresh if super::delivery_ids::is_ending(event) => {
+                    super::delivery_ids::derived(
+                        &tenant,
+                        caller.as_deref(),
+                        task_id,
+                        &config_id,
+                        event,
+                    )
+                }
                 Ids::Fresh => uuid::Uuid::new_v4().to_string(),
             };
             rows.push(NewDelivery {

@@ -9588,24 +9588,30 @@
   "title": "After a crash, the reaper arms the dead turn's reserved rows (fresh ids) and then records the ending again under derived ids: a webhook can receive the ending twice under two delivery ids (X2-26 covers two record_ending calls only)",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/mod.rs",
-    "anchor": "settle_reservations"
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/delivery_ids.rs",
+    "anchor": "pub(super) const fn is_ending("
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/outbox.rs",
+    "name": "an_armed_ending_and_the_reapers_are_one_delivery_id"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED; the X2-26 follow-on."
+  "last_verified": {
+   "commit": "a6e672d2",
+   "date": "2026-11-29",
+   "by": "its test, failing first (two delivery ids)"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's read-only trace as CONJECTURED; reproduced 2026-11-29 (the webhook received the ending under 2 ids) and fixed: an ending's rows take a delivery id derived from its status however they are recorded."
  }
 ]
