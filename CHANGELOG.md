@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`conformance::serve_on_loopback`** (feature `conformance`) serves an
+  executor on `127.0.0.1:0` over JSON-RPC and HTTP+JSON, with a card built
+  from the address bound, until its `LoopbackAgent` guard is dropped or shut
+  down: the bind, card and spawn a test re-writes. Four examples (swarm,
+  tool-loop-agent, langfuse-agent, multi-lang-team) learned their port by
+  binding a probe listener, dropping it and binding again, which left a gap
+  another process could take the port in; they now bind once and serve
+  from it.
 - **`AgentCard::with_bearer_auth(scheme_name)`** declares HTTP bearer
   authentication under that name and requires it of the whole agent, keeping
   any schemes and requirements already set. The Production example's six

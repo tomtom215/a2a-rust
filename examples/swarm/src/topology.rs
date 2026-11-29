@@ -12,15 +12,13 @@ use a2a_protocol_server::{AgentExecutor, JsonRpcDispatcher, RequestHandlerBuilde
 use a2a_protocol_types::{AgentCard, AgentInterface, AgentSkill};
 
 /// Binds an ephemeral port, serves `executor` there over JSON-RPC, and
-/// returns the base URL. The card has to carry the port actually bound, and
-/// the handler is built before the listener, so the port is learned first.
+/// returns the base URL. The card has to carry the port actually bound, so
+/// the listener is bound first and served from: a probe bound, read and
+/// dropped before a second bind left a gap another process could take the
+/// port in (devex audit P3-9).
 pub async fn spawn_agent(name: &str, executor: impl AgentExecutor + 'static) -> String {
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("probe bind");
-    let addr = probe.local_addr().expect("local_addr");
-    drop(probe);
-    let url = format!("http://{addr}");
+    let bound = Server::bind("127.0.0.1:0").await.expect("bind agent port");
+    let url = format!("http://{}", bound.local_addr().expect("local_addr"));
     // Spec §5.7: a published card has at least one skill, each with a tag.
     let card = AgentCard::new(name, "0.0.0", AgentInterface::jsonrpc(&url))
         .with_description("An example agent")
@@ -32,12 +30,9 @@ pub async fn spawn_agent(name: &str, executor: impl AgentExecutor + 'static) -> 
             .build()
             .expect("static handler config"),
     );
-    {
-        let bound = Server::bind(addr).await.expect("bind agent port");
-        tokio::spawn(
-            bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
-        );
-    }
+    tokio::spawn(
+        bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
+    );
     url
 }
 

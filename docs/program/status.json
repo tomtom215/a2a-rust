@@ -236,8 +236,8 @@
    "gates": [],
    "release": "0.17",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "done",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: conformance::serve_on_loopback and LoopbackAgent (CombinedDispatcher on one bound listener); its tests (two agents at once on their own ports, both answering; the guard dropped closes the listener); the four examples bind once (drop(probe) totals 0); the book's testing page; not used in hello-agent, which depends on the SDK alone, which does not forward the feature"
   },
   {
    "id": "DVX-06",
