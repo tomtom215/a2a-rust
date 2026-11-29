@@ -26,38 +26,57 @@ packet, and which packages carry its items, is [`program/evidence/10-engineering
 
 - **What this session added** (each commit's message has its evidence): FND-08 done (`mutants.toml` retired,
   `--no-config` on every `cargo mutants`); X2-23 (a retry hint is not proof that a send was not accepted; this SDK's
-  `NOT_ACCEPTED` mark is) and X2-24 (`Profile::Production` needs turn claims and a task store that lists its parked
-  tasks; `TaskStore::lists_parked_tasks`); the review's three accepted behaviour changes pinned by tests, and D-3 to
-  D-6 written out (triage §8a); ledger citations by impl header, not ordinal; FND-13 `partial` (independent test legs
-  with per-leg reports and a checker, `ci-debug.yml`, planned mutation shards with identity accounting, retried
-  dependency resolution, `run_costs.py`); `scripts/mutants/local.py` and infrastructure outcomes refused by the
-  mutation accountant; a flaky test of this session's own fixed (`0965e417`); ENG-04a's script.
-- **Open and blocking:** X2-25, the client crate's mutation baseline fails on `third_party_peer.rs` (needs a live
-  peer) under `--run-ignored all`, so no client mutant is graded in CI. The fix (exclude it in the `mutation` profile,
-  as the live-model suites are) was refused by this session's permission layer: the maintainer's call.
-- **Verification of record** (Rust 1.100.0, PostgreSQL 16): `scripts/preflight.sh` default tier at `20f0cb15`, 6 of 6 gates: clippy with no and all features; all features 8157 of 8157 and no default features 8125 of 8125, each leg counted from its JUnit report; 539 doctests. The first run of that tier, at `f5400242`, failed three tests (two gRPC, one example) that `20f0cb15` fixed. Each commit also carries its targeted runs (the server crate's lib with all features 3718 of 3718 and its full suite 5200 of 5200 before the profile change; types and client with all features 2501; clippy with all and no features clean). Targeted mutation with `scripts/mutants/local.py`: a2a-protocol-types 20 in-diff mutants, 18 caught, 2 unviable; a2a-protocol-client 13, 10 caught, 3 unviable (the live-peer test excluded on that run's command line, X2-25); a2a-protocol-server 31: 19 caught, 5 unviable, 7 missed, all in `lists_parked_tasks` answers, each then killed by a new assertion and shown by a hand-applied mutant (`3279dd06`).
-- **Not verified here:** Windows and macOS (no runner; `python` on the Windows runner for the leg check is
-  PLAUSIBLE), every changed workflow on GitHub (no pull request: the legs, `ci-debug.yml`, the mutation plan and
-  account, the ITK retries), `cargo-deny`, PostgreSQL other than 16, the Java and Go TCK peers, the push outbox's
-  delivery after a replica is killed in a parked task's ending, a rollback to 0.16.0 after the new release granted
-  leases, R5's operational upgrade enforcement (direct requests, old replicas granting legacy leases, an interrupted
-  upgrade), `cargo semver-checks` (not run: the session's public additions are `acceptance`, `TaskStore::lists_parked_tasks` with a default, and `store::ParkedPage`).
+  `NOT_ACCEPTED` mark is, under the peer contract in `a2a_protocol_types::acceptance`) and X2-24 (`Profile::Production`
+  needs turn claims and a task store that lists its parked tasks); X2-25 (the live-peer client test leaves the
+  `mutation` profile and runs with its peer in `tck.yml`'s `third-party-peer` job); the review's three accepted
+  behaviour changes pinned by tests; D-3 to D-6 written out (triage §8a); ledger citations by impl header, not ordinal;
+  FND-13 `partial` (independent test legs with per-leg reports and a checker, Python provisioned on every platform,
+  `ci-debug.yml`, planned mutation shards with identity accounting, retried dependency resolution, `run_costs.py`);
+  enforcement instead of reminders (`scripts/commit.sh`, `.githooks/pre-commit` on the staged tree, preflight's
+  verdict file with an invocation id and source fingerprint, every tier's drift checked by any tier); local
+  mutation (`scripts/mutants/local.py`, infrastructure outcomes refused); ENG-04a's baseline
+  ([`program/evidence/11-complexity.md`](program/evidence/11-complexity.md)) and the refactor it pointed to
+  (`build()` 54 to 38, `55bf0089`); the 500-line rule's guidance (`CONTRIBUTING.md`).
+- **The maintainer's decisions of this round** (decision log below): X2-23 approved; X2-25 approved in principle and
+  built; D-3 to D-6 stay open.
+- **Fixed since, 2026-11-29:** X2-26 (`0ae0332a`: an ending recorded again after its replica died kept a new
+  delivery id; now derived; simulated and SIGKILL kill tests with a persistent outbox and audit) and X2-27 (the same
+  commit: a leased send is refused before work while 0.16.0 leases remain, **a decision taken under the review's R5
+  directive, for the maintainer to confirm**; an interrupted-upgrade test on PostgreSQL; ADR 0020's operator
+  procedure). `eac0d355`: a `--features postgres` clippy failure in `halted.rs`, five joined message strings and
+  their gate, preflight's single-feature clippy legs, no stale verdict after a refused run. Not run on these
+  commits: the preflight default tier (the disk was held by the mutation run).
+- **Verification of record** (Rust 1.100.0, PostgreSQL 16): `scripts/preflight.sh` default tier at `20f0cb15`, 6 of
+  6 gates (all features 8157 of 8157, no default features 8125 of 8125, each from its JUnit report; 539 doctests).
+  Since then, per commit: the server crate with all features 5204 of 5204 (`55bf0089`); clippy on the server with no,
+  default and all features. `cargo semver-checks` 0.51.0, types, client, server and sdk, all features, against
+  crates.io 0.16.0: 202 checks pass for each, no semver update required (API only; the behaviour changes are in the
+  CHANGELOG). Mutation, the final integrated diff (`origin/main...HEAD` at `11943756`): 557 mutants (types 20,
+  client 48, server 489, sdk 0, discovery 0); graded here: types 20 (18 caught, 2 unviable), client 48 (40 caught,
+  8 unviable, the baseline passing under the canonical profile), and of the server, the 31 of this session's own
+  diff before `3279dd06` closed its 7 survivors; the server's other 458 are for CI's incremental gate, not claimed
+  here. The `build()` refactor's own 32 mutants (`55bf0089`): a local run in progress when this was written, 19 graded (12 caught, 7 unviable, 0 missed); four of its builds hit a full disk and are owed a re-run, which `local.py` refuses to count until done. The commits after it (`0ae0332a`, `eac0d355`, `130240ed`) add mutants the 557 does not include: re-derive the denominator from the integrated diff.
+- **Not verified here:** Windows and macOS (no runner), every changed workflow on GitHub (no pull request: the legs,
+  `ci-debug.yml`, the mutation plan and account, the ITK retries, `third-party-peer`), `cargo-deny`, PostgreSQL other
+  than 16, the Java and Go TCK peers, and a rollback to 0.16.0 after the new release granted leases (unsupported).
 - **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
 
 ### First, next
 
-1. The maintainer: push the branch if wanted; decide X2-25 (the recommended one-line filter change is in its row) and
-   whether X2-23's narrowing of D-1 stands; then CI without a pull request (`gh workflow run ci.yml --ref
-   claude/eager-knuth-smdpk4`), or a pull request with the `mutation-test` label at once.
-2. FND-13's hosted Accept checks: plant a failure in two `test` legs on a throwaway branch and see both reported; read
-   one run with `scripts/ci/run_costs.py` before and after; a labelled pull request runs the mutation plan and account.
-3. ENG-04a: run `python3 scripts/metrics/rust_complexity.py run > docs/program/evidence/metrics/complexity.json`
-   (minutes; a fresh target directory) and `report` it beside `change-history.json`; then fan-in, fan-out, cycles and
-   public API surface (rustdoc JSON or `cargo modules`), and ENG-04c.
-4. ENG-05: FND-05 (one register) and FND-10 (the changelog split, DEC-07); the handoff's *Next, in order*, *Waiting on
-   the maintainer* and *Open engineering* sections predate 2026-11-17 and belong in that register.
-5. The rest of the packet's queue through `plan_check.py --next`: R5's upgrade enforcement and the outbox kill test
-   (ENG-01/ENG-12), ENG-07 to ENG-17.
+1. The maintainer: push the branch; then CI without a pull request (`gh workflow run ci.yml --ref
+   claude/eager-knuth-smdpk4`), or a pull request with the `mutation-test` label at once. Commits are authored by the
+   maintainer with one sign-off and are not cryptographically signed.
+2. FND-13's hosted Accept checks: plant a failure in two `test` legs on a throwaway branch and see both reported;
+   read runs with `scripts/ci/run_costs.py`; a labelled pull request runs the mutation plan and account (and grades
+   the server's 489).
+3. The preflight default tier on `130240ed`, and confirm or reverse X2-27's direct-admission refusal.
+4. ENG-04's rest (fan-in, fan-out, cycles, API surface; ENG-04c) and the candidates in E11 (ENG-07's state machine,
+   ENG-08's transports and the pinned network copies).
+5. ENG-05: FND-05 (one register) and FND-10 (the changelog split, DEC-07); the handoff's *Next, in order*, *Waiting
+   on the maintainer* and *Open engineering* sections predate 2026-11-17 and belong in that register. Then ENG-07 to
+   ENG-17 through `plan_check.py --next`.
+6. Considered and not done: gating the test jobs on a cheap first job. A failed first job turns them *skipped*, and
+   whether branch protection counts a skipped required check as passing is a setting this session cannot read.
 
 ### Environment facts that still hold
 
@@ -564,6 +583,11 @@ read `cargo deny check advisories` after the update, not before.
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-11-28, later, the maintainer:** X2-23 approved (retryability is not proof of non-acceptance; keep the
+  stricter rule; keep the public error variants; NOT_ACCEPTED a trusted assertion under a documented peer contract,
+  tested at its edges and across bindings). X2-25 approved in principle: the live-peer test leaves the mutation
+  profile provided it runs with its peer elsewhere, accounted for. D-3 to D-6 stay open. The maintainer keeps push,
+  DCO certification and signing; history is not rewritten for a hook.
 - **2026-11-28, relayed by the maintainer from an outside review of this branch.** Three behaviour changes
   are accepted, each subject to its regression test and a compatibility note: (1) a renewal-only operation
   does not report success when it renewed nothing (register X2-21); (2) a message the client finds invalid

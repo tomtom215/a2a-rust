@@ -13,13 +13,14 @@ in the commit it names.
 
 | Packet | Program packages | State |
 |---|---|---|
-| ENG-01 | COR-08, COR-09, X2 rows | built on `claude/keen-volta-gl3nc2`; X2-23, X2-24 added and fixed here; X2-25 open (the client's mutation baseline) |
+| ENG-01 | COR-08, COR-09, X2 rows | built on `claude/keen-volta-gl3nc2`; X2-23 to X2-27 fixed on `claude/eager-knuth-smdpk4` (X2-27's admission refusal awaits the maintainer) |
 | ENG-02 | ENG-02b/02c (X2-17), D-2 | built; the strict profiles also need turn claims and a store that lists its parked tasks (X2-24) |
 | ENG-03 | FND-13, FND-08, FND-09 | FND-08 done; FND-13 partial (items 1 to 6 built, its hosted Accept runs not run); FND-09 partial |
-| ENG-04 | 04b: `09-change-history.md`; 04a, 04c | 04b done; 04a and 04c not started |
+| ENG-04 | 04b: `09-change-history.md`; 04a: `11-complexity.md`; 04c | 04a and 04b done (fan-in, fan-out, cycles, API surface not measured); 04c not started |
 | ENG-05 | FND-05, FND-10 | not started beyond the decision log and this file |
 | ENG-06 | FND-07, FND-08, FND-12 | FND-07 done and its ordinal citations replaced; local mutation accounting (`scripts/mutants/local.py`); FND-12 not started |
-| ENG-07 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | not started in this packet's sense; see `plan_check.py --next` |
+| ENG-09 | DVX-08 and the builder | `build()`'s checks extracted (`55bf0089`, 54 to 38) |
+| ENG-07, ENG-08, ENG-10 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | not started in this packet's sense; E11 names the candidates; see `plan_check.py --next` |
 | ENG-18 | §6 of the program README | the session protocol |
 
 The decisions the packet's §"Maintainer decisions" lists are the maintainer's; the ones taken are in
