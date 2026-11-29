@@ -20,9 +20,12 @@
 //! At least once: a delivery whose answer was lost, or whose replica stopped
 //! after sending it, is sent again, from any replica, with the same
 //! `A2A-Delivery-Id` ([`webhook::DELIVERY_ID_HEADER`](super::webhook::DELIVERY_ID_HEADER)),
-//! which is the row's. A webhook sees a task's events in the order they were
-//! stored: a row is claimed only when no earlier row of the same webhook and
-//! task is unfinished.
+//! which is the row's. A task's ending that no queued event carried (the
+//! reaper's, a panic's, a cancel's from another replica) has an id derived
+//! from the ending itself, so one recorded again after its replica stopped
+//! is still one delivery id (X2-26). A webhook sees a task's events in the
+//! order they were stored: a row is claimed only when no earlier row of the
+//! same webhook and task is unfinished.
 //!
 //! # Stores
 //!

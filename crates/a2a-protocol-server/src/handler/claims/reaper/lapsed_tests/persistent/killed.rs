@@ -273,6 +273,25 @@ async fn finished_by(survivor: &Reaper, tasks: &Arc<dyn TaskStore>, id: &str, at
 /// lapsed, and has a second replica finish it.
 async fn killed_at(at: Point, tasks: Arc<dyn TaskStore>, leases: Arc<dyn LeaseStore>) {
     let id = format!("parked-{}", uuid::Uuid::new_v4());
+    killed_at_wired(at, tasks, leases, &id, &|_, _| {}).await;
+}
+
+/// Which of the two replicas `wire` is given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    Doomed,
+    Survivor,
+}
+
+/// [`killed_at`] for task `id`, each replica passed to `wire` once it is
+/// built and before the task is parked.
+async fn killed_at_wired(
+    at: Point,
+    tasks: Arc<dyn TaskStore>,
+    leases: Arc<dyn LeaseStore>,
+    id: &str,
+    wire: &(dyn Fn(&mut Reaper, Role) + Sync),
+) {
     let doomed_hook = Arc::new(Executor::new(Hook::Returns));
     let returns = Arc::new(Executor::new(Hook::Returns));
     let dies = Arc::new(Dies {
@@ -294,8 +313,10 @@ async fn killed_at(at: Point, tasks: Arc<dyn TaskStore>, leases: Arc<dyn LeaseSt
     let (mut doomed, _unused) = replica(&tasks, Arc::clone(&leases), &doomed_hook);
     doomed.claims = Arc::downgrade(&doomed_claims);
     doomed.task_store = Arc::clone(&dies) as Arc<dyn TaskStore>;
-    let (survivor, _b) = replica(&tasks, Arc::clone(&leases), &returns);
-    parked_and_lapsed(&tasks, &leases, &id).await;
+    wire(&mut doomed, Role::Doomed);
+    let (mut survivor, _b) = replica(&tasks, Arc::clone(&leases), &returns);
+    wire(&mut survivor, Role::Survivor);
+    parked_and_lapsed(&tasks, &leases, id).await;
 
     let doomed = Arc::new(doomed);
     let looking = tokio::spawn({
@@ -310,11 +331,11 @@ async fn killed_at(at: Point, tasks: Arc<dyn TaskStore>, leases: Arc<dyn LeaseSt
     drop(doomed_claims);
     assert_eq!(doomed_hook.cancels.load(Ordering::SeqCst), 1, "{at:?}");
     assert!(
-        !leases.renew("", &id, now_unix_ms()).await.unwrap(),
+        !leases.renew("", id, now_unix_ms()).await.unwrap(),
         "{at:?}: expired at the commit point, no renewal revives it"
     );
 
-    finished_by(&survivor, &tasks, &id, at).await;
+    finished_by(&survivor, &tasks, id, at).await;
     let rerun = returns.cancels.load(Ordering::SeqCst);
     let expected = usize::from(at == Point::BeforeTerminal);
     assert_eq!(rerun, expected, "{at:?}: the survivor's hooks");
@@ -398,3 +419,9 @@ async fn postgres_a_task_that_finished_between_the_reads_has_its_ending_complete
     finished_between_the_reads(tasks, leases).await;
     super::postgres::drop_schema(&schema).await;
 }
+
+#[cfg(test)]
+mod outbox;
+#[cfg(unix)]
+#[cfg(test)]
+mod process;

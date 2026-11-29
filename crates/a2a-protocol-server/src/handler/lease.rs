@@ -56,6 +56,11 @@ pub const MIN_LEASE_TTL: Duration = Duration::from_secs(1);
 /// The default longest lease a send may ask for.
 pub const DEFAULT_MAX_LEASE_TTL: Duration = Duration::from_secs(3600);
 
+/// What a send asking for a lease is told while leases granted before they
+/// were kept under the partition remain ([`RequestHandler::refuse_grant_before_the_drain`]).
+pub const DRAIN_UNFINISHED: &str = "this server grants no lease until the leases granted before \
+     leases were kept under the caller's partition are drained (ADR 0020); try again later";
+
 /// The longest gap between two checks of a lease's deadline.
 const MAX_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -93,6 +98,35 @@ impl RequestHandler {
             )));
         }
         Ok(Some(lease))
+    }
+
+    /// Refuses a send that asks for a lease, before any work, while the lease
+    /// store holds leases granted before leases were kept under the task's
+    /// partition, on a handler that isolates callers (X2-27). Readiness
+    /// refuses traffic for as long (`readiness`), but a request can reach a
+    /// replica directly; such rows mean the drain ADR 0020 requires has not
+    /// finished, and a replica of the earlier release may still be granting
+    /// them, which reads no lease this replica grants. Marked as refused
+    /// before work, so the parent may refund and send again. A store that
+    /// cannot count them, or cannot be read, is left to the grant itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ServerError::Overloaded`], the send path's refusal before any work:
+    /// a retry hint and the `NOT_ACCEPTED` mark on every binding (an
+    /// `unavailable` raised inside a send loses the mark, since there it may
+    /// follow work: `ServerError::not_retry_safe`).
+    pub(crate) async fn refuse_grant_before_the_drain(&self) -> ServerResult<()> {
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        if !self.caller_isolation.isolates() {
+            return Ok(());
+        }
+        match leases.store.pre_partition_leases().await {
+            Ok(Some(n)) if n > 0 => Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned())),
+            _ => Ok(()),
+        }
     }
 
     /// Stores `lease` for `task` in the current partition and starts watching
@@ -214,6 +248,9 @@ mod parked_tests;
 mod renewal_only_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "postgres")]
+#[cfg(test)]
+mod upgrade_postgres_tests;
 #[cfg(test)]
 mod upgrade_tests;
 #[cfg(test)]

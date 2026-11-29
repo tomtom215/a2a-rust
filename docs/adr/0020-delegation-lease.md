@@ -179,7 +179,8 @@ against the code and tests on 2026-11-28:
   replica granting one after the new fleet is ready makes the new replicas
   unready again
   (`upgrade_tests::a_ready_replica_turns_unready_when_a_pre_partition_lease_appears`). A request that reaches a
-  new replica directly is still served. Until this amendment a renewal it
+  new replica directly was still served (a leased send is refused since the
+  amendment of 2026-11-29). Until this amendment a renewal it
   could not apply (no live lease under the caller's partition) was answered
   as renewed; a renewal that asks for the lease alone is now refused instead
   (`renewal_only_tests::a_renewal_only_read_that_renews_nothing_is_refused`,
@@ -199,3 +200,49 @@ against the code and tests on 2026-11-28:
   later replicas while leased delegations are live under caller isolation.
   Rolling back to 0.16.0 after the new release granted leases is not
   tested: a 0.16.0 replica does not read a partition-keyed lease.
+
+## Amendment, 2026-11-29: direct admission, and draining what is left (X2-27)
+
+- *Direct admission is refused.* While `pre_partition_leases()` counts a row
+  on a handler that isolates callers, a send that asks for a lease is
+  refused before any work (`RequestHandler::refuse_grant_before_the_drain`,
+  called beside the halt refusal in the send path): `ServerError::Overloaded`,
+  so a retry hint and the `NOT_ACCEPTED` mark on every binding, and the
+  parent may refund and send again. Readiness already refused traffic; a
+  request that bypassed it was granted under the new keying while a 0.16.0
+  replica, which reads no such lease, might still be running. A send without
+  a lease, and a renewal, are not refused (a renewal that renews nothing is
+  refused since 2026-11-28). The count is one indexed read
+  (`a2a_leases (tenant) WHERE key_version IS NULL`) per leased send. This
+  decision was taken under the outside review's R5 directive ("direct
+  requests bypassing readiness"); the maintainer may reverse it.
+- *An interrupted upgrade, tested.* `lease::upgrade_postgres_tests`: on
+  PostgreSQL, a ready replica; a 0.16.0 replica's grant, written with the
+  four columns 0.16.0 names; the replica unready, a leased send refused with
+  nothing stored, an unleased send served; the row drained; ready, and
+  granting again. The test fails with the refusal removed (the leased send is
+  served).
+- *Draining a row the reaper reports `UNRESOLVED`* (a lapsed tenant-only
+  lease whose task it cannot find, because the task's caller is not in the
+  row):
+  1. Stop or upgrade every 0.16.0 replica first: they are what grant such
+     rows, and one still running can add another.
+  2. List them: `SELECT tenant, task_id, deadline_ms, expired_deadline_ms
+     FROM a2a_leases WHERE key_version IS NULL ORDER BY tenant, task_id`.
+  3. A row whose `deadline_ms` is in the future is a parent still renewing
+     through a 0.16.0 replica; once those are stopped it lapses within its
+     time to live. Wait for it.
+  4. For a lapsed row, the task is in one of the tenant's caller
+     partitions. Find it as its caller (`GetTask` with that caller's
+     credentials, or the task store's own rows for that task id). If it is
+     parked (`input-required`, `auth-required`) and its parent is gone,
+     cancel it as that caller (`CancelTask`, which runs the executor's
+     `cancel` hook); if it has ended, or is not found, nothing is owed.
+  5. Delete the row: `DELETE FROM a2a_leases WHERE key_version IS NULL AND
+     tenant = $1 AND task_id = $2`.
+  6. When the count is zero, readiness answers ready and leased sends are
+     granted again.
+- *Still not supported:* a rollback to 0.16.0 after this release granted
+  leases (a 0.16.0 replica reads no partition-keyed lease). Untested, and
+  unsupported unless the maintainer decides otherwise.
+

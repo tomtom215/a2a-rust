@@ -104,7 +104,29 @@ pub async fn record(
     task_id: &TaskId,
     events: &[StreamResponse],
 ) -> Recorded {
-    record_with_ids(lanes, outboxed, task_id, events, &[]).await
+    record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh).await
+}
+
+/// Records `event`, a task's ending that no queued event carried, under
+/// delivery ids derived from the ending itself (its tenant, caller, task,
+/// config and bytes), so that recording the same ending again keeps one row,
+/// or is delivered again under the same id: a replica that recorded it and
+/// stopped before logging it leaves the ending for the reaper to announce
+/// again, and the webhook sees a retry, not a second ending (X2-26).
+pub async fn record_ending(
+    lanes: &Lanes,
+    outboxed: &Outboxed,
+    task_id: &TaskId,
+    event: &StreamResponse,
+) -> Recorded {
+    record_with_ids(
+        lanes,
+        outboxed,
+        task_id,
+        std::slice::from_ref(event),
+        Ids::Derived,
+    )
+    .await
 }
 
 /// Records `event` again under the delivery ids its rows had: the reservation
@@ -117,16 +139,34 @@ pub async fn record_again(
     event: &StreamResponse,
     ids: &[(String, String)],
 ) -> Recorded {
-    record_with_ids(lanes, outboxed, task_id, std::slice::from_ref(event), ids).await
+    record_with_ids(
+        lanes,
+        outboxed,
+        task_id,
+        std::slice::from_ref(event),
+        Ids::Kept(ids),
+    )
+    .await
 }
 
-/// [`record`], with the delivery id of each `(config id, delivery id)` in `ids`.
+/// What a recorded row's delivery id is.
+#[derive(Clone, Copy)]
+enum Ids<'a> {
+    /// A new one each.
+    Fresh,
+    /// The one each `(config id, delivery id)` names; a new one otherwise.
+    Kept(&'a [(String, String)]),
+    /// Derived from the row itself: see [`record_ending`].
+    Derived,
+}
+
+/// [`record`], each row's delivery id as `ids` says.
 async fn record_with_ids(
     lanes: &Lanes,
     outboxed: &Outboxed,
     task_id: &TaskId,
     events: &[StreamResponse],
-    ids: &[(String, String)],
+    ids: Ids<'_>,
 ) -> Recorded {
     let Some(configs) =
         super::list_configs(task_id, &*lanes.store, &lanes.limits, &*lanes.metrics).await
@@ -180,25 +220,66 @@ pub(super) fn rows(
     configs: &[a2a_protocol_types::push::TaskPushNotificationConfig],
     events: &[StreamResponse],
 ) -> Vec<NewDelivery> {
-    rows_with_ids(task_id, configs, events, &[])
+    rows_with_ids(task_id, configs, events, Ids::Fresh)
 }
 
-/// [`rows`], a config in `ids` keeping the delivery id it names. For one event.
+/// The delivery id of `event`'s row for `config_id`, derived from all that
+/// names the row: the same ending recorded twice gets the same id. A SHA-256
+/// over whether there is a caller and the fields, each prefixed with its
+/// length, as a version 8 UUID; a new id if the event does not serialize.
+pub(super) fn derived_delivery_id(
+    tenant: &str,
+    caller: Option<&str>,
+    task_id: &TaskId,
+    config_id: &str,
+    event: &StreamResponse,
+) -> String {
+    use sha2::{Digest as _, Sha256};
+    let Ok(body) = serde_json::to_vec(event) else {
+        return uuid::Uuid::new_v4().to_string();
+    };
+    let mut hash = Sha256::new();
+    hash.update([u8::from(caller.is_some())]);
+    for field in [
+        tenant.as_bytes(),
+        caller.unwrap_or_default().as_bytes(),
+        task_id.as_ref().as_bytes(),
+        config_id.as_bytes(),
+        &body,
+    ] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field);
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
+/// [`rows`], each row's delivery id as `ids` says.
 fn rows_with_ids(
     task_id: &TaskId,
     configs: &[a2a_protocol_types::push::TaskPushNotificationConfig],
     events: &[StreamResponse],
-    ids: &[(String, String)],
+    ids: Ids<'_>,
 ) -> Vec<NewDelivery> {
     let (tenant, caller) = (TenantContext::current(), TenantContext::caller());
     let mut rows = Vec::with_capacity(events.len() * configs.len());
     for event in events {
         // Every store gives a config an id when it is set.
         for config_id in configs.iter().filter_map(|c| c.id.clone()) {
-            let delivery_id = ids
-                .iter()
-                .find(|(config, _)| *config == config_id)
-                .map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id)| id.clone());
+            let delivery_id = match ids {
+                Ids::Derived => {
+                    derived_delivery_id(&tenant, caller.as_deref(), task_id, &config_id, event)
+                }
+                Ids::Kept(ids) => ids
+                    .iter()
+                    .find(|(config, _)| *config == config_id)
+                    .map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id)| id.clone()),
+                Ids::Fresh => uuid::Uuid::new_v4().to_string(),
+            };
             rows.push(NewDelivery {
                 delivery_id,
                 tenant: tenant.clone(),

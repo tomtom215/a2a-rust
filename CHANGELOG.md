@@ -172,9 +172,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in, so it is not migrated; `readiness()` answers `pre_partition_leases`, and
   `/ready` refuses traffic, while any remain. Drain leased delegations before
   upgrading (the table is migrated in place; `SELECT count(*) FROM a2a_leases
-  WHERE key_version IS NULL` must be zero). A rolling upgrade under caller
+  WHERE key_version IS NULL` must be zero). While any remain, a send that
+  asks for a lease is also refused before any work, marked as not accepted
+  (`Overloaded`), when it reaches a replica directly rather than through a
+  load balancer that reads `/ready` (X2-27). A rolling upgrade under caller
   isolation with live leases is not supported. A handler that shares tasks
-  across callers is unaffected. See ADR 0020's amendment.
+  across callers is unaffected. ADR 0020's amendment of 2026-11-29 gives the
+  procedure for a row the reaper reports `UNRESOLVED`.
 
 - **The claim reaper no longer calls `LeaseStore::sweep`** (COR-08). It deleted
   every lease row lapsed for more than an hour, whether or not a look had read
@@ -218,6 +222,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A task's ending reaches a webhook under one delivery id when its
+  replica dies between recording and logging it** (register X2-26). With a
+  push outbox, an ending that no queued event carries (the reaper's, an
+  executor's panic, a cancel taken elsewhere) is recorded before it is
+  logged; a replica that died in between left the reaper to announce it
+  again, which recorded a second row under a new `A2A-Delivery-Id`, so the
+  webhook received the ending twice and could not tell a retry from a
+  second ending. Such an ending's delivery id is now derived from its
+  tenant, caller, task, push config and event, so recording it again keeps
+  one row, or delivers it again under the same id. Other events keep a new
+  id per row.
 - **A halt now ends the parked tasks it covers** (register X2-7). A task
   parked at `input-required` or `auth-required` has no running turn, so a
   halt of its job, tenant or server reached it only by refusing the send

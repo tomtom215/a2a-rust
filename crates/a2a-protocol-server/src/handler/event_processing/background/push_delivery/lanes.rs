@@ -245,7 +245,7 @@ impl PushLanes {
         let lanes = self.0.as_ref()?;
         let outboxed = lanes.outbox.as_ref()?;
         self.start_worker();
-        Some(outbox_worker::record(lanes, outboxed, task_id, std::slice::from_ref(event)).await)
+        Some(outbox_worker::record_ending(lanes, outboxed, task_id, event).await)
     }
 
     /// [`push`](Self::push) for an event that is stored and has no
