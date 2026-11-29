@@ -302,8 +302,8 @@
    "gates": [],
    "release": "0.16.x",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "partial",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: item 12's four rows (AgentCard::with_bearer_auth 28319443, docs.rs metadata for discovery 5842e088, a supplied store adopting the handler's metrics 39bc8096, the facade's sentence 0be4d858) and The book's structure item 2 (59c553fe); open: ROADMAP Developer experience items 1, 3 (0.17, G-09) and 5, The book's structure item 3"
   },
   {
    "id": "ECO-01",

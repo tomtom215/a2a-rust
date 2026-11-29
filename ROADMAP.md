@@ -415,10 +415,11 @@ The qualification matrix's "Not covered" list is item 4.
    changelog links to, so a limitation is corrected in one place. On
    2026-11-18 five of the 19 entries carried a stale claim and one named a
    ROADMAP row.
-2. `[0.16.x]` Three documents repeat a sentence the code has outgrown: ADR
-   0057 (the reaper writes no event), ADR 0035 ("not run" against a live
-   model), and the doc comment of `dispatch/websocket/serve_config.rs` on the
-   `Origin` check and DNS rebinding.
+2. Done 2026-11-29 (`59c553fe`): ADR 0057's "the reaper writes no event" is
+   corrected by an amendment, and the stale sentence about the `Origin` check
+   was `dispatch/websocket/origin.rs`'s "default: any", now corrected.
+   `serve_config.rs`'s comment and ADR 0035's "not run" against a live model
+   were checked and still hold.
 3. `[0.16.x]` The dispatcher pages' hidden cards and return types (G/D-06,
    G/D-07), and doctest coverage (G/C-03).
 4. `[decision]` The size of a release's changelog section (G/C-01): 0.16.0's
