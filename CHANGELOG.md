@@ -269,6 +269,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Canceled` its executor wrote carried no cause and could replace the
   `cancel-requested` status the cancelling replica had stored. It is now
   told a caller asked, as a cancel taken on the same replica is.
+- **Without a push outbox, an ending announced by `CancelTask` or the reaper
+  no longer overtakes the task's earlier webhook deliveries** (ENG-07). It
+  was delivered at once, outside the task's delivery lane, so a webhook
+  still being sent an earlier update could hear the task end first. It now
+  queues in the lane. `CancelTask` therefore answers without waiting for the
+  webhook.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;

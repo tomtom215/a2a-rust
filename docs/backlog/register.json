@@ -9564,25 +9564,31 @@
   "title": "Without an outbox, announce_ending delivers inline, not behind the task's per-task lane: an ending may overtake earlier deliveries, and CancelTask waits on the delivery budget",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "crates/a2a-protocol-server/src/handler/event_processing/ending.rs",
-    "anchor": "deliver_push_bg"
+    "anchor": "sinks.push_lanes.delivers()"
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/ending_tests.rs",
+    "name": "an_ending_announced_without_an_outbox_waits_behind_the_tasks_lane"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED reachability."
+  "last_verified": {
+   "commit": "09be8456",
+   "date": "2026-11-29",
+   "by": "its test, failing first (left: [Canceled, Working])"
+  },
+  "verification": "executed",
+  "note": "Reproduced 2026-11-29: without an outbox, announce_ending delivered an ending inline and it overtook a delivery of the task's last turn still in the lane. Now queued in the lane. Consequence: CancelTask and the reaper no longer wait for the webhook; cancel_announce_tests::a_parked_task_cancelled_is_told_to_its_webhooks now waits for the delivery before its unchanged assertion."
  },
  {
   "id": "ENG07-D7",

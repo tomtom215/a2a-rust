@@ -328,6 +328,12 @@ impl PushLanes {
         lanes.tracker.spawn(worker.run());
     }
 
+    /// Whether these lanes deliver: `false` for inert ones, which have no
+    /// sender.
+    pub const fn delivers(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Whether no lane holds or runs anything.
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {

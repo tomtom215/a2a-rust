@@ -51,15 +51,28 @@ pub async fn announce_ending(sinks: EndingSinks<'_>, id: &TaskId, event: &Stream
         return false;
     }
     if recorded.is_none() {
-        super::deliver_push_bg(
-            id,
-            event,
-            sinks.push_config_store,
-            sinks.push_sender,
-            sinks.limits,
-            sinks.metrics,
-        )
-        .await;
+        if sinks.push_lanes.delivers() {
+            // Queued in the task's lane, behind what it still holds of the
+            // task's last turn, as every other delivery of the task is.
+            // Until 2026-11-29 it was delivered here, outside the lane, and
+            // could overtake them; the caller also waited for the webhook
+            // (ENG07-D6).
+            sinks.push_lanes.push(id, event);
+        } else {
+            super::deliver_push_bg(
+                id,
+                event,
+                sinks.push_config_store,
+                sinks.push_sender,
+                sinks.limits,
+                sinks.metrics,
+            )
+            .await;
+        }
     }
     true
 }
+
+#[cfg(test)]
+#[path = "ending_tests.rs"]
+mod tests;

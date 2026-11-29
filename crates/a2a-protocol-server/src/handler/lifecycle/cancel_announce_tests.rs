@@ -214,12 +214,21 @@ async fn a_parked_task_cancelled_is_told_to_its_webhooks() {
 
     cancel(&h).await;
 
-    assert_eq!(
-        *sent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        vec![TaskState::Canceled]
-    );
+    // Delivered in the task's lane, so after the answer, not before it
+    // (ENG07-D6, 2026-11-29): waited for, then checked whole.
+    let told = || {
+        sent.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while told().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the webhook was told");
+    assert_eq!(told(), vec![TaskState::Canceled]);
 }
 
 /// An ending durably told raises no warning: the warning is for one that was
