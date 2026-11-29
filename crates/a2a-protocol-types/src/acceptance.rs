@@ -241,7 +241,7 @@ mod tests {
         let mut with_metadata = detail.clone();
         with_metadata["metadata"] = serde_json::json!({ "why": "overloaded" });
         let lower = serde_json::json!({ "@type": ERROR_INFO, "reason": "not_accepted", "domain": A2A_RUST_ERROR_DOMAIN });
-        let wrapped = serde_json::json!({ "@type": "type.googleapis.com/google.protobuf.Struct", "value": detail.clone() });
+        let wrapped = serde_json::json!({ "@type": "type.googleapis.com/google.protobuf.Struct", "value": detail });
         let err =
             |data: serde_json::Value| A2aError::with_data(ErrorCode::InternalError, "x", data);
         assert!(
@@ -249,33 +249,33 @@ mod tests {
             "metadata"
         );
         assert!(
-            is_not_accepted(&err(serde_json::json!([detail.clone(), detail.clone()]))),
+            is_not_accepted(&err(serde_json::json!([detail, detail]))),
             "twice"
         );
         assert!(
             is_not_accepted(&err(serde_json::json!([
                 crate::halt::halted_detail(),
-                detail.clone()
+                detail
             ]))),
             "beside a halt: both say nothing was done"
         );
         assert!(
-            !is_not_accepted(&err(serde_json::json!([lower.clone()]))),
+            !is_not_accepted(&err(serde_json::json!([lower]))),
             "lowercase"
         );
         assert!(
-            !is_not_accepted(&err(serde_json::json!([wrapped.clone()]))),
+            !is_not_accepted(&err(serde_json::json!([wrapped]))),
             "inside a Struct"
         );
         assert!(
-            !is_not_accepted(&err(serde_json::json!({ "details": [detail.clone()] }))),
+            !is_not_accepted(&err(serde_json::json!({ "details": [detail] }))),
             "nested"
         );
         for body in [
-            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": { "data": [detail.clone()] } }),
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": { "data": [detail] } }),
             serde_json::json!({ "error": { "details": [lower] } }),
             serde_json::json!({ "error": { "details": [wrapped] } }),
-            serde_json::json!({ "error": "busy", "details": [detail.clone()] }),
+            serde_json::json!({ "error": "busy", "details": [detail] }),
             serde_json::json!([{ "error": { "details": [detail] } }]),
         ] {
             assert!(!body_says_not_accepted(&body.to_string()), "{body}");
