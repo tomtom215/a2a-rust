@@ -64,12 +64,12 @@ review's packet, and which packages carry each item:
     default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
     there (fixed in `a2140519`, both commands exiting 0 after);
   - after it, per change: the server crate 5241 of 5241 (`39bc8096`'s tree, before two clippy rewrites
-    whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, 15 targets and
-    33 modules; the in-repo TCK on debug builds, JSON-RPC, REST and WebSocket 21 of 21 and gRPC 20 of 20,
-    against echo-agent and the SUT (`2a6ecd19`); the book's doctests 352 passed, 4 ignored (with `PGSSLMODE=disable`: the local server
-    accepts TLS and `statement_count` refuses it, see *Environment facts*); CI's PostgreSQL script 125 passed,
-    every module running at least one; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`); clippy on
-    each changed crate under CI's feature sets;
+    whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, every one of
+    its 15 targets and 33 modules running at least one (with `PGSSLMODE=disable`: the local server accepts
+    TLS and `statement_count` refuses it, see *Environment facts*); the in-repo TCK on debug builds against
+    echo-agent and the SUT, JSON-RPC, REST and WebSocket 21 of 21 and gRPC 20 of 20 (`2a6ecd19`); the book's
+    doctests 352 passed, 4 ignored; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`; the types
+    906 of 906 at `28319443`); clippy on each changed crate under CI's feature sets;
   - `cargo semver-checks` 0.51.0, all features, against crates.io 0.16.0: types, client, server, sdk, 202 checks
     pass each, no semver update required (the additions are a variant of a `#[non_exhaustive]` enum each and one
     method);
