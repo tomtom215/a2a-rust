@@ -19,46 +19,56 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-29: branch `claude/eager-knuth-smdpk4`, pushed by the maintainer's instruction on 2026-11-29 at
-`ff4efa3d` (80 commits on `main`); the commits after it are this round's and are pushed when the maintainer says.
-No pull request and no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then
-[`program/README.md`](program/README.md) §6. The review's packet, and which packages carry each item:
+**2026-11-29: branch `claude/eager-knuth-smdpk4`. Pushed on the maintainer's instruction at `ff4efa3d`; the commits
+after it, to `ba6454ed`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
+CI's workspace clippy fails (`a2140519` fixes it) and so does its PostgreSQL job (`84167947`). No pull request and
+no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
+review's packet, and which packages carry each item:
 [`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md). What is open:
 [`backlog/register.json`](backlog/register.json) (`python3 scripts/check_backlog.py`), not this file.
 
-- **This round** (each commit's message has its evidence, failing first): the review's source findings of
-  `ff4efa3d`, X3-1 to X3-7 (local mutation runs bound to a fingerprint of the source and admitted by measured disk;
-  no unviable grade without a compile error in its log, and a killed linker is the machine's; test identities, not
-  counts, with each leg's command checked; `commit.sh` refuses others' staged changes; the X2 and X3 findings in the
-  register with executed or read-only verification; the drain check fails closed under the strict profiles);
-  the maintainer's approved AA22-C20 (SSE parsing to WHATWG §9.2.6, a full queue lossless with a bounded, reported
-  overflow) and AA22-T5 with SPC-04 (unknown event kinds skipped, unknown enum values `ClientError::UnrecognizedValue`,
-  the types closed), AA22-C14's WebSocket frames, DOC-03 (the binding's RUSTSEC-2026-0459 waiver: documents
-  corrected, `package_binding.py --for-publish` refuses it until fixed or accepted); FND-05's register and checker;
-  FND-10 step 1 (this file split by rate of change).
-- **The maintainer's decisions of 2026-11-29:** AA22-C20 and AA22-T5 approved; NEW-f-4 stays partial (reuse
-  `HttpPushSender::with_allowed_hosts`; network policy is ENG-08's); DOC-03 as above; X2-23's conservative retry
-  kept; X2-27's direct-admission refusal approved. The log: [`decisions.md`](decisions.md).
-- **Verification of record** (Rust 1.100.0, PostgreSQL 16): preflight default tier last at `20f0cb15` (6 of 6
-  gates; 8157 and 8125 tests by identity, re-checked on 2026-11-29 with the new identity comparison). Since, per
-  change: the client crate 1610 of 1610 (`6efc60be`); the types crate 905 of 905; the server's lease, kill and
-  outbox tests with PostgreSQL; clippy on each changed crate under the feature sets CI checks. The `build()`
-  refactor's 32 mutants: 22 caught, 3 unviable with a compile error, 0 missed; 6 decided by the machine (4 a full
-  disk, 2 a killed linker), not re-run here, for CI's incremental gate.
-- **Not verified here:** the preflight default tier on this round's commits; Windows and macOS; every workflow on
-  GitHub (no run yet); `cargo-deny`; PostgreSQL other than 16; the Java and Go TCK peers; the fuzz targets; a
-  rollback to 0.16.0 after the new release granted leases (unsupported). The mutation denominator of the
-  integrated diff is to be re-derived (`cargo mutants --list --in-diff`), not the 557 of `11943756`.
+- **This round** (each commit's message has its evidence, failing first):
+  - the review's source findings of `ff4efa3d`, X3-1 to X3-7 (local mutation runs bound to a fingerprint of the
+    source and admitted by measured disk; no unviable grade without a compile error in its log, a killed linker
+    being the machine's; test identities, not counts, with each leg's command checked; `commit.sh` refusing
+    others' staged changes; the X2 and X3 findings in the register, executed or read-only; the drain check failing
+    closed under the strict profiles);
+  - the maintainer's approved AA22-C20 (SSE parsing to WHATWG §9.2.6, a full queue lossless with a bounded,
+    reported overflow) and AA22-T5 with SPC-04 (unknown event kinds skipped, unknown enum values
+    `ClientError::UnrecognizedValue`, the types closed); AA22-C14's WebSocket frames; DOC-03 (the binding's
+    RUSTSEC-2026-0459 waiver: documents corrected, `package_binding.py --for-publish` refuses it until fixed or
+    accepted);
+  - FND-05's register and checker; FND-10 step 1 (this file split by rate of change);
+  - ENG-07: the lifecycle trace ([`program/evidence/12-lifecycle-trace.md`](program/evidence/12-lifecycle-trace.md))
+    and four of its findings reproduced and fixed (a blocking send's endings logged and announced as the store
+    holds them, D2, D3, D11; one delivery id per ending, D10); the other seven registered open as `ENG07-D*`;
+  - found while verifying: CI's workspace clippy red since `05eea6ef`; CI's PostgreSQL script missing a
+    `#[path]`-included module; the pre-commit hook judging untracked files the commit does not hold; register
+    citations FND-10's move broke (now `check_backlog` is in the quick tier, which the hook runs).
+- **Verification of record** (Rust 1.100.0, PostgreSQL 16, `CARGO_PROFILE_DEV_DEBUG=0` as CI):
+  - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
+    default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
+    there (fixed in `a2140519`, both commands exiting 0 after);
+  - after it, per change: the server crate 5215 of 5215 (`b3442589`'s tree); CI's PostgreSQL script 125 passed,
+    every module running at least one; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`); clippy on
+    each changed crate under CI's feature sets;
+  - `cargo semver-checks` 0.51.0, all features, against crates.io 0.16.0: types, client, server, sdk, 202 checks
+    pass each, no semver update required (the additions are a variant of a `#[non_exhaustive]` enum each and one
+    method);
+  - mutation: the integrated diff `origin/main...b3442589` selects types 20, client 124, server 551, sdk 0,
+    discovery 0 (695). Graded here: the client's 124 (`local.py`, fingerprinted): 94 caught, 26 unviable each with a compile error in its log, 4 survived, closed in `ba6454ed` (two killed by new tests, each checked by applying it by hand; two equivalent, their condition removed); types 20 earlier (18 caught, 2 unviable). The server's 551 are for CI's incremental gate.
+- **Not verified here:** every workflow on GitHub (no run yet); Windows and macOS; `cargo-deny`; PostgreSQL other
+  than 16; the Java and Go TCK peers; the fuzz targets; the live-model and load tests (they need a model or a
+  release build); a rollback to 0.16.0 after the new release granted leases (unsupported).
 - **What is built of the plan:** `python3 docs/program/tools/plan_check.py . --next`, not this file.
 
 ### First, next
 
-1. The preflight default tier on the round's last commit, then the maintainer's push and a hosted run (a pull
-   request with the `mutation-test` label, or `gh workflow run ci.yml --ref claude/eager-knuth-smdpk4`). Commits
-   are the maintainer's, one sign-off, not cryptographically signed.
+1. The maintainer: push (two commits fix CI on the pushed branch), then a hosted run: a pull request with the
+   `mutation-test` label, or `gh workflow run ci.yml --ref claude/eager-knuth-smdpk4`. Commits are the
+   maintainer's, one sign-off, not cryptographically signed.
 2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
-3. ENG-07 from the lifecycle trace (terminal effects decided in one place), then ENG-04c, FND-10 steps 2 to 5,
-   ENG-08.
+3. ENG-07's open findings (`ENG07-D1`, `-D4` to `-D9`), then ENG-04c, FND-10 steps 2 to 5, ENG-08.
 
 ### Environment facts that still hold
 
