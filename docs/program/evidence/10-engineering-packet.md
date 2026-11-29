@@ -21,7 +21,7 @@ in the commit it names.
 | ENG-06 | FND-07, FND-08, FND-12 | FND-07 done and its ordinal citations replaced; local mutation accounting (`scripts/mutants/local.py`); FND-12 not started |
 | ENG-09 | DVX-08 and the builder | `build()`'s checks extracted (`55bf0089`, 54 to 38) |
 | ENG-05 | FND-05, FND-10 | FND-05 built (`ff4efa3d`, `4f9d36b0`; partial only for the pull request's counts); FND-10 step 1 (`be9ec195`) |
-| ENG-07, ENG-08, ENG-10 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | ENG-07 step 1 (the lifecycle trace) in progress; SPC-04 partial (`6efc60be`); see `plan_check.py --next` |
+| ENG-07, ENG-08, ENG-10 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | ENG-07 step 1 done (the lifecycle trace, [E12](12-lifecycle-trace.md)); its eleven findings closed (register `ENG07-D1` to `-D11`, D8 partial), steps 2 to 6 not started; SPC-04 partial (`6efc60be`); see `plan_check.py --next` |
 | ENG-18 | §6 of the program README | the session protocol |
 
 The decisions the packet's §"Maintainer decisions" lists are the maintainer's; the ones taken are in
