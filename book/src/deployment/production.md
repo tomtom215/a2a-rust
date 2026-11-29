@@ -126,8 +126,10 @@ or a tool sends out, and any legal duty such as a lawful basis.
 Two presets turn the startup warnings and the safety settings a delegated
 deployment needs into refusals (ADR 0025). Neither changes a default.
 `Profile::Production` makes `build()` refuse a handler with no
-authenticating interceptor, no halt store, no lease store, or no content
-signer (ADR 0027, feature `signing`).
+authenticating interceptor, no halt store, no lease store, no turn claims (the
+SQL task stores provide them; without them no reaper runs to end a parked
+task whose lease lapsed), or no content signer (ADR 0027, feature
+`signing`).
 `ServeConfig::production()` makes the server return at once, accepting
 nothing, when it would serve plaintext beyond loopback or a binding the agent
 card does not declare; `ServeReport::refused` says why.
@@ -137,7 +139,7 @@ use std::sync::Arc;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::profile::Profile;
 use a2a_protocol_server::serve::{ServeConfig, Server, shutdown_signal};
-use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryLeaseStore};
+use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::provenance::ContentSigner;
@@ -162,6 +164,9 @@ async fn run(signing_key_pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>>
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([("token", "caller")]))
         .with_halt_store(InMemoryHaltStore::new())
         .with_lease_store(InMemoryLeaseStore::new())
+        // One process serves every request for a task here; the SQL task
+        // stores provide turn claims across replicas.
+        .with_turn_claims(InMemoryTurnClaims::new())
         .with_content_signer(ContentSigner::ed25519("agent-2026-10", signing_key_pkcs8)?)
         .build()?; // refuses, naming what is missing
     // TLS ends at the ingress in front of this pod.

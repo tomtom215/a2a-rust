@@ -301,3 +301,35 @@ mod audit {
         accepted(b.with_audit(Arc::new(AuditLog::new(Arc::new(store)))));
     }
 }
+
+/// The Production example in `book/src/deployment/production.md` builds:
+/// the book compiles it (`no_run`) but nothing ran its `build()`, and from
+/// when the profile began to require turn claims until 2026-11-29 it was
+/// refused ("the production profile needs turn claims").
+#[test]
+fn the_books_production_example_builds() {
+    let card = a2a_protocol_types::agent_card::AgentCard::new(
+        "agent",
+        "1.0.0",
+        a2a_protocol_types::agent_card::AgentInterface::jsonrpc("https://agent.example/a2a"),
+    )
+    .with_description("an agent other agents delegate to")
+    .with_skill(a2a_protocol_types::AgentSkill::new("s", "S", "d").with_tags(["t"]))
+    .with_security_schemes(std::collections::HashMap::from([(
+        "bearer".to_owned(),
+        a2a_protocol_types::security::SecurityScheme::Http(
+            a2a_protocol_types::security::HttpAuthSecurityScheme::new("Bearer".to_owned()),
+        ),
+    )]));
+    accepted(
+        RequestHandlerBuilder::new(Idle)
+            .with_agent_card(card)
+            .with_profile(Profile::Production)
+            .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([(
+                "token", "caller",
+            )]))
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(crate::store::InMemoryTurnClaims::new()),
+    );
+}
