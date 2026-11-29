@@ -167,12 +167,12 @@ impl SseParser {
     /// After calling `feed`, call [`SseParser::next_frame`] repeatedly until
     /// it returns `None` to consume all complete frames.
     pub fn feed(&mut self, bytes: &[u8]) {
-        if self.backlog.is_empty() && self.ready.len() < self.max_queued_frames {
-            let used = self.parse(bytes);
-            self.hold(&bytes[used..]);
-        } else {
-            self.hold(bytes);
-        }
+        // Parsed until the queue is full (`parse` stops there), the rest
+        // held. The backlog holds bytes only while the queue is full, since
+        // every frame taken parses from it first (`resume`); so when it holds
+        // any, `parse` takes none of these, and they wait behind it in order.
+        let used = self.parse(bytes);
+        self.hold(&bytes[used..]);
     }
 
     /// Keeps `rest`, fed while the queue is full, to parse as frames are
@@ -1176,8 +1176,36 @@ mod tests {
         let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
         p.feed(b"data: first\n\n");
         p.feed(format!("data: {}", "y".repeat(70_000)).as_bytes());
-        p.feed(b"tail\n\ndata: after\n\n");
+        // The rest of the cut event holds a data line: skipped with it, not
+        // delivered as an event of its own.
+        p.feed(b"tail\ndata: rest of the cut event\n\ndata: after\n\n");
         assert_eq!(drained(&mut p), ["first", "overflow 70006", "after"]);
+    }
+
+    /// The backlog holds at least 64 KiB whatever the event limit: input that
+    /// fits waits whole while the queue is full, and nothing is lost.
+    #[test]
+    fn the_backlog_holds_64_kib_under_a_smaller_event_limit() {
+        let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
+        p.feed(b"data: first\n\n");
+        let mut rest = String::new();
+        for n in 0..200 {
+            std::fmt::Write::write_fmt(&mut rest, format_args!("data: {n}\n\n")).unwrap();
+        }
+        assert!(
+            rest.len() > 1088 && rest.len() < 64 * 1024,
+            "{}",
+            rest.len()
+        );
+        p.feed(rest.as_bytes());
+        let got = drained(&mut p);
+        assert_eq!(
+            got.len(),
+            201,
+            "no overflow: {:?}",
+            got.iter().find(|g| g.starts_with("overflow"))
+        );
+        assert_eq!(got.last().map(String::as_str), Some("199"));
     }
 
     /// Losses fed one after another while nothing is taken are one error,
