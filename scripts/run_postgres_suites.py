@@ -168,6 +168,10 @@ def run() -> int:
     if not os.environ.get(URL_ENV):
         print(f"{URL_ENV} is not set: there is no database to run against")
         return 2
+    # A server that offers TLS is refused by a test's own connection
+    # (`statement_count`), and CI's service offers none: plain, unless the
+    # caller chose otherwise.
+    os.environ.setdefault("PGSSLMODE", "disable")
     tests, libs = plan()
     failed = []
     if tests:

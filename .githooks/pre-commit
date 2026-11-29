@@ -12,9 +12,13 @@
 # length check twice, chained with `;` instead of `&&`. The hook makes the
 # check the commit's own precondition, whatever the shell around it says.
 #
-# The tree checked must be the commit made: unstaged changes to tracked files,
-# and untracked files, are set aside while it runs and put back after.
-#
+# The tree checked must be the commit made, and the working tree is not
+# touched: the index is written as a temporary commit and checked out into a
+# detached worktree under .git/, where the gates run. Unstaged changes and
+# untracked files stay where they are, for anyone else working in the tree.
+# Until 2026-11-29 they were moved aside and put back, and a hook killed in
+# between left them moved.
+
 # Escape hatch for a genuine emergency, used knowingly:
 #     SKIP_PREFLIGHT=1 git commit
 
@@ -26,50 +30,31 @@ if [ "${SKIP_PREFLIGHT:-}" = 1 ]; then
 fi
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-# Unstaged changes to tracked files are set aside while the gates run, so the
-# tree checked is the commit made, and put back after, as the pre-commit
-# framework does. The patch is kept under .git/ until it is applied again; if
-# that fails, it is left there and named.
-patch=""
-aside=""
-restore() {
-    if [ -n "$patch" ]; then
-        if git apply --whitespace=nowarn "$patch"; then
-            rm -f "$patch"
-        else
-            echo "pre-commit: could not put back the unstaged changes; they are in $patch" >&2
-        fi
-    fi
-    if [ -n "$aside" ]; then
-        if (cd "$aside" && find . -type f -print0 | while IFS= read -r -d '' file; do
-                mkdir -p "$root/$(dirname "$file")" && mv "$file" "$root/$file" || exit 1
-            done); then
-            rm -rf "$aside"
-        else
-            echo "pre-commit: could not put back the untracked files; they are in $aside" >&2
-        fi
-    fi
+gitdir=$(git rev-parse --absolute-git-dir)
+# The tree to check is the index `git commit` gives this hook: with paths
+# named, a temporary one, by a GIT_INDEX_FILE that may be relative to here.
+# Written first; then the variables git exports to a hook are dropped, or the
+# snapshot's own git (and preflight's) would read that index from inside the
+# worktree, where `.git` is a file ("index file open failed: Not a directory",
+# 2026-11-29: the first commit through the hook).
+tree=$(git write-tree)
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY
+# A snapshot a killed run left behind (its process gone) is cleared first.
+for stale in "$gitdir"/pre-commit-snapshot-*; do
+    [ -d "$stale" ] || continue
+    kill -0 "${stale##*-}" 2>/dev/null && continue
+    git worktree remove --force "$stale" >/dev/null 2>&1 || rm -rf "$stale"
+done
+git worktree prune
+snapshot="$gitdir/pre-commit-snapshot-$$"
+cleanup() {
+    git -C "$root" worktree remove --force "$snapshot" >/dev/null 2>&1 || rm -rf "$snapshot"
+    git -C "$root" worktree prune
 }
-trap restore EXIT
-if ! git diff --quiet; then
-    patch="$(git rev-parse --git-dir)/pre-commit-unstaged-$$.patch"
-    git diff --binary > "$patch"
-    git checkout -- .
-    echo "pre-commit: checking the staged tree; unstaged changes set aside in $patch" >&2
-fi
-# Untracked files are set aside too, under .git/, and moved back after: one
-# the commit does not hold is not in the tree it makes (until 2026-11-29 a new
-# test file stayed while the change that included it was set aside, and the
-# panic-path gate read it as library code).
-untracked=$(git ls-files --others --exclude-standard -z | tr '\0' '\n')
-if [ -n "$untracked" ]; then
-    aside="$(git rev-parse --git-dir)/pre-commit-untracked-$$"
-    while IFS= read -r file; do
-        mkdir -p "$aside/$(dirname "$file")"
-        mv "$file" "$aside/$file"
-    done <<< "$untracked"
-    echo "pre-commit: untracked files set aside in $aside" >&2
-fi
+trap cleanup EXIT
+commit=$(git commit-tree "$tree" $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m "pre-commit snapshot")
+git worktree add --detach -q "$snapshot" "$commit"
+cd "$snapshot"
 RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-$(tr -d '[:space:]' < "$root/.github/ci-stable.txt")} \
 PREFLIGHT_VERDICT="$root/target/preflight/pre-commit.json" \
-    "$root/scripts/preflight.sh" --quick
+    "$snapshot/scripts/preflight.sh" --quick
