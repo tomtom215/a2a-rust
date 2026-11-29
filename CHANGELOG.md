@@ -225,6 +225,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stream goes on past what this client does not recognise** (AA22-T5,
+  approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
+  this client does not know (a `StreamResponse` member a newer peer added;
+  over gRPC, a `StreamResponse` with no payload) is skipped, logged at debug
+  level and counted (`EventStream::skipped_frames`), where it ended the
+  stream with an error; an event whose payload carries an enum value this
+  client lacks (a `TaskState` or `MessageRole`) is the new
+  `ClientError::UnrecognizedValue`, naming the value, never mapped to a known
+  one, and the stream goes on. Unknown fields are ignored, as before; a
+  malformed event, one setting two members, one that is not JSON, and an
+  undecodable error frame are still `ClientError::Serialization`. The types
+  stay closed: `TaskState` and `MessageRole` still refuse an unknown value.
+- **A pretty-printed WebSocket frame reaches the stream whole** (AA22-C14):
+  its text was framed after a single `data:`, so every line after the first
+  was lost.
 - **The client's SSE parser follows WHATWG HTML §9.2.6, and a full frame
   queue loses nothing** (AA22-C20, approved 2026-11-29). **Behaviour
   changes:** a trailing empty `data:` line now leaves a trailing LF in the

@@ -171,6 +171,16 @@ pub enum ClientError {
     /// [`Serialization`](Self::Serialization).
     InvalidAgentResponse(String),
 
+    /// A payload of a kind this client knows carries a value it does not: a
+    /// `TaskState` or a `MessageRole` a newer peer added (AA22-T5). Never
+    /// mapped to a known value, since a task reported in a state it is not
+    /// in is worse than one reported as unreadable; the message names the
+    /// value. On a stream the event is not delivered and the stream goes on.
+    /// Not retryable: the peer sends the same value again. A payload of an
+    /// unknown kind is skipped instead, and one that is malformed is
+    /// [`Serialization`](Self::Serialization).
+    UnrecognizedValue(String),
+
     /// Not sent: the origin's circuit is open, or every endpoint of a
     /// balanced client is out of rotation (ADR 0050). An origin is ejected
     /// after failing a number of calls in a row, and one call is let through
@@ -255,6 +265,9 @@ impl fmt::Display for ClientError {
                 )
             }
             Self::InvalidAgentResponse(why) => write!(f, "invalid agent response: {why}"),
+            Self::UnrecognizedValue(what) => {
+                write!(f, "a value this client does not recognise: {what}")
+            }
             Self::CircuitOpen { origin, .. } => {
                 write!(f, "call not sent: circuit open for {origin}")
             }
@@ -419,9 +432,9 @@ impl From<ClientError> for A2aError {
                 }
                 return inner;
             }
-            ClientError::Serialization(_) | ClientError::InvalidAgentResponse(_) => {
-                ErrorCode::InvalidAgentResponse
-            }
+            ClientError::Serialization(_)
+            | ClientError::InvalidAgentResponse(_)
+            | ClientError::UnrecognizedValue(_) => ErrorCode::InvalidAgentResponse,
             _ => ErrorCode::InternalError,
         };
         let mut out = Self::new(code, format!("downstream A2A call failed: {}", chain(&e)));

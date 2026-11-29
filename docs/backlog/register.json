@@ -7547,7 +7547,7 @@
   "title": "WebSocket: a slow stream consumer blocks the socket; pretty-printed frames corrupted",
   "area": "adopter-audit-2026-09-22",
   "severity_source": "Medium",
-  "status": "partial",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
@@ -7564,15 +7564,21 @@
   "sources": [
    "docs/adopter-audit-2026-09-22.md"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f5641331",
-   "date": "2026-11-29",
-   "by": "FND-05 re-check"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-client/src/transport/websocket.rs",
+    "name": "a_multi_line_frame_reaches_the_parser_whole"
+   }
   },
-  "note": "Slow-consumer half fixed (5744098d, N29): delivery is try_send with a bounded buffer, and an overflowing stream ends with stream_lagged.",
-  "remains": "Pretty-printed JSON frames: route_frame still wraps the raw text as format!(\"data: {text}\\n\\n\"), so a frame with newlines splits into SSE lines the parser drops (CONJECTURED from the code; no test).",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "af81b645",
+   "date": "2026-11-29",
+   "by": "a_multi_line_frame_reaches_the_parser_whole, failing first ('{' only)"
+  },
+  "note": "Slow-consumer half fixed (5744098d, N29): delivery is try_send with a bounded buffer, and an overflowing stream ends with stream_lagged. The pretty-printed frame half fixed 2026-11-29 (sse_frame); the slow-consumer half was fixed before.",
+  "remains": "",
+  "verification": "executed"
  },
  {
   "id": "AA22-C17",
@@ -7905,32 +7911,42 @@
   "title": "One unknown enum value fails the whole payload",
   "area": "adopter-audit-2026-09-22",
   "severity_source": "Medium",
-  "status": "decision",
+  "status": "fixed",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-types/tests/serde_edge_cases.rs",
-    "anchor": "unknown_task_state_in_task_json_fails"
+    "path": "crates/a2a-protocol-client/src/streaming/event_stream/forward_tests.rs",
+    "anchor": "an_unknown_event_kind_is_skipped_and_the_stream_goes_on"
    },
    {
-    "path": "crates/a2a-protocol-types/tests/oneof_unknown_fields.rs",
-    "anchor": "an_unknown_field_beside_the_member_is_skipped"
+    "path": "crates/a2a-protocol-client/src/transport/grpc.rs",
+    "anchor": "grpc_stream_reader_task_skips_an_event_of_an_unknown_kind"
+   },
+   {
+    "path": "crates/a2a-protocol-types/tests/serde_edge_cases.rs",
+    "anchor": "unknown_task_state_in_task_json_fails"
    }
   ],
   "sources": [
    "docs/adopter-audit-2026-09-22.md"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f5641331",
-   "date": "2026-11-29",
-   "by": "FND-05 re-check"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-client/src/streaming/event_stream/forward_tests.rs",
+    "name": "an_unknown_enum_value_is_its_own_error_and_is_not_mapped"
+   }
   },
-  "note": "StreamResponse half fixed: an unknown field beside a oneof member is skipped.",
-  "remains": "An unknown TaskState or MessageRole value still fails its Task or Message; tests in serde_edge_cases.rs assert that failure (unknown_task_state_in_task_json_fails). No recorded decision found. Decision: the test unknown_task_state_in_task_json_fails asserts that an unknown TaskState fails the whole payload: accepting it changes that test and the wire behaviour, which is the maintainer's call",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "af81b645",
+   "date": "2026-11-29",
+   "by": "forward_tests and the gRPC skip test, failing first"
+  },
+  "note": "Approved by the maintainer 2026-11-29 as controlled forward compatibility: unknown kinds skipped, unknown enum values a typed error, unknown fields ignored, malformed payloads errors; the types stay closed.",
+  "remains": "",
+  "verification": "executed"
  },
  {
   "id": "AA22-T6",

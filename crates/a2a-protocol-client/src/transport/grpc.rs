@@ -1036,6 +1036,15 @@ async fn grpc_stream_reader_task<S>(
 
     loop {
         match stream.next().await {
+            // No payload: what prost decodes from a member this client does
+            // not know, a newer peer's event kind. Skipped, as the HTTP
+            // bindings skip one (AA22-T5, SPC-04); it ended the stream until
+            // 2026-11-29.
+            Some(Ok(pb_event)) if pb_event.payload.is_none() => {
+                trace_debug!(
+                    "skipped a gRPC stream event of a kind this client does not recognise"
+                );
+            }
             Some(Ok(pb_event)) => {
                 let event: a2a_protocol_types::events::StreamResponse = match pb_event
                     .try_into()
@@ -1872,29 +1881,29 @@ mod tests {
         }
     }
 
+    /// A `StreamResponse` with no payload is what prost decodes from a
+    /// member this client does not know (a newer peer's event kind): it is
+    /// skipped, and the events after it are delivered (AA22-T5, SPC-04).
+    /// Until 2026-11-29 it ended the stream with `InvalidAgentResponse`.
     #[tokio::test]
-    async fn grpc_stream_reader_task_rejects_empty_payload() {
-        // A StreamResponse with no payload cannot convert to the domain
-        // union; the reader must surface a non-retryable error and stop.
-        // The agent's fault, so `InvalidAgentResponse` since 2026-10-23 (it
-        // was `Transport`, as a request's own conversion failure still is).
-        let payloads = vec![Ok(apb::StreamResponse { payload: None })];
+    async fn grpc_stream_reader_task_skips_an_event_of_an_unknown_kind() {
+        let payloads = vec![
+            Ok(apb::StreamResponse { payload: None }),
+            Ok(status_update_event()),
+        ];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
         let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let chunk = rx.recv().await.expect("expected an error chunk");
-        match chunk {
-            Err(e @ ClientError::InvalidAgentResponse(_)) => {
-                assert!(!e.is_retryable());
-                assert!(
-                    e.to_string().contains("streamResponse.payload"),
-                    "msg should name the field: {e}"
-                );
-            }
-            other => panic!("expected InvalidAgentResponse, got {other:?}"),
-        }
+        let first = rx
+            .recv()
+            .await
+            .expect("the event after it")
+            .expect("an Ok chunk");
+        let text = std::str::from_utf8(&first).expect("utf8");
+        assert!(text.contains("\"statusUpdate\""), "{text}");
+        assert!(rx.recv().await.is_none(), "nothing else was sent");
     }
 
     // ── GrpcTransport::endpoint test via lazy channel ─────────────────────

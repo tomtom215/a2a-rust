@@ -34,6 +34,10 @@ fn unknown_message_role_variant_fails_gracefully() {
     );
 }
 
+/// An unknown state is refused, never mapped to a known one (AA22-T5,
+/// approved 2026-11-29: forward compatibility is the client stream's, which
+/// reports such a payload as `ClientError::UnrecognizedValue` and goes on;
+/// the type itself stays closed).
 #[test]
 fn unknown_task_state_in_task_json_fails() {
     let json = r#"{

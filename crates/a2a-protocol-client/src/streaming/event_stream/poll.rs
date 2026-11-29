@@ -96,7 +96,13 @@ impl EventStream {
                 return Poll::Ready(Some(match result {
                     Ok(frame) => {
                         self.last_event_id = frame.id;
-                        self.decode_frame(&frame.data)
+                        match self.decode_frame(&frame.data) {
+                            // An event of a kind this client does not know:
+                            // skipped, and the stream goes on (AA22-T5).
+                            Ok(None) => continue,
+                            Ok(Some(event)) => Ok(event),
+                            Err(e) => Err(e),
+                        }
                     }
                     Err(e) => Err(ClientError::Transport(e.to_string())),
                 }));

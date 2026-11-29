@@ -228,6 +228,7 @@ impl ClientError {
             | Self::InsecureTransport(_)
             | Self::ContentNotVerified(_)
             | Self::InvalidAgentResponse(_)
+            | Self::UnrecognizedValue(_)
             | Self::AfterAmbiguousAttempt { .. } => false,
         }
     }

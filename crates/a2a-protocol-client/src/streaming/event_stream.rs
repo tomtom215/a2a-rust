@@ -54,6 +54,8 @@ use crate::streaming::sse_parser::SseParser;
 
 #[cfg(feature = "tracing")]
 pub(crate) mod call;
+#[cfg(test)]
+mod forward_tests;
 mod poll;
 #[cfg(test)]
 mod stream_tests;
@@ -164,6 +166,8 @@ pub struct EventStream {
     events_received: u64,
     /// The last SSE `id:` seen; see [`EventStream::last_event_id`].
     last_event_id: Option<String>,
+    /// Frames skipped as of a kind this client does not recognise (AA22-T5).
+    skipped: u64,
     /// A resource whose lifetime is the stream's, released when the stream is
     /// dropped. Set by [`EventStream::holding`]; see that method for why.
     ///
@@ -205,6 +209,7 @@ impl EventStream {
         Self {
             rx,
             parser: SseParser::new(),
+            skipped: 0,
             phase: Phase::Open,
             abort_handle: None,
             status_code: 200,
@@ -238,6 +243,7 @@ impl EventStream {
         Self {
             rx,
             parser: SseParser::new(),
+            skipped: 0,
             phase: Phase::Open,
             abort_handle: Some(abort_handle),
             status_code: 200,
@@ -346,6 +352,7 @@ impl EventStream {
         Self {
             rx,
             parser: SseParser::new(),
+            skipped: 0,
             phase: Phase::Open,
             abort_handle: Some(abort_handle),
             status_code,
@@ -394,6 +401,14 @@ impl EventStream {
     pub(crate) fn with_content_keys(mut self, content: crate::content::ContentKeys) -> Self {
         self.content = content;
         self
+    }
+
+    /// How many frames this stream skipped as of an event kind this client
+    /// does not recognise (a `StreamResponse` member a newer peer added).
+    /// Each is also logged at debug level.
+    #[must_use]
+    pub const fn skipped_frames(&self) -> u64 {
+        self.skipped
     }
 
     pub(crate) const fn with_jsonrpc_envelope(mut self, envelope: bool) -> Self {
@@ -608,11 +623,13 @@ impl EventStream {
         self.at_final_event = ends_stream(event);
     }
 
-    fn decode_frame(&mut self, data: &str) -> ClientResult<StreamResponse> {
+    fn decode_frame(&mut self, data: &str) -> ClientResult<Option<StreamResponse>> {
         if self.jsonrpc_envelope {
             // JSON-RPC binding: each `data:` field is a JsonRpcResponse envelope.
-            let envelope: JsonRpcResponse<StreamResponse> =
-                serde_json::from_str(data).map_err(ClientError::Serialization)?;
+            let envelope: JsonRpcResponse<StreamResponse> = match serde_json::from_str(data) {
+                Ok(envelope) => envelope,
+                Err(e) => return self.undecoded_envelope(data, e),
+            };
 
             match envelope {
                 JsonRpcResponse::Success(ok) => {
@@ -635,7 +652,7 @@ impl EventStream {
                     if is_terminal(&ok.result) {
                         self.phase = Phase::Finished;
                     }
-                    Ok(ok.result)
+                    Ok(Some(ok.result))
                 }
                 JsonRpcResponse::Error(err) => {
                     self.phase = Phase::Finished;
@@ -654,23 +671,87 @@ impl EventStream {
             let event: StreamResponse = match serde_json::from_str(data) {
                 Ok(event) => event,
                 Err(e) => {
-                    return Err(
-                        match crate::transport::rest::error_frame::decode_stream_error_frame(data) {
-                            Some(a2a) => {
-                                self.phase = Phase::Finished;
-                                ClientError::Protocol(a2a)
-                            }
-                            None => ClientError::Serialization(e),
-                        },
-                    );
+                    if let Some(a2a) =
+                        crate::transport::rest::error_frame::decode_stream_error_frame(data)
+                    {
+                        self.phase = Phase::Finished;
+                        return Err(ClientError::Protocol(a2a));
+                    }
+                    return match serde_json::from_str::<serde_json::Value>(data) {
+                        Ok(value) => self.undecoded(&value, e),
+                        Err(_) => Err(ClientError::Serialization(e)),
+                    };
                 }
             };
             self.record(&event);
             if is_terminal(&event) {
                 self.phase = Phase::Finished;
             }
-            Ok(event)
+            Ok(Some(event))
         }
+    }
+
+    /// A JSON-RPC frame that did not decode: its `result`, decoded alone so
+    /// that its own error is read (the envelope's hides it), is judged as
+    /// [`undecoded`](Self::undecoded) judges a bare event.
+    fn undecoded_envelope(
+        &mut self,
+        data: &str,
+        e: serde_json::Error,
+    ) -> ClientResult<Option<StreamResponse>> {
+        let Some(result) = serde_json::from_str::<serde_json::Value>(data)
+            .ok()
+            .and_then(|mut v| v.get_mut("result").map(serde_json::Value::take))
+        else {
+            return Err(ClientError::Serialization(e));
+        };
+        match serde_json::from_value::<StreamResponse>(result.clone()) {
+            // The result decodes: what failed was the envelope.
+            Ok(_) => Err(ClientError::Serialization(e)),
+            Err(inner) => self.undecoded(&result, inner),
+        }
+    }
+
+    /// An event that did not decode (AA22-T5, SPC-04): of a kind this client
+    /// does not know (no member it knows, some other) is skipped, counted
+    /// and logged; one whose payload carries a value it does not know is
+    /// [`ClientError::UnrecognizedValue`]; anything else is malformed. Never
+    /// mapped to a known kind or value. The stream goes on after each.
+    fn undecoded(
+        &mut self,
+        event: &serde_json::Value,
+        e: serde_json::Error,
+    ) -> ClientResult<Option<StreamResponse>> {
+        const MEMBERS: [&str; 6] = [
+            "task",
+            "message",
+            "statusUpdate",
+            "status_update",
+            "artifactUpdate",
+            "artifact_update",
+        ];
+        // An object naming an `error` is an error frame that failed to
+        // decode, not an event of a new kind.
+        if let Some(object) = event.as_object()
+            && !object.is_empty()
+            && !object.contains_key("error")
+            && !object.keys().any(|k| MEMBERS.contains(&k.as_str()))
+        {
+            self.skipped += 1;
+            trace_debug!(
+                kinds = ?object.keys().collect::<Vec<_>>(),
+                skipped = self.skipped,
+                "skipped a stream event of a kind this client does not recognise"
+            );
+            return Ok(None);
+        }
+        // serde's own wording for a closed enum given a value it lacks; no
+        // structured form reaches here through serde_json.
+        let message = e.to_string();
+        if message.contains("unknown variant `") {
+            return Err(ClientError::UnrecognizedValue(message));
+        }
+        Err(ClientError::Serialization(e))
     }
 }
 

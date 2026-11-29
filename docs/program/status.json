@@ -975,8 +975,8 @@
    "gates": [],
    "release": "0.16.x",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "partial",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: the skip on SSE under JSON-RPC and HTTP+JSON and on gRPC, each failing first; WebSocket frames take the JSON-RPC envelope path, tested there, not through the WebSocket transport itself; the fuzz targets not built here"
   },
   {
    "id": "SPC-05",

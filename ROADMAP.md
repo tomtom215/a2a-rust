@@ -24,11 +24,10 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 69 partial, 21 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 90 fixed, 1 stale. The 186 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 92 fixed, 1 stale. The 184 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
-  - `AA22-C14` (partial): WebSocket: a slow stream consumer blocks the socket; pretty-printed frames corrupted
   - `AA22-C17` (partial): CachingCardResolver: no TTL, stampede, no stale-on-error, new client per fetch, etc.
   - `AA22-C18` (partial): A2aClient not Clone; EventStream not a Stream; cancel_task rejects TaskId; no per-call headers
   - `AA22-C21` (open): Default accepted_output_modes injected; HttpClient(String) drops the error chain
@@ -49,7 +48,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `AA22-T11` (partial): Core structs not #[non_exhaustive]; TaskState::ALL exposes the count
   - `AA22-T12` (partial): Part::data(Null) rejected by Go; Part::file empty gives raw(""); no message id generator
   - `AA22-T4` (partial): ES formatter ties; crit unchecked; bad signature is -32603
-  - `AA22-T5` (decision): One unknown enum value fails the whole payload
   - `AA22-T6` (partial): JSON-accepted values not convertible to proto give INTERNAL; has_valid_timestamp too lax
   - `AA22-T7` (partial): JSON requires contextId on Task; large numbers rounded; 1e400 rejects the message
 - **devex**

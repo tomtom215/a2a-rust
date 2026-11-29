@@ -283,6 +283,7 @@ pub fn replicate(e: &ClientError) -> ClientError {
         ClientError::InsecureTransport(s) => ClientError::InsecureTransport(s.clone()),
         ClientError::ContentNotVerified(s) => ClientError::ContentNotVerified(s.clone()),
         ClientError::InvalidAgentResponse(s) => ClientError::InvalidAgentResponse(s.clone()),
+        ClientError::UnrecognizedValue(s) => ClientError::UnrecognizedValue(s.clone()),
         ClientError::AfterAmbiguousAttempt { error, earlier } => {
             ClientError::AfterAmbiguousAttempt {
                 error: Box::new(replicate(error)),
