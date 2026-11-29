@@ -322,16 +322,18 @@ fn connection_drop_mid_frame_no_panic() {
 }
 
 #[test]
-fn id_with_null_byte_clears_last_id() {
+fn id_with_null_byte_is_ignored() {
     let mut p = SseParser::new();
     p.feed(b"id: abc\ndata: first\n\n");
     let f1 = p.next_frame().unwrap().unwrap();
     assert_eq!(f1.id.as_deref(), Some("abc"));
 
-    // id with null byte should clear the id per spec
+    // WHATWG HTML §9.2.6: an `id` whose value holds a NUL is ignored, and the
+    // last event ID stays. Until 2026-11-29 this asserted it was cleared;
+    // the maintainer approved the spec's behaviour (AA22-C20).
     p.feed(b"id: \0\ndata: second\n\n");
     let f2 = p.next_frame().unwrap().unwrap();
-    assert!(f2.id.is_none(), "id with null byte should clear last id");
+    assert_eq!(f2.id.as_deref(), Some("abc"), "id with a NUL is ignored");
 }
 
 #[test]

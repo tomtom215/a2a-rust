@@ -7704,36 +7704,42 @@
   "title": "SSE parser: drops oldest frames beyond 4096, trailing empty data line, NUL id",
   "area": "adopter-audit-2026-09-22",
   "severity_source": "Low",
-  "status": "decision",
+  "status": "fixed",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser.rs",
-    "anchor": "SseParser::enqueue"
+    "anchor": "a_trailing_empty_data_line_leaves_one_newline"
    },
    {
     "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser.rs",
-    "anchor": "SseParser::dispatch_frame"
+    "anchor": "an_id_holding_a_nul_is_ignored_not_cleared"
    },
    {
     "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser.rs",
-    "anchor": "SseParser::apply_field"
+    "anchor": "input_past_the_backlog_bound_is_an_explicit_overflow"
    }
   ],
   "sources": [
    "docs/adopter-audit-2026-09-22.md"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f5641331",
-   "date": "2026-11-29",
-   "by": "FND-05 re-check"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser.rs",
+    "name": "a_chunk_of_more_frames_than_the_queue_holds_loses_none"
+   }
   },
-  "note": "OW9 lists C20 as unchanged. The existing tests (single_data_with_trailing_empty_data_pops_newline, queue_bound_drops_oldest_errors_too) pin the current behaviour.",
-  "remains": "All three remain: SseParser::enqueue pops the oldest frame past DEFAULT_MAX_QUEUED_FRAMES (4096); dispatch_frame pops one trailing newline after the join, so data: a / data: (empty) gives \"a\" where the SSE spec gives \"a\\n\" (test single_data_with_trailing_empty_data_pops_newline asserts \"hello\"); an id containing NUL clears the stored id where the spec says to ignore the field. Decision: the test single_data_with_trailing_empty_data_pops_newline asserts \"hello\" where the SSE specification gives \"hello\\n\": fixing the parser changes that test, which is the maintainer's call",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "4f9d36b0",
+   "date": "2026-11-29",
+   "by": "the new parser tests, failing first (8 of 8)"
+  },
+  "note": "Approved by the maintainer 2026-11-29. The five tests that pinned the old behaviour were replaced: trailing_newline_in_data_lines_is_stripped, single_data_with_trailing_empty_data_pops_newline, queue_bound_drops_oldest_errors_too, queue_bound_drops_oldest_when_full, id_with_null_byte_clears_last_id.",
+  "remains": "",
+  "verification": "executed"
  },
  {
   "id": "AA22-C21",

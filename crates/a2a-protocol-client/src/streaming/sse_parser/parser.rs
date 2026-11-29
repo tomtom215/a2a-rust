@@ -30,9 +30,13 @@ use super::types::{DEFAULT_MAX_EVENT_SIZE, SseFrame, SseParseError};
 /// and the parser holds no more than that of it. Use
 /// [`SseParser::with_max_event_size`] to configure the limit.
 ///
-/// The internal frame queue is also bounded (default 4096 frames) to prevent
-/// OOM from streams that produce many oversized-event errors without the
-/// consumer draining them.
+/// The internal frame queue is also bounded (default 4096 frames). When it is
+/// full, input waits unparsed and is parsed as frames are taken, so a chunk
+/// holding more frames than the bound loses none; what waits is bounded by
+/// the event size limit, and input fed past that while nothing is taken is
+/// discarded and reported as [`SseParseError::Overflow`], after the frames
+/// before it (AA22-C20; until 2026-11-29 a full queue dropped its oldest
+/// frame in silence).
 #[derive(Debug)]
 pub struct SseParser {
     /// Bytes accumulated since the last newline.
@@ -58,6 +62,11 @@ pub struct SseParser {
     /// What is being skipped after an oversized event or line was refused;
     /// see [`Discard`].
     discard: Discard,
+    /// Bytes fed while the queue was full, not yet parsed: parsed as frames
+    /// are taken, so a full queue loses nothing (AA22-C20). At most the
+    /// larger of `max_event_size` and 64 KiB; past that, see
+    /// [`SseParseError::Overflow`].
+    backlog: VecDeque<u8>,
     /// Whether the previous byte (possibly at the end of the prior `feed`
     /// chunk) was a `\r` that already terminated a line — the `\n` of a CRLF
     /// pair split across chunks must not terminate a second, empty line.
@@ -86,7 +95,12 @@ enum Discard {
     RestOfLine,
 }
 
-/// Default maximum number of frames buffered before the oldest is dropped.
+/// The least input that may wait unparsed while the queue is full, whatever
+/// the event size limit: past the larger of the two, input is discarded.
+const MIN_BACKLOG: usize = 64 * 1024;
+
+/// Default maximum number of frames (and errors) held for the consumer; past
+/// it, input waits unparsed in the backlog.
 const DEFAULT_MAX_QUEUED_FRAMES: usize = 4096;
 
 impl Default for SseParser {
@@ -104,6 +118,7 @@ impl Default for SseParser {
             bom_checked: false,
             discard: Discard::Nothing,
             prev_byte_was_cr: false,
+            backlog: VecDeque::new(),
         }
     }
 }
@@ -152,6 +167,68 @@ impl SseParser {
     /// After calling `feed`, call [`SseParser::next_frame`] repeatedly until
     /// it returns `None` to consume all complete frames.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if self.backlog.is_empty() && self.ready.len() < self.max_queued_frames {
+            let used = self.parse(bytes);
+            self.hold(&bytes[used..]);
+        } else {
+            self.hold(bytes);
+        }
+    }
+
+    /// Keeps `rest`, fed while the queue is full, to parse as frames are
+    /// taken; past `max_event_size` waiting, discards what waits and `rest`,
+    /// and queues the loss as an [`SseParseError::Overflow`].
+    fn hold(&mut self, rest: &[u8]) {
+        if rest.is_empty() {
+            return;
+        }
+        if self.backlog.len() + rest.len() <= self.max_event_size.max(MIN_BACKLOG) {
+            self.backlog.extend(rest);
+            return;
+        }
+        let discarded = self.backlog.len() + rest.len();
+        // A loss while the last one is still queued adds to it: the queue
+        // grows by one error at most, however much is fed untaken.
+        if self.backlog.is_empty()
+            && let Some(Err(SseParseError::Overflow { discarded: earlier })) = self.ready.back_mut()
+        {
+            *earlier += discarded;
+            return;
+        }
+        let mut tail: Vec<u8> = self
+            .backlog
+            .iter()
+            .chain(rest)
+            .rev()
+            .take(4)
+            .copied()
+            .collect();
+        tail.reverse();
+        self.backlog.clear();
+        self.line_buf.clear();
+        self.reset_event_state();
+        self.prev_byte_was_cr = tail.last() == Some(&b'\r');
+        // What follows is whole only if the discarded bytes ended an event.
+        self.discard = if ends_an_event(&tail) {
+            Discard::Nothing
+        } else {
+            Discard::RestOfEvent
+        };
+        self.ready
+            .push_back(Err(SseParseError::Overflow { discarded }));
+    }
+
+    /// Parses what waits in the backlog while the queue has room.
+    fn resume(&mut self) {
+        while !self.backlog.is_empty() && self.ready.len() < self.max_queued_frames {
+            let waiting: Vec<u8> = self.backlog.iter().copied().collect();
+            let used = self.parse(&waiting);
+            self.backlog.drain(..used);
+        }
+    }
+
+    /// Parses `bytes` until they end or the queue is full: how many it used.
+    fn parse(&mut self, bytes: &[u8]) -> usize {
         // A leading UTF-8 BOM (\xEF\xBB\xBF) — possibly split across TCP reads —
         // is stripped from the first line by `process_line`, which defers the
         // decision until a full line is buffered. Deferring is what makes a
@@ -168,7 +245,10 @@ impl SseParser {
         // accumulated until the line-length guard and the whole stream was
         // rejected as one oversized line.)
         let max_line = self.max_event_size.saturating_add(MAX_FIELD_PREFIX_LEN);
-        for &byte in bytes {
+        for (at, &byte) in bytes.iter().enumerate() {
+            if self.ready.len() >= self.max_queued_frames {
+                return at;
+            }
             if byte == b'\n' {
                 if self.prev_byte_was_cr {
                     self.prev_byte_was_cr = false;
@@ -205,6 +285,7 @@ impl SseParser {
                 self.line_buf.push(byte);
             }
         }
+        bytes.len()
     }
 
     /// Bytes of an event that has started but not been dispatched: `data:`
@@ -233,17 +314,17 @@ impl SseParser {
     ///
     /// Returns `Err` if an event exceeded the maximum size limit.
     pub fn next_frame(&mut self) -> Option<Result<SseFrame, SseParseError>> {
-        self.ready.pop_front()
+        let next = self.ready.pop_front();
+        self.resume();
+        next
     }
 
     // ── internals ─────────────────────────────────────────────────────────────
 
-    /// Pushes a frame result onto the ready queue, dropping the oldest if
-    /// the queue exceeds the configured maximum.
+    /// Queues a frame or an error. `parse` stops once the queue is full, so
+    /// this never makes it longer than its bound by more than the one item
+    /// a line can produce.
     fn enqueue(&mut self, item: Result<SseFrame, SseParseError>) {
-        if self.ready.len() >= self.max_queued_frames {
-            self.ready.pop_front();
-        }
         self.ready.push_back(item);
     }
 
@@ -318,7 +399,9 @@ impl SseParser {
             || (line.as_str(), String::new()),
             |pos| {
                 let field = &line[..pos];
-                let value = line[pos + 1..].trim_start_matches(' ');
+                // One leading space is removed, and no more (§9.2.6).
+                let raw = &line[pos + 1..];
+                let value = raw.strip_prefix(' ').unwrap_or(raw);
                 (field, value.to_owned())
             },
         );
@@ -349,15 +432,18 @@ impl SseParser {
             "data" => self.data_lines.push(value),
             "event" => self.event_type = Some(value),
             "id" => {
-                if value.contains('\0') {
-                    // Spec: id with null byte clears the last event ID.
-                    self.id = None;
-                } else {
+                // A value holding a NUL is ignored: the last event ID stays
+                // (§9.2.6; it was cleared until 2026-11-29).
+                if !value.contains('\0') {
                     self.id = Some(value);
                 }
             }
             "retry" => {
-                if let Ok(ms) = value.parse::<u64>() {
+                // ASCII digits only: `parse` also takes a leading `+`.
+                if !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit())
+                    && let Ok(ms) = value.parse::<u64>()
+                {
                     self.retry = Some(ms);
                 }
             }
@@ -384,11 +470,11 @@ impl SseParser {
             return;
         }
 
-        // Join data lines with `\n`; remove trailing `\n` if present.
-        let mut data = self.data_lines.join("\n");
-        if data.ends_with('\n') {
-            data.pop();
-        }
+        // The data buffer is each value followed by a LF, less its last LF
+        // (§9.2.6): the values joined by LF. A trailing empty `data:` line
+        // leaves a trailing LF, as it should (until 2026-11-29 a second LF
+        // was removed).
+        let data = self.data_lines.join("\n");
 
         let frame = SseFrame {
             data,
@@ -401,6 +487,15 @@ impl SseParser {
         self.current_event_size = 0;
         self.enqueue(Ok(frame));
     }
+}
+
+/// Whether `tail`, the last bytes before a point in the stream, ends an
+/// event there: a line terminator followed by an empty line.
+fn ends_an_event(tail: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(tail)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    text.ends_with("\n\n")
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -533,6 +628,7 @@ mod tests {
             SseParseError::EventTooLarge { limit, .. } => {
                 assert_eq!(limit, 32);
             }
+            other => panic!("expected EventTooLarge, got {other:?}"),
         }
     }
 
@@ -911,19 +1007,22 @@ mod tests {
     }
 
     #[test]
-    fn queue_bound_drops_oldest_when_full() {
+    fn queue_bound_holds_the_rest_unparsed_when_full() {
+        // Until 2026-11-29 this asserted that the two oldest were dropped
+        // ("event-2" first); the maintainer approved making the queue
+        // lossless (AA22-C20).
         let mut p = SseParser::new().with_max_queued_frames(3);
-        // Feed 5 events without consuming any.
         for i in 0..5 {
             let data = format!("data: event-{i}\n\n");
             p.feed(data.as_bytes());
         }
-        // Queue should be capped at 3 — the 2 oldest were dropped.
         assert_eq!(p.pending_count(), 3);
-        let frame = p.next_frame().unwrap().unwrap();
+        let data: Vec<String> = std::iter::from_fn(|| p.next_frame())
+            .map(|f| f.unwrap().data)
+            .collect();
         assert_eq!(
-            frame.data, "event-2",
-            "oldest frames should have been dropped"
+            data,
+            ["event-0", "event-1", "event-2", "event-3", "event-4"]
         );
     }
 
@@ -943,39 +1042,156 @@ mod tests {
     // `bom_split_one_byte_at_a_time_first_event_survives` and
     // `bom_split_two_then_one_byte_first_event_survives` above.
 
-    /// Test trailing newline stripping in `dispatch_frame` (covers line 250).
-    /// Per SSE spec, data lines joined with \n have trailing \n stripped.
+    // ── The data buffer, as the specification builds it (AA22-C20) ──────
+    //
+    // WHATWG HTML §9.2.6: each `data` line appends its value and a LF to the
+    // data buffer; dispatch removes the buffer's last LF, one, and no more.
+    // So a trailing empty `data:` line leaves a trailing LF in the event's
+    // data. Until 2026-11-29 the parser joined the lines and then removed
+    // another LF, and the tests below asserted that ("line1\nline2" and
+    // "hello"); the maintainer approved correcting them to the spec.
+
+    /// Three data lines, the last empty: the data ends with one LF.
     #[test]
-    fn trailing_newline_in_data_lines_is_stripped() {
-        // Three data lines: "line1", "line2", and "" (empty).
-        // Joined: "line1\nline2\n" -> trailing \n is popped -> "line1\nline2"
+    fn a_trailing_empty_data_line_leaves_one_newline() {
         let input = "data: line1\ndata: line2\ndata: \n\n";
         let mut p = SseParser::new();
         p.feed(input.as_bytes());
         let frame = p.next_frame().unwrap().unwrap();
-        assert_eq!(frame.data, "line1\nline2");
+        assert_eq!(frame.data, "line1\nline2\n");
     }
 
-    /// Test that a single data line with a trailing empty data line triggers pop.
+    /// One data line and an empty one: "hello" and a LF; two empty data
+    /// lines are one LF; a lone empty one is an event with empty data.
     #[test]
-    fn single_data_with_trailing_empty_data_pops_newline() {
-        // "data: hello" + "data: " (empty value) -> joined = "hello\n" -> pop -> "hello"
-        let input = "data: hello\ndata: \n\n";
-        let mut p = SseParser::new();
-        p.feed(input.as_bytes());
-        let frame = p.next_frame().unwrap().unwrap();
-        assert_eq!(frame.data, "hello");
+    fn the_data_buffer_loses_exactly_its_last_newline() {
+        let frames = parse_all("data: hello\ndata: \n\ndata:\ndata:\n\ndata:\n\n");
+        let data: Vec<&str> = frames.iter().map(|f| f.data.as_str()).collect();
+        assert_eq!(data, ["hello\n", "\n", ""]);
     }
 
+    /// One leading space is removed from a value, and only one.
     #[test]
-    fn queue_bound_drops_oldest_errors_too() {
-        let mut p = SseParser::with_max_event_size(5).with_max_queued_frames(2);
-        // Feed 3 oversized events to produce 3 errors.
-        for _ in 0..3 {
-            let data = format!("data: {}\n\n", "x".repeat(20));
-            p.feed(data.as_bytes());
+    fn only_one_leading_space_is_removed() {
+        let frames = parse_all("data:  two\nid:  x\n\ndata:none\n\n");
+        assert_eq!(frames[0].data, " two");
+        assert_eq!(frames[0].id.as_deref(), Some(" x"));
+        assert_eq!(frames[1].data, "none");
+    }
+
+    /// An `id` whose value holds a NUL is ignored: the last event ID stays
+    /// what it was. It was cleared until 2026-11-29.
+    #[test]
+    fn an_id_holding_a_nul_is_ignored_not_cleared() {
+        let frames = parse_all("id: 7\ndata: a\n\nid: 8\u{0}9\ndata: b\n\n");
+        assert_eq!(frames[0].id.as_deref(), Some("7"));
+        assert_eq!(frames[1].id.as_deref(), Some("7"));
+    }
+
+    /// `retry` takes ASCII digits only: `+5`, `5s` and an empty value are
+    /// ignored and the last value stays.
+    #[test]
+    fn retry_takes_ascii_digits_only() {
+        let frames = parse_all("retry: 5\ndata: a\n\nretry: +9\nretry: 9s\nretry:\ndata: b\n\n");
+        assert_eq!(frames[0].retry, Some(5));
+        assert_eq!(frames[1].retry, Some(5));
+    }
+
+    // ── A full queue (AA22-C20) ──────────────────────────────────────────
+    //
+    // Until 2026-11-29 a full queue dropped its oldest frame in silence: a
+    // chunk holding more frames than the bound lost the first ones.
+
+    /// More frames in one chunk than the queue holds: every one is
+    /// delivered, in order; the queue never holds more than its bound.
+    #[test]
+    fn a_chunk_of_more_frames_than_the_queue_holds_loses_none() {
+        let mut p = SseParser::new().with_max_queued_frames(4);
+        let mut input = String::new();
+        for n in 0..50 {
+            std::fmt::Write::write_fmt(&mut input, format_args!("id: {n}\ndata: {n}\n\n")).unwrap();
         }
-        assert_eq!(p.pending_count(), 2, "queue should be bounded at 2");
+        p.feed(input.as_bytes());
+        let mut got = Vec::new();
+        while let Some(frame) = p.next_frame() {
+            assert!(p.pending_count() <= 4, "the queue stays bounded");
+            got.push(frame.unwrap().data);
+        }
+        let want: Vec<String> = (0..50).map(|n| n.to_string()).collect();
+        assert_eq!(got, want);
+    }
+
+    /// Errors queue like frames: none is dropped for room.
+    #[test]
+    fn errors_are_not_dropped_for_room() {
+        let mut p = SseParser::with_max_event_size(5).with_max_queued_frames(2);
+        for _ in 0..3 {
+            p.feed(format!("data: {}\n\n", "x".repeat(20)).as_bytes());
+        }
+        assert!(p.pending_count() <= 2, "queue bounded at 2");
+        let mut errors = 0;
+        while let Some(frame) = p.next_frame() {
+            assert!(frame.is_err());
+            errors += 1;
+        }
+        assert_eq!(errors, 3);
+    }
+
+    /// Drains `p`, naming an overflow by the bytes it discarded.
+    fn drained(p: &mut SseParser) -> Vec<String> {
+        let mut got = Vec::new();
+        while let Some(frame) = p.next_frame() {
+            got.push(match frame {
+                Ok(f) => f.data,
+                Err(SseParseError::Overflow { discarded }) => format!("overflow {discarded}"),
+                Err(e) => e.to_string(),
+            });
+        }
+        got
+    }
+
+    /// Input fed past what the parser may hold unparsed (the event limit)
+    /// while nothing is drained is not kept: the unparsed bytes and the new
+    /// ones are discarded and counted in one `Overflow` error, after the
+    /// frames before it. Bytes discarded up to an event boundary leave the
+    /// next event whole.
+    #[test]
+    fn input_past_the_backlog_bound_is_an_explicit_overflow() {
+        let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
+        p.feed(b"data: first\n\ndata: second\n\n");
+        // Nothing drained: 14 unparsed bytes and 70,008 more do not fit in
+        // the backlog (64 KiB, the event limit being smaller).
+        p.feed(format!("data: {}\n\n", "y".repeat(70_000)).as_bytes());
+        p.feed(b"data: next\n\ndata: after\n\n");
+        assert_eq!(
+            drained(&mut p),
+            ["first", "overflow 70022", "next", "after"]
+        );
+    }
+
+    /// Bytes discarded in the middle of an event: the rest of that event is
+    /// skipped, up to its blank line, and parsing resumes after it.
+    #[test]
+    fn an_overflow_inside_an_event_skips_the_rest_of_it() {
+        let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
+        p.feed(b"data: first\n\n");
+        p.feed(format!("data: {}", "y".repeat(70_000)).as_bytes());
+        p.feed(b"tail\n\ndata: after\n\n");
+        assert_eq!(drained(&mut p), ["first", "overflow 70006", "after"]);
+    }
+
+    /// Losses fed one after another while nothing is taken are one error,
+    /// not one each: the queue stays within one item of its bound.
+    #[test]
+    fn repeated_losses_are_one_error() {
+        let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
+        p.feed(b"data: first\n\n");
+        let big = vec![b'z'; 70_000];
+        for _ in 0..5 {
+            p.feed(&big);
+        }
+        assert_eq!(p.pending_count(), 2);
+        assert_eq!(drained(&mut p), ["first", "overflow 350000"]);
     }
 
     // ── Overlong lines ───────────────────────────────────────────────────

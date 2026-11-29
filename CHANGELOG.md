@@ -225,6 +225,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The client's SSE parser follows WHATWG HTML §9.2.6, and a full frame
+  queue loses nothing** (AA22-C20, approved 2026-11-29). **Behaviour
+  changes:** a trailing empty `data:` line now leaves a trailing LF in the
+  event's data (`"hello\n"`, was `"hello"`); an `id` whose value holds a NUL
+  is ignored and the last event ID stays (it was cleared); one leading space
+  is removed from a value, not all of them; `retry` takes ASCII digits only
+  (`+5` was taken). A full queue (`with_max_queued_frames`, default 4,096)
+  dropped its oldest frame in silence; now the rest of the input waits
+  unparsed and is parsed as frames are taken, and only input fed past the
+  larger of the event limit and 64 KiB while nothing is taken is discarded,
+  reported as the new `SseParseError::Overflow { discarded }` after the
+  frames before it, parsing resuming at the next event. Five tests that
+  pinned the old behaviour were replaced.
 - **A task's ending reaches a webhook under one delivery id when its
   replica dies between recording and logging it** (register X2-26). With a
   push outbox, an ending that no queued event carries (the reaper's, an

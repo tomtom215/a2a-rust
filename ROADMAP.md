@@ -24,14 +24,13 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 69 partial, 22 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 89 fixed, 1 stale. The 187 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 69 partial, 21 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 90 fixed, 1 stale. The 186 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
   - `AA22-C14` (partial): WebSocket: a slow stream consumer blocks the socket; pretty-printed frames corrupted
   - `AA22-C17` (partial): CachingCardResolver: no TTL, stampede, no stale-on-error, new client per fetch, etc.
   - `AA22-C18` (partial): A2aClient not Clone; EventStream not a Stream; cancel_task rejects TaskId; no per-call headers
-  - `AA22-C20` (decision): SSE parser: drops oldest frames beyond 4096, trailing empty data line, NUL id
   - `AA22-C21` (open): Default accepted_output_modes injected; HttpClient(String) drops the error chain
   - `AA22-C7` (partial): Blocking send_message limited by 30 s request_timeout; retry off by default
   - `AA22-K2` (partial): Prelude lacks what a server or coordinator needs
