@@ -175,7 +175,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WHERE key_version IS NULL` must be zero). While any remain, a send that
   asks for a lease is also refused before any work, marked as not accepted
   (`Overloaded`), when it reaches a replica directly rather than through a
-  load balancer that reads `/ready` (X2-27). A rolling upgrade under caller
+  load balancer that reads `/ready` (X2-27). Under `Profile::Production` or
+  `DurableProduction` the check fails closed: a lease store that cannot count
+  them, or cannot be read, refuses the leased send the same way, and
+  `readiness()` answers `pre_partition_leases_unknown`. A rolling upgrade under caller
   isolation with live leases is not supported. A handler that shares tasks
   across callers is unaffected. ADR 0020's amendment of 2026-11-29 gives the
   procedure for a row the reaper reports `UNRESOLVED`.

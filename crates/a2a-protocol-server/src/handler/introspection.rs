@@ -120,7 +120,9 @@ impl RequestHandler {
     /// `"halt_store"` when the halt store cannot be read,
     /// `"pre_partition_leases"` while the lease store holds leases granted
     /// before they were keyed by partition on a handler that isolates
-    /// callers, `"lease_store"` when the lease store cannot be read, or the store error's
+    /// callers, `"pre_partition_leases_unknown"` under a strict profile when
+    /// it cannot say whether it does, `"lease_store"` when the lease store
+    /// cannot be read, or the store error's
     /// [`metric_label`](a2a_protocol_types::error::A2aError::metric_label),
     /// never its message, which may name a host or a connection string.
     pub async fn readiness(&self) -> Result<(), &'static str> {
@@ -168,6 +170,9 @@ impl RequestHandler {
                 );
                 Err("pre_partition_leases")
             }
+            // A strict profile promises the drain: not ready while it cannot
+            // be checked (X2-27, 2026-11-29 review).
+            Ok(None) if leases.strict => Err("pre_partition_leases_unknown"),
             Ok(None) => {
                 if first_time(&UNKNOWN_REPORTED) {
                     trace_warn!(

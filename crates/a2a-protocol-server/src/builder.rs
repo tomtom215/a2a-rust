@@ -1736,6 +1736,7 @@ impl RequestHandlerBuilder {
                 store,
                 max_ttl: self.max_lease_ttl,
                 watch: Arc::default(),
+                strict: crate::handler::lease::strict_drain(&self.profiles),
             }),
             halt_sync: self.halt_store.map(|store| {
                 Arc::new(crate::handler::halt::sync::HaltSync::new(

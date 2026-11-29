@@ -62,9 +62,9 @@ async fn counts(h: &RequestHandler, pool: &sqlx::PgPool) -> (usize, Vec<(Option<
     (tasks, rows)
 }
 
-#[tokio::test]
-#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
-async fn an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_drained() {
+/// A PostgreSQL schema of its own: an admin pool, a pool whose `search_path`
+/// is the schema, and its name.
+async fn own_schema() -> (sqlx::PgPool, sqlx::PgPool, String) {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let schema = format!("a2a_upgrade_{}", uuid::Uuid::new_v4().simple());
     let admin = sqlx::PgPool::connect(&url).await.unwrap();
@@ -76,12 +76,17 @@ async fn an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_dr
     let pool = sqlx::PgPool::connect(&format!("{url}{sep}options=-c%20search_path%3D{schema}"))
         .await
         .unwrap();
+    (admin, pool, schema)
+}
+
+/// A caller-isolating handler over the PostgreSQL task and lease stores.
+async fn handler(pool: &sqlx::PgPool) -> RequestHandler {
     let tasks: Arc<dyn TaskStore> = Arc::new(
         TenantAwarePostgresTaskStore::from_pool(pool.clone())
             .await
             .unwrap(),
     );
-    let h = RequestHandlerBuilder::new(Parks)
+    RequestHandlerBuilder::new(Parks)
         .without_agent_card()
         .with_task_store_arc(tasks)
         .with_lease_store(PostgresLeaseStore::from_pool(pool.clone()).await.unwrap())
@@ -90,7 +95,14 @@ async fn an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_dr
         )]))
         .isolate_tasks_by_caller()
         .build()
-        .expect("handler");
+        .expect("handler")
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_drained() {
+    let (admin, pool, schema) = own_schema().await;
+    let h = handler(&pool).await;
 
     // Upgraded, nothing of 0.16.0 left: ready, and a leased send is granted
     // under the partition.

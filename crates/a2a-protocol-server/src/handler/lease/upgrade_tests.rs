@@ -175,3 +175,74 @@ async fn a_ready_replica_turns_unready_when_a_pre_partition_lease_appears() {
     rows.store(0, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(h.readiness().await, Ok(()));
 }
+
+/// A leased send as alice, on `h`.
+async fn leased_send(h: &RequestHandler) -> Result<(), crate::error::ServerError> {
+    let mut message = a2a_protocol_types::message::Message::new(
+        a2a_protocol_types::message::MessageId::new(uuid::Uuid::new_v4().to_string()),
+        a2a_protocol_types::message::MessageRole::User,
+        vec![a2a_protocol_types::message::Part::text("work")],
+    );
+    a2a_protocol_types::lease::Lease::new(super::MIN_LEASE_TTL * 30).attach(&mut message);
+    let headers = std::collections::HashMap::from([(
+        "authorization".to_owned(),
+        "Bearer t-alice".to_owned(),
+    )]);
+    h.on_send_message(
+        a2a_protocol_types::params::MessageSendParams::new(message),
+        false,
+        Some(&headers),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// X2-27, 2026-11-29 review: the drain check fails closed under a strict
+/// profile. A count that fails, or a store that cannot say, refuses a leased
+/// send before any work, marked as not accepted; without a strict profile it
+/// is served, as documented. Until then both were served under every profile.
+#[tokio::test]
+async fn a_strict_handler_refuses_a_grant_it_cannot_check_against_the_drain() {
+    for answer in [Answer::Fails, Answer::Unknown] {
+        let mut strict = handler(answer, true);
+        strict.leases.as_mut().expect("leases").strict = true;
+        let refused = leased_send(&strict)
+            .await
+            .expect_err("refused when the drain cannot be checked");
+        let error = refused.to_a2a_error();
+        assert!(
+            a2a_protocol_types::acceptance::is_not_accepted(&error),
+            "{error:?}"
+        );
+        assert!(
+            leased_send(&handler(answer, true)).await.is_ok(),
+            "without a strict profile the send is served"
+        );
+    }
+    let mut counted = handler(Answer::Count(0), true);
+    counted.leases.as_mut().expect("leases").strict = true;
+    assert!(leased_send(&counted).await.is_ok(), "drained: served");
+}
+
+/// A strict handler is not ready while the store cannot say whether such
+/// leases remain; one without a strict profile is, as before.
+#[tokio::test]
+async fn a_strict_handler_is_not_ready_when_the_drain_cannot_be_checked() {
+    let mut strict = handler(Answer::Unknown, true);
+    strict.leases.as_mut().expect("leases").strict = true;
+    assert_eq!(
+        strict.readiness().await,
+        Err("pre_partition_leases_unknown")
+    );
+    assert_eq!(handler(Answer::Unknown, true).readiness().await, Ok(()));
+}
+
+/// Which profiles make the drain check strict.
+#[test]
+fn the_production_profiles_make_the_drain_check_strict() {
+    use crate::profile::ProfileKind;
+    assert!(super::strict_drain(&[ProfileKind::Production]));
+    assert!(super::strict_drain(&[ProfileKind::DurableProduction]));
+    assert!(!super::strict_drain(&[ProfileKind::MultiTenant]));
+    assert!(!super::strict_drain(&[]));
+}

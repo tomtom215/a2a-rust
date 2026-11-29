@@ -58,6 +58,11 @@ pub const DEFAULT_MAX_LEASE_TTL: Duration = Duration::from_secs(3600);
 
 /// What a send asking for a lease is told while leases granted before they
 /// were kept under the partition remain ([`RequestHandler::refuse_grant_before_the_drain`]).
+/// What a send asking for a lease is told, under a strict profile, when the
+/// lease store cannot say whether such leases remain.
+pub const DRAIN_UNCHECKED: &str = "this server grants no lease while it cannot read whether leases \
+     granted before leases were kept under the caller's partition remain (ADR 0020); try again later";
+
 pub const DRAIN_UNFINISHED: &str = "this server grants no lease until the leases granted before \
      leases were kept under the caller's partition are drained (ADR 0020); try again later";
 
@@ -71,6 +76,22 @@ pub struct Leases {
     /// Every lease this handler's turns hold, checked in one read per
     /// interval (`watch`, audit H5).
     pub watch: Arc<watch::LeaseWatch>,
+    /// Whether the drain check fails closed: a strict profile applies
+    /// ([`strict_drain`]).
+    pub strict: bool,
+}
+
+/// Whether `profiles` make the check of leases granted before the partition
+/// keying fail closed: [`Profile::Production`](crate::profile::Profile::Production)
+/// and [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction).
+pub fn strict_drain(profiles: &[crate::profile::ProfileKind]) -> bool {
+    profiles.iter().any(|p| {
+        matches!(
+            p,
+            crate::profile::ProfileKind::Production
+                | crate::profile::ProfileKind::DurableProduction
+        )
+    })
 }
 
 impl RequestHandler {
@@ -108,7 +129,8 @@ impl RequestHandler {
     /// finished, and a replica of the earlier release may still be granting
     /// them, which reads no lease this replica grants. Marked as refused
     /// before work, so the parent may refund and send again. A store that
-    /// cannot count them, or cannot be read, is left to the grant itself.
+    /// cannot count them, or cannot be read, refuses the send under a strict
+    /// profile ([`Leases::strict`]) and is left to the grant itself otherwise.
     ///
     /// # Errors
     ///
@@ -124,8 +146,15 @@ impl RequestHandler {
             return Ok(());
         }
         match leases.store.pre_partition_leases().await {
-            Ok(Some(n)) if n > 0 => Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned())),
-            _ => Ok(()),
+            Ok(Some(0)) => Ok(()),
+            Ok(Some(_)) => Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned())),
+            // Unknown, or unreadable: refused under a strict profile, which
+            // promises the drain; served otherwise, as documented (X2-27,
+            // 2026-11-29 review).
+            Ok(None) | Err(_) if leases.strict => {
+                Err(ServerError::Overloaded(DRAIN_UNCHECKED.to_owned()))
+            }
+            Ok(None) | Err(_) => Ok(()),
         }
     }
 
