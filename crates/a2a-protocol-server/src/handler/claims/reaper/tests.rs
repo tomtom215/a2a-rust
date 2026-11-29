@@ -34,6 +34,7 @@ mod backlog;
 mod finish;
 mod outbox;
 mod owed_cancel;
+mod owed_shutdown;
 mod repair;
 
 /// Records what it was asked to deliver.
@@ -248,6 +249,7 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         "mine".to_owned(),
         Held {
             task_id: TaskId::new(&*mine),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: tokio::time::Instant::now(),

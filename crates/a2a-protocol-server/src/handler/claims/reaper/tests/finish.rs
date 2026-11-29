@@ -202,6 +202,7 @@ pub(super) async fn the_reaper_completes_the_ending_of_a_finished_task(
         "mine".to_owned(),
         Held {
             task_id: TaskId::new(&*mine),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: tokio::time::Instant::now(),

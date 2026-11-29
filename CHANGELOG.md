@@ -246,6 +246,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ending and keeps it when the telling fails, so the reaper completes the
   ending once the claim is stale, as it does for a turn that died after
   ending its task.
+- **Shutdown no longer drops an ending a turn still owed** (ENG-07). Shutdown
+  frees this replica's turn claims so other replicas can take the tasks at
+  once. A turn that had stored its task's ending but not yet logged it then
+  had its append refused, and the claim that would have told the reaper to
+  finish it was already gone. Shutdown now reads each task again after
+  freeing its claim and leaves a claim behind any that has ended, which the
+  reaper completes; a task still running is freed at once, as before.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;

@@ -264,7 +264,13 @@ impl Reaper {
             }
         }
         let lost = CancellationToken::new();
-        let held = claims.hold_for_reaper(&TaskId::new(task_id), token.clone(), started, &lost);
+        let held = claims.hold_for_reaper(
+            partition,
+            &TaskId::new(task_id),
+            token.clone(),
+            started,
+            &lost,
+        );
         let ending = TenantContext::scope_partition(partition, &token, async {
             self.settle_reservations(task_id).await;
             self.cancel_parked(leases, lease, &lost, claims.ttl).await

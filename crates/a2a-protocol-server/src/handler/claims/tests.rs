@@ -29,6 +29,7 @@ fn hold_fresh(
         token.to_owned(),
         Held {
             task_id: TaskId::new(format!("task-{token}")),
+            partition: String::new(),
             cancel: Some(cancel.clone()),
             turn: Some(Arc::clone(&turn)),
             fresh_at,
@@ -469,6 +470,7 @@ fn a_lapse_before_the_executor_has_a_token_stops_it_when_it_gets_one() {
         "a".to_owned(),
         Held {
             task_id: TaskId::new("task-a"),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: t0,

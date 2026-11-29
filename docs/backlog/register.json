@@ -9526,25 +9526,31 @@
   "title": "Shutdown releases every claim this replica holds, ignoring TurnClaim::keep, and does not wait for background processors: an ending owed by a kept claim can be lost",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/handler/claims/mod.rs",
+    "path": "crates/a2a-protocol-server/src/handler/claims/shutdown.rs",
     "anchor": "release_turn_claims"
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/owed_shutdown.rs",
+    "name": "a_turn_whose_ending_shutdown_cut_off_is_completed_by_the_reaper"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED on timing."
+  "last_verified": {
+   "commit": "7dc30cb5",
+   "date": "2026-11-29",
+   "by": "its test, failing first (no claim row recorded the owed ending)"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's read-only trace; reproduced deterministically on SQLite 2026-11-29: a turn that stored its ending before shutdown's release has its append refused by the fence (the claim row is gone), and its keep_for_repair keeps nothing. Fixed: shutdown reads each task again after the release and leaves an owed-ending claim behind any that is ended or unreadable; a running task's claim is still freed at once. Not run on PostgreSQL."
  },
  {
   "id": "ENG07-D8",

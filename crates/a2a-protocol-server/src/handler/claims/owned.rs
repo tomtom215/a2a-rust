@@ -17,6 +17,7 @@ use super::{Held, TurnClaim, TurnClaims, release};
 /// [`lapse_after`](super::renewal::lapse_after) of its time to live.
 pub(super) fn register(
     claims: &Arc<TurnClaims>,
+    partition: &str,
     task_id: &TaskId,
     token: &str,
     started: Instant,
@@ -26,6 +27,7 @@ pub(super) fn register(
         token.to_owned(),
         Held {
             task_id: task_id.clone(),
+            partition: partition.to_owned(),
             cancel: lost,
             turn: None,
             fresh_at: started,
@@ -44,12 +46,20 @@ impl TurnClaims {
     /// (`TenantContext::scope_partition`), not the request's fence slot.
     pub(crate) fn hold_for_reaper(
         self: &Arc<Self>,
+        partition: &str,
         task_id: &TaskId,
         token: String,
         started: Instant,
         lost: &CancellationToken,
     ) -> TurnClaim {
-        register(self, task_id, &token, started, Some(lost.clone()));
+        register(
+            self,
+            partition,
+            task_id,
+            &token,
+            started,
+            Some(lost.clone()),
+        );
         TurnClaim {
             claims: Arc::clone(self),
             token,

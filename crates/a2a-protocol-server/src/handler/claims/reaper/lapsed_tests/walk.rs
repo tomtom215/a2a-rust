@@ -123,6 +123,7 @@ async fn a_task_a_turn_here_runs_is_not_claimed() {
         "mine-token".to_owned(),
         Held {
             task_id: TaskId::new("mine"),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: tokio::time::Instant::now(),
