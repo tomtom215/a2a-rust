@@ -207,7 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_streaming(true);
     let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
     let server = Server::bind("127.0.0.1:3000").await?;
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal()));
+    let serving = tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal()));
 
     // A client for it.
     let client = ClientBuilder::new(url).build()?;
@@ -229,6 +229,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // `StreamResponse` is `#[non_exhaustive]`: keep a catch-all.
             _ => {}
         }
+    }
+    // A server that refused to start returned at once, saying why.
+    if serving.is_finished() {
+        serving.await?.into_result()?;
     }
     Ok(())
 }

@@ -400,6 +400,11 @@ jobs:
       - name: Crate READMEs are compiled as doctests
         run: python3 scripts/check_readme_doctests.py
 
+      # A spawned server whose ServeReport is dropped loses a refused start
+      # (plan DVX-01): not in the pages a newcomer copies.
+      - name: No copied page drops a spawned server's report
+        run: python3 scripts/check_dropped_serve.py --self-test && python3 scripts/check_dropped_serve.py
+
       # `scripts/prove_gates_fail.sh` proves the gates in *this* file can fail,
       # but it is a 20-minute source-injection sweep and cannot run on a PR.
       # This is its fast sibling: it proves the verdict-bearing steps in the

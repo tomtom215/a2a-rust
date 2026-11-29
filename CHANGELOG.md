@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ServeReport::into_result`**: `Err` when the server refused to start,
+  naming why, so `serve_with_shutdown(..).await.into_result()?` cannot drop a
+  refused start. The README's quick start spawned the server and dropped
+  its report; it now keeps the handle and checks it, and the quick-start,
+  first-agent and production pages, the server crate's README and
+  `hello-agent` use the method. `scripts/check_dropped_serve.py` (CI and
+  preflight's quick tier) fails on a spawned server whose report is dropped
+  in the pages a newcomer copies.
 - **`LeaseStore::lapsed_leases`** and **`LapsedLease`** (COR-08): the leases
   whose deadline has passed, in every tenant, the most recently lapsed first and
   then by tenant and task, a page at a time: `after` starts the page after a

@@ -166,14 +166,12 @@ async fn run(signing_key_pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>>
         .build()?; // refuses, naming what is missing
     // TLS ends at the ingress in front of this pod.
     let config = ServeConfig::production().with_tls_terminated_in_front();
-    let report = Server::bind("0.0.0.0:3000")
+    Server::bind("0.0.0.0:3000")
         .await?
         .with_config(config)
         .serve_with_shutdown(JsonRpcDispatcher::new(Arc::new(handler)), shutdown_signal())
-        .await;
-    if let Some(why) = report.refused {
-        return Err(why.into());
-    }
+        .await
+        .into_result()?;
     Ok(())
 }
 ```

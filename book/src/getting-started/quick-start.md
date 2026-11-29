@@ -65,15 +65,13 @@ async fn main() -> std::io::Result<()> {
             .build()
             .expect("build handler"),
     );
-    let report = Server::bind("127.0.0.1:3000")
+    Server::bind("127.0.0.1:3000")
         .await?
         .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-        .await;
-    // A server that refused to start returns at once; say so.
-    match report.refused {
-        Some(why) => Err(std::io::Error::other(why)),
-        None => Ok(()),
-    }
+        .await
+        // A server that refused to start returns at once, saying why.
+        .into_result()?;
+    Ok(())
 }
 ```
 

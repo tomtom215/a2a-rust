@@ -387,6 +387,7 @@ tier_quick() {
     require_ci_gate './scripts/check_lockfiles.sh'
     require_ci_gate 'python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py'
     require_ci_gate 'python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py'
+    require_ci_gate 'python3 scripts/check_dropped_serve.py --self-test && python3 scripts/check_dropped_serve.py'
 }
 
 tier_default() {

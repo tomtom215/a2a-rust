@@ -120,14 +120,12 @@ async fn main() -> std::io::Result<()> {
 
     // Serves until SIGTERM or Ctrl-C, then lets the tasks in flight end and
     // drains the connections.
-    let report = Server::bind("127.0.0.1:3000")
+    Server::bind("127.0.0.1:3000")
         .await?
         .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-        .await;
-    match report.refused {
-        Some(why) => Err(std::io::Error::other(why)),
-        None => Ok(()),
-    }
+        .await
+        .into_result()?;
+    Ok(())
 }
 ```
 

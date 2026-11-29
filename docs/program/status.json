@@ -186,8 +186,8 @@
    "gates": [],
    "release": "0.16.x",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "done",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: ServeReport::into_result (returns io::Result<()>, not Result<Self>: ServeReport is #[must_use], so the audit's signature fails -D warnings on its own usage line); used in the README, the getting-started pages, production.md, the server README and hello-agent; scripts/check_dropped_serve.py in CI and the quick tier; semver-checks no update required"
   },
   {
    "id": "DVX-02",
