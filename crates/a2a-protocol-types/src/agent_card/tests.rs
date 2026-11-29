@@ -307,3 +307,42 @@ fn validate_empty_supported_interfaces_returns_error() {
         "error should mention supported interface: {err}"
     );
 }
+
+/// `with_bearer_auth` declares the scheme and requires it (plan DVX-10,
+/// devex audit item 12, P2-10), keeping what was there.
+#[test]
+fn with_bearer_auth_declares_and_requires_the_scheme() {
+    use crate::security::{
+        ApiKeyLocation, ApiKeySecurityScheme, SecurityRequirement, SecurityScheme, StringList,
+    };
+    let card = AgentCard::new("a", "1", AgentInterface::jsonrpc("https://a.example/"))
+        .with_bearer_auth("bearer");
+    let schemes = card.security_schemes.as_ref().expect("schemes");
+    assert!(
+        matches!(schemes.get("bearer"), Some(SecurityScheme::Http(h)) if h.scheme == "Bearer"),
+        "{schemes:?}"
+    );
+    let reqs = card.security_requirements.as_ref().expect("requirements");
+    assert_eq!(reqs.len(), 1);
+    assert!(
+        reqs[0]
+            .schemes
+            .get("bearer")
+            .is_some_and(|s| s.list.is_empty())
+    );
+
+    let key = SecurityScheme::ApiKey(ApiKeySecurityScheme::new(ApiKeyLocation::Header, "x-key"));
+    let card = AgentCard::new("a", "1", AgentInterface::jsonrpc("https://a.example/"))
+        .with_security_schemes(std::collections::HashMap::from([("key".to_owned(), key)]))
+        .with_security_requirements(vec![SecurityRequirement::new(
+            std::collections::HashMap::from([("key".to_owned(), StringList::new(Vec::new()))]),
+        )])
+        .with_bearer_auth("bearer");
+    assert_eq!(
+        card.security_schemes
+            .as_ref()
+            .map(std::collections::HashMap::len),
+        Some(2)
+    );
+    assert_eq!(card.security_requirements.as_ref().map(Vec::len), Some(2));
+}

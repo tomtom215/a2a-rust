@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`AgentCard::with_bearer_auth(scheme_name)`** declares HTTP bearer
+  authentication under that name and requires it of the whole agent, keeping
+  any schemes and requirements already set. The Production example's six
+  lines of `with_security_schemes(HashMap::from(..))` are one call, which
+  also adds the agent-wide requirement the example's map left out.
 - **`ServeReport::into_result`**: `Err` when the server refused to start,
   naming why, so `serve_with_shutdown(..).await.into_result()?` cannot drop a
   refused start. The README's quick start spawned the server and dropped

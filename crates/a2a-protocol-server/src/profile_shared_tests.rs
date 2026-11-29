@@ -305,7 +305,8 @@ mod audit {
 /// The Production example in `book/src/deployment/production.md` builds:
 /// the book compiles it (`no_run`) but nothing ran its `build()`, and from
 /// when the profile began to require turn claims until 2026-11-29 it was
-/// refused ("the production profile needs turn claims").
+/// refused ("the production profile needs turn claims"). Its card declares
+/// the scheme with `AgentCard::with_bearer_auth` (plan DVX-10).
 #[test]
 fn the_books_production_example_builds() {
     let card = a2a_protocol_types::agent_card::AgentCard::new(
@@ -315,12 +316,7 @@ fn the_books_production_example_builds() {
     )
     .with_description("an agent other agents delegate to")
     .with_skill(a2a_protocol_types::AgentSkill::new("s", "S", "d").with_tags(["t"]))
-    .with_security_schemes(std::collections::HashMap::from([(
-        "bearer".to_owned(),
-        a2a_protocol_types::security::SecurityScheme::Http(
-            a2a_protocol_types::security::HttpAuthSecurityScheme::new("Bearer".to_owned()),
-        ),
-    )]));
+    .with_bearer_auth("bearer");
     accepted(
         RequestHandlerBuilder::new(Idle)
             .with_agent_card(card)
