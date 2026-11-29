@@ -116,6 +116,15 @@ notifications and nothing else, not the task's state, its event log, its
 streams, or a continuation sent to another replica. Shutdown waits for the
 lanes as it waits for executors, within the same grace period.
 
+An ending no queued event carries (a `CancelTask` of a task no turn runs, a
+task the claim reaper ends) goes through the same lane, behind the task's
+earlier deliveries. So **`CancelTask` answers before the webhook is told**:
+the cancel is stored and logged, the answer is sent, and the lane delivers
+the `canceled` status in its turn. Until 2026-11-29 such an ending was
+delivered at once, outside the lane, and the cancel waited for it (up to
+`push_delivery_timeout`), and it could overtake an update still waiting in
+the lane (register `ENG07-D6`).
+
 A lane holds up to `HandlerLimits::push_queue_capacity` deliveries waiting
 behind the one under way (1,024). When it is full, the oldest waiting
 delivery that does not end a turn is dropped and counted as `dropped`, so a
@@ -175,6 +184,14 @@ keeps them in a store instead (ADR 0037): open one, for example
 - **If the outbox is down** when an event is reserved, that event is recorded
   in order once the task stores it, and nothing is durable until the outbox
   returns: a process that stops in that time loses what it held in memory.
+  When the outbox refuses a lane's rows, each delivery is attempted once from
+  memory, under the delivery id its row was given. Under
+  `Profile::DurableProduction` the lane then records the same rows again,
+  backing off up to 5 s, until the outbox takes them or the handler shuts
+  down; the task's later deliveries wait behind them, and the webhook can be
+  sent one twice under one id. An ending the outbox refused is not waited on:
+  the task's claim is kept, and the reaper records it again, under the same
+  derived id (register `X3-9`).
 - **Not covered.** Without turn claims there is no reaper, so a stopped
   replica's last event reaches the webhook after the hold. A custom outbox
   that wraps another must forward `reserve`, `arm`, `release`, `held`,

@@ -49,7 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from it.
 - **`AgentCard::with_bearer_auth(scheme_name)`** declares HTTP bearer
   authentication under that name and requires it of the whole agent, keeping
-  any schemes and requirements already set. The Production example's six
+  any schemes and requirements already set: a scheme already declared under
+  the name is kept, and with requirements already set, bearer is added to
+  each of them rather than beside them, since requirements are alternatives
+  and a bearer-only one would let a caller skip the others. The Production example's six
   lines of `with_security_schemes(HashMap::from(..))` are one call, which
   also adds the agent-wide requirement the example's map left out.
 - **`ServeReport::into_result`**: `Err` when the server refused to start,
@@ -122,7 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gave it metrics of its own. `build()` hands it the handler's through
   `TaskStore::adopt_metrics`, a new method that does nothing by default and
   that every bundled store and wrapper implements; a `MetricsHandle` left at
-  its default adopts, one made from metrics keeps them. Until now only the
+  its default adopts, one made from metrics keeps them. A store shared by
+  several handlers reports to the first one built over it; a later one does
+  not take it over. Until now only the
   store `build()` made for you did: a supplied `SqliteTaskStore` without
   `with_metrics` sent what only a store can see, such as an event that never
   reached the log, to nothing. Such a store now exports those series.
@@ -302,7 +307,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory with no `A2A-Delivery-Id` of their own, so a later repeat of the
   same ending through the outbox looked to the webhook like a second event.
   Each is now sent under the id its outbox row was given, and an ending under
-  the id derived from it, which its repeat carries too.
+  the id derived from it, which its repeat carries too. Under `Profile::DurableProduction` a delivery the outbox
+  refused is also recorded again, the same rows under the same ids, until
+  the outbox takes them or the handler shuts down, rather than left to the
+  one attempt from memory; the task's later deliveries wait behind it.
+
 - **A turn that lost its task no longer releases that task's lease**
   (ENG-07). A turn ending releases its task's lease, and the store keys a
   lease by task alone, so a turn whose claim had lapsed or been taken over

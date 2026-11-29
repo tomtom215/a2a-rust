@@ -344,5 +344,63 @@ fn with_bearer_auth_declares_and_requires_the_scheme() {
             .map(std::collections::HashMap::len),
         Some(2)
     );
-    assert_eq!(card.security_requirements.as_ref().map(Vec::len), Some(2));
+    // Added to the existing requirement, not beside it (see the next test).
+    let reqs = card.security_requirements.as_ref().expect("requirements");
+    assert_eq!(reqs.len(), 1);
+    assert!(reqs[0].schemes.contains_key("key") && reqs[0].schemes.contains_key("bearer"));
+}
+
+/// `with_bearer_auth` never weakens what a card already requires (DVX-10,
+/// the maintainer's condition of 2026-11-29). Requirements are alternatives,
+/// any one of which suffices (spec §4.5), so a bearer-only alternative added
+/// beside an existing one would let a caller skip it: bearer is added to
+/// each existing alternative instead. A scheme already declared under the
+/// name is kept, not replaced.
+#[test]
+fn with_bearer_auth_never_weakens_an_existing_requirement() {
+    use crate::security::{
+        ApiKeyLocation, ApiKeySecurityScheme, SecurityRequirement, SecurityScheme, StringList,
+    };
+    let key = SecurityScheme::ApiKey(ApiKeySecurityScheme::new(ApiKeyLocation::Header, "x-key"));
+    let card = AgentCard::new("a", "1", AgentInterface::jsonrpc("https://a.example/"))
+        .with_security_schemes(std::collections::HashMap::from([(
+            "key".to_owned(),
+            key.clone(),
+        )]))
+        .with_security_requirements(vec![SecurityRequirement::new(
+            std::collections::HashMap::from([(
+                "key".to_owned(),
+                StringList::new(vec!["read".to_owned()]),
+            )]),
+        )])
+        .with_bearer_auth("bearer");
+    let reqs = card.security_requirements.as_ref().expect("requirements");
+    assert_eq!(reqs.len(), 1, "no alternative was added: {reqs:?}");
+    assert!(
+        reqs[0]
+            .schemes
+            .get("key")
+            .is_some_and(|s| s.list == ["read"]),
+        "{reqs:?}"
+    );
+    assert!(
+        reqs[0].schemes.contains_key("bearer"),
+        "bearer is required too: {reqs:?}"
+    );
+
+    // A scheme of the same name that is not HTTP bearer is kept.
+    let card = AgentCard::new("a", "1", AgentInterface::jsonrpc("https://a.example/"))
+        .with_security_schemes(std::collections::HashMap::from([(
+            "bearer".to_owned(),
+            key,
+        )]))
+        .with_bearer_auth("bearer");
+    assert!(
+        matches!(
+            card.security_schemes.as_ref().and_then(|s| s.get("bearer")),
+            Some(SecurityScheme::ApiKey(_))
+        ),
+        "{:?}",
+        card.security_schemes
+    );
 }

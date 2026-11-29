@@ -1640,6 +1640,14 @@ impl RequestHandlerBuilder {
             // Settles the reservations a replica that stopped leaves (H14).
             Some(Arc::clone(&task_store)),
         );
+        // The deliveries owed are kept, not left to one attempt from memory
+        // when the outbox refuses them (X3-9).
+        if self
+            .profiles
+            .contains(&crate::profile::ProfileKind::DurableProduction)
+        {
+            push_lanes.keep_unrecorded();
+        }
         if let Some((unready_at, ready_at)) = self.handler_limits.saturation_readiness
             && ready_at >= unready_at
         {

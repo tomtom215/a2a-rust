@@ -87,13 +87,17 @@ pub(super) struct Lanes {
     /// (see `reservation`); without it nothing is reserved.
     pub(super) tasks: Option<Arc<dyn TaskStore>>,
     /// Fires at shutdown, ending the outbox's worker.
-    shutdown: CancellationToken,
+    pub(super) shutdown: CancellationToken,
     /// The outbox's worker has been started.
     started: AtomicBool,
     /// A key is present exactly while its worker runs: the worker removes it
     /// under this lock when it finds the queue empty, and an enqueue that
     /// finds no key starts a worker.
     queues: Mutex<HashMap<Key, VecDeque<Waiting>>>,
+    /// A lane's deliveries the outbox refused are recorded again until it
+    /// takes them, under the same ids, rather than left to the one attempt
+    /// from memory: what `Profile::DurableProduction` promises (X3-9).
+    pub(super) keep_unrecorded: AtomicBool,
 }
 
 impl PushLanes {
@@ -155,12 +159,39 @@ impl PushLanes {
                 shutdown,
                 started: AtomicBool::new(false),
                 queues: Mutex::default(),
+                keep_unrecorded: AtomicBool::new(false),
             })
         }));
         if tokio::runtime::Handle::try_current().is_ok() {
             lanes.start_worker();
         }
         lanes
+    }
+
+    /// From now on, a lane's deliveries the outbox refuses are recorded again,
+    /// under the same delivery ids, until it takes them or the handler shuts
+    /// down: the lane waits, so the task's later deliveries stay behind them.
+    /// Each is also attempted once from memory at the refusal, so a webhook
+    /// can hear one twice, under one id. Set for
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction),
+    /// which promises the deliveries owed are kept (X3-9). An ending recorded
+    /// with [`record_now`](Self::record_now) is not waited on here: a refused
+    /// one is reported to its caller, which keeps the task's claim so the
+    /// reaper records it again.
+    pub fn keep_unrecorded(&self) {
+        if let Some(lanes) = &self.0 {
+            lanes
+                .keep_unrecorded
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether [`keep_unrecorded`](Self::keep_unrecorded) was set.
+    #[cfg(all(test, feature = "sqlite"))]
+    pub fn keeps_unrecorded(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|l| l.keep_unrecorded.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Starts the outbox's worker, once, if there is an outbox.
@@ -205,8 +236,9 @@ impl PushLanes {
         Some(async move {
             if let Some(outboxed) = lanes.outbox.as_ref() {
                 // Queued work: a record that is not durable was logged and
-                // counted where it failed, and a stored event's later
-                // settling is what retries it.
+                // counted where it failed. Under `keep_unrecorded` the job
+                // records it again until the outbox takes it (X3-9);
+                // otherwise it was attempted once from memory.
                 let _ = outbox_worker::record(&lanes, outboxed, &task_id, &events).await;
             }
         })

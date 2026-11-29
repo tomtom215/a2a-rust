@@ -115,3 +115,119 @@ async fn an_ending_announced_without_an_outbox_waits_behind_the_tasks_lane() {
         "the ending overtook the lane"
     );
 }
+
+/// The lanes of the test above, delivering to `sender` with a lane holding at
+/// most `capacity` deliveries.
+fn lanes_with(
+    sender: &Arc<Held>,
+    configs: &Arc<InMemoryPushConfigStore>,
+    capacity: usize,
+) -> (PushLanes, HandlerLimits) {
+    let limits = HandlerLimits {
+        push_queue_capacity: capacity,
+        ..HandlerLimits::default()
+    };
+    let lanes = PushLanes::new(
+        Arc::clone(configs) as Arc<dyn PushConfigStore>,
+        Some(Arc::clone(sender) as Arc<dyn PushSender>),
+        limits.clone(),
+        Arc::new(NoopMetrics),
+        TaskTracker::new(),
+    );
+    (lanes, limits)
+}
+
+async fn hooked() -> Arc<InMemoryPushConfigStore> {
+    let configs = Arc::new(InMemoryPushConfigStore::new());
+    configs
+        .set(TaskPushNotificationConfig::new("t", "http://127.0.0.1:9/hook").with_id("hook"))
+        .await
+        .unwrap();
+    configs
+}
+
+/// ENG07-D6, approved: the announce does not wait for the webhook. A webhook
+/// that does not answer leaves the announce bounded, by the store's append,
+/// not by the delivery's timeout.
+#[tokio::test]
+async fn an_announce_does_not_wait_for_a_webhook_that_hangs() {
+    let configs = hooked().await;
+    let sender = Arc::new(Held {
+        seen: Mutex::new(Vec::new()),
+        gate: Semaphore::new(0),
+    });
+    let (lanes, limits) = lanes_with(&sender, &configs, 16);
+    let store = InMemoryTaskStore::new();
+    // A working update the webhook holds, ahead of the ending.
+    lanes.push(&TaskId::new("t"), &status(TaskState::Working));
+    let told = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        announce_ending(
+            EndingSinks {
+                task_store: &store,
+                push_config_store: &*configs,
+                push_sender: Some(&*sender),
+                push_lanes: &lanes,
+                limits: &limits,
+                metrics: &NoopMetrics,
+            },
+            &TaskId::new("t"),
+            &status(TaskState::Canceled),
+        ),
+    )
+    .await
+    .expect("the announce returned while the webhook hangs");
+    assert!(told);
+    assert!(
+        sender.seen.lock().unwrap().is_empty(),
+        "nothing delivered yet"
+    );
+    sender.gate.add_permits(1);
+}
+
+/// A lane full of a task's updates, behind a webhook that holds them, keeps
+/// the ending: updates are dropped to make room (oldest first), never the
+/// ending, which is delivered last.
+#[tokio::test]
+async fn a_saturated_lane_keeps_the_ending_and_delivers_it_last() {
+    let configs = hooked().await;
+    let sender = Arc::new(Held {
+        seen: Mutex::new(Vec::new()),
+        gate: Semaphore::new(0),
+    });
+    let (lanes, limits) = lanes_with(&sender, &configs, 2);
+    let store = InMemoryTaskStore::new();
+    for _ in 0..6 {
+        lanes.push(&TaskId::new("t"), &status(TaskState::Working));
+    }
+    assert!(
+        announce_ending(
+            EndingSinks {
+                task_store: &store,
+                push_config_store: &*configs,
+                push_sender: Some(&*sender),
+                push_lanes: &lanes,
+                limits: &limits,
+                metrics: &NoopMetrics,
+            },
+            &TaskId::new("t"),
+            &status(TaskState::Canceled),
+        )
+        .await
+    );
+    sender.gate.add_permits(16);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !sender.seen.lock().unwrap().contains(&TaskState::Canceled) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the ending was delivered");
+    let seen = sender.seen.lock().unwrap().clone();
+    assert_eq!(seen.last(), Some(&TaskState::Canceled), "{seen:?}");
+    assert_eq!(
+        seen.iter().filter(|s| **s == TaskState::Canceled).count(),
+        1
+    );
+    assert!(seen.len() <= 4, "the bound dropped updates: {seen:?}");
+}

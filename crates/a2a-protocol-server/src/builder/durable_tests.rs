@@ -160,3 +160,48 @@ fn a_disabled_guarantee_is_not_also_listed_as_checked() {
     assert_eq!(r.disabled.len(), 1, "{r}");
     assert_eq!(r.disabled[0].0, "allow_process_local_stores()");
 }
+
+/// `DurableProduction` keeps the push deliveries the outbox refuses, to
+/// record them again (X3-9); without the profile they are attempted once
+/// from memory, as documented.
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn durable_production_keeps_the_deliveries_the_outbox_refuses() {
+    struct Quiet;
+    impl crate::push::PushSender for Quiet {
+        fn send<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a a2a_protocol_types::events::StreamResponse,
+            _: &'a a2a_protocol_types::push::TaskPushNotificationConfig,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let path = std::env::temp_dir().join(format!("a2a-durable-keep-{}.db", uuid::Uuid::new_v4()));
+    let url = format!("sqlite:{}?mode=rwc", path.display());
+    let store = crate::store::SqliteTaskStore::new(&url).await.unwrap();
+    let kept = durable()
+        .with_interceptor(authenticated())
+        .with_task_store(store)
+        .with_push_sender(Quiet)
+        .share_tasks_across_callers()
+        .build()
+        .expect("a durable handler");
+    assert!(kept.push_lanes.keeps_unrecorded());
+    let plain = RequestHandlerBuilder::new(Idle)
+        .without_agent_card()
+        .with_push_sender(Quiet)
+        .build()
+        .unwrap();
+    assert!(!plain.push_lanes.keeps_unrecorded());
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}

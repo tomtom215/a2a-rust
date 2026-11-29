@@ -199,3 +199,139 @@ async fn an_ending_delivered_from_memory_keeps_its_derived_id() {
         ))
     );
 }
+
+/// Refuses the first `refusals` records, then records into `inner`.
+struct RefusesFirst {
+    inner: Arc<InMemoryPushOutbox>,
+    refusals: std::sync::atomic::AtomicUsize,
+}
+
+impl PushOutbox for RefusesFirst {
+    fn record(&self, rows: Vec<NewDelivery>, cap: usize) -> OutboxFuture<'_, usize> {
+        let left = self.refusals.load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.refusals
+                .store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            return Box::pin(async { Err(A2aError::internal("database is down")) });
+        }
+        self.inner.record(rows, cap)
+    }
+    fn claim<'a>(
+        &'a self,
+        owner: &'a str,
+        limit: usize,
+        lease: Duration,
+    ) -> OutboxFuture<'a, Vec<crate::push::outbox::ClaimedDelivery>> {
+        self.inner.claim(owner, limit, lease)
+    }
+    fn complete(&self, seq: i64) -> OutboxFuture<'_, ()> {
+        self.inner.complete(seq)
+    }
+    fn retry_after<'a>(&'a self, seq: i64, why: &'a str, after: Duration) -> OutboxFuture<'a, ()> {
+        self.inner.retry_after(seq, why, after)
+    }
+    fn pending(&self) -> OutboxFuture<'_, usize> {
+        self.inner.pending()
+    }
+}
+
+/// Under `DurableProduction` (X3-9) a lane's delivery the outbox refused is
+/// not left to the one attempt from memory: it is recorded again, under the
+/// id it was sent from memory with, once the outbox takes rows, and the
+/// worker delivers it from there. Before, nothing recorded it: the outbox
+/// never held the row.
+#[tokio::test(start_paused = true)]
+async fn a_refused_delivery_is_recorded_again_under_its_id_when_kept() {
+    let mut s = setup(&["http://a.example.com/h"]).await;
+    let inner = Arc::new(InMemoryPushOutbox::new());
+    let lanes = PushLanes::with_outbox(
+        Arc::clone(&s.store) as Arc<dyn PushConfigStore>,
+        Some(Arc::clone(&s.sender) as Arc<dyn PushSender>),
+        HandlerLimits::default(),
+        Arc::clone(&s.metrics) as Arc<dyn Metrics>,
+        TaskTracker::new(),
+        Some((
+            Arc::new(RefusesFirst {
+                inner: Arc::clone(&inner),
+                refusals: std::sync::atomic::AtomicUsize::new(2),
+            }) as Arc<dyn PushOutbox>,
+            s.shutdown.clone(),
+        )),
+    );
+    lanes.keep_unrecorded();
+    lanes.push(
+        &TaskId::new("t1"),
+        &make_status_event("t1", TaskState::Working),
+    );
+    let from_memory = s.seen.recv().await.unwrap();
+    let id = from_memory
+        .delivery_id
+        .clone()
+        .expect("sent under its row's id");
+    // Once recorded, the worker delivers it under the same id.
+    let again = tokio::time::timeout(Duration::from_secs(600), s.seen.recv())
+        .await
+        .expect("recorded again and delivered from the outbox")
+        .unwrap();
+    assert_eq!(
+        again.delivery_id.as_deref(),
+        Some(id.as_str()),
+        "one identity"
+    );
+    assert_eq!(again.state, TaskState::Working);
+    drained(&inner).await;
+}
+
+/// Without it, the lane makes the one attempt from memory and moves on, as
+/// documented: the outbox never holds the row.
+#[tokio::test(start_paused = true)]
+async fn a_refused_delivery_is_not_recorded_again_by_default() {
+    let mut s = setup(&["http://a.example.com/h"]).await;
+    let inner = Arc::new(InMemoryPushOutbox::new());
+    let lanes = PushLanes::with_outbox(
+        Arc::clone(&s.store) as Arc<dyn PushConfigStore>,
+        Some(Arc::clone(&s.sender) as Arc<dyn PushSender>),
+        HandlerLimits::default(),
+        Arc::clone(&s.metrics) as Arc<dyn Metrics>,
+        TaskTracker::new(),
+        Some((
+            Arc::new(RefusesFirst {
+                inner: Arc::clone(&inner),
+                refusals: std::sync::atomic::AtomicUsize::new(2),
+            }) as Arc<dyn PushOutbox>,
+            s.shutdown.clone(),
+        )),
+    );
+    lanes.push(
+        &TaskId::new("t1"),
+        &make_status_event("t1", TaskState::Working),
+    );
+    assert!(s.seen.recv().await.unwrap().delivery_id.is_some());
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(s.seen.try_recv().is_err(), "sent once");
+}
+
+/// An outbox that never takes rows again does not hold the lane past
+/// shutdown: the job ends at the handler's shutdown, the delivery sent once
+/// from memory, and the lane is idle.
+#[tokio::test(start_paused = true)]
+async fn a_kept_delivery_does_not_hold_the_lane_past_shutdown() {
+    let mut s = setup(&["http://a.example.com/h"]).await;
+    let lanes = refusing(&s);
+    lanes.keep_unrecorded();
+    lanes.push(
+        &TaskId::new("t1"),
+        &make_status_event("t1", TaskState::Working),
+    );
+    assert!(s.seen.recv().await.unwrap().delivery_id.is_some());
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!lanes.is_idle(), "still trying to record it");
+    s.shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !lanes.is_idle() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the lane is idle after shutdown");
+}

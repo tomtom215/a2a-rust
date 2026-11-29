@@ -104,7 +104,10 @@ pub async fn record(
     task_id: &TaskId,
     events: &[StreamResponse],
 ) -> Recorded {
-    record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh).await
+    let keep = lanes
+        .keep_unrecorded
+        .load(std::sync::atomic::Ordering::Acquire);
+    record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh, keep).await
 }
 
 /// Records `event`, a task's ending that no queued event carried, under
@@ -125,6 +128,7 @@ pub async fn record_ending(
         task_id,
         std::slice::from_ref(event),
         Ids::Derived,
+        false,
     )
     .await
 }
@@ -145,6 +149,7 @@ pub async fn record_again(
         task_id,
         std::slice::from_ref(event),
         Ids::Kept(ids),
+        false,
     )
     .await
 }
@@ -160,13 +165,16 @@ enum Ids<'a> {
     Derived,
 }
 
-/// [`record`], each row's delivery id as `ids` says.
+/// [`record`], each row's delivery id as `ids` says; with `keep`, rows the
+/// outbox refused are recorded again until it takes them
+/// (`PushLanes::keep_unrecorded`).
 async fn record_with_ids(
     lanes: &Lanes,
     outboxed: &Outboxed,
     task_id: &TaskId,
     events: &[StreamResponse],
     ids: Ids<'_>,
+    keep: bool,
 ) -> Recorded {
     let Some(configs) =
         super::list_configs(task_id, &*lanes.store, &lanes.limits, &*lanes.metrics).await
@@ -198,6 +206,12 @@ async fn record_with_ids(
                 "the push outbox did not take these deliveries; delivering them from memory"
             );
             super::from_memory::deliver(lanes, task_id, &configs, &unrecorded).await;
+            if keep {
+                return super::from_memory::record_until_taken(
+                    lanes, outboxed, task_id, unrecorded,
+                )
+                .await;
+            }
             Recorded::FromMemory
         }
     }

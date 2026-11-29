@@ -94,3 +94,42 @@ async fn a_store_given_its_own_metrics_keeps_them() {
     assert_eq!(conflicts_reported(store, &handler).await, 0);
     assert_eq!(own.0.lock().unwrap().len(), 1, "the store's own metrics");
 }
+
+/// A store shared by two handlers reports to the first one built over it,
+/// and a second does not take it over (DVX-10, the maintainer's condition of
+/// 2026-11-29): adoption happens once, so which handler a shared store
+/// reports to does not change as more are built.
+#[tokio::test]
+async fn a_shared_store_keeps_the_first_handlers_metrics() {
+    let first = Arc::new(Recorder::default());
+    let second = Arc::new(Recorder::default());
+    let store: Arc<dyn TaskStore> =
+        Arc::new(SqliteTaskStore::new("sqlite::memory:").await.unwrap());
+    for metrics in [&first, &second] {
+        let _ = RequestHandlerBuilder::new(Exec)
+            .without_agent_card()
+            .with_metrics(Arc::clone(metrics))
+            .with_task_store_arc(Arc::clone(&store))
+            .build()
+            .expect("builds");
+    }
+    store
+        .save(&Task::new(
+            TaskId::new("t"),
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Working),
+        ))
+        .await
+        .unwrap();
+    let id = TaskId::new("t");
+    store
+        .append_event(&id, 1, &status(TaskState::Working))
+        .await
+        .unwrap();
+    store
+        .append_event(&id, 1, &status(TaskState::Completed))
+        .await
+        .unwrap();
+    assert_eq!(first.0.lock().unwrap().len(), 1, "the first handler's");
+    assert!(second.0.lock().unwrap().is_empty(), "not taken over");
+}
