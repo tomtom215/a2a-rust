@@ -9438,7 +9438,7 @@
   "title": "An unattended CancelTask whose announce fails only logs it: no claim row is kept, so nothing retries the ending (the reaper's callers of announce_ending keep the claim)",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
@@ -9446,17 +9446,27 @@
    {
     "path": "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs",
     "anchor": "announce_cancel"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/owned.rs",
+    "anchor": "mark_ending_owed"
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/owed_cancel.rs",
+    "name": "an_unattended_cancel_whose_announce_fails_is_completed_by_the_reaper"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED: no other path finds the task later."
+  "last_verified": {
+   "commit": "265b215c",
+   "date": "2026-11-29",
+   "by": "its test, failing first (no claim row recorded the owed ending)"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's read-only trace; reproduced and fixed 2026-11-29 on SQLite: with turn claims the cancel holds an unrenewed claim while it tells the ending and keeps it on failure, so the reaper's finish_ended completes it. Residual, CONJECTURED: a process death between the Canceled write and the claim leaves no record (the window is two store calls); without turn claims there is no reaper and the failure is only logged. Not run on PostgreSQL."
  },
  {
   "id": "ENG07-D5",

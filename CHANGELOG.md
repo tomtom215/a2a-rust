@@ -238,6 +238,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   send's task where it cannot go (back to `submitted`) now fails the task,
   logged and announced, as the streaming path does; the request still
   answers `InvalidStateTransition` (the task stayed in its state before).
+- **An unattended `CancelTask` whose ending could not be told is no longer
+  lost** (ENG-07). Cancelling a task no turn runs tells its log and webhooks
+  that it ended; when that failed (an append refused, the push configs
+  unreadable) the failure was only logged, and nothing later completed it.
+  With turn claims, the cancel now holds a claim on the task while it tells
+  the ending and keeps it when the telling fails, so the reaper completes the
+  ending once the claim is stale, as it does for a turn that died after
+  ending its task.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;

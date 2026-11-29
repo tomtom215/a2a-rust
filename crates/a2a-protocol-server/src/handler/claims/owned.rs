@@ -67,3 +67,41 @@ impl TurnClaim {
         release(&self.claims, &token).await;
     }
 }
+
+impl TurnClaims {
+    /// Takes a claim on `task_id` that nothing renews and no turn holds, as
+    /// the record that its ending is owed, before something other than a
+    /// turn tells that ending (an unattended `CancelTask`, ENG07-D4). Told,
+    /// the caller hands the token to [`ending_told`](Self::ending_told); not
+    /// told, it keeps the row, which goes stale after the time to live, and
+    /// the reaper's `finish_ended` completes the ending, as it does for a
+    /// turn that kept its claim for repair. `None` when the claim is held
+    /// (another holder owes the ending) or the store could not be asked.
+    pub(crate) async fn mark_ending_owed(&self, task_id: &TaskId) -> Option<String> {
+        let token = uuid::Uuid::new_v4().to_string();
+        match self
+            .store
+            .claim(
+                &crate::store::tenant::TenantContext::partition(),
+                &task_id.0,
+                &self.owner,
+                &token,
+                self.ttl,
+            )
+            .await
+        {
+            Ok(true) => Some(token),
+            Ok(false) => None,
+            Err(_e) => {
+                trace_warn!(task_id = %task_id, error = %_e, "the record that a task's ending is owed was not taken");
+                None
+            }
+        }
+    }
+
+    /// The ending [`mark_ending_owed`](Self::mark_ending_owed) recorded as
+    /// owed was told: its marker is released.
+    pub(crate) async fn ending_told(&self, token: &str) {
+        release(self, token).await;
+    }
+}

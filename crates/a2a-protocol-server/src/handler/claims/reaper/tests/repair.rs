@@ -48,16 +48,16 @@ fn down() -> A2aError {
 
 /// Which call fails, once.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Fault {
+pub(super) enum Fault {
     TaskRead,
     LogRead,
     Append,
 }
 
 /// A SQLite task store that fails one call once, when armed.
-struct Faulty {
-    inner: Arc<SqliteTaskStore>,
-    fault: Mutex<Option<Fault>>,
+pub(super) struct Faulty {
+    pub(super) inner: Arc<SqliteTaskStore>,
+    pub(super) fault: Mutex<Option<Fault>>,
 }
 
 impl Faulty {
@@ -112,6 +112,9 @@ impl TaskStore for Faulty {
     }
     fn supports_event_log(&self) -> bool {
         true
+    }
+    fn turn_claims(&self) -> Option<Arc<dyn TurnClaimStore>> {
+        self.inner.turn_claims()
     }
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self.trips(Fault::Append) {
@@ -198,17 +201,17 @@ impl PushSender for Sent {
 
 const TTL: Duration = Duration::from_secs(1);
 
-struct Rig {
-    store: Arc<Faulty>,
+pub(super) struct Rig {
+    pub(super) store: Arc<Faulty>,
     configs: Arc<Configs>,
     sent: Arc<Sent>,
-    reaper: super::super::Reaper,
+    pub(super) reaper: super::super::Reaper,
     claims_store: Arc<dyn TurnClaimStore>,
-    id: String,
+    pub(super) id: String,
     /// The state the task's ending reports once repaired.
     ends_in: TaskState,
     _claims: Arc<super::super::super::TurnClaims>,
-    path: std::path::PathBuf,
+    pub(super) path: std::path::PathBuf,
 }
 
 /// The push lanes of a handler with an in-memory outbox, settling from `store`.
@@ -263,6 +266,12 @@ async fn configs_with_a_hook(id: &str) -> Arc<Configs> {
 /// A task left in `state` by a dead replica: `canceled` (its ending owed,
 /// the repair path) or `working` (left running, the path that fails it).
 async fn rig_from(state: TaskState) -> Rig {
+    rig_with(state, true).await
+}
+
+/// A task in `state`, with the stale claim of a dead replica when
+/// `left_claim`, and with no claim row at all otherwise.
+pub(super) async fn rig_with(state: TaskState, left_claim: bool) -> Rig {
     let (url, path) = sqlite_url();
     let sqlite = Arc::new(SqliteTaskStore::new(&url).await.unwrap());
     let claims_store = sqlite.turn_claims().expect("SQL stores claim turns");
@@ -272,12 +281,14 @@ async fn rig_from(state: TaskState) -> Rig {
     });
     let id = format!("left-{}", uuid::Uuid::new_v4());
     store.save(&task(&id, state)).await.unwrap();
-    assert!(
-        claims_store
-            .claim("", &id, "dead", "token", Duration::from_millis(1))
-            .await
-            .unwrap()
-    );
+    if left_claim {
+        assert!(
+            claims_store
+                .claim("", &id, "dead", "token", Duration::from_millis(1))
+                .await
+                .unwrap()
+        );
+    }
     let configs = configs_with_a_hook(&id).await;
     let sent = Arc::new(Sent::default());
     // A config lookup's retries end quickly, so a "down" store is down past them.
@@ -325,7 +336,7 @@ async fn rig_from(state: TaskState) -> Rig {
 impl Rig {
     /// Whether another owner could take the task's claim now: `false` while
     /// the reaper's claim, the repair's marker, is held.
-    async fn claim_free(&self) -> bool {
+    pub(super) async fn claim_free(&self) -> bool {
         let probe = uuid::Uuid::new_v4().to_string();
         let free = self
             .claims_store
@@ -338,7 +349,7 @@ impl Rig {
         free
     }
 
-    async fn ending(&self) -> Vec<RecordedEvent> {
+    pub(super) async fn ending(&self) -> Vec<RecordedEvent> {
         self.store
             .inner
             .read_events(&TaskId::new(self.id.as_str()), 0, 10)

@@ -802,8 +802,8 @@
     "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs RequestHandler::on_cancel_task"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs cancel_task_terminal_state_returns_not_cancelable",
-    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs a_task_that_finished_after_the_re_read_is_not_cancelable"
+    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task_tests.rs cancel_task_terminal_state_returns_not_cancelable",
+    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task_tests.rs a_task_that_finished_after_the_re_read_is_not_cancelable"
    ],
    "notes": "",
    "auditor": "A",
@@ -821,7 +821,7 @@
     "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs RequestHandler::on_cancel_task"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs cancel_task_not_found_returns_error"
+    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task_tests.rs cancel_task_not_found_returns_error"
    ],
    "notes": "",
    "auditor": "A",
@@ -1629,7 +1629,7 @@
     "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs RequestHandler::on_cancel_task"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs cancel_task_terminal_state_returns_not_cancelable",
+    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task_tests.rs cancel_task_terminal_state_returns_not_cancelable",
     "crates/a2a-protocol-server/tests/spec_s3_contexts.rs duplicate_cancel_after_purge_returns_task_not_found",
     "crates/a2a-protocol-server/tests/handler_conformance/cancel_and_push.rs a_second_cancel_has_the_same_effect_as_the_first"
    ],
