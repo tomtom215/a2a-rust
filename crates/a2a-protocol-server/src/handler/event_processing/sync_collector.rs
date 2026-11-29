@@ -391,7 +391,11 @@ impl SyncCollector {
                     .await
                     .map(|e| e.map(crate::streaming::event_queue::unshare))
                 {
-                    Ok(Some(event)) => self.fold(event, task_id, state).await?,
+                    // Boxed as the fold below is: inline, its state pushed
+                    // every future that awaits this loop past clippy's
+                    // `large_futures` bound once a workspace build unified
+                    // the features of its dependencies.
+                    Ok(Some(event)) => Box::pin(self.fold(event, task_id, state)).await?,
                     Ok(None) => break,
                     Err(_elapsed) => {
                         self.on_drain_timeout(task_id);
