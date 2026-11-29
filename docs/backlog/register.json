@@ -9406,25 +9406,31 @@
   "title": "Invalid transition (a move back to submitted): the blocking path refuses the event and writes nothing, the streaming path fails the task; fail_invalid_transition's comment says they agree",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/state_machine.rs",
-    "anchor": "fail_invalid_transition"
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs",
+    "anchor": "async fn fail_invalid("
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector_ending_tests.rs",
+    "name": "an_invalid_transition_fails_the_task_as_the_streaming_path_does"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced."
+  "last_verified": {
+   "commit": "5c83186c",
+   "date": "2026-11-29",
+   "by": "its test, failing first (the task stayed working)"
+  },
+  "verification": "executed",
+  "note": "Found by ENG-07's read-only trace; reproduced and fixed 2026-11-29: the blocking path fails the task as the streaming path does, and an ended task is still refused without a write."
  },
  {
   "id": "ENG07-D4",

@@ -234,7 +234,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocking send's stream fails the task and is now logged and announced like
   any ending, and the request's earlier deliveries are no longer dropped
   with it. With a push outbox, a blocking send's ending is recorded in the
-  outbox before it is logged, as on every other path.
+  outbox before it is logged, as on every other path. An event that moves a blocking
+  send's task where it cannot go (back to `submitted`) now fails the task,
+  logged and announced, as the streaming path does; the request still
+  answers `InvalidStateTransition` (the task stayed in its state before).
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;

@@ -622,6 +622,53 @@ impl SyncCollector {
         polling_unless(done, executor, self.close_out(task_id, state)).await;
     }
 
+    /// An event moved the task where `can_transition_to` forbids (a status
+    /// update or a snapshot): the task is failed, stored, logged and
+    /// announced, as the streaming path's `fail_invalid_transition` fails it,
+    /// and the request answers the refusal (ENG-07's trace, D1: until
+    /// 2026-11-29 the blocking path stored nothing and the task stayed in the
+    /// state it was in).
+    async fn fail_invalid(
+        &self,
+        task_id: &TaskId,
+        state: &mut CollectState,
+        current: TaskState,
+        next: TaskState,
+    ) -> ServerResult<()> {
+        let refused = ServerError::InvalidStateTransition {
+            task_id: task_id.clone(),
+            from: current,
+            to: next,
+        };
+        // An ended task is not failed again: the event is refused, as before.
+        if current.is_terminal() {
+            trace_warn!(task_id = %task_id, from = %current, to = %next, "invalid state transition rejected");
+            return Err(refused);
+        }
+        trace_warn!(
+            task_id = %task_id,
+            from = %current,
+            to = %next,
+            "invalid state transition rejected; marking the task failed"
+        );
+        state.task.status = TaskStatus::with_timestamp(TaskState::Failed);
+        super::persisting(
+            self.limits.store_write_retry,
+            &*self.metrics,
+            crate::metrics::persistence_operation::FAILED_STATE,
+            || self.task_store.save_status_delta(&state.task),
+        )
+        .await?;
+        state.saw_task_shaped_event = true;
+        let ending = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            task_id.clone(),
+            state.task.context_id.clone(),
+            state.task.status.clone(),
+        ));
+        self.end_here(task_id, &ending, None, state).await;
+        Err(refused)
+    }
+
     /// Records `ending`, a stored ending no event of this request carried
     /// to its webhooks, for the task's webhooks and then in its log: at
     /// position `at` (the refused terminal event's) or after the log's end.
@@ -846,17 +893,7 @@ impl SyncCollector {
                 let current = last_task.status.state;
                 let next = update.status.state;
                 if !current.can_transition_to(next) {
-                    trace_warn!(
-                        task_id = %task_id,
-                        from = %current,
-                        to = %next,
-                        "invalid state transition rejected"
-                    );
-                    return Err(ServerError::InvalidStateTransition {
-                        task_id: task_id.clone(),
-                        from: current,
-                        to: next,
-                    });
+                    return self.fail_invalid(task_id, state, current, next).await;
                 }
                 last_task.status = {
                     let mut built = TaskStatus::new(next);
@@ -1005,17 +1042,7 @@ impl SyncCollector {
                 // until 2026-10-14 it was stored as written.
                 let (current, next) = (last_task.status.state, task.status.state);
                 if current != next && !current.can_transition_to(next) {
-                    trace_warn!(
-                        task_id = %task_id,
-                        from = %current,
-                        to = %next,
-                        "invalid state transition in a task snapshot rejected"
-                    );
-                    return Err(ServerError::InvalidStateTransition {
-                        task_id: task_id.clone(),
-                        from: current,
-                        to: next,
-                    });
+                    return self.fail_invalid(task_id, state, current, next).await;
                 }
                 *last_task = task;
                 super::persisting(

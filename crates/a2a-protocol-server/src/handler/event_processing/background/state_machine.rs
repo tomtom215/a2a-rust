@@ -76,9 +76,10 @@ fn refusal(e: &a2a_protocol_types::error::A2aError) -> Option<Outcome> {
 }
 
 /// An event moved the task where `can_transition_to` forbids: mark the task
-/// failed, as the sync collector refuses the same event, so the state is
-/// consistent whichever path processed it (FIX(#6)). Shared by status updates
-/// and task snapshots.
+/// failed, as the sync collector does too (`SyncCollector::fail_invalid`,
+/// since 2026-11-29; it stored nothing before), so the state is consistent
+/// whichever path processed it (FIX(#6)). Shared by status updates and task
+/// snapshots.
 async fn fail_invalid_transition(
     task_store: &dyn crate::store::TaskStore,
     metrics: &dyn crate::metrics::Metrics,

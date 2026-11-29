@@ -389,3 +389,47 @@ impl crate::push::PushSender for Hangs {
         true
     }
 }
+
+/// D1: an event the task cannot move to (back to `submitted`) fails the task
+/// on the blocking path as on the streaming one (`fail_invalid_transition`),
+/// and the ending is logged and announced; the request still answers the
+/// error. Until 2026-11-29 the blocking path stored nothing and the task
+/// stayed `working`, with nothing left to end it but a reaper.
+#[tokio::test(start_paused = true)]
+async fn an_invalid_transition_fails_the_task_as_the_streaming_path_does() {
+    let store = Arc::new(InMemoryTaskStore::new());
+    let (tx, mut seen) = mpsc::unbounded_channel();
+    let handler = subscribed(
+        Arc::clone(&store) as Arc<dyn TaskStore>,
+        Sender::new("a", tx),
+        None,
+    )
+    .await;
+    let reader = queued(vec![status(TaskState::Submitted)]).await;
+    let answered = follow(&handler, reader).await;
+    assert!(
+        matches!(
+            answered,
+            Err(crate::error::ServerError::InvalidStateTransition { .. })
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(stored_state(&*store).await, TaskState::Failed);
+    // The refused event is in the log as the agent wrote it, as on the
+    // streaming path, which logs a non-terminal event before the ruling.
+    assert_eq!(
+        logged(&*store).await,
+        [TaskState::Submitted, TaskState::Failed]
+    );
+    let heard = tokio::time::timeout(Duration::from_secs(60), seen.recv())
+        .await
+        .expect("the webhook was told")
+        .unwrap();
+    assert_eq!(
+        heard,
+        Seen {
+            replica: "a",
+            state: Some(TaskState::Failed)
+        }
+    );
+}
