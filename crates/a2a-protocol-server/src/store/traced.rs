@@ -192,6 +192,10 @@ fn target(db: &StoreDatabase) -> String {
 const DURATION_BUCKETS: [f64; 9] = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0];
 
 impl TaskStore for TracedTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.inner.adopt_metrics(metrics);
+    }
+
     fn durability(&self) -> crate::store::Durability {
         self.inner.durability()
     }

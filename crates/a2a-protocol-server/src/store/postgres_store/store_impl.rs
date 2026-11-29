@@ -35,6 +35,10 @@ use crate::store::terminal::{refusal, sql_write_allowed};
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for PostgresTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     /// The database outlives the process, and every replica reads it.
     fn durability(&self) -> crate::store::Durability {
         crate::store::Durability::Persistent

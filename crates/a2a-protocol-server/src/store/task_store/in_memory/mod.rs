@@ -829,6 +829,10 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for InMemoryTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     fn is_process_local(&self) -> bool {
         true
     }

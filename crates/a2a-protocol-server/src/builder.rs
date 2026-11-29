@@ -1313,8 +1313,13 @@ impl RequestHandlerBuilder {
         // handler's metrics. Left at its default it reported to nothing, and
         // those counts, the only sign an event was lost, never left the
         // process (independent audit, 2026-10-24). A store the caller
-        // supplies keeps the metrics the caller gave it.
+        // supplies keeps the metrics the caller gave it, and adopts the
+        // handler's when it was given none (plan DVX-10, P2-8; until
+        // 2026-11-29 such a store reported to nothing).
         let store_metrics = crate::metrics::MetricsHandle::from_arc(Arc::clone(&self.metrics));
+        if let Some(store) = &self.task_store {
+            store.adopt_metrics(&store_metrics);
+        }
         let task_store = self.task_store.unwrap_or_else(|| {
             if isolate_callers {
                 Arc::new(

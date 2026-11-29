@@ -607,6 +607,10 @@ const SAVE_SQL: &str = concat!(
 );
 
 impl TaskStore for SqliteTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     /// A database file outlives the process; one in memory does not.
     fn durability(&self) -> crate::store::Durability {
         if self.is_process_local() {

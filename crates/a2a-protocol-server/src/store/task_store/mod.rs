@@ -379,6 +379,19 @@ pub trait TaskStore: Send + Sync + 'static {
         None
     }
 
+    /// Reports to `metrics`, the handler's, if this store was not given
+    /// metrics of its own: `RequestHandlerBuilder::build` calls it on a store
+    /// the caller supplies, so what only a store can see (an event that never
+    /// reached the log, a retried write) is exported with the handler's
+    /// (plan DVX-10, P2-8). The bundled stores adopt them unless their
+    /// `with_metrics` was called ([`MetricsHandle::adopt`](crate::metrics::MetricsHandle::adopt)).
+    ///
+    /// Defaults to doing nothing. A wrapper that forwards to another store
+    /// must forward this too.
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        let _ = metrics;
+    }
+
     /// Whether this store keeps its tasks in this process alone, so that they
     /// are gone when it stops and no other process can read them.
     ///

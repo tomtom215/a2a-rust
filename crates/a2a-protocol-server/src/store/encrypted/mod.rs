@@ -180,6 +180,10 @@ impl EncryptedTaskStore {
 }
 
 impl TaskStore for EncryptedTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.inner.adopt_metrics(metrics);
+    }
+
     fn durability(&self) -> crate::store::Durability {
         self.inner.durability()
     }

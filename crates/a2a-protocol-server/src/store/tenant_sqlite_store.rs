@@ -268,6 +268,10 @@ fn to_a2a_error(e: &sqlx::Error) -> A2aError {
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for TenantAwareSqliteTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     /// A database file outlives the process; one in memory does not.
     fn durability(&self) -> crate::store::Durability {
         if self.is_process_local() {

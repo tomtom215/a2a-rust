@@ -5,6 +5,8 @@
 
 //! Task storage backend.
 
+#[cfg(test)]
+mod adopt_metrics_tests;
 pub mod applied;
 pub mod capability;
 pub mod claim;

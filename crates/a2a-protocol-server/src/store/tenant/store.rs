@@ -414,6 +414,10 @@ impl TenantAwareInMemoryTaskStore {
 
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for TenantAwareInMemoryTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     fn is_process_local(&self) -> bool {
         true
     }

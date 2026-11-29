@@ -100,6 +100,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A task store you supply reports to the handler's metrics** unless you
+  gave it metrics of its own. `build()` hands it the handler's through
+  `TaskStore::adopt_metrics`, a new method that does nothing by default and
+  that every bundled store and wrapper implements; a `MetricsHandle` left at
+  its default adopts, one made from metrics keeps them. Until now only the
+  store `build()` made for you did: a supplied `SqliteTaskStore` without
+  `with_metrics` sent what only a store can see, such as an event that never
+  reached the log, to nothing. Such a store now exports those series.
 - **`JsonRpcDispatcher` answers `GET /health`, `GET /ready` and, with
   `with_load_reporting()`, `GET /load`**, as `RestDispatcher` does (DEC-11).
   A behaviour change on the wire: those paths were given a JSON-RPC error,

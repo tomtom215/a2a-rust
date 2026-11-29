@@ -5,15 +5,13 @@
 
 //! The [`TaskStore`] implementation for [`TenantAwarePostgresTaskStore`].
 //!
-//! Split out when the event-log methods took [`super`] past the 500-line
-//! ratchet, on the same seam and for the same reason as
-//! `postgres_store::store_impl`: `mod.rs` is the type, its constructors and
-//! its sweeps; this file is what it does for the store trait.
+//! Split out when the event-log methods took [`super`] past the 500-line ratchet, on the same seam
+//! and for the same reason as `postgres_store::store_impl`: `mod.rs` is the type, its constructors
+//! and its sweeps; this file is what it does for the store trait.
 //!
-//! Every method here reads [`TenantContext::current`] and binds it as the
-//! first parameter. That is the isolation — not a wrapper, not a filter
-//! applied afterwards — so a statement added here without the `tenant_id`
-//! predicate is a cross-tenant read.
+//! Every method here reads [`TenantContext::current`] and binds it as the first parameter. That is
+//! the isolation — not a wrapper, not a filter applied afterwards — so a statement added here
+//! without the `tenant_id` predicate is a cross-tenant read.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -36,6 +34,10 @@ use crate::store::tenant_event_log as evlog;
 use crate::store::tenant_idempotency as idem;
 
 impl TaskStore for TenantAwarePostgresTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     /// The database outlives the process, and every replica reads it.
     fn durability(&self) -> crate::store::Durability {
         crate::store::Durability::Persistent
