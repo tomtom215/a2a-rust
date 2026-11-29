@@ -9642,25 +9642,32 @@
   "title": "The reaper releases a task's lease before announcing its ending; when the ending is owed the claim carries the debt, but the lapsed pass's documents call the lease row that record",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed/ending.rs",
-    "anchor": "release_lease"
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs",
+    "anchor": "# What is kept"
    }
   ],
   "sources": [],
-  "closed_by": null,
+  "closed_by": {
+   "commit": null,
+   "artifact": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs",
+    "anchor": "# What is kept",
+    "kind": "documentation"
+   }
+  },
   "last_verified": {
-   "commit": "f0957991",
+   "commit": "2243aa54",
    "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+   "by": "the module documentation corrected against the code; an instrumented test run once and not kept showed the next parked pass deletes a finished task's lease without completing its ending"
   },
   "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. Likely benign; the documents and the code disagree."
+  "note": "The two statements disagreed; the code's behaviour is the one kept, and the module documentation corrected: once the status is stored the kept claim, not the lease, records an ending still owed, and finish_ended completes it on the SQL claim stores. Keeping the lease would not help, since a parked pass deletes the lease of a finished task past the margin without completing its ending; making it do so is a wider change left undone."
  },
  {
   "id": "ENG07-D10",

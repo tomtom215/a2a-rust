@@ -40,9 +40,18 @@
 //!
 //! # What is kept
 //!
-//! A lease whose ending is not done (claimed elsewhere, a read or write that
-//! failed, ownership lost, the hook interrupted) stays, expired or not, and a
-//! later pass reads it again: the row is the record that the ending is owed.
+//! A lease whose task is not yet ended (claimed elsewhere, a read or write
+//! that failed, ownership lost, the hook interrupted) stays, expired or not,
+//! and a later pass reads it again: until the task is stored ended, the row
+//! is the record that the task is owed an ending. Once the status is stored
+//! the lease is released, and what may still be owed (the ending in the log
+//! and to the webhooks, when the announce failed) is recorded by the claim
+//! the pass keeps for repair, which the abandoned-claim look's
+//! `finish_ended` completes once it is stale, on a claim store that lists
+//! such claims (the SQL ones, `TurnClaimStore::ended_unreleased`). A later
+//! parked pass finds the task finished and does not complete its ending
+//! (ENG07-D9, 2026-11-29, where this paragraph said the lease recorded that
+//! too).
 //! A lease of a task that is running is left to the turn's own watcher, or to
 //! the abandoned-task pass if its replica died. A lease of a task that has
 //! finished, or no longer exists, is kept for [`LEASE_SWEEP_MARGIN`] (an
