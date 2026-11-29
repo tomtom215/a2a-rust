@@ -78,17 +78,33 @@ def test_targets() -> list[str]:
     return sorted(found)
 
 
+PATH_MOD = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
+
+
+def module_of(src: pathlib.Path, path: pathlib.Path) -> list[str]:
+    """The module path a file's own place in the tree gives it."""
+    parts = list(path.relative_to(src).with_suffix("").parts)
+    if parts[-1] == "mod":
+        parts.pop()
+    return parts
+
+
 def lib_modules() -> list[str]:
-    """Library module paths (`a::b::c`) whose file reads the URL."""
+    """Library module paths (`a::b::c`) whose file reads the URL. A file
+    included with `#[path = "file.rs"] mod name;` is the module `name` of
+    the file that includes it, not the module its file name says: the
+    filter for `store::task_store::parked_tests` matched nothing, the test
+    module being `store::task_store::parked::tests` (2026-11-29)."""
     src = crate_dir() / "src"
+    included: dict[pathlib.Path, list[str]] = {}
+    for path in src.rglob("*.rs"):
+        for target, name in PATH_MOD.findall(path.read_text(encoding="utf-8")):
+            included[(path.parent / target).resolve()] = module_of(src, path) + [name]
     found = set()
     for path in src.rglob("*.rs"):
         if URL_ENV not in path.read_text(encoding="utf-8"):
             continue
-        parts = list(path.relative_to(src).with_suffix("").parts)
-        if parts[-1] == "mod":
-            parts.pop()
-        found.add("::".join(parts))
+        found.add("::".join(included.get(path.resolve(), module_of(src, path))))
     return sorted(found)
 
 
