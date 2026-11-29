@@ -41,6 +41,13 @@ const ADD_EXPIRED_SQL: &str =
 const ADD_KEY_VERSION_SQL: &str =
     "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS key_version SMALLINT";
 
+/// A grant's generation (ENG07-D8), from one sequence, so a key released and
+/// granted again never repeats one. Added to a table made before it; its
+/// rows read 0, which no grant of this release gives.
+const ADD_GENERATION_SQL: &str =
+    "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0";
+const CREATE_GENERATION_SEQUENCE_SQL: &str = "CREATE SEQUENCE IF NOT EXISTS a2a_lease_generation";
+
 /// Finds the rows a 0.16.0 replica granted without reading the others, so
 /// the readiness probe that counts them costs a lookup, not a scan.
 const CREATE_PRE_PARTITION_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS a2a_leases_pre_partition
@@ -75,15 +82,24 @@ macro_rules! deadline_after {
     };
 }
 
+/// One statement: the generation is the sequence's next value, taken once
+/// in `VALUES`, written whether the row is inserted or replaced, and
+/// returned.
 const GRANT_SQL: &str = concat!(
-    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version)
+    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation)
     VALUES ($1, $2, $3, ",
     deadline_after!("$3::bigint"),
-    ", 2)
+    ", 2, nextval('a2a_lease_generation'))
     ON CONFLICT (tenant, task_id) DO UPDATE
     SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms,
-        expired_deadline_ms = NULL, key_version = 2"
+        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation
+    RETURNING generation"
 );
+
+/// The release of one grant: the row goes only while it is still that grant
+/// (`LeaseStore::release_fenced`).
+const RELEASE_FENCED_SQL: &str =
+    "DELETE FROM a2a_leases WHERE tenant = $1 AND task_id = $2 AND generation = $3";
 
 const RENEW_SQL: &str = concat!(
     "UPDATE a2a_leases SET deadline_ms = ",
@@ -171,6 +187,8 @@ impl PostgresLeaseStore {
                 CREATE_TABLE_SQL,
                 ADD_EXPIRED_SQL,
                 ADD_KEY_VERSION_SQL,
+                ADD_GENERATION_SQL,
+                CREATE_GENERATION_SEQUENCE_SQL,
                 CREATE_INDEX_SQL,
                 CREATE_PRE_PARTITION_INDEX_SQL,
             ],
@@ -195,26 +213,62 @@ impl LeaseStore for PostgresLeaseStore {
         crate::store::Durability::Persistent
     }
 
+    fn fences_grants(&self) -> bool {
+        true
+    }
+
     fn grant<'a>(
         &'a self,
         tenant: &'a str,
         task: &'a str,
         ttl_ms: i64,
-        _deadline_ms: i64,
+        deadline_ms: i64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.grant_fenced(tenant, task, ttl_ms, deadline_ms).await?;
+            Ok(())
+        })
+    }
+
+    fn grant_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        _deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
         Box::pin(async move {
             // Checked, not retried: a second run after a renewal landed would set
             // the deadline back over it.
-            crate::store::pg_retry::checked(
-                sqlx::query(GRANT_SQL)
+            let generation: i64 = crate::store::pg_retry::checked(
+                sqlx::query_scalar(GRANT_SQL)
                     .bind(tenant)
                     .bind(task)
                     .bind(ttl_ms)
-                    .execute(&self.pool),
+                    .fetch_one(&self.pool),
             )
             .await
             .map_err(|e| failed("grant", &e))?;
-            Ok(())
+            Ok(Some(u64::try_from(generation).unwrap_or(0)))
+        })
+    }
+
+    fn release_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            // Retry-safe: a second run deletes nothing the first did not.
+            let done = sqlx::query(RELEASE_FENCED_SQL)
+                .bind(tenant)
+                .bind(task)
+                .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("release", &e))?;
+            Ok(done.rows_affected() > 0)
         })
     }
 

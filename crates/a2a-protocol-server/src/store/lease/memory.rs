@@ -20,6 +20,8 @@ struct Entry {
     /// The deadline [`LeaseStore::expire`] marked, if any: the lease is
     /// expired while its deadline is still this one.
     expired_at: Option<i64>,
+    /// The grant's generation ([`LeaseStore::grant_fenced`]).
+    generation: u64,
 }
 
 impl Entry {
@@ -34,6 +36,9 @@ type Leases = HashMap<(String, String), Entry>;
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryLeaseStore {
     leases: Arc<Mutex<Leases>>,
+    /// The last generation granted, for every key in the store: one counter,
+    /// so a key released and granted again never repeats a generation.
+    generations: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl InMemoryLeaseStore {
@@ -63,6 +68,10 @@ impl LeaseStore for InMemoryLeaseStore {
         true
     }
 
+    fn fences_grants(&self) -> bool {
+        true
+    }
+
     fn grant<'a>(
         &'a self,
         tenant: &'a str,
@@ -70,15 +79,51 @@ impl LeaseStore for InMemoryLeaseStore {
         ttl_ms: i64,
         deadline_ms: i64,
     ) -> Fut<'a, ()> {
-        self.map().insert(
+        let granted = self.grant_fenced(tenant, task, ttl_ms, deadline_ms);
+        Box::pin(async move { granted.await.map(|_| ()) })
+    }
+
+    fn grant_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> Fut<'a, Option<u64>> {
+        // Raised and stored under the map's lock: two grants of one key
+        // cannot both see one generation.
+        let mut leases = self.map();
+        let generation = self
+            .generations
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        leases.insert(
             key(tenant, task),
             Entry {
                 ttl_ms,
                 deadline_ms,
                 expired_at: None,
+                generation,
             },
         );
-        Box::pin(async { Ok(()) })
+        drop(leases);
+        Box::pin(async move { Ok(Some(generation)) })
+    }
+
+    fn release_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        generation: u64,
+    ) -> Fut<'a, bool> {
+        let mut leases = self.map();
+        let key = key(tenant, task);
+        let released = leases
+            .get(&key)
+            .is_some_and(|lease| lease.generation == generation)
+            && leases.remove(&key).is_some();
+        drop(leases);
+        Box::pin(async move { Ok(released) })
     }
 
     fn renew<'a>(&'a self, tenant: &'a str, task: &'a str, now_ms: i64) -> Fut<'a, bool> {

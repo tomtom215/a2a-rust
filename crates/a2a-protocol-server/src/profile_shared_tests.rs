@@ -43,6 +43,21 @@ impl LeaseStore for DeclaredLeases {
     fn serves_the_reaper(&self) -> bool {
         true
     }
+    fn fences_grants(&self) -> bool {
+        true
+    }
+    fn grant_fenced<'a>(
+        &'a self,
+        t: &'a str,
+        task: &'a str,
+        ttl: i64,
+        deadline: i64,
+    ) -> Fut<'a, Option<u64>> {
+        self.0.grant_fenced(t, task, ttl, deadline)
+    }
+    fn release_fenced<'a>(&'a self, t: &'a str, task: &'a str, generation: u64) -> Fut<'a, bool> {
+        self.0.release_fenced(t, task, generation)
+    }
     fn grant<'a>(&'a self, t: &'a str, task: &'a str, ttl: i64, deadline: i64) -> Fut<'a, ()> {
         self.0.grant(t, task, ttl, deadline)
     }

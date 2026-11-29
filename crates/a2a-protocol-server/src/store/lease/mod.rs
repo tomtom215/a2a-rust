@@ -143,6 +143,68 @@ pub trait LeaseStore: Send + Sync + 'static {
         deadline_ms: i64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;
 
+    /// [`grant`](Self::grant), and the generation of the grant made: a number
+    /// the store raises with every grant of the key, in the same statement,
+    /// so a turn holding it can release its own grant and no later one
+    /// ([`release_fenced`](Self::release_fenced), ENG07-D8). A renewal keeps
+    /// the generation.
+    ///
+    /// The default grants and answers `None`: the store has no generation,
+    /// and the turn's end releases by key, as before, which can delete the
+    /// grant of a replica that took the task over. The stores this crate
+    /// ships override it, with [`release_fenced`](Self::release_fenced) and
+    /// [`fences_grants`](Self::fences_grants);
+    /// [`Profile::Production`](crate::profile::Profile::Production) refuses a
+    /// store that does not fence its grants.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn grant_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        Box::pin(async move {
+            self.grant(tenant, task, ttl_ms, deadline_ms).await?;
+            Ok(None)
+        })
+    }
+
+    /// Deletes `task`'s lease if it is still the grant of `generation`, in one
+    /// statement; whether it did. A lease granted since, by any replica of
+    /// this release, has another generation and is left as it is.
+    ///
+    /// The default deletes nothing and answers `false`: it is called only
+    /// with a generation [`grant_fenced`](Self::grant_fenced) gave, and a
+    /// store that gives one implements this too. A lease it leaves is deleted
+    /// by the reaper once its task is finished.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn release_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = (tenant, task, generation);
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Whether [`grant_fenced`](Self::grant_fenced) gives a generation and
+    /// [`release_fenced`](Self::release_fenced) honours it, so a turn that
+    /// lost its task cannot delete the grant of the turn that took it. The
+    /// default is `false`; the stores this crate ships answer `true`. A
+    /// store of your own that implements both answers `true`: a declaration
+    /// the SDK cannot check.
+    fn fences_grants(&self) -> bool {
+        false
+    }
+
     /// Renews `task`'s lease from `now_ms`; whether it had one.
     ///
     /// # Errors

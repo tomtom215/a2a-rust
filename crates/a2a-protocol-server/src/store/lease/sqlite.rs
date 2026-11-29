@@ -30,19 +30,36 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_leases (
     ttl_ms               INTEGER NOT NULL,
     deadline_ms          INTEGER NOT NULL,
     expired_deadline_ms  INTEGER,
+    generation           INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (tenant, task_id)
 )";
+
+/// One row: the last generation granted (ENG07-D8), so a key released and
+/// granted again never repeats one. Raised in the grant's own transaction.
+const CREATE_GENERATION_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_lease_generation (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    n  INTEGER NOT NULL
+)";
+const SEED_GENERATION_SQL: &str =
+    "INSERT OR IGNORE INTO a2a_lease_generation (id, n) VALUES (1, 0)";
+const NEXT_GENERATION_SQL: &str =
+    "UPDATE a2a_lease_generation SET n = n + 1 WHERE id = 1 RETURNING n";
 
 /// The reaper's list (`LAPSED_LEASES_SQL`) reads this in its own order, so
 /// a look neither scans nor sorts the table.
 const CREATE_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS a2a_leases_deadline
     ON a2a_leases (deadline_ms DESC, tenant, task_id)";
 
-const GRANT_SQL: &str = "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms)
-    VALUES (?1, ?2, ?3, ?4)
+const GRANT_SQL: &str = "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, generation)
+    VALUES (?1, ?2, ?3, ?4, ?5)
     ON CONFLICT (tenant, task_id) DO UPDATE
     SET ttl_ms = excluded.ttl_ms, deadline_ms = excluded.deadline_ms,
-        expired_deadline_ms = NULL";
+        expired_deadline_ms = NULL, generation = excluded.generation";
+
+/// The release of one grant: the row goes only while it is still that
+/// grant (`LeaseStore::release_fenced`).
+const RELEASE_FENCED_SQL: &str =
+    "DELETE FROM a2a_leases WHERE tenant = ?1 AND task_id = ?2 AND generation = ?3";
 
 /// Marks the lease expired at its deadline, if that is still `?3` and has
 /// passed at `?4` (`LeaseStore::expire`).
@@ -109,14 +126,49 @@ impl SqliteLeaseStore {
     ///
     /// [`A2aError::internal`] if the table cannot be created.
     pub async fn from_pool(pool: SqlitePool) -> A2aResult<Self> {
-        for sql in [CREATE_TABLE_SQL, CREATE_INDEX_SQL] {
-            sqlx::query(sql)
-                .execute(&pool)
-                .await
-                .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
+        let migrate = |e: sqlx::Error| A2aError::internal(format!("lease store migrate: {e}"));
+        sqlx::query(CREATE_TABLE_SQL)
+            .execute(&pool)
+            .await
+            .map_err(migrate)?;
+        add_generation(&pool).await.map_err(migrate)?;
+        for sql in [CREATE_INDEX_SQL, CREATE_GENERATION_SQL, SEED_GENERATION_SQL] {
+            sqlx::query(sql).execute(&pool).await.map_err(migrate)?;
         }
         Ok(Self { pool })
     }
+}
+
+/// Adds the `generation` column to a table made before it (ENG07-D8). Its
+/// rows read generation 0, which no grant of this release gives: a turn
+/// that holds a generation holds one a grant of this release made. `SQLite`
+/// has no `ADD COLUMN IF NOT EXISTS`, so the column list is read first; two
+/// processes can both find it missing, and the one whose `ALTER` loses is
+/// answered "duplicate column", which is the outcome it wanted, so the list
+/// is read again rather than the error returned. One `ALTER` is one
+/// statement: interrupted, the column is there or it is not.
+async fn add_generation(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    if has_generation(pool).await? {
+        return Ok(());
+    }
+    match sqlx::query("ALTER TABLE a2a_leases ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+        .execute(pool)
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(_) if has_generation(pool).await? => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+async fn has_generation(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+    use sqlx::Row as _;
+    let columns = sqlx::query("PRAGMA table_info(a2a_leases)")
+        .fetch_all(pool)
+        .await?;
+    Ok(columns
+        .iter()
+        .any(|c| c.get::<String, _>("name") == "generation"))
 }
 
 fn failed(what: &str, e: &dyn std::fmt::Display) -> A2aError {
@@ -141,6 +193,10 @@ impl LeaseStore for SqliteLeaseStore {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }
 
+    fn fences_grants(&self) -> bool {
+        true
+    }
+
     fn grant<'a>(
         &'a self,
         tenant: &'a str,
@@ -149,15 +205,56 @@ impl LeaseStore for SqliteLeaseStore {
         deadline_ms: i64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
+            self.grant_fenced(tenant, task, ttl_ms, deadline_ms).await?;
+            Ok(())
+        })
+    }
+
+    /// The generation is raised and the row written in one transaction,
+    /// whose first statement is a write, so it holds `SQLite`'s write lock
+    /// from the start: two grants cannot read one generation.
+    fn grant_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(|e| failed("grant", &e))?;
+            let generation: i64 = sqlx::query_scalar(NEXT_GENERATION_SQL)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| failed("grant", &e))?;
             sqlx::query(GRANT_SQL)
                 .bind(tenant)
                 .bind(task)
                 .bind(ttl_ms)
                 .bind(deadline_ms)
-                .execute(&self.pool)
+                .bind(generation)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| failed("grant", &e))?;
-            Ok(())
+            tx.commit().await.map_err(|e| failed("grant", &e))?;
+            Ok(Some(u64::try_from(generation).unwrap_or(0)))
+        })
+    }
+
+    fn release_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let done = sqlx::query(RELEASE_FENCED_SQL)
+                .bind(tenant)
+                .bind(task)
+                .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("release", &e))?;
+            Ok(done.rows_affected() > 0)
         })
     }
 

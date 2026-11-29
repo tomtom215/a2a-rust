@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 295 rows: 82 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 106 fixed, 1 stale. The 185 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 295 rows: 82 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 107 fixed, 1 stale. The 184 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -92,8 +92,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `NEW-g-docs-7` (partial): When a release section exceeds 120,000 characters the GitHub release body keeps only '### (Known Limitations|Breaking Changes|Deprecated|Security)' and drops the preamble
   - `WT-D-16` (open): Dead anchors and links in design records (plan.md 11, spec/slimrpc_v1 1, vendored spec 10)
   - `WT-D-6` (open): Server and SDK crate READMEs: hidden "# " lines show on crates.io; SDK Quick Start has no dependency line or fn main
-- **eng07-lifecycle**
-  - `ENG07-D8` (partial): A turn's lease is released by (tenant, task) with no generation: after a claim loss the old turn's release can delete the new owner's lease
 - **fleet-correctness**
   - `B-10` (partial): Quiet WebSocket and gRPC streams still carry no traffic by default on either side, so an L7 load balancer's idle timeout (often 60 s) closes them. Turning keepalive on by
   - `B-12` (partial): The direct WebSocket dial is still tokio's sequential connect with no happy eyeballs and no TCP keepalive.

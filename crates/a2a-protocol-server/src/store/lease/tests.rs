@@ -10,6 +10,8 @@ use super::*;
 #[cfg(feature = "sqlite")]
 mod batched;
 mod commit;
+mod generation;
+mod generation_upgrade;
 mod lapsed;
 #[cfg(feature = "postgres")]
 #[cfg(test)]
@@ -61,6 +63,7 @@ async fn caller_clock_contract(store: &dyn LeaseStore) {
 
     lapsed::contract(store).await;
     commit::contract(store).await;
+    generation::contract(store).await;
 }
 
 /// A lease holds through its deadline's millisecond and lapses after it.
@@ -278,6 +281,7 @@ async fn postgres_keeps_the_contract_on_the_database_clock() {
     store.release("t", "big").await.unwrap();
 
     commit::contract(&store).await;
+    generation::contract(&store).await;
     sweep_and_read_many(&store, &pool).await;
 }
 

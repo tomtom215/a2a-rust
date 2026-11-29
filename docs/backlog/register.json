@@ -9656,29 +9656,35 @@
   "title": "A turn's lease is released by (tenant, task) with no generation: after a claim loss the old turn's release can delete the new owner's lease",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "partial",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/handler/lease/watch.rs",
-    "anchor": "turn.owns_task()"
+    "path": "crates/a2a-protocol-server/src/store/lease/mod.rs",
+    "anchor": "fn grant_fenced<"
    },
    {
-    "path": "crates/a2a-protocol-server/src/handler/claims/renewal.rs",
-    "anchor": "lose_claim"
+    "path": "crates/a2a-protocol-server/src/handler/lease/watch.rs",
+    "anchor": "release_fenced"
    }
   ],
   "sources": [],
-  "closed_by": null,
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lease/watch_tests.rs",
+    "name": "a_turn_ending_after_an_unnoticed_takeover_releases_nothing"
+   }
+  },
   "last_verified": {
-   "commit": "32f9a132",
+   "commit": "c9b09c4f",
    "date": "2026-11-29",
-   "by": "watch_tests::a_turn_whose_claim_lapsed_releases_nothing and ::a_turn_whose_claim_was_taken_over_releases_nothing, failing first; claims::tests::a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor"
+   "by": "its test failing first (the new owner's grant was released); the generation contract on the in-memory, SQLite and PostgreSQL stores; the migration tests on both SQL stores"
   },
   "verification": "executed",
-  "note": "Reproduced at the watcher 2026-11-29: a turn whose claim lapsed or was taken over released its task's lease by key at its end, which may delete the grant of the replica that took the task over. Fixed for that path: such a turn releases nothing (ExecutorTurn::owns_task). Open: the store keys a lease by (tenant, task) with no generation, so a takeover this replica has not yet noticed (between the claim's expiry and its next renewal answer) still releases by key; closing that needs a grant generation in the lease tables, a schema migration for SQLite and PostgreSQL. CONJECTURED: the row a lapsed turn leaves is deleted by the reaper once its task is finished. Approved 2026-11-29: a per-grant generation with the SQLite and PostgreSQL migrations, enforced atomically by the store."
+  "note": "Approved 2026-11-29. Every grant has a store-raised generation and a turn's end deletes only its own (one conditional DELETE); the ownership flag stays as an early exit. Migration: a column and a counter on SQLite and PostgreSQL, qualified for existing rows, an interrupted migration, concurrent opens and rollback. Limitation, pinned by a test and in ADR 0020: a takeover by a replica of the release before is not fenced during a rolling upgrade."
  },
  {
   "id": "ENG07-D9",

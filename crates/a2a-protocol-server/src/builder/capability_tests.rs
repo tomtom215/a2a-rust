@@ -141,12 +141,28 @@ fn production_refuses_a_task_store_whose_health_probe_is_unverified() {
 }
 
 /// A lease store of the caller's own: the four required methods, every
-/// capability default kept, or `serves_the_reaper` declared.
+/// capability default kept, or `serves_the_reaper` declared (and, with it,
+/// the fenced grants, which this store forwards to the in-memory one).
 struct Leases(crate::store::InMemoryLeaseStore, bool);
 
 impl crate::store::LeaseStore for Leases {
     fn serves_the_reaper(&self) -> bool {
         self.1
+    }
+    fn fences_grants(&self) -> bool {
+        self.1
+    }
+    fn grant_fenced<'a>(
+        &'a self,
+        t: &'a str,
+        k: &'a str,
+        ttl: i64,
+        d: i64,
+    ) -> Fut<'a, Option<u64>> {
+        self.0.grant_fenced(t, k, ttl, d)
+    }
+    fn release_fenced<'a>(&'a self, t: &'a str, k: &'a str, g: u64) -> Fut<'a, bool> {
+        self.0.release_fenced(t, k, g)
     }
     fn grant<'a>(&'a self, t: &'a str, k: &'a str, ttl: i64, d: i64) -> Fut<'a, ()> {
         self.0.grant(t, k, ttl, d)
@@ -414,3 +430,35 @@ mod sqlite {
 
 #[path = "capability_parked_tests.rs"]
 mod parked;
+
+/// A lease store that serves the reaper but gives no generation is refused
+/// by the production profile, naming the method (ENG07-D8): its release at a
+/// turn's end is by key, and deletes a grant made since by the replica that
+/// took the task over.
+#[test]
+fn production_refuses_a_lease_store_that_does_not_fence_its_grants() {
+    struct Unfenced(crate::store::InMemoryLeaseStore);
+    impl crate::store::LeaseStore for Unfenced {
+        fn serves_the_reaper(&self) -> bool {
+            true
+        }
+        fn grant<'a>(&'a self, t: &'a str, k: &'a str, ttl: i64, d: i64) -> Fut<'a, ()> {
+            self.0.grant(t, k, ttl, d)
+        }
+        fn renew<'a>(&'a self, t: &'a str, k: &'a str, now: i64) -> Fut<'a, bool> {
+            self.0.renew(t, k, now)
+        }
+        fn deadline<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, Option<i64>> {
+            self.0.deadline(t, k)
+        }
+        fn release<'a>(&'a self, t: &'a str, k: &'a str) -> Fut<'a, ()> {
+            self.0.release(t, k)
+        }
+    }
+    let why = refusal(production_with(Unfenced(
+        crate::store::InMemoryLeaseStore::new(),
+    )));
+    assert!(why.contains("fences_grants()"), "{why}");
+    let fenced = refusal(production_with(crate::store::InMemoryLeaseStore::new()));
+    assert!(!fenced.contains("fences_grants"), "{fenced}");
+}

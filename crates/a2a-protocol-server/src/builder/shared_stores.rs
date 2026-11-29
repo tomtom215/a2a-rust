@@ -46,6 +46,14 @@ impl RequestHandlerBuilder {
                  implements the three answers `true` from `serves_the_reaper()`"
                     .to_owned(),
             )),
+            Some(leases) if !leases.fences_grants() => Err(ServerError::Config(
+                "the production profile found a lease store whose `fences_grants()` is the \
+                 trait's default, `false`: its `grant_fenced` gives no generation, so a turn \
+                 that lost its task to another replica releases that replica's lease by key \
+                 when it ends (ENG07-D8). A store of your own that implements `grant_fenced` \
+                 and `release_fenced` answers `true` from `fences_grants()`"
+                    .to_owned(),
+            )),
             _ => Ok(()),
         }
     }

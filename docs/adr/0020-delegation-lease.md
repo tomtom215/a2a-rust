@@ -246,3 +246,41 @@ against the code and tests on 2026-11-28:
   leases (a 0.16.0 replica reads no partition-keyed lease). Untested, and
   unsupported unless the maintainer decides otherwise.
 
+
+## Amendment, 2026-11-29: a grant has a generation, and a turn releases only its own (ENG07-D8)
+
+*Approved by the maintainer 2026-11-29.* A lease is keyed by (partition, task) alone, and a turn released
+it by that key when it ended. A turn whose claim had lapsed, or had been taken over, could therefore delete
+the lease the replica that took the task over had just been granted: the new turn would run unwatched, and
+a parked continuation would have no deadline. The ownership flag added earlier that day
+(`ExecutorTurn::owns_task`) stops a turn that knows it lost its task, but not one that has not yet noticed.
+
+So every grant now has a **generation**, raised by the store in the statement that grants
+(`LeaseStore::grant_fenced`), and a turn's end deletes the lease only while it is still that grant
+(`release_fenced`, one conditional `DELETE`). The store decides; no notification, flag or read before the
+write is relied on. A renewal keeps the generation. `expire` was already a compare-and-set on the deadline
+it lapsed at, and the reaper's other releases come after the task is stored terminal, when no turn can be
+granted a lease of it.
+
+- **SQLite:** a `generation` column (default 0) and a one-row counter, `a2a_lease_generation`, raised in
+  the grant's transaction. **PostgreSQL:** the column and a sequence, `a2a_lease_generation`, its next
+  value taken in the grant's single statement. On both a key released and granted again never repeats a
+  generation, and no grant of this release gives 0, which every existing row reads.
+- **Migration:** each step is one statement (`ADD COLUMN`, `CREATE ... IF NOT EXISTS`); interrupted, the
+  next open completes it, and two processes migrating at once both succeed (SQLite's `ALTER` that loses is
+  taken as success once the column is there; PostgreSQL's run under the crate's schema lock).
+- **Mixed versions (a limitation):** a replica of the release before names its columns and leaves the
+  generation as it was, so during a rolling upgrade a takeover by an old replica is not fenced: a turn of
+  this release still holding the earlier generation releases that replica's grant. Pinned by a test, not
+  hidden. Finish the rollout before relying on it.
+- **Rollback:** the release before's statements work on the migrated table (tested); it ignores the column
+  and the counter, and releases by key as it always did.
+- `Profile::Production` refuses a lease store whose `fences_grants()` is `false` (the trait's default); the
+  three stores this crate ships answer `true`. A store of your own keeps working outside that profile,
+  releasing by key as before.
+
+Evidence: `store::lease::tests::generation` (the contract, every store including PostgreSQL: the old
+owner's release after the new grant deletes nothing), `generation_upgrade` (both stores: existing rows,
+an interrupted migration, two processes, the old release's statements),
+`handler::lease::watch_tests::a_turn_ending_after_an_unnoticed_takeover_releases_nothing` (failing before:
+the new owner's grant was released), and the profile's refusal in `builder::capability_tests`.

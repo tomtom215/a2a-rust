@@ -177,9 +177,9 @@ impl RequestHandler {
         };
         let tenant = TenantContext::partition();
         let ttl_ms = i64::try_from(lease.ttl_ms).unwrap_or(i64::MAX);
-        leases
+        let generation = leases
             .store
-            .grant(&tenant, task, ttl_ms, now_unix_ms().saturating_add(ttl_ms))
+            .grant_fenced(&tenant, task, ttl_ms, now_unix_ms().saturating_add(ttl_ms))
             .await
             .map_err(|e| ServerError::Internal(format!("the lease could not be stored: {e}")))?;
         let _ = leases.watch.metrics.set(Arc::clone(&self.metrics));
@@ -188,6 +188,7 @@ impl RequestHandler {
             tenant,
             task.to_owned(),
             lease.ttl(),
+            generation,
             Arc::clone(turn),
             token.clone(),
         );

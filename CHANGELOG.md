@@ -108,6 +108,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A turn releases only its own lease grant** (ENG07-D8, ADR 0020's
+  amendment of 2026-11-29). Every grant has a generation, raised by the store
+  as it grants, and a turn's end deletes the lease only while it is still that
+  grant, so a turn that lost its task to another replica can no longer delete
+  that replica's lease. New on `LeaseStore`, all defaulted: `grant_fenced`,
+  `release_fenced` and `fences_grants`. The SQLite and PostgreSQL lease
+  tables gain a `generation` column and a counter (a table, a sequence),
+  added in place when a store opens. `Profile::Production` refuses a lease
+  store that does not fence its grants. During a rolling upgrade a takeover by
+  a replica of the release before is not fenced; rolling back is supported.
 - **A task store you supply reports to the handler's metrics** unless you
   gave it metrics of its own. `build()` hands it the handler's through
   `TaskStore::adopt_metrics`, a new method that does nothing by default and
