@@ -6,7 +6,8 @@
 > **A read-only trace of the server at `fa65979e`, 2026-11-29**, made by a delegated reader with grep, file reads
 > and `git log`; nothing was built or run for it. Its claims are claims until a test reproduces them: D2, D3 and D11
 > were reproduced and fixed in `f0957991` (register `ENG07-D2`, `-D3`, `-D11`), D10 in `b3442589`, D1 in `265b215c`, D4 in
-> `7dc30cb5` and D7 after it; D5, D6, D8 and D9 are registered as `open`, `read-only`, under `ENG07-D<n>`. Items marked CONJECTURED were inferred, not checked. Line numbers are not
+> `7dc30cb5`, D7 in `23770548`, D8 in part after them; D5, D6 and D9 are registered as `open`, `read-only`, under
+> `ENG07-D<n>`. Items marked CONJECTURED were inferred, not checked. Line numbers are not
 > used; functions are named.
 
 # ENG-07 step 1: how a task's ending is decided and carried out (trace)

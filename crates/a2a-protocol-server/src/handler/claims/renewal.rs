@@ -215,6 +215,9 @@ pub(super) fn act_on(
                 task_id = %turn.task_id,
                 "this replica's claim on the task was taken over; stopping its executor"
             );
+            if let Some(executor_turn) = &turn.turn {
+                executor_turn.lose_claim();
+            }
             if let Some(cancel) = turn.cancel {
                 cancel.cancel();
             }

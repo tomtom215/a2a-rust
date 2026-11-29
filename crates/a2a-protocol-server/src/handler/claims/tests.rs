@@ -76,11 +76,14 @@ fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
     assert_eq!(claims.held().len(), 2, "both claims are still held");
 }
 
+/// A claim taken over also marks its turn as no longer owning the task, so
+/// that the turn's end does not release a lease the new owner may hold
+/// (ENG07-D8).
 #[test]
 fn a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor() {
     let claims = claims();
-    let lost = hold(&claims, "a");
-    let kept = hold(&claims, "b");
+    let (lost, lost_turn) = hold_fresh(&claims, "a", Instant::now());
+    let (kept, kept_turn) = hold_fresh(&claims, "b", Instant::now());
     act_on(
         &claims,
         &["a".to_owned(), "b".to_owned()],
@@ -91,6 +94,8 @@ fn a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor() {
     );
     assert!(lost.is_cancelled(), "a lost claim cancels its executor");
     assert!(!kept.is_cancelled());
+    assert!(!lost_turn.owns_task(), "the turn of a claim taken over");
+    assert!(kept_turn.owns_task());
     assert!(
         !claims.held().contains_key("a"),
         "a lost claim is no longer renewed"

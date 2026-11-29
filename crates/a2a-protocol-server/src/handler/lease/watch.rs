@@ -102,8 +102,11 @@ impl LeaseWatch {
             }
             // A turn that ended parked keeps its lease for the turn that
             // continues it, whose grant replaces it; any other end is
-            // terminal.
-            if !turn.is_parked() && !gone.load(Ordering::Acquire) {
+            // terminal. A turn that lost its claim releases nothing: the
+            // store keys a lease by task alone, and the replica that took
+            // the task over may have granted the key its own lease since
+            // (ENG07-D8). The reaper deletes the row of a finished task.
+            if !turn.is_parked() && !gone.load(Ordering::Acquire) && turn.owns_task() {
                 let _ = store.release(&key.0, &key.1).await;
             }
         });

@@ -259,6 +259,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same ending through the outbox looked to the webhook like a second event.
   Each is now sent under the id its outbox row was given, and an ending under
   the id derived from it, which its repeat carries too.
+- **A turn that lost its task no longer releases that task's lease**
+  (ENG-07). A turn ending releases its task's lease, and the store keys a
+  lease by task alone, so a turn whose claim had lapsed or been taken over
+  could delete the lease the replica that took the task over had just been
+  granted. Such a turn now releases nothing.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;
