@@ -6425,45 +6425,44 @@
   "title": "docs/openssf-best-practices.md vulnerabilities_fixed_60_days row says \"with no active waiver\"",
   "area": "docs-book",
   "severity_source": "unstated",
-  "status": "partial",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "docs/openssf-best-practices.md",
-    "anchor": "| `vulnerabilities_fixed_60_days` | MUST | Met |"
+    "anchor": "Met, for the crates published; see the binding"
    },
    {
-    "path": "docs/openssf-best-practices.md",
-    "anchor": "since then `deny.toml`'s `ignore` list has carried advisory waivers"
+    "path": "book/src/compliance/cyber-resilience-act.md",
+    "anchor": "waived in the SLIMRPC binding alone"
    },
    {
-    "path": "deny.toml",
-    "anchor": "ignore    = []"
-   },
-   {
-    "path": "bindings/a2a-protocol-slimrpc/osv-scanner.toml",
-    "anchor": "id = \"RUSTSEC-2026-0459\""
-   },
-   {
-    "path": "osv-scanner.toml",
-    "anchor": "id = \"RUSTSEC-2026-0543\""
+    "path": "RELEASING.md",
+    "anchor": "python3 scripts/package_binding.py --for-publish"
    }
   ],
   "sources": [
    "docs/openssf-best-practices.md",
    "deny.toml"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f5641331",
-   "date": "2026-11-29",
-   "by": "FND-05 re-check"
+  "closed_by": {
+   "commit": null,
+   "artifact": {
+    "path": "scripts/package_binding.py",
+    "anchor": "a waived vulnerability, not accepted",
+    "kind": "check"
+   }
   },
-  "note": "A 2026-11-25 note was added to the row, but the facts moved again: the deny.toml waivers were removed (2026-11-25/26 per its History comment) while osv-scanner.toml waivers remain. 60-day window: 0459 waived in the binding since 2026-11-14 (15 days at today's date), so not yet past 60. Whether the binding is published to crates.io was not checked (CONJECTURED not yet).",
-  "remains": "The row's waiver note names only deny.toml, whose ignore list has been empty since 2026-11-26, and does not name the active osv-scanner.toml waivers: root osv-scanner.toml RUSTSEC-2026-0543, and bindings/a2a-protocol-slimrpc/osv-scanner.toml RUSTSEC-2026-0459 (a vulnerability with a CVE, ignoreUntil 2027-02-11), -0543 and -0555. The slimrpc binding has publish = true, so 'No unpatched medium-or-higher vulnerability is known in a published crate' needs re-reading against 0459 if that binding is or will be published.",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "6efc60be",
+   "date": "2026-11-29",
+   "by": "package_binding --for-publish refusing RUSTSEC-2026-0459 on the tree; its self-test"
+  },
+  "note": "The maintainer's direction of 2026-11-29: the documents corrected, the exposure confined to the binding, and its publishing refused while a vulnerability is waived without an evidence-based acceptance. The waiver itself stays until SLIM's chain reaches rusqlite >= 0.41.",
+  "remains": "",
+  "verification": "executed"
  },
  {
   "id": "DOC-04",

@@ -87,7 +87,11 @@ This policy covers **every crate published from this repository**:
   and, since 2026-11-17, RUSTSEC-2026-0543 and -0555 (`chrono` and `chrono-tz`
   marked unmaintained, through SLIM's dependencies: notices, not
   vulnerabilities, with no fixed release), are explained in its `deny.toml`
-  and mirrored in its `osv-scanner.toml`;
+  and mirrored in its `osv-scanner.toml`. While RUSTSEC-2026-0459, a
+  vulnerability, is waived, the binding is not published:
+  `scripts/package_binding.py --for-publish`, the step `RELEASING.md` requires
+  before its `cargo publish`, refuses it until it is fixed or an
+  evidence-based acceptance is recorded in its `accepted-advisories.toml`;
   before it, only a `block-buffer` waiver (GHSA-qwgh-2vcv-g2f7,
   2026-10-29 to 2026-11-11, dropped when OSV narrowed the advisory) and, before
   that, none since 2026-10-15.

@@ -326,8 +326,63 @@ UNUSED_WARNING = (
 )
 
 
+BINDING = Path(__file__).resolve().parents[1] / "bindings" / "a2a-protocol-slimrpc"
+NOT_A_VULNERABILITY = "not a vulnerability"
+
+
+def publish_problems(ignored: list[dict], accepted: list[dict], exists=lambda p: p.is_file()) -> list[str]:
+    """Why the binding must not be published: each advisory its
+    `osv-scanner.toml` waives that is a vulnerability (its reason does not
+    say "not a vulnerability", as an unmaintained notice's does) and that no
+    record in `accepted-advisories.toml` accepts, with who, when and an
+    evidence file that exists. DOC-03, 2026-11-29: a publishable binding
+    carried RUSTSEC-2026-0459 waived."""
+    records = {a.get("id"): a for a in accepted}
+    out = []
+    for vuln in ignored:
+        vid = vuln.get("id")
+        if NOT_A_VULNERABILITY in str(vuln.get("reason", "")):
+            continue
+        record = records.get(vid)
+        if record is None:
+            out.append(f"{vid} is waived and not accepted (no record in accepted-advisories.toml): "
+                       "remediate it, or record its acceptance with accepted_by, date and evidence")
+            continue
+        missing = [k for k in ("accepted_by", "date", "evidence") if not record.get(k)]
+        if missing:
+            out.append(f"{vid}: its acceptance names no {', '.join(missing)}")
+        elif not exists(BINDING.parents[1] / record["evidence"]):
+            out.append(f"{vid}: its acceptance's evidence {record['evidence']} does not exist")
+    return out
+
+
+def advisory_gate() -> int:
+    """`--for-publish`: refuses while publish_problems() names any."""
+    ignored = tomllib.loads((BINDING / "osv-scanner.toml").read_text(encoding="utf-8")).get("IgnoredVulns", [])
+    acceptance = BINDING / "accepted-advisories.toml"
+    accepted = (tomllib.loads(acceptance.read_text(encoding="utf-8")).get("accepted", [])
+                if acceptance.is_file() else [])
+    problems = publish_problems(ignored, accepted)
+    for p in problems:
+        annotate("error", f"package_binding: not for publishing: {p}")
+    return 1 if problems else 0
+
+
 def self_test() -> int:
     failures = []
+    vuln = {"id": "RUSTSEC-1", "reason": "a crafted database"}
+    notice = {"id": "RUSTSEC-2", "reason": "chrono unmaintained (no fix, not a vulnerability)"}
+    good = {"id": "RUSTSEC-1", "accepted_by": "maintainer", "date": "2026-12-01", "evidence": "e.md"}
+    for name, ignored, accepted, exists, refused in [
+        ("a waived vulnerability, not accepted", [vuln], [], True, True),
+        ("an unmaintained notice", [notice], [], True, False),
+        ("a vulnerability accepted with evidence", [vuln], [good], True, False),
+        ("an acceptance whose evidence is gone", [vuln], [good], False, True),
+        ("an acceptance naming nobody", [vuln], [dict(good, accepted_by="")], True, True),
+    ]:
+        got = bool(publish_problems(ignored, accepted, exists=lambda p, e=exists: e))
+        if got != refused:
+            failures.append(f"advisory gate: {name}: refused={got}, want {refused}")
     for req, version, want in CARET_CASES:
         got = req_matches(req, version)
         if got != want:
@@ -362,7 +417,7 @@ def self_test() -> int:
     print(
         f"package_binding --self-test: {len(CARET_CASES)} caret cases, "
         f"{len(PIN_CASES)} pin cases, the patch arguments and the unused-patch "
-        "warning all pass"
+        "warning and the advisory gate's 5 cases all pass"
     )
     return 0
 
@@ -370,4 +425,8 @@ def self_test() -> int:
 if __name__ == "__main__":
     if "--self-test" in sys.argv[1:]:
         sys.exit(self_test())
+    # Before a `cargo publish` of the binding (RELEASING.md): packaging, and
+    # no waived vulnerability that is not accepted. CI packages without it.
+    if "--for-publish" in sys.argv[1:] and advisory_gate() != 0:
+        sys.exit(1)
     sys.exit(main())

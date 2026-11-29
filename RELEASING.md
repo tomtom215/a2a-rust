@@ -383,8 +383,16 @@ So **every SDK minor release requires a follow-up release of the binding**:
    that exists for it — **not** plain `cargo package`:
 
    ```sh
-   python3 scripts/package_binding.py
+   python3 scripts/package_binding.py --for-publish
    ```
+
+   `--for-publish` also refuses while the binding's `osv-scanner.toml`
+   waives a vulnerability (an advisory whose reason does not say "not a
+   vulnerability") that `bindings/a2a-protocol-slimrpc/accepted-advisories.toml`
+   does not accept, with `accepted_by`, `date` and an `evidence` file that
+   exists. On 2026-11-29 it refuses for RUSTSEC-2026-0459 (`libsqlite3-sys`
+   0.35 through SLIM's dependencies): remediate it, or record an
+   evidence-based acceptance, before publishing (DOC-03).
 
    It packages with a config-level `[patch]` supplying the SDK crates from
    the tree, so the tarball is *built*, not merely listed, and it refuses a

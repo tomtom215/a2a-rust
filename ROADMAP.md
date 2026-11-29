@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 92 fixed, 1 stale. The 184 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 93 fixed, 1 stale. The 183 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -82,7 +82,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `BL-022` (open): Antipattern classes to remove: present-tense moments, underived counts in prose, multi-id status rows, registers with no status field, limitation restated in three places
   - `BL-026` (open): Book ignore debt: .book-ignore-baseline holds 1 entry (book/src/bindings/slimrpc.md, 4 ignored blocks)
   - `DOC-02` (partial): docs/lf-readiness-review.md section 4 item 1 says there is no dependency-update automation
-  - `DOC-03` (partial): docs/openssf-best-practices.md vulnerabilities_fixed_60_days row says "with no active waiver"
   - `DOC-05` (partial): docs/swarm-scale-findings.md Finding 8 ("the single-writer refusal does not cross replicas") is superseded by turn claims
   - `DOC-06` (partial): docs/handoff.md is behind HEAD: "Now" describes #220 and #222 as open branches; "Next, in order" 6 and line 796 say the benchmark harness pins =0.14.1
   - `G/C-01` (decision): The CHANGELOG is 806 KB and growing; [Unreleased] alone is 74 KB with ~100-word bullets, internal notes and lab measurements, and no release has a one-screen summary.
