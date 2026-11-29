@@ -195,14 +195,49 @@ async fn next_signal(
     }
 }
 
-/// Fires the token of `task` if it runs here in `tenant`. The token only:
-/// the replica that took the cancel wrote `Canceled`, and a second terminal
-/// write from here would be refused (ADR 0024).
+/// Stops `task`'s turn if it runs here in `tenant`, as a `CancelTask` taken
+/// here does: the turn is told a caller asked, then its token fires. The
+/// replica that took the cancel stored `Canceled` with that cause; the store
+/// takes the same terminal state again (`store::terminal`), so the
+/// `Canceled` the executor writes here must say it too, or it replaces the
+/// cause with none (ENG07-D5, 2026-11-29; this said a second terminal write
+/// would be refused).
 async fn cancel_here(tokens: &Tokens, tenant: &str, task: &str) {
     if let Some(entry) = tokens.read().await.get(&TaskId::new(task))
         && entry.tenant == tenant
     {
         trace_info!(task, "cancelled on another replica; stopping it here");
+        entry.turn.request_cancel();
         entry.token.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cancel another replica took reaches the turn running it here as a
+    /// cancel taken here does: the token, and the cause, so the `Canceled`
+    /// the executor writes says a caller asked (ENG07-D5). With the token
+    /// alone it carried no cause, and the store, which takes the same
+    /// terminal state again, kept the owner's status over the cancelling
+    /// replica's.
+    #[tokio::test]
+    async fn a_cancel_signalled_from_elsewhere_reaches_the_turn_with_its_cause() {
+        let turn = Arc::new(super::super::super::ExecutorTurn::default());
+        let token = tokio_util::sync::CancellationToken::new();
+        let tokens: Tokens = tokio::sync::RwLock::new(HashMap::from([(
+            TaskId::new("t"),
+            CancellationEntry {
+                token: token.clone(),
+                created_at: std::time::Instant::now(),
+                turn: Arc::clone(&turn),
+                tenant: String::new(),
+                lineage: a2a_protocol_types::lineage::Lineage::origin("t"),
+            },
+        )]));
+        cancel_here(&tokens, "", "t").await;
+        assert!(token.is_cancelled());
+        assert!(turn.is_cancel_requested(), "the cause reaches the turn");
     }
 }

@@ -9528,25 +9528,35 @@
   "title": "The cancel cause depends on where the cancel landed: a remote cancel's owner fires only the token, so its executor's canceled carries no cause and may overwrite the stamped one",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
+    "path": "crates/a2a-protocol-server/src/handler/halt/sync.rs",
+    "anchor": "async fn cancel_here("
+   },
+   {
     "path": "crates/a2a-protocol-server/src/handler/claims/renewal.rs",
-    "anchor": "act_on"
+    "anchor": "executor_turn.request_cancel()"
    }
   ],
   "sources": [],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "f0957991",
-   "date": "2026-11-29",
-   "by": "ENG-07's lifecycle trace (read-only)"
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/halt/sync.rs",
+    "name": "a_cancel_signalled_from_elsewhere_reaches_the_turn_with_its_cause"
+   }
   },
-  "verification": "read-only",
-  "note": "Found by ENG-07's read-only lifecycle trace; not reproduced. CONJECTURED on each store's same-state write."
+  "last_verified": {
+   "commit": "2b1c5f47",
+   "date": "2026-11-29",
+   "by": "its test and an assertion added to claims::tests::a_cancel_asked_for_elsewhere_fires_the_executors_token, each failing first"
+  },
+  "verification": "executed",
+  "note": "Confirmed by reading store::terminal::refuses_write (the same terminal state is taken again) and reproduced at both remote paths: the cancel reached the token only, so the owner's Canceled carried no cause. Both now tell the turn first, as a local cancel does. Not tested end to end across two replicas: the stamping on a told turn is TerminalTracking's, covered by the local cancel tests."
  },
  {
   "id": "ENG07-D6",

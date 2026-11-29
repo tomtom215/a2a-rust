@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 294 rows: 83 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 104 fixed, 1 stale. The 186 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 294 rows: 82 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 105 fixed, 1 stale. The 185 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -93,7 +93,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `WT-D-16` (open): Dead anchors and links in design records (plan.md 11, spec/slimrpc_v1 1, vendored spec 10)
   - `WT-D-6` (open): Server and SDK crate READMEs: hidden "# " lines show on crates.io; SDK Quick Start has no dependency line or fn main
 - **eng07-lifecycle**
-  - `ENG07-D5` (open): The cancel cause depends on where the cancel landed: a remote cancel's owner fires only the token, so its executor's canceled carries no cause and may overwrite the stamped one
   - `ENG07-D6` (open): Without an outbox, announce_ending delivers inline, not behind the task's per-task lane: an ending may overtake earlier deliveries, and CancelTask waits on the delivery budget
   - `ENG07-D8` (partial): A turn's lease is released by (tenant, task) with no generation: after a claim loss the old turn's release can delete the new owner's lease
 - **fleet-correctness**

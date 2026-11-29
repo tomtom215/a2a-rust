@@ -202,6 +202,11 @@ pub(super) fn act_on(
                     && !cancel.is_cancelled()
                 {
                     trace_info!(task_id = %turn.task_id, "cancelled on another replica; stopping it here");
+                    // As a cancel taken here: the turn's `Canceled` says a
+                    // caller asked (ENG07-D5, `halt::sync::cancel_here`).
+                    if let Some(executor_turn) = &turn.turn {
+                        executor_turn.request_cancel();
+                    }
                     cancel.cancel();
                 }
             }

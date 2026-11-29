@@ -49,7 +49,7 @@ const SECOND: Duration = Duration::from_secs(1);
 #[test]
 fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
     let claims = claims();
-    let asked = hold(&claims, "a");
+    let (asked, asked_turn) = hold_fresh(&claims, "a", Instant::now());
     let quiet = hold(&claims, "b");
     act_on(
         &claims,
@@ -68,6 +68,10 @@ fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
     assert!(
         asked.is_cancelled(),
         "the asked-for cancel reaches the token"
+    );
+    assert!(
+        asked_turn.is_cancel_requested(),
+        "the cause reaches the turn"
     );
     assert!(
         !quiet.is_cancelled(),

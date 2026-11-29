@@ -264,6 +264,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lease by task alone, so a turn whose claim had lapsed or been taken over
   could delete the lease the replica that took the task over had just been
   granted. Such a turn now releases nothing.
+- **A task cancelled through another replica keeps the cancel's cause**
+  (ENG-07). The replica running the task was only told to stop, so the
+  `Canceled` its executor wrote carried no cause and could replace the
+  `cancel-requested` status the cancelling replica had stored. It is now
+  told a caller asked, as a cancel taken on the same replica is.
 - **A stream goes on past what this client does not recognise** (AA22-T5,
   approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
   this client does not know (a `StreamResponse` member a newer peer added;
