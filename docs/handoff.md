@@ -20,7 +20,7 @@ only: when something here is done, delete it rather than annotating it.
 ## Now
 
 **2026-11-29: branch `claude/eager-knuth-smdpk4`. Pushed on the maintainer's instruction at `ff4efa3d`; the commits
-after it, to `40426d3a`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
+after it, to `875262e6`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
 CI's workspace clippy fails (`a2140519` fixes it) and so does its PostgreSQL job (`84167947`). No pull request and
 no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
 review's packet, and which packages carry each item:
@@ -40,10 +40,13 @@ review's packet, and which packages carry each item:
     accepted);
   - FND-05's register and checker; FND-10 step 1 (this file split by rate of change);
   - ENG-07: the lifecycle trace ([`program/evidence/12-lifecycle-trace.md`](program/evidence/12-lifecycle-trace.md))
-    and seven of its findings reproduced and fixed (a blocking send's endings logged and announced as the store
-    holds them, D2, D3, D11; one delivery id per ending, D10; an invalid transition failing the task, D1; an
-    unattended cancel's untold ending and an ending cut off by shutdown each left a claim for the reaper, D4,
-    D7); D5, D6, D8 and D9 registered open as `ENG07-D*`;
+    and its eleven findings closed, ten reproduced first (a blocking send's endings logged and announced as the
+    store holds them, D2, D3, D11; one delivery id per ending, D10; an invalid transition failing the task, D1;
+    an unattended cancel's untold ending and an ending cut off by shutdown each left a claim for the reaper, D4,
+    D7; a remote cancel's cause reaching the turn, D5; an ending without an outbox queued in the task's lane,
+    D6, so `CancelTask` no longer waits for the webhook; a turn that lost its claim not releasing the task's
+    lease, D8, partial: closing it fully needs a lease generation, a schema migration), and D9 a documentation
+    correction (the kept claim, not the lease, records an owed ending once the task is stored ended);
   - found while verifying: CI's workspace clippy red since `05eea6ef`; CI's PostgreSQL script missing a
     `#[path]`-included module; the pre-commit hook judging untracked files the commit does not hold; register
     citations FND-10's move broke (now `check_backlog` is in the quick tier, which the hook runs); the outbox's
@@ -54,8 +57,9 @@ review's packet, and which packages carry each item:
   - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
     default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
     there (fixed in `a2140519`, both commands exiting 0 after);
-  - after it, per change: the server crate 5222 of 5222 (`40426d3a`'s tree, before the move of
-    `from_memory::deliver` into its own file, after which its 66 push-delivery tests and clippy ran); CI's PostgreSQL script 125 passed,
+  - after it, per change: the server crate 5226 of 5226 (`875262e6`'s tree); CI's PostgreSQL script on
+    `875262e6`'s tree, 125 passed, 0 failed, 15 targets and 33 modules (with `PGSSLMODE=disable`: the local server
+    accepts TLS and `statement_count` refuses it, see *Environment facts*); CI's PostgreSQL script 125 passed,
     every module running at least one; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`); clippy on
     each changed crate under CI's feature sets;
   - `cargo semver-checks` 0.51.0, all features, against crates.io 0.16.0: types, client, server, sdk, 202 checks
@@ -74,7 +78,9 @@ review's packet, and which packages carry each item:
    `mutation-test` label, or `gh workflow run ci.yml --ref claude/eager-knuth-smdpk4`. Commits are the
    maintainer's, one sign-off, not cryptographically signed.
 2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
-3. ENG-07's open findings (`ENG07-D5`, `-D6`, `-D8`, `-D9`), then ENG-04c, FND-10 steps 2 to 5, ENG-08.
+3. The maintainer's review of two changed test assertions (`40426d3a`: the outbox's memory fallback now
+   sends a delivery id; `875262e6`: `CancelTask` no longer waits for the webhook) and a decision on `ENG07-D8`'s
+   lease generation. Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
 
 ### Environment facts that still hold
 
