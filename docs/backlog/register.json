@@ -2694,7 +2694,7 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A deny-list cannot know an operator's address plan. The book now says so and points to the with_allowed_hosts allowlist (2b83f887), which is tested. CONJECTURED: I found no recorded maintainer acceptance; ROADMAP still lists it as [0.17] work, so the register may want this as partial instead.",
+  "note": "A deny-list cannot know an operator's address plan. The book now says so and points to the with_allowed_hosts allowlist (2b83f887), which is tested. CONJECTURED: I found no recorded maintainer acceptance; ROADMAP still lists it as [0.17] work, so the register may want this as partial instead. Maintainer, 2026-11-29: retained as partial; HttpPushSender::with_allowed_hosts exists and is to be reused and consolidated, not duplicated; operator-specific network restrictions and the shared outbound-network policy belong to ENG-08 and the production reference deployment.",
   "verification": "read-only"
  },
  {

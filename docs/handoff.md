@@ -19,64 +19,46 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-28: branch `claude/eager-knuth-smdpk4`, which is `claude/keen-volta-gl3nc2` (`c70c53a4`, on `main`
-`f3d2c420`) and this session's commits after it; no pull request (the maintainer has not asked for one). The push of this branch was refused by the session's permission layer, as the previous session's was: the commits are in the session's container until the maintainer pushes them.** Start a
-session at [`CLAUDE.md`](../CLAUDE.md), then [`docs/program/README.md`](program/README.md) §6. The outside review's
-packet, and which packages carry its items, is [`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md).
+**2026-11-29: branch `claude/eager-knuth-smdpk4`, pushed by the maintainer's instruction on 2026-11-29 at
+`ff4efa3d` (80 commits on `main`); the commits after it are this round's and are pushed when the maintainer says.
+No pull request and no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then
+[`program/README.md`](program/README.md) §6. The review's packet, and which packages carry each item:
+[`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md). What is open:
+[`backlog/register.json`](backlog/register.json) (`python3 scripts/check_backlog.py`), not this file.
 
-- **What this session added** (each commit's message has its evidence): FND-08 done (`mutants.toml` retired,
-  `--no-config` on every `cargo mutants`); X2-23 (a retry hint is not proof that a send was not accepted; this SDK's
-  `NOT_ACCEPTED` mark is, under the peer contract in `a2a_protocol_types::acceptance`) and X2-24 (`Profile::Production`
-  needs turn claims and a task store that lists its parked tasks); X2-25 (the live-peer client test leaves the
-  `mutation` profile and runs with its peer in `tck.yml`'s `third-party-peer` job); the review's three accepted
-  behaviour changes pinned by tests; D-3 to D-6 written out (triage §8a); ledger citations by impl header, not ordinal;
-  FND-13 `partial` (independent test legs with per-leg reports and a checker, Python provisioned on every platform,
-  `ci-debug.yml`, planned mutation shards with identity accounting, retried dependency resolution, `run_costs.py`);
-  enforcement instead of reminders (`scripts/commit.sh`, `.githooks/pre-commit` on the staged tree, preflight's
-  verdict file with an invocation id and source fingerprint, every tier's drift checked by any tier); local
-  mutation (`scripts/mutants/local.py`, infrastructure outcomes refused); ENG-04a's baseline
-  ([`program/evidence/11-complexity.md`](program/evidence/11-complexity.md)) and the refactor it pointed to
-  (`build()` 54 to 38, `55bf0089`); the 500-line rule's guidance (`CONTRIBUTING.md`).
-- **The maintainer's decisions of this round** (decision log below): X2-23 approved; X2-25 approved in principle and
-  built; D-3 to D-6 stay open.
-- **Fixed since, 2026-11-29:** X2-26 (`0ae0332a`: an ending recorded again after its replica died kept a new
-  delivery id; now derived; simulated and SIGKILL kill tests with a persistent outbox and audit) and X2-27 (the same
-  commit: a leased send is refused before work while 0.16.0 leases remain, **a decision taken under the review's R5
-  directive, for the maintainer to confirm**; an interrupted-upgrade test on PostgreSQL; ADR 0020's operator
-  procedure). `eac0d355`: a `--features postgres` clippy failure in `halted.rs`, five joined message strings and
-  their gate, preflight's single-feature clippy legs, no stale verdict after a refused run. Not run on these
-  commits: the preflight default tier (the disk was held by the mutation run).
-- **Verification of record** (Rust 1.100.0, PostgreSQL 16): `scripts/preflight.sh` default tier at `20f0cb15`, 6 of
-  6 gates (all features 8157 of 8157, no default features 8125 of 8125, each from its JUnit report; 539 doctests).
-  Since then, per commit: the server crate with all features 5204 of 5204 (`55bf0089`); clippy on the server with no,
-  default and all features. `cargo semver-checks` 0.51.0, types, client, server and sdk, all features, against
-  crates.io 0.16.0: 202 checks pass for each, no semver update required (API only; the behaviour changes are in the
-  CHANGELOG). Mutation, the final integrated diff (`origin/main...HEAD` at `11943756`): 557 mutants (types 20,
-  client 48, server 489, sdk 0, discovery 0); graded here: types 20 (18 caught, 2 unviable), client 48 (40 caught,
-  8 unviable, the baseline passing under the canonical profile), and of the server, the 31 of this session's own
-  diff before `3279dd06` closed its 7 survivors; the server's other 458 are for CI's incremental gate, not claimed
-  here. The `build()` refactor's own 32 mutants (`55bf0089`): a local run in progress when this was written, 19 graded (12 caught, 7 unviable, 0 missed); four of its builds hit a full disk and are owed a re-run, which `local.py` refuses to count until done. The commits after it (`0ae0332a`, `eac0d355`, `130240ed`) add mutants the 557 does not include: re-derive the denominator from the integrated diff.
-- **Not verified here:** Windows and macOS (no runner), every changed workflow on GitHub (no pull request: the legs,
-  `ci-debug.yml`, the mutation plan and account, the ITK retries, `third-party-peer`), `cargo-deny`, PostgreSQL other
-  than 16, the Java and Go TCK peers, and a rollback to 0.16.0 after the new release granted leases (unsupported).
-- **What is built of the plan:** count with `python3 docs/program/tools/plan_check.py . --next`, not from this file.
+- **This round** (each commit's message has its evidence, failing first): the review's source findings of
+  `ff4efa3d`, X3-1 to X3-7 (local mutation runs bound to a fingerprint of the source and admitted by measured disk;
+  no unviable grade without a compile error in its log, and a killed linker is the machine's; test identities, not
+  counts, with each leg's command checked; `commit.sh` refuses others' staged changes; the X2 and X3 findings in the
+  register with executed or read-only verification; the drain check fails closed under the strict profiles);
+  the maintainer's approved AA22-C20 (SSE parsing to WHATWG §9.2.6, a full queue lossless with a bounded, reported
+  overflow) and AA22-T5 with SPC-04 (unknown event kinds skipped, unknown enum values `ClientError::UnrecognizedValue`,
+  the types closed), AA22-C14's WebSocket frames, DOC-03 (the binding's RUSTSEC-2026-0459 waiver: documents
+  corrected, `package_binding.py --for-publish` refuses it until fixed or accepted); FND-05's register and checker;
+  FND-10 step 1 (this file split by rate of change).
+- **The maintainer's decisions of 2026-11-29:** AA22-C20 and AA22-T5 approved; NEW-f-4 stays partial (reuse
+  `HttpPushSender::with_allowed_hosts`; network policy is ENG-08's); DOC-03 as above; X2-23's conservative retry
+  kept; X2-27's direct-admission refusal approved. The log: [`decisions.md`](decisions.md).
+- **Verification of record** (Rust 1.100.0, PostgreSQL 16): preflight default tier last at `20f0cb15` (6 of 6
+  gates; 8157 and 8125 tests by identity, re-checked on 2026-11-29 with the new identity comparison). Since, per
+  change: the client crate 1610 of 1610 (`6efc60be`); the types crate 905 of 905; the server's lease, kill and
+  outbox tests with PostgreSQL; clippy on each changed crate under the feature sets CI checks. The `build()`
+  refactor's 32 mutants: 22 caught, 3 unviable with a compile error, 0 missed; 6 decided by the machine (4 a full
+  disk, 2 a killed linker), not re-run here, for CI's incremental gate.
+- **Not verified here:** the preflight default tier on this round's commits; Windows and macOS; every workflow on
+  GitHub (no run yet); `cargo-deny`; PostgreSQL other than 16; the Java and Go TCK peers; the fuzz targets; a
+  rollback to 0.16.0 after the new release granted leases (unsupported). The mutation denominator of the
+  integrated diff is to be re-derived (`cargo mutants --list --in-diff`), not the 557 of `11943756`.
+- **What is built of the plan:** `python3 docs/program/tools/plan_check.py . --next`, not this file.
 
 ### First, next
 
-1. The maintainer: push the branch; then CI without a pull request (`gh workflow run ci.yml --ref
-   claude/eager-knuth-smdpk4`), or a pull request with the `mutation-test` label at once. Commits are authored by the
-   maintainer with one sign-off and are not cryptographically signed.
-2. FND-13's hosted Accept checks: plant a failure in two `test` legs on a throwaway branch and see both reported;
-   read runs with `scripts/ci/run_costs.py`; a labelled pull request runs the mutation plan and account (and grades
-   the server's 489).
-3. The preflight default tier on `130240ed`, and confirm or reverse X2-27's direct-admission refusal.
-4. ENG-04's rest (fan-in, fan-out, cycles, API surface; ENG-04c) and the candidates in E11 (ENG-07's state machine,
-   ENG-08's transports and the pinned network copies).
-5. ENG-05: FND-05 (one register) and FND-10 (the changelog split, DEC-07); the handoff's *Next, in order*, *Waiting
-   on the maintainer* and *Open engineering* sections predate 2026-11-17 and belong in that register. Then ENG-07 to
-   ENG-17 through `plan_check.py --next`.
-6. Considered and not done: gating the test jobs on a cheap first job. A failed first job turns them *skipped*, and
-   whether branch protection counts a skipped required check as passing is a setting this session cannot read.
+1. The preflight default tier on the round's last commit, then the maintainer's push and a hosted run (a pull
+   request with the `mutation-test` label, or `gh workflow run ci.yml --ref claude/eager-knuth-smdpk4`). Commits
+   are the maintainer's, one sign-off, not cryptographically signed.
+2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
+3. ENG-07 from the lifecycle trace (terminal effects decided in one place), then ENG-04c, FND-10 steps 2 to 5,
+   ENG-08.
 
 ### Environment facts that still hold
 

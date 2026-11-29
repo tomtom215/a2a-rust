@@ -149,7 +149,7 @@ carried across languages.
 ## 4. Decisions
 
 **All fourteen were decided by the maintainer on 2026-11-25, each as recommended.** They are recorded in
-`docs/handoff.md`, *Decisions the maintainer made*, and in `status.json` under `decisions`. No package is
+`docs/decisions.md`, *Decisions the maintainer made*, and in `status.json` under `decisions`. No package is
 waiting on any of them: do not ask again. The third column is what was decided and why.
 
 A package still names its gates in `status.json`, so that a future decision can be added the same way: a

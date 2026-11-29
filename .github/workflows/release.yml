@@ -733,7 +733,7 @@ jobs:
 # ── Job 6b: The `a2a` CLI as release binaries (opt-in) ────────────────────────
 # Off until the maintainer sets the repository variable
 # PUBLISH_CLI_BINARIES=true: a new kind of public artifact is theirs to
-# decide on (handoff, "Decisions the maintainer made"). When on, each target
+# decide on (docs/decisions.md, "Decisions the maintainer made"). When on, each target
 # is built natively, archived with its SHA-256, given SLSA build provenance,
 # and attached to the GitHub release the job above created.
   cli-binaries:

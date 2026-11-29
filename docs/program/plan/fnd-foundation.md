@@ -287,8 +287,9 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Touch.** The files named; every script that reads them (`grep -rn 'handoff.md\|CHANGELOG.md' scripts
   .github book-tests` first, and list the hits in the pull request).
 - **Accept.** `scripts/run_workflow_job.py .github/workflows/ci.yml static-checks` passes.
-  `python3 scripts/check_release_tree.py self-test` exits 0. `wc -l docs/handoff.md` is at most 150. For each moved block, `git log --follow` on the new file
-  reaches the commit that wrote it.
+  `python3 scripts/check_release_tree.py self-test` exits 0. `wc -l docs/handoff.md` is at most 150. For each moved block, `git log --follow -M5% -C5%` on the new file
+  reaches the commit that wrote it (corrected 2026-11-29: a section moved out of a file is not a rename, so
+  plain `--follow`, which wants 50% similarity, stops at the move; `git blame -C -C` attributes its lines).
 - **Out of scope.** Rewriting any moved text.
 
 ## FND-11: Gate the rules that are written and unenforced

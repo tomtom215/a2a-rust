@@ -544,8 +544,8 @@
    ],
    "release": "none",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "partial",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: step 1 (be9ec195, the handoff 117 lines); steps 2 to 5 not done"
   },
   {
    "id": "FND-11",
