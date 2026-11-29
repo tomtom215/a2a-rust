@@ -20,7 +20,7 @@ only: when something here is done, delete it rather than annotating it.
 ## Now
 
 **2026-11-29: branch `claude/eager-knuth-smdpk4`. Pushed on the maintainer's instruction at `ff4efa3d`; the commits
-after it, to `def1c353`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
+after it, to `cd8d6514`, are local until the maintainer says to push. Two of them matter before any hosted run: at `ff4efa3d`
 CI's workspace clippy fails (`a2140519` fixes it) and so does its PostgreSQL job (`84167947`). No pull request and
 no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
 review's packet, and which packages carry each item:
@@ -39,7 +39,8 @@ review's packet, and which packages carry each item:
     RUSTSEC-2026-0459 waiver: documents corrected, `package_binding.py --for-publish` refuses it until fixed or
     accepted);
   - FND-05's register and checker; FND-10 step 1 (this file split by rate of change);
-  - devex: DVX-06 (`JsonRpcDispatcher` serves `/health`, `/ready`, `/load`, DEC-11), DVX-01
+  - devex: DVX-05 (`conformance::serve_on_loopback`; four examples no longer bind a probe, drop it and bind
+    again), DVX-06 (`JsonRpcDispatcher` serves `/health`, `/ready`, `/load`, DEC-11), DVX-01
     (`ServeReport::into_result`, returning `io::Result<()>` because `ServeReport` is `#[must_use]`, and the
     `check_dropped_serve.py` gate), DVX-10 in part (`AgentCard::with_bearer_auth`, a supplied store adopting the
     handler's metrics, the discovery crate's docs.rs metadata, the facade's sentence, two outgrown documents);
@@ -63,8 +64,8 @@ review's packet, and which packages carry each item:
   - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
     default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
     there (fixed in `a2140519`, both commands exiting 0 after);
-  - after it, per change: the server crate 5241 of 5241 (`39bc8096`'s tree, before two clippy rewrites
-    whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, every one of
+  - after it, per change: the server crate 5243 of 5243 (`cd8d6514`'s tree, before doc and panic-path
+    rewrites whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, every one of
     its 15 targets and 33 modules running at least one (with `PGSSLMODE=disable`: the local server accepts
     TLS and `statement_count` refuses it, see *Environment facts*); the in-repo TCK on debug builds against
     echo-agent and the SUT, JSON-RPC, REST and WebSocket 21 of 21 and gRPC 20 of 20 (`2a6ecd19`); the book's
