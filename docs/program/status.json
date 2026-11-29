@@ -250,8 +250,8 @@
    ],
    "release": "0.17",
    "breaking": false,
-   "status": "todo",
-   "landed": null
+   "status": "done",
+   "landed": "branch claude/eager-knuth-smdpk4, 2026-11-29: JsonRpcDispatcher answers /health, /ready, /load (tests/jsonrpc_probes.rs, 4 tests, 3 failing first); the in-repo TCK 21/21 on JSON-RPC against echo-agent and the SUT; the health-checks page corrected"
   },
   {
    "id": "DVX-07",

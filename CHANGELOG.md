@@ -87,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`JsonRpcDispatcher` answers `GET /health`, `GET /ready` and, with
+  `with_load_reporting()`, `GET /load`**, as `RestDispatcher` does (DEC-11).
+  A behaviour change on the wire: those paths were given a JSON-RPC error,
+  and the book told the reader to route them in front of the dispatcher.
+  JSON-RPC calls are `POST` on the base path and are unchanged.
 - **`Profile::Production` needs a lease store that serves the claim reaper**
   (register X2-22). New: `LeaseStore::serves_the_reaper()`, defaulted to
   `false`, `true` on the three stores this crate ships. The profile requires
