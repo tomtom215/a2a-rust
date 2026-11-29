@@ -16,10 +16,18 @@ shards it can resume, and accounts for every mutant the diff selects:
 1. lists the diff's mutants with the CI flags and plans them
    (scripts/mutants/incremental.py);
 2. runs `cargo mutants --shard K/N --sharding round-robin` into
-   DIR/shard-K, one shard at a time, after checking G GB are free (default
-   12: a server mutant's build copy and target); a shard whose
-   `outcomes.json` grades all it selected is kept, so a second invocation
-   resumes where the first stopped;
+   DIR/shard-K, one shard at a time. A shard starts only with the disk its
+   crate's workers need free: per worker, PER_WORKER_GB (~17 GB a server
+   worker) or what a run here measured (DIR/measured.json, the larger),
+   times --jobs, plus a margin, and at least G; a refusal names the build
+   copies a killed run left behind. While it runs, a shard is stopped once
+   less than FLOOR_GB is free, and nothing it graded is kept: the full disk
+   would decide the rest (until 2026-11-29 two server workers started with
+   12 GB, and the disk filled again). A shard is kept, so a second
+   invocation resumes, only when its `outcomes.json` grades all it selected
+   and its fingerprint (the tree, untracked files, the diff, the lockfile,
+   the toolchain and tools, the flags, the tests' environment) is today's: a
+   changed test leaves every mutant's identity as it was;
 3. accounts for every listed mutant (incremental.py account), which also
    refuses an outcome a full disk or a shared lock decided.
 
@@ -39,8 +47,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import hashlib
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import incremental  # noqa: E402
 
@@ -48,9 +59,91 @@ CI_FLAGS = ["--no-config", "--all-features"]
 TEST_FLAGS = ["--test-tool=nextest", "--profile=mutants", "--", "--profile", "mutation", "--run-ignored", "all"]
 
 
-def shard_done(d: Path) -> bool:
-    """Whether shard directory `d` holds a run that graded all it selected."""
+# What one worker of a crate's mutation run takes on disk: the build copy of
+# the tree and its target directory. Measured here: ~17 GB a server worker
+# (docs/handoff.md, environment facts; two need ~40 GB with the margin). The
+# other crates build a fraction of it. A larger use measured by a run on this
+# machine (`measured.json` in the output directory) replaces the estimate.
+PER_WORKER_GB = {"a2a-protocol-server": 17}
+PER_WORKER_GB_DEFAULT = 4
+MARGIN_GB = 6
+# Below this much free, a running shard is stopped: what it would grade next
+# the full disk would decide (2026-11-28 and -29: unviable, a linker killed).
+FLOOR_GB = 2
+
+
+def fingerprint(diff: Path, crate: str, shards: int, jobs: int) -> str:
+    """The source and configuration a shard's grades are of: the tree (HEAD's,
+    what is uncommitted, and every untracked file), the diff, the lockfile
+    with them, the toolchain and tools, the flags, and the environment the
+    tests read. A shard is kept only for the same fingerprint: a changed
+    test can leave every mutant's identity as it was (2026-11-29 review)."""
+    h = hashlib.sha256()
+
+    def add(*parts: object) -> None:
+        for part in parts:
+            data = part if isinstance(part, bytes) else str(part).encode()
+            h.update(len(data).to_bytes(8, "big") + data)
+
+    def out(*cmd: str) -> bytes:
+        try:
+            return subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=120).stdout
+        except (OSError, subprocess.SubprocessError):
+            return b"unavailable"
+
+    add(out("git", "rev-parse", "HEAD^{tree}"), out("git", "diff", "HEAD", "--binary"))
+    for name in sorted(out("git", "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
+        if name:
+            path = ROOT / name.decode(errors="replace")
+            add(name, path.read_bytes() if path.is_file() else b"")
+    add(diff.read_bytes() if diff.is_file() else b"no diff", crate, shards, jobs, CI_FLAGS, TEST_FLAGS)
+    add(out("rustc", "-V"), out("cargo", "mutants", "--version"), out("cargo", "nextest", "--version"))
+    for var in sorted(os.environ):
+        if var.startswith(("A2A_", "PG", "RUST", "CARGO_")) and var not in ("CARGO_TARGET_DIR",):
+            add(var, os.environ[var])
+    return h.hexdigest()
+
+
+def needs_gb(crate: str, jobs: int, out: Path) -> float:
+    """What a shard of `crate` at `jobs` workers needs free to start."""
+    per = PER_WORKER_GB.get(crate, PER_WORKER_GB_DEFAULT)
+    try:
+        per = max(per, float(json.loads((out / "measured.json").read_text(encoding="utf-8")).get(crate, 0)))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return per * jobs + MARGIN_GB
+
+
+def leftovers() -> list[Path]:
+    """Build copies a killed run left behind: each holds what a worker took."""
+    return sorted(Path(tempfile.gettempdir()).glob("cargo-mutants-*.tmp"))
+
+
+def watch(proc, free, floor_gb: float, where: Path, interval: float = 5.0) -> tuple[bool, float]:
+    """Waits for `proc`, stopping it once less than `floor_gb` is free:
+    (whether it was stopped, the least free it saw, in bytes)."""
+    least = float("inf")
+    while proc.poll() is None:
+        now = free(where)
+        least = min(least, now)
+        if now < floor_gb * 2**30:
+            proc.kill()
+            proc.wait()
+            return True, least
+        time.sleep(interval)
+    return False, least
+
+
+def shard_done(d: Path, want: str | None = None) -> bool:
+    """Whether shard directory `d` holds a run that graded all it selected,
+    of the source and configuration fingerprinted `want`."""
     out = d / "mutants.out"
+    if want is not None:
+        try:
+            if (d / "fingerprint").read_text(encoding="utf-8").strip() != want:
+                return False
+        except OSError:
+            return False
     try:
         outcomes = json.loads((out / "outcomes.json").read_text(encoding="utf-8"))["outcomes"]
         selected = len(json.loads((out / "mutants.json").read_text(encoding="utf-8")))
@@ -62,7 +155,7 @@ def shard_done(d: Path) -> bool:
 
 
 def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: float,
-        runner=subprocess.run, free=lambda p: shutil.disk_usage(p).free) -> int:
+        runner=subprocess.run, free=lambda p: shutil.disk_usage(p).free, fingerprint=fingerprint) -> int:
     if jobs > 1 and os.environ.get("CARGO_TARGET_DIR"):
         print("local: refused: CARGO_TARGET_DIR is set and --jobs > 1; the workers would share one "
               "target directory and block on its lock", file=sys.stderr)
@@ -79,23 +172,53 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
     print(f"local: {len(mutants)} mutant(s) in the diff of {crate}, {shards} shard(s)")
     if not mutants:
         return 0
+    want = fingerprint(diff, crate, shards, jobs)
     skipped = []
     for k in range(shards):
         d = out / f"shard-{k}"
-        if shard_done(d):
-            print(f"local: shard {k}/{shards}: kept, already graded")
+        if shard_done(d, want):
+            print(f"local: shard {k}/{shards}: kept, already graded of this source")
             continue
-        if free(out) < min_free * 2**30:
-            print(f"local: shard {k}/{shards}: NOT RUN, less than {min_free} GB free")
+        need = max(min_free, needs_gb(crate, jobs, out))
+        before = free(out)
+        if before < need * 2**30:
+            stale = leftovers()
+            print(f"local: shard {k}/{shards}: NOT RUN, {before / 2**30:.1f} GB free and {jobs} worker(s) "
+                  f"of {crate} need {need:.0f} GB"
+                  + (f"; {len(stale)} build cop(ies) a killed run left: {', '.join(map(str, stale))}"
+                     if stale else ""))
             skipped.append(k)
             continue
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         cmd = ["cargo", "mutants", "--in-diff", str(diff), "-p", crate, *CI_FLAGS, "--output", str(d),
                "--shard", f"{k}/{shards}", "--sharding", "round-robin", "--jobs", str(jobs), *TEST_FLAGS]
+        stopped, least = False, float("inf")
         with open(d / "run.log", "w", encoding="utf-8") as log:
-            runner(cmd, stdout=log, stderr=subprocess.STDOUT)
-        print(f"local: shard {k}/{shards}: run, {'complete' if shard_done(d) else 'INCOMPLETE'}")
+            if runner is subprocess.run:
+                proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+                stopped, least = watch(proc, free, FLOOR_GB, out)
+            else:
+                runner(cmd, stdout=log, stderr=subprocess.STDOUT)
+        if least != float("inf"):
+            used = max(0.0, (before - least) / 2**30 / max(1, jobs))
+            measured = {}
+            try:
+                measured = json.loads((out / "measured.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            measured[crate] = round(max(float(measured.get(crate, 0)), used), 1)
+            (out / "measured.json").write_text(json.dumps(measured, indent=1), encoding="utf-8")
+        if stopped:
+            print(f"local: shard {k}/{shards}: STOPPED, less than {FLOOR_GB} GB free: nothing it graded is kept")
+            shutil.rmtree(d / "mutants.out", ignore_errors=True)
+            skipped.append(k)
+            continue
+        # Bound to the source it ran against; a tree that changed while it
+        # ran leaves the shard unkept.
+        if fingerprint(diff, crate, shards, jobs) == want:
+            (d / "fingerprint").write_text(want + "\n", encoding="utf-8")
+        print(f"local: shard {k}/{shards}: run, {'complete' if shard_done(d, want) else 'INCOMPLETE'}")
     problems, tally = incremental.account(expected, out)
     for p in problems:
         print(f"local: {p}")
@@ -126,13 +249,15 @@ def self_test() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "o"
-        if run(Path("d.diff"), "p", 1, 1, out, 0, runner=fake) != 0:
+        roomy = {"free": lambda p: 100 * 2**30, "fingerprint": lambda *a: "same"}
+        if run(Path("d.diff"), "p", 1, 1, out, 0, runner=fake, **roomy) != 0:
             failures.append("a clean run did not pass")
         n = len(calls)
-        if run(Path("d.diff"), "p", 1, 1, out, 0, runner=fake) != 0 or len(calls) != n + 1:
+        if run(Path("d.diff"), "p", 1, 1, out, 0, runner=fake, **roomy) != 0 or len(calls) != n + 1:
             failures.append("a second run did not resume (it ran the shard again)")
         out2 = Path(tmp) / "o2"
-        if run(Path("d.diff"), "p", 2, 1, out2, 99, runner=fake, free=lambda p: 0) != 3:
+        if run(Path("d.diff"), "p", 2, 1, out2, 99, runner=fake, free=lambda p: 0,
+               fingerprint=lambda *a: "same") != 3:
             failures.append("a run with no disk was not INCOMPLETE")
         run_cmd = next(c for c in calls if "--shard" in c)
         for flag in ("--no-config", "--all-features", "--profile=mutants", "mutation"):
@@ -140,20 +265,58 @@ def self_test() -> int:
                 failures.append(f"the shard command lacks {flag}: {run_cmd}")
         os.environ["CARGO_TARGET_DIR"] = tmp
         try:
-            if run(Path("d.diff"), "p", 1, 2, Path(tmp) / "o3", 0, runner=fake) != 2:
+            if run(Path("d.diff"), "p", 1, 2, Path(tmp) / "o3", 0, runner=fake, **roomy) != 2:
                 failures.append("a shared target directory with two jobs was not refused")
         finally:
             del os.environ["CARGO_TARGET_DIR"]
+        # 2026-11-29 review, item 1: a shard is kept only for the source it
+        # graded. The catching test changed: the shard runs again.
+        out4 = Path(tmp) / "o4"
+        run(Path("d.diff"), "p", 1, 1, out4, 0, runner=fake, free=roomy["free"], fingerprint=lambda *a: "tests-v1")
+        n = len(calls)
+        run(Path("d.diff"), "p", 1, 1, out4, 0, runner=fake, free=roomy["free"], fingerprint=lambda *a: "tests-v2")
+        if len(calls) != n + 2:
+            failures.append("a shard graded against other tests was kept")
+        # Item 2: admission by crate, workers and measured use. A server
+        # worker needs ~17 GB: two do not fit in 30 GB free; they do in 45.
+        gb = 2**30
+        out5 = Path(tmp) / "o5"
+        same = {"fingerprint": lambda *a: "same"}
+        if run(Path("d.diff"), "a2a-protocol-server", 1, 2, out5, 0, runner=fake, free=lambda p: 30 * gb,
+               **same) != 3:
+            failures.append("two server workers were admitted with 30 GB free")
+        if run(Path("d.diff"), "a2a-protocol-server", 1, 2, Path(tmp) / "o6", 0, runner=fake,
+               free=lambda p: 45 * gb, **same) != 0:
+            failures.append("two server workers were refused with 45 GB free")
+        (out5 / "measured.json").write_text(json.dumps({"a2a-protocol-server": 25}))
+        if run(Path("d.diff"), "a2a-protocol-server", 1, 2, out5, 0, runner=fake, free=lambda p: 45 * gb,
+               **same) != 3:
+            failures.append("a measured 25 GB a worker did not raise what two need above 45 GB")
+        # And the disk filling during a shard stops it, instead of grading
+        # what the full disk decided.
+        class Proc:
+            killed = False
+            def poll(self):
+                return 0 if self.killed else None
+            def kill(self):
+                self.killed = True
+            def wait(self, timeout=None):
+                return 0
+        proc = Proc()
+        killed, _ = watch(proc, free=lambda p: 1 * gb, floor_gb=2, where=Path(tmp), interval=0)
+        if not killed or not proc.killed:
+            failures.append("a shard was not stopped when the disk fell below the floor")
+    total = 10
     for f in failures:
         print(f"local self-test FAIL: {f}")
-    print(f"local self-test: {5 - min(5, len(failures))} of 5 passed")
+    print(f"local self-test: {total - min(total, len(failures))} of {total} passed")
     return 1 if failures else 0
 
 
 def main(argv: list[str]) -> int:
     if argv == ["--self-test"]:
         return self_test()
-    opts = {"--shards": "1", "--jobs": "2", "--out": "target/mutants-local", "--min-free-gb": "12"}
+    opts = {"--shards": "1", "--jobs": "2", "--out": "target/mutants-local", "--min-free-gb": "0"}
     it, diff, crate = iter(argv), None, None
     try:
         for a in it:

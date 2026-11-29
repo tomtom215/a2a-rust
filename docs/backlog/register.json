@@ -41,7 +41,8 @@
    "by": "FND-05 re-check"
   },
   "note": "turn_claims/upgrade.rs plays a v0.15.0 replica's statements against a new one on PostgreSQL (ignored, run by the named ci.yml step); the support-matrix row '0.15 | 0.16, PostgreSQL data' still says audit/push-config and rollback are not rehearsed.",
-  "remains": "PostgreSQL 0.15->0.16 for the audit, push-config and other non-task stores is not rehearsed; a PostgreSQL rollback is not rehearsed (support matrix says both 'not rehearsed'). The rolling two-version deployment is covered for tasks and turn claims only."
+  "remains": "PostgreSQL 0.15->0.16 for the audit, push-config and other non-task stores is not rehearsed; a PostgreSQL rollback is not rehearsed (support matrix says both 'not rehearsed'). The rolling two-version deployment is covered for tasks and turn claims only.",
+  "verification": "read-only"
  },
  {
   "id": "CI1",
@@ -66,7 +67,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. 270 targeted macOS runs reproduced nothing. Close rule recorded: find the cause, or close with the count of green macOS runs. Blocks: ci_evidence gate refuses a tag while main is red (N13)."
+  "note": "AS-DOCUMENTED. 270 targeted macOS runs reproduced nothing. Close rule recorded: find the cause, or close with the count of green macOS runs. Blocks: ci_evidence gate refuses a tag while main is red (N13).",
+  "verification": "read-only"
  },
  {
   "id": "E1",
@@ -108,7 +110,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read the profile docs and builder checks: the journal is listed as unseen in DURABLE_UNSEEN and RegulatedData only requires declarations (pinned by each_external_control_must_be_declared); nothing checks the journal. Recorded as partial with needs_decision; the remainder is a decision.",
-  "remains": "Profile::RegulatedData/DurableProduction cannot check a tool loop's step journal: the journal belongs to the executor and the builder never sees it; whether to make it visible to the builder is a maintainer decision (ROADMAP After 0.16.0, Security item 2). Declared external controls are carried as declared, not verified, by design."
+  "remains": "Profile::RegulatedData/DurableProduction cannot check a tool loop's step journal: the journal belongs to the executor and the builder never sees it; whether to make it visible to the builder is a maintainer decision (ROADMAP After 0.16.0, Security item 2). Declared external controls are carried as declared, not verified, by design.",
+  "verification": "read-only"
  },
  {
   "id": "E6",
@@ -155,7 +158,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read deny.toml/osv-scanner.toml history comments (waiver ended 2026-11-25/26) and Cargo.lock (libsqlite3-sys 0.40.0); the slimrpc binding keeps the waiver. Scorecard alert state is not readable here.",
-  "remains": "Scorecard Code-Review and Branch-Protection are repository settings (G1), the maintainer's. The Vulnerabilities alert's cause in the workspace is gone (lockfile holds libsqlite3-sys 0.40, waiver removed from deny.toml and osv-scanner.toml), but bindings/a2a-protocol-slimrpc still waives RUSTSEC-2026-0459; whether alert #125 is closed cannot be read from a session."
+  "remains": "Scorecard Code-Review and Branch-Protection are repository settings (G1), the maintainer's. The Vulnerabilities alert's cause in the workspace is gone (lockfile holds libsqlite3-sys 0.40, waiver removed from deny.toml and osv-scanner.toml), but bindings/a2a-protocol-slimrpc still waives RUSTSEC-2026-0459; whether alert #125 is closed cannot be read from a session.",
+  "verification": "read-only"
  },
  {
   "id": "R3",
@@ -195,7 +199,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Checked extend_hold in the three outboxes and its contract test (live-writer half, added in 839dde5f); the dead or paused writer without claims is still settled only after the hold, as ADR 0037 item 4 'What remains' says. Recorded partial is right.",
-  "remains": "A live writer keeps its reservation (PushOutbox::extend_hold), but a writer that is paused (not dead) longer than the hold, with no turn claim to fence it, and then commits and dies before recording afresh still loses that one delivery; without turn claims a stopped replica's reservations wait the whole hold (150 s). The other cases ADR 0037 lists under 'What it does not cover' (a store with no event log or an outbox with no reservations keep the after-the-store write; nothing durable while the outbox is down; a reused position told apart only by comparing events; a wrapping outbox must forward every method) are not built."
+  "remains": "A live writer keeps its reservation (PushOutbox::extend_hold), but a writer that is paused (not dead) longer than the hold, with no turn claim to fence it, and then commits and dies before recording afresh still loses that one delivery; without turn claims a stopped replica's reservations wait the whole hold (150 s). The other cases ADR 0037 lists under 'What it does not cover' (a store with no event log or an outbox with no reservations keep the after-the-store write; nothing durable while the outbox is down; a reused position told apart only by comparing events; a wrapping outbox must forward every method) are not built.",
+  "verification": "read-only"
  },
  {
   "id": "A3",
@@ -231,7 +236,8 @@
    "by": "FND-05 re-check"
   },
   "note": "audit/mod.rs still says the wait is bounded memory and records in the spool are lost on a crash; AuditedPolicy writes a pre-call record (tested) and nothing after the tool returns.",
-  "remains": "The required-audit spool of refused records is memory (a process that dies with records in it loses them); no durable spool. No result record is written after a tool call ran: AuditedPolicy records tool.action only before the call."
+  "remains": "The required-audit spool of refused records is memory (a process that dies with records in it loses them); no durable spool. No result record is written after a tool call ran: AuditedPolicy records tool.action only before the call.",
+  "verification": "read-only"
  },
  {
   "id": "S1",
@@ -270,7 +276,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Journal has resume points, pins, receipts, fencing and approvals; the reaper module doc says failed, not resubmitted; the only kill-and-resume test needs a llama-server and uses one process over one SQLite file.",
-  "remains": "Nothing begins an orphaned run again: the claims reaper ends it failed/transient by design and resume happens only if a caller resends under the same key; compensation is not built (journal/mod.rs says so); no two-replica or two-process journal test (only same-file SQLite resume in a live-model test and single-process contract tests)."
+  "remains": "Nothing begins an orphaned run again: the claims reaper ends it failed/transient by design and resume happens only if a caller resends under the same key; compensation is not built (journal/mod.rs says so); no two-replica or two-process journal test (only same-file SQLite resume in a live-model test and single-process contract tests).",
+  "verification": "read-only"
  },
  {
   "id": "S2",
@@ -296,7 +303,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: no digest, manifest or pin code under crates/a2a-protocol-server/src/skills (git grep finds only the spec-snapshot date)."
+  "note": "VERIFIED open: no digest, manifest or pin code under crates/a2a-protocol-server/src/skills (git grep finds only the spec-snapshot date).",
+  "verification": "read-only"
  },
  {
   "id": "S3",
@@ -321,7 +329,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: no fleet quota type in crates/*/src. Decision sentence (ROADMAP:95-96): \"S3, a fleet-wide inference quota, needs a decision first.\""
+  "note": "VERIFIED open: no fleet quota type in crates/*/src. Decision sentence (ROADMAP:95-96): \"S3, a fleet-wide inference quota, needs a decision first.\"",
+  "verification": "read-only"
  },
  {
   "id": "S4",
@@ -346,7 +355,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED not examined: the register note is \"Not examined this session\". A lost-export counter (a2a.telemetry.export.failed) exists in counting.rs:101-116, but it is reported through the same pipeline, so \"independent\" visibility and the qualification run remain to be established."
+  "note": "VERIFIED not examined: the register note is \"Not examined this session\". A lost-export counter (a2a.telemetry.export.failed) exists in counting.rs:101-116, but it is reported through the same pipeline, so \"independent\" visibility and the qualification run remain to be established.",
+  "verification": "read-only"
  },
  {
   "id": "S5",
@@ -383,7 +393,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read the machine-readable block: R1-R4 and C1-C5 measured at ba335f90, the rest listed under not_measured. No measurement artifact exists for the listed rows.",
-  "remains": "measured-limits block not_measured still lists R5, R6, R7, F1, F2-F5, L2, L5, any second replica, any PostgreSQL or SQLite store, any binding but JSON-RPC (F1's first half measured, row kept unmeasured)."
+  "remains": "measured-limits block not_measured still lists R5, R6, R7, F1, F2-F5, L2, L5, any second replica, any PostgreSQL or SQLite store, any binding but JSON-RPC (F1's first half measured, row kept unmeasured).",
+  "verification": "read-only"
  },
  {
   "id": "S6",
@@ -425,7 +436,8 @@
    "by": "FND-05 re-check"
   },
   "note": "release.yml ci-evidence job (N13, 3f6be5f7) now ties the tag to a green ci.yml run, which narrows 'runs no test suite'; signing of the manifest itself is not done.",
-  "remains": "The evidence JSONs are uploaded with the release but not attested or signed on their own (attest-build-provenance subject-path is *.crate only; SHA256SUMS covers *.crate only). The manifest still runs only static gates (--run-gates); test-suite evidence comes from ci_evidence.py checking that ci.yml concluded success for the tagged commit, not from a run inside the release."
+  "remains": "The evidence JSONs are uploaded with the release but not attested or signed on their own (attest-build-provenance subject-path is *.crate only; SHA256SUMS covers *.crate only). The manifest still runs only static gates (--run-gates); test-suite evidence comes from ci_evidence.py checking that ci.yml concluded success for the tagged commit, not from a run inside the release.",
+  "verification": "read-only"
  },
  {
   "id": "G1",
@@ -450,7 +462,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (a repository setting; not checkable from the tree). Decision sentence (ROADMAP:124-125): \"[decision] Protect main with reviews ... A repository setting, the maintainer's.\" Constraint (handoff:593-596): a rule needs github-actions as a bypass actor because the benchmark workflow pushes to main, and Code-Review wants a second approver with one maintainer."
+  "note": "AS-DOCUMENTED (a repository setting; not checkable from the tree). Decision sentence (ROADMAP:124-125): \"[decision] Protect main with reviews ... A repository setting, the maintainer's.\" Constraint (handoff:593-596): a rule needs github-actions as a bypass actor because the benchmark workflow pushes to main, and Code-Review wants a second approver with one maintainer.",
+  "verification": "read-only"
  },
  {
   "id": "X-07",
@@ -474,7 +487,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: needs a build of a2a-rs and a harness."
+  "note": "AS-DOCUMENTED: needs a build of a2a-rs and a harness.",
+  "verification": "read-only"
  },
  {
   "id": "W2-hostile-3",
@@ -510,7 +524,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The completion landed in da17606c and is tested; the staleness threshold and tick interval in Reaper::look/finish_ended are unchanged, so the latency the row is about is not shortened. No test bounds the latency below three lifetimes.",
-  "remains": "The reaper does complete a finished task's ending (Reaper::finish_ended), but only once the claim is stale (expired plus one more TTL, via ended_unreleased(claims.ttl)) and at the reaper's next tick, so still about three claim lifetimes (42-44 s at the 15 s default); a handler without turn claims has no completion at all. Shortening it ([0.17]) is not done."
+  "remains": "The reaper does complete a finished task's ending (Reaper::finish_ended), but only once the claim is stale (expired plus one more TTL, via ended_unreleased(claims.ttl)) and at the reaper's next tick, so still about three claim lifetimes (42-44 s at the 15 s default); a handler without turn claims has no completion at all. Shortening it ([0.17]) is not done.",
+  "verification": "read-only"
  },
  {
   "id": "X-10",
@@ -538,7 +553,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open at HEAD: persisting() gives up after store_write_retry (30 s), the status is reverted in memory and Outcome::StoreFailed returned; nothing re-queues it. Register README names it the row closest to blocking 0.16.0. Candidates recorded (neither built): a breaker after one write used the whole budget, and a direct store write of the failure (handoff:691-693). Aliases: KL-20, ROADMAP antipattern 7."
+  "note": "VERIFIED open at HEAD: persisting() gives up after store_write_retry (30 s), the status is reverted in memory and Outcome::StoreFailed returned; nothing re-queues it. Register README names it the row closest to blocking 0.16.0. Candidates recorded (neither built): a breaker after one write used the whole budget, and a direct store write of the failure (handoff:691-693). Aliases: KL-20, ROADMAP antipattern 7.",
+  "verification": "read-only"
  },
  {
   "id": "E-F25",
@@ -568,7 +584,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open at HEAD: cancel_task.rs:147-163 writes save_status_delta(Canceled) after a throwaway writer; no event-log append. Aliases: X-11, KL-02. Severity \"low\" is from the 2026-11-01 triage (e.json:354); the 2026-11-11 review states none. ADR 0057 names the step; ROADMAP:184 says ADR 0057 itself repeats a stale sentence (\"the reaper writes no event\")."
+  "note": "VERIFIED open at HEAD: cancel_task.rs:147-163 writes save_status_delta(Canceled) after a throwaway writer; no event-log append. Aliases: X-11, KL-02. Severity \"low\" is from the 2026-11-01 triage (e.json:354); the 2026-11-11 review states none. ADR 0057 names the step; ROADMAP:184 says ADR 0057 itself repeats a stale sentence (\"the reaper writes no event\").",
+  "verification": "read-only"
  },
  {
   "id": "X-13",
@@ -592,7 +609,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Decision sentence (ROADMAP:175): \"[decision] MSRV 1.94 against 1.85 (X-13)\". STABILITY.md:215 also requires the MSRV to be stable six months before 1.0."
+  "note": "Decision sentence (ROADMAP:175): \"[decision] MSRV 1.94 against 1.85 (X-13)\". STABILITY.md:215 also requires the MSRV to be stable six months before 1.0.",
+  "verification": "read-only"
  },
  {
   "id": "X-14",
@@ -619,7 +637,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (docs/sdk-comparison-2026-11-11.md). Aliases: KL-03, swarm-orchestration G4. handoff:459 asked whether to close it before the tag; the tag shipped, so that question is moot."
+  "note": "AS-DOCUMENTED (docs/sdk-comparison-2026-11-11.md). Aliases: KL-03, swarm-orchestration G4. handoff:459 asked whether to close it before the tag; the tag shipped, so that question is moot.",
+  "verification": "read-only"
  },
  {
   "id": "X-15",
@@ -642,7 +661,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "X-16",
@@ -668,7 +688,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time."
+  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time.",
+  "verification": "read-only"
  },
  {
   "id": "X-17",
@@ -694,7 +715,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: tools/a2a-cli is publish = false. Binaries wait on vars.PUBLISH_CLI_BINARIES. \"The maintainer decided on 2026-10-08 that this is theirs to turn on\" (ROADMAP:1387)."
+  "note": "VERIFIED: tools/a2a-cli is publish = false. Binaries wait on vars.PUBLISH_CLI_BINARIES. \"The maintainer decided on 2026-10-08 that this is theirs to turn on\" (ROADMAP:1387).",
+  "verification": "read-only"
  },
  {
   "id": "X-18",
@@ -719,7 +741,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED partly open: the CLI README has a Telemetry section (OTLP only when OTEL_EXPORTER_OTLP_ENDPOINT is set; \"Unset ... nothing is sent\"), but no explicit no-usage-telemetry statement and no redaction statement were found there."
+  "note": "VERIFIED partly open: the CLI README has a Telemetry section (OTLP only when OTEL_EXPORTER_OTLP_ENDPOINT is set; \"Unset ... nothing is sent\"), but no explicit no-usage-telemetry statement and no redaction statement were found there.",
+  "verification": "read-only"
  },
  {
   "id": "X-19",
@@ -745,7 +768,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. \"each is a format or protocol change. A coverage check of the audit chain against the event log is the cheapest first step\". Alias: KL-22; overlaps handoff Privacy and Control map (GDPR-15-20, AIA-14-4e, CRA-AI-I-2e)."
+  "note": "AS-DOCUMENTED. \"each is a format or protocol change. A coverage check of the audit chain against the event log is the cheapest first step\". Alias: KL-22; overlaps handoff Privacy and Control map (GDPR-15-20, AIA-14-4e, CRA-AI-I-2e).",
+  "verification": "read-only"
  },
  {
   "id": "X-21",
@@ -769,7 +793,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Not a code finding. Not named in ROADMAP \"After 0.16.0\"."
+  "note": "Not a code finding. Not named in ROADMAP \"After 0.16.0\".",
+  "verification": "read-only"
  },
  {
   "id": "X-22",
@@ -796,7 +821,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: itk.yml and itk-nightly.yml float \"main\"; acts.yml pins a commit. Decision sentence (ROADMAP:46-47): \"Decide whether itk.yml pins a revision (X-22).\""
+  "note": "VERIFIED: itk.yml and itk-nightly.yml float \"main\"; acts.yml pins a commit. Decision sentence (ROADMAP:46-47): \"Decide whether itk.yml pins a revision (X-22).\"",
+  "verification": "read-only"
  },
  {
   "id": "A13",
@@ -844,7 +870,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The front-page block now runs `kubectl create secret generic deploy-agent-db` before `kubectl apply`, and the manifest names the GHCR image release.yml pushes, with imagePullPolicy IfNotPresent; the README.md 0.0.0.0 wording is corrected too. Documentation/release item; that the 0.16.0 image actually exists on GHCR was not checked (no network)."
+  "note": "The front-page block now runs `kubectl create secret generic deploy-agent-db` before `kubectl apply`, and the manifest names the GHCR image release.yml pushes, with imagePullPolicy IfNotPresent; the README.md 0.0.0.0 wording is corrected too. Documentation/release item; that the 0.16.0 image actually exists on GHCR was not checked (no network).",
+  "verification": "read-only"
  },
  {
   "id": "A15",
@@ -883,7 +910,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Pool sizes (task and now push, DATABASE_PUSH_POOL_SIZE) are configurable and a non-ignored test ties them to the pools the stores open; readiness() at HEAD still runs only sync_halts, pre_partition_leases and task_store_health.",
-  "remains": "HandlerIntrospection readiness still checks only the task store (task_store_health); PushConfigStore has no health method, so a failing push-config pool is invisible to /ready. The two stores still open two pools rather than sharing one."
+  "remains": "HandlerIntrospection readiness still checks only the task store (task_store_health); PushConfigStore has no health method, so a failing push-config pool is invisible to /ready. The two stores still open two pools rather than sharing one.",
+  "verification": "read-only"
  },
  {
   "id": "A26",
@@ -918,7 +946,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The mitigation is in the manifest (05263fe4); no measurement is recorded in the tree and docs/handoff.md still lists A26's memory effect as unmeasured. No test.",
-  "remains": "The manifest now sets TOKIO_WORKER_THREADS=2 and _RJEM_MALLOC_CONF=narenas:2,background_thread:true, but the memory effect on a many-core node under a 256Mi limit has not been measured (the triage's probe), and nothing tests that the settings take effect."
+  "remains": "The manifest now sets TOKIO_WORKER_THREADS=2 and _RJEM_MALLOC_CONF=narenas:2,background_thread:true, but the memory effect on a many-core node under a 256Mi limit has not been measured (the triage's probe), and nothing tests that the settings take effect.",
+  "verification": "read-only"
  },
  {
   "id": "A27",
@@ -961,7 +990,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "AGENT_VERSION is read at startup (falls back to CARGO_PKG_VERSION, whitespace refused), baked in by the Dockerfile build arg; the unit test asserts all three cases and deploy.yml checks the built image's card carries the build arg."
+  "note": "AGENT_VERSION is read at startup (falls back to CARGO_PKG_VERSION, whitespace refused), baked in by the Dockerfile build arg; the unit test asserts all three cases and deploy.yml checks the built image's card carries the build arg.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-a-l-1",
@@ -999,7 +1029,8 @@
    "by": "FND-05 re-check"
   },
   "note": "deploy-agent now sweeps terminal tasks hourly via PostgresTaskStore::purge_expired (default 168 h); the config parsing is tested, but the deletion test is ignored and not in CI (grep of workflows and run_postgres_suites.py).",
-  "remains": "The PostgreSQL sweep test the_sweep_deletes_finished_tasks_and_keeps_running_ones is #[ignore]d and no CI job runs deploy-agent's ignored tests (scripts/run_postgres_suites.py covers only a2a-protocol-server); nothing tests that main() spawns retention::run."
+  "remains": "The PostgreSQL sweep test the_sweep_deletes_finished_tasks_and_keeps_running_ones is #[ignore]d and no CI job runs deploy-agent's ignored tests (scripts/run_postgres_suites.py covers only a2a-protocol-server); nothing tests that main() spawns retention::run.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-a-l-3",
@@ -1039,7 +1070,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The manifest now explains the Mozilla-roots fallback and carries a commented ConfigMap volume and mount with the matching sslrootcert path; the README points to it. Documentation item; the commented block is not validated by kubeconform."
+  "note": "The manifest now explains the Mozilla-roots fallback and carries a commented ConfigMap volume and mount with the matching sslrootcert path; the README points to it. Documentation item; the commented block is not validated by kubeconform.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-a-l-4a",
@@ -1078,7 +1110,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "deploy.yml runs on every pull request and push to main with no path filter: it builds the Dockerfile's stages, runs the image to healthy and stops it, and kubeconform -strict validates the manifests. The 'test' is a CI job, not a test fn."
+  "note": "deploy.yml runs on every pull request and push to main with no path filter: it builds the Dockerfile's stages, runs the image to healthy and stops it, and kubeconform -strict validates the manifests. The 'test' is a CI job, not a test fn.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-a-l-4b",
@@ -1118,7 +1151,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Dependabot now refreshes the deploy-agent base-image digests weekly; the runtime layer installs no Debian packages at all (CA store copied from the pinned build image), so the apt-get-upgrade half is moot. Configuration item, no test."
+  "note": "Dependabot now refreshes the deploy-agent base-image digests weekly; the runtime layer installs no Debian packages at all (CA store copied from the pinned build image), so the apt-get-upgrade half is moot. Configuration item, no test.",
+  "verification": "read-only"
  },
  {
   "id": "B-03",
@@ -1165,7 +1199,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The open part (token provider, RFC 8693 exchange and OIDC discovery had no TLS option) is closed: each takes a rustls ClientConfig, and four tests in token_provider_tls.rs cover private CA and client certificate (file gated on tls-rustls, a default feature). The free fn resolve_agent_card_with_path still has no options variant, but CachingCardResolver::with_path(..).with_options(..) covers that path; one shared TLS setting is tracked under H2."
+  "note": "The open part (token provider, RFC 8693 exchange and OIDC discovery had no TLS option) is closed: each takes a rustls ClientConfig, and four tests in token_provider_tls.rs cover private CA and client certificate (file gated on tls-rustls, a default feature). The free fn resolve_agent_card_with_path still has no options variant, but CachingCardResolver::with_path(..).with_options(..) covers that path; one shared TLS setting is tracked under H2.",
+  "verification": "read-only"
  },
  {
   "id": "B-10",
@@ -1211,7 +1246,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The 'decided against for gRPC' premise was reversed (abbe7c09, D-20: gRPC and WebSocket listeners probe by default); the remaining gap is the 60 s gRPC interval against a 60 s idle timeout and the opt-in client side. CONJECTURED that 60 s is too long in practice: not measured.",
-  "remains": "WebSocket is covered on both sides (client pings every 15 s by default; server probes at half its 75 s DEFAULT_WS_IDLE_TIMEOUT). gRPC: the server's default HTTP/2 keepalive is DEFAULT_GRPC_KEEPALIVE_INTERVAL = 60 s, equal to the typical 60 s L7 idle timeout the row names, so a quiet stream is not reliably kept open; the client's GrpcTransportConfig::http2_keep_alive_interval is None by default (opt-in). No test of a quiet stream through an idle-timeout proxy."
+  "remains": "WebSocket is covered on both sides (client pings every 15 s by default; server probes at half its 75 s DEFAULT_WS_IDLE_TIMEOUT). gRPC: the server's default HTTP/2 keepalive is DEFAULT_GRPC_KEEPALIVE_INTERVAL = 60 s, equal to the typical 60 s L7 idle timeout the row names, so a quiet stream is not reliably kept open; the client's GrpcTransportConfig::http2_keep_alive_interval is None by default (opt-in). No test of a quiet stream through an idle-timeout proxy.",
+  "verification": "read-only"
  },
  {
   "id": "B-12",
@@ -1249,7 +1285,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read open(): the cfg(feature = \"tls-rustls\") branch dials via connector::dial; the cfg(not(feature = \"tls-rustls\")) branch is unchanged. The keepalive test is gated on both features.",
-  "remains": "Fixed on the default build: the direct wss/ws dial goes through transport::connector::dial (hyper HttpConnector: Happy Eyeballs, bounded connect, TCP keepalive, nodelay). Left: a build with `websocket` but without `tls-rustls` still uses tokio_tungstenite::connect_async_with_config (sequential connect, no keepalive), and the proxy tunnel (proxy::tunnelled_tcp) dials with HttpConnector::new(), no keepalive. No test of the Happy Eyeballs fallback itself."
+  "remains": "Fixed on the default build: the direct wss/ws dial goes through transport::connector::dial (hyper HttpConnector: Happy Eyeballs, bounded connect, TCP keepalive, nodelay). Left: a build with `websocket` but without `tls-rustls` still uses tokio_tungstenite::connect_async_with_config (sequential connect, no keepalive), and the proxy tunnel (proxy::tunnelled_tcp) dials with HttpConnector::new(), no keepalive. No test of the Happy Eyeballs fallback itself.",
+  "verification": "read-only"
  },
  {
   "id": "B-13",
@@ -1287,7 +1324,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "resolve_public_addrs returns every validated address and the sender pins all of them in the resolver, so the connector tries the next address; the test delivers past a down IPv6 address to a live one over http (and its https twin). The register's 'fixed (part)' undersold this row."
+  "note": "resolve_public_addrs returns every validated address and the sender pins all of them in the resolver, so the connector tries the next address; the test delivers past a down IPv6 address to a live one over http (and its https twin). The register's 'fixed (part)' undersold this row.",
+  "verification": "read-only"
  },
  {
   "id": "B-15",
@@ -1330,7 +1368,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The CLI has --cacert, --client-cert and --client-key, wired to the rustls and tonic configs, with e2e tests for a private CA and mTLS over JSON-RPC; the finding's premise (no TLS flags) is stale, what remains is CLI test coverage of gRPC and the absence of a proxy flag.",
-  "remains": "No CLI-level test drives --cacert/--client-cert over --binding grpc (or websocket/http+json): tls_flags.rs uses the default binding and jsonrpc only; the gRPC half is tested at library level (grpc_pem_config_tests.rs). No proxy flag: proxies come only from HTTPS_PROXY/ALL_PROXY/NO_PROXY."
+  "remains": "No CLI-level test drives --cacert/--client-cert over --binding grpc (or websocket/http+json): tls_flags.rs uses the default binding and jsonrpc only; the gRPC half is tested at library level (grpc_pem_config_tests.rs). No proxy flag: proxies come only from HTTPS_PROXY/ALL_PROXY/NO_PROXY.",
+  "verification": "read-only"
  },
  {
   "id": "B-18",
@@ -1367,7 +1406,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The no-PEM SSL_CERT_FILE case is now a warning (tested, 6d746ddf); the other three sub-items were read as unchanged.",
-  "remains": "tls_config_with_extra_roots is not deprecated and still logs (trace_warn) and skips a refused CA; an SSL_CERT_FILE certificate rustls refuses as an anchor is dropped with no log (root_cert_store ignores store.add's error); the server crate exposes no additive PEM helper for HttpPushSender/JWKS/model with_tls_config."
+  "remains": "tls_config_with_extra_roots is not deprecated and still logs (trace_warn) and skips a refused CA; an SSL_CERT_FILE certificate rustls refuses as an anchor is dropped with no log (root_cert_store ignores store.add's error); the server crate exposes no additive PEM helper for HttpPushSender/JWKS/model with_tls_config.",
+  "verification": "read-only"
  },
  {
   "id": "B-19",
@@ -1403,7 +1443,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The book's gRPC transport page now documents h2 by ALPN through TLS-terminating proxies, h2c prior knowledge for plaintext, and one connection pinning one replica with headless-Service/L7-mesh advice. Documentation item; assume_http2 is not exposed (the triage marked that optional)."
+  "note": "The book's gRPC transport page now documents h2 by ALPN through TLS-terminating proxies, h2c prior knowledge for plaintext, and one connection pinning one replica with headless-Service/L7-mesh advice. Documentation item; assume_http2 is not exposed (the triage marked that optional).",
+  "verification": "read-only"
  },
  {
   "id": "B-20",
@@ -1441,7 +1482,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The gRPC client now trusts SSL_CERT_FILE (tested, 6d746ddf); OTLP's rustls_config was read and still starts from webpki_roots only.",
-  "remains": "OTLP TLS (Target::rustls_config) is Mozilla roots plus OTEL_EXPORTER_OTLP_CERTIFICATE only and does not read SSL_CERT_FILE/SSL_CERT_DIR; the gRPC client still takes a tonic ClientTlsConfig separate from ClientBuilder::with_tls_config (an additive transport::grpc::tls_config_from_pem helper exists)."
+  "remains": "OTLP TLS (Target::rustls_config) is Mozilla roots plus OTEL_EXPORTER_OTLP_CERTIFICATE only and does not read SSL_CERT_FILE/SSL_CERT_DIR; the gRPC client still takes a tonic ClientTlsConfig separate from ClientBuilder::with_tls_config (an additive transport::grpc::tls_config_from_pem helper exists).",
+  "verification": "read-only"
  },
  {
   "id": "B-23",
@@ -1478,7 +1520,8 @@
    "by": "FND-05 re-check"
   },
   "note": "*.domain now matches and loopback is exempt (4b6b3828, F2 chose Go's dialect; client and server copies held identical by scripts/check_net_copies.py); upper case winning is kept deliberately (the_upper_case_variable_wins, as Go). SOCKS/HTTPS proxies and port-specific entries remain.",
-  "remains": "socks5:// and https:// proxy URLs are still unsupported (the call goes direct with one warning); a NO_PROXY host:port entry is dropped with a warning rather than honoured for that port as Go does."
+  "remains": "socks5:// and https:// proxy URLs are still unsupported (the call goes direct with one warning); a NO_PROXY host:port entry is dropped with a warning rather than honoured for that port as Go does.",
+  "verification": "read-only"
  },
  {
   "id": "B-27",
@@ -1515,7 +1558,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The mapped-loopback case (::ffff:127.0.0.1) is fixed in client and server via to_canonical and pinned by loopback_hosts; the Prometheus host bracket case was read as unchanged and no zone-ID note was found in book/src.",
-  "remains": "OTEL_EXPORTER_PROMETHEUS_HOST is passed to TcpListener::bind with its brackets kept, so '[::]' still fails; no dual-stack (bindv6only) helper beyond from_listener; IPv6 zone IDs not documented as unsupported."
+  "remains": "OTEL_EXPORTER_PROMETHEUS_HOST is passed to TcpListener::bind with its brackets kept, so '[::]' still fails; no dual-stack (bindv6only) helper beyond from_listener; IPv6 zone IDs not documented as unsupported.",
+  "verification": "read-only"
  },
  {
   "id": "B-28",
@@ -1557,7 +1601,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The DNS lookup is now bounded by the connect timeout (53664f62, 6077888a, tested) and the book gives ndots guidance; a per-call client remains on the free functions. Whether that remainder is worth keeping open is a judgement for the register.",
-  "remains": "The one-shot functions (resolve_agent_card*, fetch_jwks, discover_token_endpoint) still build a fresh client per call; CachingCardResolver keeps one and can share an HttpPool. No DNS cache, declined in the book."
+  "remains": "The one-shot functions (resolve_agent_card*, fetch_jwks, discover_token_endpoint) still build a fresh client per call; CachingCardResolver keeps one and can share an HttpPool. No DNS cache, declined in the book.",
+  "verification": "read-only"
  },
  {
   "id": "B-29",
@@ -1591,7 +1636,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Option 1 is in place for every path except the gRPC client: the token provider now takes a ClientConfig (B-03) and server listeners take a rustls ServerConfig (878dfc47). No test applies to a documented non-feature.",
-  "remains": "The gRPC client still takes only a tonic ClientTlsConfig, so no caller-built rustls ClientConfig (custom provider, CRL verifier) reaches it; FIPS feature and CRL/OCSP helpers are deliberately not built (ADR 0041, options 2 and 3)."
+  "remains": "The gRPC client still takes only a tonic ClientTlsConfig, so no caller-built rustls ClientConfig (custom provider, CRL verifier) reaches it; FIPS feature and CRL/OCSP helpers are deliberately not built (ADR 0041, options 2 and 3).",
+  "verification": "read-only"
  },
  {
   "id": "B-30",
@@ -1633,7 +1679,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Both builds (HttpsClient::plain and the TLS client) go through assemble -> tcp_connector -> tcp::tune; the test reads SO_KEEPALIVE and TCP_NODELAY back against an untuned control, and net/client/tests.rs the_connector_the_client_dials_with_is_tuned does the same on the client's connector. The connect timeout is pinned only as a constant (the_bounds_are_the_documented_ones), not observed on a socket. The socket tests are gated on tls-rustls, which CI's all-features leg runs."
+  "note": "Both builds (HttpsClient::plain and the TLS client) go through assemble -> tcp_connector -> tcp::tune; the test reads SO_KEEPALIVE and TCP_NODELAY back against an untuned control, and net/client/tests.rs the_connector_the_client_dials_with_is_tuned does the same on the client's connector. The connect timeout is pinned only as a constant (the_bounds_are_the_documented_ones), not observed on a socket. The socket tests are gated on tls-rustls, which CI's all-features leg runs.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-b-2",
@@ -1675,7 +1722,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "localhost, 127.0.0.0/8 and ::1 are prepended to NO_PROXY on every path (opt back in with A2A_PROXY_LOOPBACK); the integration test dials loopback with HTTP_PROXY pointing at a socket that drops connections, plus proxy_rules_tests.rs loopback_goes_direct_and_everything_else_through_the_proxy. The register's 'fixed (part)' was wrong for this row."
+  "note": "localhost, 127.0.0.0/8 and ::1 are prepended to NO_PROXY on every path (opt back in with A2A_PROXY_LOOPBACK); the integration test dials loopback with HTTP_PROXY pointing at a socket that drops connections, plus proxy_rules_tests.rs loopback_goes_direct_and_everything_else_through_the_proxy. The register's 'fixed (part)' was wrong for this row.",
+  "verification": "read-only"
  },
  {
   "id": "C-05",
@@ -1700,7 +1748,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: waits on opentelemetry_sdk recording exemplars (0.33.1 does not). Alias: KL-09. Triage severity as written: \"medium (unchanged)\"."
+  "note": "AS-DOCUMENTED: waits on opentelemetry_sdk recording exemplars (0.33.1 does not). Alias: KL-09. Triage severity as written: \"medium (unchanged)\".",
+  "verification": "read-only"
  },
  {
   "id": "C-08",
@@ -1739,7 +1788,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "An unknown exporter, protocol, compression and an unparsable OTEL_EXPORTER_OTLP_TIMEOUT now build() and are noted at WARN via Telemetry::notices (maintainer decision 2026-11-01); both tests assert it and are not ignored. Recorded 'partial' was wrong."
+  "note": "An unknown exporter, protocol, compression and an unparsable OTEL_EXPORTER_OTLP_TIMEOUT now build() and are noted at WARN via Telemetry::notices (maintainer decision 2026-11-01); both tests assert it and are not ignored. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "C-17",
@@ -1778,7 +1828,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "dropped_headers excludes A2A-Extensions (delivered at connect) and trace headers; the test asserts 0 for A2A-Extensions and 1 for a credential. The per-call WARN itself stays by design. Recorded 'partial' was wrong."
+  "note": "dropped_headers excludes A2A-Extensions (delivered at connect) and trace headers; the test asserts 0 for A2A-Extensions and 1 for a credential. The per-call WARN itself stays by design. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-c-2",
@@ -1818,7 +1869,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "logs.md documents with_span_level (default INFO) and that RUST_LOG does not change export; walkthrough says twenty alerts, matching 14 in a2a-alerts.yml plus 6 in stack-alerts.yml. No gate checks the count. Recorded 'partial' was wrong."
+  "note": "logs.md documents with_span_level (default INFO) and that RUST_LOG does not change export; walkthrough says twenty alerts, matching 14 in a2a-alerts.yml plus 6 in stack-alerts.yml. No gate checks the count. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-c-5",
@@ -1843,7 +1895,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED as described: sdk_disabled() accepts only case-insensitive \"true\". Triage severity as written: \"low\"."
+  "note": "VERIFIED as described: sdk_disabled() accepts only case-insensitive \"true\". Triage severity as written: \"low\".",
+  "verification": "read-only"
  },
  {
   "id": "D-05",
@@ -1890,7 +1943,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "All four sub-claims have code and tests: a durable outbox (60b44326, opt-in: without one delivery is still in memory), A2A-Delivery-Id (2b83f887), 410 removal and suspension (be7ff31e). The outbox's own not-covered cases are carried by R3 and the rate/quota parts by SEC-14, so the recorded 'partial' is wrong for this row's text."
+  "note": "All four sub-claims have code and tests: a durable outbox (60b44326, opt-in: without one delivery is still in memory), A2A-Delivery-Id (2b83f887), 410 removal and suspension (be7ff31e). The outbox's own not-covered cases are carried by R3 and the rate/quota parts by SEC-14, so the recorded 'partial' is wrong for this row's text.",
+  "verification": "read-only"
  },
  {
   "id": "D-07",
@@ -1933,7 +1987,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Every frame write goes through Connection::send, which bounds lock plus send by write_timeout (30 s default) and marks the connection dead on expiry; the close and ping paths are timed separately. Nothing left of the row's remedy; recorded partial looks wrong."
+  "note": "Every frame write goes through Connection::send, which bounds lock plus send by write_timeout (30 s default) and marks the connection dead on expiry; the close and ping paths are timed separately. Nothing left of the row's remedy; recorded partial looks wrong.",
+  "verification": "read-only"
  },
  {
   "id": "D-08",
@@ -1977,7 +2032,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A silent peer is now found by the default 15 s ping (two quiet intervals fail every pending call as a retryable drop and the next call reconnects), and the default-build dial has TCP keepalive. The TCP-keepalive gaps on the proxy tunnel and the non-TLS build are recorded under B-12; the ping covers detection on those paths too."
+  "note": "A silent peer is now found by the default 15 s ping (two quiet intervals fail every pending call as a retryable drop and the next call reconnects), and the default-build dial has TCP keepalive. The TCP-keepalive gaps on the proxy tunnel and the non-TLS build are recorded under B-12; the ping covers detection on those paths too.",
+  "verification": "read-only"
  },
  {
   "id": "D-09",
@@ -2015,7 +2071,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Three of the four mapped cases are fixed with tests (e2712ec9: a_503_handshake_keeps_its_retry_after, a_handshake_cut_short_is_retryable, a_connect_that_never_completes_is_a_timeout); only the writer-closed mapping is left.",
-  "remains": "Connect timeout is now ClientError::Timeout, HandshakeIncomplete/ResetWithoutClosingHandshake are HttpClient, and a 503 handshake keeps its Retry-After. Left: enqueue to a writer that has ended still returns non-retryable ClientError::Transport(\"WebSocket writer task closed\") (the triage's fourth remedy, map it to HttpClient); the test queueing_to_a_writer_that_ended_says_so pins the message, not retryability."
+  "remains": "Connect timeout is now ClientError::Timeout, HandshakeIncomplete/ResetWithoutClosingHandshake are HttpClient, and a 503 handshake keeps its Retry-After. Left: enqueue to a writer that has ended still returns non-retryable ClientError::Transport(\"WebSocket writer task closed\") (the triage's fourth remedy, map it to HttpClient); the test queueing_to_a_writer_that_ended_says_so pins the message, not retryability.",
+  "verification": "read-only"
  },
  {
   "id": "D-10",
@@ -2066,7 +2123,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The policy was chosen (the triage's option 2): a Retry-After longer than max_backoff ends the retrying (0a8038cb), the HTTP-date form is parsed (0a8038cb), and server-directed delays are spread by up to a quarter (a8bf45ee). Each has a test; recorded partial is wrong."
+  "note": "The policy was chosen (the triage's option 2): a Retry-After longer than max_backoff ends the retrying (0a8038cb), the HTTP-date form is parsed (0a8038cb), and server-directed delays are spread by up to a quarter (a8bf45ee). Each has a test; recorded partial is wrong.",
+  "verification": "read-only"
  },
  {
   "id": "D-11",
@@ -2100,7 +2158,8 @@
    "by": "FND-05 re-check"
   },
   "note": "follow_task resume landed in f532f245 with five tests; nothing in streaming/event_stream.rs resubscribes. CONJECTURED that the rest is a maintainer decision rather than planned work: I found no recorded decision on the plain-stream or retry default.",
-  "remains": "follow_task now reopens a cut subscription from the last event id under a ResumePolicy, then falls back to polling. Left: a plain EventStream (send_streaming_message / subscribe_to_task) still never resumes, and ClientBuilder's retry_policy is still None by default; whether to change either is the triage's open decision."
+  "remains": "follow_task now reopens a cut subscription from the last event id under a ResumePolicy, then falls back to polling. Left: a plain EventStream (send_streaming_message / subscribe_to_task) still never resumes, and ClientBuilder's retry_policy is still None by default; whether to change either is the triage's open decision.",
+  "verification": "read-only"
  },
  {
   "id": "D-12",
@@ -2151,7 +2210,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "HttpPool (ADR 0032) provides max lifetime, a per-host idle cap, a per-origin in-flight cap and HTTP/2 keepalive, all opt-in; the 50 s idle default is now pinned by the_defaults_are_the_ones_a_client_without_a_pool_has. A client without a pool still has none of them, by design."
+  "note": "HttpPool (ADR 0032) provides max lifetime, a per-host idle cap, a per-origin in-flight cap and HTTP/2 keepalive, all opt-in; the 50 s idle default is now pinned by the_defaults_are_the_ones_a_client_without_a_pool_has. A client without a pool still has none of them, by design.",
+  "verification": "read-only"
  },
  {
   "id": "D-13",
@@ -2190,7 +2250,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "https webhooks are now pinned to the checked addresses through PinResolver, with the certificate still checked against the name (a_pin_does_not_excuse_a_certificate_for_another_name). The proxy case is not pinned by design and is SEC-13's remainder (F16), not this row's."
+  "note": "https webhooks are now pinned to the checked addresses through PinResolver, with the certificate still checked against the name (a_pin_does_not_excuse_a_certificate_for_another_name). The proxy case is not pinned by design and is SEC-13's remainder (F16), not this row's.",
+  "verification": "read-only"
  },
  {
   "id": "D-21",
@@ -2226,7 +2287,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Hand-off landed in 2497dc9e with tests; the three cases ROADMAP item 9 names are still not built. Recorded partial is right.",
-  "remains": "Hand-off on shutdown exists for a resumable executor with turn claims (ADR 0054). Not covered: a crashed replica (no mark, the reaper ends the task Failed/transient), handlers without claims, a delegation that reattached after a restart (no message text to resend), and progress inside the turn."
+  "remains": "Hand-off on shutdown exists for a resumable executor with turn claims (ADR 0054). Not covered: a crashed replica (no mark, the reaper ends the task Failed/transient), handlers without claims, a delegation that reattached after a restart (no message text to resend), and progress inside the turn.",
+  "verification": "read-only"
  },
  {
   "id": "D-22",
@@ -2272,7 +2334,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Pre-flight lookups hold a process-wide permit (32) inside the blocking thread until getaddrinfo returns, and the delivery connects to the pinned, validated addresses, so it does not resolve again. This is the triage's second remedy; no async resolver. A sender that skips validation (allow_private_urls) passes no pin."
+  "note": "Pre-flight lookups hold a process-wide permit (32) inside the blocking thread until getaddrinfo returns, and the delivery connects to the pinned, validated addresses, so it does not resolve again. This is the triage's second remedy; no async resolver. A sender that skips validation (allow_private_urls) passes no pin.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-d-2",
@@ -2315,7 +2378,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Queueing and the reply share one deadline (enqueue with timeout_at), and the writer task's ws_writer.send is bounded by the request timeout, failing every pending call. Both halves of the finding are gone; recorded partial looks wrong."
+  "note": "Queueing and the reply share one deadline (enqueue with timeout_at), and the writer task's ws_writer.send is bounded by the request timeout, failing every pending call. Both halves of the finding are gone; recorded partial looks wrong.",
+  "verification": "read-only"
  },
  {
   "id": "E-F8",
@@ -2341,7 +2405,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Accepted 2026-11-03 (fork F13) and documented; \"Reopen it only with a reproduction.\" Alias: KL-21. Triage severity as written: \"medium\"."
+  "note": "Accepted 2026-11-03 (fork F13) and documented; \"Reopen it only with a reproduction.\" Alias: KL-21. Triage severity as written: \"medium\".",
+  "verification": "read-only"
  },
  {
   "id": "E-F12",
@@ -2372,7 +2437,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read the rustdoc ('**Per replica.**' with the divide-by-N advice) and grepped for any fleet-wide admission code: none. No test, and none is possible for a documentation half.",
-  "remains": "The per-replica scope is documented. Fleet-wide enforcement of max_concurrent_tasks is not built ([0.17], ROADMAP Fleet item 12, with H7, H9, H17)."
+  "remains": "The per-replica scope is documented. Fleet-wide enforcement of max_concurrent_tasks is not built ([0.17], ROADMAP Fleet item 12, with H7, H9, H17).",
+  "verification": "read-only"
  },
  {
   "id": "E-F18",
@@ -2406,7 +2472,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Tests are #[ignore] (live PostgreSQL) and are picked up by scripts/run_postgres_suites.py discovery; the commit message itself says throughput at several replicas is not measured.",
-  "remains": "Mechanism fixed (PostgresAuditStore::append_next under pg_advisory_xact_lock; replicas queue instead of racing), but the cost at several replicas (appends/s, refused requests at 1, 2, 3, 5 replicas, report X17) is not measured; no benchmark or measurement artifact in the tree."
+  "remains": "Mechanism fixed (PostgresAuditStore::append_next under pg_advisory_xact_lock; replicas queue instead of racing), but the cost at several replicas (appends/s, refused requests at 1, 2, 3, 5 replicas, report X17) is not measured; no benchmark or measurement artifact in the tree.",
+  "verification": "read-only"
  },
  {
   "id": "E-F26",
@@ -2444,7 +2511,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Both items the triage listed as remaining (warn on NFS/CIFS/FUSE, state the clock dependency) are done; what remains is the hazard itself and its qualification, so it could become 'accepted' if the maintainer records it as such (CONJECTURED).",
-  "remains": "Wall-clock dependency of SQLite claims is unchanged (now_ms is SystemTime), disclosed in the book; no clock-step test or qualification; network-FS detection is Linux-only (/proc/self/mountinfo) and a warning, not a refusal."
+  "remains": "Wall-clock dependency of SQLite claims is unchanged (now_ms is SystemTime), disclosed in the book; no clock-step test or qualification; network-FS detection is Linux-only (/proc/self/mountinfo) and a warning, not a refusal.",
+  "verification": "read-only"
  },
  {
   "id": "SEC-13",
@@ -2481,7 +2549,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Direct deliveries are pinned and tested (2b83f887); net/resolver.rs states the proxy gap, and DECISIONS.md records F16 as not chosen.",
-  "remains": "Behind a proxy an https or http webhook is resolved by the proxy, so the checked address is not pinned; whether to pin through the proxy (CONNECT <ip>) or declare the proxy the SSRF boundary is fork F16, deferred 2026-11-03."
+  "remains": "Behind a proxy an https or http webhook is resolved by the proxy, so the checked address is not pinned; whether to pin through the proxy (CONNECT <ip>) or declare the proxy the SSRF boundary is fork F16, deferred 2026-11-03.",
+  "verification": "read-only"
  },
  {
   "id": "SEC-14",
@@ -2519,7 +2588,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The address-keying and fairness parts landed in b9d4a3e5 with tests; I found no rate limiter, verification handshake or per-caller quota under push/ or handler/limits. Recorded partial is right; the remainder is narrower than the row text.",
-  "remains": "Done: per-destination bounds by name and by resolved address (NEW-d-3), a per-partition share so one caller cannot hold every overall permit (NEW-f-2), the wait not charged to the webhook. Left: no per-caller config quota (only max_push_configs_per_task and max_total_push_configs per store/tenant), no per-destination delivery rate, no webhook verification handshake."
+  "remains": "Done: per-destination bounds by name and by resolved address (NEW-d-3), a per-partition share so one caller cannot hold every overall permit (NEW-f-2), the wait not charged to the webhook. Left: no per-caller config quota (only max_push_configs_per_task and max_total_push_configs per store/tenant), no per-destination delivery rate, no webhook verification handshake.",
+  "verification": "read-only"
  },
  {
   "id": "SEC-17",
@@ -2549,7 +2619,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Option (c) from the triage, rustdoc on the trait (resolve_public_addrs, no redirects, delivery id), landed in 2b83f887 with no test (documentation); options (a)/(b) need a choice. Recorded 'partial' with needs_decision false; it is a decision.",
-  "remains": "No delivery-time guard for a custom PushSender: the handler still applies only the creation-time static check; where the guard lives (handler pre-resolve, or a validated address passed into send) is undecided. The trait doc now states the requirements."
+  "remains": "No delivery-time guard for a custom PushSender: the handler still applies only the creation-time static check; where the guard lives (handler pre-resolve, or a validated address passed into send) is undecided. The trait doc now states the requirements.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-f-3",
@@ -2589,7 +2660,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The proxy-only-egress failure has an opt-in fix, HttpPushSender::with_proxy_resolved_names (ADR 0043, Accepted), tested both for a name only the proxy knows and for a direct destination that must still resolve. The default stays fail-closed by design. The rest of F16 (the proxy as the boundary) is SEC-13's."
+  "note": "The proxy-only-egress failure has an opt-in fix, HttpPushSender::with_proxy_resolved_names (ADR 0043, Accepted), tested both for a name only the proxy knows and for a direct destination that must still resolve. The default stays fail-closed by design. The rest of F16 (the proxy as the boundary) is SEC-13's.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-f-4",
@@ -2622,7 +2694,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A deny-list cannot know an operator's address plan. The book now says so and points to the with_allowed_hosts allowlist (2b83f887), which is tested. CONJECTURED: I found no recorded maintainer acceptance; ROADMAP still lists it as [0.17] work, so the register may want this as partial instead."
+  "note": "A deny-list cannot know an operator's address plan. The book now says so and points to the with_allowed_hosts allowlist (2b83f887), which is tested. CONJECTURED: I found no recorded maintainer acceptance; ROADMAP still lists it as [0.17] work, so the register may want this as partial instead.",
+  "verification": "read-only"
  },
  {
   "id": "G-04",
@@ -2666,7 +2739,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "build_grpc checks connection_timeout and calls select_grpc_interface, which moves the endpoint and the tenant to the card's gRPC interface or refuses; the tests assert endpoint, tenant and refusal. The triage's 'optionally an async connect()' was optional, so I see nothing that makes the row partial."
+  "note": "build_grpc checks connection_timeout and calls select_grpc_interface, which moves the endpoint and the tenant to the card's gRPC interface or refuses; the tests assert endpoint, tenant and refusal. The triage's 'optionally an async connect()' was optional, so I see nothing that makes the row partial.",
+  "verification": "read-only"
  },
  {
   "id": "G-06",
@@ -2700,7 +2774,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Option A landed: the server crate defaults to tls-rustls since 0.16.0 (41756f1a), so the server-only gap is closed in configuration; no test pins the default. CONJECTURED that the register may treat the deliberate otlp default as accepted.",
-  "remains": "No test pins that a server-only build on default features reaches an https:// webhook, JWKS or model endpoint (workspace feature unification makes the default-features CI leg no proof). The SDK's otlp default stays by the 2026-10-14 decision, recorded in crates/a2a-protocol-sdk/Cargo.toml (accepted, not a defect)."
+  "remains": "No test pins that a server-only build on default features reaches an https:// webhook, JWKS or model endpoint (workspace feature unification makes the default-features CI leg no proof). The SDK's otlp default stays by the 2026-10-14 decision, recorded in crates/a2a-protocol-sdk/Cargo.toml (accepted, not a defect).",
+  "verification": "read-only"
  },
  {
   "id": "G-07",
@@ -2738,7 +2813,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Streaming is now declared by AgentCard::new (so hello-agent streams) and the 'valid by construction' rustdoc is gone; the validate() index sub-claim is unchanged at HEAD.",
-  "remains": "AgentCard::validate still returns a &'static str that names no skill index or id (\"every agent skill must have at least one tag\"), and AgentCard::new still yields a card validate() refuses (now documented as 'not publishable yet'); no detailed check API was added."
+  "remains": "AgentCard::validate still returns a &'static str that names no skill index or id (\"every agent skill must have at least one tag\"), and AgentCard::new still yields a card validate() refuses (now documented as 'not publishable yet'); no detailed check API was added.",
+  "verification": "read-only"
  },
  {
   "id": "G-18",
@@ -2773,7 +2849,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "RequestContext.context_id is a ContextId and RequestContext::new takes impl Into<ContextId>; a field type is enforced by the compiler, so no behavioural test applies. The recorded 'partial' was wrong: the triage itself said the defect is closed in code."
+  "note": "RequestContext.context_id is a ContextId and RequestContext::new takes impl Into<ContextId>; a field type is enforced by the compiler, so no behavioural test applies. The recorded 'partial' was wrong: the triage itself said the defect is closed in code.",
+  "verification": "read-only"
  },
  {
   "id": "G-20",
@@ -2811,7 +2888,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Grepped every ClientError::Timeout construction in the client crate; the gRPC half is fixed with a test (6d746ddf), and the message half is fixed only for the paths that go through transport::timed_out.",
-  "remains": "The gRPC blocking send now honours send_timeout (NEW-g-api-1 fixed), and the generic request timeout names with_timeout / with_stream_connect_timeout. Left: other timeout messages still say only that the call timed out, without the bound or the setter: \"stream connect timed out\" (transport/jsonrpc.rs, transport/rest/streaming.rs), \"gRPC stream connect timed out\", \"WebSocket response timed out\", and the token-provider ones."
+  "remains": "The gRPC blocking send now honours send_timeout (NEW-g-api-1 fixed), and the generic request timeout names with_timeout / with_stream_connect_timeout. Left: other timeout messages still say only that the call timed out, without the bound or the setter: \"stream connect timed out\" (transport/jsonrpc.rs, transport/rest/streaming.rs), \"gRPC stream connect timed out\", \"WebSocket response timed out\", and the token-provider ones.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-api-1",
@@ -2849,7 +2927,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A 3 s turn with a 1 s request timeout and 10 s send timeout completes over gRPC; a_blocking_send_is_still_bounded_by_the_send_timeout pins the other bound. File is #![cfg(feature = \"grpc\")], not ignored, run by the all-features leg."
+  "note": "A 3 s turn with a 1 s request timeout and 10 s send timeout completes over gRPC; a_blocking_send_is_still_bounded_by_the_send_timeout pins the other bound. File is #![cfg(feature = \"grpc\")], not ignored, run by the all-features leg.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-api-2",
@@ -2884,7 +2963,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Both GrpcDispatcher and WebSocketDispatcher go through the shared connection_limit helper; tests per dispatcher assert 0 is refused with 'max_connections is 0' and usize::MAX serves instead of panicking (the_largest_ceiling_serves_instead_of_panicking)."
+  "note": "Both GrpcDispatcher and WebSocketDispatcher go through the shared connection_limit helper; tests per dispatcher assert 0 is refused with 'max_connections is 0' and usize::MAX serves instead of panicking (the_largest_ceiling_serves_instead_of_panicking).",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-api-4",
@@ -2921,7 +3001,8 @@
    "by": "FND-05 re-check"
   },
   "note": "STABILITY.md section 1 names 0.16.0 and sign_agent_card no longer exists in any crate (grep); the other two 0.15.0 deprecations remain.",
-  "remains": "ClientConfig::preferred_bindings and HotReloadAgentCardHandler::update, deprecated since 0.15.0, are still public; ROADMAP schedules their removal for 0.17."
+  "remains": "ClientConfig::preferred_bindings and HotReloadAgentCardHandler::update, deprecated since 0.15.0, are still public; ROADMAP schedules their removal for 0.17.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-02",
@@ -2964,7 +3045,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Server README says ServeConfig::default() gives a 30 s header-read and 75 s idle timeout and the loopback Host check, matching DEFAULT_HEADER_READ_TIMEOUT/DEFAULT_IDLE_TIMEOUT; root README's Server startup row says the same; no 'hyper defaults / no limits' text remains. Recorded 'partial' was wrong."
+  "note": "Server README says ServeConfig::default() gives a 30 s header-read and 75 s idle timeout and the loopback Host check, matching DEFAULT_HEADER_READ_TIMEOUT/DEFAULT_IDLE_TIMEOUT; root README's Server startup row says the same; no 'hyper defaults / no limits' text remains. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-03",
@@ -3000,7 +3082,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The rustdoc now says 0 is refused at start (ServeReport::refused) and that a new field is not breaking; the prediction of header-read and idle timeout fields is gone. Documentation item."
+  "note": "The rustdoc now says 0 is refused at start (ServeReport::refused) and that a new field is not breaking; the prediction of header-read and idle timeout fields is gone. Documentation item.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-04",
@@ -3036,7 +3119,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "packaging/README.md now says the maintainer's key is committed under .github/release-signers/ and step 1 is struck through as done. Documentation item."
+  "note": "packaging/README.md now says the maintainer's key is committed under .github/release-signers/ and step 1 is struck through as done. Documentation item.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-05",
@@ -3083,7 +3167,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "All four sub-items are closed: the rustdoc exit table and error.rs name the OTEL_* exit 2, header_map lower-cases names (a_repeated_header_name_is_sent_once_with_the_last_value, header_map_ignores_case_and_keeps_the_last_value), and `a2a card` passes fetch_options with --header and --timeout. Recorded 'partial' was wrong."
+  "note": "All four sub-items are closed: the rustdoc exit table and error.rs name the OTEL_* exit 2, header_map lower-cases names (a_repeated_header_name_is_sent_once_with_the_last_value, header_map_ignores_case_and_keeps_the_last_value), and `a2a card` passes fetch_options with --header and --timeout. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-06",
@@ -3123,7 +3208,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The page says WebSocket returns ServeReport and gRPC io::Result<ServeReport>, matching the gRPC signature. Recorded 'partial' was wrong."
+  "note": "The page says WebSocket returns ServeReport and gRPC io::Result<ServeReport>, matching the gRPC signature. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-07",
@@ -3161,7 +3247,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Grepped every hidden AgentCard::new under book/src/building-agents/dispatchers*; one mismatch remains on the overview page. Nothing checks a hidden card against its dispatcher.",
-  "remains": "The four dispatcher pages are fixed (axum/rest use AgentInterface::rest, grpc uses grpc, websocket uses WEBSOCKET_BINDING_URI), but book/src/building-agents/dispatchers.md section 'WebSocketDispatcher' still hides a JSON-RPC-only card for a WebSocketDispatcher example."
+  "remains": "The four dispatcher pages are fixed (axum/rest use AgentInterface::rest, grpc uses grpc, websocket uses WEBSOCKET_BINDING_URI), but book/src/building-agents/dispatchers.md section 'WebSocketDispatcher' still hides a JSON-RPC-only card for a WebSocketDispatcher example.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-08",
@@ -3197,7 +3284,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Step 3 of the quick start now says to serve a dispatcher with Server::bind and serve_with_shutdown(dispatcher, shutdown_signal()); the 'ten on_* methods' count is gone. Documentation item."
+  "note": "Step 3 of the quick start now says to serve a dispatcher with Server::bind and serve_with_shutdown(dispatcher, shutdown_signal()); the 'ten on_* methods' count is gone. Documentation item.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-09",
@@ -3236,7 +3324,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The retry rustdoc now lists Http/HttpClient and excludes Transport, and the Transport variant's doc says it is not retryable and that a failed connection is HttpClient; the existing test pins the code the doc now matches."
+  "note": "The retry rustdoc now lists Http/HttpClient and excludes Transport, and the Transport variant's doc says it is not retryable and that a failed connection is HttpClient; the existing test pins the code the doc now matches.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-10",
@@ -3278,7 +3367,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The example README now says 'about 50 lines ... on its default features' and the front README no longer claims one screen; the book pages and the Cargo description were not updated.",
-  "remains": "book/src/examples/hello-agent.md still says 'one screen of code' and 'no feature flags' (and its numbered point 'No feature flags'), book/src/getting-started/quick-start.md and book/src/examples/overview.md still say 'one screen', and examples/hello-agent/Cargo.toml's description still says 'no feature flags', while the example relies on the SDK's default otlp feature for Telemetry."
+  "remains": "book/src/examples/hello-agent.md still says 'one screen of code' and 'no feature flags' (and its numbered point 'No feature flags'), book/src/getting-started/quick-start.md and book/src/examples/overview.md still say 'one screen', and examples/hello-agent/Cargo.toml's description still says 'no feature flags', while the example relies on the SDK's default otlp feature for Telemetry.",
+  "verification": "read-only"
  },
  {
   "id": "G/D-11",
@@ -3312,7 +3402,8 @@
    "by": "FND-05 re-check"
   },
   "note": "ServeConfig is now in the prelude and the rustdoc covers every export but new_message_id (compared by script against the pub use lines); the README list is unchanged in kind.",
-  "remains": "The SDK README's 'Prelude Contents' is still a summary that omits many exports (e.g. AgentSkill, RequestContext, EventQueueWriter, agent_executor!, Telemetry, WebhookReceiver) without saying it is partial; the prelude rustdoc omits new_message_id; ServeReport and CombinedDispatcher are still not in the prelude (an open choice)."
+  "remains": "The SDK README's 'Prelude Contents' is still a summary that omits many exports (e.g. AgentSkill, RequestContext, EventQueueWriter, agent_executor!, Telemetry, WebhookReceiver) without saying it is partial; the prelude rustdoc omits new_message_id; ServeReport and CombinedDispatcher are still not in the prelude (an open choice).",
+  "verification": "read-only"
  },
  {
   "id": "G/C-01",
@@ -3338,7 +3429,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED size: CHANGELOG.md is 1,007,269 bytes and 14,411 lines at HEAD; the 0.16.0 section spans lines 36-3289. Decision sentence (ROADMAP:190): \"[decision] The size of a release's changelog section (G/C-01)\". Triage severity as written: \"medium (unchanged; the file grew)\"."
+  "note": "VERIFIED size: CHANGELOG.md is 1,007,269 bytes and 14,411 lines at HEAD; the 0.16.0 section spans lines 36-3289. Decision sentence (ROADMAP:190): \"[decision] The size of a release's changelog section (G/C-01)\". Triage severity as written: \"medium (unchanged; the file grew)\".",
+  "verification": "read-only"
  },
  {
   "id": "G/C-02",
@@ -3371,7 +3463,8 @@
    "by": "FND-05 re-check"
   },
   "note": "0b06ec2 resolved the 0.15.1 part (never released); the gate is unchanged. Classified decision because the triage says the open question is the policy and its gate (CONJECTURED that a policy decision is required before a gate).",
-  "remains": "check_release_tree.py cadence keys only on '### Breaking Changes' (releases(): has breaking heading); a patch with a '### Behaviour Changes' section passes. STABILITY.md section 2 already counts observable wire-behaviour changes as breaking, but nothing enforces it; which gate (refuse Behaviour Changes in a patch, or require a stated spec-correction reason) is the maintainer's policy call."
+  "remains": "check_release_tree.py cadence keys only on '### Breaking Changes' (releases(): has breaking heading); a patch with a '### Behaviour Changes' section passes. STABILITY.md section 2 already counts observable wire-behaviour changes as breaking, but nothing enforces it; which gate (refuse Behaviour Changes in a patch, or require a stated spec-correction reason) is the maintainer's policy call.",
+  "verification": "read-only"
  },
  {
   "id": "G/C-03",
@@ -3413,7 +3506,8 @@
    "by": "FND-05 re-check"
   },
   "note": "grep finds no rust,ignore in crates/ or bindings/ sources and the ratchet regex now allows leading whitespace; no include_str or script references the example READMEs.",
-  "remains": "Rustdoc ignore blocks are gone and the SLIMRPC README is compiled (include_str in bindings/a2a-protocol-slimrpc/src/lib.rs); the indented-fence ratchet hole is closed. The three example-README Rust blocks (examples/hello-agent/README.md x2, examples/genai-agent/README.md x1) are still compiled by nothing."
+  "remains": "Rustdoc ignore blocks are gone and the SLIMRPC README is compiled (include_str in bindings/a2a-protocol-slimrpc/src/lib.rs); the indented-fence ratchet hole is closed. The three example-README Rust blocks (examples/hello-agent/README.md x2, examples/genai-agent/README.md x1) are still compiled by nothing.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-1",
@@ -3439,7 +3533,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: the HTTP factories refuse https with TlsConfig::Disabled; grpc_transport_config() reads only grpc_tls_config, not config.tls. Triage severity as written: \"low\"."
+  "note": "VERIFIED open: the HTTP factories refuse https with TlsConfig::Disabled; grpc_transport_config() reads only grpc_tls_config, not config.tls. Triage severity as written: \"low\".",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-2",
@@ -3484,7 +3579,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "`a2a card` takes GlobalOpts and fetches through fetch_options(opts, true) for both the agent-card.json and the base-URL paths. Test is #[tokio::test], not ignored. ROADMAP's developer-experience list now drops the row with a note (3cb00a2e), so the earlier stale ROADMAP mention is corrected too. --tenant not checked: a card fetch carries no tenant (CONJECTURED that none is owed)."
+  "note": "`a2a card` takes GlobalOpts and fetches through fetch_options(opts, true) for both the agent-card.json and the base-URL paths. Test is #[tokio::test], not ignored. ROADMAP's developer-experience list now drops the row with a note (3cb00a2e), so the earlier stale ROADMAP mention is corrected too. --tenant not checked: a card fetch carries no tenant (CONJECTURED that none is owed).",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-3",
@@ -3523,7 +3619,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "tck/README.md now says BIND-EQUIV-004 is graded structurally against any target and for enforcement against a secured card with --auth-token, which tck.yml passes. Recorded 'partial' was wrong."
+  "note": "tck/README.md now says BIND-EQUIV-004 is graded structurally against any target and for enforcement against a secured card with --auth-token, which tck.yml passes. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-4",
@@ -3567,7 +3664,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "STABILITY.md section 1 names 0.16.0 as the newest release, matching every crate's Cargo.toml. It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies."
+  "note": "STABILITY.md section 1 names 0.16.0 as the newest release, matching every crate's Cargo.toml. It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-5",
@@ -3605,7 +3703,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The ratchet now matches fences after leading whitespace and the audit.md block is no_run (compiled); the fix is in the gate script but nothing exercises an indented ignore.",
-  "remains": "No probe or test pins the indented-fence case: prove_gates_fail.sh's book_code probe appends a column-0 rust,ignore block only, so a regression to column-0 matching would pass every gate."
+  "remains": "No probe or test pins the indented-fence case: prove_gates_fail.sh's book_code probe appends a column-0 rust,ignore block only, so a regression to column-0 matching would pass every gate.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-6",
@@ -3642,7 +3741,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Grepped both CLI documents for SSL_CERT and cacert; only the README has them. The book text dates from 7c105241.",
-  "remains": "tools/a2a-cli/README.md is corrected (Mozilla roots plus SSL_CERT_FILE/SSL_CERT_DIR, --cacert), but book/src/reference/cli.md 'Global flags' still says TLS is 'against its bundled roots' and the page never mentions SSL_CERT_FILE, SSL_CERT_DIR or --cacert/--client-cert."
+  "remains": "tools/a2a-cli/README.md is corrected (Mozilla roots plus SSL_CERT_FILE/SSL_CERT_DIR, --cacert), but book/src/reference/cli.md 'Global flags' still says TLS is 'against its bundled roots' and the page never mentions SSL_CERT_FILE, SSL_CERT_DIR or --cacert/--client-cert.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-g-docs-7",
@@ -3679,7 +3779,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Behaviour is fixed in code (moved from release.yml awk to release_body); the self-test checks the opening, Upgrading, Highlights, Breaking Changes and Security only.",
-  "remains": "The cut now keeps the opening paragraph and Behaviour Changes (scripts/check_release_tree.py KEPT_SECTIONS, release_body, run by release.yml 'Extract CHANGELOG section'), but notes_self_test's long sample has no '### Behaviour Changes' section, so removing it from KEPT_SECTIONS passes the self-test; no test pins that part."
+  "remains": "The cut now keeps the opening paragraph and Behaviour Changes (scripts/check_release_tree.py KEPT_SECTIONS, release_body, run by release.yml 'Extract CHANGELOG section'), but notes_self_test's long sample has no '### Behaviour Changes' section, so removing it from KEPT_SECTIONS passes the self-test; no test pins that part.",
+  "verification": "read-only"
  },
  {
   "id": "H5",
@@ -3719,7 +3820,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Two of three sub-claims are closed with tests; the per-child renewal remains by design (ADR 0044 'Options not taken': lease groups) and the scale measurement is absent.",
-  "remains": "Watcher fixed (one lapsed_many read per handler per interval), renewals trimmed to status (LEASE_RENEWAL_ONLY_URI), subscribers capped (max_subscribers_per_task 256, max_subscribers 10,000). Still one GetTask per child per ttl/3 on the client; lease groups [0.17] and the measurement at 10^4-10^5 leased tasks per replica are not done."
+  "remains": "Watcher fixed (one lapsed_many read per handler per interval), renewals trimmed to status (LEASE_RENEWAL_ONLY_URI), subscribers capped (max_subscribers_per_task 256, max_subscribers 10,000). Still one GetTask per child per ttl/3 on the client; lease groups [0.17] and the measurement at 10^4-10^5 leased tasks per replica are not done.",
+  "verification": "read-only"
  },
  {
   "id": "H6",
@@ -3773,7 +3875,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A retry budget, max_elapsed (deadline-aware), an in-flight cap (max_in_flight, per-origin cap), a circuit breaker (origin ejection, f945ed6f) and jitter on server-directed delays (a8bf45ee) all exist with tests. All are opt-in, and retries stay off by default (the_new_policy_fields_default_to_no_limit_and_their_setters_set_them); that is a default, not a missing mechanism."
+  "note": "A retry budget, max_elapsed (deadline-aware), an in-flight cap (max_in_flight, per-origin cap), a circuit breaker (origin ejection, f945ed6f) and jitter on server-directed delays (a8bf45ee) all exist with tests. All are opt-in, and retries stay off by default (the_new_policy_fields_default_to_no_limit_and_their_setters_set_them); that is a default, not a missing mechanism.",
+  "verification": "read-only"
  },
  {
   "id": "H13",
@@ -3813,7 +3916,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Two of four sub-claims closed with tests; the other two are decided not-built and disclosed in ADR 0047, so they could be split out as 'accepted' rows.",
-  "remains": "Built: process-wide byte budget (with_max_buffered_event_bytes) and live-log compaction (max_events_per_live_task, trim_event_log). Not built, by ADR 0047's decision: blob offload (base64 still inside the task row; executor told to emit url parts) and SQL save_appending_history overrides (SQL sends still O(history))."
+  "remains": "Built: process-wide byte budget (with_max_buffered_event_bytes) and live-log compaction (max_events_per_live_task, trim_event_log). Not built, by ADR 0047's decision: blob offload (base64 still inside the task row; executor told to emit url parts) and SQL save_appending_history overrides (SQL sends still O(history)).",
+  "verification": "read-only"
  },
  {
   "id": "H19",
@@ -3850,7 +3954,8 @@
    "by": "FND-05 re-check"
   },
   "note": "docs/upstream/README.md table lists every relevant draft as not sent; found no non-Rust implementation of these extensions in the tree (itk/interop has only extension_numbers.py).",
-  "remains": "Middleware or bindings for non-Rust SDKs (lease, budget, idempotency, failure class, approval, halt) are not built [0.17]; the upstream drafts (a2a-task-lineage-halt-draft, a2a-deadline-budget-propagation-draft, a2a-standard-error-reasons-draft, a2a-oversight-provenance-extensions-draft) are 'Draft, not sent', which is the maintainer's to send."
+  "remains": "Middleware or bindings for non-Rust SDKs (lease, budget, idempotency, failure class, approval, halt) are not built [0.17]; the upstream drafts (a2a-task-lineage-halt-draft, a2a-deadline-budget-propagation-draft, a2a-standard-error-reasons-draft, a2a-oversight-provenance-extensions-draft) are 'Draft, not sent', which is the maintainer's to send.",
+  "verification": "read-only"
  },
  {
   "id": "H2",
@@ -3892,7 +3997,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Of the five remaining items, (1) token provider TLS (6d746ddf) and (2) gRPC reading SSL_CERT_FILE are closed with tests, and pooling is built as HttpPool (3ce8d69a, ADR 0032) for the HTTP bindings and the card resolver. (3) one identity everywhere and (4) the standalone transport constructors remain.",
-  "remains": "One TLS identity still has to be given separately to the HTTP bindings or HttpPool (rustls), gRPC (tonic ClientTlsConfig), WebSocket (WebSocketTransportConfig) and CardFetchOptions, and nothing propagates it; gRPC and WebSocket clients do not use an HttpPool; the standalone JsonRpcTransport/RestTransport constructors take no TLS config (from_client is pub(crate)); no client-side WebSocket client-certificate test."
+  "remains": "One TLS identity still has to be given separately to the HTTP bindings or HttpPool (rustls), gRPC (tonic ClientTlsConfig), WebSocket (WebSocketTransportConfig) and CardFetchOptions, and nothing propagates it; gRPC and WebSocket clients do not use an HttpPool; the standalone JsonRpcTransport/RestTransport constructors take no TLS config (from_client is pub(crate)); no client-side WebSocket client-certificate test.",
+  "verification": "read-only"
  },
  {
   "id": "NEW-h-s0-7",
@@ -3936,7 +4042,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Test gated on features grpc-tls and tls-rustls (not #[ignore]d); CI's all-features nextest leg compiles it. A second end-to-end test exists: crates/a2a-protocol-sdk/tests/grpc_env_roots.rs grpc_trusts_ssl_cert_file_and_a_callers_config_stays_exact. Env roots are read only under tls-rustls (by design, per the doc comment). ROADMAP security item 6 now carries the correction (3cb00a2e). Other paths of B-20/B-03/H2 (OTLP, token provider) not examined here; they stay with their own rows."
+  "note": "Test gated on features grpc-tls and tls-rustls (not #[ignore]d); CI's all-features nextest leg compiles it. A second end-to-end test exists: crates/a2a-protocol-sdk/tests/grpc_env_roots.rs grpc_trusts_ssl_cert_file_and_a_callers_config_stays_exact. Env roots are read only under tls-rustls (by design, per the doc comment). ROADMAP security item 6 now carries the correction (3cb00a2e). Other paths of B-20/B-03/H2 (OTLP, token provider) not examined here; they stay with their own rows.",
+  "verification": "read-only"
  },
  {
   "id": "CI2",
@@ -3960,7 +4067,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: keep-alive 100 ms against a proxy that cuts at 600 ms is unchanged. Constraint in ROADMAP: fix without widening the window or retrying. Test is in the client crate (the register does not give a path)."
+  "note": "VERIFIED open: keep-alive 100 ms against a proxy that cuts at 600 ms is unchanged. Constraint in ROADMAP: fix without widening the window or retrying. Test is in the client crate (the register does not give a path).",
+  "verification": "read-only"
  },
  {
   "id": "KL-01",
@@ -3986,7 +4094,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]."
+  "note": "AS-DOCUMENTED [0.17].",
+  "verification": "read-only"
  },
  {
   "id": "W2-hostile-5",
@@ -4011,7 +4120,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "\"Recorded, not planned ... a design decision\" (ROADMAP:126). Alias: KL-05."
+  "note": "\"Recorded, not planned ... a design decision\" (ROADMAP:126). Alias: KL-05.",
+  "verification": "read-only"
  },
  {
   "id": "W2-LIVE-8",
@@ -4037,7 +4147,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.16.x]. Part of KL-06."
+  "note": "AS-DOCUMENTED [0.16.x]. Part of KL-06.",
+  "verification": "read-only"
  },
  {
   "id": "W2-LIVE-11",
@@ -4061,7 +4172,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: no confusable/normalisation check under crates/a2a-protocol-server/src/skills. Part of KL-06. [0.17] with S2."
+  "note": "VERIFIED open: no confusable/normalisation check under crates/a2a-protocol-server/src/skills. Part of KL-06. [0.17] with S2.",
+  "verification": "read-only"
  },
  {
   "id": "W2-LIVE-12",
@@ -4086,7 +4198,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: answer.rs marks only FINISH_REASON_LENGTH; content_filter is handled only for an empty answer (loop_error.rs:98). [0.17]."
+  "note": "VERIFIED open: answer.rs marks only FINISH_REASON_LENGTH; content_filter is handled only for an empty answer (loop_error.rs:98). [0.17].",
+  "verification": "read-only"
  },
  {
   "id": "W2-LIVE-13",
@@ -4110,7 +4223,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]."
+  "note": "AS-DOCUMENTED [0.17].",
+  "verification": "read-only"
  },
  {
   "id": "D-18",
@@ -4137,7 +4251,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]. Alias: KL-07."
+  "note": "AS-DOCUMENTED [0.17]. Alias: KL-07.",
+  "verification": "read-only"
  },
  {
   "id": "KL-08",
@@ -4162,7 +4277,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]. ROADMAP:185 says ADR 0035 still says \"not run\" against a live model (stale sentence)."
+  "note": "AS-DOCUMENTED [0.17]. ROADMAP:185 says ADR 0035 still says \"not run\" against a live model (stale sentence).",
+  "verification": "read-only"
  },
  {
   "id": "KL-13",
@@ -4190,7 +4306,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]. handoff:525: \"the load signal's ORCA header was not checked against Envoy\". S3 needs a decision first."
+  "note": "AS-DOCUMENTED [0.17]. handoff:525: \"the load signal's ORCA header was not checked against Envoy\". S3 needs a decision first.",
+  "verification": "read-only"
  },
  {
   "id": "KL-16",
@@ -4216,7 +4333,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]. ROADMAP:186 says the doc comment of dispatch/websocket/serve_config.rs on Origin and DNS rebinding is stale."
+  "note": "AS-DOCUMENTED [0.17]. ROADMAP:186 says the doc comment of dispatch/websocket/serve_config.rs on Origin and DNS rebinding is stale.",
+  "verification": "read-only"
  },
  {
   "id": "G-09",
@@ -4243,7 +4361,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED as documented: the gRPC with_serve_config rustdoc lists the fields it does not apply. [0.17]. Alias: KL-19."
+  "note": "VERIFIED as documented: the gRPC with_serve_config rustdoc lists the fields it does not apply. [0.17]. Alias: KL-19.",
+  "verification": "read-only"
  },
  {
   "id": "BL-001",
@@ -4294,7 +4413,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Counted statuses from the JSON (455 TESTED, 32 APPLICATION, 19 NOT_APPLICABLE, 4 PARTIAL) and read each PARTIAL row's notes; the 'reason it stays partial' half is met, the closures need upstream or maintainer action.",
-  "remains": "Still 4 PARTIAL of 510 in docs/compliance/spec-ledger.json. Each now records why: §12.4 waits on agntcy-slim-rpc carrying error details (or a maintainer trade of embedding them in the message); §5.7 is a spec contradiction (ListTasksResponse.tasks), upstream draft held; §3.5.2 is the hold ceiling by design; §7.6.1 behaviour unchanged pending an executor-mailbox decision."
+  "remains": "Still 4 PARTIAL of 510 in docs/compliance/spec-ledger.json. Each now records why: §12.4 waits on agntcy-slim-rpc carrying error details (or a maintainer trade of embedding them in the message); §5.7 is a spec contradiction (ListTasksResponse.tasks), upstream draft held; §3.5.2 is the hold ceiling by design; §7.6.1 behaviour unchanged pending an executor-mailbox decision.",
+  "verification": "read-only"
  },
  {
   "id": "BL-002",
@@ -4318,7 +4438,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: tck/untested-musts.toml has 22 [[requirement]] entries and its header still says \"Measured against a2a-tck at 263b9cf: 21 of them\" while the pin is 5e6f37c with 16 not tested + 7 manual + 5 skipped = 28 ungraded. Also: ROADMAP:1319 tracks 13 upstream backlog items."
+  "note": "VERIFIED: tck/untested-musts.toml has 22 [[requirement]] entries and its header still says \"Measured against a2a-tck at 263b9cf: 21 of them\" while the pin is 5e6f37c with 16 not tested + 7 manual + 5 skipped = 28 ungraded. Also: ROADMAP:1319 tracks 13 upstream backlog items.",
+  "verification": "read-only"
  },
  {
   "id": "BL-003",
@@ -4340,7 +4461,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.17]. In-repo runner has a --binding websocket leg (21 checks)."
+  "note": "AS-DOCUMENTED [0.17]. In-repo runner has a --binding websocket leg (21 checks).",
+  "verification": "read-only"
  },
  {
   "id": "BL-004",
@@ -4365,7 +4487,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED contradiction at HEAD: the upgrade guide says \"minor-version addition\"; STABILITY.md section 4 says \"patch-level addition\"; README says \"patch releases\". Decision sentence: ROADMAP:50 \"[decision]\"."
+  "note": "VERIFIED contradiction at HEAD: the upgrade guide says \"minor-version addition\"; STABILITY.md section 4 says \"patch-level addition\"; README says \"patch releases\". Decision sentence: ROADMAP:50 \"[decision]\".",
+  "verification": "read-only"
  },
  {
   "id": "BL-005",
@@ -4388,7 +4511,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Decision sentence (ROADMAP:58-59): \"nothing is built against a release candidate without that decision.\" rc adds SendLiveMessage, a task timeline with generation counters, TaskMessageUpdateEvent; deprecates history_length and history. scripts/check_a2a_proto_upstream.sh excludes pre-releases by design."
+  "note": "Decision sentence (ROADMAP:58-59): \"nothing is built against a release candidate without that decision.\" rc adds SendLiveMessage, a task timeline with generation counters, TaskMessageUpdateEvent; deprecates history_length and history. scripts/check_a2a_proto_upstream.sh excludes pre-releases by design.",
+  "verification": "read-only"
  },
  {
   "id": "BL-006",
@@ -4412,7 +4536,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.16.x]. Includes N14 and E-F26. handoff:316: Kubernetes, IPv6 on the wire and the toxiproxy partition run were not run. Hardware/environment dependent."
+  "note": "AS-DOCUMENTED [0.16.x]. Includes N14 and E-F26. handoff:316: Kubernetes, IPv6 on the wire and the toxiproxy partition run were not run. Hardware/environment dependent.",
+  "verification": "read-only"
  },
  {
   "id": "BL-007",
@@ -4443,7 +4568,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED still needed: Cargo.lock holds libsqlite3-sys 0.37.0 under sqlx 0.9.0. osv-scanner ignoreUntil = 2027-02-11 (a hard re-examination date). Alias: KL-15, E6 alert #125."
+  "note": "VERIFIED still needed: Cargo.lock holds libsqlite3-sys 0.37.0 under sqlx 0.9.0. osv-scanner ignoreUntil = 2027-02-11 (a hard re-examination date). Alias: KL-15, E6 alert #125.",
+  "verification": "read-only"
  },
  {
   "id": "BL-008",
@@ -4470,7 +4596,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED present. Unmaintained notices, no fix. osv-scanner ignoreUntil = 2027-02-17. Reached only by examples (rmcp, schemars) and the SLIM stack."
+  "note": "VERIFIED present. Unmaintained notices, no fix. osv-scanner ignoreUntil = 2027-02-17. Reached only by examples (rmcp, schemars) and the SLIM stack.",
+  "verification": "read-only"
  },
  {
   "id": "BL-009",
@@ -4493,7 +4620,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.16.x]."
+  "note": "AS-DOCUMENTED [0.16.x].",
+  "verification": "read-only"
  },
  {
   "id": "BL-010",
@@ -4516,7 +4644,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED present with #[deprecated(since = \"0.16.0\")]. A break: [0.17]."
+  "note": "VERIFIED present with #[deprecated(since = \"0.16.0\")]. A break: [0.17].",
+  "verification": "read-only"
  },
  {
   "id": "BL-011",
@@ -4549,7 +4678,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED counts at HEAD: 34 #[deprecated] attributes in *.rs; of those with a since on a following line, 5 are since 0.15.0 (removable now) and 26 since 0.16.0 (removable from 0.17.0). 45 #[allow(deprecated)] in 30 files go with them. handoff:530: there is no gate that deprecation notes carry a removal version (ADR 0053). Blocks 1.0: each removal is a break and restarts STABILITY section 7's two-unbroken-minors count."
+  "note": "VERIFIED counts at HEAD: 34 #[deprecated] attributes in *.rs; of those with a since on a following line, 5 are since 0.15.0 (removable now) and 26 since 0.16.0 (removable from 0.17.0). 45 #[allow(deprecated)] in 30 files go with them. handoff:530: there is no gate that deprecation notes carry a removal version (ADR 0053). Blocks 1.0: each removal is a break and restarts STABILITY section 7's two-unbroken-minors count.",
+  "verification": "read-only"
  },
  {
   "id": "BL-012",
@@ -4571,7 +4701,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.16.x]: \"On 2026-11-18 five of the 19 entries carried a stale claim and one named a ROADMAP row.\""
+  "note": "AS-DOCUMENTED [0.16.x]: \"On 2026-11-18 five of the 19 entries carried a stale claim and one named a ROADMAP row.\"",
+  "verification": "read-only"
  },
  {
   "id": "BL-013",
@@ -4593,7 +4724,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED [0.16.x]."
+  "note": "AS-DOCUMENTED [0.16.x].",
+  "verification": "read-only"
  },
  {
   "id": "BL-014",
@@ -4617,7 +4749,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: BAD = {failure, cancelled, timed_out, ...} with no exemption; the nightly job is continue-on-error: true. Decision sentence (ROADMAP:199-200): \"Either the gate skips jobs ci.yml marks continue-on-error, or the nightly job stops being able to fail.\" Blocks: any tag cut while nightly is red."
+  "note": "VERIFIED open: BAD = {failure, cancelled, timed_out, ...} with no exemption; the nightly job is continue-on-error: true. Decision sentence (ROADMAP:199-200): \"Either the gate skips jobs ci.yml marks continue-on-error, or the nightly job stops being able to fail.\" Blocks: any tag cut while nightly is red.",
+  "verification": "read-only"
  },
  {
   "id": "BL-015",
@@ -4642,7 +4775,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: one citation, CHANGELOG.md:13311 (the 0.5.0 heading today). The same antipattern is in docs/audits/0.16.0-release/findings.json: 91 CHANGELOG.md:<line> strings, and its KL rows cite 3201-3261 where the entries now sit at 3222-3282."
+  "note": "VERIFIED open: one citation, CHANGELOG.md:13311 (the 0.5.0 heading today). The same antipattern is in docs/audits/0.16.0-release/findings.json: 91 CHANGELOG.md:<line> strings, and its KL rows cite 3201-3261 where the entries now sit at 3222-3282.",
+  "verification": "read-only"
  },
  {
   "id": "BL-016",
@@ -4665,7 +4799,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED the suspected construct is present: `git log -1 --format=%B \"$sha\" | grep -Eqi` under `set -uo pipefail`. Cause \"Suspected, not shown\". Until fixed, re-running the job at the tag is the recorded remedy."
+  "note": "VERIFIED the suspected construct is present: `git log -1 --format=%B \"$sha\" | grep -Eqi` under `set -uo pipefail`. Cause \"Suspected, not shown\". Until fixed, re-running the job at the tag is the recorded remedy.",
+  "verification": "read-only"
  },
  {
   "id": "BL-017",
@@ -4687,7 +4822,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Decision sentence: ROADMAP:227 \"[decision]\" (RELEASING.md, Path to 1.0.0)."
+  "note": "Decision sentence: ROADMAP:227 \"[decision]\" (RELEASING.md, Path to 1.0.0).",
+  "verification": "read-only"
  },
  {
   "id": "BL-018",
@@ -4710,7 +4846,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Decision sentence: ROADMAP:231 \"[decision]\". Affects every fresh session: install 1.100.0 first (handoff:96)."
+  "note": "Decision sentence: ROADMAP:231 \"[decision]\". Affects every fresh session: install 1.100.0 first (handoff:96).",
+  "verification": "read-only"
  },
  {
   "id": "BL-019",
@@ -4733,7 +4870,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: release.yml has its own ci job; no workflow has `workflow_call` for ci.yml. The one known divergence (CARGO_PROFILE_DEV_DEBUG) is fixed at release.yml:51. Jobs after ci run only on a tag."
+  "note": "VERIFIED open: release.yml has its own ci job; no workflow has `workflow_call` for ci.yml. The one known divergence (CARGO_PROFILE_DEV_DEBUG) is fixed at release.yml:51. Jobs after ci run only on a tag.",
+  "verification": "read-only"
  },
  {
   "id": "BL-020",
@@ -4757,7 +4895,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: the proxy only recognises SSLRequest (80877103) and forwards it. Severity \"low\" from handoff:67. Workaround: PGSSLMODE=disable."
+  "note": "VERIFIED open: the proxy only recognises SSLRequest (80877103) and forwards it. Severity \"low\" from handoff:67. Workaround: PGSSLMODE=disable.",
+  "verification": "read-only"
  },
  {
   "id": "BL-021",
@@ -4782,7 +4921,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open. See contradiction C-01. The measured-limits block is copied into the release evidence manifest, so the block is the one a release asserts."
+  "note": "VERIFIED open. See contradiction C-01. The measured-limits block is copied into the release evidence manifest, so the block is the one a release asserts.",
+  "verification": "read-only"
  },
  {
   "id": "BL-022",
@@ -4804,7 +4944,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: \"each is a class to remove, not one site.\""
+  "note": "AS-DOCUMENTED: \"each is a class to remove, not one site.\"",
+  "verification": "read-only"
  },
  {
   "id": "BL-023",
@@ -4826,7 +4967,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: no .cargo/ directory exists; mutants.toml is at the root and still carries cap_timeout (an unknown field). \"Deliberately not fixed for 0.8\"; the recipe is at ROADMAP:997-1003. Changes what the sweep measures, so it needs a sweep to land on."
+  "note": "VERIFIED open: no .cargo/ directory exists; mutants.toml is at the root and still carries cap_timeout (an unknown field). \"Deliberately not fixed for 0.8\"; the recipe is at ROADMAP:997-1003. Changes what the sweep measures, so it needs a sweep to land on.",
+  "verification": "read-only"
  },
  {
   "id": "BL-024",
@@ -4848,7 +4990,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED, figures from 2026-07-31; serve.rs is now a directory (serve/), so the entry is not current. Staleness risk: high."
+  "note": "AS-DOCUMENTED, figures from 2026-07-31; serve.rs is now a directory (serve/), so the entry is not current. Staleness risk: high.",
+  "verification": "read-only"
  },
  {
   "id": "BL-025",
@@ -4871,7 +5014,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: 82 non-comment entries. ROADMAP:1077 still says handler/helpers.rs is 612 lines and \"77 of 310\" files exceed; helpers.rs is 961 lines at HEAD."
+  "note": "VERIFIED: 82 non-comment entries. ROADMAP:1077 still says handler/helpers.rs is 612 lines and \"77 of 310\" files exceed; helpers.rs is 961 lines at HEAD.",
+  "verification": "read-only"
  },
  {
   "id": "BL-026",
@@ -4894,7 +5038,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: 1 non-comment entry. Tied to X-16: the page shows a path dependency until the binding is published."
+  "note": "VERIFIED: 1 non-comment entry. Tied to X-16: the page shows a path dependency until the binding is published.",
+  "verification": "read-only"
  },
  {
   "id": "BL-027",
@@ -4930,7 +5075,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Read soak.yml's duration step and tests/soak*.rs; grep finds no rotation in either soak test. Not superseded outright as the notes guessed.",
-  "remains": "soak.yml runs 60 s per PR and 1800 s nightly (one process in-memory and two replicas on PostgreSQL), measuring RSS per request, latency drift and store capacity cycling; not 'over hours' unless dispatched by hand, and nothing exercises rotation (keys, certificates, tokens) under load."
+  "remains": "soak.yml runs 60 s per PR and 1800 s nightly (one process in-memory and two replicas on PostgreSQL), measuring RSS per request, latency drift and store capacity cycling; not 'over hours' unless dispatched by hand, and nothing exercises rotation (keys, certificates, tokens) under load.",
+  "verification": "read-only"
  },
  {
   "id": "BL-028",
@@ -4952,7 +5098,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED; the stream-abandon item is upstream (agntcy-slim-rpc has no cancel frame)."
+  "note": "AS-DOCUMENTED; the stream-abandon item is upstream (agntcy-slim-rpc has no cancel frame).",
+  "verification": "read-only"
  },
  {
   "id": "BL-029",
@@ -4974,7 +5121,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (2026-09-10); not re-checked."
+  "note": "AS-DOCUMENTED (2026-09-10); not re-checked.",
+  "verification": "read-only"
  },
  {
   "id": "BL-030",
@@ -4997,7 +5145,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: last complete sweep 2026-09-19, 55 proven / 10 unproven of 65; the harness then listed 66. The workflow-gate prover is separate and current (34 proven, 0 unproven at 3f6be5f7, handoff:163)."
+  "note": "AS-DOCUMENTED: last complete sweep 2026-09-19, 55 proven / 10 unproven of 65; the harness then listed 66. The workflow-gate prover is separate and current (34 proven, 0 unproven at 3f6be5f7, handoff:163).",
+  "verification": "read-only"
  },
  {
   "id": "BL-031",
@@ -5022,7 +5171,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: SECURITY.md:124 \"Not available.\""
+  "note": "VERIFIED: SECURITY.md:124 \"Not available.\"",
+  "verification": "read-only"
  },
  {
   "id": "BL-032",
@@ -5044,7 +5194,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (NXDOMAIN re-verified 2026-08-11)."
+  "note": "AS-DOCUMENTED (NXDOMAIN re-verified 2026-08-11).",
+  "verification": "read-only"
  },
  {
   "id": "BL-033",
@@ -5068,7 +5219,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: without it, a tag on an unreviewed commit whose workflow has been edited is what release.yml cannot stop."
+  "note": "AS-DOCUMENTED: without it, a tag on an unreviewed commit whose workflow has been edited is what release.yml cannot stop.",
+  "verification": "read-only"
  },
  {
   "id": "BL-034",
@@ -5091,7 +5243,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Draft: docs/upstream/a2a-itk-dashboard-enrolment-draft.md, \"Draft, not sent\"."
+  "note": "Draft: docs/upstream/a2a-itk-dashboard-enrolment-draft.md, \"Draft, not sent\".",
+  "verification": "read-only"
  },
  {
   "id": "BL-035",
@@ -5114,7 +5267,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED by jq at HEAD: 45 IMPLEMENTED_UNTESTED, 4 of them severity high. A security row is TESTED only with a recorded mutant a test killed. \"no decision needed\" (handoff:495)."
+  "note": "VERIFIED by jq at HEAD: 45 IMPLEMENTED_UNTESTED, 4 of them severity high. A security row is TESTED only with a recorded mutant a test killed. \"no decision needed\" (handoff:495).",
+  "verification": "read-only"
  },
  {
   "id": "BL-036",
@@ -5137,7 +5291,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: no disjointness check found under crates/a2a-protocol-types/src/signing*."
+  "note": "VERIFIED open: no disjointness check found under crates/a2a-protocol-types/src/signing*.",
+  "verification": "read-only"
  },
  {
   "id": "BL-037",
@@ -5160,7 +5315,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "BL-038",
@@ -5193,7 +5349,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Counted the entries with status PARTIAL in docs/compliance/rfc-ledger.json at HEAD: the same eight sections as recorded, and still the one DEVIATION (RFC 7519 §8, alg none, ADR 0010).",
-  "remains": "The RFC ledger's PARTIAL rows are unchanged: RFC 7519 4.1.4, 4.1.5 and 7.2; RFC 8725 3.1, 3.2, 3.5 (two rows; the medium one, a human-memorizable HS256 key used directly, kept by the maintainer's decision of 2026-11-06) and 3.8."
+  "remains": "The RFC ledger's PARTIAL rows are unchanged: RFC 7519 4.1.4, 4.1.5 and 7.2; RFC 8725 3.1, 3.2, 3.5 (two rows; the medium one, a human-memorizable HS256 key used directly, kept by the maintainer's decision of 2026-11-06) and 3.8.",
+  "verification": "read-only"
  },
  {
   "id": "BL-039",
@@ -5215,7 +5372,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED open: `git grep key_ops -- crates/a2a-protocol-types/src` finds nothing. RFC 7517 is not in the ledger."
+  "note": "VERIFIED open: `git grep key_ops -- crates/a2a-protocol-types/src` finds nothing. RFC 7517 is not in the ledger.",
+  "verification": "read-only"
  },
  {
   "id": "BL-040",
@@ -5237,7 +5395,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "BL-041",
@@ -5259,7 +5418,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED, with the document's own warning (handoff:382): \"what is open below was not re-derived\" after the 0.16.0 observability work. M7 \"need record_unrouted and RpcSystem public, an API decision\". L1 is \"an OTEL_*_EXPORTER=prometheus env that panics every binary\". The source report (2026-10-24 wiring audit) \"is not in the repository\". Ids H3/M6/etc. are local to that report. Staleness risk: high; re-derive before work."
+  "note": "AS-DOCUMENTED, with the document's own warning (handoff:382): \"what is open below was not re-derived\" after the 0.16.0 observability work. M7 \"need record_unrouted and RpcSystem public, an API decision\". L1 is \"an OTEL_*_EXPORTER=prometheus env that panics every binary\". The source report (2026-10-24 wiring audit) \"is not in the repository\". Ids H3/M6/etc. are local to that report. Staleness risk: high; re-derive before work.",
+  "verification": "read-only"
  },
  {
   "id": "BL-042",
@@ -5281,7 +5441,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (\"Not checked in this session\")."
+  "note": "AS-DOCUMENTED (\"Not checked in this session\").",
+  "verification": "read-only"
  },
  {
   "id": "BL-043",
@@ -5303,7 +5464,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "BL-044",
@@ -5326,7 +5488,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. 38 #[mutants::skip] in 25 files at HEAD (counted by git grep)."
+  "note": "AS-DOCUMENTED. 38 #[mutants::skip] in 25 files at HEAD (counted by git grep).",
+  "verification": "read-only"
  },
  {
   "id": "BL-045",
@@ -5349,7 +5512,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED as documented: \"The budget is enforced per cipher\" (cipher.rs:75); the book tells deployers to split the limit. \"it waits\" (handoff:711)."
+  "note": "VERIFIED as documented: \"The budget is enforced per cipher\" (cipher.rs:75); the book tells deployers to split the limit. \"it waits\" (handoff:711).",
+  "verification": "read-only"
  },
  {
   "id": "BL-046",
@@ -5372,7 +5536,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED; overlaps X-19 and KL-22. Control map: 29 partial rows of 88 (handoff:740, counted 2026-10-24; not re-counted here)."
+  "note": "AS-DOCUMENTED; overlaps X-19 and KL-22. Control map: 29 partial rows of 88 (handoff:740, counted 2026-10-24; not re-counted here).",
+  "verification": "read-only"
  },
  {
   "id": "BL-047",
@@ -5395,7 +5560,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (2026-10-28). ADR 0057 (accepted, built for 0.16.0) added an opt-in event-log wake, so the \"LISTEN/NOTIFY ... unbuilt\" clause is probably superseded. Staleness risk: high."
+  "note": "AS-DOCUMENTED (2026-10-28). ADR 0057 (accepted, built for 0.16.0) added an opt-in event-log wake, so the \"LISTEN/NOTIFY ... unbuilt\" clause is probably superseded. Staleness risk: high.",
+  "verification": "read-only"
  },
  {
   "id": "BL-048",
@@ -5417,7 +5583,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "BL-049",
@@ -5439,7 +5606,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. \"low\" is the handoff's grade for the mutation-shard item only."
+  "note": "AS-DOCUMENTED. \"low\" is the handoff's grade for the mutation-shard item only.",
+  "verification": "read-only"
  },
  {
   "id": "BL-050",
@@ -5461,7 +5629,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED."
+  "note": "AS-DOCUMENTED.",
+  "verification": "read-only"
  },
  {
   "id": "BL-051",
@@ -5484,7 +5653,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED status line: \"Proposed ... The decision it asks for (qualifying ADR 0003) is the maintainer's.\" Phases 2-4 unbuilt. If declined, nothing changes here."
+  "note": "VERIFIED status line: \"Proposed ... The decision it asks for (qualifying ADR 0003) is the maintainer's.\" Phases 2-4 unbuilt. If declined, nothing changes here.",
+  "verification": "read-only"
  },
  {
   "id": "BL-052",
@@ -5506,7 +5676,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED status line: \"Proposed. Built and tested (below); the crate is not published, and whether it is, and under what name, is the maintainer's call.\""
+  "note": "VERIFIED status line: \"Proposed. Built and tested (below); the crate is not published, and whether it is, and under what name, is the maintainer's call.\"",
+  "verification": "read-only"
  },
  {
   "id": "BL-053",
@@ -5529,7 +5700,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED: SqliteDelegationJournal exists (crates/a2a-protocol-server/src/store/delegation_journal/sqlite.rs). Open per swarm-orchestration.md:316: \"a swarm run that kills a supervisor process is not done\". The ADR status needs settling now that 0.16.0 is released (its choices were \"open to change while 0.16.0 is unreleased\")."
+  "note": "VERIFIED: SqliteDelegationJournal exists (crates/a2a-protocol-server/src/store/delegation_journal/sqlite.rs). Open per swarm-orchestration.md:316: \"a swarm run that kills a supervisor process is not done\". The ADR status needs settling now that 0.16.0 is released (its choices were \"open to change while 0.16.0 is unreleased\").",
+  "verification": "read-only"
  },
  {
   "id": "BL-054",
@@ -5551,7 +5723,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED status line. The maintainer approved all four sources on 2026-10-31; placement and dependencies are open."
+  "note": "VERIFIED status line. The maintainer approved all four sources on 2026-10-31; placement and dependencies are open.",
+  "verification": "read-only"
  },
  {
   "id": "BL-055",
@@ -5573,7 +5746,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED status line: recorded \"for a later session\"."
+  "note": "VERIFIED status line: recorded \"for a later session\".",
+  "verification": "read-only"
  },
  {
   "id": "BL-056",
@@ -5622,7 +5796,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "ADR 0032's status was amended: decision 5, decision 6 and H12 are built by ADR 0050/0051, with tests under client src/origin, src/balance and src/discovery/fleet_tests (none ignored). The VERIFIED 'built in part' line in the input read only the first sentence. Recorded 'partial' was wrong."
+  "note": "ADR 0032's status was amended: decision 5, decision 6 and H12 are built by ADR 0050/0051, with tests under client src/origin, src/balance and src/discovery/fleet_tests (none ignored). The VERIFIED 'built in part' line in the input read only the first sentence. Recorded 'partial' was wrong.",
+  "verification": "read-only"
  },
  {
   "id": "BL-057",
@@ -5645,7 +5820,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. Until filed, cargo audit / cargo deny / OSV on an integrator's lockfile do not flag server or sdk < 0.14.1. Carried as a gap by CRA-AI-I-2a, CRA-AI-II-2-4-8, CRA-14."
+  "note": "AS-DOCUMENTED. Until filed, cargo audit / cargo deny / OSV on an integrator's lockfile do not flag server or sdk < 0.14.1. Carried as a gap by CRA-AI-I-2a, CRA-AI-II-2-4-8, CRA-14.",
+  "verification": "read-only"
  },
  {
   "id": "BL-058",
@@ -5670,7 +5846,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED from the README table (22 rows): 3 filed (1 fixed upstream), 2 superseded, 13 \"Draft, not sent\", 3 \"Draft, held\" (a2a-required-empty-array, slimrpc-a2a-error-mapping, a2a-go-a2a-json-errors), plus 1 reproduction script. \"Nothing is filed upstream without asking.\" The a2a-go R19 draft is deliberately not committed. The agntcy error-details draft is \"ready for the maintainer to file\" (handoff:632)."
+  "note": "VERIFIED from the README table (22 rows): 3 filed (1 fixed upstream), 2 superseded, 13 \"Draft, not sent\", 3 \"Draft, held\" (a2a-required-empty-array, slimrpc-a2a-error-mapping, a2a-go-a2a-json-errors), plus 1 reproduction script. \"Nothing is filed upstream without asking.\" The a2a-go R19 draft is deliberately not committed. The agntcy error-details draft is \"ready for the maintainer to file\" (handoff:632).",
+  "verification": "read-only"
  },
  {
   "id": "BL-059",
@@ -5692,7 +5869,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: the session's delete was refused with HTTP 403."
+  "note": "AS-DOCUMENTED: the session's delete was refused with HTTP 403.",
+  "verification": "read-only"
  },
  {
   "id": "BL-060",
@@ -5732,7 +5910,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The code-side fixes are in the tree: both Go peers at golang.org/x/net 0.62.0 (a22ca3bc; the fix version per the handoff) and the idna>=3.15 floor. Whether GitHub closed the alerts is not readable from a session. CONJECTURED that 183-186 and the two idna alerts closed after the rescans; the three Scorecard process findings do not close from code.",
-  "remains": "Reading the code-scanning alerts on main (183-186 and the six of 2026-10-25) to confirm they closed; the Scorecard process alerts (Branch-Protection, Code-Review, CII-Best-Practices) close only by repository settings or a second reviewer, not by code."
+  "remains": "Reading the code-scanning alerts on main (183-186 and the six of 2026-10-25) to confirm they closed; the Scorecard process alerts (Branch-Protection, Code-Review, CII-Best-Practices) close only by repository settings or a second reviewer, not by code.",
+  "verification": "read-only"
  },
  {
   "id": "BL-061",
@@ -5754,7 +5933,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "A constraint, not work."
+  "note": "A constraint, not work.",
+  "verification": "read-only"
  },
  {
   "id": "BL-062",
@@ -5776,7 +5956,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. The rig crate is held unpublished by decision."
+  "note": "AS-DOCUMENTED. The rig crate is held unpublished by decision.",
+  "verification": "read-only"
  },
  {
   "id": "BL-063",
@@ -5799,7 +5980,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED the lockfile holds url 2.5.9. The exposure question for published 0.16.0 is recorded as not checked."
+  "note": "VERIFIED the lockfile holds url 2.5.9. The exposure question for published 0.16.0 is recorded as not checked.",
+  "verification": "read-only"
  },
  {
   "id": "BL-064",
@@ -5821,7 +6003,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "Decision sentence: \"both for the maintainer's approval before any building\". Blocks S5/BL-006 measurement work."
+  "note": "Decision sentence: \"both for the maintainer's approval before any building\". Blocks S5/BL-006 measurement work.",
+  "verification": "read-only"
  },
  {
   "id": "BL-065",
@@ -5843,7 +6026,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "VERIFIED text. Other gates to 1.0: TCK no MUST failure outside baselined rows (met: baseline empty); nightly ITK green; semver-checks on all crates; MSRV stable six months (raised to 1.94 on 2026-10-23). Planned 0.17 removals (BL-010, BL-011) are breaks."
+  "note": "VERIFIED text. Other gates to 1.0: TCK no MUST failure outside baselined rows (met: baseline empty); nightly ITK green; semver-checks on all crates; MSRV stable six months (raised to 1.94 on 2026-10-23). Planned 0.17 removals (BL-010, BL-011) are breaks.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-9",
@@ -5865,7 +6049,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-9\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-9\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-10",
@@ -5887,7 +6072,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-10\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-10\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-11",
@@ -5909,7 +6095,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-11\", which collides with the 2026-11-01 triage's D-nn rows. Decision recorded (README:74-75): \"(a) Leave and document; (b) add `a2a send URL -` (read stdin) and --stream-idle-timeout. Recommend (b), small, and not for 0.16.0.\""
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-11\", which collides with the 2026-11-01 triage's D-nn rows. Decision recorded (README:74-75): \"(a) Leave and document; (b) add `a2a send URL -` (read stdin) and --stream-idle-timeout. Recommend (b), small, and not for 0.16.0.\"",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-12",
@@ -5931,7 +6118,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-12\", which collides with the 2026-11-01 triage's D-nn rows. Decision recorded (README:74-75): \"(a) Leave and document; (b) add `a2a send URL -` (read stdin) and --stream-idle-timeout. Recommend (b), small, and not for 0.16.0.\""
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-12\", which collides with the 2026-11-01 triage's D-nn rows. Decision recorded (README:74-75): \"(a) Leave and document; (b) add `a2a send URL -` (read stdin) and --stream-idle-timeout. Recommend (b), small, and not for 0.16.0.\"",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-6",
@@ -5953,7 +6141,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-6\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-6\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-13",
@@ -5975,7 +6164,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-13\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-13\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-16",
@@ -5997,7 +6187,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-16\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-16\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-17",
@@ -6019,7 +6210,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-17\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-17\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "WT-D-18",
@@ -6041,7 +6233,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-18\", which collides with the 2026-11-01 triage's D-nn rows."
+  "note": "AS-DOCUMENTED (state column \"open\"). Not in ROADMAP \"After 0.16.0\". Source id is \"D-18\", which collides with the 2026-11-01 triage's D-nn rows.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-N2",
@@ -6063,7 +6256,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: \"Not fixed: UnexpectedStatus would make a token-endpoint 401 read as the agent's, so the variant needs a decision.\""
+  "note": "AS-DOCUMENTED: \"Not fixed: UnexpectedStatus would make a token-endpoint 401 read as the agent's, so the variant needs a decision.\"",
+  "verification": "read-only"
  },
  {
   "id": "AA22-OW1",
@@ -6085,7 +6279,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED (2026-09-22); Rust matches the spec shape. Not re-checked."
+  "note": "AS-DOCUMENTED (2026-09-22); Rust matches the spec shape. Not re-checked.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-OW13",
@@ -6107,7 +6302,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED: \"a2a-go's to fix\"."
+  "note": "AS-DOCUMENTED: \"a2a-go's to fix\".",
+  "verification": "read-only"
  },
  {
   "id": "AA22-OW11",
@@ -6129,7 +6325,8 @@
    "date": "2026-11-25",
    "by": "E06 sweep"
   },
-  "note": "AS-DOCUMENTED. scripts/go_sdk_interop.sh drives each direction on its own."
+  "note": "AS-DOCUMENTED. scripts/go_sdk_interop.sh drives each direction on its own.",
+  "verification": "read-only"
  },
  {
   "id": "DOC-01",
@@ -6177,7 +6374,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Both documents now carry a dated superseded note naming 7e32313c and allowed_signers (one key line). The original sentence 'No key is committed yet, so the next release is blocked' is kept verbatim right after the ROADMAP note (the repo's keep-as-measured convention), and its 'Remaining: that key' still reads as open; a reader who skips the italic note gets the stale claim. The v* tag ruleset remains a separate repository-setting item."
+  "note": "Both documents now carry a dated superseded note naming 7e32313c and allowed_signers (one key line). The original sentence 'No key is committed yet, so the next release is blocked' is kept verbatim right after the ROADMAP note (the repo's keep-as-measured convention), and its 'Remaining: that key' still reads as open; a reader who skips the italic note gets the stale claim. The v* tag ruleset remains a separate repository-setting item.",
+  "verification": "read-only"
  },
  {
   "id": "DOC-02",
@@ -6218,7 +6416,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Item 1 (no dependency-update automation) now carries a superseded note (3cb00a2e) naming 5f780ba8 and the Dependabot DCO exemption. Item 7 remains stale. The example count is from grep, not a build (CONJECTURED that no test lives outside those directories for live-model and swarm).",
-  "remains": "Item 7 of docs/lf-readiness-review.md section 4, 'Seven examples still have no tests.', is unmarked and contradicts item 5 ('Closed 2026-08-26. Every example now has tests'); at HEAD 2 of 16 example directories have no test (examples/live-model, examples/swarm) by a grep for #[test]/#[tokio::test]."
+  "remains": "Item 7 of docs/lf-readiness-review.md section 4, 'Seven examples still have no tests.', is unmarked and contradicts item 5 ('Closed 2026-08-26. Every example now has tests'); at HEAD 2 of 16 example directories have no test (examples/live-model, examples/swarm) by a grep for #[test]/#[tokio::test].",
+  "verification": "read-only"
  },
  {
   "id": "DOC-03",
@@ -6263,7 +6462,8 @@
    "by": "FND-05 re-check"
   },
   "note": "A 2026-11-25 note was added to the row, but the facts moved again: the deny.toml waivers were removed (2026-11-25/26 per its History comment) while osv-scanner.toml waivers remain. 60-day window: 0459 waived in the binding since 2026-11-14 (15 days at today's date), so not yet past 60. Whether the binding is published to crates.io was not checked (CONJECTURED not yet).",
-  "remains": "The row's waiver note names only deny.toml, whose ignore list has been empty since 2026-11-26, and does not name the active osv-scanner.toml waivers: root osv-scanner.toml RUSTSEC-2026-0543, and bindings/a2a-protocol-slimrpc/osv-scanner.toml RUSTSEC-2026-0459 (a vulnerability with a CVE, ignoreUntil 2027-02-11), -0543 and -0555. The slimrpc binding has publish = true, so 'No unpatched medium-or-higher vulnerability is known in a published crate' needs re-reading against 0459 if that binding is or will be published."
+  "remains": "The row's waiver note names only deny.toml, whose ignore list has been empty since 2026-11-26, and does not name the active osv-scanner.toml waivers: root osv-scanner.toml RUSTSEC-2026-0543, and bindings/a2a-protocol-slimrpc/osv-scanner.toml RUSTSEC-2026-0459 (a vulnerability with a CVE, ignoreUntil 2027-02-11), -0543 and -0555. The slimrpc binding has publish = true, so 'No unpatched medium-or-higher vulnerability is known in a published crate' needs re-reading against 0459 if that binding is or will be published.",
+  "verification": "read-only"
  },
  {
   "id": "DOC-04",
@@ -6306,7 +6506,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Both claims corrected in place: the SQLite journal paragraph names SqliteDelegationJournal, and 'Next, in order' 2 strikes G3 as decided and built."
+  "note": "Both claims corrected in place: the SQLite journal paragraph names SqliteDelegationJournal, and 'Next, in order' 2 strikes G3 as decided and built.",
+  "verification": "read-only"
  },
  {
   "id": "DOC-05",
@@ -6348,7 +6549,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Finding 8 now carries a dated fixed-since note (0bf26886) naming the successor test. The test is #[ignore = \"needs a live PostgreSQL ...\"] and ci.yml's test-postgres job runs it ('--test multi_replica -- --ignored'). Only the swarm-orchestration.md G6 sentence remains.",
-  "remains": "docs/swarm-orchestration.md section 'G6 — Shared-channel limits (already measured)' still says 'the single-writer refusal does not cross replicas' with no correction (a source_ref of this row)."
+  "remains": "docs/swarm-orchestration.md section 'G6 — Shared-channel limits (already measured)' still says 'the single-writer refusal does not cross replicas' with no correction (a source_ref of this row).",
+  "verification": "read-only"
  },
  {
   "id": "DOC-06",
@@ -6399,7 +6601,8 @@
    "by": "FND-05 re-check"
   },
   "note": "'Now' was rewritten 2026-11-28 for this branch and no longer describes #220/#222 as open (both merged: ad1758da, 2058058d). Both =0.14.1 harness claims carry 2026-11-25 corrections. The TCK pin and the PostgreSQL versions were not re-checked here. Remaining are the three 'Waiting on the maintainer' entries.",
-  "remains": "docs/handoff.md 'Waiting on the maintainer' still lists as open calls the branch claude/nifty-gauss-acarbw (merged as #206), pull request #203 (merged), and the turn-claims 'release number' decision (shipped in 0.16.0 per CHANGELOG)."
+  "remains": "docs/handoff.md 'Waiting on the maintainer' still lists as open calls the branch claude/nifty-gauss-acarbw (merged as #206), pull request #203 (merged), and the turn-claims 'release number' decision (shipped in 0.16.0 per CHANGELOG).",
+  "verification": "read-only"
  },
  {
   "id": "DOC-07",
@@ -6447,7 +6650,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The State column now reads FIXED for W2-LIVE-3, -5, -10 and BOUNDED for -4's trace line, with a dated note. The Outcome sentence 'eleven are not' and the sections below are kept as written. Behaviour remainder outside this doc row: W2-LIVE-4's tool result still goes whole to the model, and the note says CHANGELOG 0.16.0 Known Limitations does not list it; that belongs to a behaviour row, not this one. The W2-LIVE-3/4/5/10 code tests were not re-read here."
+  "note": "The State column now reads FIXED for W2-LIVE-3, -5, -10 and BOUNDED for -4's trace line, with a dated note. The Outcome sentence 'eleven are not' and the sections below are kept as written. Behaviour remainder outside this doc row: W2-LIVE-4's tool result still goes whole to the model, and the note says CHANGELOG 0.16.0 Known Limitations does not list it; that belongs to a behaviour row, not this one. The W2-LIVE-3/4/5/10 code tests were not re-read here.",
+  "verification": "read-only"
  },
  {
   "id": "DOC-08",
@@ -6499,7 +6703,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A dated note under the table says the Built column is as of 2026-11-02, names F7/ADR 0032 (built in part), ADR 0035 and ADR 0036 as shipped in 0.16.0, and makes each ADR's Status line win. The table cells themselves still read 'not built'. The other 'not built' cells (F13-F16, G-10's 26 structs, etc.) were not re-checked."
+  "note": "A dated note under the table says the Built column is as of 2026-11-02, names F7/ADR 0032 (built in part), ADR 0035 and ADR 0036 as shipped in 0.16.0, and makes each ADR's Status line win. The table cells themselves still read 'not built'. The other 'not built' cells (F13-F16, G-10's 26 structs, etc.) were not re-checked.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O3",
@@ -6540,7 +6745,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The otel feature is now described as API-only; the otlp feature's Telemetry exports traces, metrics and logs (opentelemetry_sdk built with trace, logs, metrics). Test file is #![cfg(feature = \"otlp\")]; CI runs nextest --all-features."
+  "note": "The otel feature is now described as API-only; the otlp feature's Telemetry exports traces, metrics and logs (opentelemetry_sdk built with trace, logs, metrics). Test file is #![cfg(feature = \"otlp\")]; CI runs nextest --all-features.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O6",
@@ -6576,7 +6782,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Duration half fixed (e5b78fc0): a streaming call's span and rpc.server.call.duration end when the stream does; the test asserts duration >= the stream's lifetime. Event-count and active-stream gauges: absent by grep over crates/a2a-protocol-server/src.",
-  "remains": "No events-per-stream and no active-stream metric: the server instrument catalogue (a2a.server.*, rpc.server.call.duration) has neither."
+  "remains": "No events-per-stream and no active-stream metric: the server instrument catalogue (a2a.server.*, rpc.server.call.duration) has neither.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O7",
@@ -6616,7 +6823,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The handler's default metrics (2888d634) and the client's CallMetric ask the global provider at each measurement and rebuild when it changes. Tests in otel/global.rs inject a fixed source (every_callback_records_on_the_provider), so the provider-change path is not pinned: no test.",
-  "remains": "OtelMetricsBuilder::build() still binds to the global meter at build time with only a doc note, no warning; no test changes the global provider after construction and asserts the default rebinds."
+  "remains": "OtelMetricsBuilder::build() still binds to the global meter at build time with only a doc note, no warning; no test changes the global provider after construction and asserts the default rebinds.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O8",
@@ -6656,7 +6864,8 @@
    "by": "FND-05 re-check"
   },
   "note": "CLIENT spans and rpc.client.call.duration exist (275f41ff, CHANGELOG 'audit O8'); CallInterceptor::on_error observes transport errors (interceptor/tests.rs chain_runs_on_error_in_reverse_order_and_default_is_a_no_op). Retry-counter absence: grep of client src for a retry metric found none.",
-  "remains": "No retry counter: retries are visible only as trace_info/trace_warn events and the error's History, not as a metric or span attribute."
+  "remains": "No retry counter: retries are visible only as trace_info/trace_warn events and the error's History, not as a metric or span attribute.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O9",
@@ -6697,7 +6906,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "With the client otel feature (default) the call's traceparent names its CLIENT span; the test runs a three-hop chain with no TracePropagationInterceptor and no CurrentTrace scope and asserts one trace and parent links. A recording tracing-opentelemetry layer is still needed for a recorded parent."
+  "note": "With the client otel feature (default) the call's traceparent names its CLIENT span; the test runs a three-hop chain with no TracePropagationInterceptor and no CurrentTrace scope and asserts one trace and parent links. A recording tracing-opentelemetry layer is still needed for a recorded parent.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O12",
@@ -6737,7 +6947,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Fixed parts: OTLP/HTTP and OTEL_EXPORTER_OTLP_PROTOCOL (config_tests.rs), OTEL_SERVICE_NAME wins over the default name (telemetry/tests.rs the_default_service_name_applies_only_when_the_environment_names_none), a log bridge (logs.rs a_log_inside_a_span_carries_its_trace_and_span_ids), Prometheus (otel-prometheus), tracing on by default (server Cargo.toml default).",
-  "remains": "service.version is never set by the resource builder (only via OTEL_RESOURCE_ATTRIBUTES); flushing on shutdown depends on the caller holding and dropping the Telemetry guard, not on Server's graceful shutdown (CONJECTURED: no link found by grep)."
+  "remains": "service.version is never set by the resource builder (only via OTEL_RESOURCE_ATTRIBUTES); flushing on shutdown depends on the caller holding and dropping the Telemetry guard, not on Server's graceful shutdown (CONJECTURED: no link found by grep).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O14",
@@ -6777,7 +6988,8 @@
    "by": "FND-05 re-check"
   },
   "note": "REST /ready asks RequestHandler::readiness (store health, draining) since 57f034e2, matching axum. The audit's claim that JSON-RPC has /health and /ready came from a live run, likely through a combined listener (CONJECTURED).",
-  "remains": "gRPC serves no grpc.health.v1 (no tonic-health or grpc.health reference in crates/); JsonRpcDispatcher alone answers no /health or /ready (only the REST, combined and axum paths do)."
+  "remains": "gRPC serves no grpc.health.v1 (no tonic-health or grpc.health reference in crates/); JsonRpcDispatcher alone answers no /health or /ready (only the REST, combined and axum paths do).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O15",
@@ -6818,7 +7030,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The webhook POST runs in an HTTP CLIENT span and the receiver gets it as traceparent; the e2e test checks this plus JSON-RPC, HTTP+JSON and gRPC. WebSocket per-call frames still carry no trace context by design: each call's span links to the upgrade's trace (websocket.rs test upgrade_trace_context_is_kept_aside)."
+  "note": "The webhook POST runs in an HTTP CLIENT span and the receiver gets it as traceparent; the e2e test checks this plus JSON-RPC, HTTP+JSON and gRPC. WebSocket per-call frames still carry no trace context by design: each call's span links to the upgrade's trace (websocket.rs test upgrade_trace_context_is_kept_aside).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-O16",
@@ -6854,7 +7067,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Push URL logging fixed earlier (9ee3cc3). 57f034e2 removed the server's per-request INFO lines (dispatching JSON-RPC/REST request, handling ...) and moved JSON-RPC, REST and WebSocket client lines to DEBUG. No test.",
-  "remains": "The gRPC client transport still logs method and endpoint at INFO on every call ('sending gRPC request', 'opening gRPC stream'); no test pins any log level."
+  "remains": "The gRPC client transport still logs method and endpoint at INFO on every call ('sending gRPC request', 'opening gRPC stream'); no test pins any log level.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S2",
@@ -6904,7 +7118,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Server shape kept on purpose (official TCK STREAM-SUB-003/004); fixed upstream in a2a-go v2.7.0 (#463), now pinned in go.mod. The Go client's run() requires TaskNotFound for SendStreamingMessage and SubscribeToTask on every binding; CI runs scripts/go_sdk_interop.sh (ci.yml). OW13 is resolved by this."
+  "note": "Server shape kept on purpose (official TCK STREAM-SUB-003/004); fixed upstream in a2a-go v2.7.0 (#463), now pinned in go.mod. The Go client's run() requires TaskNotFound for SendStreamingMessage and SubscribeToTask on every binding; CI runs scripts/go_sdk_interop.sh (ci.yml). OW13 is resolved by this.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S4",
@@ -6941,7 +7156,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "|this, ctx, queue| receiver form for both one-body and execute/cancel forms (audit G-08)."
+  "note": "|this, ctx, queue| receiver form for both one-body and execute/cancel forms (audit G-08).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S5",
@@ -6981,7 +7197,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Cancel cascade, child-id learning, resume, leases, budgets, journal and a book chapter now exist (Delegation, start_leased, start_budgeted). The forwarding/merge gap is from grep of delegation/ and executor_helpers for forward/merge/rewrite helpers: none found.",
-  "remains": "No helper forwards a child's events into the parent's queue with ids rewritten, and none merges fan-out streams; AgentExecutor::execute still takes queue: &'a dyn EventQueueWriter, so spawned fan-out tasks still need a relay."
+  "remains": "No helper forwards a child's events into the parent's queue with ids rewritten, and none merges fan-out streams; AgentExecutor::execute still takes queue: &'a dyn EventQueueWriter, so spawned fan-out tasks still need a relay.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S10",
@@ -7017,7 +7234,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Type half fixed: RequestContext.context_id is ContextId (pinned by compilation, no behavioural test).",
-  "remains": "EventEmitter has no public way to send a status with a progress message: status(state) takes only the state, and status_with_note is private (used by fail and auth_required)."
+  "remains": "EventEmitter has no public way to send a status with a progress message: status(state) takes only the state, and status_with_note is private (used by fail and auth_required).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S11",
@@ -7061,7 +7279,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Fixed parts: serve()/serve_with_addr deprecated in 0.16.0 and the README uses Server::bind(...).serve_with_shutdown (63ea45ae); header and idle timeouts on by default (graceful/tests.rs a_peer_that_never_finishes_its_headers_is_disconnected); a handler-wide capacity via RequestHandlerBuilder::with_admission (574c1653, ADR 0045). default_config_is_unbounded_with_a_finite_drain pins the unbounded default.",
-  "remains": "Decided residue: ServeConfig still has no connection cap by default; ServeConfig::production warns (does not refuse) when max_connections is unset (ADR 0046). The admission gate is opt-in."
+  "remains": "Decided residue: ServeConfig still has no connection cap by default; ServeConfig::production warns (does not refuse) when max_connections is unset (ADR 0046). The admission gate is opt-in.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S13",
@@ -7098,7 +7317,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "An unidentified caller is keyed by its peer address (maintainer's 2026-10-18 decision); behind trusted proxies by the forwarded chain."
+  "note": "An unidentified caller is keyed by its peer address (maintainer's 2026-10-18 decision); behind trusted proxies by the forwarded chain.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S14",
@@ -7130,7 +7350,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The id half was marked fixed on claude/tender-cray-bsfw83; the test pins it.",
-  "remains": "No server-side v0.3 compatibility layer (a2a-go ships a2acompat/a2av0); only the client reads v0.3 agent cards (legacy_card.rs). No recorded decision found."
+  "remains": "No server-side v0.3 compatibility layer (a2a-go ships a2acompat/a2av0); only the client reads v0.3 agent cards (legacy_card.rs). No recorded decision found.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S15",
@@ -7171,7 +7392,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A reaper ends tasks left submitted/working behind an expired turn claim as failed/transient and sends their webhooks; also tested on PostgreSQL (postgres_the_reaper_ends_only_what_nobody_runs, test-postgres leg). It runs only with turn claims: the SQL stores provide them by default (TurnClaimsChoice::FromStore); a custom store without claims and no with_turn_claims still has no recovery."
+  "note": "A reaper ends tasks left submitted/working behind an expired turn claim as failed/transient and sends their webhooks; also tested on PostgreSQL (postgres_the_reaper_ends_only_what_nobody_runs, test-postgres leg). It runs only with turn claims: the SQL stores provide them by default (TurnClaimsChoice::FromStore); a custom store without claims and no with_turn_claims still has no recovery.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-S16",
@@ -7204,7 +7426,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Every status gets an RFC 3339 UTC timestamp on the one writer all events pass through."
+  "note": "Every status gets an RFC 3339 UTC timestamp on the one writer all events pass through.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C7",
@@ -7240,7 +7463,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Timeout half fixed in 57f034e2: a blocking SendMessage uses send_timeout (600 s default), not request_timeout.",
-  "remains": "Retry is still off by default (ClientBuilder retry_policy: None); no recorded decision found."
+  "remains": "Retry is still off by default (ClientBuilder retry_policy: None); no recorded decision found.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C12",
@@ -7272,7 +7496,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Downgrade half: a credential bound for a non-loopback http/ws endpoint is warned about once, or refused with require_https_credentials (a65fb5fb). A card's tokenUrl must be on a trusted host. The SSRF half is open.",
-  "remains": "No same-origin or allow-list check of a card's interface URLs against where the card was fetched (grep of builder/ and discovery.rs found none). Plaintext credentials are only logged once unless the caller opts into require_https_credentials."
+  "remains": "No same-origin or allow-list check of a card's interface URLs against where the card was fetched (grep of builder/ and discovery.rs found none). Plaintext credentials are only logged once unless the caller opts into require_https_credentials.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C13",
@@ -7313,7 +7538,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Proxy variables and SSL_CERT_FILE/SSL_CERT_DIR are honoured (gRPC too: grpc_env_roots_tests.rs). The OS trust store itself (keychain, Windows store) is not read; SSL_CERT_FILE is the mechanism."
+  "note": "Proxy variables and SSL_CERT_FILE/SSL_CERT_DIR are honoured (gRPC too: grpc_env_roots_tests.rs). The OS trust store itself (keychain, Windows store) is not read; SSL_CERT_FILE is the mechanism.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C14",
@@ -7345,7 +7571,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Slow-consumer half fixed (5744098d, N29): delivery is try_send with a bounded buffer, and an overflowing stream ends with stream_lagged.",
-  "remains": "Pretty-printed JSON frames: route_frame still wraps the raw text as format!(\"data: {text}\\n\\n\"), so a frame with newlines splits into SSE lines the parser drops (CONJECTURED from the code; no test)."
+  "remains": "Pretty-printed JSON frames: route_frame still wraps the raw text as format!(\"data: {text}\\n\\n\"), so a frame with newlines splits into SSE lines the parser drops (CONJECTURED from the code; no test).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C17",
@@ -7385,7 +7612,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Fixed in 8ecf55b2 (ADR 0051) and earlier: RFC 9111 freshness, single flight, stale-if-error, one client per resolver (fleet_tests.rs revalidations_reuse_the_resolvers_connection, a_dropped_connection_serves_the_stored_card).",
-  "remains": "Still open: no redirect following in fetch_inner; a fetch or body timeout is ClientError::Transport (FETCH_TIMED_OUT), which ClientError::is_retryable classes non-retryable; a non-2xx error body is kept whole (up to MAX_CARD_BODY_SIZE, 2 MiB) in UnexpectedStatus."
+  "remains": "Still open: no redirect following in fetch_inner; a fetch or body timeout is ClientError::Transport (FETCH_TIMED_OUT), which ClientError::is_retryable classes non-retryable; a non-2xx error body is kept whole (up to MAX_CARD_BODY_SIZE, 2 MiB) in UnexpectedStatus.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C18",
@@ -7425,7 +7653,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Only the Stream half is fixed.",
-  "remains": "A2aClient is not Clone (no derive or impl); cancel_task takes impl Into<String> and TaskId has no Into<String> (From<TaskId> for String not found), so a TaskId does not compile there (CONJECTURED from types); no per-call header API on A2aClient's methods."
+  "remains": "A2aClient is not Clone (no derive or impl); cancel_task takes impl Into<String> and TaskId has no Into<String> (From<TaskId> for String not found), so a TaskId does not compile there (CONJECTURED from types); no per-call header API on A2aClient's methods.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C19",
@@ -7466,7 +7695,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "A longer Retry-After ends retrying and is returned to the caller (audit D-10); HTTP-date parsed (retry_after_tests.rs retry_after_http_date_is_the_time_left_until_it); RetryPolicy::max_elapsed bounds the call (a_retry_that_would_start_exactly_at_max_elapsed_is_made_and_one_after_is_not). closed_by is the max_elapsed test's commit; the three parts landed separately. README now says only 'Opt-in retry'."
+  "note": "A longer Retry-After ends retrying and is returned to the caller (audit D-10); HTTP-date parsed (retry_after_tests.rs retry_after_http_date_is_the_time_left_until_it); RetryPolicy::max_elapsed bounds the call (a_retry_that_would_start_exactly_at_max_elapsed_is_made_and_one_after_is_not). closed_by is the max_elapsed test's commit; the three parts landed separately. README now says only 'Opt-in retry'.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C20",
@@ -7502,7 +7732,8 @@
    "by": "FND-05 re-check"
   },
   "note": "OW9 lists C20 as unchanged. The existing tests (single_data_with_trailing_empty_data_pops_newline, queue_bound_drops_oldest_errors_too) pin the current behaviour.",
-  "remains": "All three remain: SseParser::enqueue pops the oldest frame past DEFAULT_MAX_QUEUED_FRAMES (4096); dispatch_frame pops one trailing newline after the join, so data: a / data: (empty) gives \"a\" where the SSE spec gives \"a\\n\" (test single_data_with_trailing_empty_data_pops_newline asserts \"hello\"); an id containing NUL clears the stored id where the spec says to ignore the field. Decision: the test single_data_with_trailing_empty_data_pops_newline asserts \"hello\" where the SSE specification gives \"hello\\n\": fixing the parser changes that test, which is the maintainer's call"
+  "remains": "All three remain: SseParser::enqueue pops the oldest frame past DEFAULT_MAX_QUEUED_FRAMES (4096); dispatch_frame pops one trailing newline after the join, so data: a / data: (empty) gives \"a\" where the SSE spec gives \"a\\n\" (test single_data_with_trailing_empty_data_pops_newline asserts \"hello\"); an id containing NUL clears the stored id where the spec says to ignore the field. Decision: the test single_data_with_trailing_empty_data_pops_newline asserts \"hello\" where the SSE specification gives \"hello\\n\": fixing the parser changes that test, which is the maintainer's call",
+  "verification": "read-only"
  },
  {
   "id": "AA22-C21",
@@ -7538,7 +7769,8 @@
    "by": "FND-05 re-check"
   },
   "note": "",
-  "remains": "ClientConfig::default still sets accepted_output_modes [text/plain, application/json] and apply_client_config copies them into every send without its own; ClientError::HttpClient(String) still holds only text."
+  "remains": "ClientConfig::default still sets accepted_output_modes [text/plain, application/json] and apply_client_config copies them into every send without its own; ClientError::HttpClient(String) still holds only text.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T1",
@@ -7579,7 +7811,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Read side fixed in 8e218a4 (Rust test above). Write side (OW1) closed upstream: a2a-go v2.6.0 reads {\"list\":[...]}, and leg 1b now runs -expect-security (f13f6a18); CI runs scripts/go_sdk_interop.sh. OW1 is resolved."
+  "note": "Read side fixed in 8e218a4 (Rust test above). Write side (OW1) closed upstream: a2a-go v2.6.0 reads {\"list\":[...]}, and leg 1b now runs -expect-security (f13f6a18); CI runs scripts/go_sdk_interop.sh. OW1 is resolved.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T3",
@@ -7620,7 +7853,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The client verifies the card JSON as received; a cross-SDK signing check runs in tck.yml (itk/interop/card_signature_interop.py)."
+  "note": "The client verifies the card JSON as received; a cross-SDK signing check runs in tck.yml (itk/interop/card_signature_interop.py).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T4",
@@ -7656,7 +7890,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Ties fixed with T2; crit refused (4ef26926).",
-  "remains": "A bad signature through verify_agent_card / the single-key path still maps to A2aError::internal (\"signature verification failed\", -32603) in signing.rs; only the JWKS path answers invalid_params."
+  "remains": "A bad signature through verify_agent_card / the single-key path still maps to A2aError::internal (\"signature verification failed\", -32603) in signing.rs; only the JWKS path answers invalid_params.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T5",
@@ -7688,7 +7923,8 @@
    "by": "FND-05 re-check"
   },
   "note": "StreamResponse half fixed: an unknown field beside a oneof member is skipped.",
-  "remains": "An unknown TaskState or MessageRole value still fails its Task or Message; tests in serde_edge_cases.rs assert that failure (unknown_task_state_in_task_json_fails). No recorded decision found. Decision: the test unknown_task_state_in_task_json_fails asserts that an unknown TaskState fails the whole payload: accepting it changes that test and the wire behaviour, which is the maintainer's call"
+  "remains": "An unknown TaskState or MessageRole value still fails its Task or Message; tests in serde_edge_cases.rs assert that failure (unknown_task_state_in_task_json_fails). No recorded decision found. Decision: the test unknown_task_state_in_task_json_fails asserts that an unknown TaskState fails the whole payload: accepting it changes that test and the wire behaviour, which is the maintainer's call",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T6",
@@ -7728,7 +7964,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Non-base64 raw and integers beyond 2^53 are refused on arrival and when an executor writes them; a non-RFC 3339 status timestamp is refused at the event writer.",
-  "remains": "TaskStatus::has_valid_timestamp still accepts any string of 19+ chars with a 'T' (e.g. \"garbage T garbage garbage\")."
+  "remains": "TaskStatus::has_valid_timestamp still accepts any string of 19+ chars with a 'T' (e.g. \"garbage T garbage garbage\").",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T7",
@@ -7764,7 +8001,8 @@
    "by": "FND-05 re-check"
   },
   "note": "contextId may be omitted (9aacd7a8). Integers protobuf cannot carry exactly are refused, not silently rounded.",
-  "remains": "A metadata number like 1e400 still fails the whole message (serde_json without arbitrary_precision; CONJECTURED, no test)."
+  "remains": "A metadata number like 1e400 still fails the whole message (serde_json without arbitrary_precision; CONJECTURED, no test).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T8",
@@ -7810,7 +8048,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "README is a doctest asserting A2A_VERSION == \"1.0\" and documents proto; book pages use AgentCard::new and \"1.0\" and compile as doctests (a2a-book-tests, cargo test --workspace)."
+  "note": "README is a doctest asserting A2A_VERSION == \"1.0\" and documents proto; book pages use AgentCard::new and \"1.0\" and compile as doctests (a2a-book-tests, cargo test --workspace).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T9",
@@ -7843,7 +8082,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "Refuses 2026-02-30, 2026-04-31, non-leap 02-29 and non-RFC 3339 forms."
+  "note": "Refuses 2026-02-30, 2026-04-31, non-leap 02-29 and non-RFC 3339 forms.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T10",
@@ -7874,7 +8114,8 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "The stated consequence is gone: cards are verified as received, not re-serialized (T3). The row names no specific loss, so any remaining lossy conversion would need its own row (CONJECTURED that some remain; not checked)."
+  "note": "The stated consequence is gone: cards are verified as received, not re-serialized (T3). The row names no specific loss, so any remaining lossy conversion would need its own row (CONJECTURED that some remain; not checked).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T11",
@@ -7906,7 +8147,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Wire structs are #[non_exhaustive] (generated/task.rs, message.rs, agent_card.rs); a compile-time property, no behavioural test.",
-  "remains": "TaskState::ALL is still [Self; 9], exposing the variant count in the type."
+  "remains": "TaskState::ALL is still [Self; 9], exposing the variant count in the type.",
+  "verification": "read-only"
  },
  {
   "id": "AA22-T12",
@@ -7942,7 +8184,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Generator half fixed: new_message_id (7b36d510), re-exported in the SDK prelude.",
-  "remains": "Part::data still accepts Value::Null; Part::file with neither bytes nor uri still produces Part::raw(\"\")."
+  "remains": "Part::data still accepts Value::Null; Part::file with neither bytes nor uri still produces Part::raw(\"\").",
+  "verification": "read-only"
  },
  {
   "id": "AA22-K2",
@@ -7974,7 +8217,8 @@
    "by": "FND-05 re-check"
   },
   "note": "Server and ServeConfig were added. No test pins their presence in the prelude.",
-  "remains": "Still missing from a2a_protocol_sdk::prelude: FailureClass, ErrorCode, CachingCardResolver, Delegation. CurrentTrace and TracePropagationInterceptor are no longer needed for propagation (O9)."
+  "remains": "Still missing from a2a_protocol_sdk::prelude: FailureClass, ErrorCode, CachingCardResolver, Delegation. CurrentTrace and TracePropagationInterceptor are no longer needed for propagation (O9).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-K3",
@@ -8006,7 +8250,8 @@
    "by": "FND-05 re-check"
   },
   "note": "The feature-table half is marked fixed and gated. The macro docs' a2a_protocol_server:: paths are the server crate's own docs, which is correct there.",
-  "remains": "The SDK still forwards neither conformance nor proto (no such features in crates/a2a-protocol-sdk/Cargo.toml); the crate root has no server+client example (CONJECTURED from grep of src/lib.rs)."
+  "remains": "The SDK still forwards neither conformance nor proto (no such features in crates/a2a-protocol-sdk/Cargo.toml); the crate root has no server+client example (CONJECTURED from grep of src/lib.rs).",
+  "verification": "read-only"
  },
  {
   "id": "AA22-K4",
@@ -8038,6 +8283,976 @@
    "by": "FND-05 re-check"
   },
   "note": "A2aClientBuilder is gone from the binding (ClientBuilder::with_custom_transport). The T6 inheritance is addressed on the server by portable-content checks (CONJECTURED for the slimrpc path; not tested there).",
-  "remains": "bindings/a2a-protocol-slimrpc/src/lib.rs still says 'Adding this binding required no change to any of those crates', while its README says it required one addition."
+  "remains": "bindings/a2a-protocol-slimrpc/src/lib.rs still says 'Adding this binding required no change to any of those crates', while its README says it required one addition.",
+  "verification": "read-only"
+ },
+ {
+  "id": "X2-1",
+  "aliases": [],
+  "title": "A hand-off continuation retried after an error is sent with a new message id and a new idempotency key",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/src/delegation/continuation_tests.rs",
+    "name": "a_continuation_sent_again_is_the_same_request"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (with COR-03; recorded 2026-11-26). Evidence there, under this id."
+ },
+ {
+  "id": "X2-2",
+  "aliases": [],
+  "title": "A continuation's save can overwrite an event another replica's still-running turn folded; only a compare-and-set write would refuse the stale save",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "the finding"
+  },
+  "verification": "read-only",
+  "note": "status in findings.json: OPEN. Evidence there, under this id."
+ },
+ {
+  "id": "X2-3",
+  "aliases": [],
+  "title": "rpc.client.call.duration's error.type and rpc.status_code take a code the peer chose (JSON-RPC's as_i32), so a hostile peer can grow the series count",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "the finding"
+  },
+  "verification": "read-only",
+  "note": "status in findings.json: OPEN. Evidence there, under this id."
+ },
+ {
+  "id": "X2-4",
+  "aliases": [],
+  "title": "A delegation start that failed with a bare 503, a 500, 502 or 504 returned the budget grant and settled the journal record not_started, though the agent may hav",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/src/delegation/start_tests.rs",
+    "name": "a_bare_503_keeps_the_grant_and_leaves_the_record_open"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-26). Evidence there, under this id."
+ },
+ {
+  "id": "X2-5",
+  "aliases": [],
+  "title": "The journal write that settles a refused start not_started had no bound, so a journal that stopped answering held Delegation::start_with for ever",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/src/delegation/start_tests.rs",
+    "name": "a_settle_that_never_answers_is_given_up_at_the_bound"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-26). Evidence there, under this id."
+ },
+ {
+  "id": "X2-6",
+  "aliases": [],
+  "title": "A hand-off continuation refused by a halted server was sent again, up to the hand-off policy's limit",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/src/delegation/continuation_tests.rs",
+    "name": "a_halted_continuation_is_not_sent_again"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-26). Evidence there, under this id."
+ },
+ {
+  "id": "X2-7",
+  "aliases": [],
+  "title": "A root halt does not stop a task of its job parked at input-required or auth-required: the parked child stays parked, and only a send that would continue it is ",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/halted.rs",
+    "name": "a_root_halt_ends_the_parked_tasks_of_its_job_and_no_other"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-8",
+  "aliases": [],
+  "title": "A parked child could lose its lapsed lease before any reaper look read it: a look read the 32 most recently lapsed leases, then swept every row lapsed over an h",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/walk.rs",
+    "name": "more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-9",
+  "aliases": [],
+  "title": "The reaper's cancel hook for a parked task could outlive the reaper's claim, which was taken for its time to live and not renewed, so a second replica could tak",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/claim.rs",
+    "name": "a_second_reaper_does_not_run_the_hook_while_the_first_ones_runs"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-10",
+  "aliases": [],
+  "title": "Leases granted before leases moved under the task's partition were silently unprotected on a handler that isolates callers: no request asks for them by their ol",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/commit.rs",
+    "name": "an_unplaceable_tenant_only_lease_is_kept_and_reported_when_callers_are_isolated"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-11",
+  "aliases": [],
+  "title": "A named in-memory SQLite database (?mode=memory under a name) was taken for a file, so Profile::Production accepted a SQLite store that keeps its state in this ",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/sqlite_pool.rs",
+    "name": "an_in_memory_database_is_told_from_a_file"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-12",
+  "aliases": [],
+  "title": "scripts/check_release_ci_env.py ran before CI installed PyYAML, and merged the env of ci.yml's three build jobs, so a variable set in one of them stood for all ",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/check_release_ci_env.py",
+    "anchor": "jobs is compared with `release.yml`'s `ci` on its own",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-13",
+  "aliases": [],
+  "title": "incident-response's durability checks did not restart the handler: the second handler read while the first still served the same database, and the temporary fil",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": "examples/incident-response/src/hardening/mod.rs",
+    "anchor": "async fn stop(self, name: &str)",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-27). Evidence there, under this id."
+ },
+ {
+  "id": "X2-14",
+  "aliases": [],
+  "title": "The turn claims' renewer held the handler's claims across the store call, so a handler dropped during a renewal outlived it by up to a claim time to live",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests.rs",
+    "name": "postgres_the_reaper_ends_only_what_nobody_runs"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-15",
+  "aliases": [],
+  "title": "FND-06's lint-toolchain pin step used bash syntax with no shell on a job that runs on windows-latest, whose default shell is PowerShell",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "Read the lint toolchain pin",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-16",
+  "aliases": [],
+  "title": "A delegation start whose keyed send was retried after an ambiguous attempt and then refused judged the last error alone: it refunded the budget grant and settle",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/tests/delegation_journal/substituted_503.rs",
+    "name": "a_refused_retry_after_an_ambiguous_attempt_keeps_the_grant_and_the_record"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-17",
+  "aliases": [],
+  "title": "A store of the caller's own that kept the store traits' defaults satisfied Profile::Production and Profile::DurableProduction: is_process_local() defaulted to f",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/builder/capability_tests.rs",
+    "name": "durable_production_refuses_a_store_that_keeps_the_defaults"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-18",
+  "aliases": [],
+  "title": "A send whose lease grant the lease store refused kept its event-queue lease and its cancellation token: the commit guard is disarmed on an error, and the grant'",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lease/tests.rs",
+    "name": "a_grant_the_store_refuses_refuses_the_send"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-19",
+  "aliases": [],
+  "title": "A delegation start took every A2A error code and every 4xx as proof that no child existed, refunding the budget grant and settling the journal record not_starte",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/tests/delegation_journal/refused_after_forwarding.rs",
+    "name": "a_gateways_403_after_the_child_ran_keeps_the_grant_and_the_record"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-20",
+  "aliases": [],
+  "title": "A replica killed after storing a parked task's canceled status, and before logging and announcing the ending, left an ending no replica completed: another repli",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/persistent/killed.rs",
+    "name": "sqlite_a_task_that_finished_between_the_reads_has_its_ending_completed"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-21",
+  "aliases": [],
+  "title": "A lease renewal that renewed nothing was answered as renewed: renew_lease_if_asked ignored the store's Ok(false) without a log, and a store error with one, so a",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lease/renewal_only_tests.rs",
+    "name": "a_renewal_only_read_that_renews_nothing_is_refused"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-22",
+  "aliases": [],
+  "title": "Profile::Production accepted a lease store of the caller's own that kept the defaults of expire (no commit point), lapsed_leases (lists nothing) and pre_partiti",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/builder/capability_tests.rs",
+    "name": "production_refuses_a_lease_store_that_does_not_serve_the_reaper"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-23",
+  "aliases": [],
+  "title": "ClientError::proves_not_accepted took any 429, any 503 naming a delay, and any RetryInfo detail as proof that the send was not accepted, so a delegation refunde",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/tests/delegation_journal/refused_with_a_retry_hint.rs",
+    "name": "a_429_after_the_child_ran_keeps_the_grant_and_the_record"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-24",
+  "aliases": [],
+  "title": "Profile::Production required a halt store and a lease store, promising that a halt reaches the tasks it covers and that a task delegated here does not outlive i",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/profile.rs",
+    "name": "each_missing_piece_is_named"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-25",
+  "aliases": [],
+  "title": "Every mutation run of a2a-protocol-client measures nothing: the gate runs tests with --run-ignored all, which selects tests/delegation_journal/third_party_peer.",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/tests/delegation_journal/third_party_peer.rs",
+    "name": "an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28; the maintainer approved the fix in principle). Evidence there, under this id."
+ },
+ {
+  "id": "X2-26",
+  "aliases": [],
+  "title": "A replica that recorded a task's ending in the push outbox and died before logging it left the ending for the reaper, which recorded it again under a new delive",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/persistent/killed/outbox.rs",
+    "name": "sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-28). Evidence there, under this id."
+ },
+ {
+  "id": "X2-27",
+  "aliases": [],
+  "title": "The 0.16.0-to-current lease upgrade is enforced only through readiness (a replica is unready while pre_partition_leases() counts a row, re-read on every probe, ",
+  "area": "x2-review-2026-11",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/audits/0.16.0-release/findings.json"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lease/upgrade_postgres_tests.rs",
+    "name": "an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_drained"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression test"
+  },
+  "verification": "executed",
+  "note": "status in findings.json: fixed (recorded 2026-11-29); the direct-admission refusal is a decision taken under the review's R5 directive, for the maintainer to confirm. Evidence there, under this id."
+ },
+ {
+  "id": "X3-1",
+  "aliases": [],
+  "title": "scripts/mutants/local.py resumed a shard whose grades were of other source: nothing bound them to the tree, tests, lockfile, toolchain or flags",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/mutants/local.py",
+    "anchor": "a shard graded against other tests was kept",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 1."
+ },
+ {
+  "id": "X3-2",
+  "aliases": [],
+  "title": "scripts/mutants/local.py admitted two server workers with 12 GB free (about 17 GB each is recorded) and let a full disk decide grades",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/mutants/local.py",
+    "anchor": "two server workers were admitted with 30 GB free",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 2."
+ },
+ {
+  "id": "X3-3",
+  "aliases": [],
+  "title": "scripts/mutants/incremental.py counted an Unviable mutant with a missing or unreadable log, or a linker killed by the full disk, as genuinely unviable; a populated shard needed no baseline",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/mutants/incremental.py",
+    "anchor": "unviable with no log is not evidence",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 3."
+ },
+ {
+  "id": "X3-4",
+  "aliases": [],
+  "title": "nextest_counts.py and check_leg_reports.py took equal counts for equal tests, accepted a test recorded twice, and did not check a leg's command against the workflow",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/ci/check_leg_reports.py",
+    "anchor": "as many tests, but others",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 4."
+ },
+ {
+  "id": "X3-5",
+  "aliases": [],
+  "title": "scripts/commit.sh committed the whole index, so a change another agent had staged went into the commit",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/ci/test_commit_sh.py",
+    "anchor": "with b staged by someone else",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 5."
+ },
+ {
+  "id": "X3-6",
+  "aliases": [],
+  "title": "docs/backlog/register.json held none of the X2 findings, and did not say whether a row was verified by an executed test or by reading",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/check_backlog.py",
+    "anchor": "executed, but its closed_by names no test or check that was run",
+    "kind": "check"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 6."
+ },
+ {
+  "id": "X3-7",
+  "aliases": [],
+  "title": "The drain check let a leased send through when the legacy-lease count failed or was unknown, under every profile",
+  "area": "x3-review-2026-11-29",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lease/upgrade_tests.rs",
+    "name": "a_strict_handler_refuses_a_grant_it_cannot_check_against_the_drain"
+   },
+   "commit": null
+  },
+  "last_verified": {
+   "commit": "ff4efa3d",
+   "date": "2026-11-29",
+   "by": "its fix's regression case, failing first"
+  },
+  "verification": "executed",
+  "note": "The 2026-11-29 source review of ff4efa3d, item 7."
  }
 ]

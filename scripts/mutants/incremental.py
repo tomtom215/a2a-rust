@@ -25,8 +25,12 @@ outcome the machine made rather than the code: an unviable mutant whose build
 log says the disk was full, or a timeout whose log says it waited on the build
 directory's lock (two workers sharing one target directory). Those were each
 counted as results on this repository's runs (2026-11-26, 2026-11-28); they
-are infrastructure failures, and the mutant is ungraded. Other unviable
-mutants are counted, not failures.
+are infrastructure failures, and the mutant is ungraded. An unviable mutant is
+counted only when its build log is readable and shows a compile error; with
+no log, an unreadable one, or one without a compile error it is absent
+evidence, ungraded, and a problem. A shard that grades mutants without a
+baseline run graded them against nothing, and is a problem (2026-11-29
+review).
 
 A mutant's identity is its package, file, function, genre, replacement and
 the start of its span: not its name's text, and not the line alone. The plan
@@ -43,6 +47,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import tempfile
 from collections import Counter
@@ -92,21 +97,45 @@ def plan(listings: dict[str, list[dict]]) -> tuple[list[dict], dict[str, str]]:
 
 # What a mutant's own log says when the machine, not the code, decided it.
 INFRASTRUCTURE = {
-    "Unviable": ("No space left on device", "the disk was full while it built"),
-    "Timeout": ("Blocking waiting for file lock", "it waited on another build's lock"),
+    "Unviable": [("No space left on device", "the disk was full while it built"),
+                 # The linker killed by a signal: SIGBUS on a memory-mapped
+                 # file when the disk filled (2026-11-29, `ld terminated with
+                 # signal 7 [Bus error]`), or the OOM killer.
+                 ("terminated with signal", "the linker was killed by a signal")],
+    "Timeout": [("Blocking waiting for file lock", "it waited on another build's lock")],
 }
 
 
 def infrastructure(base: Path, outcome: dict) -> str | None:
     """Why `outcome` is the machine's, from its log, or None."""
-    signature = INFRASTRUCTURE.get(outcome.get("summary"))
-    if signature is None or not outcome.get("log_path"):
+    signatures = INFRASTRUCTURE.get(outcome.get("summary"))
+    if signatures is None or not outcome.get("log_path"):
         return None
     try:
         log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return signature[1] if signature[0] in log else None
+    return next((why for text, why in signatures if text in log), None)
+
+
+# What a build log shows when the mutant itself did not compile: a rustc
+# error, coded or not (a denied lint has no code), other than the summary
+# lines a failed link or a failed crate also print.
+COMPILE_ERROR = re.compile(r"^error(\[E\d{4}\])?: (?!linking with|could not compile|command `)", re.MULTILINE)
+
+
+def unviable_evidence(base: Path, outcome: dict) -> str | None:
+    """Why `outcome`, graded Unviable, is not shown to be: None when its
+    build log is readable and holds a compile error. A log that is missing or
+    unreadable is absent evidence, and one with no compile error says the
+    build stopped for another reason (2026-11-29 review)."""
+    if not outcome.get("log_path"):
+        return "no build log"
+    try:
+        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return f"its build log cannot be read ({e.__class__.__name__})"
+    return None if COMPILE_ERROR.search(log) else "its build log shows no compile error"
 
 
 def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]:
@@ -120,10 +149,12 @@ def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]
             problems.append(f"{d.name}: no readable outcomes.json ({e.__class__.__name__})")
             continue
         mutants, summaries = [], []
-        machine = {}
+        machine, absent = {}, {}
+        baseline = False
         for o in outcomes:
             scenario = o.get("scenario")
             if scenario == "Baseline":
+                baseline = True
                 if o.get("summary") != "Success":
                     problems.append(f"{d.name}: the unmutated baseline did not pass ({o.get('summary')})")
                 continue
@@ -131,12 +162,23 @@ def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]
                 why = infrastructure(d, o)
                 if why:
                     machine[len(mutants)] = why
+                elif o.get("summary") == "Unviable":
+                    missing = unviable_evidence(d, o)
+                    if missing:
+                        absent[len(mutants)] = missing
                 mutants.append(scenario["Mutant"])
                 summaries.append(o.get("summary"))
+        # A grade means something only against a baseline that passed.
+        if mutants and not baseline:
+            problems.append(f"{d.name}: {len(mutants)} mutant(s) graded with no baseline run")
         for k, (ident, summary, m) in enumerate(zip(identities(mutants), summaries, mutants)):
             if k in machine:
                 tally["Infrastructure"] += 1
                 problems.append(f"infrastructure, not graded ({summary}: {machine[k]}): {m.get('name')}")
+                continue
+            if k in absent:
+                tally["AbsentEvidence"] += 1
+                problems.append(f"no evidence it was unviable ({absent[k]}), not graded: {m.get('name')}")
                 continue
             graded[ident] += 1
             tally[summary] += 1
@@ -204,7 +246,26 @@ def self_test() -> int:
     cases = [
         ("all graded once", run({"a": graded(two[:1]), "b": graded(two[1:])}, exp2), None),
         ("an empty diff, no shards", run({}, {}), None),
-        ("unviable is not a failure", run({"a": graded(two, "Unviable")}, exp2), None),
+        # 2026-11-29 review: an unviable mutant needs its build log to show a
+        # compile error; without the log it is absent evidence, not a grade.
+        ("unviable with no log is not evidence", run({"a": graded(two, "Unviable")}, exp2),
+         "no evidence it was unviable"),
+        ("unviable with an unreadable log", run({"a": logged(two, "Unviable", "gone.log")}, exp2),
+         "no evidence it was unviable"),
+        ("unviable whose log shows no compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2,
+                                                          {"m.log": "warning: unused import"}),
+         "no evidence it was unviable"),
+        ("a populated shard with no baseline", run({"a": graded(two)[1:]}, exp2), "no baseline"),
+        # The log of 2026-11-29's mutant `replace < with >` in check_settings.
+        ("unviable because the linker was killed", run({"a": logged(two, "Unviable", "m.log")}, exp2, {
+            "m.log": "error: linking with `cc` failed: exit status: 1\n  = note: collect2: fatal error: "
+                     "ld terminated with signal 7 [Bus error]\nerror: could not compile `a2a`\n"}),
+         "the linker was killed"),
+        ("a failed link alone is no compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2, {
+            "m.log": "error: linking with `cc` failed: exit status: 1\nerror: could not compile `a2a`\n"}),
+         "no evidence it was unviable"),
+        ("a denied lint is a compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2,
+                                                 {"m.log": "error: unused variable: `x`\n"}), None),
         ("a shard lost", run({"a": graded(two[:1])}, exp2), "graded by no shard"),
         ("graded twice", run({"a": graded(two), "b": graded(two[1:])}, exp2), "graded 2 times"),
         ("one twice, one never", run({"a": graded(two[:1]), "b": graded(two[:1])}, exp2),

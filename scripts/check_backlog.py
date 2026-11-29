@@ -18,8 +18,12 @@ this checker refuses, for every row:
     test that is not a `fn` of that name in that file, or is `#[ignore]`d for
     a reason other than `needs ...` (the convention for a test CI runs with
     its service); an artifact (for a documentation, configuration or
-    compiler-enforced-type row, which no test pins) whose kind is not one of
+    compiler-enforced-type row, which no test pins, or a `check`: a script's
+    self-test, a CI step, an example's harness) whose kind is not one of
     those, or whose anchor is not in its file;
+  * a `verification` other than `executed` (a regression test was run, and
+    failed before the fix) or `read-only` (the code was read, nothing run),
+    or an `executed` fixed row whose `closed_by` names no test or check;
   * a `sources` path (where the row was first written down, kept as a path:
     its old line numbers drifted) that does not exist;
   * a row that is not `fixed` and has `closed_by` set;
@@ -49,6 +53,7 @@ END = "<!-- backlog-register:end -->"
 STATUSES = ("open", "partial", "decision", "maintainer-action", "waiting-upstream", "accepted", "fixed",
             "stale")
 LIVE = ("open", "partial", "decision", "maintainer-action", "waiting-upstream")
+VERIFICATIONS = ("executed", "read-only")
 LINE_ANCHOR = re.compile(r"^\d+$|:\d+$")
 
 
@@ -84,18 +89,21 @@ def test_problem(root: Path, test: dict) -> str | None:
     lines = full.read_text(encoding="utf-8", errors="replace").splitlines()
     for i, line in enumerate(lines):
         if re.search(rf"\bfn {re.escape(name)}\b", line):
-            # Only the attributes and comments directly above this `fn`.
-            j = i - 1
+            # Only the attributes and comments directly above this `fn`; one
+            # of them must make it a test (a helper or the fixed code itself
+            # is not one).
+            j, is_test = i - 1, False
             while j >= 0 and lines[j].strip().startswith(("#[", "//")):
                 m = re.search(r'#\[ignore(?:\s*=\s*"([^"]*)")?', lines[j])
                 if m and not (m.group(1) or "").startswith("needs "):
                     return f"test {name} is ignored ({m.group(1) or 'no reason'})"
+                is_test = is_test or bool(re.match(r"\s*#\[(\w+::)*test\b", lines[j]))
                 j -= 1
-            return None
+            return None if is_test else f"fn {name} in {path} is not a test (no #[test] attribute)"
     return f"no fn {name} in {path}"
 
 
-ARTIFACT_KINDS = ("documentation", "configuration", "type")
+ARTIFACT_KINDS = ("documentation", "configuration", "type", "check")
 
 
 def artifact_problem(root: Path, artifact: dict) -> str | None:
@@ -140,6 +148,13 @@ def problems(root: Path, rows: list[dict]) -> list[str]:
         for src in r.get("sources", []):
             if not (root / src).exists():
                 out.append(f"{rid}: source {src!r} does not exist")
+        verification = r.get("verification")
+        if verification not in VERIFICATIONS:
+            out.append(f"{rid}: verification {verification!r} is not one of {', '.join(VERIFICATIONS)}")
+        elif verification == "executed" and status == "fixed":
+            c = r.get("closed_by") or {}
+            if not c.get("test") and (c.get("artifact") or {}).get("kind") != "check":
+                out.append(f"{rid}: executed, but its closed_by names no test or check that was run")
         closed = r.get("closed_by")
         if status == "fixed":
             closed = closed or {}
@@ -202,9 +217,11 @@ def check(root: Path, write: bool = False) -> int:
 
 def self_test() -> int:
     good = {"id": "A-1", "aliases": ["OLD-1"], "title": "t", "area": "x", "status": "fixed",
+            "verification": "executed",
             "evidence": [{"path": "src.rs", "anchor": "fn pinned"}],
             "closed_by": {"commit": "abc1234", "test": {"path": "src.rs", "name": "pinned"}}}
     other = {"id": "B-1", "title": "u", "area": "x", "status": "open", "blocks": ["OLD-1"],
+             "verification": "read-only",
              "evidence": [{"path": "src.rs", "anchor": "Heading"}]}
     cases = {
         "a duplicate id": [good, dict(other, id="A-1")],
@@ -216,11 +233,16 @@ def self_test() -> int:
         "a fixed row whose test is ignored": [dict(good, closed_by={"test": {"path": "src.rs",
                                                                               "name": "skipped"}}), other],
         "an open row with closed_by": [good, dict(other, closed_by={"commit": "x"})],
+        "a fixed row whose test is a helper": [dict(good, closed_by={"test": {"path": "src.rs",
+                                                                               "name": "helper"}}), other],
         "an artifact of no known kind": [dict(good, closed_by={"artifact": {"path": "src.rs", "anchor": "Heading",
                                                                             "kind": "vibes"}}), other],
         "an artifact whose anchor is gone": [dict(good, closed_by={"artifact": {"path": "src.rs", "anchor": "Nope",
                                                                                 "kind": "documentation"}}), other],
         "a missing source": [good, dict(other, sources=["gone.md"])],
+        "no verification": [good, {k: v for k, v in other.items() if k != "verification"}],
+        "executed, closed by a page": [dict(good, closed_by={"artifact": {
+            "path": "src.rs", "anchor": "Heading", "kind": "documentation"}}), other],
         "a short anchor that is neither defined nor unique": [good, dict(other, evidence=[
             {"path": "src.rs", "anchor": "test"}])],
         "a status outside the set": [good, dict(other, status="done")],
@@ -229,7 +251,7 @@ def self_test() -> int:
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         (root / "src.rs").write_text("// Heading\n#[test]\nfn pinned() {}\n#[test]\n#[ignore]\nfn skipped() {}\n"
-                                     "#[test]\n#[ignore = \"needs PostgreSQL\"]\nfn served() {}\n")
+                                     "#[test]\n#[ignore = \"needs PostgreSQL\"]\nfn served() {}\nfn helper() {}\n")
         (root / REGISTER).parent.mkdir(parents=True)
 
         def run(rows: list[dict], roadmap: str | None = None) -> int:
@@ -243,7 +265,7 @@ def self_test() -> int:
         if run([needs, other]) != 0:
             failed.append("a test ignored for `needs ...` was refused")
         doc = dict(good, closed_by={"artifact": {"path": "src.rs", "anchor": "Heading", "kind": "documentation"}},
-                   sources=["src.rs"])
+                   sources=["src.rs"], verification="read-only")
         if run([doc, other]) != 0:
             failed.append("a documentation row closed by its artifact was refused")
         for name, rows in cases.items():

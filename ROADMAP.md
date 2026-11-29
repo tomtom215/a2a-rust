@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 246 rows: 79 open, 69 partial, 22 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 57 fixed, 1 stale. The 185 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 280 rows: 81 open, 69 partial, 22 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 89 fixed, 1 stale. The 187 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -224,6 +224,9 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `BL-061` (waiting-upstream): Private advisory to a2a-python is open: file nothing public about it
   - `BL-062` (open): In flight outside this repository: adk-rust patch needs porting from 0.12 to 0.15+; rig #391 comment drafted, not posted; AutoAgents #52 unanswered; a2a-rig-held crate unpublished
   - `H19` (decision): Trace context crosses non-Rust hops by standard headers; lease, budget, idempotency, failure class and approval are ignored by non-Rust peers; halts never cross a process
+- **x2-review-2026-11**
+  - `X2-2` (open): A continuation's save can overwrite an event another replica's still-running turn folded; only a compare-and-set write would refuse the stale save
+  - `X2-3` (open): rpc.client.call.duration's error.type and rpc.status_code take a code the peer chose (JSON-RPC's as_i32), so a hostile peer can grow the series count
 
 <!-- backlog-register:end -->
 

@@ -12,6 +12,9 @@ when a leg the workflow names for this platform:
   * left a report of another commit;
   * left no JUnit report, an empty one, or one that records fewer tests than
     its listing selects (an argument lost or turned into a filter);
+  * recorded tests other than those it selects, or one more than once
+    (identities, `binary-id::test`, not only counts: 2026-11-29 review);
+  * was run with a command other than the workflow's for that leg;
   * recorded a failed test, or exited non-zero;
 
 and when a directory names a leg the workflow does not (a stale or renamed
@@ -75,6 +78,13 @@ def expected_legs(text: str) -> dict[str, bool]:
     return legs
 
 
+def expected_commands(text: str) -> dict[str, str]:
+    """{leg: the command the workflow runs it with} for the `test` job, as
+    `leg.sh` records it in the leg's meta (what follows the leg's name)."""
+    return {m.group(1): line[m.end():].strip()
+            for line in text.split("\n") if (m := LEG_RUN.match(line))}
+
+
 def this_os() -> str:
     return os.environ.get("RUNNER_OS") or {"Darwin": "macOS"}.get(platform.system(), platform.system())
 
@@ -93,7 +103,8 @@ def read_meta(path: Path) -> dict[str, str]:
     return meta
 
 
-def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str) -> list[str]:
+def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
+             commands: dict[str, str] | None = None) -> list[str]:
     want = {leg for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only}
     found = {p.name for p in directory.iterdir() if p.is_dir()} if directory.is_dir() else set()
     out = [f"{leg}: the workflow names it and it left no evidence (did it run?)" for leg in sorted(want - found)]
@@ -111,33 +122,41 @@ def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str) -> 
             out.append(f"{leg}: a report of commit {meta.get('sha')!r}, not of {sha}")
         if meta.get("exit") != "0":
             out.append(f"{leg}: the run exited {meta.get('exit')!r}")
+        if commands is not None and meta.get("command") != commands.get(leg):
+            out.append(f"{leg}: run with {meta.get('command')!r}, not the workflow's {commands.get(leg)!r}")
         try:
-            ran, failed = nextest_counts.recorded((d / "junit.xml").read_text(encoding="utf-8"))
+            report = (d / "junit.xml").read_text(encoding="utf-8")
+            ran, failed = nextest_counts.recorded(report)
+            ran_ids = nextest_counts.recorded_ids(report)
         except (OSError, ET.ParseError) as e:
             out.append(f"{leg}: no readable JUnit report ({e.__class__.__name__})")
             continue
         if failed:
             out.append(f"{leg}: {failed} test(s) failed")
         try:
-            selected = nextest_counts.selected(json.loads((d / "list.json").read_text(encoding="utf-8")))
+            ids = nextest_counts.selected_ids(json.loads((d / "list.json").read_text(encoding="utf-8")))
         except (OSError, ValueError) as e:
             out.append(f"{leg}: no readable listing of what it selects ({e.__class__.__name__})")
             continue
-        if selected == 0:
+        if not ids:
             out.append(f"{leg}: its command selects no tests")
-        elif ran != selected:
-            out.append(f"{leg}: the report records {ran} test(s) run of {selected} selected")
+            continue
+        if ran != len(ids):
+            out.append(f"{leg}: the report records {ran} test(s) run of {len(ids)} selected")
+        out += [f"{leg}: {p}" for p in nextest_counts.identity_problems(ids, ran_ids)]
     return out
 
 
-def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str) -> None:
+def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str,
+                  commands: dict[str, str] | None = None) -> None:
     """A complete, passing set of leg reports for `os_name`: one test each."""
     for leg, linux_only in legs.items():
         if linux_only and os_name != "Linux":
             continue
         d = directory / leg
         d.mkdir(parents=True, exist_ok=True)
-        (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={os_name}\ntoolchain=rustc\nexit=0\ncommand=x\n",
+        command = (commands or {}).get(leg, "x")
+        (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={os_name}\ntoolchain=rustc\nexit=0\ncommand={command}\n",
                                 encoding="utf-8")
         (d / "junit.xml").write_text('<testsuites><testsuite name="s"><testcase name="t"/>'
                                      "</testsuite></testsuites>", encoding="utf-8")
@@ -152,6 +171,7 @@ def self_test() -> int:
                 "        shell: bash\n        run: scripts/ci/leg.sh linux cargo nextest run --profile ci\n"
                 "  other:\n    steps:\n      - run: scripts/ci/leg.sh elsewhere cargo nextest run\n")
     legs = expected_legs(workflow)
+    commands = expected_commands(workflow)
     failures = []
     if legs != {"all": False, "linux": True}:
         failures.append(f"parsed {legs}")
@@ -160,10 +180,10 @@ def self_test() -> int:
     def verdict(os_name: str, defect=None) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            write_healthy(d, legs, os_name, sha)
+            write_healthy(d, legs, os_name, sha, commands)
             if defect:
                 defect(d)
-            return problems(legs, d, os_name, sha)
+            return problems(legs, d, os_name, sha, commands)
 
     def edit(leg: str, file: str, old: str, new: str):
         def apply(d: Path) -> None:
@@ -190,6 +210,15 @@ def self_test() -> int:
          "does not name on Windows"),
         ("meta of another leg", verdict("Linux", edit("all", "meta", "leg=all", "leg=linux")),
          "its meta names leg 'linux'"),
+        # 2026-11-29 review: equal counts are not the same tests.
+        ("as many tests, but others", verdict("Linux", edit("all", "junit.xml", '<testcase name="t"/>',
+                                                            '<testcase name="u"/>')), "did not run: s::t"),
+        ("one test recorded twice for two selected", verdict("Linux", lambda d: (
+            edit("all", "junit.xml", '<testcase name="t"/>', '<testcase name="t"/><testcase name="t"/>')(d),
+            edit("all", "list.json", '"t": {', '"v": {"filter-match": {"status": "matches"}}, "t": {')(d))),
+         "recorded 2 times: s::t"),
+        ("a leg run with another command", verdict("Linux", edit("all", "meta", "command=", "command=x ")),
+         "not the workflow's"),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)
@@ -211,7 +240,8 @@ def main(argv: list[str]) -> int:
     if argv == ["--self-test"]:
         return self_test()
     try:
-        legs = expected_legs(WORKFLOW.read_text(encoding="utf-8"))
+        text = WORKFLOW.read_text(encoding="utf-8")
+        legs, commands = expected_legs(text), expected_commands(text)
     except (OSError, ValueError) as e:
         print(f"check_leg_reports: {e}", file=sys.stderr)
         return 2
@@ -219,7 +249,7 @@ def main(argv: list[str]) -> int:
         print(f"check_leg_reports: {WORKFLOW} names no `scripts/ci/leg.sh` legs", file=sys.stderr)
         return 2
     if len(argv) == 2 and argv[0] == "--healthy-fixture":
-        write_healthy(Path(argv[1]), legs, this_os(), head_sha())
+        write_healthy(Path(argv[1]), legs, this_os(), head_sha(), commands)
         return 0
     if len(argv) > 1 or (argv and argv[0].startswith("-")):
         print(__doc__, file=sys.stderr)
@@ -227,7 +257,7 @@ def main(argv: list[str]) -> int:
     base = os.environ.get("RUNNER_TEMP") or str(ROOT / "target")
     directory = Path(argv[0]) if argv else Path(base) / "a2a-legs"
     os_name, sha = this_os(), head_sha()
-    found = problems(legs, directory, os_name, sha)
+    found = problems(legs, directory, os_name, sha, commands)
     for p in found:
         print(f"check_leg_reports: {p}")
     ran = sum(1 for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only)
