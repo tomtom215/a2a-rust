@@ -104,7 +104,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
  "prost",
  "prost-build",
  "prost-types",
