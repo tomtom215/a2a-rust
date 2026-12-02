@@ -70,22 +70,29 @@ def _key(m: dict) -> tuple:
             m.get("genre"), m.get("replacement"))
 
 
-def _start(m: dict) -> tuple[int, int]:
-    s = (m.get("span") or {}).get("start") or {}
+def _point(m: dict, end: str) -> tuple[int, int]:
+    s = (m.get("span") or {}).get(end) or {}
     return (int(s.get("line", 0)), int(s.get("column", 0)))
 
 
 def identities(mutants: list[dict]) -> list[str]:
-    """One identity per mutant, in the order given."""
-    return ["|".join("" if p is None else str(p) for p in _key(m)) + "@{}:{}".format(*_start(m))
+    """One identity per mutant, in the order given: package, file, function,
+    genre, replacement, and where its span starts and ends."""
+    return ["|".join("" if p is None else str(p) for p in _key(m))
+            + "@{}:{}".format(*_point(m, "start")) + "-{}:{}".format(*_point(m, "end"))
             for m in mutants]
 
 
 def plan(listings: dict[str, list[dict]]) -> tuple[list[dict], dict[str, str]]:
+    """Raises ValueError when a listing names one identity twice: the two
+    would be one expected mutant, and one grade would stand for both
+    (R-023, 2026-12-02; until then the second overwrote the first)."""
     include, expected = [], {}
     for crate in sorted(listings):
         mutants = listings[crate]
         for ident in identities(mutants):
+            if ident in expected:
+                raise ValueError(f"the listing of {crate} names one mutant identity twice: {ident}")
             expected[ident] = crate
         if not mutants:
             continue
@@ -118,24 +125,52 @@ def infrastructure(base: Path, outcome: dict) -> str | None:
     return next((why for text, why in signatures if text in log), None)
 
 
-# What a build log shows when the mutant itself did not compile: a rustc
-# error, coded or not (a denied lint has no code), other than the summary
-# lines a failed link or a failed crate also print.
-COMPILE_ERROR = re.compile(r"^error(\[E\d{4}\])?: (?!linking with|could not compile|command `)", re.MULTILINE)
+# What a build log shows when the mutant itself did not compile: an
+# error-level rustc diagnostic, coded or not (a denied lint has no code),
+# located (` --> PATH:LINE:COL`) in the mutated package's own source. The
+# unmutated baseline built that source, so an error there is the mutation's.
+# An error with no location in that source is the build's for another reason
+# (a failed download, a build script, a linker, a dependency) and grades
+# nothing (R-023, 2026-12-02: `^error: ` alone took `error: failed to
+# download ...` as a compile error).
+DIAGNOSTIC = re.compile(r"^error(?:\[E\d{4}\])?: (?!linking with|could not compile|command `)"
+                        r"[^\n]*\n(?:(?!error|warning)[^\n]*\n){0,3}?\s*--> ([^\n]+?):\d+:\d+$", re.MULTILINE)
+
+
+def _source_root(file: str) -> str:
+    """The directory of the package that `file` (a mutant's, workspace
+    relative) belongs to: everything before its `src/`, or "" at the root."""
+    file = file.replace("\\", "/")
+    k = file.rfind("src/")
+    return file[:k] if k >= 0 else file.rsplit("/", 1)[0] + "/" if "/" in file else ""
+
+
+def _in_package(path: str, root: str) -> bool:
+    path = path.replace("\\", "/").removeprefix("./")
+    if path.startswith("/") or ":" in path[:3]:
+        return bool(root) and ("/" + root) in path and "/.cargo/" not in path
+    return path.startswith(root) and path.endswith(".rs")
 
 
 def unviable_evidence(base: Path, outcome: dict) -> str | None:
     """Why `outcome`, graded Unviable, is not shown to be: None when its
-    build log is readable and holds a compile error. A log that is missing or
-    unreadable is absent evidence, and one with no compile error says the
-    build stopped for another reason (2026-11-29 review)."""
+    build log is readable and holds an error-level diagnostic located in the
+    mutated package's source. A log that is missing or unreadable is absent
+    evidence, and one with no such error says the build stopped for another
+    reason (2026-11-29 review; R-023, 2026-12-02)."""
+    mutant = (outcome.get("scenario") or {}).get("Mutant") if isinstance(outcome.get("scenario"), dict) else None
+    if not isinstance(mutant, dict) or not mutant.get("file"):
+        return "no mutant to attribute its build log's errors to"
     if not outcome.get("log_path"):
         return "no build log"
     try:
-        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
+        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace").replace("\r", "")
     except OSError as e:
         return f"its build log cannot be read ({e.__class__.__name__})"
-    return None if COMPILE_ERROR.search(log) else "its build log shows no compile error"
+    root = _source_root(mutant["file"])
+    if any(_in_package(m.group(1), root) for m in DIAGNOSTIC.finditer(log)):
+        return None
+    return "its build log shows no compile error in the mutated package's source"
 
 
 def account(expected: dict[str, str], shards: Path) -> tuple[list[str], Counter]:
@@ -243,6 +278,18 @@ def self_test() -> int:
 
     two = [_mutant("s.rs", 1), _mutant("s.rs", 2)]
     _, exp2 = plan({"a2a-protocol-server": two})
+    pkg2 = [_mutant("crates/a2a-protocol-server/src/x.rs", n) for n in (1, 2)]
+    _, exp_pkg2 = plan({"a2a-protocol-server": pkg2})
+    # R-023: one identity listed twice is refused, not folded into one.
+    try:
+        plan({"a2a-protocol-server": [_mutant("s.rs", 1), _mutant("s.rs", 1)]})
+        failures.append("a listing with one identity twice was planned")
+    except ValueError:
+        pass
+    ends = [_mutant("s.rs", 1), dict(_mutant("s.rs", 1), span={"start": {"line": 1, "column": 5},
+                                                              "end": {"line": 1, "column": 9}})]
+    if len(set(identities(ends))) != 2:
+        failures.append("two mutants differing only in where their span ends share an identity")
     cases = [
         ("all graded once", run({"a": graded(two[:1]), "b": graded(two[1:])}, exp2), None),
         ("an empty diff, no shards", run({}, {}), None),
@@ -265,7 +312,22 @@ def self_test() -> int:
             "m.log": "error: linking with `cc` failed: exit status: 1\nerror: could not compile `a2a`\n"}),
          "no evidence it was unviable"),
         ("a denied lint is a compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2,
-                                                 {"m.log": "error: unused variable: `x`\n"}), None),
+                                                 {"m.log": "error: unused variable: `x`\n --> s.rs:1:9\n"}), None),
+        # R-023 (external review, 2026-12-02): an error the build prints for
+        # another reason is not the mutant's: a failed download, a build
+        # script, a diagnostic in another package.
+        ("a failed download is no compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2, {
+            "m.log": "error: failed to download fixture-crate\nCaused by: network unavailable\n"}),
+         "no evidence it was unviable"),
+        ("a build script's failure is no compile error", run({"a": logged(two, "Unviable", "m.log")}, exp2, {
+            "m.log": "error: failed to run custom build command for `ring v0.17.8`\n"}),
+         "no evidence it was unviable"),
+        ("a diagnostic in another package is not the mutant's", run({"a": logged(two, "Unviable", "m.log")}, exp2, {
+            "m.log": "error[E0308]: mismatched types\n  --> /root/.cargo/registry/src/x/lib.rs:3:1\n"}),
+         "no evidence it was unviable"),
+        ("a warning located in the mutant's file is not an error", run({"a": logged(two, "Unviable", "m.log")},
+                                                                         exp2, {"m.log": "warning: unused\n --> s.rs:1:9\n"}),
+         "no evidence it was unviable"),
         ("a shard lost", run({"a": graded(two[:1])}, exp2), "graded by no shard"),
         ("graded twice", run({"a": graded(two), "b": graded(two[1:])}, exp2), "graded 2 times"),
         ("one twice, one never", run({"a": graded(two[:1]), "b": graded(two[:1])}, exp2),
@@ -284,7 +346,11 @@ def self_test() -> int:
                                                   {"m.log": "Blocking waiting for file lock on build directory"}),
          "waited on another build's lock"),
         ("a genuinely unviable mutant", run({"a": logged(two, "Unviable", "m.log")}, exp2,
-                                            {"m.log": "error[E0308]: mismatched types"}), None),
+                                            {"m.log": "error[E0308]: mismatched types\n   --> s.rs:2:5\n"}), None),
+        ("a mutant in a package's source, diagnosed in the same package", run(
+            {"a": logged(pkg2, "Unviable", "m.log")}, exp_pkg2,
+            {"m.log": "error[E0277]: the trait bound is not satisfied\n"
+                      "  --> crates/a2a-protocol-server/src/other.rs:7:3\n"}), None),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)
@@ -292,7 +358,7 @@ def self_test() -> int:
             failures.append(f"{what}: wanted {'nothing' if want is None else want!r}, got {got}")
     for f in failures:
         print(f"incremental self-test FAIL: {f}")
-    total = len(cases) + 5
+    total = len(cases) + 7
     print(f"incremental self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
@@ -312,7 +378,11 @@ def main(argv: list[str]) -> int:
         if out is None or not listings:
             print("usage: incremental.py plan --listing CRATE=LIST.json... --out DIR", file=sys.stderr)
             return 2
-        include, expected = plan(listings)
+        try:
+            include, expected = plan(listings)
+        except ValueError as e:
+            print(f"incremental plan: {e}", file=sys.stderr)
+            return 2
         out.mkdir(parents=True, exist_ok=True)
         (out / "matrix.json").write_text(json.dumps({"include": include}), encoding="utf-8")
         (out / "expected.json").write_text(json.dumps(expected, indent=1, sort_keys=True), encoding="utf-8")
