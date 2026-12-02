@@ -36,8 +36,10 @@ use super::types::{DEFAULT_MAX_EVENT_SIZE, SseFrame, SseParseError};
 /// and the parser holds no more than that of it. Use
 /// [`SseParser::with_max_event_size`] to configure the limit.
 ///
-/// The internal frame queue is also bounded (default 4096 frames, at least
-/// one; see [`SseParser::with_max_queued_frames`]). When it is full, input
+/// The internal frame queue is also bounded, in frames (default 4096, at
+/// least one; see [`SseParser::with_max_queued_frames`]) and in the bytes of
+/// text its frames hold (default [`DEFAULT_MAX_EVENT_SIZE`]; see
+/// [`SseParser::with_max_queued_bytes`]). When it is full, input
 /// waits unparsed and is parsed as frames are taken, so a chunk holding more
 /// frames than the bound loses none; what waits is bounded by the larger of
 /// the event size limit and 64 KiB, and input fed past that while nothing is
@@ -64,6 +66,10 @@ pub struct SseParser {
     max_event_size: usize,
     /// Maximum number of frames (including errors) buffered in `ready`.
     max_queued_frames: usize,
+    /// Bytes of text in `ready` past which no more frames are parsed.
+    max_queued_bytes: usize,
+    /// Bytes of text the frames in `ready` hold; see [`text_len`].
+    queued_bytes: usize,
     /// Current `event:` field value.
     event_type: Option<String>,
     /// Current `id:` field value.
@@ -134,6 +140,8 @@ impl Default for SseParser {
             current_event_size: 0,
             max_event_size: DEFAULT_MAX_EVENT_SIZE,
             max_queued_frames: DEFAULT_MAX_QUEUED_FRAMES,
+            max_queued_bytes: DEFAULT_MAX_EVENT_SIZE,
+            queued_bytes: 0,
             event_type: None,
             id: None,
             retry: None,
@@ -190,6 +198,36 @@ impl SseParser {
     pub const fn with_max_queued_frames(mut self, max: usize) -> Self {
         self.max_queued_frames = if max == 0 { 1 } else { max };
         self
+    }
+
+    /// Sets how many bytes of text (data, event type and event ID) the
+    /// frames held for the consumer may hold before the queue counts as
+    /// full, as it does at [`SseParser::with_max_queued_frames`]: parsing
+    /// pauses and the input waits, as described there. A frame is always
+    /// taken into an empty queue, whatever its size, so the queue holds at
+    /// most this, less one byte, plus one frame.
+    ///
+    /// The default is [`DEFAULT_MAX_EVENT_SIZE`], so that at the default
+    /// event limit the queue holds about one event's worth of text, whatever
+    /// the frame bound: under three times the event limit at most, since
+    /// the one frame past the bound may carry, beside its own event's text,
+    /// an event ID set by an earlier event (one line long). Without this the
+    /// frame bound alone allowed
+    /// every queued frame to be as large as an event may be; and since each
+    /// frame carries a copy of the last event ID, which persists across
+    /// events, one long `id` line followed by a run of empty events made the
+    /// queue hold that ID once per frame, many times the input.
+    #[must_use]
+    pub const fn with_max_queued_bytes(mut self, max: usize) -> Self {
+        self.max_queued_bytes = max;
+        self
+    }
+
+    /// Whether the queue is full: at its frame bound, or holding at least
+    /// its byte bound (and some text: an empty queue always takes a frame).
+    fn queue_full(&self) -> bool {
+        self.ready.len() >= self.max_queued_frames
+            || (self.queued_bytes > 0 && self.queued_bytes >= self.max_queued_bytes)
     }
 
     /// Returns the number of complete frames waiting to be consumed.
@@ -294,7 +332,7 @@ impl SseParser {
         // rejected as one oversized line.)
         let max_line = self.max_event_size.saturating_add(MAX_FIELD_PREFIX_LEN);
         for (at, &byte) in bytes.iter().enumerate() {
-            if self.ready.len() >= self.max_queued_frames {
+            if self.queue_full() {
                 return at;
             }
             if byte == b'\n' {
@@ -362,6 +400,9 @@ impl SseParser {
     /// Returns `Err` if an event exceeded the maximum size limit.
     pub fn next_frame(&mut self) -> Option<Result<SseFrame, SseParseError>> {
         let next = self.ready.pop_front();
+        if let Some(Ok(frame)) = &next {
+            self.queued_bytes = self.queued_bytes.saturating_sub(text_len(frame));
+        }
         self.resume();
         next
     }
@@ -372,6 +413,9 @@ impl SseParser {
     /// this never makes it longer than its bound by more than the one item
     /// a line can produce.
     fn enqueue(&mut self, item: Result<SseFrame, SseParseError>) {
+        if let Ok(frame) = &item {
+            self.queued_bytes = self.queued_bytes.saturating_add(text_len(frame));
+        }
         self.ready.push_back(item);
     }
 
@@ -555,6 +599,17 @@ impl SseParser {
         self.current_event_size = 0;
         self.enqueue(Ok(frame));
     }
+}
+
+/// Bytes of text `frame` holds: its data, event type and event ID, which the
+/// queue's byte bound counts.
+fn text_len(frame: &SseFrame) -> usize {
+    let optional = |text: &Option<String>| text.as_ref().map_or(0, String::len);
+    frame
+        .data
+        .len()
+        .saturating_add(optional(&frame.event_type))
+        .saturating_add(optional(&frame.id))
 }
 
 /// Whether `tail`, the last bytes before a point in the stream, ends an

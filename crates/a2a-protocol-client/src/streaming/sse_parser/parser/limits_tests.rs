@@ -198,3 +198,64 @@ fn a_queue_of_one_delivers_what_a_whole_parse_does() {
     assert!(reference.iter().any(|r| r.contains("too large")));
     assert_eq!(got, reference);
 }
+
+// ── What the queue holds, in bytes ───────────────────────────────────────
+//
+// The queue was bounded in frames alone. The last event ID persists across
+// events and every frame carries a copy of it, so one long `id` line and a
+// run of empty events made the queue hold the ID once per frame: up to the
+// frame bound times the line bound (about 64 GiB at the defaults) from a few
+// KiB more input than the ID.
+
+/// Bytes of text an item in the queue holds.
+fn held(item: &Result<SseFrame, SseParseError>) -> usize {
+    item.as_ref().map_or(0, |frame| {
+        frame.data.len()
+            + frame.id.as_ref().map_or(0, String::len)
+            + frame.event_type.as_ref().map_or(0, String::len)
+    })
+}
+
+/// A 1 MiB ID and 64 empty events: the queue stops taking frames once it
+/// holds the default byte bound (one frame more at most), the rest waits,
+/// and every frame is still delivered, in order.
+#[test]
+fn a_long_event_id_does_not_multiply_what_the_queue_holds() {
+    let id = "i".repeat(1 << 20);
+    let mut p = SseParser::new();
+    p.feed(format!("id: {id}\n").as_bytes());
+    p.feed("data:\n\n".repeat(64).as_bytes());
+    let queued: usize = p.ready.iter().map(held).sum();
+    assert!(
+        queued < DEFAULT_MAX_EVENT_SIZE + id.len(),
+        "the queue holds {queued} bytes in {} frames",
+        p.pending_count()
+    );
+    let mut frames = 0;
+    while let Some(item) = p.next_frame() {
+        assert_eq!(item.map(|f| f.id.map(|i| i.len())), Ok(Some(id.len())));
+        frames += 1;
+    }
+    assert_eq!(frames, 64);
+}
+
+/// A byte bound of 10 and frames of 6: two are queued (the second takes the
+/// queue to 12, past the bound), the rest wait, and all arrive in order. A
+/// frame larger than the bound is still taken into an empty queue.
+#[test]
+fn the_byte_bound_pauses_parsing_and_loses_nothing() {
+    let mut p = SseParser::new().with_max_queued_bytes(10);
+    let input: String = ["aaaaaa", "bbbbbb", "cccccc", "dddddd", "eeeeee"]
+        .iter()
+        .fold(String::new(), |all, data| all + "data: " + data + "\n\n");
+    p.feed(input.as_bytes());
+    assert_eq!(p.pending_count(), 2);
+    assert_eq!(p.ready.iter().map(held).sum::<usize>(), 12);
+    assert_eq!(
+        taken(&mut p),
+        ["aaaaaa", "bbbbbb", "cccccc", "dddddd", "eeeeee"]
+    );
+    p.feed(format!("data: {}\n\ndata: z\n\n", "y".repeat(64)).as_bytes());
+    assert_eq!(p.pending_count(), 1, "the large frame alone");
+    assert_eq!(taken(&mut p), ["y".repeat(64), "z".to_owned()]);
+}

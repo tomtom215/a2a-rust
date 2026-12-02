@@ -40,6 +40,8 @@ pub struct TaskFollow<'c> {
     how: How,
 }
 
+// One per follow, held in place: boxing the stream would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum How {
     /// `SubscribeToTask`: whatever the agent streams. `delivered` is whether

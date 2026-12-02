@@ -11,7 +11,7 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md). Each of these was a defect
 
 Write-up: [Bug 37](../../deployment/dogfooding-bugs/passes-7-10.md#bug-37-sse-parser-unbounded-error-queue-oom-risk).
 
-A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix caps the queue at 4096 frames (configurable via `with_max_queued_frames`), dropping the oldest when full.
+A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix bounds the queue in frames (`with_max_queued_frames`, at least one) and in the bytes of text its frames hold (`with_max_queued_bytes`). Since AA22-C20 a full queue drops nothing: parsing pauses, the input waits, and only input fed past what may wait while nothing is taken is discarded, reported as `SseParseError::Overflow`. (Until then the oldest frame was dropped when the queue was full.)
 
 ### Retry backoff can overflow to infinity (fixed)
 

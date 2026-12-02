@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SseParser::with_max_queued_bytes(n)`** bounds the bytes of text (data,
+  event type and event ID) the parser's frame queue holds, beside
+  `with_max_queued_frames`; see *Fixed*.
 - **`conformance::serve_on_loopback`** (feature `conformance`) serves an
   executor on `127.0.0.1:0` over JSON-RPC and HTTP+JSON, with a card built
   from the address bound, until its `LoopbackAgent` guard is dropped or shut
@@ -301,6 +304,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting input is now parsed in place, and what was parsed is dropped
   from the front of its buffer without moving the rest: each byte fed is
   copied once. Order and `Overflow` reporting are unchanged.
+- **The client's SSE frame queue is bounded in bytes, not frames alone.**
+  Each frame carries a copy of the last event ID, which persists across
+  events, so one long `id` line followed by a run of empty events made the
+  queue hold that ID once per frame: a 1 MiB ID and 64 empty events held
+  64 MiB, and at the defaults (4,096 frames, 16 MiB events) the envelope
+  was about 64 GiB. The queue now also counts as full once its frames hold
+  `with_max_queued_bytes` bytes of text (default `DEFAULT_MAX_EVENT_SIZE`);
+  parsing then pauses and the input waits, as at the frame bound, and
+  nothing is lost. **Behaviour change:** input whose frames hold more than
+  the byte bound now waits behind the queue, and a caller that feeds more
+  than may wait without taking frames gets `SseParseError::Overflow`
+  sooner than at the frame bound alone.
 - **The SQLite push outbox no longer refuses rows because another
   connection is writing.** Its insert ran in a deferred transaction that
   read before it wrote; beside another writer the upgrade failed at once
