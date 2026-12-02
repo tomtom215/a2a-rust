@@ -377,6 +377,7 @@ jobs:
           python3 scripts/ci/gate_command.py --self-test
           python3 scripts/mutants/incremental.py --self-test
           python3 scripts/mutants/local.py --self-test
+          python3 scripts/mutants/supervise.py --self-test
           python3 scripts/run_postgres_suites.py --self-test
           python3 scripts/ci/run_costs.py --self-test
           python3 scripts/check_workflow_downloads.py

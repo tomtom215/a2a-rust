@@ -17,11 +17,15 @@ shards it can resume, and accounts for every mutant the diff selects:
    (scripts/mutants/incremental.py);
 2. runs `cargo mutants --shard K/N --sharding round-robin` into
    DIR/shard-K, one shard at a time. A shard starts only with the disk its
-   crate's workers need free: per worker, PER_WORKER_GB (~17 GB a server
-   worker) or what a run here measured (DIR/measured.json, the larger),
-   times --jobs, plus a margin, and at least G; a refusal names the build
-   copies a killed run left behind. While it runs, a shard is stopped once
-   less than FLOOR_GB is free, and nothing it graded is kept: the full disk
+   crate's workers need free where they write it: TMPDIR, where cargo-mutants
+   puts each worker's build copy, needs per worker PER_WORKER_GB (~17 GB a
+   server worker) or what a run here measured (DIR/measured.json, the
+   larger), times --jobs, plus a margin, and at least G; DIR needs OUTPUT_GB;
+   one filesystem holding both needs the sum (scripts/mutants/supervise.py,
+   R-024). A refusal names the build copies a killed run left behind. A
+   shard runs in its own session with its own TMPDIR; while it runs it is
+   stopped, with every process it started, once either filesystem has less
+   than FLOOR_GB free, and nothing it graded is kept: the full disk
    would decide the rest (until 2026-11-29 two server workers started with
    12 GB, and the disk filled again). A shard is kept, so a second
    invocation resumes, only when its `outcomes.json` grades all it selected
@@ -32,7 +36,7 @@ shards it can resume, and accounts for every mutant the diff selects:
    refuses an outcome a full disk or a shared lock decided.
 
 Refuses to start with CARGO_TARGET_DIR set and more than one job: the
-workers would share a target directory. The source is fingerprinted before
+workers would share a target directory; and anywhere but POSIX. The source is fingerprinted before
 the listing and checked after it, after every shard and at the end; a change
 at any point is INVALID and nothing is accounted. Exit 0 every mutant graded
 once, none survived; 1 a mutant survived, timed out or is unaccounted for; 3
@@ -59,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import incremental  # noqa: E402
 import source_identity  # noqa: E402
+import supervise  # noqa: E402
 
 CI_FLAGS = ["--no-config", "--all-features"]
 TEST_FLAGS = ["--test-tool=nextest", "--profile=mutants", "--", "--profile", "mutation", "--run-ignored", "all"]
@@ -75,6 +80,8 @@ MARGIN_GB = 6
 # Below this much free, a running shard is stopped: what it would grade next
 # the full disk would decide (2026-11-28 and -29: unviable, a linker killed).
 FLOOR_GB = 2
+# What a shard writes to the output directory: logs and the outcome files.
+OUTPUT_GB = 1
 
 
 def fingerprint(diff: Path, crate: str, shards: int, jobs: int) -> str:
@@ -124,21 +131,6 @@ def leftovers() -> list[Path]:
     return sorted(Path(tempfile.gettempdir()).glob("cargo-mutants-*.tmp"))
 
 
-def watch(proc, free, floor_gb: float, where: Path, interval: float = 5.0) -> tuple[bool, float]:
-    """Waits for `proc`, stopping it once less than `floor_gb` is free:
-    (whether it was stopped, the least free it saw, in bytes)."""
-    least = float("inf")
-    while proc.poll() is None:
-        now = free(where)
-        least = min(least, now)
-        if now < floor_gb * 2**30:
-            proc.kill()
-            proc.wait()
-            return True, least
-        time.sleep(interval)
-    return False, least
-
-
 def shard_done(d: Path, want: str | None = None) -> bool:
     """Whether shard directory `d` holds a run that graded all it selected,
     of the source and configuration fingerprinted `want`."""
@@ -160,7 +152,12 @@ def shard_done(d: Path, want: str | None = None) -> bool:
 
 
 def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: float,
-        runner=subprocess.run, free=lambda p: shutil.disk_usage(p).free, fingerprint=fingerprint) -> int:
+        runner=subprocess.run, free=lambda p: shutil.disk_usage(p).free, fingerprint=fingerprint,
+        dev=lambda p: os.stat(p).st_dev, scratch_root: Path | None = None) -> int:
+    if os.name != "posix":
+        print("local: refused: a shard's processes are supervised on POSIX only (scripts/mutants/supervise.py)",
+              file=sys.stderr)
+        return 2
     if jobs > 1 and os.environ.get("CARGO_TARGET_DIR"):
         print("local: refused: CARGO_TARGET_DIR is set and --jobs > 1; the workers would share one "
               "target directory and block on its lock", file=sys.stderr)
@@ -204,29 +201,47 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
         if shard_done(d, want):
             print(f"local: shard {k}/{shards}: kept, already graded of this source")
             continue
+        # The workers' build copies go to TMPDIR (cargo-mutants' tempdir),
+        # the logs to the output directory: each filesystem is charged what
+        # it holds, summed where they are one (R-024, 2026-12-02; until then
+        # only the output directory was measured).
         need = max(min_free, needs_gb(crate, jobs, out))
-        before = free(out)
-        if before < need * 2**30:
+        tmp_root = scratch_root or Path(tempfile.gettempdir())
+        places = supervise.plan([(tmp_root, need), (out, OUTPUT_GB)], dev=dev)
+        if lacking := supervise.short(places, free):
             stale = leftovers()
-            print(f"local: shard {k}/{shards}: NOT RUN, {before / 2**30:.1f} GB free and {jobs} worker(s) "
-                  f"of {crate} need {need:.0f} GB"
+            print(f"local: shard {k}/{shards}: NOT RUN, {jobs} worker(s) of {crate}: {'; '.join(lacking)}"
                   + (f"; {len(stale)} build cop(ies) a killed run left: {', '.join(map(str, stale))}"
                      if stale else ""))
             skipped.append(k)
             continue
+        before = free(tmp_root)
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         cmd = ["cargo", "mutants", "--in-diff", str(diff), "-p", crate, *CI_FLAGS, "--output", str(d),
                "--shard", f"{k}/{shards}", "--sharding", "round-robin", "--jobs", str(jobs), *TEST_FLAGS]
-        stopped, least = False, float("inf")
+        short_at, least = None, {}
         with open(d / "run.log", "w", encoding="utf-8") as log:
             if runner is subprocess.run:
-                proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-                stopped, least = watch(proc, free, FLOOR_GB, out)
+                # Its own session, and its own TMPDIR on the same filesystem,
+                # so a stop reaches every process it started and removes only
+                # what it wrote.
+                own = supervise.scratch()
+                try:
+                    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                            env={**os.environ, "TMPDIR": str(own)})
+                    try:
+                        short_at, least = supervise.watch(proc, places, free, FLOOR_GB)
+                    finally:
+                        if proc.poll() is None:
+                            supervise.stop(proc)
+                finally:
+                    shutil.rmtree(own, ignore_errors=True)
             else:
                 runner(cmd, stdout=log, stderr=subprocess.STDOUT)
-        if least != float("inf"):
-            used = max(0.0, (before - least) / 2**30 / max(1, jobs))
+        stopped = short_at is not None
+        if least.get(places[0][0], float("inf")) != float("inf"):
+            used = max(0.0, (before - least[places[0][0]]) / 2**30 / max(1, jobs))
             measured = {}
             try:
                 measured = json.loads((out / "measured.json").read_text(encoding="utf-8"))
@@ -235,7 +250,8 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
             measured[crate] = round(max(float(measured.get(crate, 0)), used), 1)
             (out / "measured.json").write_text(json.dumps(measured, indent=1), encoding="utf-8")
         if stopped:
-            print(f"local: shard {k}/{shards}: STOPPED, less than {FLOOR_GB} GB free: nothing it graded is kept")
+            print(f"local: shard {k}/{shards}: STOPPED, less than {FLOOR_GB} GB free at {short_at}: "
+                  "nothing it graded is kept")
             shutil.rmtree(d / "mutants.out", ignore_errors=True)
             skipped.append(k)
             continue
@@ -324,20 +340,17 @@ def self_test() -> int:
         if run(Path("d.diff"), "a2a-protocol-server", 1, 2, out5, 0, runner=fake, free=lambda p: 45 * gb,
                **same) != 3:
             failures.append("a measured 25 GB a worker did not raise what two need above 45 GB")
-        # And the disk filling during a shard stops it, instead of grading
-        # what the full disk decided.
-        class Proc:
-            killed = False
-            def poll(self):
-                return 0 if self.killed else None
-            def kill(self):
-                self.killed = True
-            def wait(self, timeout=None):
-                return 0
-        proc = Proc()
-        killed, _ = watch(proc, free=lambda p: 1 * gb, floor_gb=2, where=Path(tmp), interval=0)
-        if not killed or not proc.killed:
-            failures.append("a shard was not stopped when the disk fell below the floor")
+        # R-024: the output directory roomy and TMPDIR, where the workers'
+        # build copies go, full on another filesystem: not run. The disk
+        # filling during a shard, and a shard's processes, are
+        # supervise.py's self-test.
+        scratch_fs = Path(tmp) / "scratch-fs"
+        scratch_fs.mkdir()
+        out9 = Path(tmp) / "o9"
+        split = {"free": lambda p: (1 if Path(p) == scratch_fs else 500) * gb,
+                 "dev": lambda p: 2 if Path(p) == scratch_fs else 1, "scratch_root": scratch_fs}
+        if run(Path("d.diff"), "a2a-protocol-server", 1, 1, out9, 0, runner=fake, **same, **split) != 3:
+            failures.append("a shard was admitted on a roomy output directory while TMPDIR was full (R-024)")
         # R-009 (external review, 2026-12-02): a source that changes during
         # the run, at any point, leaves no passing verdict; the grades are of
         # a tree that is gone.
