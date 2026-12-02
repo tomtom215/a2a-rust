@@ -274,6 +274,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The client's SSE parser charges an event for every byte it keeps**
+  (R-002). Only `data`, `event`, `id` and `retry` values were counted
+  against `with_max_event_size`: the LF the data buffer keeps between two
+  `data` values was free, and an empty `data:` line cost nothing while it
+  still grew the event, so a stream that never ended its event could grow
+  the client's memory without ever passing the limit. Each LF is now
+  charged too, before the line is kept; an event that would pass the limit
+  is refused with `SseParseError::EventTooLarge` and skipped to its blank
+  line, and parsing resumes after it. **Behaviour change:** an event of
+  several `data` lines is refused once its values and the LFs between them
+  pass the limit (it was once its values alone did). An event of one empty
+  `data:` line is still valid under any limit.
 - **The SQLite push outbox no longer refuses rows because another
   connection is writing.** Its insert ran in a deferred transaction that
   read before it wrote; beside another writer the upgrade failed at once

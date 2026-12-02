@@ -22,9 +22,15 @@ use super::types::{DEFAULT_MAX_EVENT_SIZE, SseFrame, SseParseError};
 /// # Memory limits
 ///
 /// The parser enforces a configurable maximum event size (default 16 MiB) to
-/// prevent unbounded memory growth from malicious or malformed streams. When
-/// the limit is exceeded, the current event is discarded and an error is
-/// queued. A single line is refused the same way as soon as it grows past
+/// prevent unbounded memory growth from malicious or malformed streams. An
+/// event is charged every byte it keeps: each field value, and each LF that
+/// joins two `data` values, so an empty `data:` line costs one byte. When a
+/// line would take the event past the limit, the current event is discarded
+/// before any of that line is kept, an error is queued, and the rest of the
+/// event is skipped to its blank line. (The last event ID, which persists
+/// across events and is copied into each frame, is charged to the event
+/// whose `id` line set it; it is one line, so at most the line bound
+/// below.) A single line is refused the same way as soon as it grows past
 /// the longest line an in-limit event can hold (the limit plus `retry: `),
 /// so a peer that never sends a newline gets an error rather than silence,
 /// and the parser holds no more than that of it. Use
@@ -41,9 +47,17 @@ use super::types::{DEFAULT_MAX_EVENT_SIZE, SseFrame, SseParseError};
 pub struct SseParser {
     /// Bytes accumulated since the last newline.
     line_buf: Vec<u8>,
-    /// Data lines accumulated since the last blank line.
-    data_lines: Vec<String>,
-    /// Approximate accumulated size of the current event in bytes.
+    /// The event's data buffer: its `data` values joined by LF, as the
+    /// frame will carry it. One `String`, so an empty `data:` line costs the
+    /// LF it adds and nothing else.
+    data: String,
+    /// Whether the event has had a `data` line, which an empty one counts
+    /// as: the event is dispatched even if `data` is empty.
+    has_data: bool,
+    /// Bytes charged to the current event: every value it has accepted,
+    /// and every LF between two of its `data` values. At most
+    /// `max_event_size`; a line that would take it past is refused before
+    /// anything of it is kept.
     current_event_size: usize,
     /// Maximum allowed event size in bytes.
     max_event_size: usize,
@@ -107,7 +121,8 @@ impl Default for SseParser {
     fn default() -> Self {
         Self {
             line_buf: Vec::new(),
-            data_lines: Vec::new(),
+            data: String::new(),
+            has_data: false,
             current_event_size: 0,
             max_event_size: DEFAULT_MAX_EVENT_SIZE,
             max_queued_frames: DEFAULT_MAX_QUEUED_FRAMES,
@@ -300,14 +315,13 @@ impl SseParser {
     /// not counted.
     #[must_use]
     pub fn incomplete_event_len(&self) -> Option<usize> {
-        let data: usize = self.data_lines.iter().map(String::len).sum();
         let line = if self.line_buf.starts_with(b":") {
             0
         } else {
             self.line_buf.len()
         };
-        let pending = data + line;
-        (!self.data_lines.is_empty() || line > 0).then_some(pending)
+        let pending = self.data.len().saturating_add(line);
+        (self.has_data || line > 0).then_some(pending)
     }
 
     /// Returns the next complete [`SseFrame`], or `None` if none are ready.
@@ -406,21 +420,30 @@ impl SseParser {
             },
         );
 
-        // Track event size for memory protection.
-        self.current_event_size += value.len();
-        if self.current_event_size > self.max_event_size {
+        // Charge the event what this line costs it before keeping any of
+        // it: the value, and for a `data` value after the first, the LF that
+        // joins it to the one before. (Until R-002 the LF was not charged,
+        // so an event of empty `data:` lines grew without passing its
+        // limit.)
+        let separator = usize::from(field == "data" && self.has_data);
+        let size = self
+            .current_event_size
+            .checked_add(value.len())
+            .and_then(|size| size.checked_add(separator));
+        let Some(size) = size.filter(|&size| size <= self.max_event_size) else {
             // Discard the current event and queue an error, then swallow the
             // rest of this event (until the next blank line) so its tail is not
             // re-parsed as a fresh frame.
             let error = SseParseError::EventTooLarge {
                 limit: self.max_event_size,
-                actual: self.current_event_size,
+                actual: size.unwrap_or(usize::MAX),
             };
             self.reset_event_state();
             self.discard = Discard::RestOfEvent;
             self.enqueue(Err(error));
             return;
-        }
+        };
+        self.current_event_size = size;
 
         self.apply_field(field, value);
     }
@@ -429,7 +452,16 @@ impl SseParser {
     /// per the SSE field grammar. Unknown fields are ignored per spec.
     fn apply_field(&mut self, field: &str, value: String) {
         match field {
-            "data" => self.data_lines.push(value),
+            "data" => {
+                // §9.2.6: each value is followed by a LF and dispatch
+                // removes the last one; joining them by LF as they come is
+                // the same buffer, without the last LF to remove.
+                if self.has_data {
+                    self.data.push('\n');
+                }
+                self.data.push_str(&value);
+                self.has_data = true;
+            }
             "event" => self.event_type = Some(value),
             "id" => {
                 // A value holding a NUL is ignored: the last event ID stays
@@ -457,13 +489,16 @@ impl SseParser {
     /// counter). Leaves the persistent `id`/`retry` alone, matching SSE
     /// semantics where the last event ID carries across events.
     fn reset_event_state(&mut self) {
-        self.data_lines.clear();
+        // Released, not cleared: a refused event's buffer can be the size
+        // of the limit, and nothing needs its capacity.
+        self.data = String::new();
+        self.has_data = false;
         self.event_type = None;
         self.current_event_size = 0;
     }
 
     fn dispatch_frame(&mut self) {
-        if self.data_lines.is_empty() {
+        if !self.has_data {
             // No data lines → not a real event; reset event-type only.
             self.event_type = None;
             self.current_event_size = 0;
@@ -471,10 +506,10 @@ impl SseParser {
         }
 
         // The data buffer is each value followed by a LF, less its last LF
-        // (§9.2.6): the values joined by LF. A trailing empty `data:` line
-        // leaves a trailing LF, as it should (until 2026-11-29 a second LF
-        // was removed).
-        let data = self.data_lines.join("\n");
+        // (§9.2.6): the values joined by LF, as `apply_field` built it. A
+        // trailing empty `data:` line leaves a trailing LF, as it should
+        // (until 2026-11-29 a second LF was removed).
+        let data = std::mem::take(&mut self.data);
 
         let frame = SseFrame {
             data,
@@ -483,7 +518,7 @@ impl SseParser {
             retry: self.retry,
         };
 
-        self.data_lines.clear();
+        self.has_data = false;
         self.current_event_size = 0;
         self.enqueue(Ok(frame));
     }
@@ -499,6 +534,9 @@ fn ends_an_event(tail: &[u8]) -> bool {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod limits_tests;
 
 #[cfg(test)]
 mod tests {
