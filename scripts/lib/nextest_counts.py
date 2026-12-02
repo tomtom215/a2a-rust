@@ -18,10 +18,11 @@ counted. Until 2026-11-28 this read the summary line of the run's terminal
 output, a presentation format: nextest's colouring once made every leg read
 as no summary at all (1fc4c4fb).
 
-    nextest_counts.py <list.json> <junit.xml>   exit 0 when every selected
-                                                test ran and none failed, 1
-                                                when not, 2 when either file
-                                                cannot be read
+    nextest_counts.py <list.json> <junit.xml>   exit 0 when the listing
+                                                selects at least one test and
+                                                every selected test ran, once,
+                                                and none failed; 1 when not; 2
+                                                when either file cannot be read
     nextest_counts.py --self-test
 """
 
@@ -94,6 +95,26 @@ def identity_problems(want: set[str], ran: list[str], limit: int = 5) -> list[st
     return out
 
 
+def verify(listing: dict, report: str) -> list[str]:
+    """Every reason the run whose JUnit `report` this is did not run exactly
+    the tests `listing` selects, none failed; empty when it did. The one
+    validator for preflight (`main`) and for ci.yml's legs
+    (`scripts/ci/check_leg_reports.py`).
+
+    A listing that selects nothing is a problem, not a vacuous pass: until
+    2026-12-02 an empty listing and an empty report read "0 of 0 selected
+    tests ran" and passed here while the hosted checker refused them (R-021).
+    Raises ValueError or ET.ParseError when either cannot be read."""
+    ids = selected_ids(listing)
+    ran, failed = recorded(report)
+    out = [] if ids else ["its command selects no tests"]
+    if failed:
+        out.append(f"{failed} test(s) failed")
+    if ran != len(ids):
+        out.append(f"the report records {ran} test(s) run of {len(ids)} selected")
+    return out + identity_problems(ids, recorded_ids(report))
+
+
 def self_test() -> int:
     listing = {"rust-suites": {"a": {"testcases": {
         "x": {"filter-match": {"status": "matches"}},
@@ -118,6 +139,14 @@ def self_test() -> int:
             selected_ids(listing), recorded_ids(two.replace('name="y"', 'name="z"')))), "others, as many"),
         (any("recorded 2 times: a::x" in p for p in identity_problems(
             selected_ids(listing), recorded_ids(two.replace('name="y"', 'name="x"')))), "one twice"),
+        # R-021 (external review, 2026-12-02): an empty listing and an empty
+        # report are not a run of every selected test.
+        (any("selects no tests" in p for p in verify({"rust-suites": {}}, "<testsuites/>")),
+         "an empty selection is refused"),
+        (any("selects no tests" in p for p in verify({}, "<testsuites/>")), "a listing without suites is refused"),
+        (not verify(listing, two), "a complete run passes"),
+        (any("1 test(s) failed" in p for p in verify(listing, failing)), "a failure is a problem"),
+        (any("records 1 test(s) run of 2" in p for p in verify(listing, skipped)), "a partial run is a problem"),
     ]
     for ok, what in cases:
         if not ok:
@@ -135,23 +164,23 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         with open(argv[1], encoding="utf-8") as f:
-            ids = selected_ids(json.load(f))
-        want = len(ids)
+            listing = json.load(f)
         with open(argv[2], encoding="utf-8") as f:
             report = f.read()
-        ran, failed = recorded(report)
-        differs = identity_problems(ids, recorded_ids(report))
+        if not isinstance(listing, dict):
+            raise ValueError("the listing is not a JSON object")
+        found = verify(listing, report)
+        ran, want = recorded(report)[0], len(selected_ids(listing))
     except (OSError, ValueError, ET.ParseError) as e:
         print(f"nextest_counts: cannot read the listing or the report: {e}")
         return 2
-    for problem in differs:
+    for problem in found:
         print(f"nextest_counts: {problem}")
-    if ran != want or failed or differs:
-        print(f"nextest_counts: {ran} of {want} selected tests ran, {failed} failed (JUnit {argv[2]})")
+    if found:
+        print(f"nextest_counts: INCOMPLETE, {ran} of {want} selected tests ran (JUnit {argv[2]})")
         return 1
     print(f"nextest_counts: {ran} of {want} selected tests ran (JUnit)")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))

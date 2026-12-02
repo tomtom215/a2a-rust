@@ -14,7 +14,7 @@
 #               writes it (`.config/nextest.toml`), which every leg overwrote
 #   list.json   `cargo nextest list` for the same arguments: what the run
 #               was asked to select, so an empty or partial run is visible
-#   meta        leg, commit, OS, toolchain, exit status and command
+#   meta        leg, commit, OS, toolchain, host triple, exit status and command
 #
 # `scripts/ci/check_leg_reports.py` reads them: a leg whose report is missing,
 # empty, partial, failing or of another commit fails the job, as does a leg
@@ -62,6 +62,7 @@ list[2]=list
     printf 'sha=%s\n' "$(git -C "$root" rev-parse HEAD)"
     printf 'os=%s\n' "${RUNNER_OS:-$(uname -s)}"
     printf 'toolchain=%s\n' "$(rustc -V 2>/dev/null | tr -d '\r')"
+    printf 'host=%s\n' "$(rustc -vV 2>/dev/null | tr -d '\r' | sed -n 's/^host: //p')"
     printf 'exit=%s\n' "$status"
     printf 'command=%s\n' "$*"
 } >"$out/meta"

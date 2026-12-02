@@ -15,6 +15,7 @@ when a leg the workflow names for this platform:
   * recorded tests other than those it selects, or one more than once
     (identities, `binary-id::test`, not only counts: 2026-11-29 review);
   * was run with a command other than the workflow's for that leg;
+  * records an OS, toolchain or host triple other than this job's;
   * recorded a failed test, or exited non-zero;
 
 and when a directory names a leg the workflow does not (a stale or renamed
@@ -28,7 +29,9 @@ cannot drift from what runs.
     check_leg_reports.py --self-test
 
 The commit expected is `GITHUB_SHA` when set, else `git rev-parse HEAD`; the
-platform is `RUNNER_OS` when set, else this machine's. Standard library only:
+platform is `RUNNER_OS` when set, else this machine's; the toolchain and host
+triple are those of the `rustc` this job runs, and when `A2A_MATRIX_RUST` names
+a version (ci.yml passes `matrix.rust`) that `rustc` must be it. Standard library only:
 it runs on every runner, Windows included.
 
 Exit 0 when every leg holds, 1 when not, 2 on a usage or workflow error.
@@ -104,7 +107,10 @@ def read_meta(path: Path) -> dict[str, str]:
 
 
 def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
-             commands: dict[str, str] | None = None) -> list[str]:
+             commands: dict[str, str] | None = None,
+             env: dict[str, str] | None = None) -> list[str]:
+    # Without an explicit environment, this machine's: never none at all.
+    env = env if env is not None else this_env(os_name)
     want = {leg for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only}
     found = {p.name for p in directory.iterdir() if p.is_dir()} if directory.is_dir() else set()
     out = [f"{leg}: the workflow names it and it left no evidence (did it run?)" for leg in sorted(want - found)]
@@ -124,40 +130,67 @@ def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
             out.append(f"{leg}: the run exited {meta.get('exit')!r}")
         if commands is not None and meta.get("command") != commands.get(leg):
             out.append(f"{leg}: run with {meta.get('command')!r}, not the workflow's {commands.get(leg)!r}")
+        for key in ("os", "toolchain", "host"):
+            if meta.get(key) != env.get(key):
+                out.append(f"{leg}: its meta records {key} {meta.get(key)!r}, not this job's {env.get(key)!r}")
         try:
             report = (d / "junit.xml").read_text(encoding="utf-8")
-            ran, failed = nextest_counts.recorded(report)
-            ran_ids = nextest_counts.recorded_ids(report)
+            nextest_counts.recorded(report)
         except (OSError, ET.ParseError) as e:
             out.append(f"{leg}: no readable JUnit report ({e.__class__.__name__})")
             continue
-        if failed:
-            out.append(f"{leg}: {failed} test(s) failed")
         try:
-            ids = nextest_counts.selected_ids(json.loads((d / "list.json").read_text(encoding="utf-8")))
+            listing = json.loads((d / "list.json").read_text(encoding="utf-8"))
+            if not isinstance(listing, dict):
+                raise ValueError("not a JSON object")
         except (OSError, ValueError) as e:
             out.append(f"{leg}: no readable listing of what it selects ({e.__class__.__name__})")
             continue
-        if not ids:
-            out.append(f"{leg}: its command selects no tests")
-            continue
-        if ran != len(ids):
-            out.append(f"{leg}: the report records {ran} test(s) run of {len(ids)} selected")
-        out += [f"{leg}: {p}" for p in nextest_counts.identity_problems(ids, ran_ids)]
+        out += [f"{leg}: {p}" for p in nextest_counts.verify(listing, report)]
     return out
 
 
+def this_env(os_name: str) -> dict[str, str]:
+    """What a leg's meta must record of the machine that ran it: the OS
+    (`os_name`), and the toolchain and host triple of the `rustc` this job
+    runs, which the matrix installed. `leg.sh` records the same three. Until
+    2026-12-02 the meta's OS and toolchain were written and never compared, so a
+    report from another platform or compiler passed (R-022)."""
+    def rustc(*args: str) -> str:
+        r = subprocess.run(["rustc", *args], capture_output=True, text=True)
+        return r.stdout.replace("\r", "").strip() if r.returncode == 0 else ""
+    host = next((l.split(":", 1)[1].strip() for l in rustc("-vV").splitlines() if l.startswith("host:")), "")
+    return {"os": os_name, "toolchain": rustc("-V"), "host": host}
+
+
+def toolchain_problem(env: dict[str, str], wanted: str) -> str | None:
+    """Why this job's `rustc` is not the toolchain the matrix names (`wanted`,
+    ci.yml's `matrix.rust`), or None. A channel name (`stable`) names no
+    version and is checked only as non-empty; a version (`1.94`) must be the
+    compiler's, `1.94` matching `1.94.x`."""
+    tc = env.get("toolchain", "")
+    if not tc:
+        return "this job's rustc reports no version"
+    if re.fullmatch(r"\d+\.\d+(\.\d+)?", wanted):
+        version = tc.split()[1] if len(tc.split()) > 1 else ""
+        if version != wanted and not version.startswith(wanted + "."):
+            return f"this job's rustc is {tc!r}, not the matrix's {wanted}"
+    return None
+
+
 def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str,
-                  commands: dict[str, str] | None = None) -> None:
+                  commands: dict[str, str] | None = None,
+                  env: dict[str, str] | None = None) -> None:
     """A complete, passing set of leg reports for `os_name`: one test each."""
+    env = env or {"os": os_name, "toolchain": "rustc", "host": "h"}
     for leg, linux_only in legs.items():
         if linux_only and os_name != "Linux":
             continue
         d = directory / leg
         d.mkdir(parents=True, exist_ok=True)
         command = (commands or {}).get(leg, "x")
-        (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={os_name}\ntoolchain=rustc\nexit=0\ncommand={command}\n",
-                                encoding="utf-8")
+        (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={env['os']}\ntoolchain={env['toolchain']}\n"
+                                f"host={env['host']}\nexit=0\ncommand={command}\n", encoding="utf-8")
         (d / "junit.xml").write_text('<testsuites><testsuite name="s"><testcase name="t"/>'
                                      "</testsuite></testsuites>", encoding="utf-8")
         listing = {"rust-suites": {"s": {"testcases": {"t": {"filter-match": {"status": "matches"}}}}}}
@@ -180,10 +213,11 @@ def self_test() -> int:
     def verdict(os_name: str, defect=None) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            write_healthy(d, legs, os_name, sha, commands)
+            env = {"os": os_name, "toolchain": "rustc", "host": "h"}
+            write_healthy(d, legs, os_name, sha, commands, env)
             if defect:
                 defect(d)
-            return problems(legs, d, os_name, sha, commands)
+            return problems(legs, d, os_name, sha, commands, env)
 
     def edit(leg: str, file: str, old: str, new: str):
         def apply(d: Path) -> None:
@@ -219,6 +253,15 @@ def self_test() -> int:
          "recorded 2 times: s::t"),
         ("a leg run with another command", verdict("Linux", edit("all", "meta", "command=", "command=x ")),
          "not the workflow's"),
+        # R-022 (external review, 2026-12-02): the meta's platform and compiler
+        # are the job's, not only its commit and command.
+        ("a report from another OS", verdict("Linux", edit("all", "meta", "os=Linux", "os=Windows")),
+         "records os 'Windows'"),
+        ("a report from another compiler", verdict("Linux", edit("all", "meta", "toolchain=rustc", "toolchain=wrong")),
+         "records toolchain 'wrong'"),
+        ("a report from another host", verdict("Linux", edit("all", "meta", "host=h", "host=x")), "records host 'x'"),
+        ("a meta without a toolchain", verdict("Linux", edit("all", "meta", "toolchain=rustc\n", "")),
+         "records toolchain None"),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)
@@ -229,9 +272,19 @@ def self_test() -> int:
         failures.append("a leg named twice was accepted")
     except ValueError:
         pass
+    tc_cases = [
+        ({"toolchain": "rustc 1.94.1 (x)"}, "1.94", None), ({"toolchain": "rustc 1.94.1 (x)"}, "stable", None),
+        ({"toolchain": "rustc 1.100.0 (x)"}, "1.94", "not the matrix's"),
+        ({"toolchain": "rustc 1.940.0 (x)"}, "1.94", "not the matrix's"),
+        ({"toolchain": ""}, "stable", "no version"),
+    ]
+    for env, wanted, want in tc_cases:
+        got = toolchain_problem(env, wanted)
+        if (got is None) != (want is None) or (want and want not in got):
+            failures.append(f"toolchain {env} vs {wanted}: wanted {want!r}, got {got!r}")
     for f in failures:
         print(f"check_leg_reports self-test FAIL: {f}")
-    total = len(cases) + 2
+    total = len(cases) + 2 + len(tc_cases)
     print(f"check_leg_reports self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
@@ -248,8 +301,9 @@ def main(argv: list[str]) -> int:
     if not legs:
         print(f"check_leg_reports: {WORKFLOW} names no `scripts/ci/leg.sh` legs", file=sys.stderr)
         return 2
+    env = this_env(this_os())
     if len(argv) == 2 and argv[0] == "--healthy-fixture":
-        write_healthy(Path(argv[1]), legs, this_os(), head_sha(), commands)
+        write_healthy(Path(argv[1]), legs, this_os(), head_sha(), commands, env)
         return 0
     if len(argv) > 1 or (argv and argv[0].startswith("-")):
         print(__doc__, file=sys.stderr)
@@ -257,7 +311,11 @@ def main(argv: list[str]) -> int:
     base = os.environ.get("RUNNER_TEMP") or str(ROOT / "target")
     directory = Path(argv[0]) if argv else Path(base) / "a2a-legs"
     os_name, sha = this_os(), head_sha()
-    found = problems(legs, directory, os_name, sha, commands)
+    found = problems(legs, directory, os_name, sha, commands, env)
+    wanted = os.environ.get("A2A_MATRIX_RUST", "")
+    tc = toolchain_problem(env, wanted) if wanted else None
+    if tc:
+        found.append(tc)
     for p in found:
         print(f"check_leg_reports: {p}")
     ran = sum(1 for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only)

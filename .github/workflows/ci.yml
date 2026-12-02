@@ -870,6 +870,10 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         shell: bash
         # `python`: setup-python above puts that name on PATH on every platform.
+        # The matrix's toolchain: each leg's meta must record the `rustc` this
+        # job runs, and that `rustc` must be the version the matrix names.
+        env:
+          A2A_MATRIX_RUST: ${{ matrix.rust }}
         run: python scripts/ci/check_leg_reports.py
       - name: Upload test reports
         if: always()
