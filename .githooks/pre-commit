@@ -33,12 +33,19 @@ cd "$root"
 gitdir=$(git rev-parse --absolute-git-dir)
 # The tree to check is the index `git commit` gives this hook: with paths
 # named, a temporary one, by a GIT_INDEX_FILE that may be relative to here.
-# Written first; then the variables git exports to a hook are dropped, or the
-# snapshot's own git (and preflight's) would read that index from inside the
-# worktree, where `.git` is a file ("index file open failed: Not a directory",
-# 2026-11-29: the first commit through the hook).
+# Written, and committed as a detached snapshot (under a fixed identity, so a
+# committer configured only by `-c` is not needed), first; then every
+# repository-local variable git exports to a hook (`git rev-parse
+# --local-env-vars`: the index, the git dir, `-c` options, ...) is dropped, or
+# the snapshot's own git (and preflight's) would read that index from inside
+# the worktree, where `.git` is a file ("index file open failed: Not a
+# directory", 2026-11-29: the first commit through the hook). Until
+# 2026-12-02 (R-029) five were named by hand.
 tree=$(git write-tree)
-unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY
+commit=$(git -c user.name=pre-commit -c user.email=pre-commit@snapshot.invalid commit-tree "$tree" \
+    $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m "pre-commit snapshot")
+# shellcheck disable=SC2046 # one name per word, by design
+unset $(git rev-parse --local-env-vars) "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
 # A snapshot a killed run left behind (its process gone) is cleared first.
 for stale in "$gitdir"/pre-commit-snapshot-*; do
     [ -d "$stale" ] || continue
@@ -52,9 +59,14 @@ cleanup() {
     git -C "$root" worktree prune
 }
 trap cleanup EXIT
-commit=$(git commit-tree "$tree" $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m "pre-commit snapshot")
 git worktree add --detach -q "$snapshot" "$commit"
 cd "$snapshot"
-RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-$(tr -d '[:space:]' < "$root/.github/ci-stable.txt")} \
-PREFLIGHT_VERDICT="$root/target/preflight/pre-commit.json" \
+# The toolchain is preflight's to select, from the pin in the snapshot it
+# checks (R-029): until 2026-12-02 this set RUSTUP_TOOLCHAIN from the working
+# tree's `.github/ci-stable.txt`, which a staged change to the pin
+# contradicts. A RUSTUP_TOOLCHAIN the caller set passes through, and preflight
+# refuses it if it is not the pin. The verdict is this invocation's own file,
+# named by the snapshot and the hook's pid, so two hooks never overwrite each
+# other's.
+PREFLIGHT_VERDICT="$root/target/preflight/pre-commit-${commit:0:12}-$$.json" \
     "$snapshot/scripts/preflight.sh" --quick

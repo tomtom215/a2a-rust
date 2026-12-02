@@ -631,12 +631,16 @@ scripts/preflight.sh --list   # the gate inventory, and what each tier covers
 
 Every tier runs under the toolchain CI lints with, which
 [`.github/ci-stable.txt`](.github/ci-stable.txt) names (`ci.yml`'s rustfmt and
-clippy jobs install that version, not the day's `stable`). Under another
-`rustc` the script stops before any gate and names both versions; install the
-pinned one (`rustup toolchain install $(cat .github/ci-stable.txt) --profile
-minimal -c clippy -c rustfmt`) and run with `RUSTUP_TOOLCHAIN` set to it, or set
-`PREFLIGHT_ANY_TOOLCHAIN=1` to run anyway, knowing a lint verdict may then differ
-from CI's. Moving the pin is a change to that file, in its own pull request.
+clippy jobs install that version, not the day's `stable`). With
+`RUSTUP_TOOLCHAIN` unset, the script selects that toolchain through rustup, read
+from the tree it checks (the pre-commit hook's snapshot of the index, not the
+working tree). It installs nothing: when the toolchain or a component the tier
+runs is missing, it stops and prints the command that installs it (`rustup
+toolchain install $(cat .github/ci-stable.txt) --profile minimal -c clippy -c
+rustfmt`). A `RUSTUP_TOOLCHAIN` set to another version is refused, naming both,
+unless `PREFLIGHT_ANY_TOOLCHAIN=1`. That run's verdict records it as off the pin
+(`"toolchain": {"pinned": false}`), because a lint verdict may then differ from
+CI's. Moving the pin is a change to that file, in its own pull request.
 
 `--full` means it: it includes the gates with external prerequisites, and those
 fail without them rather than being quietly skipped. A live PostgreSQL at

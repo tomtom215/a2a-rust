@@ -60,7 +60,9 @@ verdict_end() {
     fi
     # The rows go through the environment: the heredoc below is Python's
     # stdin, so a pipe into it would be lost (and was, the first time).
-    VERDICT_ROWS=$(printf '%s\n' "${RESULTS[@]-}") python3 - "$VERDICT_FILE" "$INVOCATION" "$TIER" \
+    VERDICT_ROWS=$(printf '%s\n' "${RESULTS[@]-}") \
+    VERDICT_TOOLCHAIN="${PREFLIGHT_TOOLCHAIN_RUSTC:-}|${PREFLIGHT_TOOLCHAIN_PIN:-}|${PREFLIGHT_TOOLCHAIN_PINNED:-0}" \
+        python3 - "$VERDICT_FILE" "$INVOCATION" "$TIER" \
         "$SOURCE_HEAD" "$SOURCE_TREE" "$STARTED" "$status" <<'PY'
 import json, os, sys, datetime
 path, invocation, tier, head, tree, started, status = sys.argv[1:]
@@ -70,7 +72,11 @@ for row in os.environ.get("VERDICT_ROWS", "").splitlines():
         verdict, code, secs, cmd = row.split("|", 3)
         gates.append({"verdict": verdict, "exit": int(code), "seconds": int(secs.rstrip("s")), "command": cmd})
 code = int(status)
+rustc, pin, pinned = os.environ.get("VERDICT_TOOLCHAIN", "||0").split("|")
+# Off the pin (PREFLIGHT_ANY_TOOLCHAIN=1) the run is not CI's lint evidence.
+toolchain = {"rustc": rustc, "pin": pin, "pinned": pinned == "1"}
 doc = {"invocation": invocation, "tier": tier, "head": head, "uncommitted": tree, "started": started,
+       "toolchain": toolchain,
        "finished": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
        "verdict": {0: "PASS", 3: "INVALID"}.get(code, "FAIL"), "exit": code,
        "gates_run": len(gates), "gates_failed": sum(g["verdict"] != "PASS" for g in gates), "gates": gates}

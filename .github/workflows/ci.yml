@@ -369,6 +369,7 @@ jobs:
           python3 scripts/ci/test_pre_push.py
           python3 scripts/ci/test_commit_sh.py
           python3 scripts/ci/test_pre_commit.py
+          python3 scripts/ci/test_preflight_toolchain.py
           python3 scripts/lib/nextest_counts.py --self-test
           python3 scripts/lib/source_identity.py --self-test
           python3 scripts/lib/target_cfg.py --self-test

@@ -106,15 +106,16 @@ review's packet, and which packages carry each item:
    claude/eager-knuth-smdpk4`. Commits are the maintainer's, one sign-off, not cryptographically signed.
 2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
 3. ENG-07 steps 2 to 6 (lifecycle consolidation, as the maintainer's directive of 2026-11-29 frames it: no second
-   lifecycle framework); reconciling N1 to N7; `scripts/preflight.sh` choosing the pinned toolchain itself rather
-   than refusing another. Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
+   lifecycle framework); reconciling N1 to N7. (`scripts/preflight.sh` choosing the pinned toolchain itself: done
+   2026-12-02, R-029.) Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
 
 ### Environment facts that still hold
 
 The session image's `stable` is Rust 1.97.0. The toolchain CI lints with is the one `.github/ci-stable.txt` names (1.100.0
-since FND-06, 2026-11-26), and `scripts/preflight.sh` refuses any other `rustc` unless `PREFLIGHT_ANY_TOOLCHAIN=1`. Install it
-with `rustup toolchain install $(cat .github/ci-stable.txt) --profile minimal -c clippy -c rustfmt` and run with
-`RUSTUP_TOOLCHAIN` set to it. `static-checks`
+since FND-06, 2026-11-26). `scripts/preflight.sh` selects it through rustup when `RUSTUP_TOOLCHAIN` is unset (R-029,
+2026-12-02), refuses another unless `PREFLIGHT_ANY_TOOLCHAIN=1`, and installs nothing: install it once with
+`rustup toolchain install $(cat .github/ci-stable.txt) --profile minimal -c clippy -c rustfmt`. Other `cargo`
+commands in a session still need `RUSTUP_TOOLCHAIN` set to it. `static-checks`
 needs `ssh-keygen` (`apt-get update && apt-get install -y openssh-client`) and mdBook (`scripts/ci/install_mdbook.sh
 "$HOME/.local/bin"`, then put that directory on `PATH`). A clone may be shallow (`git rev-parse --is-shallow-repository`); if it is, `git fetch --unshallow --tags origin` first.
 PostgreSQL 16 starts with `pg_ctlcluster 16 main start`; its `postgres` user then has no password, so run `su postgres -c
