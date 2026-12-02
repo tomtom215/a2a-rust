@@ -17,21 +17,20 @@
 #     or killed leaves none (until 2026-11-29 a refused run left the last
 #     run's verdict in place);
 #   * the verdict names the source it judged: HEAD, and a fingerprint of
-#     everything not committed (`clean` when nothing is); a tree that changed
-#     while the run ran is INVALID, exit 3, not a pass.
+#     everything not committed, untracked files by content (`clean` when
+#     nothing is); a tree that changed while the run ran, or that could not
+#     be read at its end, is INVALID, exit 3, not a pass; one that cannot be
+#     read at its start is refused, exit 2.
 
 VERDICT_FILE="${PREFLIGHT_VERDICT:-$REPO_ROOT/target/preflight/verdict.json}"
 
-# HEAD's uncommitted changes and untracked files, hashed; `clean` for none.
+# What is uncommitted, hashed with HEAD's tree: `clean` for nothing, and
+# nothing at all, with a non-zero status, when the source cannot be read
+# (scripts/lib/source_identity.py, which local.py's mutation fingerprint uses
+# too). Untracked files count by content, not by name (R-020, 2026-12-02).
+VERDICT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source_fingerprint() {
-    local changes
-    changes=$( (git -C "$REPO_ROOT" diff HEAD --binary
-                git -C "$REPO_ROOT" ls-files --others --exclude-standard) 2>/dev/null)
-    if [ -z "$changes" ]; then
-        echo clean
-    else
-        printf '%s' "$changes" | sha256sum | cut -c1-16
-    fi
+    python3 "$VERDICT_LIB_DIR/source_identity.py" "$REPO_ROOT"
 }
 
 verdict_begin() {
@@ -40,7 +39,10 @@ verdict_begin() {
     rm -f "$VERDICT_FILE"
     mkdir -p "$(dirname "$VERDICT_FILE")"
     SOURCE_HEAD=$(git -C "$REPO_ROOT" rev-parse HEAD)
-    SOURCE_TREE=$(source_fingerprint)
+    if ! SOURCE_TREE=$(source_fingerprint); then
+        printf 'preflight: refused: the source it would judge cannot be identified\n' >&2
+        exit 2
+    fi
     STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     printf 'preflight: invocation %s, %s tier, at %s (uncommitted: %s); verdict to %s\n' \
         "$INVOCATION" "$TIER" "${SOURCE_HEAD:0:12}" "$SOURCE_TREE" "$VERDICT_FILE"
@@ -50,7 +52,7 @@ verdict_begin() {
 # run should exit with: $1, or 3 when the source changed under the run.
 verdict_end() {
     local status=$1 now
-    now=$(source_fingerprint)
+    now=$(source_fingerprint) || now="unidentifiable"
     if [ "$(git -C "$REPO_ROOT" rev-parse HEAD)" != "$SOURCE_HEAD" ] || [ "$now" != "$SOURCE_TREE" ]; then
         printf '\033[31mpreflight: INVALID: the source changed while it ran (%s, %s -> %s); nothing it checked stands.\033[0m\n' \
             "${SOURCE_HEAD:0:12}" "$SOURCE_TREE" "$now" >&2

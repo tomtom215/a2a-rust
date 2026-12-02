@@ -370,6 +370,7 @@ jobs:
           python3 scripts/ci/test_commit_sh.py
           python3 scripts/ci/test_pre_commit.py
           python3 scripts/lib/nextest_counts.py --self-test
+          python3 scripts/lib/source_identity.py --self-test
           python3 scripts/ci/check_leg_reports.py --self-test
           python3 scripts/ci/gate_command.py --self-test
           python3 scripts/mutants/incremental.py --self-test

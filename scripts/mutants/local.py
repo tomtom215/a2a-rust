@@ -32,9 +32,12 @@ shards it can resume, and accounts for every mutant the diff selects:
    refuses an outcome a full disk or a shared lock decided.
 
 Refuses to start with CARGO_TARGET_DIR set and more than one job: the
-workers would share a target directory. Exit 0 every mutant graded once,
-none survived; 1 a mutant survived, timed out or is unaccounted for; 3 a
-shard was not run (not enough disk), the run is incomplete; 2 usage.
+workers would share a target directory. The source is fingerprinted before
+the listing and checked after it, after every shard and at the end; a change
+at any point is INVALID and nothing is accounted. Exit 0 every mutant graded
+once, none survived; 1 a mutant survived, timed out or is unaccounted for; 3
+a shard was not run (not enough disk) or the source changed, the run is
+incomplete; 2 usage, or a source that cannot be identified.
 
     local.py --self-test
 """
@@ -53,7 +56,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import incremental  # noqa: E402
+import source_identity  # noqa: E402
 
 CI_FLAGS = ["--no-config", "--all-features"]
 TEST_FLAGS = ["--test-tool=nextest", "--profile=mutants", "--", "--profile", "mutation", "--run-ignored", "all"]
@@ -77,7 +82,8 @@ def fingerprint(diff: Path, crate: str, shards: int, jobs: int) -> str:
     what is uncommitted, and every untracked file), the diff, the lockfile
     with them, the toolchain and tools, the flags, and the environment the
     tests read. A shard is kept only for the same fingerprint: a changed
-    test can leave every mutant's identity as it was (2026-11-29 review)."""
+    test can leave every mutant's identity as it was (2026-11-29 review).
+    Raises source_identity.Unavailable when the source cannot be read."""
     h = hashlib.sha256()
 
     def add(*parts: object) -> None:
@@ -91,11 +97,10 @@ def fingerprint(diff: Path, crate: str, shards: int, jobs: int) -> str:
         except (OSError, subprocess.SubprocessError):
             return b"unavailable"
 
-    add(out("git", "rev-parse", "HEAD^{tree}"), out("git", "diff", "HEAD", "--binary"))
-    for name in sorted(out("git", "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
-        if name:
-            path = ROOT / name.decode(errors="replace")
-            add(name, path.read_bytes() if path.is_file() else b"")
+    # The source, by the primitive preflight's verdict uses; it raises
+    # source_identity.Unavailable when git cannot read the tree.
+    tree, rest = source_identity.parts(ROOT)
+    add(tree, *rest)
     add(diff.read_bytes() if diff.is_file() else b"no diff", crate, shards, jobs, CI_FLAGS, TEST_FLAGS)
     add(out("rustc", "-V"), out("cargo", "mutants", "--version"), out("cargo", "nextest", "--version"))
     for var in sorted(os.environ):
@@ -161,6 +166,24 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
               "target directory and block on its lock", file=sys.stderr)
         return 2
     out.mkdir(parents=True, exist_ok=True)
+    # The source is frozen before it is listed: every grade below is of this
+    # identity or of nothing (R-009, 2026-12-02).
+    try:
+        want = fingerprint(diff, crate, shards, jobs)
+    except source_identity.Unavailable as e:
+        print(f"local: refused: the source cannot be identified ({e})", file=sys.stderr)
+        return 2
+
+    def changed() -> bool:
+        try:
+            return fingerprint(diff, crate, shards, jobs) != want
+        except source_identity.Unavailable:
+            return True
+
+    # A shard directory of an earlier run with more shards is not this run's.
+    for stale in out.glob("shard-*"):
+        if stale.is_dir() and not (stale.name[6:].isdigit() and int(stale.name[6:]) < shards):
+            shutil.rmtree(stale, ignore_errors=True)
     listed = runner(["cargo", "mutants", "--in-diff", str(diff), "-p", crate, *CI_FLAGS, "--list", "--json"],
                     capture_output=True, text=True)
     if listed.returncode != 0:
@@ -170,9 +193,11 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
     _, expected = incremental.plan({crate: mutants})
     (out / "expected.json").write_text(json.dumps(expected, indent=1, sort_keys=True), encoding="utf-8")
     print(f"local: {len(mutants)} mutant(s) in the diff of {crate}, {shards} shard(s)")
+    if changed():
+        print("local: INVALID: the source changed while its mutants were listed; nothing is graded")
+        return 3
     if not mutants:
         return 0
-    want = fingerprint(diff, crate, shards, jobs)
     skipped = []
     for k in range(shards):
         d = out / f"shard-{k}"
@@ -214,11 +239,18 @@ def run(diff: Path, crate: str, shards: int, jobs: int, out: Path, min_free: flo
             shutil.rmtree(d / "mutants.out", ignore_errors=True)
             skipped.append(k)
             continue
-        # Bound to the source it ran against; a tree that changed while it
-        # ran leaves the shard unkept.
-        if fingerprint(diff, crate, shards, jobs) == want:
-            (d / "fingerprint").write_text(want + "\n", encoding="utf-8")
+        # Bound to the source it ran against. A tree that changed while it
+        # ran leaves the shard unkept and the run without a verdict: until
+        # 2026-12-02 this printed INCOMPLETE and then accounted the shard's
+        # grades and exited 0 (R-009).
+        if changed():
+            print(f"local: shard {k}/{shards}: INVALID: the source changed while it ran; nothing is graded")
+            return 3
+        (d / "fingerprint").write_text(want + "\n", encoding="utf-8")
         print(f"local: shard {k}/{shards}: run, {'complete' if shard_done(d, want) else 'INCOMPLETE'}")
+    if changed():
+        print("local: INVALID: the source changed after the last shard; nothing is graded")
+        return 3
     problems, tally = incremental.account(expected, out)
     for p in problems:
         print(f"local: {p}")
@@ -306,7 +338,29 @@ def self_test() -> int:
         killed, _ = watch(proc, free=lambda p: 1 * gb, floor_gb=2, where=Path(tmp), interval=0)
         if not killed or not proc.killed:
             failures.append("a shard was not stopped when the disk fell below the floor")
-    total = 10
+        # R-009 (external review, 2026-12-02): a source that changes during
+        # the run, at any point, leaves no passing verdict; the grades are of
+        # a tree that is gone.
+        for what, seq in (("during the listing", ["a", "b"]), ("during a shard", ["a", "a", "b"]),
+                          ("after the last shard", ["a", "a", "a", "b"])):
+            fps = iter(seq)
+            got = run(Path("d.diff"), "p", 2, 1, Path(tmp) / f"o-{len(what)}", 0, runner=fake, free=roomy["free"],
+                      fingerprint=lambda *a: next(fps, seq[-1]))
+            if got != 3:
+                failures.append(f"a source changed {what} exited {got}, not 3")
+
+        def unreadable(*_a):
+            raise source_identity.Unavailable("fixture")
+        if run(Path("d.diff"), "p", 1, 1, Path(tmp) / "o7", 0, runner=fake, free=roomy["free"],
+               fingerprint=unreadable) != 2:
+            failures.append("a source that cannot be identified was run")
+        # A shard directory an earlier run with more shards left is not this
+        # run's evidence.
+        out8 = Path(tmp) / "o8"
+        run(Path("d.diff"), "p", 2, 1, out8, 0, runner=fake, **roomy)
+        if run(Path("d.diff"), "p", 1, 1, out8, 0, runner=fake, **roomy) != 0 or (out8 / "shard-1").exists():
+            failures.append("a stale shard directory of an earlier, wider run was kept")
+    total = 15
     for f in failures:
         print(f"local self-test FAIL: {f}")
     print(f"local self-test: {total - min(total, len(failures))} of {total} passed")
