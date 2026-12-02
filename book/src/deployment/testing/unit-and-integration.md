@@ -82,13 +82,15 @@ use std::sync::Arc;
 #[tokio::test]
 async fn test_end_to_end() {
     // Build handler and server. Port 0 lets the OS pick a free port, and
-    // `local_addr` says which; the server runs until the test ends.
+    // `local_addr` says which; the server runs until the test ends. Keep its
+    // task: a server that refused to start says why only in its report.
     let handler = Arc::new(
         RequestHandlerBuilder::new(CalcExecutor).with_agent_card(card()).build().unwrap()
     );
     let server = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
+    let serving =
+        tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
 
     // Build client
     let client = ClientBuilder::new(format!("http://{addr}"))
@@ -110,6 +112,8 @@ async fn test_end_to_end() {
     } else {
         panic!("expected task response");
     }
+    // The server is still serving: had it refused to start, this says why.
+    assert!(!serving.is_finished(), "the server stopped: {:?}", serving.await);
 }
 # fn main() {}
 ```
@@ -206,7 +210,8 @@ async fn test_streaming() {
     );
     let server = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
+    let serving =
+        tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
     let client = ClientBuilder::new(format!("http://{addr}")).build().unwrap();
     let params = MessageSendParams::new(Message::user_text("m1", "10 + 20"));
 
@@ -220,6 +225,7 @@ async fn test_streaming() {
     // Verify event sequence: at least the initial Task snapshot, the
     // artifact and the terminal status
     assert!(events.len() >= 3);
+    assert!(!serving.is_finished(), "the server stopped: {:?}", serving.await);
 }
 # fn main() {}
 ```
