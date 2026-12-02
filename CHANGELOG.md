@@ -294,6 +294,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DEFAULT_MAX_EVENT_SIZE`, 16 MiB), and the setter's said a full queue
   drops its oldest frame (it has waited and reported `Overflow` since
   AA22-C20); both now say what the parser does.
+- **Draining frames that waited behind a full SSE queue is linear**
+  (R-003). Each frame taken copied all the input still waiting so as to
+  parse the next part of it, so taking N waiting frames copied on the
+  order of N² bytes (doubling the frames quadrupled the copying). The
+  waiting input is now parsed in place, and what was parsed is dropped
+  from the front of its buffer without moving the rest: each byte fed is
+  copied once. Order and `Overflow` reporting are unchanged.
 - **The SQLite push outbox no longer refuses rows because another
   connection is writing.** Its insert ran in a deferred transaction that
   read before it wrote; beside another writer the upgrade failed at once

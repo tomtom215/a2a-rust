@@ -80,12 +80,19 @@ pub struct SseParser {
     /// Bytes fed while the queue was full, not yet parsed: parsed as frames
     /// are taken, so a full queue loses nothing (AA22-C20). At most the
     /// larger of `max_event_size` and 64 KiB; past that, see
-    /// [`SseParseError::Overflow`].
+    /// [`SseParseError::Overflow`]. A ring buffer: it is parsed in place,
+    /// through its two slices, and what was parsed is dropped from its
+    /// front without moving the rest, so each byte fed is copied once, into
+    /// it (R-003: each frame taken used to copy the whole backlog).
     backlog: VecDeque<u8>,
     /// Whether the previous byte (possibly at the end of the prior `feed`
     /// chunk) was a `\r` that already terminated a line — the `\n` of a CRLF
     /// pair split across chunks must not terminate a second, empty line.
     prev_byte_was_cr: bool,
+    /// Bytes copied into or within the backlog, or out of it to be parsed:
+    /// what draining it costs, which tests hold linear in the input.
+    #[cfg(test)]
+    copied: usize,
 }
 
 /// Length of the longest known field prefix, `retry: `.
@@ -135,6 +142,8 @@ impl Default for SseParser {
             discard: Discard::Nothing,
             prev_byte_was_cr: false,
             backlog: VecDeque::new(),
+            #[cfg(test)]
+            copied: 0,
         }
     }
 }
@@ -210,6 +219,10 @@ impl SseParser {
             return;
         }
         if self.backlog.len() + rest.len() <= self.max_event_size.max(MIN_BACKLOG) {
+            #[cfg(test)]
+            {
+                self.copied += rest.len();
+            }
             self.backlog.extend(rest);
             return;
         }
@@ -231,7 +244,7 @@ impl SseParser {
             .copied()
             .collect();
         tail.reverse();
-        self.backlog.clear();
+        self.backlog = VecDeque::new();
         self.line_buf.clear();
         self.reset_event_state();
         self.prev_byte_was_cr = tail.last() == Some(&b'\r');
@@ -245,13 +258,21 @@ impl SseParser {
             .push_back(Err(SseParseError::Overflow { discarded }));
     }
 
-    /// Parses what waits in the backlog while the queue has room.
+    /// Parses what waits in the backlog while the queue has room, in place:
+    /// the ring buffer is lent to `parse` slice by slice, not copied, and
+    /// what was used is dropped from its front, which moves nothing else.
     fn resume(&mut self) {
-        while !self.backlog.is_empty() && self.ready.len() < self.max_queued_frames {
-            let waiting: Vec<u8> = self.backlog.iter().copied().collect();
-            let used = self.parse(&waiting);
-            self.backlog.drain(..used);
+        if self.backlog.is_empty() {
+            return;
         }
+        let mut backlog = std::mem::take(&mut self.backlog);
+        let (front, back) = backlog.as_slices();
+        let mut used = self.parse(front);
+        if used == front.len() {
+            used += self.parse(back);
+        }
+        backlog.drain(..used);
+        self.backlog = backlog;
     }
 
     /// Parses `bytes` until they end or the queue is full: how many it used.

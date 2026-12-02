@@ -104,9 +104,12 @@ fn the_charge_holds_across_terminators_and_chunk_splits() {
 /// Takes every item `p` has ready, in order: a frame by its data, an error
 /// by its message.
 fn taken(p: &mut SseParser) -> Vec<String> {
-    std::iter::from_fn(|| p.next_frame())
-        .map(|item| item.map_or_else(|e| e.to_string(), |frame| frame.data))
-        .collect()
+    std::iter::from_fn(|| p.next_frame()).map(named).collect()
+}
+
+/// Names an item taken: a frame by its data, an error by its message.
+fn named(item: Result<SseFrame, SseParseError>) -> String {
+    item.map_or_else(|e| e.to_string(), |frame| frame.data)
 }
 
 /// A bound of zero is a bound of one: frames are delivered, one at a time,
@@ -118,4 +121,80 @@ fn a_frame_bound_of_zero_is_one() {
     assert_eq!(p.pending_count(), 1, "one frame is parsed, not none");
     p.feed(b"data: c\n\n");
     assert_eq!(taken(&mut p), ["a", "b", "c"]);
+}
+
+// ── R-003: draining the backlog is linear ────────────────────────────────
+//
+// `next_frame` took one frame and then `resume` copied the whole backlog
+// into a new `Vec` to parse only until the queue filled again: draining N
+// frames that waited copied O(N^2) bytes.
+
+/// Feeds `frames` frames in one chunk to a parser that holds one, drains
+/// them, and returns the bytes the backlog copied and the bytes fed.
+fn copied_draining(frames: usize) -> (usize, usize) {
+    let input = (0..frames).fold(String::new(), |mut input, n| {
+        let _ = std::fmt::Write::write_fmt(&mut input, format_args!("data: {n:06}\n\n"));
+        input
+    });
+    let mut p = SseParser::new().with_max_queued_frames(1);
+    p.feed(input.as_bytes());
+    let got = taken(&mut p);
+    assert_eq!(got.len(), frames, "every frame, no overflow");
+    (p.copied, input.len())
+}
+
+/// Twice the frames cost about twice the copying, not four times, and every
+/// byte fed is copied a bounded number of times.
+#[test]
+fn draining_the_backlog_copies_linearly() {
+    let (small, small_fed) = copied_draining(2_000);
+    let (large, large_fed) = copied_draining(4_000);
+    assert!(
+        large * 4 <= small * 9,
+        "doubling the frames took the bytes copied from {small} to {large}"
+    );
+    assert!(
+        small <= 2 * small_fed && large <= 2 * large_fed,
+        "copied {small} of {small_fed} and {large} of {large_fed} fed"
+    );
+}
+
+/// A queue of one, a chunk of many frames and feeds between takes: the
+/// outcomes, in order, are those of parsing the input whole.
+#[test]
+fn a_queue_of_one_delivers_what_a_whole_parse_does() {
+    let mut input = String::new();
+    for n in 0..300 {
+        let event = match n % 5 {
+            0 => format!("id: {n}\ndata: {n}\n\n"),
+            1 => format!("event: e{n}\r\ndata: a\r\ndata: {n}\r\n\r\n"),
+            2 => format!(": keep-alive\rdata: {n}\r\r"),
+            3 => format!("data: {}\n\n", "x".repeat(40 + n % 30)),
+            _ => format!("data:\ndata: {n}\n\n"),
+        };
+        input.push_str(&event);
+    }
+    let reference = {
+        let mut p = SseParser::with_max_event_size(64);
+        p.feed(input.as_bytes());
+        taken(&mut p)
+    };
+    let mut p = SseParser::with_max_event_size(64).with_max_queued_frames(1);
+    let mut got = Vec::new();
+    let mut rest = input.as_bytes();
+    for round in 0.. {
+        if rest.is_empty() {
+            break;
+        }
+        let at = [1, 7, 300, 2_000, 5][round % 5].min(rest.len());
+        let (piece, tail) = rest.split_at(at);
+        p.feed(piece);
+        rest = tail;
+        for _ in 0..round % 4 {
+            got.extend(p.next_frame().map(named));
+        }
+    }
+    got.extend(taken(&mut p));
+    assert!(reference.iter().any(|r| r.contains("too large")));
+    assert_eq!(got, reference);
 }
