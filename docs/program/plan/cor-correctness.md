@@ -113,7 +113,8 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   turn reported; a continuation carries the grant's time less the time since it was made and each meter
   less the reported spend, no continuation is sent once that time is gone, and the settlement charges the
   sum over the turns (it charged the last turn's alone, refunding the rest). A meter a turn did not report
-  is carried as granted and keeps its whole reservation. The tests are in the unit harness
+  keeps its whole reservation, and is carried as exhausted (0): corrected 2026-12-02 (R-007), when it was
+  carried as granted, so a lost report earned the child its grant again. The tests are in the unit harness
   (`C/delegation/continuation_tests.rs`, `C/delegation/child_budget_tests.rs`), not `tests/delegation_budget_tests.rs`
   as *Do* said: its scripted transport and paused clock drive a hand-off, which the integration file's
   peers do not. Accept: `a_continuation_carries_what_is_left_and_every_turn_is_charged` fails before the

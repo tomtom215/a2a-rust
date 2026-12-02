@@ -323,6 +323,40 @@ async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
     assert_eq!(parent.remaining("tokens"), Some(950), "charged 30 + 20");
 }
 
+/// R-007: a turn handed back with no report of its spend may have spent the
+/// whole grant, so the continuation carries none of that meter, not the
+/// grant again, and the parent keeps the whole reservation. Until 2026-12-02
+/// the continuation carried the full 100 tokens: a peer that spent them and
+/// lost its report was granted another 100.
+#[tokio::test(start_paused = true)]
+async fn an_unreported_turn_is_not_granted_its_meter_again() {
+    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    let parent = BudgetHandle::start(&Budget::new().with_meter("tokens", 1000).unwrap());
+    let grant = parent
+        .grant(&Budget::new().with_meter("tokens", 100).unwrap())
+        .unwrap();
+    let (outcome, sends, _) = Box::pin(run(
+        vec![
+            vec![status(TaskState::Working, true)],
+            vec![reporting(TaskState::Completed, false, 0)],
+        ],
+        DelegationOptions::new().with_budget(grant),
+    ))
+    .await;
+    assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
+    let carried = a2a_protocol_types::budget::Budget::read(
+        &serde_json::from_value(message_of(&sends[1]).clone()).unwrap(),
+    )
+    .unwrap()
+    .expect("the continuation carries a budget");
+    assert_eq!(
+        carried.meters.get("tokens"),
+        Some(&0),
+        "the unreported turn may have spent all 100"
+    );
+    assert_eq!(parent.remaining("tokens"), Some(900), "the whole 100 kept");
+}
+
 /// COR-03's property: over k hand-offs, the time each continuation gives the
 /// child, added to the time already gone when it is sent, never exceeds the
 /// grant: every turn ends by the grant's one deadline.

@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A delegated child whose turn reported no spend of a meter is no longer
+  granted that meter again.** A continuation carried an unreported meter at its
+  full grant, so a child that spent its 100 tokens and lost the report was given
+  another 100. It now carries 0 of that meter (exhausted); the settlement keeps
+  the whole reservation, as before. A conforming peer can see the change: the
+  continuation's budget carries `0`, not the grant. A minor-release change
+  under STABILITY.md §2 (R-007).
+
 - **RUSTSEC-2026-0592: update `url` to 2.5.9.** `url` 2.5.8 and earlier
   recurses once per nested `blob:` prefix in `Url::origin()`, so one crafted
   URL overflows the stack and aborts the process. This repository's lockfiles
