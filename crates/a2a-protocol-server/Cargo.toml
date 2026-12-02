@@ -60,7 +60,7 @@ sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys",
 ## or `verify-full`, which hosted PostgreSQL documents, refused to start, and
 ## the default `prefer` connected in plaintext with no warning (found live,
 ## 2026-10-29).
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url", "dep:rustls", "dep:ring", "dep:webpki-roots"]
 ## Enable WebSocket transport via `tokio-tungstenite`.
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
@@ -95,7 +95,7 @@ otlp = [
     "dep:opentelemetry-http", "dep:opentelemetry-appender-tracing", "dep:tracing-subscriber", "dep:async-trait",
     "dep:tonic",
     "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots",
-    "dep:anyhow", "dep:rand", "dep:rustls-webpki",
+    "dep:anyhow", "dep:rand", "dep:rustls-webpki", "dep:ring",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` in the
 ## Prometheus text format, for a Prometheus that scrapes and no collector in

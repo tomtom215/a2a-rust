@@ -20,6 +20,7 @@ version = "0.16.0"
 dependencies = [
  "a2a-protocol-types",
  "base64 0.23.1",
+ "bytes",
  "futures-core",
  "futures-util",
  "h2",
@@ -86,6 +87,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "bytes",
  "hashbrown 0.15.5",
  "prost",
  "prost-build",

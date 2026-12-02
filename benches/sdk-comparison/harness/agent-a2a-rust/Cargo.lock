@@ -9,6 +9,7 @@ dependencies = [
  "a2a-protocol-types",
  "base64 0.23.1",
  "bumpalo",
+ "bytes",
  "futures-core",
  "h2",
  "http-body-util",

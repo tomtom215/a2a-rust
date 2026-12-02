@@ -10,6 +10,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "bumpalo",
+ "bytes",
  "futures-core",
  "h2",
  "hashbrown 0.15.5",
@@ -99,6 +100,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "bytes",
  "hashbrown 0.15.5",
  "prost",
  "prost-build",

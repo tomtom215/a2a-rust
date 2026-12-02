@@ -25,7 +25,7 @@ categories             = ["api-bindings"]
 # audit T2).
 # `x509-parser` reads the certificate a JWK's `x5c` carries, so a key whose
 # certificate has expired is not used to verify (spec §8.4.3).
-signing = ["dep:base64", "dep:ring", "dep:x509-parser", "serde_json/float_roundtrip"]
+signing = ["dep:base64", "dep:ring", "dep:x509-parser", "serde_json/float_roundtrip", "dep:time"]
 ## Tamper-evident audit records: the record schema, SHA-256 hash chains,
 ## ES256/Ed25519-signed checkpoints and chain verification (ADR 0015). Pure
 ## data and verification; the server crate's `audit` feature writes them.
@@ -36,6 +36,7 @@ audit = ["signing"]
 ## transports in the server/client crates build their service bindings on top.
 proto = [
     "dep:prost",
+    "dep:bytes",
     "dep:prost-types",
     "dep:base64",
     "dep:time",
@@ -52,7 +53,8 @@ ring        = { version = "0.17.12", optional = true }
 x509-parser = { version = ">=0.18, <0.19", optional = true, default-features = false }
 prost       = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
-time        = { workspace = true, optional = true }
+time        = { workspace = true, optional = true }  # also RUSTSEC-2026-0009 under `signing` (x509-parser compiles it)
+bytes       = { version = ">=1.11.1, <2", optional = true, default-features = false }  # RUSTSEC-2026-0007 (prost compiles it)
 
 # Floors, not dependencies: nothing here is used by this crate's code. Each names
 # a crate that a dependency of ours brings in, at the first version outside a RustSec
