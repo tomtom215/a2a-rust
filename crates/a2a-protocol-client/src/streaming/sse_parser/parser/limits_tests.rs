@@ -94,3 +94,28 @@ fn the_charge_holds_across_terminators_and_chunk_splits() {
         }
     }
 }
+
+// ── R-019: a frame bound of zero ─────────────────────────────────────────
+//
+// `with_max_queued_frames(0)` set a queue that could hold nothing: parsing
+// stopped before the first byte and never resumed, so every byte waited in
+// the backlog until it overflowed, and no frame was ever delivered.
+
+/// Takes every item `p` has ready, in order: a frame by its data, an error
+/// by its message.
+fn taken(p: &mut SseParser) -> Vec<String> {
+    std::iter::from_fn(|| p.next_frame())
+        .map(|item| item.map_or_else(|e| e.to_string(), |frame| frame.data))
+        .collect()
+}
+
+/// A bound of zero is a bound of one: frames are delivered, one at a time,
+/// in order, and none is lost.
+#[test]
+fn a_frame_bound_of_zero_is_one() {
+    let mut p = SseParser::new().with_max_queued_frames(0);
+    p.feed(b"data: a\n\ndata: b\n\n");
+    assert_eq!(p.pending_count(), 1, "one frame is parsed, not none");
+    p.feed(b"data: c\n\n");
+    assert_eq!(taken(&mut p), ["a", "b", "c"]);
+}

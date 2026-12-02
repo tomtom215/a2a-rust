@@ -286,6 +286,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several `data` lines is refused once its values and the LFs between them
   pass the limit (it was once its values alone did). An event of one empty
   `data:` line is still valid under any limit.
+- **`SseParser::with_max_queued_frames(0)` is a bound of one** (R-019). A
+  bound of zero let the queue hold nothing: the parser never parsed a byte,
+  every byte fed waited until it overflowed, and no frame was delivered.
+  The least bound is now one, documented on the setter. The documentation
+  of `SseParser::new` named a 4 MiB event limit (the default is
+  `DEFAULT_MAX_EVENT_SIZE`, 16 MiB), and the setter's said a full queue
+  drops its oldest frame (it has waited and reported `Overflow` since
+  AA22-C20); both now say what the parser does.
 - **The SQLite push outbox no longer refuses rows because another
   connection is writing.** Its insert ran in a deferred transaction that
   read before it wrote; beside another writer the upgrade failed at once

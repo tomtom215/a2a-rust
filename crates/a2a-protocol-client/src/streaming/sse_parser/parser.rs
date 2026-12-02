@@ -36,10 +36,11 @@ use super::types::{DEFAULT_MAX_EVENT_SIZE, SseFrame, SseParseError};
 /// and the parser holds no more than that of it. Use
 /// [`SseParser::with_max_event_size`] to configure the limit.
 ///
-/// The internal frame queue is also bounded (default 4096 frames). When it is
-/// full, input waits unparsed and is parsed as frames are taken, so a chunk
-/// holding more frames than the bound loses none; what waits is bounded by
-/// the event size limit, and input fed past that while nothing is taken is
+/// The internal frame queue is also bounded (default 4096 frames, at least
+/// one; see [`SseParser::with_max_queued_frames`]). When it is full, input
+/// waits unparsed and is parsed as frames are taken, so a chunk holding more
+/// frames than the bound loses none; what waits is bounded by the larger of
+/// the event size limit and 64 KiB, and input fed past that while nothing is
 /// discarded and reported as [`SseParseError::Overflow`], after the frames
 /// before it (AA22-C20; until 2026-11-29 a full queue dropped its oldest
 /// frame in silence).
@@ -139,7 +140,9 @@ impl Default for SseParser {
 }
 
 impl SseParser {
-    /// Creates a new, empty [`SseParser`] with default limits (4 MiB max event size).
+    /// Creates a new, empty [`SseParser`] with default limits: events of at
+    /// most [`DEFAULT_MAX_EVENT_SIZE`] bytes, and the default frame bound
+    /// (see [`SseParser::with_max_queued_frames`]).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -162,12 +165,21 @@ impl SseParser {
         self.max_event_size = max_event_size;
     }
 
-    /// Sets the maximum number of frames that can be buffered before the
-    /// oldest frame is dropped. Prevents unbounded memory growth if the
-    /// consumer is slower than the producer.
+    /// Sets the maximum number of frames (and errors) held for the consumer.
+    /// The default is stated under *Memory limits* on [`SseParser`].
+    ///
+    /// No frame is dropped when the queue is full: parsing pauses, the
+    /// input fed meanwhile waits unparsed, and it is parsed as frames are
+    /// taken with [`SseParser::next_frame`]. Only input fed past what may
+    /// wait (bounded as *Memory limits* on [`SseParser`] states) while
+    /// nothing is taken is discarded, and reported as
+    /// [`SseParseError::Overflow`] after the frames before it.
+    ///
+    /// The least bound is one: `0` is taken as `1`, since a queue that could
+    /// hold nothing would never parse a byte.
     #[must_use]
     pub const fn with_max_queued_frames(mut self, max: usize) -> Self {
-        self.max_queued_frames = max;
+        self.max_queued_frames = if max == 0 { 1 } else { max };
         self
     }
 
