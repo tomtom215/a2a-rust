@@ -24,13 +24,15 @@ use crate::store::lease::LapsedLease;
 use crate::store::tenant::{CALLER_SEPARATOR, TenantContext};
 
 impl Reaper {
-    /// Cancels the task if it is parked, its lease is the one listed and it
+    /// Cancels the task if it is parked, its lease is the one listed (its
+    /// deadline and, from a store that keeps one, its `generation`) and it
     /// is expired at the commit point; stops, writing nothing more, once
     /// `lost` is cancelled.
     pub(super) async fn cancel_parked(
         &self,
         leases: &dyn LeaseStore,
         lease: &LapsedLease,
+        generation: Option<u64>,
         lost: &CancellationToken,
         ttl: Duration,
     ) -> Ending {
@@ -65,12 +67,19 @@ impl Reaper {
         if !task.status.state.is_interrupted() {
             return Ending::Later;
         }
-        // The commit point: expired at the deadline the list showed, or a
-        // renewal, a new grant or a release came first.
-        match leases
-            .expire(&TenantContext::partition(), task_id, lease.deadline_ms)
-            .await
-        {
+        // The commit point: the grant the list showed is expired at its
+        // deadline, or a renewal, a new grant or a release came first. A new
+        // grant at the same deadline is told apart by its generation (R-032).
+        let partition = TenantContext::partition();
+        let expired = match generation {
+            Some(generation) => {
+                leases
+                    .expire_grant(&partition, task_id, lease.deadline_ms, generation)
+                    .await
+            }
+            None => leases.expire(&partition, task_id, lease.deadline_ms).await,
+        };
+        match expired {
             Ok(true) => {}
             Ok(false) => return Ending::Later,
             Err(_e) => {

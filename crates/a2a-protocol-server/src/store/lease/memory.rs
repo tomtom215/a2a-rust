@@ -179,19 +179,69 @@ impl LeaseStore for InMemoryLeaseStore {
         after: Option<&'a LapsedLease>,
         limit: usize,
     ) -> Fut<'a, Vec<LapsedLease>> {
-        let mut lapsed: Vec<LapsedLease> = self
+        let listed = self.lapsed_grants(now_ms, after, limit);
+        Box::pin(async move { Ok(listed.await?.into_iter().map(|(l, _)| l).collect()) })
+    }
+
+    fn lapsed_grants<'a>(
+        &'a self,
+        now_ms: i64,
+        after: Option<&'a LapsedLease>,
+        limit: usize,
+    ) -> Fut<'a, super::LapsedGrants> {
+        let mut lapsed: Vec<(LapsedLease, Option<u64>)> = self
             .map()
             .iter()
             .filter(|(_, lease)| deadline_lapsed(lease.deadline_ms, now_ms))
-            .map(|((tenant, task_id), lease)| LapsedLease {
-                tenant: tenant.clone(),
-                task_id: task_id.clone(),
-                deadline_ms: lease.deadline_ms,
+            .map(|((tenant, task_id), lease)| {
+                let listed = LapsedLease {
+                    tenant: tenant.clone(),
+                    task_id: task_id.clone(),
+                    deadline_ms: lease.deadline_ms,
+                };
+                (listed, Some(lease.generation))
             })
-            .filter(|lease| after.is_none_or(|after| lease.order_key() > after.order_key()))
+            .filter(|(l, _)| after.is_none_or(|after| l.order_key() > after.order_key()))
             .collect();
-        lapsed.sort_unstable_by(|a, b| a.order_key().cmp(&b.order_key()));
+        lapsed.sort_unstable_by(|a, b| a.0.order_key().cmp(&b.0.order_key()));
         lapsed.truncate(limit);
         Box::pin(async move { Ok(lapsed) })
+    }
+
+    fn expire_grant<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: u64,
+    ) -> Fut<'a, bool> {
+        let now = super::now_unix_ms();
+        let expired = self
+            .map()
+            .get_mut(&key(tenant, task))
+            .filter(|lease| {
+                lease.generation == generation
+                    && lease.deadline_ms == deadline_ms
+                    && deadline_lapsed(deadline_ms, now)
+            })
+            .map(|lease| lease.expired_at = Some(deadline_ms))
+            .is_some();
+        Box::pin(async move { Ok(expired) })
+    }
+
+    fn release_lapsed<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: Option<u64>,
+    ) -> Fut<'a, bool> {
+        let mut leases = self.map();
+        let key = key(tenant, task);
+        let released = leases.get(&key).is_some_and(|lease| {
+            lease.deadline_ms == deadline_ms && generation.is_none_or(|g| lease.generation == g)
+        }) && leases.remove(&key).is_some();
+        drop(leases);
+        Box::pin(async move { Ok(released) })
     }
 }

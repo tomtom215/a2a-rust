@@ -321,6 +321,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The claim reaper changes only the lease grant it read** (R-032). Its
+  commit point expired a parked task's lease by deadline alone, and its
+  cleanup of a finished or missing task's lapsed lease deleted the row by
+  key. A grant made after the list was read survived only if its deadline
+  differed: one at the same deadline (a store clock that stepped back by the
+  lease's time to live) was expired, and its task canceled, or deleted.
+  `LeaseStore` gains three defaulted methods: `lapsed_grants` lists each
+  lapsed lease with its grant's generation, read with its deadline;
+  `expire_grant` and `release_lapsed` change the row only while it is still
+  that grant. The in-memory, SQLite and PostgreSQL stores implement them,
+  and the reaper uses them. Compatibility: additive, no schema change (the
+  generation column is ENG07-D8's); `LapsedLease` is unchanged and
+  `LapsedGrants` is new. A store of your own that takes the defaults keeps
+  the earlier behaviour, which each method's documentation states; nothing
+  refuses such a store yet. In a fleet of old and new replicas, an old
+  replica's reaper still acts by deadline and key.
+
 - **A cancel whose executor hook fails still ends the task** (R-011). The
   handler fires the task's cancellation token before it runs
   `AgentExecutor::cancel`; when that hook returned an error without writing

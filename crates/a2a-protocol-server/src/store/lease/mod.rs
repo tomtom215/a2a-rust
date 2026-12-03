@@ -18,6 +18,7 @@ use std::pin::Pin;
 
 use a2a_protocol_types::error::A2aResult;
 
+mod listing;
 mod memory;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -26,6 +27,9 @@ mod sqlite;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+use listing::lapsed_rows;
+pub use listing::{LapsedGrants, LapsedLease, LapsedLeases};
 pub use memory::InMemoryLeaseStore;
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresLeaseStore;
@@ -410,46 +414,86 @@ pub trait LeaseStore: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<LapsedLease>>> + Send + 'a>> {
         Box::pin(async { Ok(Vec::new()) })
     }
-}
 
-/// What [`LeaseStore::lapsed_many`] answers: whether each lease that exists
-/// has lapsed, by `(tenant, task)`.
-pub type LapsedLeases = HashMap<(String, String), bool>;
-
-/// A lapsed lease, as [`LeaseStore::lapsed_leases`] lists it, and the place
-/// in that list a later page starts after.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LapsedLease {
-    /// The partition the lease is kept under: the tenant, and the caller
-    /// when callers are isolated.
-    pub tenant: String,
-    /// The task the lease is on.
-    pub task_id: String,
-    /// When it lapsed: the deadline, in milliseconds since the Unix epoch.
-    pub deadline_ms: i64,
-}
-
-/// The rows a SQL store's `lapsed_leases` statement reads, as leases.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-fn lapsed_rows(rows: Vec<(String, String, i64)>) -> Vec<LapsedLease> {
-    rows.into_iter()
-        .map(|(tenant, task_id, deadline_ms)| LapsedLease {
-            tenant,
-            task_id,
-            deadline_ms,
+    /// [`lapsed_leases`](Self::lapsed_leases), with each lease's generation
+    /// ([`grant_fenced`](Self::grant_fenced)) read in the same statement as
+    /// its deadline: the identity of the grant the reaper decides about,
+    /// which it hands back to [`expire_grant`](Self::expire_grant) and
+    /// [`release_lapsed`](Self::release_lapsed) (R-032). The order, paging
+    /// and clock are `lapsed_leases`'s.
+    ///
+    /// The default lists [`lapsed_leases`](Self::lapsed_leases) with no
+    /// generation. What that costs: the reaper's commit point and its
+    /// cleanup then tell grants apart by deadline alone, so a grant made
+    /// after the list was read with the same deadline (a clock that stepped
+    /// back by the lease's time to live) is expired or deleted as if it were
+    /// the lapsed one. The stores this crate ships override it.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    fn lapsed_grants<'a>(
+        &'a self,
+        now_ms: i64,
+        after: Option<&'a LapsedLease>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<LapsedGrants>> + Send + 'a>> {
+        Box::pin(async move {
+            let listed = self.lapsed_leases(now_ms, after, limit).await?;
+            Ok(listed.into_iter().map(|lease| (lease, None)).collect())
         })
-        .collect()
-}
+    }
 
-impl LapsedLease {
-    /// Where this lease sorts in [`LeaseStore::lapsed_leases`]'s order: the
-    /// most recently lapsed first, then by tenant and task.
-    #[must_use]
-    pub fn order_key(&self) -> (std::cmp::Reverse<i64>, &str, &str) {
-        (
-            std::cmp::Reverse(self.deadline_ms),
-            &self.tenant,
-            &self.task_id,
-        )
+    /// [`expire`](Self::expire), and only while the lease is still the
+    /// grant of `generation`: one conditional statement on the deadline and
+    /// the generation the caller read together
+    /// ([`lapsed_grants`](Self::lapsed_grants)). A grant made since, even at
+    /// the same deadline, has another generation and is not expired (R-032).
+    ///
+    /// The default is [`expire`](Self::expire), which ignores `generation`.
+    /// What that costs: a grant with the same deadline as the lapsed one is
+    /// expired in its place. The stores this crate ships override it.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    fn expire_grant<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = generation;
+        self.expire(tenant, task, deadline_ms)
+    }
+
+    /// Deletes `task`'s lease if its deadline is still `deadline_ms` and,
+    /// given `generation`, it is still that grant, in one statement; whether
+    /// it did. The reaper's cleanup of a lapsed lease it read
+    /// ([`lapsed_grants`](Self::lapsed_grants)) and found nothing owed to:
+    /// a renewal or a grant since moved the deadline or the generation, and
+    /// the row is left (R-032).
+    ///
+    /// The default is [`release`](Self::release), by key, and answers
+    /// `true`. What that costs: a grant made after the list was read is
+    /// deleted with the lapsed one, as the reaper did before R-032. The
+    /// stores this crate ships override it.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn release_lapsed<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = (deadline_ms, generation);
+        Box::pin(async move {
+            self.release(tenant, task).await?;
+            Ok(true)
+        })
     }
 }

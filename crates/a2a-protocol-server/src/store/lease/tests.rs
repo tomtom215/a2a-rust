@@ -10,6 +10,7 @@ use super::*;
 #[cfg(feature = "sqlite")]
 mod batched;
 mod commit;
+mod fenced;
 mod generation;
 mod generation_upgrade;
 mod lapsed;
@@ -64,6 +65,14 @@ async fn caller_clock_contract(store: &dyn LeaseStore) {
     lapsed::contract(store).await;
     commit::contract(store).await;
     generation::contract(store).await;
+    fenced::contract(store, async |task, deadline| {
+        store
+            .grant_fenced(fenced::T, task, 1, deadline)
+            .await
+            .unwrap()
+            .expect("a generation")
+    })
+    .await;
 }
 
 /// A lease holds through its deadline's millisecond and lapses after it.
@@ -282,7 +291,31 @@ async fn postgres_keeps_the_contract_on_the_database_clock() {
 
     commit::contract(&store).await;
     generation::contract(&store).await;
+    fenced_on_the_database_clock(&store, &pool).await;
     sweep_and_read_many(&store, &pool).await;
+}
+
+/// The fenced contract on the database's clock: a grant at an earlier
+/// deadline is one made while that clock stood behind, written here
+/// directly.
+#[cfg(feature = "postgres")]
+async fn fenced_on_the_database_clock(store: &PostgresLeaseStore, pool: &sqlx::PgPool) {
+    fenced::contract(store, async |task, deadline| {
+        let generation = store
+            .grant_fenced(fenced::T, task, 1, 0)
+            .await
+            .unwrap()
+            .expect("a generation");
+        sqlx::query("UPDATE a2a_leases SET deadline_ms = $1 WHERE tenant = $2 AND task_id = $3")
+            .bind(deadline)
+            .bind(fenced::T)
+            .bind(task)
+            .execute(pool)
+            .await
+            .unwrap();
+        generation
+    })
+    .await;
 }
 
 /// The sweep and the many-lease read, on the database's clock: called by the

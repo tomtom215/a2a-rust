@@ -110,6 +110,10 @@ struct Counting {
     /// A renewal lands just after it; whether that renewal was stored.
     renew_after_expire: std::sync::atomic::AtomicBool,
     renewed_after: std::sync::Mutex<Option<bool>>,
+    /// Each listed key is granted again, at the deadline listed, as soon as
+    /// the list is read: a grant the pass cannot tell from the lapsed one by
+    /// its deadline (a clock that stepped back, R-032).
+    regrant_after_list: std::sync::atomic::AtomicBool,
 }
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
@@ -128,24 +132,20 @@ impl LeaseStore for Counting {
         self.inner.deadline(t, k)
     }
     fn expire<'a>(&'a self, t: &'a str, k: &'a str, deadline: i64) -> Fut<'a, bool> {
+        self.commit(t, k, deadline, None)
+    }
+    fn expire_grant<'a>(&'a self, t: &'a str, k: &'a str, d: i64, g: u64) -> Fut<'a, bool> {
+        self.commit(t, k, d, Some(g))
+    }
+    fn release_lapsed<'a>(
+        &'a self,
+        t: &'a str,
+        k: &'a str,
+        d: i64,
+        g: Option<u64>,
+    ) -> Fut<'a, bool> {
         self.other.fetch_add(1, Ordering::SeqCst);
-        let takes = *self.reread_takes.lock().unwrap();
-        let fails = self.reread_fails.load(Ordering::SeqCst);
-        Box::pin(async move {
-            tokio::time::sleep(takes).await;
-            if fails {
-                return Err(A2aError::internal("store down"));
-            }
-            if self.renew_before_expire.load(Ordering::SeqCst) {
-                self.inner.renew(t, k, now_unix_ms()).await?;
-            }
-            let expired = self.inner.expire(t, k, deadline).await?;
-            if self.renew_after_expire.load(Ordering::SeqCst) {
-                let renewed = self.inner.renew(t, k, now_unix_ms()).await?;
-                *self.renewed_after.lock().unwrap() = Some(renewed);
-            }
-            Ok(expired)
-        })
+        self.inner.release_lapsed(t, k, d, g)
     }
     fn lapsed_many<'a>(&'a self, leases: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
         self.other.fetch_add(1, Ordering::SeqCst);
@@ -165,15 +165,68 @@ impl LeaseStore for Counting {
         after: Option<&'a LapsedLease>,
         limit: usize,
     ) -> Fut<'a, Vec<LapsedLease>> {
+        self.inner.lapsed_leases(now, after, limit)
+    }
+    fn lapsed_grants<'a>(
+        &'a self,
+        now: i64,
+        after: Option<&'a LapsedLease>,
+        limit: usize,
+    ) -> Fut<'a, Vec<(LapsedLease, Option<u64>)>> {
         self.lapsed_leases.fetch_add(1, Ordering::SeqCst);
         if self.list_fails.load(Ordering::SeqCst) {
             return Box::pin(async { Err(A2aError::internal("store down")) });
         }
         let stale = self.stale.lock().unwrap().clone();
         if let Some(stale) = stale {
-            return Box::pin(async move { Ok(stale) });
+            return Box::pin(async move { Ok(stale.into_iter().map(|l| (l, None)).collect()) });
         }
-        self.inner.lapsed_leases(now, after, limit)
+        let listed = self.inner.lapsed_grants(now, after, limit);
+        Box::pin(async move {
+            let listed = listed.await?;
+            if self.regrant_after_list.load(Ordering::SeqCst) {
+                for (l, _) in &listed {
+                    self.inner
+                        .grant(&l.tenant, &l.task_id, 1_000, l.deadline_ms)
+                        .await?;
+                }
+            }
+            Ok(listed)
+        })
+    }
+}
+
+impl Counting {
+    /// The commit point, by deadline or by grant, failing, delaying and
+    /// racing a renewal where a test asks it to.
+    fn commit<'a>(
+        &'a self,
+        t: &'a str,
+        k: &'a str,
+        deadline: i64,
+        generation: Option<u64>,
+    ) -> Fut<'a, bool> {
+        self.other.fetch_add(1, Ordering::SeqCst);
+        let takes = *self.reread_takes.lock().unwrap();
+        let fails = self.reread_fails.load(Ordering::SeqCst);
+        Box::pin(async move {
+            tokio::time::sleep(takes).await;
+            if fails {
+                return Err(A2aError::internal("store down"));
+            }
+            if self.renew_before_expire.load(Ordering::SeqCst) {
+                self.inner.renew(t, k, now_unix_ms()).await?;
+            }
+            let expired = match generation {
+                Some(g) => self.inner.expire_grant(t, k, deadline, g).await?,
+                None => self.inner.expire(t, k, deadline).await?,
+            };
+            if self.renew_after_expire.load(Ordering::SeqCst) {
+                let renewed = self.inner.renew(t, k, now_unix_ms()).await?;
+                *self.renewed_after.lock().unwrap() = Some(renewed);
+            }
+            Ok(expired)
+        })
     }
 }
 
@@ -430,4 +483,5 @@ mod commit;
 mod halted;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod persistent;
+mod stale;
 mod walk;

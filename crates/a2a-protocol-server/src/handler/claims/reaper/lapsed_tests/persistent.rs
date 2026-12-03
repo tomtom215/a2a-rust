@@ -9,7 +9,7 @@
 use super::*;
 use crate::store::lease::LapsedLease;
 
-/// `inner`, with `expire` taking `takes`: every method forwarded, so no
+/// `inner`, with the commit point (`expire`, `expire_grant`) taking `takes`: every method forwarded, so no
 /// default of the trait stands in for the store's own.
 struct Slow {
     inner: Arc<dyn LeaseStore>,
@@ -47,8 +47,31 @@ impl LeaseStore for Slow {
             self.inner.expire(t, k, deadline).await
         })
     }
+    fn expire_grant<'a>(&'a self, t: &'a str, k: &'a str, d: i64, g: u64) -> Fut<'a, bool> {
+        Box::pin(async move {
+            tokio::time::sleep(self.takes).await;
+            self.inner.expire_grant(t, k, d, g).await
+        })
+    }
+    fn release_lapsed<'a>(
+        &'a self,
+        t: &'a str,
+        k: &'a str,
+        d: i64,
+        g: Option<u64>,
+    ) -> Fut<'a, bool> {
+        self.inner.release_lapsed(t, k, d, g)
+    }
     fn pre_partition_leases(&self) -> Fut<'_, Option<u64>> {
         self.inner.pre_partition_leases()
+    }
+    fn lapsed_grants<'a>(
+        &'a self,
+        now: i64,
+        after: Option<&'a LapsedLease>,
+        limit: usize,
+    ) -> Fut<'a, crate::store::lease::LapsedGrants> {
+        self.inner.lapsed_grants(now, after, limit)
     }
     fn lapsed_leases<'a>(
         &'a self,

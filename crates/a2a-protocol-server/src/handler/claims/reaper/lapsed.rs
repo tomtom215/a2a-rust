@@ -137,7 +137,7 @@ impl Reaper {
             return Some(());
         };
         self.read_lapsed(&claims, &**leases, now, &head).await;
-        let Some(last) = head.last().filter(|_| head.len() == BATCH) else {
+        let Some((last, _)) = head.last().filter(|_| head.len() == BATCH) else {
             // Every lapsed lease was in this page: the walk starts over.
             *self.cursor() = None;
             return Some(());
@@ -158,7 +158,10 @@ impl Reaper {
             return Some(());
         };
         self.read_lapsed(&claims, &**leases, now, &page).await;
-        *self.cursor() = page.last().filter(|_| page.len() == BATCH).cloned();
+        *self.cursor() = page
+            .last()
+            .filter(|_| page.len() == BATCH)
+            .map(|(lease, _)| lease.clone());
         Some(())
     }
 
@@ -168,15 +171,16 @@ impl Reaper {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One page of lapsed leases, or `None` when the store cannot be read.
+    /// One page of lapsed leases, each with the generation of the grant
+    /// read (R-032), or `None` when the store cannot be read.
     async fn list_lapsed(
         &self,
         leases: &dyn LeaseStore,
         now: i64,
         after: Option<&LapsedLease>,
-    ) -> Option<Vec<LapsedLease>> {
+    ) -> Option<Vec<(LapsedLease, Option<u64>)>> {
         leases
-            .lapsed_leases(now, after, BATCH)
+            .lapsed_grants(now, after, BATCH)
             .await
             .inspect_err(|_e| {
                 trace_warn!(error = %_e, "lapsed leases not listed; retrying next pass");
@@ -190,33 +194,43 @@ impl Reaper {
         claims: &Arc<TurnClaims>,
         leases: &dyn LeaseStore,
         now: i64,
-        page: &[LapsedLease],
+        page: &[(LapsedLease, Option<u64>)],
     ) {
         futures_util::stream::iter(page)
-            .for_each_concurrent(CONCURRENCY, |lease| {
-                self.read_one(claims, leases, now, lease)
+            .for_each_concurrent(CONCURRENCY, |(lease, generation)| {
+                self.read_one(claims, leases, now, lease, *generation)
             })
             .await;
     }
 
     /// Ends `lease`'s task if it is parked; deletes the row if nothing is
     /// owed to it and it is past the margin; reports it if it cannot tell.
+    /// Each change is fenced by the grant read, `lease`'s deadline and
+    /// `generation`: a grant made since is left as it is (R-032).
     async fn read_one(
         &self,
         claims: &Arc<TurnClaims>,
         leases: &dyn LeaseStore,
         now: i64,
         lease: &LapsedLease,
+        generation: Option<u64>,
     ) {
         // A turn here runs the task: its watcher stops it.
         if claims.holds_task(&lease.task_id) {
             return;
         }
-        match self.end_parked(claims, leases, lease).await {
+        match self.end_parked(claims, leases, lease, generation).await {
             Ending::Nothing if past_the_margin(lease.deadline_ms, now) => {
-                // Unconditional: a finished task, or one that is gone, is
-                // granted no new lease, so the row is the one just read.
-                if let Err(_e) = leases.release(&lease.tenant, &lease.task_id).await {
+                // Fenced by the grant read, not by the task's state: until
+                // R-032 this deleted by key, on the belief that a finished or
+                // missing task is granted no new lease.
+                let released = leases.release_lapsed(
+                    &lease.tenant,
+                    &lease.task_id,
+                    lease.deadline_ms,
+                    generation,
+                );
+                if let Err(_e) = released.await {
                     trace_warn!(task_id = %lease.task_id, error = %_e, "lapsed lease not deleted; retrying when it is next read");
                 }
             }
@@ -241,6 +255,7 @@ impl Reaper {
         claims: &Arc<TurnClaims>,
         leases: &dyn LeaseStore,
         lease: &LapsedLease,
+        generation: Option<u64>,
     ) -> Ending {
         let (partition, task_id) = (lease.tenant.as_str(), lease.task_id.as_str());
         // Read before the claim: a task that has finished is not claimed.
@@ -282,7 +297,8 @@ impl Reaper {
         );
         let ending = TenantContext::scope_partition(partition, &token, async {
             self.settle_reservations(task_id).await;
-            self.cancel_parked(leases, lease, &lost, claims.ttl).await
+            self.cancel_parked(leases, lease, generation, &lost, claims.ttl)
+                .await
         })
         .await;
         if ending == (Ending::Ended { owed: true }) {

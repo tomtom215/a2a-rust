@@ -66,6 +66,18 @@ const RELEASE_FENCED_SQL: &str =
 const EXPIRE_SQL: &str = "UPDATE a2a_leases SET expired_deadline_ms = deadline_ms
     WHERE tenant = ?1 AND task_id = ?2 AND deadline_ms = ?3 AND deadline_ms < ?4";
 
+/// [`EXPIRE_SQL`], while the row is still the grant of generation `?5`
+/// (`LeaseStore::expire_grant`, R-032).
+const EXPIRE_GRANT_SQL: &str = "UPDATE a2a_leases SET expired_deadline_ms = deadline_ms
+    WHERE tenant = ?1 AND task_id = ?2 AND deadline_ms = ?3 AND deadline_ms < ?4
+      AND generation = ?5";
+
+/// The cleanup of a lapsed lease read with deadline `?3` and, when not
+/// NULL, generation `?4` (`LeaseStore::release_lapsed`, R-032).
+const RELEASE_LAPSED_SQL: &str = "DELETE FROM a2a_leases
+    WHERE tenant = ?1 AND task_id = ?2 AND deadline_ms = ?3
+      AND (?4 IS NULL OR generation = ?4)";
+
 /// Each lease of a JSON array of `[tenant, task]` pairs, with its deadline,
 /// in one statement whatever the number: one bound parameter, so SQLite's
 /// limit on them is never reached (`LeaseStore::lapsed_many`).
@@ -87,14 +99,14 @@ const RENEW_SQL: &str = "UPDATE a2a_leases SET deadline_ms = CASE
 /// The first page of lapsed leases: lapsed is `now_ms > deadline_ms`, as
 /// `deadline_lapsed` says, so `?1` is `now_ms`. Read along
 /// `a2a_leases_deadline` in its order.
-const LAPSED_HEAD_SQL: &str = "SELECT tenant, task_id, deadline_ms FROM a2a_leases
+const LAPSED_HEAD_SQL: &str = "SELECT tenant, task_id, deadline_ms, generation FROM a2a_leases
     WHERE deadline_ms < ?1
     ORDER BY deadline_ms DESC, tenant, task_id LIMIT ?2";
 
 /// The page after a lease whose deadline is `?2`: `?1` is the lower of
 /// `now_ms - 1` and `?2`, one bound, so the index is entered at the lease
 /// and not read from its start.
-const LAPSED_AFTER_SQL: &str = "SELECT tenant, task_id, deadline_ms FROM a2a_leases
+const LAPSED_AFTER_SQL: &str = "SELECT tenant, task_id, deadline_ms, generation FROM a2a_leases
     WHERE deadline_ms <= ?1
       AND (deadline_ms < ?2 OR tenant > ?3 OR (tenant = ?3 AND task_id > ?4))
     ORDER BY deadline_ms DESC, tenant, task_id LIMIT ?5";
@@ -383,9 +395,19 @@ impl LeaseStore for SqliteLeaseStore {
         after: Option<&'a super::LapsedLease>,
         limit: usize,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<super::LapsedLease>>> + Send + 'a>> {
+        let listed = self.lapsed_grants(now_ms, after, limit);
+        Box::pin(async move { Ok(listed.await?.into_iter().map(|(l, _)| l).collect()) })
+    }
+
+    fn lapsed_grants<'a>(
+        &'a self,
+        now_ms: i64,
+        after: Option<&'a super::LapsedLease>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<super::LapsedGrants>> + Send + 'a>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         Box::pin(async move {
-            let rows: Vec<(String, String, i64)> = match after {
+            let rows: Vec<(String, String, i64, i64)> = match after {
                 None => {
                     sqlx::query_as(LAPSED_HEAD_SQL)
                         .bind(now_ms)
@@ -406,6 +428,47 @@ impl LeaseStore for SqliteLeaseStore {
             }
             .map_err(|e| failed("read", &e))?;
             Ok(super::lapsed_rows(rows))
+        })
+    }
+
+    fn expire_grant<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let done = sqlx::query(EXPIRE_GRANT_SQL)
+                .bind(tenant)
+                .bind(task)
+                .bind(deadline_ms)
+                .bind(super::now_unix_ms())
+                .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("expire", &e))?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn release_lapsed<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let done = sqlx::query(RELEASE_LAPSED_SQL)
+                .bind(tenant)
+                .bind(task)
+                .bind(deadline_ms)
+                .bind(generation.map(|g| i64::try_from(g).unwrap_or(i64::MAX)))
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("release", &e))?;
+            Ok(done.rows_affected() > 0)
         })
     }
 }
