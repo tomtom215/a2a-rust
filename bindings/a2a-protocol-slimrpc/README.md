@@ -385,10 +385,9 @@ every frame that still arrives for it is discarded by the dispatcher on
 arrival (`channel.rs:150`) instead of kept. The bridge then offers the
 consumer one `ClientError::Timeout` naming the setting (`bridge.rs:101`), which
 waits behind the buffered events and is followed by the end of the stream.
-What a stalled consumer can hold is therefore 64 events in the bridge channel,
-64 in the `EventStream`'s own re-framing hop
-(`crates/a2a-protocol-client/src/streaming/event_stream.rs:59`), one in
-flight between them, and whatever the agent sent inside the window — not
+What a stalled consumer can hold is therefore the 64 events in the bridge
+channel, which the `EventStream` reads from directly (its own re-framing hop
+was removed under R-006), and whatever the agent sent inside the window — not
 everything it sends until the RPC deadline. That deadline — `with_timeout`,
 otherwise `MAX_TIMEOUT` = 36 000 s (`agntcy-slim-rpc` `lib.rs:208`) — still
 bounds the call as a whole, but it is a `select!` branch inside the stream
@@ -405,7 +404,7 @@ per window is enough — costs the *client* memory in proportion to what the
 agent sends and loses nothing, and costs the agent nothing: its frames are
 acked on receipt, its `send_response_stream` completes, and other calls on the
 same channel — which share the session and the dispatcher task — are
-unaffected. A consumer that stops costs at most 129 events plus one window of
+unaffected. A consumer that stops costs at most 64 events plus one window of
 the agent's output, and is then told, in place of the events it was not
 reading. What the agent is *not* told is that the call was abandoned: SLIMRPC
 has no client-to-server cancel frame, so the agent streams on to completion or
@@ -417,11 +416,13 @@ Measured: with one stream held unread, the agent's execution completes, a
 second stream of 301 events is delivered in full, a unary call completes, and
 the held stream delivers all 301 events with no lag report once read within
 the window (`tests/unicast_backpressure.rs`, first two tests). A consumer
-away for five 200 ms windows gets 129 events — the two 64-slot hops and the
-one in flight — then the one error, then the end, milliseconds after it
-starts reading rather than at the 20 s deadline (third test). The second test
-fails — 129 of 300 delivered — when the bridge is changed to drop on a full
-channel, which is the trade multicast makes (`src/multicast/fanout.rs:138`),
+away for five 200 ms windows gets 64 events — the bridge channel's slots —
+then the one error, then the end, milliseconds after it starts reading rather
+than at the 20 s deadline (third test; measured 2026-12-03). The second test
+fails when the bridge is changed to drop on a full channel (as do the other
+two: the first then sees 257 of 300 events on the stream that is read), which is the trade multicast makes (`Router::event` in
+`src/multicast/fanout.rs`, whose contract `src/multicast/fanout/tests.rs`
+checks without a scheduler),
 and the lag report then ends that member's stream (the typed `streamLagged`
 error the other bindings send, so `ClientError::is_stream_lagged` and
 `dropped_event_count` read it);

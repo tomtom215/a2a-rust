@@ -286,9 +286,9 @@ async fn a_consumer_that_resumes_reading_gets_every_event_it_missed() {
 /// This is the bound the 2026-09-10 finding asked for. The window is set to
 /// 200 ms so the test runs in seconds; the agent's 301 events all arrive
 /// within it, so what the consumer must *not* receive is the whole set — the
-/// bridge's 64 slots and the `EventStream`'s own re-framing hop hold about
-/// 130, and the rest must have been discarded when the bridge dropped the
-/// call. A binding that had merely resumed delivery after the window would
+/// bridge's 64 slots hold what is buffered (64, measured 2026-12-03; the
+/// `EventStream` reads the bridge channel directly since R-006), and the rest
+/// must have been discarded when the bridge dropped the call. A binding that had merely resumed delivery after the window would
 /// deliver all 301 and fail here.
 ///
 /// Only the client side is asserted. The agent side exposes nothing to

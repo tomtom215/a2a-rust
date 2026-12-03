@@ -31,11 +31,19 @@ use super::{address_key, proto_name_key};
 /// 128 is the depth a member's stream had until R-006: this channel's 64, and
 /// the 64 of the task `EventStream::from_event_channel` then put between this
 /// channel and the consumer, which drained one into the other. That task is
-/// gone, so the depth is set here. At 64 alone, a member whose consumer reads
-/// promptly was overrun by one burst of a chatty agent and its stream ended
-/// in a lag report: `a_consumer_that_stops_reading_does_not_stall_the_other_members`
-/// failed 2 runs of 6 (the live stream saw 190 of 300 events), and passed 6
-/// of 6 at 128, as before R-006.
+/// gone, so the depth is set here.
+///
+/// The depth is an allowance, not the correctness argument. The contract
+/// [`Router`] keeps — every event delivered in order or reported in a gap,
+/// a member lagged only when its own unread events fill its channel, no
+/// member's consumer changing what another receives — holds at every depth,
+/// and `fanout/tests.rs` checks it at depths 1, 2 and this one without a
+/// scheduler. What the depth decides is how far a consumer can be scheduled
+/// behind the fan-out task before a burst counts as falling behind: at 64,
+/// `a_consumer_that_stops_reading_does_not_stall_the_other_members`, whose
+/// live consumer reads as fast as the runtime runs it, was overrun in 2 runs
+/// of 6 (190 of 300 events), and passed 6 of 6 at 128. That end-to-end
+/// result depends on scheduling and is not evidence of the contract.
 pub(super) const MEMBER_STREAM_CAPACITY: usize = 128;
 
 /// How long the fan-out task will wait, once the source is exhausted, to hand a
@@ -95,73 +103,119 @@ pub(super) async fn fan_out_to_members(
     );
     futures::pin_mut!(frames);
 
-    // Per-member count of events dropped because that member's own channel was
-    // full, delivered to it as an error before the next event it *does*
-    // receive.
-    let mut lagged: HashMap<String, u64> = HashMap::new();
-
+    let mut router = Router::new(senders);
     while let Some(frame) = frames.next().await {
-        let MulticastItem { context, message } = match frame {
-            Ok(item) => item,
-            // A member's own error names it, so it goes to that member's
-            // stream, which ends at it. Until 2026-10-13 it was dropped with
-            // the rest, and the stream ended as though the agent had sent
-            // nothing. A pending gap report is not sent first: a stream ends
-            // at its first error, and the agent's own is the one to keep.
-            // Into a full channel it is lost, and the stream ends with the
-            // gap report, or `IncompleteStream`, instead.
-            Err(err) => {
-                if let RpcError::MulticastRpc { origin, .. } = &err
-                    && let Some(tx) = senders.get(&address_key(origin))
-                {
-                    let _ = tx.try_send(Err(rpc_error_to_client_error(&err)));
-                }
-                // Any other error names no member, so it cannot be routed;
-                // each stream simply ends when this loop does.
-                continue;
+        match frame {
+            Ok(MulticastItem { context, message }) => {
+                let event = StreamResponse::try_from(message.into_inner())
+                    .map_err(|e| ClientError::Transport(format!("malformed event: {e}")));
+                router.event(&proto_name_key(&context.source), event);
             }
-        };
-        let key = proto_name_key(&context.source);
-        let Some(tx) = senders.get(&key) else {
+            // A member's own error names it, so it goes to that member's
+            // stream, which ends at it. Any other error names no member, so
+            // it cannot be routed; each stream simply ends when this loop
+            // does.
+            Err(err) => {
+                if let RpcError::MulticastRpc { origin, .. } = &err {
+                    router.member_error(&address_key(origin), rpc_error_to_client_error(&err));
+                }
+            }
+        }
+    }
+    router.finish().await;
+}
+
+/// Every decision [`fan_out_to_members`] makes about a frame, apart from
+/// where the frames come from (FUP-07).
+///
+/// Each method returns without waiting for any consumer, except
+/// [`Self::finish`], so what a member receives is a function of the frames
+/// routed and of how much of its channel its consumer had read when each
+/// was routed — never of how the runtime scheduled the fan-out or another
+/// member's consumer. The tests in `fanout/tests.rs` drive it frame by frame
+/// against channels read by hand, which is what makes them deterministic.
+///
+/// The contract it keeps, per member: every event routed to the member is
+/// either delivered, in the order routed, or counted in a lag report; a lag
+/// report comes before the next event delivered after the gap, or, if none
+/// follows, when the router finishes; a member is lagged only when the
+/// unread events in its own channel fill it, whatever the channel's depth;
+/// and nothing one member's consumer does changes what another receives.
+pub(super) struct Router {
+    senders: HashMap<String, tokio::sync::mpsc::Sender<ClientResult<StreamResponse>>>,
+    /// Per-member count of events dropped because that member's own channel
+    /// was full, delivered to it as an error before the next event it *does*
+    /// receive.
+    lagged: HashMap<String, u64>,
+}
+
+impl Router {
+    /// A router to these members' channels, keyed as [`proto_name_key`]
+    /// names a frame's source.
+    pub(super) fn new(
+        senders: HashMap<String, tokio::sync::mpsc::Sender<ClientResult<StreamResponse>>>,
+    ) -> Self {
+        Self {
+            senders,
+            lagged: HashMap::new(),
+        }
+    }
+
+    /// Hands the member keyed `key` an event its agent sent.
+    pub(super) fn event(&mut self, key: &str, event: ClientResult<StreamResponse>) {
+        let Some(tx) = self.senders.get(key) else {
             // A frame from an agent that was never invited. Dropping it is
             // deliberate: the caller asked a specific group, and surfacing a
             // stranger's events would break that contract.
-            continue;
+            return;
         };
-        let event = StreamResponse::try_from(message.into_inner())
-            .map_err(|e| ClientError::Transport(format!("malformed event: {e}")));
 
         // Tell this member about any earlier gap before handing it the event
         // that follows the gap. If the report cannot be sent either, the count
         // survives to the next attempt.
-        if let Some(&missed) = lagged.get(&key).filter(|&&n| n > 0)
+        if let Some(&missed) = self.lagged.get(key).filter(|&&n| n > 0)
             && tx.try_send(Err(lag_report(missed))).is_ok()
         {
-            lagged.remove(&key);
+            self.lagged.remove(key);
         }
 
-        // `try_send`, not `send().await` — see this function's docs. A `Closed`
-        // channel means that member's consumer dropped its stream, which needs
-        // no bookkeeping: the others keep going, because one caller losing
-        // interest in one agent is not a reason to end anybody else's stream.
+        // `try_send`, not `send().await` — see `fan_out_to_members`. A
+        // `Closed` channel means that member's consumer dropped its stream,
+        // which needs no bookkeeping: the others keep going, because one
+        // caller losing interest in one agent is not a reason to end anybody
+        // else's stream.
         if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
-            *lagged.entry(key).or_insert(0) += 1;
+            *self.lagged.entry(key.to_owned()).or_insert(0) += 1;
         }
     }
 
-    // Flush what the tail left. See `LAG_REPORT_FLUSH`.
-    for (key, missed) in lagged {
-        if missed == 0 {
-            continue;
+    /// Hands the member keyed `key` the error its agent ended with. Until
+    /// 2026-10-13 it was dropped with the rest, and the stream ended as
+    /// though the agent had sent nothing. A pending gap report is not sent
+    /// first: a stream ends at its first error, and the agent's own is the
+    /// one to keep. Into a full channel it is lost, and the stream ends with
+    /// the gap report, or `IncompleteStream`, instead.
+    pub(super) fn member_error(&self, key: &str, err: ClientError) {
+        if let Some(tx) = self.senders.get(key) {
+            let _ = tx.try_send(Err(err));
         }
-        let Some(tx) = senders.get(&key) else {
-            continue;
-        };
-        let _ = tx
-            .send_timeout(Err(lag_report(missed)), LAG_REPORT_FLUSH)
-            .await;
     }
-    // Dropping `senders` ends every member stream that is still open.
+
+    /// Flushes what the tail left, then ends every member stream that is
+    /// still open by dropping its sender. See `LAG_REPORT_FLUSH`.
+    pub(super) async fn finish(self) {
+        for (key, missed) in self.lagged {
+            if missed == 0 {
+                continue;
+            }
+            let Some(tx) = self.senders.get(&key) else {
+                continue;
+            };
+            let _ = tx
+                .send_timeout(Err(lag_report(missed)), LAG_REPORT_FLUSH)
+                .await;
+        }
+    }
 }
 
 /// The error a lagging consumer is handed in place of the events it missed:
@@ -173,13 +227,4 @@ fn lag_report(missed: u64) -> ClientError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::lag_report;
-
-    #[test]
-    fn a_lag_report_is_the_typed_stream_lagged_signal() {
-        let err = lag_report(7);
-        assert!(err.is_stream_lagged(), "{err:?}");
-        assert_eq!(err.dropped_event_count(), Some(7));
-    }
-}
+mod tests;

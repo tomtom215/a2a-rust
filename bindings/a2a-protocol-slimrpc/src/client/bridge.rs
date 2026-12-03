@@ -129,6 +129,9 @@ fn stall_error(timeout: Duration) -> ClientError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
     use crate::{SlimName, SlimRpcTransport};
 
@@ -167,21 +170,29 @@ mod tests {
     /// A source that never ends, behind a consumer that never reads: the task
     /// must still finish — which it can only do by dropping the source —
     /// and the consumer must find the buffered events, one error, and the end.
-    #[tokio::test]
+    /// On paused time, so the stall is the window itself, not a race against
+    /// a sleep (FUP-07).
+    #[tokio::test(start_paused = true)]
     async fn a_stalled_consumer_ends_the_call_and_gets_one_error() {
-        let frames =
-            futures::stream::iter((0..10).map(|_| Ok(working()))).chain(futures::stream::pending());
+        const WINDOW: Duration = Duration::from_millis(50);
+        let dropped = Arc::new(AtomicBool::new(false));
+        let frames = futures::stream::iter((0..10).map(|_| Ok(working())))
+            .chain(Endless(Arc::clone(&dropped)));
         let (tx, mut rx) = mpsc::channel(2);
 
-        let task = tokio::time::timeout(
-            Duration::from_secs(5),
-            run(frames, tx, Duration::from_millis(50)),
-        );
+        let started = tokio::time::Instant::now();
+        let bridge = tokio::spawn(run(frames, tx, WINDOW));
         // The bridge parks on the third frame, times out, drops the source
         // and offers the error; that offer parks behind the two buffered
         // events until the consumer reads.
-        let (done, ()) = tokio::join!(task, async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(WINDOW * 4).await;
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "the source is dropped at the stall"
+        );
+        // Bounded, so a bridge that never gives up fails here instead of
+        // hanging: paused time runs the bound out once everything waits.
+        tokio::time::timeout(WINDOW * 100, async {
             assert!(rx.recv().await.unwrap().is_ok());
             assert!(rx.recv().await.unwrap().is_ok());
             let err = rx.recv().await.unwrap().unwrap_err();
@@ -190,19 +201,66 @@ mod tests {
                 "expected the stall error, got {err}"
             );
             assert!(rx.recv().await.is_none(), "nothing follows the error");
-        });
-        assert!(done.is_ok(), "the bridge must exit once it has stalled");
+        })
+        .await
+        .expect("the stalled stream ends");
+        bridge.await.unwrap();
+        assert_eq!(started.elapsed(), WINDOW * 4);
+    }
+
+    /// The stall is measured per event, not per call: a consumer that takes
+    /// one event a tick inside each window, for many windows, gets everything
+    /// in order and no error; one that waits past the window once is ended
+    /// at that event, with what was buffered before it.
+    #[tokio::test(start_paused = true)]
+    async fn the_window_is_per_event() {
+        const WINDOW: Duration = Duration::from_millis(100);
+        const SENT: usize = 40;
+        const INSIDE: Duration = Duration::from_millis(99);
+        let frames = futures::stream::iter((0..SENT).map(|_| Ok(working())));
+        let (tx, mut rx) = mpsc::channel(1);
+        let bridge = tokio::spawn(run(frames, tx, WINDOW));
+        let mut seen = 0;
+        loop {
+            // Just inside the window, every time: SENT windows in all.
+            tokio::time::sleep(INSIDE).await;
+            match rx.recv().await {
+                Some(event) => {
+                    assert!(event.is_ok(), "no error inside the window");
+                    seen += 1;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(seen, SENT);
+        bridge.await.unwrap();
+
+        let frames = futures::stream::iter((0..SENT).map(|_| Ok(working())));
+        let (tx, mut rx) = mpsc::channel(1);
+        let bridge = tokio::spawn(run(frames, tx, WINDOW));
+        tokio::time::sleep(WINDOW / 2).await;
+        assert!(rx.recv().await.unwrap().is_ok());
+        // Just past the window: the bridge's timer, set when it parked at
+        // the half window, has fired first.
+        tokio::time::sleep(WINDOW + Duration::from_millis(1)).await;
+        assert!(
+            rx.recv().await.unwrap().is_ok(),
+            "the one that was buffered"
+        );
+        assert!(rx.recv().await.unwrap().is_err(), "then the stall");
+        assert!(rx.recv().await.is_none());
+        bridge.await.unwrap();
     }
 
     /// A consumer that keeps up — or catches up inside the window — is handed
     /// every event and no error.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_consumer_inside_the_window_gets_everything() {
         let frames = futures::stream::iter((0..10).map(|_| Ok(working())));
         let (tx, mut rx) = mpsc::channel(2);
         let bridge = tokio::spawn(run(frames, tx, Duration::from_millis(500)));
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(499)).await;
         let mut seen = 0;
         while let Some(event) = rx.recv().await {
             assert!(
@@ -213,5 +271,40 @@ mod tests {
         }
         assert_eq!(seen, 10);
         bridge.await.unwrap();
+    }
+
+    /// A consumer that drops its stream ends the bridge, and with it the
+    /// source, without waiting for the window.
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_consumer_ends_the_bridge_at_once() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let frames = futures::stream::iter((0..10).map(|_| Ok(working())))
+            .chain(Endless(Arc::clone(&dropped)));
+        let (tx, rx) = mpsc::channel(2);
+        let started = tokio::time::Instant::now();
+        let bridge = tokio::spawn(run(frames, tx, Duration::from_secs(30)));
+        drop(rx);
+        bridge.await.unwrap();
+        assert!(dropped.load(Ordering::SeqCst));
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// A source that never yields another frame and records being dropped.
+    struct Endless(Arc<AtomicBool>);
+
+    impl Stream for Endless {
+        type Item = Frame;
+        fn poll_next(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Frame>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    impl Drop for Endless {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
     }
 }
