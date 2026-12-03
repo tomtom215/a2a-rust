@@ -182,6 +182,11 @@ impl SseParser {
         self.max_event_size = max_event_size;
     }
 
+    /// The largest event this parser accepts, in bytes.
+    pub(crate) const fn max_event_size(&self) -> usize {
+        self.max_event_size
+    }
+
     /// Sets the maximum number of frames (and errors) held for the consumer.
     /// The default is stated under *Memory limits* on [`SseParser`].
     ///

@@ -19,9 +19,9 @@ use std::task::{Context, Poll};
 
 use a2a_protocol_types::StreamResponse;
 
-use super::{EventStream, Phase};
+use super::{EventStream, Phase, Source, is_terminal};
 use crate::error::{ClientError, ClientResult};
-use crate::streaming::sse_parser::SseParser;
+use crate::streaming::sse_parser::{SseParseError, SseParser};
 
 /// The timer for a stream's silence deadline.
 ///
@@ -125,11 +125,22 @@ impl EventStream {
                 Phase::Open => {}
             }
 
-            // Need more bytes. The channel is polled before the deadline, so
-            // a chunk that is already there wins over an expired bound.
-            let chunk = match self.rx.poll_recv(cx) {
-                Poll::Ready(chunk) => chunk,
-                Poll::Pending => return self.poll_silence(cx),
+            // Need more input. The channel is polled before the deadline, so
+            // input that is already there wins over an expired bound.
+            let chunk = match &mut self.rx {
+                Source::Sse(rx) => match rx.poll_recv(cx) {
+                    Poll::Ready(chunk) => chunk,
+                    Poll::Pending => return self.poll_silence(cx),
+                },
+                Source::Typed(rx) => match rx.poll_recv(cx) {
+                    Poll::Ready(Some(item)) => return Poll::Ready(Some(self.take_typed(item))),
+                    // The sender is gone: judged as the end of a body is.
+                    Poll::Ready(None) => {
+                        self.phase = Phase::BodyEnded;
+                        continue;
+                    }
+                    Poll::Pending => return self.poll_silence(cx),
+                },
             };
             match chunk {
                 None => {
@@ -151,12 +162,54 @@ impl EventStream {
         }
     }
 
-    /// Once the stream has finished on an event or an error: drops what the
-    /// parser holds, so no frame behind it is delivered, and stops the body
-    /// reader, so the connection is released now rather than when the
-    /// consumer drops the stream.
-    fn release(&mut self) {
+    /// An event a typed source delivered, put through what a decoded SSE
+    /// frame goes through after its decoding: the size limit, `record`, and
+    /// on a terminal event the stream's end and `release`. An error ends
+    /// the stream, as an error chunk on an SSE source does. The resume
+    /// cursor is not moved: a typed event carries no SSE `id:`.
+    fn take_typed(&mut self, item: ClientResult<StreamResponse>) -> ClientResult<StreamResponse> {
+        let event = match item {
+            Ok(event) => event,
+            Err(e) => {
+                self.phase = Phase::Finished;
+                return Err(e);
+            }
+        };
+        self.first_chunk_received = true;
+        self.last_activity = tokio::time::Instant::now();
+        let limit = self.parser.max_event_size();
+        let size = match framed_len(&event) {
+            Ok(size) => size,
+            Err(e) => {
+                self.phase = Phase::Finished;
+                return Err(ClientError::Serialization(e));
+            }
+        };
+        if size > limit {
+            let refused = SseParseError::EventTooLarge {
+                limit,
+                actual: size,
+            };
+            return Err(ClientError::Transport(refused.to_string()));
+        }
+        self.record(&event);
+        if is_terminal(&event) {
+            self.phase = Phase::Finished;
+            self.release();
+        }
+        Ok(event)
+    }
+
+    /// Once the stream has finished on an event, an error or a silence
+    /// bound: drops what the parser holds, so no frame behind it is
+    /// delivered; stops the body reader, so the connection is released now
+    /// rather than when the consumer drops the stream; and closes a typed
+    /// source's channel, so its sender's next `send` fails.
+    pub(super) fn release(&mut self) {
         self.parser = SseParser::new();
+        if let Source::Typed(rx) = &mut self.rx {
+            rx.close();
+        }
         if let Some(handle) = self.abort_handle.take() {
             handle.abort();
         }
@@ -181,6 +234,27 @@ impl EventStream {
         }
         Poll::Ready(Some(Err(self.fail_silent(bound))))
     }
+}
+
+/// The length of the `data:` value `event` had when a typed event was
+/// re-framed as JSON-RPC SSE (before R-006): its JSON in a result envelope
+/// with a null id. Counted, not built, so the size check allocates nothing;
+/// held to the same limit, a typed event is refused exactly when it was.
+fn framed_len(event: &StreamResponse) -> serde_json::Result<usize> {
+    const ENVELOPE: usize = r#"{"jsonrpc":"2.0","id":null,"result":}"#.len();
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, event)?;
+    Ok(count.0.saturating_add(ENVELOPE))
 }
 
 /// An [`EventStream`] is a `futures_core::Stream` of the events

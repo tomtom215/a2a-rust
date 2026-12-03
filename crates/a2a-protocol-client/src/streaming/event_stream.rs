@@ -61,18 +61,29 @@ mod forward_tests;
 mod poll;
 #[cfg(test)]
 mod stream_tests;
+#[cfg(test)]
+mod typed_tests;
 
 // ── Chunk ─────────────────────────────────────────────────────────────────────
 
 /// A raw byte chunk from the HTTP body reader task.
 pub(crate) type BodyChunk = ClientResult<Bytes>;
 
-/// Buffer depth for [`EventStream::from_event_channel`]'s bridging task.
+/// Where an [`EventStream`]'s input comes from.
 ///
-/// Only a re-framing hop sits between the caller's channel and the parser, so
-/// this needs to absorb scheduling jitter rather than a real burst; the
-/// caller's own channel is where a transport sizes its backpressure.
-const EVENT_BRIDGE_CAPACITY: usize = 64;
+/// The HTTP bindings and WebSocket deliver SSE bytes, which the parser
+/// decodes. gRPC and [`EventStream::from_event_channel`] deliver events
+/// already decoded; until R-006 each was serialised to JSON, wrapped in a
+/// synthetic JSON-RPC SSE frame and parsed back, so that one path decided
+/// every event. Now both sources meet at the same steps after decoding
+/// (`record`, the terminal check, `release`, the content check), and only
+/// the decoding differs.
+pub(crate) enum Source {
+    /// SSE bytes, decoded by the stream's parser.
+    Sse(mpsc::Receiver<BodyChunk>),
+    /// Events already decoded by the transport.
+    Typed(mpsc::Receiver<ClientResult<StreamResponse>>),
+}
 
 // ── EventStream ───────────────────────────────────────────────────────────────
 
@@ -114,9 +125,10 @@ const EVENT_BRIDGE_CAPACITY: usize = 64;
 /// When dropped, the background body-reader task is aborted to prevent
 /// resource leaks.
 pub struct EventStream {
-    /// Channel receiver delivering raw byte chunks from the HTTP body.
-    rx: mpsc::Receiver<BodyChunk>,
-    /// SSE parser state machine.
+    /// The input: SSE bytes, or events already decoded; see [`Source`].
+    rx: Source,
+    /// SSE parser state machine. Holds nothing on a typed stream, but its
+    /// event size limit is the one a typed event is held to too.
     parser: SseParser,
     /// Where the stream is in its life; see [`Phase`].
     phase: Phase,
@@ -208,13 +220,18 @@ impl EventStream {
     #[must_use]
     #[cfg(any(test, feature = "websocket"))]
     pub(crate) fn new(rx: mpsc::Receiver<BodyChunk>) -> Self {
+        Self::from_source(Source::Sse(rx), None, 200)
+    }
+
+    /// The one constructor every other calls.
+    fn from_source(rx: Source, abort_handle: Option<AbortHandle>, status_code: u16) -> Self {
         Self {
             rx,
             parser: SseParser::new(),
             skipped: 0,
             phase: Phase::Open,
-            abort_handle: None,
-            status_code: 200,
+            abort_handle,
+            status_code,
             jsonrpc_envelope: true,
             first_event_timeout: None,
             idle_timeout: Some(crate::config::DEFAULT_STREAM_IDLE_TIMEOUT),
@@ -242,28 +259,7 @@ impl EventStream {
         rx: mpsc::Receiver<BodyChunk>,
         abort_handle: AbortHandle,
     ) -> Self {
-        Self {
-            rx,
-            parser: SseParser::new(),
-            skipped: 0,
-            phase: Phase::Open,
-            abort_handle: Some(abort_handle),
-            status_code: 200,
-            jsonrpc_envelope: true,
-            first_event_timeout: None,
-            idle_timeout: Some(crate::config::DEFAULT_STREAM_IDLE_TIMEOUT),
-            last_activity: tokio::time::Instant::now(),
-            first_chunk_received: false,
-            silence: None,
-            at_final_event: false,
-            events_received: 0,
-            last_event_id: None,
-            held: None,
-            #[cfg(feature = "tracing")]
-            call: None,
-            content: crate::content::ContentKeys::default(),
-            expected_id: None,
-        }
+        Self::from_source(Source::Sse(rx), Some(abort_handle), 200)
     }
 
     /// Creates an [`EventStream`] from a channel of already-decoded events.
@@ -286,8 +282,15 @@ impl EventStream {
     /// interrupted task state); before one, the consumer receives
     /// [`ClientError::IncompleteStream`].
     ///
-    /// The returned stream aborts the bridging task when dropped, exactly as
-    /// the built-in transports' streams do.
+    /// The stream holds the receiver itself: there is no task between the
+    /// channel and the consumer, and an event is not serialised or parsed
+    /// again on its way (R-006; until then a task re-framed each event as
+    /// JSON-RPC SSE for the parser). Once the stream finishes, or is
+    /// dropped, the receiver is closed, so the feeding task's next `send`
+    /// fails and it can stop. An event is held to the stream's
+    /// [`with_max_event_size`](Self::with_max_event_size) limit, counted as
+    /// the length of its JSON in a JSON-RPC result envelope, as when it was
+    /// re-framed; one over it is refused and skipped, as on every binding.
     ///
     /// # Example
     ///
@@ -313,34 +316,20 @@ impl EventStream {
     /// # }
     /// ```
     #[must_use]
-    pub fn from_event_channel(mut rx: mpsc::Receiver<ClientResult<StreamResponse>>) -> Self {
-        let (tx, body_rx) = mpsc::channel::<BodyChunk>(EVENT_BRIDGE_CAPACITY);
+    pub fn from_event_channel(rx: mpsc::Receiver<ClientResult<StreamResponse>>) -> Self {
+        Self::from_typed(rx, None, 200)
+    }
 
-        // Re-frame domain events as SSE so they rejoin the one parsing path
-        // every binding shares. The alternative — a second source inside
-        // `next()` — would mean two code paths for terminal-event detection and
-        // error delivery, and only one of them would be exercised by the HTTP
-        // tests.
-        let bridge = tokio::spawn(async move {
-            while let Some(event) = rx.recv().await {
-                let chunk = match event {
-                    Ok(ref ev) => serde_json::to_string(ev).map_or_else(
-                        |e| Err(ClientError::Serialization(e)),
-                        |json| {
-                            Ok(Bytes::from(format!(
-                                "data: {{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{json}}}\n\n"
-                            )))
-                        },
-                    ),
-                    Err(e) => Err(e),
-                };
-                if tx.send(chunk).await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        Self::with_status(body_rx, bridge.abort_handle(), 200)
+    /// An [`EventStream`] of events a transport has already decoded, its
+    /// reader task stopped by `abort_handle` when the stream finishes or is
+    /// dropped. The events are not serialised or parsed again (R-006).
+    #[must_use]
+    pub(crate) fn from_typed(
+        rx: mpsc::Receiver<ClientResult<StreamResponse>>,
+        abort_handle: Option<AbortHandle>,
+        status_code: u16,
+    ) -> Self {
+        Self::from_source(Source::Typed(rx), abort_handle, status_code)
     }
 
     /// Creates a new [`EventStream`] with an abort handle and the actual HTTP
@@ -351,28 +340,7 @@ impl EventStream {
         abort_handle: AbortHandle,
         status_code: u16,
     ) -> Self {
-        Self {
-            rx,
-            parser: SseParser::new(),
-            skipped: 0,
-            phase: Phase::Open,
-            abort_handle: Some(abort_handle),
-            status_code,
-            jsonrpc_envelope: true,
-            first_event_timeout: None,
-            idle_timeout: Some(crate::config::DEFAULT_STREAM_IDLE_TIMEOUT),
-            last_activity: tokio::time::Instant::now(),
-            first_chunk_received: false,
-            silence: None,
-            at_final_event: false,
-            events_received: 0,
-            last_event_id: None,
-            held: None,
-            #[cfg(feature = "tracing")]
-            call: None,
-            content: crate::content::ContentKeys::default(),
-            expected_id: None,
-        }
+        Self::from_source(Source::Sse(rx), Some(abort_handle), status_code)
     }
 
     /// Expects each JSON-RPC success frame to carry `id`, the request's.
@@ -582,13 +550,12 @@ impl EventStream {
 
     /// Ends the stream because a silence bound expired, and says which.
     ///
-    /// Aborts the body reader so the connection is released now rather than
-    /// when the consumer eventually drops the stream.
+    /// Releases the input (see `release`) so the connection, or the typed
+    /// channel's sender, is let go now rather than when the consumer
+    /// eventually drops the stream.
     fn fail_silent(&mut self, bound: std::time::Duration) -> ClientError {
         self.phase = Phase::Finished;
-        if let Some(handle) = self.abort_handle.take() {
-            handle.abort();
-        }
+        self.release();
         if self.first_chunk_received {
             ClientError::Timeout(format!(
                 "stream idle timeout: no data, not even a keep-alive comment, for {bound:?} \

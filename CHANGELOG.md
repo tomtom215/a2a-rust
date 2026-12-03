@@ -133,6 +133,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Typed stream events are no longer re-framed as SSE** (R-006). An event
+  from the gRPC transport or from `EventStream::from_event_channel` was
+  serialised to JSON, wrapped in a synthetic JSON-RPC SSE frame, passed
+  through a bridge task and a second channel, and parsed back. The stream
+  now holds the typed channel itself and puts each event through the same
+  steps a decoded SSE frame takes (the size limit, the terminal check, the
+  REQUIRED-field and content checks), so what a stream delivers is
+  unchanged; tests run the same sequences through the typed source and
+  both SSE bindings and compare every item. Two things differ:
+  `from_event_channel` no longer spawns a task, so it can be called outside
+  a Tokio runtime, and a finished or dropped stream closes the channel at
+  once, so the sender's next `send` fails without waiting for the runtime
+  to abort a bridge. The `max_event_size` limit is counted as before, as the
+  event's JSON in a JSON-RPC result envelope. Measured with
+  `tests/event_channel_cost.rs` (release build, 4-core Xeon, 20,000 events
+  per run, 7 runs): per event, 25.0 allocations and 3452 bytes became 2.0
+  and 12, and the median time 1529 to 1574 ns became 299 ns; the size check
+  still serialises each event once, to a counter that allocates nothing.
+
 - **A turn releases only its own lease grant** (ENG07-D8, ADR 0020's
   amendment of 2026-11-29). Every grant has a generation, raised by the store
   as it grants, and a turn's end deletes the lease only while it is still that

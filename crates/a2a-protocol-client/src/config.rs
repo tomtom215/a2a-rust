@@ -258,8 +258,9 @@ pub struct ClientConfig {
     pub max_response_size: usize,
 
     /// Largest single stream event accepted, in bytes: the `data:` of one SSE
-    /// event, or one gRPC or WebSocket stream message (those are bridged
-    /// through the same parser). Defaults to 16 MiB, the server's own default.
+    /// event (a WebSocket stream message is fed to the same parser), or a
+    /// gRPC event's JSON in a JSON-RPC result envelope, the frame it was
+    /// re-framed as until R-006. Defaults to 16 MiB, the server's own default.
     ///
     /// An event over the limit is refused with
     /// [`ClientError::Transport`](crate::ClientError::Transport) naming the

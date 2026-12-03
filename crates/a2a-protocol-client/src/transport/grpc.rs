@@ -962,7 +962,7 @@ impl GrpcTransport {
         })??;
 
         let cap = self.inner.config.stream_channel_capacity;
-        let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(cap);
+        let (tx, rx) = mpsc::channel(cap);
 
         let task_handle = tokio::spawn(async move {
             grpc_stream_reader_task(stream, tx).await;
@@ -977,7 +977,7 @@ impl GrpcTransport {
         // first event is not cut off at the open bound. `A2aClient` replaces
         // this with `ClientConfig`'s value.
         Ok(
-            EventStream::with_status(rx, task_handle.abort_handle(), 200)
+            EventStream::from_typed(rx, Some(task_handle.abort_handle()), 200)
                 .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
         )
     }
@@ -1019,15 +1019,15 @@ impl Transport for GrpcTransport {
 // ── Background stream reader ────────────────────────────────────────────────
 
 /// Reads canonical `StreamResponse` messages, converts them to the domain
-/// representation, and feeds them to the `EventStream` channel as
-/// SSE-formatted data lines. This reuses the existing SSE parser in
-/// `EventStream`, matching the WebSocket transport approach.
+/// representation, and feeds them to the `EventStream` as they are. Until
+/// R-006 each was serialised to JSON and re-framed as JSON-RPC SSE for the
+/// stream's parser to decode again.
 ///
 /// Generic over the concrete stream type so tests can substitute an in-memory
 /// `futures::stream::iter(...)` without a live gRPC connection.
 async fn grpc_stream_reader_task<S>(
     mut stream: S,
-    tx: mpsc::Sender<crate::streaming::event_stream::BodyChunk>,
+    tx: mpsc::Sender<ClientResult<a2a_protocol_types::events::StreamResponse>>,
 ) where
     S: tonic::codegen::tokio_stream::Stream<Item = Result<apb::StreamResponse, tonic::Status>>
         + Unpin,
@@ -1056,22 +1056,7 @@ async fn grpc_stream_reader_task<S>(
                         break;
                     }
                 };
-                let json_str = match serde_json::to_string(&event) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let _ = tx.send(Err(ClientError::Serialization(e))).await;
-                        break;
-                    }
-                };
-                // Wrap in a JSON-RPC envelope inside an SSE frame so the
-                // existing EventStream SSE parser can decode it.
-                let envelope =
-                    format!("data: {{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{json_str}}}\n\n");
-                if tx
-                    .send(Ok(hyper::body::Bytes::from(envelope)))
-                    .await
-                    .is_err()
-                {
+                if tx.send(Ok(event)).await.is_err() {
                     break;
                 }
             }
@@ -1811,33 +1796,27 @@ mod tests {
         }
     }
 
+    type Typed = ClientResult<a2a_protocol_types::events::StreamResponse>;
+
+    /// The event delivered as the domain type, decoded from the canonical
+    /// message once and not re-framed: until R-006 it went out as a
+    /// JSON-RPC SSE frame for the stream's parser to decode again.
     #[tokio::test]
-    async fn grpc_stream_reader_task_forwards_typed_event_as_sse() {
+    async fn grpc_stream_reader_task_forwards_the_typed_event() {
         let payloads = vec![Ok(status_update_event())];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let first = rx.recv().await.expect("expected one chunk");
-        let bytes = first.expect("expected Ok chunk");
-        let text = std::str::from_utf8(&bytes).expect("utf8");
-        assert!(
-            text.starts_with("data: "),
-            "chunk must be SSE-framed: {text}"
-        );
-        assert!(
-            text.contains("\"jsonrpc\":\"2.0\""),
-            "chunk must be JSON-RPC envelope: {text}"
-        );
-        assert!(
-            text.contains("\"statusUpdate\""),
-            "typed event must serialize as the domain union: {text}"
-        );
-        assert!(
-            text.contains("TASK_STATE_WORKING"),
-            "state must use canonical wire encoding: {text}"
-        );
+        let first = rx.recv().await.expect("expected one event");
+        match first.expect("expected Ok") {
+            a2a_protocol_types::events::StreamResponse::StatusUpdate(ev) => {
+                assert_eq!(ev.task_id, a2a_protocol_types::TaskId::new("t-1"));
+                assert_eq!(ev.status.state, a2a_protocol_types::TaskState::Working);
+            }
+            other => panic!("expected a status update, got {other:?}"),
+        }
         // Stream ended → task exits → channel closes.
         assert!(rx.recv().await.is_none());
     }
@@ -1850,7 +1829,7 @@ mod tests {
             Ok(status_update_event()),
         ];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
@@ -1867,11 +1846,11 @@ mod tests {
         let payloads: Vec<Result<apb::StreamResponse, tonic::Status>> =
             vec![Err(tonic::Status::not_found("missing"))];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let chunk = rx.recv().await.expect("expected an error chunk");
+        let chunk = rx.recv().await.expect("expected an error");
         match chunk {
             Err(ClientError::Protocol(a2a)) => {
                 assert_eq!(a2a.code, a2a_protocol_types::ErrorCode::TaskNotFound);
@@ -1892,7 +1871,7 @@ mod tests {
             Ok(status_update_event()),
         ];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
@@ -1900,9 +1879,14 @@ mod tests {
             .recv()
             .await
             .expect("the event after it")
-            .expect("an Ok chunk");
-        let text = std::str::from_utf8(&first).expect("utf8");
-        assert!(text.contains("\"statusUpdate\""), "{text}");
+            .expect("an Ok event");
+        assert!(
+            matches!(
+                first,
+                a2a_protocol_types::events::StreamResponse::StatusUpdate(_)
+            ),
+            "{first:?}"
+        );
         assert!(rx.recv().await.is_none(), "nothing else was sent");
     }
 
