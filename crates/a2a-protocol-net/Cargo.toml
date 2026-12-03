@@ -26,7 +26,7 @@ default = ["tls-rustls", "tracing"]
 ## or forward) and the root store (`roots`: Mozilla's roots plus
 ## `SSL_CERT_FILE` / `SSL_CERT_DIR`), on rustls with `ring`. Without it only
 ## the proxy rules (`proxy`) are built.
-tls-rustls = ["dep:hyper", "dep:tower-service", "dep:mutants", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:pin-project-lite", "dep:tokio", "dep:rustls-webpki"]
+tls-rustls = ["dep:hyper", "dep:tower-service", "dep:mutants", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:pin-project-lite", "tokio/rt", "tokio/net", "tokio/io-util", "tokio/sync", "tokio/time", "tokio/macros", "dep:rustls-webpki", "dep:ring"]
 ## Warnings (an unsupported proxy, a `NO_PROXY` entry with a port, an
 ## `SSL_CERT_FILE` that holds no certificate) through the `tracing` crate;
 ## compiled out when disabled.
@@ -50,13 +50,17 @@ rustls         = { version = ">=0.23.46, <0.24", optional = true, default-featur
 rustls-pki-types = { version = ">=1.9, <2", optional = true, features = ["std"] }
 webpki-roots   = { version = ">=1.0.10, <2", optional = true }
 pin-project-lite = { version = ">=0.2.14, <0.3", optional = true }
-tokio          = { workspace = true, optional = true }
 
 # Floors, not dependencies (as in the sibling crates; `scripts/check_advisory_floors.py`
 # names the advisory and the path): each names a crate a dependency of ours
 # brings in, at the first version outside a RustSec advisory.
 h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
 rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
+bytes = { version = ">=1.11.1, <2", default-features = false }  # RUSTSEC-2026-0007 (http and hyper-util compile it in every configuration)
+ring = { version = ">=0.17.12, <0.18", default-features = false, optional = true }  # RUSTSEC-2025-0009 (rustls links it under `tls-rustls`)
+# Also the connector's runtime: `tls-rustls` switches on the features it uses.
+# hyper-util links tokio in every configuration, so this adds no crate.
+tokio = { version = ">=1.54.1, <2", default-features = false }  # RUSTSEC-2026-0386
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
