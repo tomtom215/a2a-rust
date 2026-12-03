@@ -57,6 +57,10 @@ Write-up: [Bug 45](../../deployment/dogfooding-bugs/passes-12-16.md#bug-45-sse-p
 
 The SSE parser's internal line buffer grew without limit for lines without newlines. A malicious server sending a single very long line could cause OOM. It was first capped at 2× `max_event_size`, past which bytes were dropped silently; a line that outgrows `max_event_size` is now refused as soon as it does, with `SseParseError::EventTooLarge`, and none of the rest of it is buffered.
 
+### A stream's resume cursor passes an event it did not deliver (fixed)
+
+`EventStream::last_event_id` moved to a frame's `id:` before the frame was decoded, so a frame that failed to decode left the cursor on itself, and a resume from it never replayed that event. The cursor now moves only with an event delivered, or one of an unknown kind skipped; a frame returned as an error leaves it where it was (R-010). After a terminal event or an error frame, frames buffered behind it are no longer returned.
+
 ### REST path parameters are not percent-encoded (fixed)
 
 Write-up: [Bug 47](../../deployment/dogfooding-bugs/passes-12-16.md#bug-47-rest-path-parameters-not-percent-encoded).

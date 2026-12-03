@@ -285,6 +285,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stream's resume cursor no longer passes an event it did not deliver**
+  (R-010). `EventStream::last_event_id` moved to a frame's `id:` before the
+  frame was decoded, so a frame that failed to decode (not JSON, a malformed
+  known payload, a value this client does not know, an error frame) left the
+  cursor on itself, and a resume from it asked for the events after the one
+  never delivered. It now moves when an event is delivered, or when one of a
+  kind this client does not know is skipped (AA22-T5); a resume from the
+  cursor an error left replays that event. Recoverable errors still leave the
+  stream going; reading on past one skips the event it reported. **Behaviour
+  change:** after a terminal event or an error frame, frames already
+  buffered behind it are dropped and the body reader is stopped; until now
+  the next calls could still return them.
+
 - **The client's SSE parser charges an event for every byte it keeps**
   (R-002). Only `data`, `event`, `id` and `retry` values were counted
   against `with_max_event_size`: the LF the data buffer keeps between two

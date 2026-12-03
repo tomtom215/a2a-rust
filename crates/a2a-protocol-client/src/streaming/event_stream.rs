@@ -55,6 +55,8 @@ use crate::streaming::sse_parser::SseParser;
 #[cfg(feature = "tracing")]
 pub(crate) mod call;
 #[cfg(test)]
+mod cursor_tests;
+#[cfg(test)]
 mod forward_tests;
 mod poll;
 #[cfg(test)]
@@ -508,8 +510,16 @@ impl EventStream {
         self.status_code
     }
 
-    /// The SSE `id:` of the last event received, or `None` if none carried
-    /// one.
+    /// The SSE `id:` of the last event this stream accepted, or `None` if
+    /// none carried one: the resume cursor.
+    ///
+    /// It moves when [`next`](Self::next) returns an event, and when it
+    /// skips an event of a kind this client does not know. It does not move
+    /// for a frame that [`next`](Self::next) returns as an error, so a resume
+    /// from it replays that frame. A consumer that reads on past a
+    /// recoverable error ([`ClientError::Serialization`],
+    /// [`ClientError::UnrecognizedValue`]) skips the event the error
+    /// reported: the cursor moves past it with the next event accepted.
     ///
     /// Pass it to
     /// [`A2aClient::subscribe_to_task_from`](crate::A2aClient::subscribe_to_task_from)
@@ -532,8 +542,17 @@ impl EventStream {
     ///
     /// Returns `Some(Err(...))` on transport or protocol errors, including
     /// [`ClientError::IncompleteStream`] when the body ends anywhere else,
-    /// and [`ClientError::Timeout`] when a silence bound expires. After an
-    /// error the stream is finished and the next call returns `None`.
+    /// and [`ClientError::Timeout`] when a silence bound expires. After such
+    /// an error, or a terminal event, the stream is finished: nothing
+    /// buffered behind it is returned, the body reader is stopped, and the
+    /// next call returns `None`.
+    ///
+    /// Two errors report one event and leave the stream going:
+    /// [`ClientError::Serialization`], for an event that is not JSON or does
+    /// not decode, and [`ClientError::UnrecognizedValue`], for an event
+    /// holding a value this client does not know. Neither moves
+    /// [`last_event_id`](Self::last_event_id): stop and resume from it to
+    /// have the event again, or call `next` again to skip it.
     ///
     /// The same as [`StreamExt::next`](https://docs.rs/futures/0.3/futures/stream/trait.StreamExt.html#method.next)
     /// through this type's `Stream` implementation: both poll one state. A
