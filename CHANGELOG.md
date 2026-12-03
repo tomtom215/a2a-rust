@@ -145,7 +145,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `from_event_channel` no longer spawns a task, so it can be called outside
   a Tokio runtime, and a finished or dropped stream closes the channel at
   once, so the sender's next `send` fails without waiting for the runtime
-  to abort a bridge. The `max_event_size` limit is counted as before, as the
+  to abort a bridge. **Compatibility:** the events a stream buffers are now
+  exactly the capacity of the channel passed in; the bridge drained that
+  channel into one of its own, adding 64 events (and one in flight). A
+  producer that uses `try_send` and treats a full channel as a lagging
+  consumer should size its channel for both: the SLIMRPC binding's
+  multicast member channels go from 64 to 128 for that reason, since at 64
+  one burst overran a consumer that was reading. The `max_event_size` limit is counted as before, as the
   event's JSON in a JSON-RPC result envelope. Measured with
   `tests/event_channel_cost.rs` (release build, 4-core Xeon, 20,000 events
   per run, 7 runs): per event, 25.0 allocations and 3452 bytes became 2.0

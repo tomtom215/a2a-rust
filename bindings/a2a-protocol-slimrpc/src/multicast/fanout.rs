@@ -27,7 +27,16 @@ use crate::method;
 use super::{address_key, proto_name_key};
 
 /// Buffer depth for each member's event stream in a streaming broadcast.
-pub(super) const MEMBER_STREAM_CAPACITY: usize = 64;
+///
+/// 128 is the depth a member's stream had until R-006: this channel's 64, and
+/// the 64 of the task `EventStream::from_event_channel` then put between this
+/// channel and the consumer, which drained one into the other. That task is
+/// gone, so the depth is set here. At 64 alone, a member whose consumer reads
+/// promptly was overrun by one burst of a chatty agent and its stream ended
+/// in a lag report: `a_consumer_that_stops_reading_does_not_stall_the_other_members`
+/// failed 2 runs of 6 (the live stream saw 190 of 300 events), and passed 6
+/// of 6 at 128, as before R-006.
+pub(super) const MEMBER_STREAM_CAPACITY: usize = 128;
 
 /// How long the fan-out task will wait, once the source is exhausted, to hand a
 /// lagging member the report of what it missed.

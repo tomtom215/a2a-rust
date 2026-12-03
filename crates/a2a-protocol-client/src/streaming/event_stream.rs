@@ -285,7 +285,9 @@ impl EventStream {
     /// The stream holds the receiver itself: there is no task between the
     /// channel and the consumer, and an event is not serialised or parsed
     /// again on its way (R-006; until then a task re-framed each event as
-    /// JSON-RPC SSE for the parser). Once the stream finishes, or is
+    /// JSON-RPC SSE for the parser, and buffered up to 64 more). So the
+    /// events the stream can hold ahead of its consumer are `rx`'s capacity:
+    /// size it for the bursts the producer sends. Once the stream finishes, or is
     /// dropped, the receiver is closed, so the feeding task's next `send`
     /// fails and it can stop. An event is held to the stream's
     /// [`with_max_event_size`](Self::with_max_event_size) limit, counted as
