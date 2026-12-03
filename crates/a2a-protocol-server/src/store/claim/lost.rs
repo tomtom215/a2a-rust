@@ -10,7 +10,7 @@ use a2a_protocol_types::task::TaskId;
 pub const CLAIM_LOST_MARKER: &str = "turnClaimLost";
 
 /// A turn's write was refused because its claim on the task was taken over:
-/// another replica runs the task now. See the [module documentation](self).
+/// another replica runs the task now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClaimLost {
