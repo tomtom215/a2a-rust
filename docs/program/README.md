@@ -298,7 +298,8 @@ the whole pull request changed, and one run then covers them all.
 11. Run the package's **Accept** checks and paste each command's output into the pull-request description.
     A check you could not run is reported as not run, with the reason. It is never reported as passed.
 12. Open the pull request against `main`, add the `mutation-test` label at once, and do not re-run the
-    first, unlabelled mutation run.
+    first, unlabelled mutation run. The label plans and quotes; the shards run from a dispatch naming the
+    planned run's token (`scripts/mutants/allowance.py`).
 
 ### Closing a package
 

@@ -207,6 +207,9 @@ def context(repo: Repo, labels: tuple[str, ...] = ("mutation-test",)) -> dict[st
     has = lambda label: "true" if label in labels else "false"  # noqa: E731
     return {"github.base_ref": "main", "github.event.pull_request.base.sha": repo.base,
             "github.event.pull_request.head.sha": repo.head,
+            # A pull request event: its own head and base, no dispatch input.
+            "github.event.pull_request.base.sha || inputs.pr_base": repo.base,
+            "github.event.pull_request.head.sha || inputs.pr_head": repo.head, "inputs.authorize": "",
             "contains(github.event.pull_request.labels.*.name, 'mutation-scope-reviewed')":
                 has("mutation-scope-reviewed"),
             "contains(github.event.pull_request.labels.*.name, 'mutation-test')": has("mutation-test")}
@@ -271,6 +274,7 @@ def check_shards(root: Path, tmp: Path, failures: list[str]) -> None:
         failures.append(f"shards: the plan did not plan mutants (exit {code}):\n{out[-800:]}")
         return
     planned_head = git(repo.path, "rev-parse", "HEAD")
+    check_allowance(root, repo, ctx, outputs, failures)
     planned = {p.name: p.read_text() for p in sorted((repo.path / "plan").rglob("*.diff"))}
     shutil.copytree(repo.path / "plan", tmp / "sealed-plan")
     repo.move_base()
@@ -319,6 +323,24 @@ def check_shards(root: Path, tmp: Path, failures: list[str]) -> None:
     code, log, _ = shard_steps(planned_head)
     if code == 0 or "SHA-256" not in log:
         failures.append(f"shards, a tampered plan: a changed selection file did not fail closed (exit {code})")
+
+
+def check_allowance(root: Path, repo: Repo, ctx: dict[str, str], plan_out: dict[str, str],
+                    failures: list[str]) -> None:
+    """The plan job's allowance step, as written: a planned run with no token
+    (a pull request event, the label on) authorizes nothing; the token it
+    prints authorizes this plan; another token does not."""
+    raw = step(root, "mutants-incremental-plan", "Quote the plan against the hosted allowance")
+    ctx = dict(ctx, **{f"steps.plan.outputs.{k}": v for k, v in plan_out.items()})
+    code, out, got = run_step(raw, ctx, repo.path)
+    if code != 0 or got.get("authorized") != "false" or not got.get("token"):
+        failures.append(f"allowance, the label alone: wanted not authorized, got {got} (exit {code})\n{out[-400:]}")
+        return
+    for token, want in ((got["token"], "true"), ("0" * 64, "false")):
+        code, out, again = run_step(raw, dict(ctx, **{"inputs.authorize": token}), repo.path)
+        if code != 0 or again.get("authorized") != want:
+            failures.append(f"allowance, token {token[:8]}: wanted authorized={want}, got {again} (exit {code})")
+    (repo.path / "plan" / "allowance.txt").unlink(missing_ok=True)
 
 
 def decisions(root: Path, tmp: Path, change: dict[str, str | None], name: str) -> list[dict]:

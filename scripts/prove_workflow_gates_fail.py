@@ -424,7 +424,7 @@ def sweep_shard_count() -> int:
 
 
 # The aggregator's label test, verbatim, as `substitute` looks it up.
-MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test')"
+MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test') || inputs.pr_head != ''"
 
 
 def incremental_plan(root: Path, *, graded: int, missed: int = 0) -> None:
@@ -473,34 +473,57 @@ def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> 
             "needs.mutants-incremental-plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else sealed}
 
 
-def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int = -1) -> dict[str, str]:
+def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int = -1,
+                  unlisted_survivor: int = -1) -> dict[str, str]:
     """Every shard of the mutants-crate matrix as the summary job downloads
-    it, each with one graded mutant (R-014); shard `cancel` without its
-    COMPLETED marker, `drop` absent, `partial` grading none of its one."""
+    it, each one mutant of its crate's listing, built by the fixture
+    sweep.py's self-test uses (sweep_selftest.write_shard); shard `cancel`
+    without its COMPLETED marker, `drop` absent, `partial` grading none of its
+    one, `unlisted_survivor` a survivor its missed.txt does not list."""
     tools = root / "scripts" / "mutants"
     tools.mkdir(parents=True, exist_ok=True)
-    for name in ("sweep.py", "incremental.py"):
+    for name in ("sweep.py", "sweep_selftest.py", "incremental.py"):
         (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
     (root / ".github" / "workflows" / "mutants.yml").write_text((WORKFLOWS / "mutants.yml").read_text())
     sys.path.insert(0, str(tools))
     import sweep  # noqa: PLC0415 - the copy under test, imported for its matrix reader
+    import sweep_selftest  # noqa: PLC0415 - and its fixture
 
-    for i, name in enumerate(sweep.expected_shards(root / ".github" / "workflows" / "mutants.yml")):
+    for i, (name, crate, k, n) in enumerate(sweep.matrix(root / ".github" / "workflows" / "mutants.yml")):
         if i == drop:
             continue
-        d = root / "reports" / name
-        d.mkdir(parents=True)
-        m = {"package": "p", "file": "src/lib.rs", "function": {"function_name": "f"}, "genre": "FnValue",
-             "replacement": "()", "name": f"src/lib.rs:{i}: replace f", "span": {"start": {"line": i, "column": 1}}}
-        (d / "mutants.json").write_text(json.dumps([m]))
-        graded = [] if i == partial else [{"scenario": {"Mutant": m}, "summary": "CaughtMutant"}]
-        (d / "outcomes.json").write_text(json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]
-                                                     + graded}))
-        (d / "HEAD_SHA").write_text("abc\n")
-        if i != cancel:
-            (d / "COMPLETED").write_text("0\n")
+        listing = [sweep_selftest.mutant(j, crate) for j in range(n)]  # one listing per crate
+        kw: dict = {}
+        if i == partial:
+            kw["graded"] = []
+        if i == unlisted_survivor:
+            kw.update(summaries={k: "MissedMutant"}, sidecars={"missed.txt": ""})
+        if i == cancel:
+            kw["marker"] = None
+        sweep_selftest.write_shard(root / "reports" / name, crate=crate, k=k, n=n, listing=listing, **kw)
     return {"__cwd__": str(root)}
+
+
+def quoted_plan(root: Path, *, wrong_digest: bool = False, other_matrix: bool = False) -> dict[str, str]:
+    """A sealed plan of two server shards as the allowance step reads it:
+    manifest.json and matrix.json, and the manifest's digest as the plan
+    step's output (or another, `wrong_digest`); `other_matrix` a matrix.json
+    that is not the manifest's shard set."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    (tools / "allowance.py").write_text((REPO / "scripts" / "mutants" / "allowance.py").read_text(encoding="utf-8"))
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "manifest.json").write_text(json.dumps({"head": "1" * 40, "base": "2" * 40, "selection": {
+        "a2a-protocol-server": {"of": 2, "shards": {"0": [], "1": []}}}}))
+    shards = 1 if other_matrix else 2
+    (plan / "matrix.json").write_text(json.dumps({"include": [
+        {"crate": "a2a-protocol-server", "shard": k, "of": 2} for k in range(shards)]}))
+    digest = hashlib.sha256((plan / "manifest.json").read_bytes()).hexdigest()
+    return {"__cwd__": str(root), "steps.plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else digest,
+            "inputs.authorize": "", "github.event.pull_request.head.sha || inputs.pr_head": "1" * 40,
+            "github.event.pull_request.base.sha || inputs.pr_base": "2" * 40}
 
 
 def git_repo(root: Path, commits: list[tuple]) -> tuple[str, str]:
@@ -1368,6 +1391,8 @@ def build_registry() -> dict[str, Probe | Exempt]:
             Defect("a shard the runner cancelled", lambda d: sweep_reports(d, cancel=3), "cancelled"),
             Defect("a shard's artifact missing", lambda d: sweep_reports(d, drop=5), "missing"),
             Defect("a shard that graded part of its list", lambda d: sweep_reports(d, partial=7), "incomplete"),
+            Defect("a survivor its missed.txt does not list", lambda d: sweep_reports(d, unlisted_survivor=2),
+                   "missed.txt does not list"),
         ],
         context={"inputs.package": "", "github.sha": "abc"},
     )
@@ -1472,6 +1497,15 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "manifest.py args, which test_scope.py proves, and its verdict is rendered by "
         "the report steps after it, which the probes above prove"
     )
+    reg["mutants.yml::mutants-incremental-plan::Quote the plan against the hosted allowance"] = Probe(
+        healthy=lambda d: quoted_plan(d),
+        defects=[
+            Defect("a manifest the plan step did not seal", lambda d: quoted_plan(d, wrong_digest=True),
+                   "is not the sealed manifest"),
+            Defect("a matrix that is not the manifest's shard set", lambda d: quoted_plan(d, other_matrix=True),
+                   "are not the manifest's"),
+        ],
+    )
     reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
         healthy=lambda d: sealed_plan(d),
         defects=[
@@ -1507,10 +1541,21 @@ def build_registry() -> dict[str, Probe | Exempt]:
                            {"needs.mutants-incremental-plan.result": "failure"})[1],
                 "the mutation plan did not complete",
             ),
+            # The label plans; the shards run only under the plan's token. A
+            # planned run with none ran no shard and is not a pass.
+            Defect(
+                "a plan nobody authorized (the label alone)",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"needs.mutants-incremental-plan.outputs.authorized": "false"})[1],
+                "INCOMPLETE",
+            ),
         ],
         context={
             "needs.mutants-incremental-plan.result": "success",
             "needs.mutants-incremental-plan.outputs.total": "2",
+            "needs.mutants-incremental-plan.outputs.authorized": "true",
+            "needs.mutants-incremental-plan.outputs.token": "a" * 64,
+            "needs.mutants-incremental-plan.outputs.ceiling_minutes": "180",
             "needs.mutants-incremental-shard.result": "success",
             MUTATION_LABELLED: "true",
         },

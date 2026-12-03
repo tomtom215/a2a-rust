@@ -1445,7 +1445,7 @@ tests = [
 ]
 ci = [
   "cargo +nightly fuzz run",
-  "cargo mutants -p ${{ matrix.crate }}",
+  "cargo mutants \"${SELECT[@]}\"",
   "scripts/crypto_interop/check.py",
   "github/codeql-action/analyze",
   "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml",

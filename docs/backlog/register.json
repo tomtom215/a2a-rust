@@ -10437,8 +10437,16 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "scripts/mutants/sweep.py",
+    "path": "scripts/mutants/sweep_selftest.py",
     "anchor": "EXPECTED_SHARDS is"
+   },
+   {
+    "path": "scripts/mutants/sweep.py",
+    "anchor": "def classify("
+   },
+   {
+    "path": "scripts/mutants/allowance.py",
+    "anchor": "ALLOWANCE_MINUTES = 16 * 60"
    }
   ],
   "sources": [
@@ -10446,11 +10454,11 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "5dfe7bd7",
+   "commit": "(this commit)",
    "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "by": "sweep.py and allowance.py self-tests, test_scope.py, mutants.yml probes, a local three-shard replay"
   },
-  "note": "EXPECTED_SHARDS is corrected (69 -> 70, now 71 with the net crate), and sweep.py --self-test fails when it disagrees with the matrix. An always-run step classifies every shard (completed/cancelled/aborted/.../missing, double-graded) and exits 3 INCOMPLETE unless all completed. sweep.py merge reuses only same-HEAD completed shards; the budget is a required input. Commits: 5dfe7bd7. Local evidence: Self-test (14 of 15 before); step replay: healthy sweep 1 -> 0, one artifact missing 0 -> 3. Hosted qualification: pending: a complete scheduled sweep with run metadata, resume of a missing shard, before/after critical path, job durations, queueing and per-mutant cost. Decision owed: R-014 budget values (minutes, concurrency) and the resume permission.",
+  "note": "Implemented: every sweep verdict is derived from outcomes.json; sidecars, header counts and the exit code are cross-checked (a disagreement is inconsistent); exactly one passing baseline; unknown summaries invalid; each shard binds IDENTITY.json (head, tool, toolchain, nextest, runner, selection, test arguments, listing digest) and LISTING.json, and its mutants.json must be the round-robin slice; shards of one crate under different identities or any unexpected artifact FAIL; merge reuses only a shard of the same full identity. Hosted allowance (owner decision 2026-12-03): allowance.py quotes shards x the 180-minute shard timeout against 16 runner-hours at max-parallel 4 and a token bound to manifest, head, base and shard set; the label plans only, a dispatch with the token runs shards. Local evidence: sweep self-test 35/35 (the parent's sweep.py passed 8 planted defects), allowance 10/10, test_scope 0 failures, mutants.yml probes 10 proven 7 exempt; a local three-shard replay on the net crate: one completed through every check, two infrastructure (build-lock timeouts). Hosted qualification: pending: a dispatched pilot within the allowance with run metadata, resume of a missing shard, measured shard durations (the 60-minute per-shard target stays provisional until measured), queueing and per-mutant cost. The scheduled full sweep (71 shards x 240 minutes) is outside the pilot's allowance and is unchanged: owner decision owed on bounding or suspending it.",
   "verification": "executed",
   "scope": "Actions run 46344801784 on main (30 Nov 2026 03:05:04Z to 12:51:17Z) failed. Full jobs endpoint: 73 total, 6 success, 4 failure, 61 cancelled, 2 skipped; sum of reported job durations 916,125 s (~254h29m, not billed runner minutes). Shard 44/60 found 241 mutants, baseline 188 s build +164 s test, computed test timeout 824 s, exited 143 on runner shutdown. Other shards approached their 240-minute ceiling. No evidence that a specific product bug caused the shutdown. This is a demonstrated incomplete and wasteful campaign on main, not a target-branch hosted failure.",
   "acceptance": "Collect complete run metadata and per-shard result sets. Demonstrate complete exactly-once mutant accounting, infra abort classified ungraded, successful resume with missing shard only, and no loss of previously meaningful killed mutants. Compare before/after critical path, sum of actual job durations, queueing, baseline and per-mutant build/test cost; record what changed. Full campaign may span hosted scheduling; no PASS when incomplete. Required PR mutation scope must remain independently defensible (R-035).",

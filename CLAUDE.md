@@ -97,7 +97,10 @@ not an in-memory fixture alone.
 
 - Do not open one unless the maintainer asked.
 - Add the `mutation-test` label the moment it is opened, and do not re-run the first, unlabelled mutation
-  run: a re-run replays the unlabelled event and fails the same way.
+  run: a re-run replays the unlabelled event and fails the same way. The label plans and quotes the run
+  (`scripts/mutants/allowance.py`); it runs no shard. The shards run from a dispatch of `mutants.yml` naming
+  the head, base and token the planned run printed, within the hosted allowance; a later push needs a new
+  token. Dispatching is the maintainer's decision.
 - A push cancels the CI run in flight on that branch. Push once per complete change.
 
 ## What a session never does

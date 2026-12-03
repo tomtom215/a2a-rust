@@ -65,6 +65,22 @@ on:
         description: "Specific package to test (blank = all 4 crates in parallel)"
         required: false
         type: string
+      # An incremental run of a pull request's plan, within the hosted
+      # allowance (scripts/mutants/allowance.py): the head and base the plan
+      # is made from, and the token a planned run printed for them. With
+      # pr_head set, the full sweep does not run.
+      pr_head:
+        description: "Incremental run: the pull request's head commit (blank = the full sweep)"
+        required: false
+        type: string
+      pr_base:
+        description: "Incremental run: the pull request's base commit"
+        required: false
+        type: string
+      authorize:
+        description: "Incremental run: the token its planned run printed for this head, base and plan"
+        required: false
+        type: string
 
 # Mutation testing only reads sources — never grant the default token more.
 permissions:
@@ -117,7 +133,7 @@ jobs:
     # nightly schedule. Pull requests are covered by the incremental job
     # below, which fits inside the per-job timeout by mutating only changed
     # files.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_head == '')
     runs-on: ubuntu-latest
     # 240, raised from 120 on 2026-08-07. Measured from run 31193107921, the
     # first sweep in which every shard completed:
@@ -677,8 +693,11 @@ jobs:
           # each run left a different set unmeasured. The incremental job
           # carries the same filter.
           # `--build-timeout 1800`: see the incremental job's invocation.
-          cargo mutants -p ${{ matrix.crate }} \
-            --no-config \
+          # The selection and the test arguments, once: the run and the
+          # listing IDENTITY.json binds it to below read the same words.
+          SELECT=(-p "${{ matrix.crate }}" --no-config --all-features)
+          TEST_ARGS=(--profile mutation --run-ignored all)
+          cargo mutants "${SELECT[@]}" \
             --output . \
             --build-timeout 1800 \
             --shard ${{ matrix.shard }} \
@@ -686,8 +705,7 @@ jobs:
             --jobs 4 \
             --test-tool=nextest \
             --profile=mutants \
-            --all-features \
-            -- --profile mutation --run-ignored all \
+            -- "${TEST_ARGS[@]}" \
                2>&1 | tee /tmp/mutants-run.log
           MUTANTS_EXIT=$?
           set -e
@@ -713,10 +731,26 @@ jobs:
           # run on cancellation — proven by run 30236603180, where cancelled
           # shards uploaded artifacts.
           mkdir -p mutants.out
+          # What this shard ran, on what, from which plan (sweep.py account
+          # and merge): the crate's whole listing under the same selection,
+          # which this shard's mutants.json must be round-robin slice K of,
+          # and every input that changes a grade. Before the marker, so a
+          # shard stopped here is cancelled, not unidentified.
+          cargo mutants "${SELECT[@]}" --list --json > mutants.out/LISTING.json
+          IDENT_HEAD=$(git rev-parse HEAD) \
+          IDENT_CRATE="${{ matrix.crate }}" IDENT_SHARD="${{ matrix.shard }}" \
+          IDENT_SELECTION="${SELECT[*]}" IDENT_TEST_ARGS="${TEST_ARGS[*]}" \
+          IDENT_MUTANTS="$(cargo mutants --version) stamp $(sha256sum < ~/.cargo/bin/cargo-mutants.a2a-stamp | cut -c1-64)" \
+          IDENT_RUSTC="$(rustc -V)" IDENT_NEXTEST="$(cargo nextest --version | head -1)" \
+          IDENT_RUNNER="${{ runner.os }} ${{ runner.arch }}" \
+          python3 -c 'import hashlib, json, os
+          ids = {k: os.environ["IDENT_" + v] for k, v in [("head", "HEAD"), ("crate", "CRATE"), ("shard", "SHARD"),
+                 ("selection", "SELECTION"), ("test_args", "TEST_ARGS"), ("cargo_mutants", "MUTANTS"),
+                 ("rustc", "RUSTC"), ("nextest", "NEXTEST"), ("runner", "RUNNER")]}
+          ids["sharding"] = "round-robin"
+          ids["listing_sha256"] = hashlib.sha256(open("mutants.out/LISTING.json", "rb").read()).hexdigest()
+          json.dump(ids, open("mutants.out/IDENTITY.json", "w"), indent=1)'
           echo "${MUTANTS_EXIT}" > mutants.out/COMPLETED
-          # The commit graded, so a resumed sweep reuses only a shard of the
-          # same commit (`sweep.py merge` in scripts/mutants, R-014).
-          git rev-parse HEAD > mutants.out/HEAD_SHA
 
       # ── THE ZERO-DATA GUARD ──────────────────────────────────────────────
       #
@@ -931,7 +965,7 @@ jobs:
   mutants-summary:
     name: "Mutants Summary"
     needs: mutants-crate
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_head == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1271,7 +1305,13 @@ jobs:
   # impact.json say why.
   mutants-incremental-plan:
     name: "Mutants incremental (plan)"
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test')
+    # The label asks for a plan, and its quote; it runs no shard. Shards run
+    # from a dispatch naming this head, base and plan's token (allowance
+    # step below), so a label left on the pull request authorizes no later
+    # head (owner decision X4-35, 2026-12-03).
+    if: >-
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test'))
+      || (github.event_name == 'workflow_dispatch' && inputs.pr_head != '')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -1279,12 +1319,15 @@ jobs:
       total: ${{ steps.plan.outputs.total }}
       head: ${{ steps.plan.outputs.head }}
       manifest_sha256: ${{ steps.plan.outputs.manifest_sha256 }}
+      authorized: ${{ steps.allowance.outputs.authorized }}
+      token: ${{ steps.allowance.outputs.token }}
+      ceiling_minutes: ${{ steps.allowance.outputs.ceiling_minutes }}
     steps:
       # The pull request's own head, not the merge ref GitHub recomputes when
       # the base moves.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
           fetch-depth: 0 # full history for the merge base
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -1305,7 +1348,8 @@ jobs:
       - name: List the mutants the diff selects, and plan the shards
         id: plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+          # A dispatch carries no label: its scope is not reviewed.
           JUSTIFIED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-scope-reviewed') }}
         run: |
           set -euo pipefail
@@ -1325,6 +1369,30 @@ jobs:
           done < plan/crates.txt
           python3 scripts/mutants/manifest.py seal --out plan >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+      # What the plan may consume, and whether this run may: the shard job's
+      # timeout times its shards, against the pilot's 16 runner-hours at 4
+      # concurrent jobs, and the token for exactly this head, base and plan.
+      - name: Quote the plan against the hosted allowance
+        id: allowance
+        env:
+          MANIFEST_SHA256: ${{ steps.plan.outputs.manifest_sha256 }}
+          AUTHORIZE: ${{ inputs.authorize }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
+          PR_BASE: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+        run: |
+          set -euo pipefail
+          python3 scripts/mutants/allowance.py quote --plan plan --manifest-sha256 "$MANIFEST_SHA256" \
+            --authorize "${AUTHORIZE:-}" > plan/allowance.txt
+          cat plan/allowance.txt >> "$GITHUB_OUTPUT"
+          token=$(sed -n 's/^token=//p' plan/allowance.txt)
+          {
+            echo "### Hosted allowance"
+            echo '```'
+            cat plan/allowance.txt
+            echo '```'
+            echo "To run these shards, dispatch this workflow with pr_head=${PR_HEAD}, pr_base=${PR_BASE}, authorize=${token}."
+            echo "The token is for this head, base and plan only."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the plan
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1346,7 +1414,7 @@ jobs:
   mutants-incremental-shard:
     name: "Mutants incremental (${{ matrix.crate }} shard ${{ matrix.shard }}/${{ matrix.of }})"
     needs: mutants-incremental-plan
-    if: needs.mutants-incremental-plan.outputs.total != '0'
+    if: needs.mutants-incremental-plan.outputs.total != '0' && needs.mutants-incremental-plan.outputs.authorized == 'true'
     runs-on: ubuntu-latest
     # 75, raised from 45 on 2026-08-07. Unlike the full sweep's 240, this one
     # is **not** measured — no recent PR has produced enough in-diff mutants to
@@ -1394,6 +1462,8 @@ jobs:
           - 5432:5432
     strategy:
       fail-fast: false # a survivor in one shard must not cancel the others
+      # The pilot's concurrency (scripts/mutants/allowance.py MAX_PARALLEL).
+      max-parallel: 4
       # Planned from the diff's mutants (mutants-incremental-plan): as many
       # shards per crate as its count needs, none for a crate with none.
       # Dealt round-robin (`--sharding round-robin` below) since 2026-10-14,
@@ -1761,7 +1831,7 @@ jobs:
   mutants-incremental:
     name: "Mutation Testing (incremental)"
     needs: [mutants-incremental-plan, mutants-incremental-shard]
-    if: always() && github.event_name == 'pull_request'
+    if: always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_head != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1794,9 +1864,12 @@ jobs:
       # name. A diff the plan found no mutants in passes with no shards.
       - name: Aggregate shard results and gate
         env:
-          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') || inputs.pr_head != '' }}
           PLAN_RESULT: ${{ needs.mutants-incremental-plan.result }}
           PLANNED: ${{ needs.mutants-incremental-plan.outputs.total }}
+          AUTHORIZED: ${{ needs.mutants-incremental-plan.outputs.authorized }}
+          TOKEN: ${{ needs.mutants-incremental-plan.outputs.token }}
+          CEILING: ${{ needs.mutants-incremental-plan.outputs.ceiling_minutes }}
           SHARD_RESULT: ${{ needs.mutants-incremental-shard.result }}
         run: |
           if [ "$LABELLED" != "true" ]; then
@@ -1811,6 +1884,10 @@ jobs:
           if [ "$PLAN_RESULT" != "success" ] || [ ! -f plan/expected.json ]; then
             echo "::error::the mutation plan did not complete (${PLAN_RESULT}): nothing says which mutants this diff selects."
             echo "A plan fails closed when the diff changes something no mutant re-examines; its job summary names it."
+            exit 1
+          fi
+          if [ "$PLANNED" != "0" ] && [ "$AUTHORIZED" != "true" ]; then
+            echo "::error::INCOMPLETE: ${PLANNED} mutant(s) planned, at most ${CEILING} runner-minutes; no shard ran. Not authorized: a dispatch naming token ${TOKEN} runs them, within the hosted allowance (see the plan job's summary)."
             exit 1
           fi
           echo "Planned: ${PLANNED} mutant(s); shard matrix result: ${SHARD_RESULT}"
