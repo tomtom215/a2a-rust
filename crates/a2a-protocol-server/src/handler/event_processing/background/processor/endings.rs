@@ -5,12 +5,98 @@
 //! its webhooks first, durably, and then to its log; and what it leaves owed
 //! when it cannot (adversarial review N06, 2026-11-13).
 
+use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::TaskStatus;
 
 use super::Processor;
+use crate::handler::event_processing::ending::{Written, ending_written};
+use crate::store::{ClaimLost, TerminalStateConflict};
 
 impl Processor<'_> {
+    /// The executor panicked: a task it left running is marked `Failed`,
+    /// unless it is already finished — here, or by another writer.
+    pub(in super::super) async fn executor_panicked(&mut self) {
+        if self.superseded.is_some() || self.last_task.status.state.is_terminal() {
+            return;
+        }
+        let failed_event = crate::handler::event_processing::panic_failure(&mut self.last_task);
+        // The ending's rows are reserved before it is saved, settled by the
+        // state the task is stored in: a stop between the save and the record
+        // leaves rows another replica arms, not a failed task nobody announces.
+        let reservation = self
+            .deps
+            .push
+            .reserve_ending(self.task_id, &failed_event)
+            .await;
+        if reservation
+            .as_ref()
+            .is_some_and(super::super::Reservation::refused)
+        {
+            return;
+        }
+        let task = &self.last_task;
+        let saved = crate::handler::event_processing::persisting(
+            self.deps.limits.store_write_retry,
+            self.deps.metrics,
+            crate::metrics::persistence_operation::FAILED_STATE,
+            || self.deps.task_store.save(task),
+        )
+        .await;
+        // An error is not proof the save did not land: read back, as every
+        // path that writes an ending does (FUP-02). Until R-005 the rows were
+        // released on any error, and a task the store holds as failed was
+        // never announced.
+        let written = match saved {
+            Err(e)
+                if TerminalStateConflict::from_error(&e).is_some()
+                    || ClaimLost::from_error(&e).is_some() =>
+            {
+                Written::NotStored(e)
+            }
+            saved => ending_written(self.deps.task_store, &self.last_task, saved).await,
+        };
+        match written {
+            Written::Stored => {}
+            Written::NotStored(e) => {
+                if let Some(reservation) = reservation {
+                    reservation.release_now().await;
+                }
+                return self.panic_not_saved(&e).await;
+            }
+            // The rows stay, and the worker settles them from the store.
+            Written::Unsettled(e) => return self.panic_not_saved(&e).await,
+        }
+        // Saved: the webhooks hear what the store now holds, and the log
+        // records it. Not before, and not when the save failed, or they would
+        // be told of a state the task is not in (audit D-03).
+        let StreamResponse::StatusUpdate(failed) = failed_event else {
+            return;
+        };
+        self.announce(failed.status, reservation).await;
+    }
+
+    /// A panicked executor's `Failed` status was not saved, or not known to be.
+    async fn panic_not_saved(&mut self, e: &A2aError) {
+        if let Some(conflict) = TerminalStateConflict::from_error(e) {
+            self.supersede(&conflict, None, false).await;
+            return;
+        }
+        if ClaimLost::from_error(e).is_some() {
+            self.lose_claim(None, false).await;
+            return;
+        }
+        trace_error!(
+            task_id = %self.task_id,
+            error = %e,
+            "background processor: task store save failed after executor panic"
+        );
+        self.deps.metrics.on_persistence_error(
+            crate::metrics::persistence_operation::FAILED_STATE,
+            e.metric_label(),
+        );
+    }
+
     /// Tells the task's webhooks how it ended, unless this processor already
     /// did, and records the ending in its log at the next position.
     pub(super) async fn announce(

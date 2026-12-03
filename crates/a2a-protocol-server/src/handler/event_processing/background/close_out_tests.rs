@@ -147,9 +147,9 @@ async fn a_lost_claim_leaves_the_ending_to_the_new_owner() {
 }
 
 /// A push-config store that cannot be read while `down` is set.
-struct Unreadable(
-    crate::push::InMemoryPushConfigStore,
-    std::sync::atomic::AtomicBool,
+pub(super) struct Unreadable(
+    pub(super) crate::push::InMemoryPushConfigStore,
+    pub(super) std::sync::atomic::AtomicBool,
 );
 
 impl crate::push::PushConfigStore for Unreadable {

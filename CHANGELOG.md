@@ -345,6 +345,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the hook ran is answered as after acceptance, without a store's
   refused-before-work signal.
 
+- **Under `Profile::DurableProduction` an event is stored only once its
+  webhook deliveries are in the push outbox** (R-005). The profile promises
+  that a delivery owed is kept (X3-9), and an event whose rows the outbox
+  refused at reservation, or whose push configs could not be read, was
+  stored anyway: its deliveries were left to one attempt from memory, or
+  given up, and a replica that stopped then left a stored event no row owed.
+  Now the background processor and the blocking path try the reservation
+  again until the configs and the outbox answer, holding the task's later
+  events behind it; a shutdown meanwhile stores nothing, as a stopped process
+  would not have (a blocking send is told to retry). A lane's record under
+  the profile reads configs it could not read again. `build()` refuses the
+  profile, when the card promises push, with an outbox that keeps no
+  reservations or a task store with no event log. **Behaviour change:** under
+  the profile an outage of the outbox or the push-config store now stalls a
+  task's progress instead of storing events whose webhooks may never be
+  told. Other profiles are unchanged.
+
+- **A panicked executor's `Failed` status whose save answered an error is
+  read back** (R-005, the FUP-02 decision on the processor's path). Its
+  reserved row was released on any error, so a save that had landed behind
+  a lost reply left a task stored as failed whose webhooks were never told.
+
 - **The claim reaper keeps a task's claim until it knows its ending was
   stored** (FUP-02). Failing a task its replica left running, or canceling a
   parked task whose lease lapsed or whose work was halted, it released the

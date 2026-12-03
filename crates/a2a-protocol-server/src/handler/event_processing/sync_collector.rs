@@ -502,6 +502,18 @@ impl SyncCollector {
             (Ok(queued), Some(_)) => self.push_lanes.reserve(task_id, seq, &queued.event).await,
             _ => None,
         };
+        // Under `DurableProduction`, shut down before the outbox took the
+        // event's rows: not stored (R-005), and the send is told to retry.
+        if reservation
+            .as_ref()
+            .is_some_and(super::background::Reservation::refused)
+        {
+            return Err(ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::internal(
+                    super::super::messaging::SHUTTING_DOWN,
+                ),
+            ));
+        }
         // The store records `seq` with each write, as the background
         // processor's do (`TaskStore::get_with_position`, audit register R69).
         let fold = self.process_event(event, task_id, state);

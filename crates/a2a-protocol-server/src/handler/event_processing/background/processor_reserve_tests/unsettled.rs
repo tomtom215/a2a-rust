@@ -94,6 +94,31 @@ async fn a_processor_holds_no_more_than_the_cap_of_unsettled_reservations() {
     );
 }
 
+/// Under `DurableProduction` the cap does not apply (R-005): an event past it
+/// is reserved for as every event is, since stored unreserved it would have no
+/// row while the outbox takes nothing. What is held stays bounded by the
+/// turn's events.
+#[tokio::test(start_paused = true)]
+async fn under_durable_production_an_event_past_the_cap_is_still_reserved_for() {
+    let rig = Rig::new(TaskState::Working).await;
+    rig.a.keep_unrecorded();
+    let id = TaskId::new("t");
+    let mut run = processor!(rig, id, CancellationToken::new());
+    rig.store.fail_writes(|_| true, false, None);
+    rig.store.unreadable.store(true, SeqCst);
+
+    let past = MAX_UNSETTLED as u64 + 1;
+    for seq in 1..=past {
+        run.handle(Ok(status(seq, TaskState::Working))).await;
+    }
+    assert_eq!(run.unsettled.len(), MAX_UNSETTLED + 1, "held past the cap");
+    assert_eq!(
+        rig.rows().await,
+        MAX_UNSETTLED + 1,
+        "a row reserved for the event past it"
+    );
+}
+
 /// An event the store refused, when the store can say it does not hold it, is
 /// settled at once (its rows released), and one it took though the write
 /// reported a failure is settled at once too (its rows armed): neither waits.

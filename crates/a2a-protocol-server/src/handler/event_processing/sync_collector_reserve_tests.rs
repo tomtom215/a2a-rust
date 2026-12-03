@@ -347,3 +347,105 @@ async fn a_write_whose_acknowledgement_was_lost_still_delivers_its_event() {
     );
     assert_eq!(rig.rows().await, 0);
 }
+
+/// A handler as `DurableProduction` builds its lanes, over `store` and the
+/// outbox `flaky`, with a webhook for task `t`.
+async fn durable_handler(
+    store: &Arc<Stopping>,
+    flaky: &Arc<crate::handler::event_processing::background::reserve_testing::Flaky>,
+) -> Arc<RequestHandler> {
+    let (tx, _seen) = mpsc::unbounded_channel();
+    let handler = RequestHandlerBuilder::new(Idle)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(store) as Arc<dyn TaskStore>)
+        .with_push_sender(Sender::new("a", tx))
+        .with_push_outbox(Arc::clone(flaky) as Arc<dyn PushOutbox>)
+        .with_handler_limits(
+            HandlerLimits::default().with_store_write_retry(Duration::from_secs(1)),
+        )
+        .build()
+        .unwrap();
+    handler.push_lanes.keep_unrecorded();
+    handler
+        .push_config_store
+        .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
+        .await
+        .unwrap();
+    Arc::new(handler)
+}
+
+/// A blocking request on `handler` fed `event` alone, its executor done.
+async fn collect_one(
+    handler: Arc<RequestHandler>,
+    event: StreamResponse,
+) -> crate::error::ServerResult<()> {
+    let (writer, _broadcast, reader) = new_in_memory_queue_with_shared_persistence(
+        DEFAULT_QUEUE_CAPACITY,
+        DEFAULT_MAX_EVENT_SIZE,
+        DEFAULT_WRITE_TIMEOUT,
+    );
+    let writer = writer.collected();
+    writer.write(event).await.unwrap();
+    drop(writer);
+    handler
+        .collect_events(reader, TaskId::new("t"), tokio::spawn(async {}))
+        .await
+        .map(|_| ())
+}
+
+/// Under `DurableProduction` a blocking send's event waits for an outbox that
+/// takes nothing, as the background processor's does (R-005), and a shutdown
+/// during the wait ends the request as refused for shutdown with the event
+/// not stored: no stored event is left that no row owes.
+#[tokio::test(start_paused = true)]
+async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
+    use crate::handler::event_processing::background::reserve_testing::Flaky;
+    use std::sync::atomic::Ordering;
+
+    let store = Stopping::new();
+    store
+        .inner
+        .save(&Task::new(
+            "t",
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Working),
+        ))
+        .await
+        .unwrap();
+    let flaky = Arc::new(Flaky::new(
+        Arc::new(InMemoryPushOutbox::new()) as Arc<dyn PushOutbox>
+    ));
+    flaky.fail_reserve.store(true, Ordering::SeqCst);
+    flaky.fail_record.store(true, Ordering::SeqCst);
+    let handler = durable_handler(&store, &flaky).await;
+    let running = tokio::spawn(collect_one(
+        Arc::clone(&handler),
+        status(TaskState::Completed),
+    ));
+    let stored = || async {
+        store
+            .inner
+            .get(&TaskId::new("t"))
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .state
+    };
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(stored().await, TaskState::Working, "stored with no row");
+    handler.in_flight.shutdown_token().cancel();
+    let answered = tokio::time::timeout(Duration::from_mins(1), running)
+        .await
+        .expect("the request went on waiting after the shutdown")
+        .unwrap();
+    assert!(
+        matches!(
+            &answered,
+            Err(crate::error::ServerError::Protocol(e))
+                if e.message == crate::handler::messaging::SHUTTING_DOWN
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(stored().await, TaskState::Working, "stored at shutdown");
+}

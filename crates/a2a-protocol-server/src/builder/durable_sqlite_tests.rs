@@ -202,6 +202,65 @@ async fn push_needs_a_durable_config_store_and_outbox() {
         .expect("durable configs and a durable outbox");
 }
 
+/// An outbox that keeps no reservations cannot keep the profile's promise
+/// that an event is stored only once its deliveries are reserved (R-005),
+/// however durable it is: refused, naming why.
+#[tokio::test]
+async fn push_needs_an_outbox_that_keeps_reservations() {
+    use crate::push::outbox::{ClaimedDelivery, NewDelivery, OutboxFuture, PushOutbox};
+    /// A file-backed outbox that answers no to reservations.
+    struct Unreserving(SqlitePushOutbox);
+    impl PushOutbox for Unreserving {
+        fn durability(&self) -> crate::store::Durability {
+            self.0.durability()
+        }
+        fn record(&self, d: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
+            self.0.record(d, per_webhook)
+        }
+        fn claim<'a>(
+            &'a self,
+            owner: &'a str,
+            max: usize,
+            lease: std::time::Duration,
+        ) -> OutboxFuture<'a, Vec<ClaimedDelivery>> {
+            self.0.claim(owner, max, lease)
+        }
+        fn complete(&self, seq: i64) -> OutboxFuture<'_, ()> {
+            self.0.complete(seq)
+        }
+        fn retry_after<'a>(
+            &'a self,
+            seq: i64,
+            owner: &'a str,
+            after: std::time::Duration,
+        ) -> OutboxFuture<'a, ()> {
+            self.0.retry_after(seq, owner, after)
+        }
+        fn pending(&self) -> OutboxFuture<'_, usize> {
+            self.0.pending()
+        }
+        fn supports_reservations(&self) -> bool {
+            false
+        }
+    }
+    let (db, configs, outbox) = (Db::new(), Db::new(), Db::new());
+    let why = refusal(
+        on_file(&db)
+            .await
+            .with_agent_card(pushing_card())
+            .with_push_sender(crate::push::HttpPushSender::new())
+            .with_push_config_store(
+                TenantAwareSqlitePushConfigStore::new(&configs.url())
+                    .await
+                    .unwrap(),
+            )
+            .with_push_outbox(Arc::new(Unreserving(
+                SqlitePushOutbox::new(&outbox.url()).await.unwrap(),
+            ))),
+    );
+    assert!(why.contains("keeps no reservations"), "{why}");
+}
+
 /// Every SQLite store says whether it is in memory, and each wrapper that
 /// forwards to a task store asks the store it wraps.
 #[tokio::test]

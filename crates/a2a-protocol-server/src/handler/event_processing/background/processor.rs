@@ -158,60 +158,6 @@ impl<'a> Processor<'a> {
         self.announce(status, None).await;
     }
 
-    /// The executor panicked: a task it left running is marked `Failed`,
-    /// unless it is already finished — here, or by another writer.
-    pub(super) async fn executor_panicked(&mut self) {
-        if self.superseded.is_some() || self.last_task.status.state.is_terminal() {
-            return;
-        }
-        let failed_event = super::super::panic_failure(&mut self.last_task);
-        // The ending's rows are reserved before it is saved, settled by the
-        // state the task is stored in: a stop between the save and the record
-        // leaves rows another replica arms, not a failed task nobody announces.
-        let reservation = self
-            .deps
-            .push
-            .reserve_ending(self.task_id, &failed_event)
-            .await;
-        let task = &self.last_task;
-        let saved = super::super::persisting(
-            self.deps.limits.store_write_retry,
-            self.deps.metrics,
-            crate::metrics::persistence_operation::FAILED_STATE,
-            || self.deps.task_store.save(task),
-        );
-        if let Err(e) = saved.await {
-            if let Some(reservation) = reservation {
-                reservation.release_now().await;
-            }
-            if let Some(conflict) = TerminalStateConflict::from_error(&e) {
-                self.supersede(&conflict, None, false).await;
-                return;
-            }
-            if crate::store::ClaimLost::from_error(&e).is_some() {
-                self.lose_claim(None, false).await;
-                return;
-            }
-            trace_error!(
-                task_id = %self.task_id,
-                error = %e,
-                "background processor: task store save failed after executor panic"
-            );
-            self.deps.metrics.on_persistence_error(
-                crate::metrics::persistence_operation::FAILED_STATE,
-                e.metric_label(),
-            );
-            return;
-        }
-        // Saved: the webhooks hear what the store now holds, and the log
-        // records it. Not before, and not when the save failed, or they would
-        // be told of a state the task is not in (audit D-03).
-        let StreamResponse::StatusUpdate(failed) = failed_event else {
-            return;
-        };
-        self.announce(failed.status, reservation).await;
-    }
-
     /// Folds one event from the persistence channel.
     pub(super) async fn handle(&mut self, event: A2aResult<StreamEvent>) {
         let seq = event.as_ref().ok().and_then(|e| e.seq);
@@ -240,6 +186,12 @@ impl<'a> Processor<'a> {
         // worker settles from the store, rather than a stored event with no
         // delivery (audit H14).
         let reservation = self.reserve(&event, seq).await;
+        if reservation.as_ref().is_some_and(Reservation::refused) {
+            // Shut down before the outbox took the event's rows, under
+            // `DurableProduction`: not stored, as a stopped process would not
+            // have stored it (R-005).
+            return;
+        }
 
         // A terminal event is recorded *after* the store rules on it, so the
         // log holds the verdict; everything else is recorded first, as it
@@ -346,14 +298,18 @@ impl<'a> Processor<'a> {
     }
 
     /// Reserves `event`'s push rows in the outbox, unless it has no position
-    /// or too many reservations are unsettled already.
+    /// or too many reservations are unsettled already. Under
+    /// `DurableProduction` an event is never left to the lane (R-005), so the
+    /// cap does not apply: what is unsettled is bounded by the turn's events.
     async fn reserve(
         &self,
         event: &A2aResult<StreamEvent>,
         seq: Option<u64>,
     ) -> Option<Reservation> {
         match (event, seq) {
-            (Ok(queued), Some(_)) if self.unsettled.len() < MAX_UNSETTLED => {
+            (Ok(queued), Some(_))
+                if self.unsettled.len() < MAX_UNSETTLED || self.deps.push.keeps_unrecorded() =>
+            {
                 self.deps
                     .push
                     .reserve(self.task_id, seq, &queued.event)

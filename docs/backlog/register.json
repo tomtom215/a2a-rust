@@ -9433,6 +9433,71 @@
   "note": "Raised by the outside review of e82bc9a0 (FUP-02). One decision, ending_written, now settles every ending write for CancelTask, Reaper::fail and the parked and halted passes; the reaper keeps its claim on anything but a stored status."
  },
  {
+  "id": "ENG07-D13",
+  "aliases": [
+   "R-005"
+  ],
+  "title": "Under DurableProduction an event whose push rows the outbox refused at reservation, or whose configs could not be read, was stored anyway: its deliveries were left to one attempt from memory or given up, and a stopped replica left a stored event no row owed",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/reservation.rs",
+    "anchor": "async fn reserve_at("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/builder/durable.rs",
+    "anchor": "fn check_durable_push("
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "d9b2ac11",
+   "date": "2026-12-03",
+   "by": "processor_reserve_tests/durable.rs, 4 of 5 failing first (the fifth a guard), push_delivery/tests/config_list.rs's kept-record test failing first (0 deliveries), and durable_stores.rs failing first on a SQLite file and on PostgreSQL (stored with no row in the outbox); green after with the server crate's library suite on SQLite and PostgreSQL; 10 hand-applied mutants killed"
+  },
+  "verification": "executed",
+  "note": "Reopens X3-9's durability half (outside review R-005). An event is stored only once its rows are reserved: configs unread and an outbox refusing are tried again until they answer, a shutdown stores nothing, and build() refuses the profile with an outbox that keeps no reservations or a task store with no event log. Behaviour change for the maintainer to confirm: an outbox or config-store outage stalls the task under the profile.",
+  "remains": "The outbox's per-webhook bound still drops non-ending rows past push_queue_capacity and counts that Durable (Ok(dropped)), and a lane still drops a queued recording job at capacity: both R-004's admission/quota policy, a maintainer decision. Without the unsettled cap under the profile, unsettled reservations are bounded by the turn's events only. The blocking path's lane batch for events reserved as having no webhook is unchanged."
+ },
+ {
+  "id": "ENG07-D14",
+  "aliases": [],
+  "title": "A panicked executor's Failed status whose save answered an error released its reserved push row without reading the task back: a save that landed behind a lost reply left a task stored as failed that was never announced",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor/endings.rs",
+    "anchor": "pub(in super::super) async fn executor_panicked("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/durable.rs",
+    "name": "a_failed_status_whose_save_reply_was_lost_is_announced"
+   }
+  },
+  "last_verified": {
+   "commit": "d9b2ac11",
+   "date": "2026-12-03",
+   "by": "its test failing first (no delivery within 15 minutes of paused time), passing after"
+  },
+  "verification": "executed",
+  "note": "Found while tracing R-005: the FUP-02 defect on the processor's path. The save is now settled by ending_written, as CancelTask and the reaper settle theirs; a conflict or a lost claim still releases the row."
+ },
+ {
   "id": "X3-8",
   "aliases": [],
   "title": "scripts/run_postgres_suites.py named a #[path]-included test file by its file name (store::task_store::parked_tests), so its filter matched nothing and the PostgreSQL job refused it as running no test",
@@ -9485,7 +9550,7 @@
    "by": "its test, failing first (left: None); the killed-replica outbox test 0 of 128 under load after, 2 of 32 before"
   },
   "verification": "executed",
-  "note": "Found 2026-11-29 by sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id failing 2 of 32 runs under 16 parallel jobs: the ending sent twice, once without an id. Each row is now delivered from memory under its own id. Approved 2026-11-29 with the condition that stable identity is not durability: under DurableProduction the lane records refused rows again until the outbox takes them (faults::a_refused_delivery_is_recorded_again_under_its_id_when_kept, failing first; bounded by shutdown, a_kept_delivery_does_not_hold_the_lane_past_shutdown); an ending refused keeps its claim for the reaper, under its derived id. Distinct events: v4 ids, and the derived ids' collision test (ids::a_derived_id_is_the_rows_and_only_the_rows)."
+  "note": "Found 2026-11-29 by sqlite_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id failing 2 of 32 runs under 16 parallel jobs: the ending sent twice, once without an id. Each row is now delivered from memory under its own id. Approved 2026-11-29 with the condition that stable identity is not durability: under DurableProduction the lane records refused rows again until the outbox takes them (faults::a_refused_delivery_is_recorded_again_under_its_id_when_kept, failing first; bounded by shutdown, a_kept_delivery_does_not_hold_the_lane_past_shutdown); an ending refused keeps its claim for the reaper, under its derived id. Distinct events: v4 ids, and the derived ids' collision test (ids::a_derived_id_is_the_rows_and_only_the_rows). Reopened in part 2026-12-03 by the outside review (R-005): rows refused at reservation, and configs unread, still left stored events owed only by memory under the profile; see ENG07-D13."
  },
  {
   "aliases": [],

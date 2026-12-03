@@ -186,8 +186,8 @@ impl PushLanes {
         }
     }
 
-    /// Whether [`keep_unrecorded`](Self::keep_unrecorded) was set.
-    #[cfg(all(test, feature = "sqlite"))]
+    /// Whether [`keep_unrecorded`](Self::keep_unrecorded) was set: an event is
+    /// then stored only once its deliveries are reserved (R-005).
     pub fn keeps_unrecorded(&self) -> bool {
         self.0
             .as_ref()

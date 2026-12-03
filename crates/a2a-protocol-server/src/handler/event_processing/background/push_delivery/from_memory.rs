@@ -57,8 +57,8 @@ pub(super) async fn deliver(
 
 /// The first wait, and the longest, between two attempts to record rows the
 /// outbox refused.
-const RECORD_AGAIN_FIRST: std::time::Duration = std::time::Duration::from_millis(100);
-const RECORD_AGAIN_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const RECORD_AGAIN_FIRST: std::time::Duration = std::time::Duration::from_millis(100);
+pub(super) const RECORD_AGAIN_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Records `rows` again, the same rows and so the same delivery ids, until
 /// the outbox takes them, or the handler shuts down (X3-9). The lane waits

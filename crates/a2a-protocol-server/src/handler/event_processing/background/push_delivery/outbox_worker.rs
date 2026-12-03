@@ -107,7 +107,20 @@ pub async fn record(
     let keep = lanes
         .keep_unrecorded
         .load(std::sync::atomic::Ordering::Acquire);
-    record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh, keep).await
+    let mut wait = super::from_memory::RECORD_AGAIN_FIRST;
+    loop {
+        let recorded = record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh, keep).await;
+        // Under `keep_unrecorded` configs that could not be read are read
+        // again: the task may have webhooks, and they are owed (R-005).
+        if !keep || !matches!(recorded, Recorded::ConfigsUnread) {
+            return recorded;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = lanes.shutdown.cancelled() => return recorded,
+        }
+        wait = (wait * 2).min(super::from_memory::RECORD_AGAIN_MAX);
+    }
 }
 
 /// Records `event`, a task's ending that no queued event carried, under

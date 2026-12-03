@@ -266,7 +266,24 @@ impl RequestHandlerBuilder {
                 &format!("{promised} a delivery owed when the process stops is never made"),
                 "Use SqlitePushOutbox over a file or PostgresPushOutbox",
             )),
-            Some(_) => Ok(()),
+            // An event is stored only once its deliveries are reserved
+            // (R-005): an outbox that keeps no reservations, or a task store
+            // with no event log to settle one from, would leave a stored event
+            // that no row owes.
+            Some(o) if !o.supports_reservations() => Err(ServerError::Config(format!(
+                "the durable-production profile: {promised} the push outbox keeps no \
+                 reservations (PushOutbox::supports_reservations), so an event could be \
+                 stored before its deliveries are recorded and lost with the process. Use \
+                 SqlitePushOutbox or PostgresPushOutbox"
+            ))),
+            Some(_) => match &self.task_store {
+                Some(store) if !store.supports_event_log() => Err(ServerError::Config(format!(
+                    "the durable-production profile: {promised} the task store keeps no \
+                     event log (TaskStore::supports_event_log), which is what a push \
+                     reservation is settled from. Use SqliteTaskStore or PostgresTaskStore"
+                ))),
+                _ => Ok(()),
+            },
         }
     }
 
