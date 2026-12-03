@@ -404,6 +404,8 @@ injection_for() {
             echo "string_joins" ;;
         *"check_backlog.py"*)
             echo "backlog" ;;
+        *"check_dropped_serve.py"*)
+            echo "dropped_serve" ;;
         *"check_workflow_downloads.py"*)
             echo "workflow_downloads" ;;
         *"check_leg_reports.py"*)
@@ -619,6 +621,7 @@ expected_marker() {
         net_copies)       echo "\`truthy\` differs between the client's and the server's copy" ;;
         string_joins)     echo "a string joined without its continuation" ;;
         backlog)          echo "the id is not unique" ;;
+        dropped_serve)    echo "a spawned serve_with_shutdown whose report is dropped" ;;
         workflow_downloads) echo "D1 download without the verified helper" ;;
         leg_reports)      echo "a report of commit '0000000000000000000000000000000000000000'" ;;
         # The self-test's own line for the mutant it must skip. It reads
@@ -783,6 +786,13 @@ if len(rows) < 2 or rows[0]["id"] == rows[1]["id"]:
 rows[1]["id"] = rows[0]["id"]
 p.write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 PY
+            ;;
+        # The README's quick start as it was until 2026-11-29 (DVX-01): the
+        # server spawned and its `ServeReport` dropped with the handle.
+        dropped_serve)
+            local f=README.md
+            note_touched "$f"
+            printf '\n```rust,ignore\ntokio::spawn(server.serve_with_shutdown(listener, shutdown));\n```\n' >> "$f"
             ;;
         # One of the five strings found on 2026-11-29, rejoined as it was:
         # anchored on its continuation so a reworded message aborts here.
