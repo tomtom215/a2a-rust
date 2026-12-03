@@ -335,6 +335,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses the cancel before any change, as `Overloaded`; other profiles go
   on and, as without a claim store, tell the ending of a task parked between
   turns themselves.
+  The record is a claim renewed while the cancel holds it, as a turn's is,
+  and the cancel's status write is fenced by it: a hook slower than the
+  claim's time to live no longer loses the task to the reaper or to another
+  owner, and a cancel whose claim was taken over meanwhile changes nothing
+  the new owner holds (until now it wrote `canceled` over the new owner's
+  turn). A read that fails after the hook keeps the record; a read that fails
+  after the cancel's write answers the status written; and every error after
+  the hook ran is answered as after acceptance, without a store's
+  refused-before-work signal.
 
 - **The claim reaper changes only the lease grant it read** (R-032). Its
   commit point expired a parked task's lease by deadline alone, and its

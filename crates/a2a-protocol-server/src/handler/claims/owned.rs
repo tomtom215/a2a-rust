@@ -89,30 +89,56 @@ pub enum UnrecordedEnding {
     Proceed,
 }
 
-/// What [`TurnClaims::mark_ending_owed`] found.
+/// What [`TurnClaims::owe_ending`] found.
 pub enum OwedMarker {
-    /// Taken: the token of the claim row that records the ending as owed.
-    Taken(String),
+    /// Taken: the claim that records the ending as owed.
+    Taken(OwedEnding),
     /// Another holder has the task's claim, and with it the ending.
     Held,
     /// The claim store did not answer: nothing records the ending.
     Unavailable,
 }
 
+/// A claim taken as the record that a task's ending is owed, by a writer
+/// that is not a turn (an unattended `CancelTask`). It is renewed while it
+/// is held, as a turn's is, so a slow writer keeps it past its time to
+/// live; and the writer's task writes are fenced by it
+/// ([`fenced`](Self::fenced)), so a writer whose claim was taken over
+/// meanwhile changes nothing the new owner holds (FUP-03). Holding it is
+/// not proof of owning the task: the fence is.
+///
+/// Dropped, it is kept: no longer renewed, its row goes stale, and the
+/// reaper's `finish_ended` completes an ended task's ending and ends or
+/// leaves a task that did not end as it does any task no turn runs. Only
+/// [`release`](Self::release) lets it go, once the ending is told or the
+/// task is known not to have ended.
+pub struct OwedEnding {
+    claim: TurnClaim,
+    partition: String,
+}
+
+impl OwedEnding {
+    /// Runs `write` fenced by this claim: a store refuses its task writes
+    /// once the claim is another owner's.
+    pub(crate) async fn fenced<F: std::future::Future>(&self, write: F) -> F::Output {
+        crate::store::tenant::TenantContext::scope_partition(
+            &self.partition,
+            &self.claim.token,
+            write,
+        )
+        .await
+    }
+
+    /// The ending is told, or the task did not end: the claim is released.
+    pub(crate) async fn release(self) {
+        self.claim.release_now().await;
+    }
+}
+
 impl TurnClaims {
-    /// Takes a claim on `task_id` that nothing renews and no turn holds, as
-    /// the record that its ending is owed, before something other than a
-    /// turn writes that ending and tells it (an unattended `CancelTask`,
-    /// ENG07-D4: taken before its terminal write, so no step lies between
-    /// the write and the record). Held, it also shows that no turn held the
-    /// task's claim when it was taken. Told,
-    /// the caller hands the token to [`ending_told`](Self::ending_told); not
-    /// told, it keeps the row, which goes stale after the time to live, and
-    /// the reaper's `finish_ended` completes the ending, as it does for a
-    /// turn that kept its claim for repair. [`OwedMarker::Held`] when another
-    /// holder owes the ending; [`OwedMarker::Unavailable`] when the store
-    /// could not be asked, so nothing records the ending (R-008).
-    pub(crate) async fn mark_ending_owed(&self, task_id: &TaskId) -> OwedMarker {
+    /// Claims `task_id` in this request's partition with a new token: the
+    /// token when taken.
+    async fn take_row(&self, task_id: &TaskId) -> Result<Option<String>, ()> {
         let token = uuid::Uuid::new_v4().to_string();
         match self
             .store
@@ -125,18 +151,44 @@ impl TurnClaims {
             )
             .await
         {
-            Ok(true) => OwedMarker::Taken(token),
-            Ok(false) => OwedMarker::Held,
+            Ok(true) => Ok(Some(token)),
+            Ok(false) => Ok(None),
             Err(_e) => {
                 trace_warn!(task_id = %task_id, error = %_e, "the record that a task's ending is owed was not taken");
-                OwedMarker::Unavailable
+                Err(())
             }
         }
     }
 
-    /// The ending [`mark_ending_owed`](Self::mark_ending_owed) recorded as
-    /// owed was told: its marker is released.
-    pub(crate) async fn ending_told(&self, token: &str) {
-        release(self, token).await;
+    /// Takes a claim on `task_id` that no turn holds, as the record that its
+    /// ending is owed, before something other than a turn writes that
+    /// ending and tells it (an unattended `CancelTask`, ENG07-D4: taken
+    /// before its hook and its terminal write, R-008). Taken, it also shows
+    /// that no turn held the task's claim. [`OwedMarker::Held`] when another
+    /// holder owes the ending; [`OwedMarker::Unavailable`] when the store
+    /// could not be asked, so nothing records the ending.
+    pub(crate) async fn owe_ending(self: &Arc<Self>, task_id: &TaskId) -> OwedMarker {
+        let started = Instant::now();
+        let partition = crate::store::tenant::TenantContext::partition();
+        match self.take_row(task_id).await {
+            Ok(Some(token)) => {
+                register(self, &partition, task_id, &token, started, None);
+                let claim = TurnClaim {
+                    claims: Arc::clone(self),
+                    token,
+                    keep: AtomicBool::new(true),
+                };
+                OwedMarker::Taken(OwedEnding { claim, partition })
+            }
+            Ok(None) => OwedMarker::Held,
+            Err(()) => OwedMarker::Unavailable,
+        }
+    }
+
+    /// Leaves a claim row on an ended task whose turn claim shutdown has
+    /// just released, as the record that its ending is owed: not renewed,
+    /// it goes stale and the reaper completes the ending.
+    pub(crate) async fn mark_ending_owed(&self, task_id: &TaskId) {
+        let _ = self.take_row(task_id).await;
     }
 }
