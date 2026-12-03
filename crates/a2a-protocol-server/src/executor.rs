@@ -123,7 +123,12 @@ pub trait AgentExecutor: Send + Sync + 'static {
     ///
     /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if an
     /// override fails to release what the task holds. The default
-    /// implementation does not return an error.
+    /// implementation does not return an error. An error does not undo the
+    /// cancel: the token has already fired, so the task is still ended
+    /// `Canceled` (or as the shutdown's failure), once, and `CancelTask`
+    /// then returns the error to its caller. To refuse a cancel, refuse the
+    /// `CancelTask` call in a [`ServerInterceptor`](crate::ServerInterceptor)
+    /// before the handler acts on it.
     ///
     /// [`RequestContext::cancellation_token`]: crate::request_context::RequestContext::cancellation_token
     fn cancel<'a>(

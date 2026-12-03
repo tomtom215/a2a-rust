@@ -321,6 +321,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A cancel whose executor hook fails still ends the task** (R-011). The
+  handler fires the task's cancellation token before it runs
+  `AgentExecutor::cancel`; when that hook returned an error without writing
+  a terminal state, nothing else did, so the turn was stopped while its
+  streams ended without a final event and the store kept the task
+  `Working`. The `Canceled` status (cause `cancel-requested`) is now written
+  after a failed hook as after a successful one, the store is settled, and
+  `CancelTask` still returns the hook's error. The same holds for a halt.
+  Compatibility: a hook can no longer keep a task running by returning an
+  error, which it never could reliably (its token had already fired);
+  refuse a cancel in a `ServerInterceptor`. Not changed: there is no
+  pre-signal refusal hook, and `CancelTask` puts no time bound on the hook
+  (the reaper does).
+
 - **A delegation no longer sends a lost continuation again to an agent not
   known to deduplicate it** (R-013). A continuation of a handed-back child
   whose send failed was sent again after any error but a halt; when the

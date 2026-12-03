@@ -109,8 +109,8 @@ impl RequestHandler {
                         task_id.clone(),
                         task.context_id.0.clone(),
                     )
-                    // The cancel's own call context, not the send's: an executor
-                    // refusing a cancel needs to know who is asking to cancel.
+                    // The cancel's own call context, not the send's: a hook
+                    // releasing what the task holds may need to know who asked.
                     .with_call_context(self.executor_call_context(&call_ctx));
 
                     // Use a non-registering writer: if a live queue exists (an in-flight
@@ -130,107 +130,117 @@ impl RequestHandler {
                         std::sync::Arc::new(asked),
                     );
                     // The token is fired and the cancel recorded: the hook's
-                    // error follows work, and proves no refusal before it (R-012).
-                    writer
-                        .cancel_with(self.executor.as_ref(), &ctx)
-                        .await
-                        .map_err(|e| crate::error::ServerError::from(e).after_acceptance())?;
+                    // error follows work, and proves no refusal before it
+                    // (R-012). Nor does it undo the cancel: the task is ended
+                    // as after a hook that succeeded, and the error is the
+                    // caller's answer once it is (R-011). Until then it
+                    // returned here, and the task stayed `Working` with its
+                    // executor stopped.
+                    let hooked = writer.cancel_with(self.executor.as_ref(), &ctx).await;
+                    let settled: ServerResult<Task> = async {
+                        // Re-read the task to narrow the TOCTOU window: if the background
+                        // processor completed/failed the task between our initial check and
+                        // now, we must not overwrite the terminal state with Canceled. A
+                        // re-read of Canceled is NOT that race — it means the cancel event
+                        // the executor just emitted already persisted, i.e. success.
+                        let current = self
+                            .task_store
+                            .get(&task_id)
+                            .await?
+                            .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+                        if current.status.state == a2a_protocol_types::task::TaskState::Canceled {
+                            return Ok(current);
+                        }
+                        if current.status.state.is_terminal() {
+                            return Err(ServerError::TaskNotCancelable(task_id));
+                        }
 
-                    // Re-read the task to narrow the TOCTOU window: if the background
-                    // processor completed/failed the task between our initial check and
-                    // now, we must not overwrite the terminal state with Canceled. A
-                    // re-read of Canceled is NOT that race — it means the cancel event
-                    // the executor just emitted already persisted, i.e. success.
-                    let current = self
-                        .task_store
-                        .get(&task_id)
-                        .await?
-                        .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
-                    if current.status.state == a2a_protocol_types::task::TaskState::Canceled {
-                        return Ok(current);
-                    }
-                    if current.status.state.is_terminal() {
-                        return Err(ServerError::TaskNotCancelable(task_id));
-                    }
+                        let mut updated = current;
+                        updated.status = TaskStatus::with_timestamp(TaskState::Canceled);
+                        crate::handler::cancel_cause::stamp_status(
+                            &mut updated.status,
+                            &updated.id,
+                            &updated.context_id,
+                            Some(a2a_protocol_types::cancel_cause::CancelCause::CancelRequested),
+                        );
+                        // The re-read above narrows the window; this closes it. The store
+                        // refuses to move a terminal task (`store::terminal`), so a task
+                        // that finished between the re-read and this write — on this
+                        // replica or another — keeps its state, and the caller is told
+                        // the truth: it was not cancelable.
+                        //
+                        // The status alone, not the snapshot (release audit F6): the
+                        // snapshot is as old as the re-read, and writing it back with
+                        // `save` erased whatever another replica appended meanwhile —
+                        // a history message, an artifact part. Every shipped store's
+                        // delta keeps the terminal-state refusal.
+                        // No turn runs it here: claim it before the write, as
+                        // the record that its ending is owed. Held, it also says
+                        // no turn runs it anywhere (a turn holds its claim). Taken
+                        // after the write, an error or a kill between the two left
+                        // an ended task with nothing saying so (ENG07-D4, the
+                        // review of 2026-11-29). A stale one behind a task that
+                        // never ended (killed before the write) is the reaper's,
+                        // as a dead turn's claim is.
+                        let marker = match (&self.turn_claims, runs_here) {
+                            (Some(claims), false) => claims.mark_ending_owed(&task_id).await,
+                            _ => None,
+                        };
+                        if let Err(e) = self.task_store.save_status_delta(&updated).await {
+                            if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
+                                claims.ending_told(token).await;
+                            }
+                            return Err(
+                                match crate::store::TerminalStateConflict::from_error(&e) {
+                                    Some(_) => ServerError::TaskNotCancelable(task_id),
+                                    None => e.into(),
+                                },
+                            );
+                        }
+                        let remote = if runs_here {
+                            None
+                        } else if marker.is_some() {
+                            // Ours: no live claim was held by any turn.
+                            self.publish_cancel(&task_id).await;
+                            Some(RemoteTurn::None)
+                        } else {
+                            self.publish_cancel(&task_id).await;
+                            Some(self.request_remote_cancel(&task_id).await)
+                        };
+                        // Re-read to return the authoritative final state.
+                        let final_task = self
+                            .task_store
+                            .get(&task_id)
+                            .await?
+                            .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
 
-                    let mut updated = current;
-                    updated.status = TaskStatus::with_timestamp(TaskState::Canceled);
-                    crate::handler::cancel_cause::stamp_status(
-                        &mut updated.status,
-                        &updated.id,
-                        &updated.context_id,
-                        Some(a2a_protocol_types::cancel_cause::CancelCause::CancelRequested),
-                    );
-                    // The re-read above narrows the window; this closes it. The store
-                    // refuses to move a terminal task (`store::terminal`), so a task
-                    // that finished between the re-read and this write — on this
-                    // replica or another — keeps its state, and the caller is told
-                    // the truth: it was not cancelable.
-                    //
-                    // The status alone, not the snapshot (release audit F6): the
-                    // snapshot is as old as the re-read, and writing it back with
-                    // `save` erased whatever another replica appended meanwhile —
-                    // a history message, an artifact part. Every shipped store's
-                    // delta keeps the terminal-state refusal.
-                    // No turn runs it here: claim it before the write, as
-                    // the record that its ending is owed. Held, it also says
-                    // no turn runs it anywhere (a turn holds its claim). Taken
-                    // after the write, an error or a kill between the two left
-                    // an ended task with nothing saying so (ENG07-D4, the
-                    // review of 2026-11-29). A stale one behind a task that
-                    // never ended (killed before the write) is the reaper's,
-                    // as a dead turn's claim is.
-                    let marker = match (&self.turn_claims, runs_here) {
-                        (Some(claims), false) => claims.mark_ending_owed(&task_id).await,
-                        _ => None,
-                    };
-                    if let Err(e) = self.task_store.save_status_delta(&updated).await {
-                        if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
+                        // No turn runs the task anywhere (it was parked, or its
+                        // replica is gone), so no processor will tell its webhooks
+                        // or its log that it ended: this cancel does, so a
+                        // subscriber on another replica wakes at the append instead
+                        // of at its next poll (COR-02, E-F25). Without a claim
+                        // store only a task parked between turns is known to be
+                        // unattended. A turn running elsewhere tells them itself.
+                        let unattended = match remote {
+                            Some(RemoteTurn::None) => true,
+                            Some(RemoteTurn::Unknown) => {
+                                self.turn_claims.is_none() && task.status.state.is_interrupted()
+                            }
+                            Some(RemoteTurn::Running) | None => false,
+                        };
+                        if unattended && final_task.status.state == TaskState::Canceled {
+                            self.announce_cancel(&final_task, marker).await;
+                        } else if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
                             claims.ending_told(token).await;
                         }
-                        return Err(match crate::store::TerminalStateConflict::from_error(&e) {
-                            Some(_) => ServerError::TaskNotCancelable(task_id),
-                            None => e.into(),
-                        });
-                    }
-                    let remote = if runs_here {
-                        None
-                    } else if marker.is_some() {
-                        // Ours: no live claim was held by any turn.
-                        self.publish_cancel(&task_id).await;
-                        Some(RemoteTurn::None)
-                    } else {
-                        self.publish_cancel(&task_id).await;
-                        Some(self.request_remote_cancel(&task_id).await)
-                    };
-                    // Re-read to return the authoritative final state.
-                    let final_task = self
-                        .task_store
-                        .get(&task_id)
-                        .await?
-                        .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
 
-                    // No turn runs the task anywhere (it was parked, or its
-                    // replica is gone), so no processor will tell its webhooks
-                    // or its log that it ended: this cancel does, so a
-                    // subscriber on another replica wakes at the append instead
-                    // of at its next poll (COR-02, E-F25). Without a claim
-                    // store only a task parked between turns is known to be
-                    // unattended. A turn running elsewhere tells them itself.
-                    let unattended = match remote {
-                        Some(RemoteTurn::None) => true,
-                        Some(RemoteTurn::Unknown) => {
-                            self.turn_claims.is_none() && task.status.state.is_interrupted()
-                        }
-                        Some(RemoteTurn::Running) | None => false,
-                    };
-                    if unattended && final_task.status.state == TaskState::Canceled {
-                        self.announce_cancel(&final_task, marker).await;
-                    } else if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
-                        claims.ending_told(token).await;
+                        Ok(final_task)
                     }
-
-                    Ok(final_task)
+                    .await;
+                    match (hooked, settled) {
+                        (Err(e), Ok(_)) => Err(ServerError::from(e).after_acceptance()),
+                        (_, settled) => settled,
+                    }
                 }
                 .await;
                 call.finish(result).await
