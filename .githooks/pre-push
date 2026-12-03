@@ -82,7 +82,12 @@ case "${PREFLIGHT_TIER:-quick}" in
         ;;
 esac
 
-if ! "$PREFLIGHT" "${ARGS[@]}"; then
+# Its own verdict file, as the pre-commit hook's: the push's quick tier must
+# not delete the latest verdict a longer run left (on 2026-12-03 it deleted a
+# default-tier PASS). Every run's sealed record is kept under
+# target/preflight/runs/ either way.
+if ! PREFLIGHT_VERDICT="${PREFLIGHT_VERDICT:-$REPO_ROOT/target/preflight/pre-push-${HEAD_SHA:0:12}-$$.json}" \
+    "$PREFLIGHT" "${ARGS[@]}"; then
     cat >&2 <<'EOF'
 
 pre-push: a CI gate fails on this tree. Push blocked.

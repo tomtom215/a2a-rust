@@ -363,7 +363,8 @@ jobs:
       # the incremental plan selects what a change can weaken and binds every
       # shard to one manifest (R-035, test_scope.py runs mutants.yml's own
       # steps), and the sweep's accounting never passes a partial sweep
-      # (R-014).
+      # (R-014). Every preflight run seals its own record, which no later
+      # run, quick tier or hook can delete or write (test_preflight_record.py).
       - name: Local verification refuses what it did not check
         run: |
           python3 scripts/ci/test_pre_push.py
@@ -371,6 +372,8 @@ jobs:
           python3 scripts/ci/test_pre_commit.py
           python3 scripts/ci/test_preflight_toolchain.py
           python3 scripts/ci/test_preflight_legs.py
+          python3 scripts/ci/test_preflight_record.py
+          python3 scripts/lib/preflight_record.py --self-test
           python3 scripts/lib/nextest_counts.py --self-test
           python3 scripts/lib/source_identity.py --self-test
           python3 scripts/lib/target_cfg.py --self-test

@@ -69,7 +69,9 @@ one written with a line.
 A preflight run's result is its verdict file, `target/preflight/verdict.json` (or `$PREFLIGHT_VERDICT`), not
 its terminal output: deleted when a run starts, written when it ends, naming the run's invocation id, HEAD
 and a fingerprint of what is uncommitted, and INVALID (exit 3) if the source changed under it. Read that, not
-a log a pipe or an earlier run may have shaped. For a targeted mutation check of a diff,
+a log a pipe or an earlier run may have shaped. That file is only the latest run's, and a later run deletes
+it: the run's own sealed record, verdict and evidence, is `target/preflight/runs/<invocation>/` (named when
+the run starts), and `python3 scripts/lib/preflight_record.py check DIR` verifies it. For a targeted mutation check of a diff,
 `scripts/mutants/local.py --diff D --crate C` runs the gate's own command in resumable shards, checks free
 disk before each, and accounts for every mutant the diff selects.
 

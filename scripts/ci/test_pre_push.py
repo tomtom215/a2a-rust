@@ -15,6 +15,8 @@ git writes on the hook's stdin:
   multi_mixed    two refs, one not HEAD: refused
   deletion       only a ref deleted: nothing to check, exit 0
   gates_fail     the stub fails: the push is blocked, exit 1
+  own_verdict    the gates write a verdict file of their own, not the latest
+                 verdict a longer run left (target/preflight/verdict.json)
 
 Usage: scripts/ci/test_pre_push.py          (exit 0 all pass, 1 a failure)
 """
@@ -45,9 +47,9 @@ def repo(tmp: Path, gates_exit: int) -> Path:
     git(r, "config", "user.name", "t")
     (r / "scripts").mkdir()
     stub = r / "scripts" / "preflight.sh"
-    stub.write_text(f"#!/usr/bin/env bash\necho ran >> \"$(dirname \"$0\")/../.ran\"\nexit {gates_exit}\n")
+    stub.write_text(f"#!/usr/bin/env bash\necho ran >> \"$(dirname \"$0\")/../.ran\"\necho \"${{PREFLIGHT_VERDICT:-}}\" >> \"$(dirname \"$0\")/../.verdicts\"\nexit {gates_exit}\n")
     stub.chmod(0o755)
-    (r / ".gitignore").write_text(".ran\n")
+    (r / ".gitignore").write_text(".ran\n.verdicts\n")
     (r / "a").write_text("1\n")
     git(r, "add", "-A")
     git(r, "commit", "-q", "-m", "one")
@@ -79,6 +81,23 @@ def case(name: str, want_exit: int, want_runs: int, setup, gates_exit: int = 0) 
         return ok
 
 
+def own_verdict() -> bool:
+    """The hook names a verdict file for the push's run: preflight's default,
+    target/preflight/verdict.json, is the latest run's, and a push once
+    deleted a default-tier PASS from it (2026-12-03)."""
+    with tempfile.TemporaryDirectory() as t:
+        r = repo(Path(t), 0)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("SKIP_PREFLIGHT", "PREFLIGHT_TIER", "PREFLIGHT_VERDICT")}
+        subprocess.run(["bash", str(HOOK)], cwd=r, input=line(git(r, "rev-parse", "HEAD")),
+                       text=True, capture_output=True, env=env)
+        seen = (r / ".verdicts").read_text().splitlines() if (r / ".verdicts").exists() else []
+        ok = (len(seen) == 1 and seen[0] != "" and "/target/preflight/pre-push-" in seen[0]
+              and not seen[0].endswith("/verdict.json"))
+        print(f"{'ok  ' if ok else 'FAIL'} own_verdict: PREFLIGHT_VERDICT {seen}")
+        return ok
+
+
 def line(sha: str, ref: str = "refs/heads/b") -> str:
     return f"{ref} {sha} {ref} {ZERO}\n"
 
@@ -105,6 +124,7 @@ def main() -> int:
         case("multi_mixed", 1, 0, lambda _r, h, p: line(h) + line(p, "refs/heads/c")),
         case("deletion", 0, 0, lambda _r, _h, _p: f"(delete) {ZERO} refs/heads/old {'1' * 40}\n"),
         case("gates_fail", 1, 1, lambda _r, h, _p: line(h), gates_exit=1),
+        own_verdict(),
     ]
     failed = results.count(False)
     print(f"test_pre_push: {len(results) - failed} of {len(results)} passed")
