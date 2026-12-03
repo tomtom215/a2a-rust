@@ -32,7 +32,6 @@
 //! lives next to the conformance tooling.
 
 mod serve;
-mod telemetry;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -489,7 +488,7 @@ fn make_agent_card(
 
 #[tokio::main]
 async fn main() {
-    let _telemetry = telemetry::init();
+    let _telemetry = a2a_example_harness::telemetry::init(env!("CARGO_BIN_NAME"));
     let host = std::env::var("SUT_HOST").unwrap_or_else(|_| "127.0.0.1:9999".into());
     let addr: SocketAddr = host.parse().expect("SUT_HOST must be host:port");
 

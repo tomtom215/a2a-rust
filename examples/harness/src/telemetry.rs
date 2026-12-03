@@ -3,9 +3,9 @@
 
 //! The SDK's telemetry for an example's process, from the standard `OTEL_*`
 //! environment, set up as in `examples/hello-agent`. Shared by the examples
-//! that start it this way; until 2026-12-03 each carried its own identical
-//! copy (R-027). `tck/sut` and `itk` keep theirs: they are built and packaged
-//! on their own, without this crate.
+//! that start it this way and by `tck/sut`; until 2026-12-03 each carried its
+//! own identical copy (R-027). `itk` keeps one (`itk/src/telemetry.rs`, which
+//! says why).
 
 /// Starts telemetry for the binary named `service_name`, the default
 /// `service.name` (pass `env!("CARGO_BIN_NAME")` from the binary, so that it

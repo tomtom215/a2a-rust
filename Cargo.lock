@@ -323,6 +323,7 @@ dependencies = [
 name = "a2a-tck-sut"
 version = "0.0.0"
 dependencies = [
+ "a2a-example-harness",
  "a2a-protocol-server",
  "a2a-protocol-types",
  "http-body-util",
