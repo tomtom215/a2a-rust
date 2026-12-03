@@ -9010,7 +9010,7 @@
   "closed_by": {
    "test": {
     "path": "crates/a2a-protocol-server/src/profile.rs",
-    "name": "each_missing_piece_is_named"
+    "name": "production_tests::each_missing_piece_is_named"
    },
    "commit": null
   },

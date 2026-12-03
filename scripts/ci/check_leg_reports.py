@@ -192,7 +192,8 @@ def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str
                   env: dict[str, str] | None = None,
                   required: list[dict] | None = None) -> None:
     """A complete, passing set of leg reports for `os_name`: one test each,
-    and in each leg every test in `required`, under its package."""
+    and in each leg every test in `required` that runs on `os_name`, under
+    its binary and by its full path."""
     env = env or {"os": os_name, "toolchain": "rustc", "host": "h"}
     for leg, linux_only in legs.items():
         if linux_only and os_name != "Linux":
@@ -204,8 +205,10 @@ def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str
                                 f"host={env['host']}\nexit=0\ncommand={command}\n", encoding="utf-8")
         suites: dict[str, list[str]] = {"s": ["t"]}
         for t in required or []:  # two rows may share a closing test
-            if t["name"] not in suites.setdefault(t["package"], []):
-                suites[t["package"]].append(t["name"])
+            if t.get("error") or os_name not in t["platforms"]:
+                continue
+            if t["test"] not in suites.setdefault(t["binary"], []):
+                suites[t["binary"]].append(t["test"])
         (d / "junit.xml").write_text(
             "<testsuites>" + "".join(f'<testsuite name="{s}">' + "".join(f'<testcase name="{n}"/>' for n in names)
                                      + "</testsuite>" for s, names in suites.items())
@@ -228,15 +231,21 @@ def self_test() -> int:
         failures.append(f"parsed {legs}")
     sha = "a" * 40
 
-    need = [{"id": "X-1", "path": "p.rs", "name": "req", "package": "p", "needs": None, "linux_only": False},
-            {"id": "X-2", "path": "p.rs", "name": "svc", "package": "p", "needs": "a peer", "linux_only": False},
-            {"id": "X-3", "path": "p.rs", "name": "nix", "package": "p", "needs": None, "linux_only": True}]
+    every = frozenset({"Linux", "macOS", "Windows"})
+    need = [{"id": "X-1", "path": "p.rs", "name": "req", "binary": "p", "test": "m::req", "needs": None,
+             "platforms": every},
+            {"id": "X-2", "path": "p.rs", "name": "svc", "binary": "p", "test": "m::svc", "needs": "a peer",
+             "platforms": every},
+            {"id": "X-3", "path": "p.rs", "name": "nix", "binary": "p", "test": "m::nix", "needs": None,
+             "platforms": frozenset({"Linux", "macOS"})},
+            {"id": "X-4", "path": "p.rs", "name": "win", "binary": "p", "test": "m::win", "needs": None,
+             "platforms": frozenset({"Windows"})}]
 
     def verdict(os_name: str, defect=None) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             env = {"os": os_name, "toolchain": "rustc", "host": "h"}
-            write_healthy(d, legs, os_name, sha, commands, env, need[:1] + need[2:])
+            write_healthy(d, legs, os_name, sha, commands, env, need[:1] + need[2:])  # X-2 needs a peer
             if defect:
                 defect(d)
             return problems(legs, d, os_name, sha, commands, env, need)
@@ -296,15 +305,28 @@ def self_test() -> int:
          "records toolchain None"),
         # R-016: a required test gone from a leg's listing and its report
         # alike passes the per-leg checks; the register still requires it.
-        ("a required test in no listing and no report", verdict("Linux", drop_required("req")),
-         "X-1: its closing test p req (p.rs) passed in no leg on Linux"),
+        ("a required test in no listing and no report", verdict("Linux", drop_required("m::req")),
+         "X-1: its closing test p m::req (p.rs) passed in no leg on Linux"),
         ("a required test that failed", verdict("Linux", lambda d: [
-            edit(leg, "junit.xml", '<testcase name="req"/>', '<testcase name="req"><failure/></testcase>')(d)
+            edit(leg, "junit.xml", '<testcase name="m::req"/>', '<testcase name="m::req"><failure/></testcase>')(d)
             for leg in ("all", "linux")]), "X-1: its closing test"),
+        # FUP-06: the same function in another module, or the same path in
+        # another binary of the package, is not the required test.
+        ("the required name in another module", verdict("Linux", lambda d: [
+            edit(leg, f, '"m::req"', '"other::req"')(d) for leg in ("all", "linux")
+            for f in ("junit.xml", "list.json")]), "X-1: its closing test"),
+        ("the required path in another binary", verdict("Linux", lambda d: [
+            edit(leg, f, '"p"', '"p::it"')(d) for leg in ("all", "linux") for f in ("junit.xml", "list.json")]),
+         "X-1: its closing test"),
+        ("a Windows-only required test, absent on Linux", verdict("Linux", drop_required("m::win")), None),
+        ("a Windows-only required test, absent on Windows", verdict("Windows", drop_required("m::win")),
+         "X-4: its closing test"),
+        ("a unix-only required test, absent on macOS", verdict("macOS", drop_required("m::nix")),
+         "X-3: its closing test"),
         ("a required test under another package", verdict("Linux", lambda d: [
             edit(leg, f, '"p"', '"q"')(d) for leg in ("all", "linux") for f in ("junit.xml", "list.json")]),
          "X-1: its closing test"),
-        ("a platform-gated required test, absent off Linux", verdict("Windows", drop_required("nix")), None),
+        ("a unix-only required test, absent on Windows", verdict("Windows", drop_required("m::nix")), None),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)

@@ -36,12 +36,14 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_identity  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 REGISTER = Path("docs/backlog/register.json")
 NEXTEST = Path(".config/nextest.toml")
 WORKFLOWS = Path(".github/workflows")
 NEEDS = re.compile(r'#\[ignore\s*=\s*"needs ([^"]*)"')
-PLATFORM_CFG = re.compile(r"#\[cfg\(.*\b(unix|windows|target_os|target_family)\b")
 
 # Each test the mutation profile leaves out, and where it is accounted for:
 # ("job", workflow file, job id) when a job runs it, which `exclusion_problems`
@@ -66,21 +68,6 @@ EXCLUDED: dict[str, tuple[str, ...]] = {
 }
 
 
-def package_of(root: Path, path: str) -> str | None:
-    """The `[package]` name of the nearest manifest above `path`."""
-    d = (root / path).parent
-    while True:
-        manifest = d / "Cargo.toml"
-        if manifest.is_file():
-            text = manifest.read_text(encoding="utf-8")
-            m = re.search(r'^\[package\]\s*(?:\n(?!\[).*)*?\nname\s*=\s*"([^"]+)"', text, re.M)
-            if m:
-                return m.group(1)
-        if d == root or d.parent == d:
-            return None
-        d = d.parent
-
-
 def attributes(lines: list[str], name: str) -> list[str] | None:
     """The attribute and comment lines directly above `fn name`, or None."""
     for i, line in enumerate(lines):
@@ -94,9 +81,11 @@ def attributes(lines: list[str], name: str) -> list[str] | None:
 
 
 def closing_tests(root: Path, rows: list[dict] | None = None) -> list[dict]:
-    """Every `fixed` row's closing test: id, path, name (its last segment),
-    package, `needs` (the service an ignore names, or None) and
-    `linux_only` (gated on a platform `cfg`, so held on Linux alone)."""
+    """Every `fixed` row's closing test: id, path, name (as the register
+    writes it), `needs` (the service an ignore names, or None), and its
+    identity (`test_identity.identity`): `binary` (nextest's binary id),
+    `test` (its full path in that binary) and `platforms` (the runner systems
+    every `cfg` above it may hold on); or `error`, why it has none."""
     if rows is None:
         rows = json.loads((root / REGISTER).read_text(encoding="utf-8"))
     out = []
@@ -104,21 +93,24 @@ def closing_tests(root: Path, rows: list[dict] | None = None) -> list[dict]:
         test = (row.get("closed_by") or {}).get("test")
         if row.get("status") != "fixed" or not test:
             continue
-        name = test["name"].split("::")[-1]
         full = root / test["path"]
         lines = full.read_text(encoding="utf-8").splitlines() if full.is_file() else []
-        attrs = attributes(lines, name) or []
+        attrs = attributes(lines, test["name"].split("::")[-1]) or []
         needs = next((m.group(1) for a in attrs if (m := NEEDS.search(a))), None)
-        out.append({"id": row["id"], "path": test["path"], "name": name,
-                    "package": package_of(root, test["path"]), "needs": needs,
-                    "linux_only": any(PLATFORM_CFG.search(a) for a in attrs)})
+        entry = {"id": row["id"], "path": test["path"], "name": test["name"], "needs": needs}
+        found = test_identity.identity(root, test["path"], test["name"])
+        if isinstance(found, str):
+            entry["error"] = found
+        else:
+            entry.update(found)
+        out.append(entry)
     return out
 
 
 def passed(directory: Path) -> set[tuple[str, str]]:
-    """(package, test path) of every case some leg's JUnit report records as
-    passed. nextest names a suite by its binary id, `package` or
-    `package::target`."""
+    """(binary id, test path) of every case some leg's JUnit report records
+    as passed. nextest names a suite by its binary id (`package`,
+    `package::target`, `package::bin/name`) and a case by its full path."""
     out = set()
     for report in sorted(directory.glob("*/junit.xml")) if directory.is_dir() else []:
         try:
@@ -126,22 +118,27 @@ def passed(directory: Path) -> set[tuple[str, str]]:
         except (OSError, ET.ParseError):
             continue
         for suite in root.iter("testsuite"):
-            package = (suite.get("name") or "").split("::")[0]
+            binary = suite.get("name") or ""
             for case in suite.iter("testcase"):
                 if any(case.find(k) is not None for k in ("skipped", "failure", "error")):
                     continue
-                out.add((package, case.get("name") or ""))
+                out.add((binary, case.get("name") or ""))
     return out
 
 
 def missing(required: list[dict], ran: set[tuple[str, str]], os_name: str) -> list[str]:
-    """Each closing test that needs no service and passed in no leg here."""
+    """Each closing test that needs no service, runs on `os_name`, and
+    passed in no leg here, by its binary and its full path (FUP-06); and
+    each that cannot be identified."""
     out = []
     for t in required:
-        if t["needs"] or (t["linux_only"] and os_name != "Linux"):
+        if t.get("error"):
+            out.append(f"{t['id']}: its closing test cannot be identified: {t['error']} (register, FUP-06)")
             continue
-        if not any(p == t["package"] and (n == t["name"] or n.endswith("::" + t["name"])) for p, n in ran):
-            out.append(f"{t['id']}: its closing test {t['package']} {t['name']} ({t['path']}) "
+        if t["needs"] or os_name not in t["platforms"]:
+            continue
+        if (t["binary"], t["test"]) not in ran:
+            out.append(f"{t['id']}: its closing test {t['binary']} {t['test']} ({t['path']}) "
                        f"passed in no leg on {os_name} (register, R-016)")
     return out
 
@@ -309,16 +306,28 @@ def self_test() -> list[str]:
     if exclusions(nextest) != ["binary(a)", "test(=m::t)", "test(=n::u)"]:
         failed.append(f"parsed {exclusions(nextest)}")
 
-    ran = {("p", "m::req"), ("q", "other")}
-    req = {"id": "R-1", "path": "r.rs", "name": "req", "package": "p", "needs": None, "linux_only": False}
+    ran = {("p", "m::req"), ("p::it", "m::other"), ("q", "m::elsewhere")}
+    every = frozenset({"Linux", "macOS", "Windows"})
+    req = {"id": "R-1", "path": "r.rs", "name": "req", "binary": "p", "test": "m::req", "needs": None,
+           "platforms": every}
+    unix = frozenset({"Linux", "macOS"})
     for what, test, os_name, want in [
         ("a required test that passed", req, "Linux", False),
-        ("a required test that did not", dict(req, name="gone"), "Linux", True),
-        ("one under another package", dict(req, package="q"), "Linux", True),
-        ("a service test, checked elsewhere", dict(req, name="gone", needs="a peer"), "Linux", False),
-        ("a platform-gated test off Linux", dict(req, name="gone", linux_only=True), "macOS", False),
-        ("a platform-gated test on Linux", dict(req, name="gone", linux_only=True), "Linux", True),
+        ("a required test that did not", dict(req, test="m::gone"), "Linux", True),
+        # FUP-06: identity is the binary and the full path, not the last segment.
+        ("the same function in another module", dict(req, test="n::req"), "Linux", True),
+        ("the same path in another binary", dict(req, binary="p::it"), "Linux", True),
+        ("a suffix of a passed path", dict(req, test="req"), "Linux", True),
+        ("one under another package", dict(req, binary="q"), "Linux", True),
+        ("a service test, checked elsewhere", dict(req, test="m::gone", needs="a peer"), "Linux", False),
+        ("a unix test, absent on Windows", dict(req, test="m::gone", platforms=unix), "Windows", False),
+        ("a unix test, absent on macOS", dict(req, test="m::gone", platforms=unix), "macOS", True),
+        ("a Windows test, absent on Linux", dict(req, test="m::gone", platforms=frozenset({"Windows"})),
+         "Linux", False),
+        ("a test with no identity", {"id": "R-2", "path": "r.rs", "name": "x", "needs": None,
+                                     "error": "r.rs: x found 2 times"}, "Linux", True),
     ]:
         if bool(missing([test], ran, os_name)) != want:
             failed.append(f"missing, {what}: wanted {'a problem' if want else 'none'}")
+    failed += [f"identity: {p}" for p in test_identity.self_test()]
     return failed
