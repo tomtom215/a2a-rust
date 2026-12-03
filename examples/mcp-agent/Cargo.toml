@@ -18,6 +18,8 @@ license.workspace      = true
 uuid = { workspace = true }
 a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
 a2a-protocol-client = { path = "../../crates/a2a-protocol-client" }
+# The card's URL (`card_url`), shared by the examples.
+a2a-example-harness = { path = "../harness" }
 # `otlp`: the SDK's `Telemetry`, which exports each
 # signal an OTLP endpoint is configured for (`OTEL_EXPORTER_OTLP_ENDPOINT` or
 # the signal's own `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`).

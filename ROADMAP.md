@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 302 rows: 82 open, 70 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 111 fixed, 1 stale. The 187 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 302 rows: 81 open, 71 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 111 fixed, 1 stale. The 187 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -57,7 +57,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `B-15` (partial): The CLI still has no TLS or proxy flags, but it now picks up SSL_CERT_FILE/SSL_CERT_DIR and the proxy variables, which covers private-CA and self-signed agents on JSON-RP
   - `BL-011` (open): Remove the names deprecated in 0.15.0 and 0.16.0 that STABILITY.md section 3 now allows removing
   - `BL-025` (open): File-length debt: .file-length-baseline holds 82 files over 500 lines (shrink-only ratchet)
-  - `BL-050` (open): Small, left as found: five identical examples/*/src/card_url.rs with no sync check; process metrics count their own fd (+1) and assume USER_HZ is 100
+  - `BL-050` (partial): Small, left as found: five identical examples/*/src/card_url.rs with no sync check; process metrics count their own fd (+1) and assume USER_HZ is 100
   - `BL-054` (open): ADR 0031 discovery beyond one link: Proposed, nothing built
   - `G-06` (partial): Both directions still hold: the SDK's defaults compile the OTLP exporter and tonic for hello-agent (deliberately), and the server crate alone cannot reach any https:// we
   - `G-07` (partial): All three sub-claims hold: new() yields a card build() refuses, validate() names no index, and streaming is opt-in, so the flagship example cannot stream; AgentCard's rus

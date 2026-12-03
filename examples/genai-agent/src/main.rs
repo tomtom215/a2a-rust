@@ -44,10 +44,8 @@ use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 
 mod auth_card;
-mod card_url;
 mod local_model;
 mod surface;
-mod telemetry;
 
 #[cfg(test)]
 mod tests;
@@ -254,7 +252,7 @@ fn env_flag(name: &str) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let telemetry = telemetry::init();
+    let telemetry = a2a_example_harness::telemetry::init(env!("CARGO_BIN_NAME"));
     let model = std::env::var("GENAI_MODEL").unwrap_or_else(|_| "qwen3.5:0.8b".to_string());
 
     println!("Genai + A2A Agent Example");
@@ -272,7 +270,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(bind_addr) = std::env::var("A2A_BIND_ADDR") {
         let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
         let addr: SocketAddr = listener.local_addr()?;
-        let url = card_url::card_url(addr);
+        let url = a2a_example_harness::card_url::card_url(addr);
 
         // SSRF posture. Server-only mode models a real deployment, so the
         // webhook SSRF guard is ON by default: a push-notification URL that

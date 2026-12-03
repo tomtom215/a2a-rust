@@ -10,8 +10,9 @@
 //! exists to show. `A2A_PUBLIC_URL` names the URL callers use, as
 //! deploy-agent's `AGENT_URL` does; unset, a bind to every address is
 //! advertised as `localhost`, which is right for the local runs these examples
-//! are for and says nothing false about a remote one. The same file is in each
-//! of the five examples that read `A2A_BIND_ADDR`.
+//! are for and says nothing false about a remote one. Shared by the examples
+//! that read `A2A_BIND_ADDR`; until 2026-12-03 each of the five carried its
+//! own identical copy, test included (R-027).
 
 use std::net::SocketAddr;
 

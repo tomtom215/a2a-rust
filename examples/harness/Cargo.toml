@@ -4,7 +4,7 @@
 [package]
 name        = "a2a-example-harness"
 version     = "0.0.0"
-description = "Coverage matrix shared by the examples: which A2A methods ran over which bindings"
+description = "What the examples share: the coverage matrix of which A2A methods ran over which bindings, the card URL and telemetry start-up"
 publish     = false
 
 edition.workspace      = true

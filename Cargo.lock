@@ -2369,6 +2369,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mcp-a2a-agent"
 version = "0.0.0"
 dependencies = [
+ "a2a-example-harness",
  "a2a-protocol-client",
  "a2a-protocol-server",
  "a2a-protocol-types",

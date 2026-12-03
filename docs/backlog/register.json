@@ -5611,26 +5611,38 @@
  },
  {
   "id": "BL-050",
-  "aliases": [],
+  "aliases": [
+   "R-027"
+  ],
   "title": "Small, left as found: five identical examples/*/src/card_url.rs with no sync check; process metrics count their own fd (+1) and assume USER_HZ is 100",
   "area": "devex",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "partial",
   "target": null,
   "needs_decision": false,
   "blocks": [],
-  "evidence": [],
+  "evidence": [
+   {
+    "path": "examples/harness/src/card_url.rs",
+    "anchor": "fn the_card_names_a_url_a_client_can_dial"
+   },
+   {
+    "path": "examples/harness/src/telemetry.rs",
+    "anchor": "pub fn init(service_name: &str)"
+   }
+  ],
   "sources": [
    "docs/handoff.md"
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "2058058d",
-   "date": "2026-11-25",
-   "by": "E06 sweep"
+   "commit": "6b2a3cfa",
+   "date": "2026-12-03",
+   "by": "R-027: blob 73703f4a (card_url.rs, five examples) and blob 456e59a5 (telemetry.rs, genai-agent and multi-lang-team) recomputed with git hash-object, then moved to the examples' harness crate; the harness and the five examples pass clippy -D warnings and their 89 tests; check_otel_wiring.py's self-test and tree check pass"
   },
-  "note": "AS-DOCUMENTED.",
-  "verification": "read-only"
+  "note": "The card URL and the examples' telemetry start-up are one copy each in a2a-example-harness (R-027); the service name is passed from each binary (env!(\"CARGO_BIN_NAME\")). tck/sut and itk keep their own identical telemetry.rs: they are built and packaged without the harness, a justified copy. check_otel_wiring.py follows a main to the harness's init.",
+  "verification": "executed",
+  "remains": "Process metrics count their own fd (+1) and assume USER_HZ is 100."
  },
  {
   "id": "BL-051",

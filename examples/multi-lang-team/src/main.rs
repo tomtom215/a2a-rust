@@ -47,10 +47,8 @@ use a2a_protocol_client::{A2aClient, ClientBuilder};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 
-mod card_url;
 mod surface;
 
-mod telemetry;
 #[cfg(test)]
 mod tests;
 /// The Rust worker, compiled into the coordinator only for its tests; the
@@ -333,7 +331,7 @@ async fn probe_workers() -> Vec<&'static Worker> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let telemetry = telemetry::init();
+    let telemetry = a2a_example_harness::telemetry::init(env!("CARGO_BIN_NAME"));
     println!("Multi-Language Agent Team Example");
     println!("=================================");
     println!();
@@ -366,7 +364,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(bind_addr) = std::env::var("A2A_BIND_ADDR") {
         let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
         let addr: SocketAddr = listener.local_addr()?;
-        let url = card_url::card_url(addr);
+        let url = a2a_example_harness::card_url::card_url(addr);
         let handler = Arc::new(
             RequestHandlerBuilder::new(CoordinatorExecutor {
                 reachable: reachable.clone(),
