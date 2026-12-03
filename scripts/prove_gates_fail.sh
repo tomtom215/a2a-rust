@@ -1524,23 +1524,26 @@ PAGE.write_text(s, encoding="utf-8")
 PY
             ;;
         mutation_scope)
-            # The defect is the historical one, restored verbatim: drop the
-            # `:(glob)` prefix from the mutation gate's scoping pathspec and it
-            # silently stops matching every file directly under a crate's src/.
+            # The defect is the historical one in its present home: until
+            # R-035 (2026-12-03) the scope was a pathspec in mutants.yml, and
+            # without `:(glob)` it silently stopped matching every file
+            # directly under a crate's src/. The scope is now the source rule
+            # of scripts/mutants/impact.py, so the same shape is restored
+            # there: a rule that needs a subdirectory below src/.
             #
             # An injection that added a source file instead would prove nothing
-            # — the fixed pathspec matches new files fine, and the bug was never
+            # — the fixed rule matches new files fine, and the bug was never
             # about which files exist. It was about which files the pattern can
             # reach, so the pattern is what has to be broken.
-            note_touched ".github/workflows/mutants.yml"
+            note_touched "scripts/mutants/impact.py"
             python3 - <<'PY'
 import pathlib, sys
-p = pathlib.Path(".github/workflows/mutants.yml")
+p = pathlib.Path("scripts/mutants/impact.py")
 s = p.read_text()
-old = "-- ':(glob)crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff"
-new = "-- 'crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff"
+old = 'SRC = re.compile(r"^crates/([^/]+)/src/(.+)$")'
+new = 'SRC = re.compile(r"^crates/([^/]+)/src/[^/]+/(.+)$")'
 if s.count(old) != 1:
-    sys.exit(f"expected exactly one mutation scoping pathspec; found {s.count(old)}")
+    sys.exit(f"expected exactly one mutation scope source rule; found {s.count(old)}")
 p.write_text(s.replace(old, new))
 PY
             ;;

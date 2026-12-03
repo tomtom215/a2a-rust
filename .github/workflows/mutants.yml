@@ -577,6 +577,18 @@ jobs:
       # The pinned, patched cargo-mutants and a pinned cargo-nextest (audit
       # N4, N9, N11). The script says why a patched build, and fails unless
       # the installed binary makes the replacements the patch adds.
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      - name: Restore the patched cargo-mutants build
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
         if: steps.check.outputs.skip == 'false'
         run: scripts/install_cargo_mutants.sh
@@ -695,6 +707,9 @@ jobs:
           # shards uploaded artifacts.
           mkdir -p mutants.out
           echo "${MUTANTS_EXIT}" > mutants.out/COMPLETED
+          # The commit graded, so a resumed sweep reuses only a shard of the
+          # same commit (`sweep.py merge` in scripts/mutants, R-014).
+          git rev-parse HEAD > mutants.out/HEAD_SHA
 
       # ── THE ZERO-DATA GUARD ──────────────────────────────────────────────
       #
@@ -913,6 +928,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Before the download: checkout cleans the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download all per-crate reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -950,13 +967,18 @@ jobs:
           # Completeness is decided by the per-shard COMPLETED markers below.
           SHARD_RESULT: ${{ needs.mutants-crate.result }}
           # Must equal the number of `include:` entries in mutants-crate:
-          # 60 a2a-server + 4 a2a-types + 4 a2a-client + 1 a2a-sdk. Deliberately
+          # 60 a2a-server + 4 a2a-types + 4 a2a-client + 1 a2a-sdk + 1
+          # a2a-discovery. Deliberately
           # a literal: if the matrix grows and this does not, the sweep fails
           # loudly here rather than quietly measuring less. It went 15 -> 21 on
           # 2026-08-07 when a2a-types and a2a-client were sharded 4 ways, and
           # 21 -> 33 on 2026-10-12 when a2a-server went from 12 shards to 24,
-          # and 33 -> 69 on 2026-10-20 when it went from 24 to 60.
-          EXPECTED_SHARDS: 69
+          # and 33 -> 69 on 2026-10-20 when it went from 24 to 60. 69 -> 70 on
+          # 2026-12-03 (R-014): a2a-discovery's entry had been added without
+          # it, so a complete sweep failed this count, and a sweep missing one
+          # artifact passed it; `scripts/mutants/sweep.py --self-test` (ci.yml)
+          # now fails when this and the matrix disagree.
+          EXPECTED_SHARDS: 70
           # A workflow_dispatch scoped to one package skips the other matrix
           # entries by design, so they legitimately upload nothing. Only the
           # unscoped sweep — the one whose score means "the whole workspace" —
@@ -1182,6 +1204,41 @@ jobs:
           echo ""
           echo "All mutants caught across all crates."
 
+      # R-014: every shard of the matrix accounted for by its own evidence,
+      # not by its marker and the report count alone. Run 46344801784 had 61
+      # of 73 jobs cancelled; a shard killed after writing its marker, one
+      # that graded part of its list, a stale or infrastructure outcome each
+      # read as complete to the steps above. A sweep with any shard not
+      # completed is INCOMPLETE (exit 3) and has no score, whatever the
+      # completed shards found; resume.json names the shards to run again.
+      - name: Account for every shard by its own evidence
+        if: always()
+        env:
+          PACKAGE_FILTER: ${{ inputs.package }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set +e
+          python3 scripts/mutants/sweep.py account reports --package "$PACKAGE_FILTER" --head "$HEAD_SHA" > sweep-account.txt
+          code=$?
+          set -e
+          cat sweep-account.txt
+          {
+            echo "### Shard accounting (R-014)"
+            echo ""
+            echo '```'
+            cat sweep-account.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Upload the shards to run again
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-sweep-resume
+          path: resume.json
+          retention-days: 14
+
   # Lists the mutants the pull request's diff selects, crate by crate, with
   # the pinned, patched cargo-mutants the shards run, the same diff, all
   # features and no config, and plans the shard matrix from the counts
@@ -1189,6 +1246,21 @@ jobs:
   # measurements behind it). A diff that selects nothing plans no shards. The
   # list is uploaded for the gate below, which accounts for every mutant on
   # it exactly once.
+  #
+  # Since R-035 (2026-12-03) the plan is one immutable manifest
+  # (scripts/mutants/manifest.py): the pull request's head commit, the merge
+  # base with the event's base commit resolved once, the diff, what every
+  # changed path can weaken and the mutants that re-examine it
+  # (scripts/mutants/impact.py), the selection arguments and each shard's
+  # mutants. The shards check out that head and run that selection; none
+  # computes a diff, so a base that moves while the run is queued changes
+  # nothing they mutate. A deletion, a test, a fixture, a feature or a
+  # dependency selects the mutants of the files it can weaken; a change no
+  # rule maps (a build script, the toolchain, the gate itself) fails the plan,
+  # naming it, unless the pull request carries the `mutation-scope-reviewed`
+  # label: the maintainer's recorded decision that those paths need no
+  # mutants. The plan is uploaded even when it fails, so its summary and
+  # impact.json say why.
   mutants-incremental-plan:
     name: "Mutants incremental (plan)"
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test')
@@ -1197,37 +1269,56 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       total: ${{ steps.plan.outputs.total }}
+      head: ${{ steps.plan.outputs.head }}
+      manifest_sha256: ${{ steps.plan.outputs.manifest_sha256 }}
     steps:
+      # The pull request's own head, not the merge ref GitHub recomputes when
+      # the base moves.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # full history for diff
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0 # full history for the merge base
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      - name: Restore the patched cargo-mutants build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
         run: scripts/install_cargo_mutants.sh
       - name: List the mutants the diff selects, and plan the shards
         id: plan
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          JUSTIFIED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-scope-reviewed') }}
         run: |
           set -euo pipefail
-          mkdir -p plan
-          args=()
-          for crate in a2a-protocol-types a2a-protocol-client a2a-protocol-sdk a2a-protocol-discovery a2a-protocol-server; do
-            # The shard job's diff, for its crate (check_mutation_scope.sh reads that one).
-            git diff -M "origin/${BASE_REF}...HEAD" -- ":(glob)crates/${crate}/src/**/*.rs" > "plan/${crate}.diff"
-            if grep -qE '^\+[^+]' "plan/${crate}.diff"; then
-              cargo mutants --in-diff "plan/${crate}.diff" --no-config -p "$crate" --all-features \
-                --list --json > "plan/${crate}.json"
-            else
-              : > "plan/${crate}.json"
-            fi
-            args+=(--listing "${crate}=plan/${crate}.json")
-          done
-          python3 scripts/mutants/incremental.py plan "${args[@]}" --out plan >> "$GITHUB_OUTPUT"
+          mkdir -p plan/listing
+          status=0
+          python3 scripts/mutants/manifest.py impact --base-sha "$BASE_SHA" --out plan \
+            --justified "$JUSTIFIED" > plan/crates.txt || status=$?
+          cat plan/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::the mutation plan names changes no mutant re-examines (see the summary)."
+            exit "$status"
+          fi
+          while read -r crate; do
+            args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "$crate")
+            mapfile -t sel <<<"$args"
+            cargo mutants "${sel[@]}" --list --json > "plan/listing/${crate}.json"
+          done < plan/crates.txt
+          python3 scripts/mutants/manifest.py seal --out plan >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - name: Upload the plan
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-plan-incremental
@@ -1305,58 +1396,34 @@ jobs:
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
+      # The plan's head, by SHA: the commit the manifest lists mutants of.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # full history for diff
+          ref: ${{ needs.mutants-incremental-plan.outputs.head }}
 
-      - name: Build PR source diff (rename-aware)
-        id: diff
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
+
+      # Until R-035 (2026-12-03) each shard rebuilt its diff here with
+      # `git diff -M "origin/BASE...HEAD"` on the merge ref, so a base that
+      # moved after the plan gave a shard another diff, and another set of
+      # mutants, than the one planned. The `:(glob)` pathspec history that
+      # step carried (2026-08-12, scripts/check_mutation_scope.sh) now lives
+      # in scripts/mutants/impact.py's source rule, which that check reads.
+      # This fails closed unless the downloaded manifest is the one the plan
+      # job sealed (its SHA-256 is the plan job's output), every file in it
+      # is as sealed, the checkout is its head, and this shard is one it
+      # planned.
+      - name: Bind this shard to the plan
+        id: bind
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
         run: |
-          BASE="origin/${{ github.base_ref }}"
-          # `-M` so a pure file/directory rename carries no content hunks.
-          # Without it, a large rename (e.g. crates/a2a-* -> crates/a2a-protocol-*)
-          # looks like thousands of brand-new lines and balloons the run to the
-          # entire mutant set, blowing the timeout. We scope to library source.
-          #
-          # `:(glob)` is load-bearing, not decoration. Without it a pathspec is
-          # matched by fnmatch WITHOUT FNM_PATHNAME, so `*` crosses `/` and the
-          # `**/` in the middle degenerates into "one or more directories" — the
-          # literal slash after it still has to match something. The effect was
-          # that `crates/*/src/**/*.rs` saw only files in a SUBDIRECTORY of
-          # `src/` and was blind to every file sitting directly in
-          # `crates/<crate>/src/`: 41 of 141 tracked sources at 6ebf821,
-          # including rate_limit.rs, serve.rs, builder.rs, method.rs, signing.rs
-          # and all four lib.rs.
-          #
-          # That is not theoretical. Nine of the last 120 commits changed only
-          # such files, so `ADDED` came out 0, `skip` came out true, this job's
-          # mutation step was skipped by its own `if:`, and the summary below
-          # announced "No Rust source files changed in crates/*/src/" — which
-          # was false. Among them: two behavioural fixes to rate_limit.rs
-          # (a9e1235, a116bc5) and e6aa9e1, a feature commit carrying 376 added
-          # source lines that were never mutated. Measured, not deduced: those
-          # three give ADDED = 0 / 0 / 0 under the old pathspec and 57 / 24 /
-          # 376 under this one.
-          #
-          # With `:(glob)`, `**` means "zero or more directories" as readers
-          # already assume, and the pattern matches all 141. Verified with
-          # `git ls-files -- ':(glob)crates/*/src/**/*.rs' | wc -l` = 141,
-          # against 100 for the unprefixed form, with nothing outside `src/`.
-          # Scoped to this job's crate since the job was split by crate
-          # (2026-10-18); the glob reasoning above is unchanged.
-          git diff -M "${BASE}...HEAD" -- ':(glob)crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff
-          ADDED=$(grep -cE '^\+[^+]' pr-src.diff || true)
-
-          if [ "${ADDED:-0}" -eq 0 ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "No added/changed lines in crates/*/src — nothing to mutate (renames carry no content)."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Changed source lines to mutate: ${ADDED}"
-            echo "::group::PR source diff"
-            cat pr-src.diff
-            echo "::endgroup::"
-          fi
+          python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" \
+            --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}" --of "${{ matrix.of }}"
 
       # Server shards have run out of runner disk during full runs ("Free space
       # left: 35-61 MB", then "No space left on device", 15 or 17 of 18 mutants
@@ -1366,34 +1433,59 @@ jobs:
       # verdict and has no `exit`, so scripts/prove_workflow_gates_fail.py needs
       # no probe for it.
       - name: Free runner disk space
-        if: steps.diff.outputs.skip == 'false'
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
 
-      # Setup only once the diff says there is something to mutate: on a
-      # narrow PR most crates' shards have nothing, and installing
-      # cargo-mutants (a source build) cost them 1 to 5 minutes each.
+      # Every shard has mutants to run: the plan schedules none for a crate
+      # with none (until 2026-11-28 a fixed matrix did, and this was skipped).
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        if: steps.diff.outputs.skip == 'false'
         with:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.diff.outputs.skip == 'false'
 
       # protoc is bundled via the `protoc-bin-vendored` crate.
 
       # Pinned and patched; see the full sweep's install step.
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      - name: Restore the patched cargo-mutants build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
-        if: steps.diff.outputs.skip == 'false'
         run: scripts/install_cargo_mutants.sh
+
+      # The shard's own listing of its selection, before any build: it must
+      # be the manifest's list for this shard, mutant by mutant and in order,
+      # or nothing runs (R-035).
+      - name: Confirm the shard's mutants are the plan's
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}")
+          mapfile -t sel <<<"$args"
+          cargo mutants "${sel[@]}" --list --json > shard-listing.json
+          python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" \
+            --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}" --of "${{ matrix.of }}" \
+            --listing shard-listing.json
 
       - name: Run incremental mutation testing
         id: mutants
-        if: steps.diff.outputs.skip == 'false'
         run: |
+          # The manifest's selection for this shard (R-035): its selection
+          # diff, `-p`, `--no-config`, `--all-features`, `--shard K/N` and
+          # `--sharding round-robin`, as the step above confirmed.
+          args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}")
+          mapfile -t sel <<<"$args"
           echo "::group::cargo-mutants execution log"
 
           set +e
@@ -1422,18 +1514,13 @@ jobs:
           # 833s at most (four at once per runner), so 1800s is about twice the
           # longest. A capped build is reported TIMEOUT, which the gate step
           # lists as a warning naming the mutant. Both invocations carry it.
-          cargo mutants --in-diff pr-src.diff \
-            --no-config \
-            -p ${{ matrix.crate }} \
+          cargo mutants "${sel[@]}" \
             --output . \
             --timeout 300 \
             --build-timeout 1800 \
             --jobs 4 \
-            --shard ${{ matrix.shard }}/${{ matrix.of }} \
-            --sharding round-robin \
             --test-tool=nextest \
             --profile=mutants \
-            --all-features \
             -- --profile mutation --run-ignored all \
                2>&1 | tee /tmp/mutants-run.log
           MUTANTS_EXIT=$?
@@ -1442,20 +1529,13 @@ jobs:
           echo "::endgroup::"
           echo "exit_code=${MUTANTS_EXIT}" >> "$GITHUB_OUTPUT"
 
-      - name: No source changes to mutate
-        if: steps.diff.outputs.skip == 'true'
-        run: |
-          echo "# Mutation Testing — Skipped" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "No Rust source files changed in \`crates/${{ matrix.crate }}/src/\` — nothing to mutate." >> "$GITHUB_STEP_SUMMARY"
-
       # Same guard as the full sweep, with one legitimate exception: when the
       # PR diff selects no mutable code, cargo-mutants logs "No mutants to
       # filter", exits 0 and writes no report at all. That is a real "nothing
       # to do", not a broken run — but it must be recognised explicitly rather
       # than inferred from files that happen to be absent.
       - name: Require a readable mutation report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
         id: report_check
         run: |
           if [ -f mutants.out/caught.txt ] && [ -f mutants.out/missed.txt ]; then
@@ -1526,7 +1606,7 @@ jobs:
           exit 1
 
       - name: Generate mutation report
-        if: always() && steps.diff.outputs.skip == 'false' && steps.report_check.outputs.empty_selection == 'false'
+        if: always() && steps.bind.outcome == 'success' && steps.report_check.outputs.empty_selection == 'false'
         run: |
           # See the full-sweep job: the previous helper emitted "0\n0" for an
           # empty-but-present file, which breaks the arithmetic below.
@@ -1651,13 +1731,13 @@ jobs:
       # under /tmp) made the artifact root `/`, burying every file under
       # `home/runner/work/...` where nothing looked for it.
       - name: Fold the run log into the report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
         run: |
           mkdir -p mutants.out
           cp /tmp/mutants-run.log mutants.out/mutants-run.log || true
 
       - name: Upload mutation report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-report-incremental-shard-${{ matrix.crate }}-${{ matrix.shard }}
@@ -1690,6 +1770,15 @@ jobs:
           pattern: mutation-report-incremental-shard-*
           path: shards/
 
+      # The plan accounted against below is the one the plan job sealed
+      # (R-035): its manifest's SHA-256 is that job's output, and every file
+      # in it, expected.json included, is as sealed.
+      - name: Verify the plan artifact
+        if: needs.mutants-incremental-plan.result == 'success'
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+        run: python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" --no-head
+
       # Passes only when the plan ran and every mutant it listed was graded
       # by exactly one shard, caught or unviable (scripts/mutants/incremental.py
       # account): a lost or cancelled shard, a duplicate, a mutant no one
@@ -1713,6 +1802,7 @@ jobs:
           fi
           if [ "$PLAN_RESULT" != "success" ] || [ ! -f plan/expected.json ]; then
             echo "::error::the mutation plan did not complete (${PLAN_RESULT}): nothing says which mutants this diff selects."
+            echo "A plan fails closed when the diff changes something no mutant re-examines; its job summary names it."
             exit 1
           fi
           echo "Planned: ${PLANNED} mutant(s); shard matrix result: ${SHARD_RESULT}"

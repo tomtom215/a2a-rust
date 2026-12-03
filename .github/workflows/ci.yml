@@ -351,10 +351,13 @@ jobs:
       # a clone through scripts/ci/retry.sh, and `cargo install` is locked,
       # versioned and retried. The first command runs the helper against a
       # local server that returns 504s and an error page with status 200.
+      # The mutation installer takes nextest's checked archive, not a source
+      # build, and rebuilds cargo-mutants only when its stamp is stale (R-034).
       - name: Workflow downloads are retried and verified
         run: |
           python3 scripts/ci/test_fetch_verified.py
           python3 scripts/ci/test_retry.py
+          python3 scripts/ci/test_install_cargo_mutants.py
           python3 scripts/check_workflow_downloads.py --self-test
 
       # Local verification refuses what it did not check (E4 and the vacuous
@@ -363,8 +366,12 @@ jobs:
       # the tree is clean, tested against the real hook in a throwaway
       # repository; preflight reads a nextest run's count against the count
       # its command selects, and a test leg's own evidence with the check
-      # below (R-025, test_preflight_legs.py); and the test job's report
-      # check refuses each defect its self-test plants (FND-13).
+      # below (R-025, test_preflight_legs.py); the test job's report check
+      # refuses each defect its self-test plants (FND-13). The mutation gates:
+      # the incremental plan selects what a change can weaken and binds every
+      # shard to one manifest (R-035, test_scope.py runs mutants.yml's own
+      # steps), and the sweep's accounting never passes a partial sweep
+      # (R-014).
       - name: Local verification refuses what it did not check
         run: |
           python3 scripts/ci/test_pre_push.py
@@ -378,6 +385,8 @@ jobs:
           python3 scripts/ci/check_leg_reports.py --self-test
           python3 scripts/ci/gate_command.py --self-test
           python3 scripts/mutants/incremental.py --self-test
+          python3 scripts/mutants/test_scope.py
+          python3 scripts/mutants/sweep.py --self-test
           python3 scripts/mutants/local.py --self-test
           python3 scripts/mutants/supervise.py --self-test
           python3 scripts/run_postgres_suites.py --self-test

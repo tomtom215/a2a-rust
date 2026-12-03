@@ -69,6 +69,7 @@ gone).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -447,6 +448,59 @@ def incremental_plan(root: Path, *, graded: int, missed: int = 0) -> None:
     shard = root / "shards" / "mutation-report-incremental-shard-a2a-protocol-server-0"
     shard.mkdir(parents=True, exist_ok=True)
     (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+
+
+def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> dict[str, str]:
+    """A plan directory as the plan job seals it (R-035): a manifest naming
+    the digest of each file in it, in a git repository with the planner the
+    step runs copied in. Returns the digest the plan job would have output,
+    or another one; `tamper` names a file changed after sealing."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    for name in ("manifest.py", "impact.py", "incremental.py"):
+        (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "expected.json").write_text("{}")
+    digest = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()  # noqa: E731
+    (plan / "manifest.json").write_text(json.dumps({"head": "0" * 40, "selection": {},
+                                                    "files": {"expected.json": digest(plan / "expected.json")}}))
+    sealed = digest(plan / "manifest.json")
+    if tamper:
+        (plan / tamper).write_text('{"tampered": "x"}')
+    return {"__cwd__": str(root),
+            "needs.mutants-incremental-plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else sealed}
+
+
+def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int = -1) -> dict[str, str]:
+    """Every shard of the mutants-crate matrix as the summary job downloads
+    it, each with one graded mutant (R-014); shard `cancel` without its
+    COMPLETED marker, `drop` absent, `partial` grading none of its one."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    for name in ("sweep.py", "incremental.py"):
+        (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
+    (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (root / ".github" / "workflows" / "mutants.yml").write_text((WORKFLOWS / "mutants.yml").read_text())
+    sys.path.insert(0, str(tools))
+    import sweep  # noqa: PLC0415 - the copy under test, imported for its matrix reader
+
+    for i, name in enumerate(sweep.expected_shards(root / ".github" / "workflows" / "mutants.yml")):
+        if i == drop:
+            continue
+        d = root / "reports" / name
+        d.mkdir(parents=True)
+        m = {"package": "p", "file": "src/lib.rs", "function": {"function_name": "f"}, "genre": "FnValue",
+             "replacement": "()", "name": f"src/lib.rs:{i}: replace f", "span": {"start": {"line": i, "column": 1}}}
+        (d / "mutants.json").write_text(json.dumps([m]))
+        graded = [] if i == partial else [{"scenario": {"Mutant": m}, "summary": "CaughtMutant"}]
+        (d / "outcomes.json").write_text(json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]
+                                                     + graded}))
+        (d / "HEAD_SHA").write_text("abc\n")
+        if i != cancel:
+            (d / "COMPLETED").write_text("0\n")
+    return {"__cwd__": str(root)}
 
 
 def git_repo(root: Path, commits: list[tuple]) -> tuple[str, str]:
@@ -1219,9 +1273,11 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # harness, and the healthy path is exercised by every mutation run.
     for job in ("mutants-crate", "mutants-incremental-plan", "mutants-incremental-shard"):
         reg[f"mutants.yml::{job}::Install cargo-mutants and nextest"] = Exempt(
-            "installs pinned tools; its three failure modes (checksum, "
-            "patch drift, unpatched binary) were each shown to fail by hand, "
-            "and a probe would compile both tools from source on every run"
+            "installs pinned tools; its failure modes (checksum, patch drift, "
+            "unpatched binary, a nextest archive digest mismatch, a platform "
+            "with no archive) are proved with fake tools by "
+            "scripts/ci/test_install_cargo_mutants.py in ci.yml (R-034), and a "
+            "probe here would build cargo-mutants on every run"
         )
 
     # The same script dco.yml runs, over the commit the job just made; the
@@ -1306,6 +1362,15 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ],
         context={"needs.mutants-crate.result": "success", "inputs.package": ""},
     )
+    reg["mutants.yml::mutants-summary::Account for every shard by its own evidence"] = Probe(
+        healthy=lambda d: sweep_reports(d),
+        defects=[
+            Defect("a shard the runner cancelled", lambda d: sweep_reports(d, cancel=3), "cancelled"),
+            Defect("a shard's artifact missing", lambda d: sweep_reports(d, drop=5), "missing"),
+            Defect("a shard that graded part of its list", lambda d: sweep_reports(d, partial=7), "incomplete"),
+        ],
+        context={"inputs.package": "", "github.sha": "abc"},
+    )
     reg["mutants.yml::mutants-summary::Aggregate results"] = Probe(
         healthy=lambda d: shard_reports(d, shards),
         defects=[
@@ -1386,9 +1451,35 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # that disagrees with what the shards graded fails the aggregate below
     # ("graded but not listed", "graded by no shard").
     reg["mutants.yml::mutants-incremental-plan::List the mutants the diff selects, and plan the shards"] = Exempt(
-        "runs the pinned cargo-mutants on the pull request's diff; its planning is "
-        "incremental.py plan, proved by incremental.py --self-test in ci.yml, and a "
-        "wrong list fails the aggregate step's account, which the probe below proves"
+        "runs the pinned cargo-mutants on the pull request's diff; scripts/mutants/test_scope.py "
+        "(ci.yml) runs this step's body with a fake cargo and proves it plans mutants for a "
+        "deletion, a test, a fixture, a dependency and a feature, none for docs, and fails closed "
+        "on a change no mutant maps (R-035); a wrong list fails the aggregate step's account, "
+        "which the probe below proves"
+    )
+    # R-035: the shards are bound to the plan. test_scope.py runs these step
+    # bodies from this file, at the checkout the workflow names, after the
+    # base moved: the plan's head and selection pass, another commit and a
+    # tampered plan file fail. One script, one proof.
+    for name in ("Bind this shard to the plan", "Confirm the shard's mutants are the plan's"):
+        reg[f"mutants.yml::mutants-incremental-shard::{name}"] = Exempt(
+            "scripts/mutants/test_scope.py (ci.yml) runs this step's body from this workflow "
+            "and proves it fails closed on a head mismatch and a tampered plan, and passes "
+            "the plan's own head and selection after the base moved"
+        )
+    reg["mutants.yml::mutants-incremental-shard::Run incremental mutation testing"] = Exempt(
+        "runs cargo-mutants and records its exit code; its selection arguments are "
+        "manifest.py args, which test_scope.py proves, and its verdict is rendered by "
+        "the report steps after it, which the probes above prove"
+    )
+    reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
+        healthy=lambda d: sealed_plan(d),
+        defects=[
+            Defect("a manifest the plan job did not seal", lambda d: sealed_plan(d, wrong_digest=True),
+                   "not the plan's manifest"),
+            Defect("expected.json changed after sealing", lambda d: sealed_plan(d, tamper="expected.json"),
+                   "the manifest recorded"),
+        ],
     )
     reg["mutants.yml::mutants-incremental::Aggregate shard results and gate"] = Probe(
         healthy=lambda d: incremental_plan(d, graded=2),

@@ -514,6 +514,16 @@ scopes. Know which one applies to you:
 **What a contributor is accountable for is the first row.** Your PR must add no
 surviving mutants to the code it touches. That check is required and it works.
 
+"The lines your PR changed" includes what a change can weaken without adding a
+line (R-035, `scripts/mutants/impact.py`): a hunk that only deletes, or that
+touches an inline test or an assertion, re-examines its whole file; a changed
+test module, its module under test; a fixture, a `[features]` entry or a
+dependency, the files that use it. A change no rule maps (a build script, the
+toolchain, `.cargo/`, `.config/nextest.toml`, the mutation gate itself, a
+dependency nothing names) fails the plan and the job summary names it. If those
+paths truly need no mutants, the maintainer adds the `mutation-scope-reviewed`
+label, which the plan records as the justification.
+
 The workspace sweep is a different matter, and honesty about it belongs here
 rather than in a footnote. **It is currently red: 55 surviving mutants,
 97% caught**, measured 2026-09-07 (run 34078555778 at `d3ebb72`; the figure
