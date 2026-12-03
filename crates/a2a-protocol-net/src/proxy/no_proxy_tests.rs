@@ -5,27 +5,15 @@
 //!
 //! With `HTTP_PROXY` set and `NO_PROXY` unset, a request for
 //! `http://127.0.0.1:3000/` used to be sent to the proxy: the error never
-//! mentioned one, and a loopback token endpoint's client secret left the machine
-//! in cleartext (reproduced live, `docs/audits/2026-11-01-triage/live-results.md`
-//! LR-2). Loopback now goes direct unless `A2A_PROXY_LOOPBACK` asks otherwise.
+//! mentioned one, and a loopback token endpoint's client secret, or a loopback
+//! JWKS or model endpoint's credential, left the machine in cleartext
+//! (reproduced live, `docs/audits/2026-11-01-triage/live-results.md` LR-2).
+//! Loopback now goes direct unless `A2A_PROXY_LOOPBACK` asks otherwise. Until
+//! 0.16.0 the client (`proxy_rules_tests.rs`) and the server
+//! (`net/proxy/rules_tests.rs`) each tested their own copy.
 
-use std::collections::HashMap;
-
+use super::tests::via;
 use super::*;
-
-fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-    let map: HashMap<String, String> = pairs
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    move |k| map.get(k).cloned()
-}
-
-/// The proxy that carries `dst` under `pairs`, as text.
-fn via(pairs: &[(&str, &str)], dst: &str) -> Option<String> {
-    let rules = matcher_from(&env(pairs));
-    intercept(&rules, &dst.parse().expect("a URI")).map(|i| i.uri().to_string())
-}
 
 const PROXIED: [(&str, &str); 2] = [
     ("HTTP_PROXY", "http://proxy:3128"),
@@ -58,7 +46,7 @@ fn loopback_goes_direct_and_everything_else_through_the_proxy() {
 
 #[test]
 fn the_environment_can_send_loopback_through_the_proxy_again() {
-    for value in ["1", "true", "TRUE", "yes", "on", " 1 "] {
+    for value in ["1", "true", "TRUE", "YES", "yes", "on", " 1 "] {
         let pairs = [PROXIED[0], PROXIED[1], ("A2A_PROXY_LOOPBACK", value)];
         assert!(
             via(&pairs, "http://127.0.0.1:3000/").is_some(),
@@ -86,6 +74,24 @@ fn the_callers_no_proxy_applies_beside_loopback() {
     assert_eq!(via(&pairs, "http://db.internal.example/"), None);
     assert_eq!(via(&pairs, "http://10.1.2.3/"), None);
     assert_eq!(via(&pairs, "http://127.0.0.1/"), None);
+    assert!(via(&pairs, "http://agent.example/").is_some());
+}
+
+#[test]
+fn the_callers_entries_apply_in_go_s_dialect_beside_loopback() {
+    let pairs = [
+        PROXIED[0],
+        PROXIED[1],
+        ("NO_PROXY", "internal.example, *.corp.example,10.0.0.0/8"),
+    ];
+    for dst in [
+        "http://internal.example/",
+        "http://a.corp.example/",
+        "http://10.1.2.3/",
+        "http://127.0.0.1/",
+    ] {
+        assert_eq!(via(&pairs, dst), None, "{dst}");
+    }
     assert!(via(&pairs, "http://agent.example/").is_some());
 }
 
@@ -175,4 +181,12 @@ fn only_the_listed_words_are_yes() {
     for no in ["", "0", "false", "off", "no", "2", "y", "t"] {
         assert!(!truthy(no), "{no:?}");
     }
+}
+
+#[test]
+fn a_bracketed_entry_is_unbracketed_and_others_are_kept() {
+    assert_eq!(unbracketed("[::1]"), "::1");
+    assert_eq!(unbracketed(" [fd00::]/8 , a.example"), "fd00::/8,a.example");
+    assert_eq!(unbracketed("[::1]:9"), "::1:9");
+    assert_eq!(unbracketed("[unterminated"), "[unterminated");
 }

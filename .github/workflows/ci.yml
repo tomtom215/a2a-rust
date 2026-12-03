@@ -323,14 +323,6 @@ jobs:
       - name: Feature tables agree with the manifests
         run: python3 scripts/check_feature_tables.py
 
-      # The client and the server each dial out over HTTP and share no crate,
-      # so the proxy connector and the SSL_CERT_FILE loader are written twice.
-      # The server's push sender, JWKS client and model client had neither until
-      # 2026-10-31 (audit N-B-1), the client had both: a fix in one never
-      # reached the other. The functions the copies share stay identical.
-      - name: Client and server outbound-HTTP copies agree
-        run: python3 scripts/check_net_copies.py --self-test && python3 scripts/check_net_copies.py
-
       # A message split over lines with a `\` continuation, rejoined without
       # it: the compiler and a test matching a fragment both accept it, and
       # five builder and drain messages read with a run of spaces mid-sentence
@@ -739,7 +731,7 @@ jobs:
       - name: Install cargo-hack
         run: cargo install cargo-hack --locked --version 0.6.46
       - name: Clippy (each feature of every published crate)
-        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
+        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
 
   # ── Tests ────────────────────────────────────────────────────────────────
   test:
@@ -1091,7 +1083,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo doc --no-deps --all-features \
-            -p a2a-protocol-types -p a2a-protocol-client \
+            -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client \
             -p a2a-protocol-server -p a2a-protocol-sdk
           grep -q 'Available on <strong>crate feature <code>otel</code>' \
             target/doc/a2a_protocol_server/otel/struct.OtelMetrics.html \
@@ -1129,7 +1121,7 @@ jobs:
       - name: Build docs per crate, in each crate's own default features
         run: |
           set -euo pipefail
-          for crate in a2a-protocol-types a2a-protocol-client \
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client \
                        a2a-protocol-server a2a-protocol-sdk; do
             echo "::group::cargo doc -p $crate --no-deps"
             cargo doc -p "$crate" --no-deps

@@ -1,33 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What this crate's outbound TLS trusts.
+//! What outbound TLS trusts.
 //!
 //! Mozilla's roots (`webpki-roots`) plus, when set, the PEM certificates in
-//! the file `SSL_CERT_FILE` names and in the directories `SSL_CERT_DIR` names
-//! (each a `:`-separated list on Unix, as `PATH`): the variables curl,
-//! OpenSSL and Go read. That is how a container image's CA bundle
-//! (`SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`), a TLS-inspecting
-//! proxy's root or a cluster's private CA reaches push delivery, JWKS and OIDC
-//! discovery and the model client without code. A file that cannot be read or
-//! parsed is reported once and skipped; it never removes Mozilla's roots.
+//! the files `SSL_CERT_FILE` names and in the directories `SSL_CERT_DIR` names
+//! (each a `:`-separated list on Unix, `;` on Windows, as `PATH`): the
+//! variables curl, OpenSSL and Go read. That is how a container image's CA
+//! bundle (`SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`), a
+//! TLS-inspecting proxy's root or a cluster's private CA reaches every
+//! outbound client without code. A file that cannot be read or parsed is
+//! reported and skipped; it never removes Mozilla's roots. Both variables add:
+//! neither replaces the other, and the files named outright come first.
 //!
 //! The variables are read once per process: a bundle rewritten while the
-//! process runs is not seen until it restarts (the client crate does the same).
-//!
-//! This is a copy of the client crate's `tls.rs` root-store functions
-//! (`root_cert_store`, `env_roots`, `read_env_roots`); the two crates share no
-//! dependency that could hold one. `scripts/check_net_copies.py` fails when the
-//! copies differ.
+//! process runs is not seen until it restarts.
 
 use std::sync::Arc;
 
 use rustls::ClientConfig;
 use rustls::crypto::CryptoProvider;
+use rustls_pki_types::CertificateDer;
 
-/// The `ring`-backed provider, passed explicitly so that a process holding
-/// more than one crypto provider (`aws-lc-rs` through another crate) does not
-/// make `ClientConfig::builder` panic.
+/// Returns an [`Arc`] to the `ring`-backed [`CryptoProvider`] every TLS
+/// handshake here uses.
+///
+/// Why this exists: starting in rustls 0.23, when *more than one* crypto
+/// provider is compiled into the process (for example, `ring` from our own
+/// Cargo.toml plus `aws-lc-rs` pulled in transitively through
+/// `rustls-platform-verifier` used by downstream crates), calling
+/// [`ClientConfig::builder`] panics with a
+/// `Could not automatically determine the process-level CryptoProvider`
+/// error because rustls refuses to pick one for you. Passing the provider
+/// explicitly via [`ClientConfig::builder_with_provider`] makes the
+/// configuration deterministic regardless of what else is in the graph.
+#[must_use]
 pub fn ring_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
@@ -38,8 +45,8 @@ pub fn ring_provider() -> Arc<CryptoProvider> {
 ///
 /// Only if the `ring` provider does not support rustls's default protocol
 /// versions (TLS 1.2 and 1.3), which it does for every `ring` this crate is
-/// pinned against: the construct cannot fail. It replaces three copies of the
-/// same `expect` (push delivery, the JWKS client and this module's own).
+/// pinned against: the construct cannot fail.
+#[must_use]
 pub fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
     ClientConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()
@@ -48,17 +55,12 @@ pub fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
         .with_no_client_auth()
 }
 
-/// Builds a default [`ClientConfig`] with Mozilla root certificates.
-///
-/// Uses TLS 1.2+ with `ring` as the crypto provider, selected explicitly
-/// (see the private `ring_provider` helper for the rationale).
+/// A [`ClientConfig`] trusting [`root_cert_store`]: TLS 1.2 and 1.3, `ring`,
+/// no client certificate.
 ///
 /// # Panics
 ///
-/// Panics only if the `ring` crypto provider does not support the rustls
-/// default protocol versions (TLS 1.2 and 1.3). Both are supported for
-/// every `ring` version this crate is pinned against, so in practice this
-/// function is infallible.
+/// As [`config_with_roots`]: unreachable for supported `ring` versions.
 #[must_use]
 pub fn default_tls_config() -> ClientConfig {
     // Built once per process: the roots are (`SSL_CERT_FILE` is read once),
@@ -71,10 +73,16 @@ pub fn default_tls_config() -> ClientConfig {
 }
 
 /// Mozilla's roots, plus those the environment names (module docs).
+#[must_use]
 pub fn root_cert_store() -> rustls::RootCertStore {
+    with_env_roots(env_roots())
+}
+
+/// Mozilla's roots plus `extra`.
+fn with_env_roots(extra: &[CertificateDer<'static>]) -> rustls::RootCertStore {
     let mut store = rustls::RootCertStore::empty();
     store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    for cert in env_roots() {
+    for cert in extra {
         // Each was parsed once; a duplicate of a Mozilla root is harmless.
         let _ = store.add(cert.clone());
     }
@@ -83,9 +91,9 @@ pub fn root_cert_store() -> rustls::RootCertStore {
 
 /// The certificates `SSL_CERT_FILE` and `SSL_CERT_DIR` name, read once per
 /// process.
-fn env_roots() -> &'static [rustls_pki_types::CertificateDer<'static>] {
-    static ROOTS: std::sync::OnceLock<Vec<rustls_pki_types::CertificateDer<'static>>> =
-        std::sync::OnceLock::new();
+#[must_use]
+pub fn env_roots() -> &'static [CertificateDer<'static>] {
+    static ROOTS: std::sync::OnceLock<Vec<CertificateDer<'static>>> = std::sync::OnceLock::new();
     ROOTS.get_or_init(|| {
         read_env_roots(
             std::env::var_os("SSL_CERT_FILE").as_deref(),
@@ -95,12 +103,13 @@ fn env_roots() -> &'static [rustls_pki_types::CertificateDer<'static>] {
 }
 
 /// The certificates in each file of `files` and in each directory of `dirs`
-/// (both `:`-separated on Unix, `;` on Windows, as `PATH`).
+/// (both `:`-separated on Unix, `;` on Windows, as `PATH`): the files first,
+/// then each directory's files in name order.
+#[must_use]
 pub fn read_env_roots(
     files: Option<&std::ffi::OsStr>,
     dirs: Option<&std::ffi::OsStr>,
-) -> Vec<rustls_pki_types::CertificateDer<'static>> {
-    use rustls_pki_types::CertificateDer;
+) -> Vec<CertificateDer<'static>> {
     use rustls_pki_types::pem::PemObject;
 
     // Files named outright, and files found in directories: a file named

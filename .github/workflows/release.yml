@@ -204,7 +204,7 @@ jobs:
           FAILED=0
 
           echo "::group::Version consistency"
-          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
+          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-net/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
             CARGO_VER=$(grep '^version' "$toml" | head -1 | sed 's/.*"\(.*\)".*/\1/')
             if [[ "$CARGO_VER" != "$TAG_VER" ]]; then
               echo "::error file=$toml::$toml version ($CARGO_VER) != tag ($TAG_VER)."
@@ -500,7 +500,7 @@ jobs:
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
           # cargo-cyclonedx writes <crate>.cdx.json next to each Cargo.toml.
-          for crate in a2a-protocol-types a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
             src="crates/$crate/$crate.cdx.json"
             # Fail loudly rather than release with an incomplete SBOM set —
             # each crate is attested against its own SBOM below.
@@ -523,6 +523,11 @@ jobs:
         with:
           subject-path: target/package/a2a-protocol-types-*.crate
           sbom-path: target/package/sbom/a2a-protocol-types.cdx.json
+      - name: Attest SBOM — a2a-protocol-net
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: target/package/a2a-protocol-net-*.crate
+          sbom-path: target/package/sbom/a2a-protocol-net.cdx.json
       - name: Attest SBOM — a2a-protocol-client
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -1033,7 +1038,10 @@ jobs:
           # Dependency graph:
           #   types  ──►  server  ──►  client (dev-dep on server)  ──►  sdk
           #          └────────────────────┘ (runtime dep on types)  ────┘
+          #   net    ──►  server and client (runtime dep of both; depends on
+          #               no a2a crate), so it goes before either.
           publish_crate a2a-protocol-types
+          publish_crate a2a-protocol-net
           publish_crate a2a-protocol-server
           publish_crate a2a-protocol-client
           publish_crate a2a-protocol-sdk
@@ -1047,6 +1055,7 @@ jobs:
             echo "| Crate | Link |"
             echo "|-------|------|"
             echo "| a2a-protocol-types  | [crates.io](https://crates.io/crates/a2a-protocol-types/${VERSION}) |"
+            echo "| a2a-protocol-net    | [crates.io](https://crates.io/crates/a2a-protocol-net/${VERSION}) |"
             echo "| a2a-protocol-client | [crates.io](https://crates.io/crates/a2a-protocol-client/${VERSION}) |"
             echo "| a2a-protocol-server | [crates.io](https://crates.io/crates/a2a-protocol-server/${VERSION}) |"
             echo "| a2a-protocol-sdk    | [crates.io](https://crates.io/crates/a2a-protocol-sdk/${VERSION}) |"

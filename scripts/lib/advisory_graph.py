@@ -17,7 +17,7 @@ import sys
 import target_cfg
 from target_cfg import holds_on
 
-PUBLISHED = ["a2a-protocol-types", "a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk"]
+PUBLISHED = ["a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk"]
 
 Version = tuple[int, int, int]
 

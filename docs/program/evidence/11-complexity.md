@@ -103,4 +103,6 @@ Production functions in the top tenth by complexity (>= 4) in one of the 15 prod
   server (`net/roots.rs`) with the same score (35, 52 lines), and `scripts/check_net_copies.py` keeps 18
   such functions identical across two file pairs. Removing the copies needs a home both crates may depend
   on, which is an architecture decision (ENG-08, ENG-10), not a refactor.
+  *Correction 2026-12-03 (R-026): the home is `crates/a2a-protocol-net`; `read_env_roots` and the other
+  functions the check listed are written once there, and `check_net_copies.py` is removed.*
 - **No threshold is proposed.** The numbers rank where to look; none is a gate.

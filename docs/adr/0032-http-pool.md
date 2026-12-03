@@ -144,7 +144,10 @@ unevenly loaded**; otherwise take H-D7 as recorded.
   exporter) keep theirs: they differ in what they resolve and pin, and
   `scripts/check_net_copies.py` still holds the duplicated proxy and root-store
   code identical. A crate below both is still possible later and would end the
-  duplication; nothing here makes it harder.
+  duplication; nothing here makes it harder. (2026-12-03, R-026: that crate is
+  `a2a-protocol-net`; the proxy rules, the connector, generic over each crate's
+  resolver, and the root store are written once there, and the check is gone.
+  The pools stay each crate's own.)
 * A pool is available with `tls-rustls`, the default. Without it each client
   keeps its own plain-HTTP pool.
 * Conflicts are detected by what the caller *called*, not by comparing values:

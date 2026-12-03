@@ -152,6 +152,7 @@ Rows citing `python3 scripts/check_compliance_map.py --check` rely on these docu
 - AIA-2-12: `LICENSE` — `` Apache License Version 2.0, January 2004 ``
 - AIA-2-12: `Cargo.toml` — `` license = "Apache-2.0" ``
 - AIA-2-12: `crates/a2a-protocol-types/Cargo.toml` — `` license.workspace = true ``
+- AIA-2-12: `crates/a2a-protocol-net/Cargo.toml` — `` license.workspace = true ``
 - AIA-2-12: `crates/a2a-protocol-client/Cargo.toml` — `` license.workspace = true ``
 - AIA-2-12: `crates/a2a-protocol-server/Cargo.toml` — `` license.workspace = true ``
 - AIA-2-12: `crates/a2a-protocol-sdk/Cargo.toml` — `` license.workspace = true ``
@@ -168,6 +169,7 @@ Rows citing `python3 scripts/check_compliance_map.py --check` rely on these docu
 - AIA-25-2-4: `LICENSE` — `` Apache License Version 2.0, January 2004 ``
 - AIA-25-2-4: `Cargo.toml` — `` license = "Apache-2.0" ``
 - AIA-25-2-4: `crates/a2a-protocol-types/Cargo.toml` — `` license.workspace = true ``
+- AIA-25-2-4: `crates/a2a-protocol-net/Cargo.toml` — `` license.workspace = true ``
 - AIA-25-2-4: `crates/a2a-protocol-client/Cargo.toml` — `` license.workspace = true ``
 - AIA-25-2-4: `crates/a2a-protocol-server/Cargo.toml` — `` license.workspace = true ``
 - AIA-25-2-4: `crates/a2a-protocol-sdk/Cargo.toml` — `` license.workspace = true ``

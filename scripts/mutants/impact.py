@@ -52,7 +52,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
-MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-client", "a2a-protocol-sdk",
+MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-sdk",
                   "a2a-protocol-discovery", "a2a-protocol-server")
 JUSTIFICATION_LABEL = "mutation-scope-reviewed"
 

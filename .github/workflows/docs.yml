@@ -79,6 +79,7 @@ jobs:
         run: |
           cargo doc --no-deps --all-features \
             -p a2a-protocol-types \
+            -p a2a-protocol-net \
             -p a2a-protocol-client \
             -p a2a-protocol-server \
             -p a2a-protocol-sdk

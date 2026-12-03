@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATES = ("a2a-protocol-types", "a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk")
+CRATES = ("a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk")
 INCLUDE = re.compile(
     r'#\[cfg\(doctest\)\]\s*#\[doc = include_str!\("\.\./README\.md"\)\]\s*(pub )?struct \w+;'
 )

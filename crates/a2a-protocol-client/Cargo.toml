@@ -38,8 +38,10 @@ default = ["tls-rustls", "tracing", "otel", "webhook"]
 ## connector: Mozilla's roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR` when set,
 ## or the config given to `ClientBuilder::with_tls_config`; and the proxy
 ## `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` name, as curl reads
-## them (`hyper-util`'s matcher, already in the graph for OTLP export).
-tls-rustls = ["dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:pin-project-lite", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki", "dep:ring"]
+## them (`hyper-util`'s matcher, already in the graph for OTLP export). The
+## rules, the connector and the root store are `a2a-protocol-net`'s, which the
+## server crate shares.
+tls-rustls = ["dep:a2a-protocol-net", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki", "dep:ring"]
 ## Make `a2a_protocol_types::signing` available (JWS, RFC 8785 canonicalization),
 ## and let card discovery verify signatures.
 ##
@@ -52,7 +54,7 @@ tls-rustls = ["dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:web
 signing = ["a2a-protocol-types/signing"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
-tracing = ["dep:tracing"]
+tracing = ["dep:tracing", "a2a-protocol-net?/tracing"]
 ## OpenTelemetry for the client's spans: each call's `traceparent` names the
 ## call's own span, recorded by a `tracing-opentelemetry` layer, so the agent
 ## called is its child; and `rpc.client.call.duration`, through the global
@@ -84,6 +86,9 @@ testing = []
 
 [dependencies]
 a2a-protocol-types = { version = "0.16.0", path = "../a2a-protocol-types" }
+# The proxy rules, the proxy connector and the root store (`tls-rustls`), one
+# implementation shared with the server crate (until 0.16.0 each held a copy).
+a2a-protocol-net = { version = "0.16.0", path = "../a2a-protocol-net", optional = true, default-features = false }
 serde          = { workspace = true }
 serde_json     = { workspace = true }
 # RFC 6749 §2.3.1 Basic client authentication for the token_provider module.
@@ -122,13 +127,11 @@ futures-util      = { version = ">=0.3.30, <0.4", optional = true, default-featu
 hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["ring", "http1", "http2", "webpki-tokio"] }
 rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12", "ring"] }
 rustls-pki-types = { version = ">=1.7, <2", optional = true }
-webpki-roots   = { version = ">=1.0.10, <2", optional = true }
-# `#[mutants::skip]` for the one mutant no test can distinguish in the proxy
-# connector (ADR 0006), as in the server crate, which already depends on it.
+# `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006), as in
+# the server crate, which already depends on it.
 mutants          = { version = ">=0.0.4, <0.1" }
-# The proxy connector (`proxy.rs`); both already in the graph through hyper.
+# The resolver and connectors of `transport`; already in the graph through hyper.
 tower-service  = { version = ">=0.3.3, <0.4" }
-pin-project-lite = { version = ">=0.2.14, <0.3", optional = true }
 tonic          = { workspace = true, optional = true }
 tonic-prost    = { workspace = true, optional = true }
 tonic-types    = { workspace = true, optional = true }

@@ -74,6 +74,7 @@ from pathlib import Path
 
 PUBLISHED = (
     "crates/a2a-protocol-types",
+    "crates/a2a-protocol-net",
     "crates/a2a-protocol-client",
     "crates/a2a-protocol-server",
     "crates/a2a-protocol-sdk",

@@ -37,8 +37,8 @@
 /// and the others), re-exported so a caller needs no `rustls` dependency of its
 /// own to hold one.
 pub use rustls::ClientConfig;
-use rustls::crypto::CryptoProvider;
-use std::sync::Arc;
+
+use a2a_protocol_net::roots::{config_with_roots, ring_provider, root_cert_store};
 
 pub use crate::https_client::{
     HttpsClient, build_https_client_with_config, build_https_client_with_connect_timeout,
@@ -47,26 +47,11 @@ pub(crate) use crate::https_client::{Inner, Pin, build_inner, build_pinned_https
 // Used by the transports' own constructors and card discovery.
 pub(crate) use crate::https_client::build_https_client;
 
-/// Returns an [`Arc`] to the `ring`-backed [`CryptoProvider`] that the
-/// a2a-rust client uses for every TLS handshake.
-///
-/// Why this exists: starting in rustls 0.23, when *more than one* crypto
-/// provider is compiled into the process (for example, `ring` from our own
-/// Cargo.toml plus `aws-lc-rs` pulled in transitively through
-/// `rustls-platform-verifier` used by downstream crates), calling
-/// [`ClientConfig::builder`] panics with a
-/// `Could not automatically determine the process-level CryptoProvider`
-/// error because rustls refuses to pick one for you. Passing the provider
-/// explicitly via [`ClientConfig::builder_with_provider`] makes the
-/// client fully deterministic regardless of what else is in the dep graph.
-fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
-
 /// Builds a default [`ClientConfig`] with Mozilla root certificates.
 ///
-/// Uses TLS 1.2+ with `ring` as the crypto provider, selected explicitly
-/// (see the private `ring_provider` helper for the rationale).
+/// Uses TLS 1.2+ with `ring` as the crypto provider, selected explicitly: when
+/// more than one rustls provider is linked into a process (`aws-lc-rs` through
+/// another crate), `ClientConfig::builder` panics rather than choose one.
 ///
 /// # Panics
 ///
@@ -76,13 +61,9 @@ fn ring_provider() -> Arc<CryptoProvider> {
 /// function is infallible.
 #[must_use]
 pub fn default_tls_config() -> ClientConfig {
-    // Built once per process: the roots are (`SSL_CERT_FILE` is read once),
-    // and the card, JWKS and token fetches each asked for a fresh config,
-    // about 150 certificates extended into a new store, per call (audit
-    // N-B-6). A `ClientConfig` clones by reference counting.
-    static DEFAULT: std::sync::LazyLock<ClientConfig> =
-        std::sync::LazyLock::new(|| config_with_roots(root_cert_store()));
-    DEFAULT.clone()
+    // Built once per process and shared with the server crate's outbound
+    // clients (`a2a-protocol-net`, audit N-B-6).
+    a2a_protocol_net::roots::default_tls_config()
 }
 
 /// Builds a [`ClientConfig`] with extra CA certificates added to the
@@ -172,26 +153,6 @@ pub fn tls_config_from_pem(
     Ok(config)
 }
 
-/// A config with `store` as its roots and no client certificate.
-fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
-    ClientConfig::builder_with_provider(ring_provider())
-        .with_safe_default_protocol_versions()
-        .expect("ring provider supports the rustls default protocol versions")
-        .with_root_certificates(store)
-        .with_no_client_auth()
-}
-
-/// Mozilla's roots, plus those the environment names (module docs).
-fn root_cert_store() -> rustls::RootCertStore {
-    let mut store = rustls::RootCertStore::empty();
-    store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    for cert in env_roots() {
-        // Each was parsed once; a duplicate of a Mozilla root is harmless.
-        let _ = store.add(cert.clone());
-    }
-    store
-}
-
 /// The certificates `SSL_CERT_FILE` and `SSL_CERT_DIR` name, as PEM, for a TLS
 /// stack that takes its roots in that form (tonic's `Certificate::from_pem`).
 /// The same certificates [`default_tls_config`] adds to Mozilla's.
@@ -199,7 +160,7 @@ fn root_cert_store() -> rustls::RootCertStore {
 pub(crate) fn env_roots_pem() -> Vec<Vec<u8>> {
     use base64::Engine as _;
 
-    env_roots()
+    a2a_protocol_net::roots::env_roots()
         .iter()
         .map(|der| {
             let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
@@ -213,85 +174,6 @@ pub(crate) fn env_roots_pem() -> Vec<Vec<u8>> {
             pem.into_bytes()
         })
         .collect()
-}
-
-/// The certificates `SSL_CERT_FILE` and `SSL_CERT_DIR` name, read once per
-/// process.
-fn env_roots() -> &'static [rustls_pki_types::CertificateDer<'static>] {
-    static ROOTS: std::sync::OnceLock<Vec<rustls_pki_types::CertificateDer<'static>>> =
-        std::sync::OnceLock::new();
-    ROOTS.get_or_init(|| {
-        read_env_roots(
-            std::env::var_os("SSL_CERT_FILE").as_deref(),
-            std::env::var_os("SSL_CERT_DIR").as_deref(),
-        )
-    })
-}
-
-/// The certificates in each file of `files` and in each directory of `dirs`
-/// (both `:`-separated on Unix, `;` on Windows, as `PATH`).
-fn read_env_roots(
-    files: Option<&std::ffi::OsStr>,
-    dirs: Option<&std::ffi::OsStr>,
-) -> Vec<rustls_pki_types::CertificateDer<'static>> {
-    use rustls_pki_types::CertificateDer;
-    use rustls_pki_types::pem::PemObject;
-
-    // Files named outright, and files found in directories: a file named
-    // outright that holds no certificate is a mistake (a wrong path, a bundle
-    // in another format) and is warned of, while a directory of hashed links
-    // holds non-PEM files as a matter of course.
-    let named: Vec<std::path::PathBuf> = files
-        .map(|f| std::env::split_paths(f).collect())
-        .unwrap_or_default();
-    let mut found_in_dirs: Vec<std::path::PathBuf> = Vec::new();
-    for dir in dirs
-        .map(|d| std::env::split_paths(d).collect::<Vec<_>>())
-        .unwrap_or_default()
-    {
-        match std::fs::read_dir(&dir) {
-            Ok(entries) => {
-                let mut found: Vec<_> = entries
-                    .filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| p.is_file())
-                    .collect();
-                found.sort();
-                found_in_dirs.extend(found);
-            }
-            Err(_e) => {
-                trace_warn!(dir = %dir.display(), error = %_e, "SSL_CERT_DIR: cannot read; skipped");
-            }
-        }
-    }
-    let mut certs = Vec::new();
-    let paths = named
-        .iter()
-        .map(|p| (p, true))
-        .chain(found_in_dirs.iter().map(|p| (p, false)));
-    for (path, named_outright) in paths.filter(|(p, _)| !p.as_os_str().is_empty()) {
-        match std::fs::read(path) {
-            Ok(pem) => {
-                let before = certs.len();
-                // Only what parses is kept.
-                certs.extend(CertificateDer::pem_slice_iter(&pem).filter_map(Result::ok));
-                if certs.len() == before {
-                    if named_outright {
-                        trace_warn!(
-                            file = %path.display(),
-                            "SSL_CERT_FILE: the file holds no PEM certificate; it adds no trusted root"
-                        );
-                    } else {
-                        trace_debug!(file = %path.display(), "SSL_CERT_DIR: no PEM certificate in file");
-                    }
-                }
-            }
-            Err(_e) => {
-                trace_warn!(file = %path.display(), error = %_e, "SSL_CERT_*: cannot read; skipped");
-            }
-        }
-    }
-    certs
 }
 
 #[cfg(test)]
@@ -320,51 +202,5 @@ mod tests {
     fn build_https_client_with_custom_config() {
         let config = default_tls_config();
         let _client = build_https_client_with_config(config);
-    }
-
-    /// A file named by `SSL_CERT_FILE` that holds a certificate adds it; one
-    /// that holds none adds nothing and is warned of, once (audit B-18). A
-    /// file found in `SSL_CERT_DIR` that holds none is the usual state of a
-    /// directory of hashed links, and is only a debug record.
-    #[cfg(feature = "tracing")]
-    #[test]
-    fn a_cert_file_without_a_certificate_is_warned_of() {
-        let dir = std::env::temp_dir().join(format!("a2a-env-roots-{}", std::process::id()));
-        let certs = dir.join("certs");
-        std::fs::create_dir_all(&certs).unwrap();
-        let empty = dir.join("empty.pem");
-        std::fs::write(&empty, "not a certificate\n").unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
-        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
-            .unwrap()
-            .self_signed(&key)
-            .unwrap();
-        let full = dir.join("full.pem");
-        std::fs::write(&full, cert.pem()).unwrap();
-        std::fs::write(certs.join("not-pem.0"), "\u{0}\u{1}binary").unwrap();
-
-        let mut found = Vec::new();
-        let warned_for_empty = crate::test_tracing::warnings_in(|| {
-            found = read_env_roots(Some(empty.as_os_str()), None);
-        });
-        assert_eq!((found.len(), warned_for_empty), (0, 1));
-        let warned_for_full = crate::test_tracing::warnings_in(|| {
-            found = read_env_roots(Some(full.as_os_str()), None);
-        });
-        assert_eq!((found.len(), warned_for_full), (1, 0));
-
-        let warned_for_dir = crate::test_tracing::warnings_in(|| {
-            found = read_env_roots(None, Some(certs.as_os_str()));
-        });
-        assert_eq!(
-            (found.len(), warned_for_dir),
-            (0, 0),
-            "a directory of non-PEM files"
-        );
-        let debugs_for_dir = crate::test_tracing::debugs_in(|| {
-            found = read_env_roots(None, Some(certs.as_os_str()));
-        });
-        assert_eq!(debugs_for_dir, 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

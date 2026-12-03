@@ -1394,11 +1394,11 @@
     "anchor": "tls_config_with_extra_roots"
    },
    {
-    "path": "crates/a2a-protocol-client/src/tls.rs",
+    "path": "crates/a2a-protocol-net/src/roots.rs",
     "anchor": "root_cert_store"
    },
    {
-    "path": "crates/a2a-protocol-client/src/tls.rs",
+    "path": "crates/a2a-protocol-net/src/roots.rs",
     "anchor": "read_env_roots"
    }
   ],
@@ -1504,16 +1504,12 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-client/src/proxy.rs",
+    "path": "crates/a2a-protocol-net/src/proxy.rs",
     "anchor": "no_proxy_rules"
    },
    {
-    "path": "crates/a2a-protocol-client/src/proxy.rs",
+    "path": "crates/a2a-protocol-net/src/proxy.rs",
     "anchor": "names_a_port"
-   },
-   {
-    "path": "crates/a2a-protocol-server/src/net/proxy.rs",
-    "anchor": "no_proxy_rules"
    }
   ],
   "sources": [
@@ -1526,7 +1522,7 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "*.domain now matches and loopback is exempt (4b6b3828, F2 chose Go's dialect; client and server copies held identical by scripts/check_net_copies.py); upper case winning is kept deliberately (the_upper_case_variable_wins, as Go). SOCKS/HTTPS proxies and port-specific entries remain.",
+  "note": "*.domain now matches and loopback is exempt (4b6b3828, F2 chose Go's dialect; one implementation for client and server, a2a-protocol-net's, since R-026); upper case winning is kept deliberately (the_upper_case_variable_wins, as Go). SOCKS/HTTPS proxies and port-specific entries remain.",
   "remains": "socks5:// and https:// proxy URLs are still unsupported (the call goes direct with one warning); a NO_PROXY host:port entry is dropped with a warning rather than honoured for that port as Go does.",
   "verification": "read-only"
  },
@@ -1701,15 +1697,11 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-client/src/proxy.rs",
+    "path": "crates/a2a-protocol-net/src/proxy.rs",
     "anchor": "LOOPBACK"
    },
    {
-    "path": "crates/a2a-protocol-server/src/net/proxy.rs",
-    "anchor": "LOOPBACK"
-   },
-   {
-    "path": "scripts/check_net_copies.py",
+    "path": "crates/a2a-protocol-net/src/proxy.rs",
     "anchor": "no_proxy_rules"
    }
   ],
@@ -7533,7 +7525,7 @@
     "anchor": "`http://` destination: a forward-proxy request"
    },
    {
-    "path": "crates/a2a-protocol-client/src/tls.rs",
+    "path": "crates/a2a-protocol-net/src/roots.rs",
     "anchor": "env_roots"
    },
    {

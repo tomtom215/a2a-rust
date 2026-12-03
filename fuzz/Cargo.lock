@@ -39,9 +39,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "a2a-protocol-net"
+version = "0.16.0"
+dependencies = [
+ "h2",
+ "http",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "mutants",
+ "pin-project-lite",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "tokio",
+ "tower-service",
+ "tracing",
+ "webpki-roots",
+]
+
+[[package]]
 name = "a2a-protocol-server"
 version = "0.16.0"
 dependencies = [
+ "a2a-protocol-net",
  "a2a-protocol-types",
  "base64 0.23.1",
  "bumpalo",
@@ -77,7 +98,6 @@ dependencies = [
  "tracing-opentelemetry",
  "url",
  "uuid",
- "webpki-roots",
  "zeroize",
 ]
 

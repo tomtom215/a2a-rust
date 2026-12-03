@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-protocol-net"
+version     = "0.16.0"
+description = "Agent2Agent (A2A) protocol — the outbound-HTTP primitives a2a-protocol-client and a2a-protocol-server share: proxy rules, the proxy connector and the TLS root store"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-protocol-net"
+keywords               = ["a2a", "agent2agent", "proxy", "tls", "http"]
+categories             = ["network-programming"]
+
+[features]
+## Both on by default, as in the crates that depend on this one; each of them
+## depends on it with `default-features = false` and switches on what its own
+## features need, so a plaintext build of either links no rustls.
+default = ["tls-rustls", "tracing"]
+## The proxy connector (`connector`: direct, `CONNECT` tunnel with TLS inside,
+## or forward) and the root store (`roots`: Mozilla's roots plus
+## `SSL_CERT_FILE` / `SSL_CERT_DIR`), on rustls with `ring`. Without it only
+## the proxy rules (`proxy`) are built.
+tls-rustls = ["dep:hyper", "dep:tower-service", "dep:mutants", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:pin-project-lite", "dep:tokio", "dep:rustls-webpki"]
+## Warnings (an unsupported proxy, a `NO_PROXY` entry with a port, an
+## `SSL_CERT_FILE` that holds no certificate) through the `tracing` crate;
+## compiled out when disabled.
+tracing = ["dep:tracing"]
+
+[dependencies]
+# `Uri`, which the rules match.
+http           = { version = ">=1.1, <2" }
+# `client-proxy`: the matcher the rules feed (curl's `NO_PROXY` semantics).
+hyper-util     = { workspace = true, features = ["client-proxy"] }
+# The connector (`tls-rustls`): `hyper::rt::{Read, Write}`, which its
+# connection implements, and the `Service` it is.
+hyper          = { workspace = true, optional = true }
+tower-service  = { version = ">=0.3.3, <0.4", optional = true }
+# `#[mutants::skip]` for the one mutant no test can distinguish in the
+# connector (ADR 0006).
+mutants        = { version = ">=0.0.4, <0.1", optional = true }
+tracing        = { workspace = true, optional = true }
+hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["ring", "http1", "http2", "webpki-tokio"] }
+rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12", "ring"] }
+rustls-pki-types = { version = ">=1.9, <2", optional = true, features = ["std"] }
+webpki-roots   = { version = ">=1.0.10, <2", optional = true }
+pin-project-lite = { version = ">=0.2.14, <0.3", optional = true }
+tokio          = { workspace = true, optional = true }
+
+# Floors, not dependencies (as in the sibling crates; `scripts/check_advisory_floors.py`
+# names the advisory and the path): each names a crate a dependency of ours
+# brings in, at the first version outside a RustSec advisory.
+h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
+rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-rustls = { version = ">=0.26, <0.27", default-features = false, features = ["ring"] }
+tracing-subscriber = { workspace = true }
+rcgen = "0.14"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

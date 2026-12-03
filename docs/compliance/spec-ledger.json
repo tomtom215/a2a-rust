@@ -8526,7 +8526,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/tls.rs config_from_pem",
-    "crates/a2a-protocol-server/src/net/roots.rs config_with_roots",
+    "crates/a2a-protocol-net/src/roots.rs config_with_roots",
     "crates/a2a-protocol-client/Cargo.toml \"tls-rustls = [\"",
     "crates/a2a-protocol-client/Cargo.toml \"rustls         = {\""
    ],
@@ -8572,7 +8572,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-client/src/tls.rs default_tls_config",
-    "crates/a2a-protocol-server/src/net/roots.rs config_with_roots",
+    "crates/a2a-protocol-net/src/roots.rs config_with_roots",
     "crates/a2a-protocol-client/Cargo.toml \"rustls         = { version = \">=0.23.46, <0.24\", optional = true\""
    ],
    "test_evidence": [

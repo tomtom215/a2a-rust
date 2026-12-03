@@ -84,7 +84,7 @@ Format: **rule** — source — gate (or "unenforced").
 33. **A configurable bound is honoured by every sibling implementation, or allowlisted with a reason** — Gate `scripts/check_inert_bounds.py` + `scripts/inert_bounds_allowlist.txt` (129 lines) (`ci.yml:509`). Relevant to any new `with_*` limit on a trait with several impls. V.
 34. **Every statement on a PostgreSQL task-store pool runs inside `pg_retry` or is checked** — Gate `scripts/check_pg_retry.py` (`ci.yml:475`). V.
 35. **A `TaskStore` that writes a delta in place says so to wrappers** — Gate `scripts/check_store_delta_forwarding.py` (`ci.yml:276`). V.
-36. **Client and server copies of the outbound-HTTP code agree** — Gate `scripts/check_net_copies.py` (`ci.yml:319`) — i.e. deliberate duplication between `client/src` and `server/src/net` held equal by a gate; edit both. V.
+36. **Client and server copies of the outbound-HTTP code agree** — Gate `scripts/check_net_copies.py` (`ci.yml:319`) — i.e. deliberate duplication between `client/src` and `server/src/net` held equal by a gate; edit both. V. *Correction 2026-12-03 (R-026): retired. The code is written once, in `crates/a2a-protocol-net`, and the gate and its `prove_gates_fail.sh` injection are removed; edit it there.*
 37. **Examples serve with `Server`, not a hand-written accept loop** — Gate `scripts/check_example_servers.py` + `scripts/example_accept_loops.txt` (`ci.yml:347`). V.
 38. **Every binary starts `Telemetry` and no manifest drops `otel`** — Gate `scripts/check_otel_wiring.py` (`ci.yml:270`). A new binary/example needs this. V.
 39. **No published crate carries or runs an AI model** — Gate `scripts/check_no_model_artifacts.py` (`ci.yml:228`). V.
@@ -226,7 +226,7 @@ Format: **rule** — source — gate (or "unenforced").
 | `check_doc_versions.py` | 453 | G:296 | Dependency snippets, deploy image tag, README TCK sentence = badge |
 | `check_book_examples.py` | 125 | G:304 | Every example has a book page (`book_examples_allowlist.txt`) |
 | `check_feature_tables.py` | 334 | G:311 | Feature tables equal manifests |
-| `check_net_copies.py` | 156 | G:319 | Client/server outbound-HTTP copies agree |
+| `check_net_copies.py` | 156 | G:319 | Client/server outbound-HTTP copies agree (*removed 2026-12-03, R-026: one implementation in `a2a-protocol-net`*) |
 | `check_workflow_downloads.py` | 242 | G:330 | Workflow downloads retried and verified (with `ci/test_fetch_verified.py`, `ci/test_retry.py`) |
 | `hand_mutate.py` | 151 | G:340 (`--self-test`) / T | Apply mutants by hand to one file and run a test command per mutant |
 | `check_example_servers.py` | 155 | G:347 | Examples use `Server` (`example_accept_loops.txt`) |
@@ -836,7 +836,7 @@ All are in `.file-length-baseline` (the gate passes). Growing them is legal; tou
 2. **Method dispatch by string literal in every binding** — no shared routing table: JSON-RPC `jsonrpc/mod.rs:322-461`; WebSocket `websocket.rs:1223-1420` (re-implements the JSON-RPC match); REST `rest/mod.rs:281-759`; axum `axum_adapter.rs:550-1067` (re-implements REST routing and all nine handlers); gRPC `native.rs:198-396`; SLIMRPC `server/methods/mod.rs:88-388`. The `Method` enum exists (`types/src/method.rs`) but the dispatchers match on `&str`. Non-test files carrying the literal `"CancelTask"`: 17 (V list in the audit transcript: 5 server dispatch files, `rpc_span/names.rs`, 7 client files, slimrpc `lib.rs`, `tck/src/equivalence.rs`, `method.rs`, `cancel_task.rs`).
 3. **REST twice**: `dispatch/rest/` (3,105 lines) and `dispatch/axum_adapter.rs` (1,646 + 199) are parallel implementations of the same HTTP+JSON surface; an old mutant note at `axum_adapter.rs:1101` shows they are tested separately.
 4. **Six `TaskStore` stores + three wrappers**, each re-implementing ~31 methods; tenant-aware variants are separate types rather than a parameter (`tenant_sqlite_store.rs` 1,802 vs `sqlite_store/mod.rs` 1,449); the push-config store has the same ×5 pattern (`push/{config_store,sqlite_config_store,postgres_config_store,tenant_sqlite_config_store,tenant_postgres_config_store}.rs`).
-5. **Outbound HTTP ×2** (client and `server/src/net`), held equal by `check_net_copies.py`.
+5. **Outbound HTTP ×2** (client and `server/src/net`), held equal by `check_net_copies.py`. *Correction 2026-12-03 (R-026): written once, in `crates/a2a-protocol-net`.*
 6. **Method → span-name table ×2**: `server/src/rpc_span/names.rs:122-135` and `client/src/call_span.rs:322-332`.
 7. **Client streaming detection ×3 in test servers**: `client/src/testing/{http1.rs:99, ws.rs:34, grpc.rs:67}`.
 8. **Proto ×6 copies**; **build.rs ×3** with the same `set_var("PROTOC")` block.

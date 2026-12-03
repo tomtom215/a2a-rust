@@ -53,7 +53,7 @@ impl HttpsClient {
     /// A client with explicit proxy `rules`: what the tests give it.
     #[cfg(feature = "tls-rustls")]
     pub fn with_rules(tls: &rustls::ClientConfig, rules: Arc<Matcher>) -> Self {
-        Self::assemble(rules, |rules, tcp| Connector::with_tcp(tls, rules, tcp))
+        Self::assemble(rules, |rules, tcp| Connector::new(tls.clone(), rules, tcp))
     }
 
     /// A plaintext client with the proxy rules the process environment gives.

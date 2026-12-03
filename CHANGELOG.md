@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **OTLP export over TLS trusts the certificates `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` name, as every other outbound client does.** It trusted
+  Mozilla's roots and the exporter's extra CAs only, so a collector behind the
+  private CA a container names in `SSL_CERT_FILE` was refused while push
+  delivery, JWKS and the client crate reached theirs. This widens what OTLP
+  export trusts to what the operator already names for the process
+  (`tests/telemetry_ssl_cert_file.rs`, R-026).
+
 - **A delegated child whose turn reported no spend of a meter is no longer
   granted that meter again.** A continuation carried an unreported meter at its
   full grant, so a child that spent its 100 tokens and lost the report was given
@@ -46,6 +54,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sqlx` 0.9.1 allows `libsqlite3-sys` 0.40.
 
 ### Added
+
+- **`a2a-protocol-net`: the outbound-HTTP code the client and server crates
+  share, written once.** The proxy rules (`HTTPS_PROXY`, `HTTP_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, the loopback exemption and the CGI guard), the
+  proxy connector (direct, `CONNECT` tunnel with TLS inside, forward proxy),
+  generic over the caller's resolver so the server keeps its pinning resolver
+  and the client its bounded one, and the root store (Mozilla's roots plus
+  `SSL_CERT_FILE` / `SSL_CERT_DIR`). Until now each crate held a copy, kept
+  equal by a check (`scripts/check_net_copies.py`, now
+  removed); the server's own setting for OTLP, its pins and the client's
+  WebSocket and gRPC tunnels stay in those crates. Both depend on it with
+  `default-features = false`, so a plaintext build of either still links no
+  rustls (R-026, audit N-B-1).
 
 - **`ClientBuilder::with_refusal_trust(RefusalTrust::LocalOnly)`** (and
   `ClientConfig::refusal_trust`, `A2aClient::refusal_trust`,
@@ -132,6 +153,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its agent card, so a signed card keeps building.
 
 ### Changed
+
+- **A proxy variable that holds only blanks is unset in the client crate, as
+  in the server crate.** The client's copy of the rules took `HTTPS_PROXY=" "`
+  as set: it named no proxy and hid a lower-case `https_proxy`. The next name
+  is now read (`proxy::tests::a_blank_variable_is_unset_and_the_next_name_is_read`
+  in `a2a-protocol-net`, R-026).
 
 - **Typed stream events are no longer re-framed as SSE** (R-006). An event
   from the gRPC transport or from `EventStream::from_event_channel` was

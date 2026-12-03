@@ -398,8 +398,6 @@ injection_for() {
             echo "release_ci_env" ;;
         *"check_no_model_artifacts.py"*)
             echo "no_model_artifacts" ;;
-        *"check_net_copies.py"*)
-            echo "net_copies" ;;
         *"check_string_joins.py"*)
             echo "string_joins" ;;
         *"check_backlog.py"*)
@@ -616,9 +614,6 @@ expected_marker() {
         package_excludes) echo "not excluded" ;;
         release_ci_env)   echo "CARGO_PROFILE_DEV_DEBUG: ci.yml sets '0', release.yml does not set it" ;;
         no_model_artifacts) echo "a model-format file (.gguf)" ;;
-        # The function's name and the verb, not the label that opens the line:
-        # the label is the pair of paths, which any drift in that pair shares.
-        net_copies)       echo "\`truthy\` differs between the client's and the server's copy" ;;
         string_joins)     echo "a string joined without its continuation" ;;
         backlog)          echo "the id is not unique" ;;
         dropped_serve)    echo "a spawned serve_with_shutdown whose report is dropped" ;;
@@ -753,26 +748,6 @@ PY
         no_model_artifacts)
             printf 'gate probe\n' >crates/a2a-protocol-types/src/gate_probe_model.gguf
             git add -N crates/a2a-protocol-types/src/gate_probe_model.gguf >/dev/null 2>&1 || true ;;
-        # One function changed in the server's copy and left alone in the
-        # client's: the drift the pair exists to refuse (audit N-B-1). `truthy`
-        # reads the `A2A_PROXY_LOOPBACK` switch, and dropping `on` from its
-        # accepted spellings is a behaviour change, not a whitespace one, which
-        # the comparison ignores. The edit is anchored on the exact accepted
-        # list so a reworded function aborts here instead of passing as
-        # "no drift injected".
-        net_copies)
-            local server_proxy=crates/a2a-protocol-server/src/net/proxy.rs
-            note_touched "$server_proxy"
-            python3 - "$server_proxy" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-s = p.read_text(encoding="utf-8")
-old = '"1" | "true" | "yes" | "on"'
-if s.count(old) != 1:
-    sys.exit(f"net_copies: expected exactly one `{old}` in {p}; found {s.count(old)}")
-p.write_text(s.replace(old, '"1" | "true" | "yes"'), encoding="utf-8")
-PY
-            ;;
         # Two rows under one id, the collision E06 §4 counted ten series of.
         backlog)
             local f=docs/backlog/register.json

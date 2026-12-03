@@ -41,8 +41,9 @@ use tower_service::Service;
 /// The TCP connector every outbound client in this crate dials with.
 pub type Tcp = HttpConnector<PinResolver>;
 
-/// A TCP connector that resolves through the system, with no pins.
-#[cfg(any(feature = "tls-rustls", feature = "otlp", test))]
+/// A TCP connector that resolves through the system, with no pins: OTLP
+/// export's, which delivers to no host a caller names.
+#[cfg(any(feature = "otlp", test))]
 pub fn system_tcp() -> Tcp {
     HttpConnector::new_with_resolver(PinResolver::default())
 }

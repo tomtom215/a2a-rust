@@ -95,6 +95,7 @@ dependencies = [
 name = "a2a-protocol-client"
 version = "0.16.0"
 dependencies = [
+ "a2a-protocol-net",
  "a2a-protocol-server",
  "a2a-protocol-types",
  "anyhow",
@@ -114,7 +115,6 @@ dependencies = [
  "mutants",
  "opentelemetry",
  "opentelemetry_sdk",
- "pin-project-lite",
  "prost",
  "protoc-bin-vendored",
  "pulldown-cmark",
@@ -141,7 +141,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "uuid",
- "webpki-roots 1.0.12",
  "zeroize",
 ]
 
@@ -154,6 +153,29 @@ dependencies = [
  "a2a-protocol-types",
  "mdns-sd",
  "tokio",
+]
+
+[[package]]
+name = "a2a-protocol-net"
+version = "0.16.0"
+dependencies = [
+ "h2",
+ "http",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "mutants",
+ "pin-project-lite",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -185,6 +207,7 @@ dependencies = [
 name = "a2a-protocol-server"
 version = "0.16.0"
 dependencies = [
+ "a2a-protocol-net",
  "a2a-protocol-types",
  "anyhow",
  "async-trait",
