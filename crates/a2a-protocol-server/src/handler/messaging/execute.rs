@@ -17,9 +17,8 @@ use std::time::Duration;
 use super::super::turn_slots::TurnSlots;
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, error_class, set_class};
-use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
-use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
+use a2a_protocol_types::failure::{FailureClass, error_class};
+use a2a_protocol_types::task::{TaskId, TaskStatus};
 use tokio::task::JoinHandle;
 
 use crate::executor::AgentExecutor;
@@ -459,21 +458,13 @@ pub(super) fn failure_status(
     error: &A2aError,
     class: FailureClass,
 ) -> TaskStatus {
-    let mut status = TaskStatus::with_timestamp(TaskState::Failed);
-    let mut note = Message::new(
-        MessageId::new(uuid::Uuid::new_v4().to_string()),
-        MessageRole::Agent,
-        vec![Part::text(error.to_string())],
+    // An executor that classified for itself emits its own terminal status
+    // and never reaches here.
+    crate::handler::event_processing::end_status::failed_status(
+        &crate::handler::event_processing::end_status::FailReason::Executor { error, class },
+        &ctx.task_id,
+        &ctx.context_id,
     )
-    .with_task_id(ctx.task_id.clone())
-    .with_context_id(ctx.context_id.clone());
-    // The class rides the status message beside the prose, so a caller can
-    // branch on a value instead of matching English. An executor that
-    // classified for itself emits its own terminal status and never reaches
-    // here.
-    set_class(&mut note, class);
-    status.message = Some(note);
-    status
 }
 
 #[cfg(test)]

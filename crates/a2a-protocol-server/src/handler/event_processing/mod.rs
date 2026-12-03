@@ -11,6 +11,7 @@
 
 mod background;
 pub use background::deliver_push_bg;
+pub mod end_status;
 pub mod ending;
 pub use background::{PushLanes, ends_turn};
 #[cfg(test)]
@@ -26,20 +27,10 @@ mod stale_reads;
 pub fn panic_failure(
     task: &mut a2a_protocol_types::task::Task,
 ) -> a2a_protocol_types::events::StreamResponse {
-    use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
-    use a2a_protocol_types::task::{TaskState, TaskStatus};
-
-    let mut status = TaskStatus::with_timestamp(TaskState::Failed);
-    status.message = Some(
-        Message::new(
-            MessageId::new(uuid::Uuid::new_v4().to_string()),
-            MessageRole::Agent,
-            vec![Part::text(
-                "The agent stopped unexpectedly before it finished this task.",
-            )],
-        )
-        .with_task_id(task.id.clone())
-        .with_context_id(task.context_id.clone()),
+    let status = end_status::failed_status(
+        &end_status::FailReason::Panicked,
+        &task.id,
+        &task.context_id,
     );
     task.status = status.clone();
     a2a_protocol_types::events::StreamResponse::StatusUpdate(

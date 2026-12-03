@@ -69,6 +69,10 @@ Each entry gives one rule, every site that implements it separately, and whether
 
    They agree on `Failed`. They differ on message and class: the panic has no class, the `Err` event has no
    message. The differences are intentional per cause, but they come from five constructors.
+
+   **Consolidated 2026-12-03 (ENG-07 step 3, R-037):** every site above now builds its status with
+   `event_processing::end_status::failed_status`, whose `FailReason` decides the message and class per cause; the
+   per-cause differences are kept and pinned by its table test.
 2. **The Canceled status and its cause.**
    - `cancel_cause::stamp` in `TerminalTracking::put`, from `ExecutorTurn::cancel_cause` (lease > halt > cancel).
    - `on_cancel_task` stamps `CancelRequested` itself, with `stamp_status`.

@@ -57,9 +57,8 @@
 use std::sync::{Arc, Weak};
 
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, set_class};
-use a2a_protocol_types::message::{Message, Part};
-use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
+
+use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::TurnClaims;
 use crate::executor::AgentExecutor;
@@ -391,12 +390,11 @@ impl Reaper {
         if !matches!(task.status.state, TaskState::Submitted | TaskState::Working) {
             return (false, false);
         }
-        let mut note = Message::agent(uuid::Uuid::new_v4().to_string(), vec![Part::text(REASON)]);
-        note.task_id = Some(id.clone());
-        note.context_id = Some(task.context_id.clone());
-        set_class(&mut note, FailureClass::Transient);
-        let mut status = TaskStatus::with_timestamp(TaskState::Failed);
-        status.message = Some(note);
+        let status = crate::handler::event_processing::end_status::failed_status(
+            &crate::handler::event_processing::end_status::FailReason::Abandoned(REASON),
+            &id,
+            &task.context_id,
+        );
         task.status = status.clone();
         // The terminal-state rule refuses it if the task finished meanwhile,
         // and the fence if a send took the claim over since.

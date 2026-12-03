@@ -98,7 +98,11 @@ async fn fail_invalid_transition(
         to = %next,
         "invalid state transition rejected (background); marking task as failed"
     );
-    last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+    last_task.status = crate::handler::event_processing::end_status::failed_status(
+        &crate::handler::event_processing::end_status::FailReason::Unexplained,
+        &last_task.id,
+        &last_task.context_id,
+    );
     if let Err(e) = crate::handler::event_processing::persisting(
         retry,
         metrics,
@@ -469,7 +473,11 @@ pub(super) async fn process_event_with(
         Ok(_) => Outcome::NotPersisted,
         Err(_e) => {
             let prev_status = last_task.status.clone();
-            last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+            last_task.status = crate::handler::event_processing::end_status::failed_status(
+                &crate::handler::event_processing::end_status::FailReason::Unexplained,
+                &last_task.id,
+                &last_task.context_id,
+            );
             if let Err(save_err) = crate::handler::event_processing::persisting(
                 retry,
                 metrics,

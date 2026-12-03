@@ -655,7 +655,11 @@ impl SyncCollector {
             to = %next,
             "invalid state transition rejected; marking the task failed"
         );
-        state.task.status = TaskStatus::with_timestamp(TaskState::Failed);
+        state.task.status = crate::handler::event_processing::end_status::failed_status(
+            &crate::handler::event_processing::end_status::FailReason::Unexplained,
+            &state.task.id,
+            &state.task.context_id,
+        );
         super::persisting(
             self.limits.store_write_retry,
             &*self.metrics,
@@ -1082,7 +1086,11 @@ impl SyncCollector {
                 // Future stream response variants — continue.
             }
             Err(e) => {
-                last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+                last_task.status = crate::handler::event_processing::end_status::failed_status(
+                    &crate::handler::event_processing::end_status::FailReason::Unexplained,
+                    &last_task.id,
+                    &last_task.context_id,
+                );
                 super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
