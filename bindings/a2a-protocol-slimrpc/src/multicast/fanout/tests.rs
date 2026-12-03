@@ -227,6 +227,63 @@ async fn a_consumer_that_never_reads_costs_its_channel_and_one_bounded_wait() {
     }
 }
 
+/// Several consumers that never read share one flush deadline: the fan-out
+/// finishes `LAG_REPORT_FLUSH` after it starts, not one bound per stalled
+/// member (paused time, so the elapsed time is the deadline itself).
+#[tokio::test(start_paused = true)]
+async fn stalled_members_share_one_flush_deadline() {
+    const MEMBERS: usize = 4;
+    let (mut senders, mut receivers) = (HashMap::new(), Vec::new());
+    for m in 0..MEMBERS {
+        let (tx, rx) = channel(1);
+        senders.insert(m.to_string(), tx);
+        receivers.push(rx);
+    }
+    let mut router = Router::new(senders);
+    for n in 0..3 {
+        for m in 0..MEMBERS {
+            router.event(&m.to_string(), Ok(nth(n)));
+        }
+    }
+    let started = tokio::time::Instant::now();
+    router.finish().await;
+    assert_eq!(started.elapsed(), LAG_REPORT_FLUSH);
+    for rx in &mut receivers {
+        // The one slot holds the first event, so the report found no room.
+        assert_eq!(take(rx), Some(Got::Event(0)));
+    }
+}
+
+/// A member owed nothing, and one whose consumer reads its report, both see
+/// their streams end at once, while another member's flush waits out the
+/// deadline: one stalled member delays nobody else.
+#[tokio::test(start_paused = true)]
+async fn a_stalled_member_does_not_delay_the_end_of_the_others() {
+    let (quiet, mut quiet_rx) = channel(1);
+    let (behind, mut behind_rx) = channel(1);
+    let (stalled, _stalled_rx) = channel(1);
+    let senders = HashMap::from([
+        ("quiet".to_owned(), quiet),
+        ("behind".to_owned(), behind),
+        ("stalled".to_owned(), stalled),
+    ]);
+    let mut router = Router::new(senders);
+    for n in 0..2 {
+        router.event("behind", Ok(nth(n)));
+        router.event("stalled", Ok(nth(n)));
+    }
+    let started = tokio::time::Instant::now();
+    let finish = tokio::spawn(router.finish());
+    assert_eq!(quiet_rx.recv().await.map(|_| ()), None, "quiet: ended");
+    assert_eq!(take(&mut behind_rx), Some(Got::Event(0)));
+    let report = behind_rx.recv().await.expect("the report");
+    assert_eq!(report.unwrap_err().dropped_event_count(), Some(1));
+    assert!(behind_rx.recv().await.is_none(), "behind: ended");
+    assert_eq!(started.elapsed(), std::time::Duration::ZERO, "not delayed");
+    finish.await.unwrap();
+    assert_eq!(started.elapsed(), LAG_REPORT_FLUSH);
+}
+
 /// A consumer that falls behind on the last events is told at the end, as
 /// soon as it reads, not after the flush bound.
 #[tokio::test(start_paused = true)]

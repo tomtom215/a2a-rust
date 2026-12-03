@@ -56,7 +56,10 @@ pub(super) const MEMBER_STREAM_CAPACITY: usize = 128;
 /// ended cleanly — so the tail is flushed explicitly. Bounded, because a
 /// consumer that never reads at all must not hold this task open forever; the
 /// cost of the bound is that such a consumer's stream ends this much later,
-/// which is invisible to a consumer that is not reading.
+/// which is invisible to a consumer that is not reading. The bound is one
+/// deadline for the whole flush, not one per member: any number of stalled
+/// members cost this task this long once, and a member that is owed nothing,
+/// or reads its report, sees its stream end without waiting for them.
 const LAG_REPORT_FLUSH: Duration = Duration::from_secs(5);
 
 /// Routes each multicast frame to the stream of the member that sent it.
@@ -201,20 +204,32 @@ impl Router {
         }
     }
 
-    /// Flushes what the tail left, then ends every member stream that is
-    /// still open by dropping its sender. See `LAG_REPORT_FLUSH`.
+    /// Flushes what the tail left, and ends every member stream by dropping
+    /// its sender: at once for a member owed no report, and for one owed a
+    /// report as soon as it is delivered or the one deadline passes, which is
+    /// `LAG_REPORT_FLUSH` after `finish` starts, shared by every member and
+    /// waited for concurrently. Until 2026-12-03 the reports were sent one
+    /// after another, each with its own bound, and every sender was dropped
+    /// only at the end: N stalled members held the fan-out for N bounds, and
+    /// a member owed nothing saw its stream end only after the slowest.
     pub(super) async fn finish(self) {
-        for (key, missed) in self.lagged {
-            if missed == 0 {
-                continue;
-            }
-            let Some(tx) = self.senders.get(&key) else {
-                continue;
-            };
-            let _ = tx
-                .send_timeout(Err(lag_report(missed)), LAG_REPORT_FLUSH)
-                .await;
-        }
+        let deadline = tokio::time::Instant::now() + LAG_REPORT_FLUSH;
+        let Self {
+            senders,
+            mut lagged,
+        } = self;
+        let flushes: Vec<_> = senders
+            .into_iter()
+            .filter_map(|(key, tx)| {
+                // A member owed nothing: `tx` is dropped here, ending it now.
+                let missed = lagged.remove(&key).filter(|missed| *missed > 0)?;
+                Some(async move {
+                    let _ =
+                        tokio::time::timeout_at(deadline, tx.send(Err(lag_report(missed)))).await;
+                })
+            })
+            .collect();
+        futures::future::join_all(flushes).await;
     }
 }
 
