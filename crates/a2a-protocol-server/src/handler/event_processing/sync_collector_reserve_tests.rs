@@ -395,8 +395,8 @@ async fn collect_one(
 
 /// Under `DurableProduction` a blocking send's event waits for an outbox that
 /// takes nothing, as the background processor's does (R-005), and a shutdown
-/// during the wait ends the request as refused for shutdown with the event
-/// not stored: no stored event is left that no row owes.
+/// during the wait ends the request as failed after acceptance, with the
+/// event not stored: no stored event is left that no row owes.
 #[tokio::test(start_paused = true)]
 async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
     use crate::handler::event_processing::background::reserve_testing::Flaky;
@@ -439,13 +439,23 @@ async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
         .await
         .expect("the request went on waiting after the shutdown")
         .unwrap();
+    // The send was accepted (its task exists): the answer is a failure after
+    // acceptance, not the refusal before work a send arriving after shutdown
+    // gets, which tells the caller to send again and carries the mark that
+    // nothing was done.
+    let Err(crate::error::ServerError::Protocol(e)) = &answered else {
+        panic!("{answered:?}");
+    };
+    assert_eq!(
+        e.message,
+        crate::handler::shutdown::SHUT_DOWN_AFTER_ACCEPTANCE,
+        "{e:?}"
+    );
+    assert_ne!(e.message, crate::handler::shutdown::SHUTTING_DOWN);
+    assert!(!e.is_unavailable(), "told to retry: {e:?}");
     assert!(
-        matches!(
-            &answered,
-            Err(crate::error::ServerError::Protocol(e))
-                if e.message == crate::handler::shutdown::SHUTTING_DOWN
-        ),
-        "{answered:?}"
+        !a2a_protocol_types::acceptance::is_not_accepted(e),
+        "marked not accepted: {e:?}"
     );
     assert_eq!(stored().await, TaskState::Working, "stored at shutdown");
 }

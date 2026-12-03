@@ -524,14 +524,16 @@ impl SyncCollector {
             _ => None,
         };
         // Under `DurableProduction`, shut down before the outbox took the
-        // event's rows: not stored (R-005), and the send is told to retry.
+        // event's rows: not stored (R-005). The send was accepted (its task
+        // exists), so this is a failure after acceptance, not the refusal
+        // before work that tells a caller to send again.
         if reservation
             .as_ref()
             .is_some_and(super::background::Reservation::refused)
         {
             return Err(ServerError::Protocol(
                 a2a_protocol_types::error::A2aError::internal(
-                    crate::handler::shutdown::SHUTTING_DOWN,
+                    crate::handler::shutdown::SHUT_DOWN_AFTER_ACCEPTANCE,
                 ),
             ));
         }
