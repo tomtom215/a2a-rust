@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use a2a_protocol_types::error::A2aResult;
 
-use crate::handler::HaltScope;
+mod scope;
+pub use scope::HaltScope;
 
 #[cfg(feature = "postgres")]
 mod postgres;

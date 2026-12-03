@@ -16,8 +16,8 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::{PgListener, PgPool};
 use tokio::sync::broadcast;
 
+use super::HaltScope;
 use super::{HaltSignal, HaltStore, SIGNAL_CAPACITY, StoredHalt, from_row, scope_key};
-use crate::handler::HaltScope;
 
 /// The channel a halt write or removal is announced on.
 const HALTS_CHANNEL: &str = "a2a_halts";

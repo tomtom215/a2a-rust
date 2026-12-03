@@ -35,6 +35,9 @@ pub use config::{
     DEFAULT_MAX_PAGE_SIZE, TaskStoreConfig,
 };
 pub use history::HistoryLimit;
+pub(crate) use history::TASK_HISTORY_LIMIT;
+#[cfg(test)]
+pub(crate) use history::{MAX_TASK_HISTORY_BYTES, MAX_TASK_HISTORY_MESSAGES};
 pub use parked::{ParkedPage, ParkedTask};
 pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
 
@@ -637,7 +640,7 @@ pub trait TaskStore: Send + Sync + 'static {
     /// The same argument as [`TaskStore::save_artifact_delta`], applied to the
     /// other per-event write on the hot path. A `Task` carries its `history`,
     /// which the send path grows by one message per turn up to an internal cap
-    /// of 1,024 messages (`handler::messaging::MAX_TASK_HISTORY_MESSAGES`,
+    /// of 1,024 messages (`store::task_store::MAX_TASK_HISTORY_MESSAGES`,
     /// which is crate-private and so not linkable from here),
     /// so a turn emitting `n` status events through `save` on a channel
     /// holding `h` messages does `n * h` work. Measured back to back on one

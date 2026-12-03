@@ -31,9 +31,7 @@ use crate::error::ServerResult;
 use super::helpers::build_call_context;
 use super::{RequestHandler, SendMessageResult};
 
-/// What a send arriving after shutdown began is told.
-pub const SHUTTING_DOWN: &str =
-    "this server is shutting down and takes no new sends; send again (another replica answers)";
+use super::shutdown::SHUTTING_DOWN;
 
 /// The delay that refusal names: long enough for a balancer to have taken
 /// the replica out, short enough not to stall a caller.
@@ -51,7 +49,6 @@ mod decisions;
 mod drop_spawn;
 mod eviction;
 mod execute;
-pub use execute::WatchedExecutor;
 mod idempotency;
 mod mode;
 mod quorum;
@@ -62,10 +59,6 @@ mod steer;
 pub(super) mod terminal;
 mod validation;
 pub use validation::FileUrls;
-
-#[cfg(test)]
-pub use decisions::MAX_TASK_HISTORY_MESSAGES;
-pub use decisions::TASK_HISTORY_LIMIT;
 
 impl RequestHandler {
     /// Handles `SendMessage` / `SendStreamingMessage`.

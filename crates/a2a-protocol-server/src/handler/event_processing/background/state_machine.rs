@@ -524,7 +524,7 @@ async fn append_message(
     history.push(msg);
     // The same limit, by count and by bytes, as the send path. What
     // it dropped is kept so a failed save can undo exactly the append.
-    let dropped = crate::handler::messaging::TASK_HISTORY_LIMIT.trim_returning(history);
+    let dropped = crate::store::task_store::TASK_HISTORY_LIMIT.trim_returning(history);
     if let Err(e) = crate::handler::event_processing::persisting(
         retry,
         metrics,
@@ -1382,7 +1382,7 @@ mod tests {
             .save(&make_task("t-cap-revert", TaskState::Working))
             .await
             .unwrap();
-        let full: Vec<Message> = (0..crate::handler::messaging::MAX_TASK_HISTORY_MESSAGES)
+        let full: Vec<Message> = (0..crate::store::task_store::MAX_TASK_HISTORY_MESSAGES)
             .map(|i| Message::user_text(format!("m{i}"), "recorded"))
             .collect();
         let mut last_task = make_task("t-cap-revert", TaskState::Working);

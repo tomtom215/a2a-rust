@@ -8,7 +8,7 @@
 //! Spec §5.1: every binding MUST handle errors the same way. The JSON
 //! bindings carry an error's `data` as a typed detail beside its
 //! `ErrorInfo`: a `google.rpc.BadRequest` as itself, anything else as a
-//! `google.protobuf.Struct` (`sse::error_details`). The gRPC binding sent the
+//! `google.protobuf.Struct` (`error::details::error_details`). The gRPC binding sent the
 //! `ErrorInfo` and dropped `data`, so a gRPC client lost a `BadRequest`'s field
 //! violations and could not tell a lagged stream, whose `streamLagged`
 //! marker lives in `data`, from any other internal error. A stream's error

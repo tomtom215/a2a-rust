@@ -349,7 +349,7 @@ impl ServerError {
             Self::InvalidField { field, message } => A2aError::with_data(
                 ErrorCode::InvalidParams,
                 message.clone(),
-                crate::streaming::sse::bad_request_detail(field, message),
+                details::bad_request_detail(field, message),
             ),
             Self::Serialization(e) => A2aError::parse_error(e.to_string()),
             Self::MethodNotFound(m) => {
@@ -442,6 +442,8 @@ impl From<hyper::Error> for ServerError {
 
 /// Convenience type alias: `Result<T, ServerError>`.
 pub type ServerResult<T> = Result<T, ServerError>;
+
+pub(crate) mod details;
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 

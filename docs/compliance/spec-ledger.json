@@ -2056,7 +2056,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/error.rs A2aError::error_info_data",
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details",
+    "crates/a2a-protocol-server/src/error/details.rs error_details",
     "crates/a2a-protocol-server/src/streaming/sse.rs jsonrpc_error_from",
     "crates/a2a-protocol-server/src/dispatch/rest/error_response.rs server_error_to_response",
     "crates/a2a-protocol-server/src/dispatch/grpc/details.rs data_detail"
@@ -2068,7 +2068,7 @@
     "crates/a2a-protocol-server/src/dispatch/grpc/native.rs a_lagged_stream_s_error_keeps_its_marker",
     "crates/a2a-protocol-server/src/streaming/sse.rs an_object_data_is_a_protojson_any_holding_a_struct"
    ],
-   "notes": "Every detail carries @type. An A2A error's ErrorInfo (and RetryInfo for a rate limit) comes from error_info_data. A2aError.data follows it as a typed detail (sse::error_details, used by JSON-RPC, HTTP+JSON and WebSocket): as it is when it names its own string @type (a google.rpc.BadRequest), otherwise as a google.protobuf.Struct in the ProtoJSON Any form, {\"@type\": ..., \"value\": {...}}, with a non-object under value (since 2026-10-14, audit register R19; the fields were written beside @type, the form a2a-go writes, which a ProtoJSON Any decoder rejects). The gRPC binding sends the same data as BadRequest field violations or a Struct Any (dispatch/grpc/details.rs).",
+   "notes": "Every detail carries @type. An A2A error's ErrorInfo (and RetryInfo for a rate limit) comes from error_info_data. A2aError.data follows it as a typed detail (error::details::error_details, used by JSON-RPC, HTTP+JSON and WebSocket): as it is when it names its own string @type (a google.rpc.BadRequest), otherwise as a google.protobuf.Struct in the ProtoJSON Any form, {\"@type\": ..., \"value\": {...}}, with a non-object under value (since 2026-10-14, audit register R19; the fields were written beside @type, the form a2a-go writes, which a ProtoJSON Any decoder rejects). The gRPC binding sends the same data as BadRequest field violations or a Struct Any (dispatch/grpc/details.rs).",
    "auditor": "B",
    "source": "spec",
    "changed_by": "claude/funny-heisenberg-e6tl83 (2026-10-14)"
@@ -6383,7 +6383,7 @@
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/response.rs error_response",
     "crates/a2a-protocol-types/src/error.rs A2aError::error_info_data",
     "crates/a2a-protocol-server/src/streaming/sse.rs jsonrpc_error_from",
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details"
+    "crates/a2a-protocol-server/src/error/details.rs error_details"
    ],
    "test_evidence": [
     "crates/a2a-protocol-types/src/error.rs error_info_data_for_a2a_error_has_expected_shape",
@@ -6394,7 +6394,7 @@
     "crates/a2a-protocol-server/src/streaming/sse.rs an_object_data_is_a_protojson_any_holding_a_struct",
     "crates/a2a-protocol-client/src/transport/rest/error_frame.rs a_protojson_any_struct_detail_is_the_errors_data"
    ],
-   "notes": "Every JSON-RPC error object comes from sse::jsonrpc_error_from, on HTTP responses, SSE frames and WebSocket messages alike: error.data is the array sse::error_details builds, ErrorInfo when the code has an A2A reason (and RetryInfo for a rate limit), then A2aError.data as a further typed detail (as it is when it names its @type, otherwise a google.protobuf.Struct, where the streamLagged marker lives). Since 2026-10-14 (audit register R19) the Struct is written as ProtoJSON writes an Any holding a special-cased well-known type, {\"@type\": ..., \"value\": {...}}; it was flat, its fields beside @type. Until 2026-10-10 the SSE frame copied A2aError.data through as a bare object; until 2026-10-11 (ef31df91) the HTTP response dropped A2aError.data and the WebSocket binding sent no data. Clients recognise the marker in every shape: top-level data, a flat Struct detail (older servers, a2a-go) and the Any form (A2aError::lag_marker; the REST client's error_frame::struct_detail).",
+   "notes": "Every JSON-RPC error object comes from sse::jsonrpc_error_from, on HTTP responses, SSE frames and WebSocket messages alike: error.data is the array error::details::error_details builds, ErrorInfo when the code has an A2A reason (and RetryInfo for a rate limit), then A2aError.data as a further typed detail (as it is when it names its @type, otherwise a google.protobuf.Struct, where the streamLagged marker lives). Since 2026-10-14 (audit register R19) the Struct is written as ProtoJSON writes an Any holding a special-cased well-known type, {\"@type\": ..., \"value\": {...}}; it was flat, its fields beside @type. Until 2026-10-10 the SSE frame copied A2aError.data through as a bare object; until 2026-10-11 (ef31df91) the HTTP response dropped A2aError.data and the WebSocket binding sent no data. Clients recognise the marker in every shape: top-level data, a flat Struct detail (older servers, a2a-go) and the Any form (A2aError::lag_marker; the REST client's error_frame::struct_detail).",
    "auditor": "E",
    "source": "spec",
    "changed_by": "claude/funny-heisenberg-e6tl83 (2026-10-14)"
@@ -6454,7 +6454,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/error.rs A2aError::error_info_data",
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details",
+    "crates/a2a-protocol-server/src/error/details.rs error_details",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/response.rs error_response_bytes",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/response.rs error_response",
     "crates/a2a-protocol-server/src/streaming/sse.rs jsonrpc_error_from"
@@ -6467,7 +6467,7 @@
     "crates/a2a-protocol-types/src/error.rs the_lag_marker_is_found_in_either_data_shape",
     "crates/a2a-protocol-server/tests/jsonrpc_error_details.rs unary_errors_keep_their_data"
    ],
-   "notes": "Unary, pre-stream and mid-stream errors carry the same array (sse::error_details), and every element has @type: ErrorInfo, RetryInfo for a rate limit, then A2aError.data as itself when it names its @type or as a google.protobuf.Struct. The stream test asserts every element has @type.",
+   "notes": "Unary, pre-stream and mid-stream errors carry the same array (error::details::error_details), and every element has @type: ErrorInfo, RetryInfo for a rate limit, then A2aError.data as itself when it names its @type or as a google.protobuf.Struct. The stream test asserts every element has @type.",
    "auditor": "E",
    "source": "spec",
    "changed_by": "claude/nifty-fermat-roj04f (2026-10-10)"
@@ -6482,7 +6482,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/error.rs A2aError::error_info_data",
-    "crates/a2a-protocol-server/src/streaming/sse.rs bad_request_detail",
+    "crates/a2a-protocol-server/src/error/details.rs bad_request_detail",
     "crates/a2a-protocol-server/src/streaming/sse.rs invalid_params_for",
     "crates/a2a-protocol-server/src/dispatch/grpc/details.rs data_detail"
    ],
@@ -6506,7 +6506,7 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details",
+    "crates/a2a-protocol-server/src/error/details.rs error_details",
     "crates/a2a-protocol-server/src/streaming/sse.rs jsonrpc_error_from",
     "crates/a2a-protocol-server/src/dispatch/rest/error_response.rs server_error_to_response",
     "crates/a2a-protocol-server/src/dispatch/grpc/details.rs data_detail"
@@ -6996,7 +6996,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-types/src/error.rs A2aError::error_info_data",
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details",
+    "crates/a2a-protocol-server/src/error/details.rs error_details",
     "crates/a2a-protocol-server/src/dispatch/rest/error_response.rs server_error_to_response",
     "crates/a2a-protocol-server/src/streaming/sse.rs rest_stream_error"
    ],
@@ -7005,7 +7005,7 @@
     "crates/a2a-protocol-server/tests/streaming_error_envelope_tests.rs rest_stream_error_is_an_aip193_status",
     "crates/a2a-protocol-server/tests/jsonrpc_error_details.rs unary_errors_keep_their_data"
    ],
-   "notes": "Unary and stream REST error bodies both take sse::error_details: ErrorInfo (RetryInfo for a rate limit), then A2aError.data as itself when it names its @type or as a google.protobuf.Struct; every element has @type.",
+   "notes": "Unary and stream REST error bodies both take error::details::error_details: ErrorInfo (RetryInfo for a rate limit), then A2aError.data as itself when it names its @type or as a google.protobuf.Struct; every element has @type.",
    "auditor": "E",
    "source": "spec"
   },
@@ -7041,14 +7041,14 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/dispatch/rest/error_response.rs server_error_to_response",
-    "crates/a2a-protocol-server/src/streaming/sse.rs error_details",
+    "crates/a2a-protocol-server/src/error/details.rs error_details",
     "crates/a2a-protocol-server/src/streaming/sse.rs rest_stream_error"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/jsonrpc_error_details.rs unary_errors_keep_their_data",
     "crates/a2a-protocol-server/tests/streaming_error_envelope_tests.rs rest_stream_error_is_an_aip193_status"
    ],
-   "notes": "A2aError.data goes as a further object after ErrorInfo in a unary REST error's details and in a stream error frame's (sse::error_details): as itself when it names its @type, otherwise as a google.protobuf.Struct. Until 2026-10-11 (ef31df91) the unary body dropped it.",
+   "notes": "A2aError.data goes as a further object after ErrorInfo in a unary REST error's details and in a stream error frame's (error::details::error_details): as itself when it names its @type, otherwise as a google.protobuf.Struct. Until 2026-10-11 (ef31df91) the unary body dropped it.",
    "auditor": "E",
    "source": "spec"
   },
@@ -9185,7 +9185,7 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/handler/messaging/decisions.rs MAX_TASK_HISTORY_MESSAGES",
+    "crates/a2a-protocol-server/src/store/task_store/history.rs MAX_TASK_HISTORY_MESSAGES",
     "crates/a2a-protocol-server/src/handler/messaging/decisions.rs shape_response_history"
    ],
    "test_evidence": [
@@ -11126,7 +11126,7 @@
    "status": "TESTED",
    "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/handler/messaging/decisions.rs MAX_TASK_HISTORY_MESSAGES"
+    "crates/a2a-protocol-server/src/store/task_store/history.rs MAX_TASK_HISTORY_MESSAGES"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/tests/optional_features/history_limit.rs get_task_history_length_is_capped_below_what_was_asked"

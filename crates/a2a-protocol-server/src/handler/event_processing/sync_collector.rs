@@ -182,8 +182,9 @@ impl RequestHandler {
         task_id: TaskId,
         executor_handle: tokio::task::JoinHandle<()>,
     ) -> ServerResult<Collected> {
-        let mut executor =
-            crate::handler::messaging::WatchedExecutor::Spawned(Some(executor_handle));
+        let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(
+            Some(executor_handle),
+        );
         self.sync_collector()
             .collect_events(events, task_id, &mut executor)
             .await
@@ -201,7 +202,7 @@ impl RequestHandler {
 /// 2026-11-13 a blocking send then waited out the executor timeout, an hour
 /// by default (`messaging::inline_executor_tests`).
 async fn polling<F: std::future::Future>(
-    executor: &mut crate::handler::messaging::WatchedExecutor,
+    executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     work: F,
 ) -> (F::Output, Option<bool>) {
     let mut work = std::pin::pin!(work);
@@ -221,7 +222,7 @@ async fn polling<F: std::future::Future>(
 /// nothing left to run.
 async fn polling_unless<F: std::future::Future<Output = ()>>(
     done: bool,
-    executor: &mut crate::handler::messaging::WatchedExecutor,
+    executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     work: F,
 ) {
     if done {
@@ -254,7 +255,7 @@ impl SyncCollector {
         &self,
         mut events: CollectedEvents,
         task_id: TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     ) -> ServerResult<Collected> {
         let mut state = self.collect_state(&task_id, None).await?;
         let mut executor_done = false;
@@ -294,7 +295,7 @@ impl SyncCollector {
         mut events: CollectedEvents,
         task_id: TaskId,
         stored: Option<Task>,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         answer: tokio::sync::oneshot::Sender<ServerResult<Collected>>,
     ) {
         let mut state = match self.collect_state(&task_id, stored).await {
@@ -387,7 +388,7 @@ impl SyncCollector {
         &self,
         events: &mut CollectedEvents,
         task_id: &TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         state: &mut CollectState,
         executor_done: &mut bool,
         stop_at_interrupted: bool,
@@ -530,7 +531,7 @@ impl SyncCollector {
         {
             return Err(ServerError::Protocol(
                 a2a_protocol_types::error::A2aError::internal(
-                    super::super::messaging::SHUTTING_DOWN,
+                    crate::handler::shutdown::SHUTTING_DOWN,
                 ),
             ));
         }
@@ -700,7 +701,7 @@ impl SyncCollector {
         &self,
         task_id: &TaskId,
         state: &mut CollectState,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         done: bool,
     ) {
         polling_unless(done, executor, self.close_out(task_id, state)).await;
@@ -863,7 +864,7 @@ impl SyncCollector {
     async fn on_queue_closed(
         &self,
         task_id: &TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         state: &mut CollectState,
         executor_done: &mut bool,
     ) -> ServerResult<()> {
@@ -1177,7 +1178,7 @@ impl SyncCollector {
                 let history = last_task.history.get_or_insert_with(Vec::new);
                 history.push(msg);
                 // The same limit, by count and by bytes, as the send path.
-                crate::handler::messaging::TASK_HISTORY_LIMIT.trim(history);
+                crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
                 super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
@@ -1242,7 +1243,7 @@ impl SyncCollector {
         }
         let history = last_task.history.get_or_insert_with(Vec::new);
         history.push(message);
-        crate::handler::messaging::TASK_HISTORY_LIMIT.trim(history);
+        crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
         super::persisting(
             self.limits.store_write_retry,
             &*self.metrics,
@@ -1549,8 +1550,9 @@ mod tests {
             .unwrap();
         drop(writer);
 
-        let mut executor =
-            crate::handler::messaging::WatchedExecutor::Spawned(Some(tokio::spawn(async {})));
+        let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(
+            Some(tokio::spawn(async {})),
+        );
         handler
             .sync_collector()
             .with_applied(Some(Arc::clone(&mark)))

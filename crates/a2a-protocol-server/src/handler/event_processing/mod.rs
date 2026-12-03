@@ -16,6 +16,7 @@ pub mod ending;
 pub use background::{PushLanes, ends_turn};
 #[cfg(test)]
 mod stale_reads;
+pub mod watched;
 
 /// Marks a task whose executor panicked `Failed`, and returns the event that
 /// tells its subscribers.

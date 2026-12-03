@@ -27,7 +27,7 @@ fn a_halt_maps_to_unavailable_on_every_binding() {
         "domain": "a2a-rust.com",
     });
     assert_eq!(wire.data.as_ref(), Some(&halted));
-    assert_eq!(crate::streaming::sse::error_details(&wire), vec![halted]);
+    assert_eq!(crate::error::details::error_details(&wire), vec![halted]);
     assert_eq!(super::HALTED_REASON, "HALTED");
     assert_eq!(super::A2A_RUST_ERROR_DOMAIN, "a2a-rust.com");
 }

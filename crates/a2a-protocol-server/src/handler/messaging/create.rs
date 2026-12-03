@@ -12,9 +12,9 @@ use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::super::RequestHandler;
-use super::decisions::TASK_HISTORY_LIMIT;
 use crate::error::ServerResult;
 use crate::request_context::RequestContext;
+use crate::store::task_store::TASK_HISTORY_LIMIT;
 
 /// The task as it is first saved: `Submitted`, with the incoming message
 /// appended to the (capped) history.

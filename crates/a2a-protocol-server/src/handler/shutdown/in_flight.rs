@@ -22,6 +22,10 @@
 //! cancelled — and every executor and background event processor is spawned
 //! on a tracker, so shutdown can *wait* for them rather than hope.
 
+/// What a send arriving after shutdown began is told.
+pub const SHUTTING_DOWN: &str =
+    "this server is shutting down and takes no new sends; send again (another replica answers)";
+
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;

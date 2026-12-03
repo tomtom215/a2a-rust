@@ -13,6 +13,7 @@ use super::decisions::{
     token_still_evictable,
 };
 use super::*;
+use crate::store::task_store::MAX_TASK_HISTORY_MESSAGES;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::events::TaskStatusUpdateEvent;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
@@ -1257,7 +1258,7 @@ async fn history_is_capped_at_max_messages() {
 /// byte bound, kept the newest messages, and dropped from the oldest end.
 #[tokio::test]
 async fn history_is_capped_in_bytes() {
-    use super::decisions::MAX_TASK_HISTORY_BYTES;
+    use crate::store::task_store::MAX_TASK_HISTORY_BYTES;
     let handler = make_handler();
     let mib = "x".repeat(1024 * 1024);
     let big: Vec<Message> = (0..20)

@@ -26,7 +26,7 @@ is not kept: `run` regenerates it, and `report` gives this page's tables from it
   `too_many_lines` at 60, so production length tops out at 60 and the functions above it are the allowed
   ones (`build()` was one). Cognitive complexity has no such gate, and reaches 94.
 - **Not measured here:** McCabe cyclomatic complexity (clippy has none), fan-in and fan-out, dependency
-  cycles, duplication beyond the copies a gate already pins, and public API surface. The tools that fit
+  cycles (measured since 2026-12-03: *Dependency direction* below), duplication beyond the copies a gate already pins, and public API surface. The tools that fit
   without a parser of their own: `cargo modules` (rust-analyzer) for dependencies and cycles, rustdoc
   JSON (`cargo +nightly rustdoc -- -Z unstable-options --output-format json`) for the API surface.
 
@@ -106,3 +106,65 @@ Production functions in the top tenth by complexity (>= 4) in one of the 15 prod
   *Correction 2026-12-03 (R-026): the home is `crates/a2a-protocol-net`; `read_env_roots` and the other
   functions the check listed are written once there, and `check_net_copies.py` is removed.*
 - **No threshold is proposed.** The numbers rank where to look; none is a gate.
+
+## Dependency direction, cohesion and duplicated authority (R-037, 2026-12-03)
+
+File and function lengths are within their gates, and that says nothing about whether a module depends
+only on what is below it, or whether a rule has one owner. This section reviews that, for the server crate,
+where the lifecycle defects of ENG-07 were.
+
+**Method.** `python3 scripts/metrics/module_cycles.py crates/a2a-protocol-server/src 2` resolves every
+`crate::` and `super::` path of production code to a module, two segments deep (`handler::messaging`,
+`store::halt`), and prints the cycles of the graph that gives, with the edges and the files behind each. Its
+limits are in its docstring: a bare `use some_mod::...` inside a module and macro-generated paths are not
+seen, so the graph is a lower bound; parent and child edges are not counted, because a Rust module's
+children implementing their parent's type (`impl RequestHandler` in `handler/*`) is the language's way to
+split a type, not an inversion. The commit that added this section has the before and after output.
+
+**Moved, each to the module that owns it, the old path re-exported where it was public:**
+
+- `HaltScope`, the halt store's key, from `handler::halt` to `store::halt::scope`: the store no longer
+  reaches up into the handler for its own key.
+- An error's wire details (`error_details`, `rest_error_details`, `bad_request_detail`, the `Struct` detail
+  type) from `streaming::sse` and `dispatch::rest` to `error::details`. `sse` called into `dispatch::rest`
+  and `dispatch::rest` into `sse`, and `error` called into `sse`: the error type depended on the streaming
+  layer, which depended on the dispatcher. This was the edge that held most of the crate in one cycle.
+- The history caps (`MAX_TASK_HISTORY_MESSAGES`, `_BYTES`, `TASK_HISTORY_LIMIT`) from the send path
+  (`handler::messaging::decisions`) to `store::task_store::history`, beside the `HistoryLimit` they
+  instantiate; `WatchedExecutor` from `handler::messaging::execute` to `handler::event_processing::watched`,
+  with the collectors that poll it; `SHUTTING_DOWN` from `handler::messaging` to `handler::shutdown`. The
+  event processor no longer depends on the send path that calls it.
+
+**What remains, and why it is kept.**
+
+- *The handler cycle.* `RequestHandler` holds the stores, limits, audit, push and streaming parts, and
+  several of them name its configuration types back (`HandlerLimits`, `TerminalConfirmation`,
+  `SubscriberSlot`, `truncate_history`). Breaking it means moving the configuration types out of `handler`
+  into a module below both, a public-path change with re-exports across a large surface: ENG-09/ENG-10,
+  not done here.
+- *`claims` and `event_processing`.* The reaper ends a task through `event_processing::ending` and
+  `end_status`, the one place an ending is written and told (ENG-07 step 3, `d9b2ac11`); `event_processing`
+  names `claims::TurnClaim` for the claim it keeps. The cycle is the price of one authority for endings,
+  which is the point of ENG-07. `claims` also names `messaging::terminal::TerminalTracking`.
+- *Store and metrics.* The stores record their own metrics, and `otel` reads the tenant context for its
+  labels. Instrumentation, not control flow.
+- *Inside `tool_loop`, `skills`, `audit` and the SQL stores' migrations:* small cycles between modules of
+  one feature that are split for length, not for layering.
+
+**Duplicated authority, looked for by behaviour rather than by text:**
+
+- One constructor each now: the `failed` status (`end_status`, `e82bc9a0`), the `canceled` status
+  (`cancel_cause::canceled_status`, `70895f7d`), the ending write's decision (`d9b2ac11`), a WebSocket
+  result's serialization (`result_value`, `70895f7d`, which also fixed a serialization failure answering
+  success with `null`).
+- Three paths tell an ending (`announce_ending`, the background processor's, the sync collector's
+  `end_here`). They differ in what they must keep, not in what they decide: the reaper's arms rows a dead
+  turn reserved, the processor's writes at a log position with delivery buffered at least once, and
+  `end_here` records an explicit marker. Merging them would put those three protocols behind one flag;
+  they share the decision (`d9b2ac11`) and the status constructors instead.
+- **Found, not changed (it changes behaviour):** a send refused at shutdown is `Unavailable` with a
+  retry-after on the send path, and `InternalError` with the same text ("send again") when the sync
+  collector refuses it under DurableProduction before the outbox took its rows (R-005). One of the two
+  codes is wrong for the same condition; register X4-37 carries it.
+- Not reduced: the complexity of the two event folds (`process_event_with`, `process_event`) above. They
+  are the lifecycle core and are reduced only with ENG-07 step 4's tests in place.

@@ -189,7 +189,7 @@ impl RequestHandler {
                 .watching(shutdown, &down_limits);
                 let mut executor_done = false;
                 let mut handle_fuse =
-                    crate::handler::messaging::WatchedExecutor::Spawned(Some(executor_handle));
+                    crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(executor_handle));
 
                 loop {
                     if executor_done {

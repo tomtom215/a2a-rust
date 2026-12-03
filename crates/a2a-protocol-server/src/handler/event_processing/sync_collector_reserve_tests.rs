@@ -443,7 +443,7 @@ async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
         matches!(
             &answered,
             Err(crate::error::ServerError::Protocol(e))
-                if e.message == crate::handler::messaging::SHUTTING_DOWN
+                if e.message == crate::handler::shutdown::SHUTTING_DOWN
         ),
         "{answered:?}"
     );

@@ -52,8 +52,9 @@ async fn follow(
     handler: &crate::handler::RequestHandler,
     reader: super::CollectedEvents,
 ) -> crate::error::ServerResult<super::Collected> {
-    let mut executor =
-        crate::handler::messaging::WatchedExecutor::Spawned(Some(tokio::spawn(async {})));
+    let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {}),
+    ));
     let (answer, answered) = tokio::sync::oneshot::channel();
     handler
         .sync_collector()
@@ -240,8 +241,9 @@ async fn an_error_in_the_stream_is_an_ending_logged_and_announced() {
         .await
         .unwrap();
     drop(events);
-    let mut executor =
-        crate::handler::messaging::WatchedExecutor::Spawned(Some(tokio::spawn(async {})));
+    let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {}),
+    ));
     let (answer, answered) = tokio::sync::oneshot::channel();
     handler
         .sync_collector()

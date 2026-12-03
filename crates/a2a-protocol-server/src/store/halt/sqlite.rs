@@ -12,8 +12,8 @@ use std::pin::Pin;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;
 
+use super::HaltScope;
 use super::{HaltStore, StoredHalt, from_row, scope_key};
-use crate::handler::HaltScope;
 
 const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_halts (
     scope      TEXT PRIMARY KEY,

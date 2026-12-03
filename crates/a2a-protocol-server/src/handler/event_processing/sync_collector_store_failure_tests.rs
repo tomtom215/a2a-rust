@@ -112,8 +112,9 @@ async fn send(
             .unwrap();
     }
     drop(tx);
-    let mut executor =
-        crate::handler::messaging::WatchedExecutor::Spawned(Some(tokio::spawn(async {})));
+    let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {}),
+    ));
     let (answer, answered) = tokio::sync::oneshot::channel();
     let ((), owed) = owing_ending(Box::pin(handler.sync_collector().collect_then_follow(
         reader,
