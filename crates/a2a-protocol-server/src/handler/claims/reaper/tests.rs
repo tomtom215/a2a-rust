@@ -34,6 +34,7 @@ mod backlog;
 mod finish;
 mod outbox;
 mod owed_cancel;
+mod owed_cancel_faults;
 mod owed_shutdown;
 mod repair;
 mod repair_cases;

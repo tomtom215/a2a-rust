@@ -54,6 +54,17 @@ pub(super) enum Fault {
     LaterTaskRead(usize),
     LogRead,
     Append,
+    /// The status write lands and its answer is an error: a reply lost
+    /// after the commit (R-008).
+    StatusWriteLost,
+    /// The status write fails and does not land.
+    StatusWriteFails,
+    /// Another writer's `Canceled` lands in the write's place, and the
+    /// write's answer is an error.
+    StatusWriteOvertaken,
+    /// Another writer's `Completed` lands first, so the store refuses the
+    /// write as a terminal-state conflict.
+    StatusWriteConflicts,
 }
 
 /// A SQLite task store that fails one call once, when armed.
@@ -64,6 +75,9 @@ pub(super) struct Faulty {
     /// conditionally (`release_unless_ended`'s default), as the in-memory
     /// claims are: what a handler built after it is set takes.
     pub(super) undecided_claims: AtomicBool,
+    /// The claim store's next `claim` fails: what a handler built after it
+    /// is set takes (R-008).
+    pub(super) claim_fails: Arc<AtomicBool>,
 }
 
 impl Faulty {
@@ -83,6 +97,33 @@ impl TaskStore for Faulty {
         self.inner.save(t)
     }
     fn save_status_delta<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
+        if self.trips(Fault::StatusWriteFails) {
+            return Box::pin(async { Err(down()) });
+        }
+        if self.trips(Fault::StatusWriteLost) {
+            return Box::pin(async move {
+                self.inner.save_status_delta(t).await?;
+                Err(down())
+            });
+        }
+        if self.trips(Fault::StatusWriteOvertaken) {
+            let mut theirs = t.clone();
+            theirs.status =
+                a2a_protocol_types::task::TaskStatus::with_timestamp(TaskState::Canceled);
+            return Box::pin(async move {
+                self.inner.save_status_delta(&theirs).await?;
+                Err(down())
+            });
+        }
+        if self.trips(Fault::StatusWriteConflicts) {
+            let mut theirs = t.clone();
+            theirs.status =
+                a2a_protocol_types::task::TaskStatus::with_timestamp(TaskState::Completed);
+            return Box::pin(async move {
+                self.inner.save_status_delta(&theirs).await?;
+                self.inner.save_status_delta(t).await
+            });
+        }
         self.inner.save_status_delta(t)
     }
     fn try_save_status_delta<'a>(&'a self, t: &'a Task) -> F<'a, bool> {
@@ -133,6 +174,12 @@ impl TaskStore for Faulty {
         let inner = self.inner.turn_claims()?;
         if self.undecided_claims.load(Ordering::SeqCst) {
             return Some(Arc::new(super::owed_shutdown::Undecided(inner)));
+        }
+        if self.claim_fails.load(Ordering::SeqCst) {
+            return Some(Arc::new(super::owed_cancel_faults::ClaimFailsOnce {
+                inner,
+                fails: Arc::clone(&self.claim_fails),
+            }));
         }
         Some(inner)
     }
@@ -309,6 +356,7 @@ pub(super) async fn rig_on(
         inner,
         fault: Mutex::new(None),
         undecided_claims: AtomicBool::new(false),
+        claim_fails: Arc::new(AtomicBool::new(false)),
     });
     let id = format!("left-{}", uuid::Uuid::new_v4());
     store.save(&task(&id, state)).await.unwrap();

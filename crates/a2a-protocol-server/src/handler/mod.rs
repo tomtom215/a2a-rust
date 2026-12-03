@@ -227,6 +227,11 @@ pub struct RequestHandler {
     /// The turn claims of a store several replicas share, if any; see
     /// [`claims`].
     pub(crate) turn_claims: Option<Arc<claims::TurnClaims>>,
+    /// What an unattended `CancelTask` does when the record that its ending
+    /// is owed cannot be taken: refused before anything is changed under a
+    /// strict profile ([`strict_drain`](lease::strict_drain)), not accepted
+    /// with nothing to recover its ending by (R-008).
+    pub(crate) unrecorded_ending: claims::UnrecordedEnding,
     /// Whether this handler takes steering messages, and its bounds
     /// (ADR 0036); see [`crate::steering`].
     pub(crate) steering: Option<crate::steering::SteeringConfig>,

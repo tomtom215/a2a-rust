@@ -1759,6 +1759,11 @@ impl RequestHandlerBuilder {
             }),
             approval_gate: self.approval_gate,
             turn_claims,
+            unrecorded_ending: if crate::handler::lease::strict_drain(&self.profiles) {
+                crate::handler::claims::UnrecordedEnding::Refuse
+            } else {
+                crate::handler::claims::UnrecordedEnding::Proceed
+            },
             steering: self.steering,
             #[cfg(feature = "audit")]
             audit: self.audit,

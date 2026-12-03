@@ -321,6 +321,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A cancel no turn runs tells its ending once, whatever its write answers**
+  (R-008). `CancelTask` on a task no turn runs takes a claim row as the
+  record that the task's ending is owed. It now takes it before the
+  executor hook, not after, and keeps it whenever the task may have ended
+  without its ending being told: another writer ended the task meanwhile,
+  or the status write's answer was an error and the task is ended. A write
+  that answered an error is read back: a stored status carrying this
+  cancel's message is this cancel's write, so the cancel succeeds and tells
+  the ending (until now it returned the error, released the row, and the
+  ending of a canceled task was told by nobody). When the row cannot be
+  taken, a profile that drains strictly (`Production`, `DurableProduction`)
+  refuses the cancel before any change, as `Overloaded`; other profiles go
+  on and, as without a claim store, tell the ending of a task parked between
+  turns themselves.
+
 - **The claim reaper changes only the lease grant it read** (R-032). Its
   commit point expired a parked task's lease by deadline alone, and its
   cleanup of a finished or missing task's lapsed lease deleted the row by

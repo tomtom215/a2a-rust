@@ -78,6 +78,27 @@ impl TurnClaim {
     }
 }
 
+/// What an unattended `CancelTask` does when the record that its ending is
+/// owed cannot be taken (R-008).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnrecordedEnding {
+    /// Refused before any change: a strict profile applies
+    /// ([`strict_drain`](crate::handler::lease::strict_drain)).
+    Refuse,
+    /// Accepted, with nothing to recover the ending by but this cancel.
+    Proceed,
+}
+
+/// What [`TurnClaims::mark_ending_owed`] found.
+pub enum OwedMarker {
+    /// Taken: the token of the claim row that records the ending as owed.
+    Taken(String),
+    /// Another holder has the task's claim, and with it the ending.
+    Held,
+    /// The claim store did not answer: nothing records the ending.
+    Unavailable,
+}
+
 impl TurnClaims {
     /// Takes a claim on `task_id` that nothing renews and no turn holds, as
     /// the record that its ending is owed, before something other than a
@@ -88,9 +109,10 @@ impl TurnClaims {
     /// the caller hands the token to [`ending_told`](Self::ending_told); not
     /// told, it keeps the row, which goes stale after the time to live, and
     /// the reaper's `finish_ended` completes the ending, as it does for a
-    /// turn that kept its claim for repair. `None` when the claim is held
-    /// (another holder owes the ending) or the store could not be asked.
-    pub(crate) async fn mark_ending_owed(&self, task_id: &TaskId) -> Option<String> {
+    /// turn that kept its claim for repair. [`OwedMarker::Held`] when another
+    /// holder owes the ending; [`OwedMarker::Unavailable`] when the store
+    /// could not be asked, so nothing records the ending (R-008).
+    pub(crate) async fn mark_ending_owed(&self, task_id: &TaskId) -> OwedMarker {
         let token = uuid::Uuid::new_v4().to_string();
         match self
             .store
@@ -103,11 +125,11 @@ impl TurnClaims {
             )
             .await
         {
-            Ok(true) => Some(token),
-            Ok(false) => None,
+            Ok(true) => OwedMarker::Taken(token),
+            Ok(false) => OwedMarker::Held,
             Err(_e) => {
                 trace_warn!(task_id = %task_id, error = %_e, "the record that a task's ending is owed was not taken");
-                None
+                OwedMarker::Unavailable
             }
         }
     }

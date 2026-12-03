@@ -15,7 +15,7 @@ use crate::error::{ServerError, ServerResult};
 use crate::request_context::RequestContext;
 
 use super::super::RequestHandler;
-use super::super::claims::RemoteTurn;
+use super::super::claims::{OwedMarker, RemoteTurn, UnrecordedEnding};
 use super::super::helpers::{build_call_context, task_id_param};
 use super::super::messaging::terminal::TerminalTracking;
 
@@ -83,6 +83,34 @@ impl RequestHandler {
                             .is_some()
                     };
 
+                    // No turn runs it here: claim it before anything changes,
+                    // as the record that its ending is owed. Held, it also says
+                    // no turn runs it anywhere (a turn holds its claim). Taken
+                    // after the write, an error or a kill between the two left
+                    // an ended task with nothing saying so (ENG07-D4, the
+                    // review of 2026-11-29); taken after the hook, a task
+                    // ended meanwhile by another writer was answered
+                    // `Canceled` with nothing owing its ending (R-008). A stale
+                    // one behind a task that never ended (killed before the
+                    // write) is the reaper's, as a dead turn's claim is.
+                    let owed = match (&self.turn_claims, runs_here) {
+                        (Some(claims), false) => Some(claims.mark_ending_owed(&task_id).await),
+                        _ => None,
+                    };
+                    let unrecorded = matches!(owed, Some(OwedMarker::Unavailable));
+                    if unrecorded && self.unrecorded_ending == UnrecordedEnding::Refuse {
+                        // A strict profile does not end a task whose ending
+                        // nothing would record: refused before any change, so
+                        // the caller can retry (R-008).
+                        return Err(ServerError::Overloaded(
+                            "the record of this cancel's ending could not be taken".into(),
+                        ));
+                    }
+                    let marker = match owed {
+                        Some(OwedMarker::Taken(token)) => Some(token),
+                        _ => None,
+                    };
+
                     #[cfg(feature = "audit")]
                     if let Some(log) = &self.audit {
                         crate::audit::record_cancel_requested(
@@ -143,11 +171,22 @@ impl RequestHandler {
                         // now, we must not overwrite the terminal state with Canceled. A
                         // re-read of Canceled is NOT that race — it means the cancel event
                         // the executor just emitted already persisted, i.e. success.
-                        let current = self
-                            .task_store
-                            .get(&task_id)
-                            .await?
-                            .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+                        //
+                        // Ended by another writer while the marker is held: no
+                        // turn told the ending, so the marker stays, and the
+                        // reaper completes the ending once it is stale unless
+                        // the log already has it (R-008).
+                        let current = match self.task_store.get(&task_id).await {
+                            Ok(Some(current)) => current,
+                            Ok(None) => {
+                                self.drop_marker(marker.as_deref()).await;
+                                return Err(ServerError::TaskNotFound(task_id.clone()));
+                            }
+                            Err(e) => {
+                                self.drop_marker(marker.as_deref()).await;
+                                return Err(e.into());
+                            }
+                        };
                         if current.status.state == a2a_protocol_types::task::TaskState::Canceled {
                             return Ok(current);
                         }
@@ -174,28 +213,23 @@ impl RequestHandler {
                         // `save` erased whatever another replica appended meanwhile —
                         // a history message, an artifact part. Every shipped store's
                         // delta keeps the terminal-state refusal.
-                        // No turn runs it here: claim it before the write, as
-                        // the record that its ending is owed. Held, it also says
-                        // no turn runs it anywhere (a turn holds its claim). Taken
-                        // after the write, an error or a kill between the two left
-                        // an ended task with nothing saying so (ENG07-D4, the
-                        // review of 2026-11-29). A stale one behind a task that
-                        // never ended (killed before the write) is the reaper's,
-                        // as a dead turn's claim is.
-                        let marker = match (&self.turn_claims, runs_here) {
-                            (Some(claims), false) => claims.mark_ending_owed(&task_id).await,
-                            _ => None,
-                        };
+                        //
+                        // An error is not proof the write did not land: a reply
+                        // lost after the commit is an error too. The status is
+                        // read back, and ours is known by its message id (R-008).
                         if let Err(e) = self.task_store.save_status_delta(&updated).await {
-                            if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
-                                claims.ending_told(token).await;
+                            if crate::store::TerminalStateConflict::from_error(&e).is_some() {
+                                // Ended by another writer: the marker stays.
+                                return Err(ServerError::TaskNotCancelable(task_id));
                             }
-                            return Err(
-                                match crate::store::TerminalStateConflict::from_error(&e) {
-                                    Some(_) => ServerError::TaskNotCancelable(task_id),
-                                    None => e.into(),
-                                },
-                            );
+                            match self.status_landed(&task_id, &updated.status).await {
+                                Some(true) => {}
+                                Some(false) => {
+                                    self.drop_marker(marker.as_deref()).await;
+                                    return Err(e.into());
+                                }
+                                None => return Err(e.into()),
+                            }
                         }
                         let remote = if runs_here {
                             None
@@ -224,14 +258,15 @@ impl RequestHandler {
                         let unattended = match remote {
                             Some(RemoteTurn::None) => true,
                             Some(RemoteTurn::Unknown) => {
-                                self.turn_claims.is_none() && task.status.state.is_interrupted()
+                                (self.turn_claims.is_none() || unrecorded)
+                                    && task.status.state.is_interrupted()
                             }
                             Some(RemoteTurn::Running) | None => false,
                         };
                         if unattended && final_task.status.state == TaskState::Canceled {
                             self.announce_cancel(&final_task, marker).await;
-                        } else if let (Some(claims), Some(token)) = (&self.turn_claims, &marker) {
-                            claims.ending_told(token).await;
+                        } else {
+                            self.drop_marker(marker.as_deref()).await;
                         }
 
                         Ok(final_task)
@@ -271,6 +306,35 @@ impl RequestHandler {
             }
         }
         result
+    }
+
+    /// Releases the owed-ending marker of a cancel whose ending is not owed
+    /// by it: its write did not land, or a turn tells the ending.
+    async fn drop_marker(&self, marker: Option<&str>) {
+        if let (Some(claims), Some(token)) = (&self.turn_claims, marker) {
+            claims.ending_told(token).await;
+        }
+    }
+
+    /// After a status write that returned an error, whether it landed:
+    /// `Some(true)` when the stored status carries its message (the id is
+    /// new to each cancel), `Some(false)` when the task is not ended or is
+    /// gone, `None` when it was ended by another writer or cannot be read,
+    /// so its ending may be owed (R-008).
+    async fn status_landed(
+        &self,
+        task_id: &a2a_protocol_types::task::TaskId,
+        ours: &TaskStatus,
+    ) -> Option<bool> {
+        let id = |status: &TaskStatus| status.message.as_ref().map(|m| m.id.clone());
+        match self.task_store.get(task_id).await {
+            Ok(Some(stored)) if id(&stored.status).is_some() && id(&stored.status) == id(ours) => {
+                Some(true)
+            }
+            Ok(Some(stored)) if stored.status.state.is_terminal() => None,
+            Ok(_) => Some(false),
+            Err(_) => None,
+        }
     }
 
     /// Tells the webhooks and the log of a task this cancel ended, when no
