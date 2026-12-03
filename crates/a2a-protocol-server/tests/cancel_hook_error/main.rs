@@ -29,6 +29,8 @@ use a2a_protocol_types::params::{CancelTaskParams, MessageSendParams, TaskQueryP
 use a2a_protocol_types::task::TaskId;
 use a2a_protocol_types::{Message, TaskState};
 
+mod admission;
+
 type Fut<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 /// Works until its token fires (or `release` does, then completes), and
@@ -51,7 +53,11 @@ impl AgentExecutor for Worker {
         Box::pin(async move {
             let emit = EventEmitter::new(ctx, queue);
             emit.status(TaskState::Working).await?;
+            // Biased: a token that fired before `release` is seen, whichever
+            // the executor wakes to; unbiased, a test that fires both read
+            // either at random.
             tokio::select! {
+                biased;
                 () = ctx.cancellation_token.cancelled() => self.saw_token.store(true, Ordering::SeqCst),
                 () = self.release.notified() => emit.status(TaskState::Completed).await?,
             }

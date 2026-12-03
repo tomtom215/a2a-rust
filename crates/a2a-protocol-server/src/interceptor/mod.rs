@@ -58,6 +58,19 @@ pub trait ServerInterceptor: Send + Sync + 'static {
     ///
     /// Return `Err(...)` to abort the request with an error response.
     ///
+    /// For `CancelTask` this is where a cancel is refused: it runs before the
+    /// task is read and before its cancellation token fires, on the replica
+    /// the request reached, so a refusal here leaves the task running and
+    /// changes nothing. Once it returns `Ok` the cancel is the handler's and
+    /// cannot be undone ([`AgentExecutor::cancel`](crate::AgentExecutor::cancel)
+    /// runs after the token fired). Wrap the error in
+    /// [`refused_before_work`](a2a_protocol_types::acceptance::refused_before_work)
+    /// so the caller can tell the refusal from a failure after acceptance.
+    /// The handler sets no deadline on this hook: one that waits holds only
+    /// its own request, until its caller gives up. Shutdown, halt, lease
+    /// expiry and fencing stop tasks without a `CancelTask` call, so no
+    /// interceptor sees or can refuse them.
+    ///
     /// # Errors
     ///
     /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) to reject the request.

@@ -10334,12 +10334,16 @@
   "severity_source": "P0 (outside review R-011)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/tests/cancel_hook_error.rs",
+    "path": "crates/a2a-protocol-server/tests/cancel_hook_error/main.rs",
     "anchor": "a_cancel_whose_hook_fails_still_ends_the_task"
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/cancel_hook_error/admission.rs",
+    "anchor": "a_task_completing_during_admission_is_not_canceled_after_it"
    }
   ],
   "sources": [
@@ -10347,15 +10351,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "889f8dd4",
+   "commit": "(this commit)",
    "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "by": "cancel_hook_error tests 10/10 three runs; token-before-admission mutant killed by 4 tests in each of three runs"
   },
   "note": "Canceled is now written after the executor's cancel hook whether or not it failed (unless the hook wrote a terminal state), and the store is settled before the hook's error is returned. This chooses the contract that the token already fired, the reverse of the acceptance's \"executor continues\". Tests: a_cancel_whose_hook_fails_still_ends_the_task, a_halt_whose_hook_fails_still_ends_the_task, a_hook_that_writes_then_fails_ends_the_task_once, a_cancel_refused_by_an_interceptor_leaves_the_task_running. Commits: 889f8dd4. Local evidence: 3 of 5 red before; server all-features 5270, default 3410. PostgreSQL suites not run. Hosted qualification: not required. Decision owed: Whether to add a refusable pre-token AgentExecutor hook (additive API) and a time bound on the cancel hook.",
   "verification": "executed",
   "scope": "CancelTask signals the local token before calling executor.cancel through writer.cancel_with; `?` propagates a hook error after the token has been signaled. Documentation says the cancel context allows an executor to refuse the operation. Main contains the same ordering. A live executor can observe cancellation despite an error returned to the caller. Interceptor admission happens earlier, so this is not a claim that unauthenticated callers bypass authentication.",
   "acceptance": "A barrier-controlled live executor observes token; cancellation hook deterministically returns error. Caller receives refusal and executor continues without Canceled/event/webhook/audit-as-accepted. Accepted hook triggers token, exactly one authoritative Canceled transition and cleanup. Cover hook writes then returns Err, hook hangs/times out, remote cancellation, complete race, retry, and unauthorized actor. Ensure cancel-request audit is distinct from accepted outcome.",
-  "remains": "The acceptance's case (the hook refuses, the caller is refused, and the executor continues with no Canceled/event/webhook) is not possible: the token fires before the hook. No tests for a hook that hangs or times out, remote cancellation, a full race, retry, or an unauthorized actor. Cancel-request audit is not shown to be distinct from the accepted outcome."
+  "remains": "The owner's decision (2026-12-03) is met at the existing interceptor boundary, with no executor hook: ServerInterceptor::before runs for CancelTask before the task is read and its token fires, so it refuses before acceptance; after acceptance a cancel cannot be vetoed, and a failing AgentExecutor::cancel still ends the task once. Tested: an unauthorized actor refused before work (not-accepted mark, same answer for a task that does not exist), a hanging admission bounded by its caller, a cancel refused on another replica, a task completing during admission, a retry after a refusal (one Canceled), shutdown and halt not vetoed, and the hook cases R-011 covered. Remains: the handler sets no deadline of its own on before (the caller's timeout bounds it; documented); no test shows the cancel-request audit record is distinct from the accepted outcome on a refused cancel; the remote case is two handlers on one in-memory store, not two processes on SQLite or PostgreSQL."
  },
  {
   "id": "X4-12",
@@ -10454,7 +10458,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "434f73c5",
    "date": "2026-12-03",
    "by": "sweep.py and allowance.py self-tests, test_scope.py, mutants.yml probes, a local three-shard replay"
   },
