@@ -19,7 +19,12 @@ when a leg the workflow names for this platform:
   * recorded a failed test, or exited non-zero;
 
 and when a directory names a leg the workflow does not (a stale or renamed
-leg), or the workflow names one leg twice. Every problem is listed, not the
+leg), or the workflow names one leg twice, or when a test the register
+requires (a fixed row's closing test that needs no outside service) passed
+in no leg on this platform: a leg's report is checked against its own
+listing, which its own command decides, so a required test that command
+stopped selecting would leave both and pass (R-016;
+`scripts/lib/required_coverage.py`). Every problem is listed, not the
 first. The legs and the platforms each runs on are read from the workflow's
 own `run: scripts/ci/leg.sh NAME` lines and their `if:`, so the list here
 cannot drift from what runs.
@@ -52,6 +57,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import nextest_counts  # noqa: E402
+import required_coverage  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 LEG_RUN = re.compile(r"^\s+run: scripts/ci/leg\.sh ([a-z0-9][a-z0-9-]*) ")
@@ -108,7 +114,8 @@ def read_meta(path: Path) -> dict[str, str]:
 
 def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
              commands: dict[str, str] | None = None,
-             env: dict[str, str] | None = None) -> list[str]:
+             env: dict[str, str] | None = None,
+             required: list[dict] | None = None) -> list[str]:
     # Without an explicit environment, this machine's: never none at all.
     env = env if env is not None else this_env(os_name)
     want = {leg for leg, linux_only in legs.items() if os_name == "Linux" or not linux_only}
@@ -147,6 +154,8 @@ def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
             out.append(f"{leg}: no readable listing of what it selects ({e.__class__.__name__})")
             continue
         out += [f"{leg}: {p}" for p in nextest_counts.verify(listing, report)]
+    if required is not None:
+        out += required_coverage.missing(required, required_coverage.passed(directory), os_name)
     return out
 
 
@@ -180,8 +189,10 @@ def toolchain_problem(env: dict[str, str], wanted: str) -> str | None:
 
 def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str,
                   commands: dict[str, str] | None = None,
-                  env: dict[str, str] | None = None) -> None:
-    """A complete, passing set of leg reports for `os_name`: one test each."""
+                  env: dict[str, str] | None = None,
+                  required: list[dict] | None = None) -> None:
+    """A complete, passing set of leg reports for `os_name`: one test each,
+    and in each leg every test in `required`, under its package."""
     env = env or {"os": os_name, "toolchain": "rustc", "host": "h"}
     for leg, linux_only in legs.items():
         if linux_only and os_name != "Linux":
@@ -191,9 +202,16 @@ def write_healthy(directory: Path, legs: dict[str, bool], os_name: str, sha: str
         command = (commands or {}).get(leg, "x")
         (d / "meta").write_text(f"leg={leg}\nsha={sha}\nos={env['os']}\ntoolchain={env['toolchain']}\n"
                                 f"host={env['host']}\nexit=0\ncommand={command}\n", encoding="utf-8")
-        (d / "junit.xml").write_text('<testsuites><testsuite name="s"><testcase name="t"/>'
-                                     "</testsuite></testsuites>", encoding="utf-8")
-        listing = {"rust-suites": {"s": {"testcases": {"t": {"filter-match": {"status": "matches"}}}}}}
+        suites: dict[str, list[str]] = {"s": ["t"]}
+        for t in required or []:  # two rows may share a closing test
+            if t["name"] not in suites.setdefault(t["package"], []):
+                suites[t["package"]].append(t["name"])
+        (d / "junit.xml").write_text(
+            "<testsuites>" + "".join(f'<testsuite name="{s}">' + "".join(f'<testcase name="{n}"/>' for n in names)
+                                     + "</testsuite>" for s, names in suites.items())
+            + "</testsuites>", encoding="utf-8")
+        match = {"filter-match": {"status": "matches"}}
+        listing = {"rust-suites": {s: {"testcases": {n: match for n in names}} for s, names in suites.items()}}
         (d / "list.json").write_text(json.dumps(listing), encoding="utf-8")
 
 
@@ -210,14 +228,28 @@ def self_test() -> int:
         failures.append(f"parsed {legs}")
     sha = "a" * 40
 
+    need = [{"id": "X-1", "path": "p.rs", "name": "req", "package": "p", "needs": None, "linux_only": False},
+            {"id": "X-2", "path": "p.rs", "name": "svc", "package": "p", "needs": "a peer", "linux_only": False},
+            {"id": "X-3", "path": "p.rs", "name": "nix", "package": "p", "needs": None, "linux_only": True}]
+
     def verdict(os_name: str, defect=None) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             env = {"os": os_name, "toolchain": "rustc", "host": "h"}
-            write_healthy(d, legs, os_name, sha, commands, env)
+            write_healthy(d, legs, os_name, sha, commands, env, need[:1] + need[2:])
             if defect:
                 defect(d)
-            return problems(legs, d, os_name, sha, commands, env)
+            return problems(legs, d, os_name, sha, commands, env, need)
+
+    def drop_required(name: str):
+        def apply(d: Path) -> None:
+            for leg in [p for p in d.iterdir() if p.is_dir()]:
+                edit(leg.name, "junit.xml", f'<testcase name="{name}"/>', "")(d)
+                edit(leg.name, "list.json", f'"{name}": {{"filter-match": {{"status": "matches"}}}}', '')(d)
+                p = leg / "list.json"
+                p.write_text(p.read_text(encoding="utf-8").replace("{, ", "{").replace(", }", "}")
+                             .replace(", ,", ","), encoding="utf-8")
+        return apply
 
     def edit(leg: str, file: str, old: str, new: str):
         def apply(d: Path) -> None:
@@ -230,8 +262,8 @@ def self_test() -> int:
         ("healthy on Windows, where the Linux leg does not run", verdict("Windows"), None),
         ("missing leg", verdict("Linux", lambda d: __import__("shutil").rmtree(d / "linux")), "left no evidence"),
         ("another commit", verdict("Linux", edit("all", "meta", sha, "b" * 40)), "a report of commit"),
-        ("empty report", verdict("Linux", edit("all", "junit.xml", '<testcase name="t"/>', "")),
-         "records 0 test(s) run of 1 selected"),
+        ("empty report", verdict("Linux", lambda d: (d / "all" / "junit.xml").write_text(
+            "<testsuites></testsuites>", encoding="utf-8")), "records 0 test(s) run of 3 selected"),
         ("nothing selected", verdict("Linux", edit("all", "list.json", '"matches"', '"mismatch"')),
          "selects no tests"),
         ("a failed test", verdict("Linux", edit("all", "junit.xml", '<testcase name="t"/>',
@@ -262,6 +294,17 @@ def self_test() -> int:
         ("a report from another host", verdict("Linux", edit("all", "meta", "host=h", "host=x")), "records host 'x'"),
         ("a meta without a toolchain", verdict("Linux", edit("all", "meta", "toolchain=rustc\n", "")),
          "records toolchain None"),
+        # R-016: a required test gone from a leg's listing and its report
+        # alike passes the per-leg checks; the register still requires it.
+        ("a required test in no listing and no report", verdict("Linux", drop_required("req")),
+         "X-1: its closing test p req (p.rs) passed in no leg on Linux"),
+        ("a required test that failed", verdict("Linux", lambda d: [
+            edit(leg, "junit.xml", '<testcase name="req"/>', '<testcase name="req"><failure/></testcase>')(d)
+            for leg in ("all", "linux")]), "X-1: its closing test"),
+        ("a required test under another package", verdict("Linux", lambda d: [
+            edit(leg, f, '"p"', '"q"')(d) for leg in ("all", "linux") for f in ("junit.xml", "list.json")]),
+         "X-1: its closing test"),
+        ("a platform-gated required test, absent off Linux", verdict("Windows", drop_required("nix")), None),
     ]
     for what, got, want in cases:
         ok = not got if want is None else any(want in p for p in got)
@@ -303,7 +346,8 @@ def main(argv: list[str]) -> int:
         return 2
     env = this_env(this_os())
     if len(argv) == 2 and argv[0] == "--healthy-fixture":
-        write_healthy(Path(argv[1]), legs, this_os(), head_sha(), commands, env)
+        write_healthy(Path(argv[1]), legs, this_os(), head_sha(), commands, env,
+                      required_coverage.closing_tests(ROOT))
         return 0
     if len(argv) > 1 or (argv and argv[0].startswith("-")):
         print(__doc__, file=sys.stderr)
@@ -311,7 +355,7 @@ def main(argv: list[str]) -> int:
     base = os.environ.get("RUNNER_TEMP") or str(ROOT / "target")
     directory = Path(argv[0]) if argv else Path(base) / "a2a-legs"
     os_name, sha = this_os(), head_sha()
-    found = problems(legs, directory, os_name, sha, commands, env)
+    found = problems(legs, directory, os_name, sha, commands, env, required_coverage.closing_tests(ROOT))
     wanted = os.environ.get("A2A_MATRIX_RUST", "")
     tc = toolchain_problem(env, wanted) if wanted else None
     if tc:

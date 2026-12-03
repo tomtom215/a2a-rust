@@ -116,7 +116,10 @@ path = "junit.xml"
 # suites, one cost measurement, and the one client test that needs a live
 # Python a2a-sdk peer (third_party_peer: without the peer the unmutated
 # baseline failed and no client mutant was graded, register X2-25; it runs
-# with its peer in tck.yml's `third-party-peer` job). The one copy of that
+# with its peer in tck.yml's `third-party-peer` job). Each exclusion is
+# accounted for in `EXCLUDED` (scripts/lib/required_coverage.py), as run by a
+# job that names it or as a non-gate with its reason; `check_backlog.py`
+# fails on one that is not, or on a stale account (R-016). The one copy of that
 # filter (FND-08):
 # `.github/workflows/mutants.yml` runs `cargo mutants ... -- --profile
 # mutation --run-ignored all`, and CONTRIBUTING.md cites this profile. Until
