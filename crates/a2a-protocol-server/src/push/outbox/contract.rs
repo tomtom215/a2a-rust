@@ -161,7 +161,9 @@ pub async fn each_release_counts_an_attempt(outbox: &dyn PushOutbox) {
 
 /// Past the bound, recording drops the oldest row that is neither claimed
 /// nor ends a turn; with none, the new row unless it ends a turn, which is
-/// kept past the bound.
+/// kept past the bound. This is the best-effort shedding of the profiles
+/// other than `DurableProduction`, which records with no bound
+/// ([`no_bound_drops_nothing`], R-004).
 pub async fn the_bound_drops_what_the_lanes_drop(outbox: &dyn PushOutbox) {
     let w1 = delivery("", "a", TaskState::Working);
     let w2 = delivery("", "a", TaskState::Working);
@@ -185,6 +187,46 @@ pub async fn the_bound_drops_what_the_lanes_drop(outbox: &dyn PushOutbox) {
     let end2 = delivery("", "a", TaskState::Failed);
     assert_eq!(outbox.record(vec![end2], 2).await.unwrap(), 0);
     assert_eq!(outbox.pending().await.unwrap(), 3);
+}
+
+/// With no bound (`usize::MAX`, as the lanes record under
+/// `DurableProduction`, where every row is a delivery owed) nothing is
+/// dropped, by recording or by reserving: not an older row, claimed or not,
+/// and not the new one, whether it ends a turn or not (R-004).
+pub async fn no_bound_drops_nothing(outbox: &dyn PushOutbox) {
+    let w1 = delivery("", "a", TaskState::Working);
+    let w1_id = w1.delivery_id.clone();
+    assert_eq!(outbox.record(vec![w1], usize::MAX).await.unwrap(), 0);
+    assert_eq!(ids(&outbox.claim("me", 10, HOUR).await.unwrap()), [w1_id]);
+    let mut owed = 1;
+    for state in [
+        TaskState::Working,
+        TaskState::InputRequired,
+        TaskState::Working,
+        TaskState::Completed,
+        TaskState::Working,
+    ] {
+        let row = delivery("", "a", state);
+        assert_eq!(
+            outbox.record(vec![row], usize::MAX).await.unwrap(),
+            0,
+            "{state:?}"
+        );
+        owed += 1;
+    }
+    if outbox.supports_reservations() {
+        let reserved = vec![delivery("", "a", TaskState::Working)];
+        assert_eq!(
+            outbox
+                .reserve("r", 9, reserved, usize::MAX, HOUR)
+                .await
+                .unwrap(),
+            0,
+            "reserving"
+        );
+        owed += 1;
+    }
+    assert_eq!(outbox.pending().await.unwrap(), owed);
 }
 
 /// Tenants (and callers) are separate webhooks, even with one task and
@@ -229,6 +271,7 @@ where
     retry_after_releases_the_row_to_its_owner_only(&fresh().await).await;
     each_release_counts_an_attempt(&fresh().await).await;
     the_bound_drops_what_the_lanes_drop(&fresh().await).await;
+    no_bound_drops_nothing(&fresh().await).await;
     tenants_and_callers_are_separate_webhooks(&fresh().await).await;
     completing_twice_is_harmless(&fresh().await).await;
     reservations::a_reserved_row_is_claimed_only_once_armed(&fresh().await).await;

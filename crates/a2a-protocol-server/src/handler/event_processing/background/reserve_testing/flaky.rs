@@ -20,6 +20,9 @@ pub(in crate::handler::event_processing) struct Flaky {
     pub(in crate::handler::event_processing) fail_arm: std::sync::atomic::AtomicBool,
     /// `extend_hold` fails: an outbox that cannot renew a hold, or is down.
     pub(in crate::handler::event_processing) fail_extend: std::sync::atomic::AtomicBool,
+    /// `claim` finds nothing: a webhook that does not take its deliveries
+    /// yet, so its rows wait in the outbox (R-004).
+    pub(in crate::handler::event_processing) hold_claims: std::sync::atomic::AtomicBool,
     /// How many times a worker asked for the reservations to settle.
     pub(in crate::handler::event_processing) held_calls: std::sync::atomic::AtomicUsize,
     /// How many times a hold was asked to be extended.
@@ -37,6 +40,7 @@ impl Flaky {
             fail_release: std::sync::atomic::AtomicBool::new(false),
             fail_arm: std::sync::atomic::AtomicBool::new(false),
             fail_extend: std::sync::atomic::AtomicBool::new(false),
+            hold_claims: std::sync::atomic::AtomicBool::new(false),
             held_calls: std::sync::atomic::AtomicUsize::new(0),
             extend_calls: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -62,6 +66,9 @@ impl crate::push::outbox::PushOutbox for Flaky {
         max: usize,
         lease: std::time::Duration,
     ) -> O<'a, Vec<crate::push::outbox::ClaimedDelivery>> {
+        if self.hold_claims.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
         self.inner.claim(owner, max, lease)
     }
     fn complete(&self, seq: i64) -> O<'_, ()> {

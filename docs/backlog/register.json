@@ -9463,7 +9463,7 @@
   },
   "verification": "executed",
   "note": "Reopens X3-9's durability half (outside review R-005). An event is stored only once its rows are reserved: configs unread and an outbox refusing are tried again until they answer, a shutdown stores nothing, and build() refuses the profile with an outbox that keeps no reservations or a task store with no event log. Behaviour change for the maintainer to confirm: an outbox or config-store outage stalls the task under the profile.",
-  "remains": "The outbox's per-webhook bound still drops non-ending rows past push_queue_capacity and counts that Durable (Ok(dropped)), and a lane still drops a queued recording job at capacity: both R-004's admission/quota policy, a maintainer decision. Without the unsettled cap under the profile, unsettled reservations are bounded by the turn's events only. The blocking path's lane batch for events reserved as having no webhook is unchanged."
+  "remains": "Under the profile an outage of the outbox or the config store stalls the task (the behaviour change for the maintainer to confirm). Without the unsettled cap under the profile, unsettled reservations are bounded by the turn's events only. The blocking path's lane batch for events reserved as having no webhook is unchanged. The per-webhook bound and the lane's drops are R-004's: ENG07-D17."
  },
  {
   "id": "ENG07-D14",
@@ -9563,6 +9563,35 @@
   "verification": "executed",
   "note": "Residual of FUP-05 raised with the outside review's follow-up: start_lease allocated a generation without an expected claim identity, and the earlier read under the claim was not ownership at the grant.",
   "remains": "Fenced only where the claims table is in the lease store's database (built on the task store's pool, the documented use); a lease store on another database, the in-memory store, and a store of your own grant unfenced, as before. Whether Production should refuse that combination is a maintainer decision."
+ },
+ {
+  "id": "ENG07-D17",
+  "aliases": [
+   "R-004"
+  ],
+  "title": "Under DurableProduction the push bound dropped deliveries owed: at push_queue_capacity a lane dropped a recording job of a stored event and the outbox dropped a waiting row (or the new one) and answered Ok(dropped), which the lanes counted durable",
+  "area": "eng07-lifecycle",
+  "severity_source": "P1 (outside review R-004)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/lanes.rs",
+    "anchor": "pub(super) fn per_webhook("
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "6b2a3cfa",
+   "date": "2026-12-03",
+   "by": "durable_stores.rs's two-tenant bound test failing first on SQLite and PostgreSQL 16 (6 of 12 owed rows kept) and lanes_tests.rs's full-lane test failing first (5 recordings dropped); green after with the push-delivery, lane, reservation and outbox tests on SQLite and PostgreSQL; hand-applied mutants in the commit message"
+  },
+  "verification": "executed",
+  "note": "Under the profile every lane job and outbox row is a delivery owed for an event stored or reserved, so neither the lane nor the outbox's per-webhook bound drops anything there (PushLanes::per_webhook passes no bound; enqueue sheds nothing). Without the profile the bound still sheds notifications that end no turn, counted dropped, and Recorded::Durable says so. Behaviour change: under the profile a slow webhook's waiting rows and lane jobs are bounded by how far its tasks get ahead of it, not by push_queue_capacity.",
+  "remains": "No storage quota or admission limit bounds the outbox under the profile, and without it a lane still keeps endings past the bound (the unbounded terminal exception): which quota or admission policy (refuse the reservation and stall the task, or a per-tenant storage quota) is a maintainer decision. The shared outbox contract test still asserts the shedding bound (record with a finite per_webhook), which is the non-profile behaviour; no contract case states the profile's."
  },
  {
   "id": "X3-8",

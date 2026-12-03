@@ -136,7 +136,7 @@ pub struct HandlerLimits {
     /// ends a turn. Spec §4.3.3 lets an agent stop attempting delivery after
     /// a configured number of failures; this is that number, counted in
     /// waiting deliveries rather than failures, since a lane only fills
-    /// behind a webhook that is slower than the agent. Zero is read as one.
+    /// behind a slower webhook. Zero is read as one. `DurableProduction` drops nothing (R-004).
     pub push_queue_capacity: usize,
     /// How many deliveries to a webhook may fail in a row before it is
     /// suspended. Default: 5. **Zero turns suspension off.**

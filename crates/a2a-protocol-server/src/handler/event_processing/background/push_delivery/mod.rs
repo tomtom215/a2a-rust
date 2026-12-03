@@ -37,7 +37,12 @@ pub use lanes::{PushLanes, ends_turn};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Recorded {
-    /// Every delivery is a row in the outbox.
+    /// The outbox took the rows. Every delivery of a status that ends a
+    /// turn is a row in it, and, under `DurableProduction`, every delivery
+    /// (the bound displaces nothing there, R-004). Without the profile the
+    /// bound may have dropped a waiting row that ends no turn, or this one,
+    /// counted [`push_outcome::DROPPED`]: best-effort shedding of a
+    /// notification, not of an obligation.
     Durable,
     /// The task has no webhook: nothing is owed.
     NoSubscribers,

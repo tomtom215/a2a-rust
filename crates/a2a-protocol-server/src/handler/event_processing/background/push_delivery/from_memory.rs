@@ -85,7 +85,7 @@ pub(super) async fn record_until_taken(
         }
         match outboxed
             .outbox
-            .record(rows.clone(), lanes.limits.push_queue_capacity)
+            .record(rows.clone(), lanes.per_webhook())
             .await
         {
             Ok(dropped) => {

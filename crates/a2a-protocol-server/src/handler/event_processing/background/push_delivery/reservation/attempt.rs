@@ -55,7 +55,7 @@ impl PushLanes {
                 &id,
                 seq,
                 rows,
-                lanes.limits.push_queue_capacity,
+                lanes.per_webhook(),
                 outbox_worker::hold(&lanes.limits),
             )
             .await;

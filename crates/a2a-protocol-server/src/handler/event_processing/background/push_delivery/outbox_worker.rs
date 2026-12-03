@@ -200,11 +200,7 @@ async fn record_with_ids(
     }
     // Kept for a delivery from memory, which carries each row's id.
     let unrecorded = rows.clone();
-    match outboxed
-        .outbox
-        .record(rows, lanes.limits.push_queue_capacity)
-        .await
-    {
+    match outboxed.outbox.record(rows, lanes.per_webhook()).await {
         Ok(dropped) => {
             for _ in 0..dropped {
                 lanes.metrics.on_push_delivery(push_outcome::DROPPED);

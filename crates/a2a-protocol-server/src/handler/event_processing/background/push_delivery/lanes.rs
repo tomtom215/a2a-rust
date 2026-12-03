@@ -312,6 +312,11 @@ impl PushLanes {
     /// Queues `delivery` on `task_id`'s lane, in the caller's tenant and
     /// span, and returns at once. `ends_turn`: it carries a terminal or
     /// interrupted status, so a full lane drops something else.
+    ///
+    /// Under [`keep_unrecorded`](Self::keep_unrecorded) nothing is dropped: a
+    /// lane's jobs there record the deliveries of stored events, each owed,
+    /// and the lane is bounded by how far its task gets ahead of the outbox
+    /// (R-004).
     pub fn enqueue(
         &self,
         task_id: &TaskId,
@@ -332,7 +337,9 @@ impl PushLanes {
         };
         let mut queues = lanes.queues.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(queue) = queues.get_mut(&key) {
-            if queue.len() >= lanes.limits.push_queue_capacity.max(1) {
+            if !lanes.keep_unrecorded.load(Ordering::Acquire)
+                && queue.len() >= lanes.limits.push_queue_capacity.max(1)
+            {
                 match queue.iter().position(|w| !w.ends_turn) {
                     // Make room by dropping the oldest that does not end a turn.
                     Some(oldest) => {
@@ -392,6 +399,24 @@ pub const fn ends_turn(event: &StreamResponse) -> bool {
 struct Worker {
     lanes: Arc<Lanes>,
     key: Key,
+}
+
+impl Lanes {
+    /// The bound on rows waiting for one webhook of one task that recording
+    /// passes to the outbox: `push_queue_capacity`, past which the outbox
+    /// drops a waiting row that does not end a turn (best effort); none under
+    /// [`keep_unrecorded`](PushLanes::keep_unrecorded), where every row is a
+    /// delivery owed for an event already stored, or about to be, and
+    /// dropping one to make room would answer `Ok` for an obligation
+    /// discarded (R-004). The rows a webhook has waiting are then bounded by
+    /// how far its tasks get ahead of it, not by a quota (ENG07-D13).
+    pub(super) fn per_webhook(&self) -> usize {
+        if self.keep_unrecorded.load(Ordering::Acquire) {
+            usize::MAX
+        } else {
+            self.limits.push_queue_capacity
+        }
+    }
 }
 
 impl Worker {

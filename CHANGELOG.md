@@ -362,6 +362,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   task's progress instead of storing events whose webhooks may never be
   told. Other profiles are unchanged.
 
+- **Under `Profile::DurableProduction` the push bound drops no delivery**
+  (R-004). `HandlerLimits::push_queue_capacity` bounds both a task's push
+  lane and the rows waiting in the push outbox for one webhook; at the bound
+  the lane dropped the oldest waiting job that did not end a turn, and the
+  outbox the oldest such row, or the new one, and answered success, which
+  the lanes counted as durable. Under the profile every such job or row is a
+  delivery owed for an event already stored, so neither drops anything
+  there: a webhook that falls behind is told every event, in order, once it
+  takes deliveries again. **Behaviour change:** under the profile the rows
+  and lane jobs a slow webhook has waiting are no longer bounded by
+  `push_queue_capacity`, only by how far its tasks get ahead of it; a
+  storage quota or admission limit is not built. Other profiles still shed
+  notifications that end no turn at the bound, counted `dropped`.
+
 - **A panicked executor's `Failed` status whose save answered an error is
   read back** (R-005, the FUP-02 decision on the processor's path). Its
   reserved row was released on any error, so a save that had landed behind

@@ -47,7 +47,7 @@ async fn stored_state(tasks: &Arc<dyn TaskStore>) -> TaskState {
 }
 
 /// A processor of task `t` over `lanes` handling `event`, on a task of its
-/// own.
+/// own, in the caller's tenant.
 fn spawn_processor(
     tasks: &Arc<dyn TaskStore>,
     lanes: &crate::handler::PushLanes,
@@ -55,7 +55,8 @@ fn spawn_processor(
     event: StreamEvent,
 ) -> tokio::task::JoinHandle<()> {
     let (tasks, lanes, limits) = (Arc::clone(tasks), lanes.clone(), limits.clone());
-    tokio::spawn(async move {
+    let tenant = crate::store::tenant::TenantContext::capture();
+    tokio::spawn(tenant.scope(async move {
         let id = TaskId::new("t");
         let mut processor = Processor::new(
             &id,
@@ -71,7 +72,7 @@ fn spawn_processor(
             None,
         );
         processor.handle(Ok(event)).await;
-    })
+    }))
 }
 
 /// An event under `DurableProduction`, while the outbox takes nothing and
@@ -171,6 +172,180 @@ async fn postgres_under_durable_production_an_event_waits_for_the_outbox() {
     );
     let outbox = Arc::new(crate::push::PostgresPushOutbox::new(&scoped).await.unwrap());
     an_event_waits_for_the_outbox_on(tasks, configs, outbox).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+/// Each tenant's states, in order: turns interrupted twice, then ended.
+fn two_tenants_turns() -> [(&'static str, [TaskState; 6]); 2] {
+    use TaskState::{AuthRequired, Completed, Failed, InputRequired, Working};
+    [
+        (
+            "",
+            [
+                Working,
+                InputRequired,
+                Working,
+                InputRequired,
+                Working,
+                Completed,
+            ],
+        ),
+        (
+            "u",
+            [
+                Working,
+                AuthRequired,
+                Working,
+                AuthRequired,
+                Working,
+                Failed,
+            ],
+        ),
+    ]
+}
+
+/// Task `t`'s turns in `tenant`, one processor per event, each awaited and
+/// its state found stored.
+async fn run_turns(
+    tenant: &str,
+    states: &[TaskState],
+    tasks: &Arc<dyn TaskStore>,
+    configs: &Arc<dyn PushConfigStore>,
+    lanes: &crate::handler::PushLanes,
+    limits: &HandlerLimits,
+) {
+    crate::store::tenant::TenantContext::scope(tenant, async {
+        configs
+            .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
+            .await
+            .expect("config");
+        tasks.save(&task(TaskState::Working)).await.expect("seed");
+        for (seq, state) in (1..).zip(states) {
+            spawn_processor(tasks, lanes, limits, status(seq, *state))
+                .await
+                .unwrap();
+            assert_eq!(stored_state(tasks).await, *state, "stored");
+        }
+    })
+    .await;
+}
+
+/// Two tenants' turns of one task id, on stores that partition by tenant,
+/// each past the bound of rows per webhook, while the
+/// webhook takes nothing (R-004): under `DurableProduction` every row is a
+/// delivery owed for an event already stored, so the bound displaces none of
+/// them, and each partition's webhook is told every event, in order, once
+/// it takes deliveries again. Until R-004 the bound dropped the oldest row
+/// that did not end a turn and the lanes counted the record durable.
+async fn the_bound_displaces_no_owed_row_on(
+    tasks: Arc<dyn TaskStore>,
+    configs: Arc<dyn PushConfigStore>,
+    outbox: Arc<dyn PushOutbox>,
+) {
+    let turns = two_tenants_turns();
+    let flaky = Arc::new(Flaky::new(Arc::clone(&outbox)));
+    flaky.hold_claims.store(true, Ordering::SeqCst);
+    let (seen_tx, mut seen) = mpsc::unbounded_channel();
+    let stops = CancellationToken::new();
+    let limits = HandlerLimits::default()
+        .with_store_write_retry(Duration::from_millis(200))
+        .with_push_queue_capacity(2);
+    let lanes = durable_lanes(
+        &tasks,
+        Arc::clone(&configs),
+        &flaky,
+        seen_tx,
+        &stops,
+        &limits,
+    );
+    for (tenant, states) in &turns {
+        run_turns(tenant, states, &tasks, &configs, &lanes, &limits).await;
+    }
+    let owed = turns.iter().map(|(_, states)| states.len()).sum::<usize>();
+    assert_eq!(
+        outbox.pending().await.unwrap(),
+        owed,
+        "a row owed was displaced"
+    );
+
+    flaky.hold_claims.store(false, Ordering::SeqCst);
+    let mut told = Vec::new();
+    while told.len() < owed {
+        let one = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+            .await
+            .expect("a delivery owed never came")
+            .unwrap();
+        told.push(one.state.expect("a status"));
+    }
+    for (_, states) in &turns {
+        let endings: Vec<_> = states
+            .iter()
+            .filter(|s| **s != TaskState::Working)
+            .collect();
+        let heard: Vec<_> = told.iter().filter(|s| endings.contains(s)).collect();
+        assert_eq!(heard, endings, "each partition's turns, in order");
+    }
+    let working = turns
+        .iter()
+        .flat_map(|(_, s)| s)
+        .filter(|s| **s == TaskState::Working);
+    assert_eq!(
+        told.iter().filter(|s| **s == TaskState::Working).count(),
+        working.count(),
+        "every event that ends no turn"
+    );
+    stops.cancel();
+}
+
+#[tokio::test]
+async fn sqlite_under_durable_production_the_bound_displaces_no_owed_row() {
+    let path = std::env::temp_dir().join(format!("a2a-r004-{}.db", uuid::Uuid::new_v4()));
+    let url = format!("sqlite:{}?mode=rwc", path.display());
+    let tasks = Arc::new(
+        crate::store::TenantAwareSqliteTaskStore::new(&url)
+            .await
+            .unwrap(),
+    );
+    let configs = Arc::new(
+        crate::push::TenantAwareSqlitePushConfigStore::new(&url)
+            .await
+            .unwrap(),
+    );
+    let outbox = Arc::new(crate::push::SqlitePushOutbox::new(&url).await.unwrap());
+    the_bound_displaces_no_owed_row_on(tasks, configs, outbox).await;
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_under_durable_production_the_bound_displaces_no_owed_row() {
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let schema = format!("a2a_r004_{}", uuid::Uuid::new_v4().simple());
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let scoped = format!("{url}{sep}options=-c%20search_path%3D{schema}");
+    let tasks = Arc::new(
+        crate::store::TenantAwarePostgresTaskStore::new(&scoped)
+            .await
+            .unwrap(),
+    );
+    let configs = Arc::new(
+        crate::push::TenantAwarePostgresPushConfigStore::new(&scoped)
+            .await
+            .unwrap(),
+    );
+    let outbox = Arc::new(crate::push::PostgresPushOutbox::new(&scoped).await.unwrap());
+    the_bound_displaces_no_owed_row_on(tasks, configs, outbox).await;
     sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await

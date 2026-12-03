@@ -36,7 +36,8 @@ pub const TIMEOUT_TRUNCATED: &str = "timeout_truncated";
 /// The lane (`HandlerLimits::push_queue_capacity`) fills when the webhook
 /// is slower than the agent or not answering. Counted once per dropped
 /// delivery (one event, or one blocking send's batch), not per config.
-/// A terminal or interrupted status is never dropped.
+/// A terminal or interrupted status is never dropped, and under
+/// `Profile::DurableProduction` nothing is.
 pub const DROPPED: &str = "dropped";
 /// A delivery not attempted, because its webhook is suspended.
 ///
