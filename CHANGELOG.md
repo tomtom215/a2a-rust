@@ -348,6 +348,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The WebSocket binding answers a result it cannot serialize with an
+  internal error, as HTTP does.** Its unary methods (`GetTask`, `ListTasks`,
+  `CancelTask`, the push-configuration methods, `GetExtendedAgentCard`) and a
+  non-streaming `SendMessage` turned a serialization failure into a success
+  whose `result` was `null`, which a client reads as an empty answer
+  (`dispatch::websocket::tests::a_result_that_does_not_serialize_is_an_internal_error`,
+  R-037).
+
 - **An update the task store did not take stops the task's run and fails the
   task** (register X-10, ENG-07). When the store refused a status or artifact
   update, or could not say whether it took it, for the whole

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use a2a_protocol_types::params::CancelTaskParams;
-use a2a_protocol_types::task::{Task, TaskState, TaskStatus};
+use a2a_protocol_types::task::{Task, TaskState};
 
 use crate::error::{ServerError, ServerResult};
 use crate::request_context::RequestContext;
@@ -198,12 +198,10 @@ impl RequestHandler {
                         }
 
                         let mut updated = current;
-                        updated.status = TaskStatus::with_timestamp(TaskState::Canceled);
-                        crate::handler::cancel_cause::stamp_status(
-                            &mut updated.status,
+                        updated.status = crate::handler::cancel_cause::canceled_status(
                             &updated.id,
                             &updated.context_id,
-                            Some(a2a_protocol_types::cancel_cause::CancelCause::CancelRequested),
+                            a2a_protocol_types::cancel_cause::CancelCause::CancelRequested,
                         );
                         // The re-read above narrows the window; this closes it. The store
                         // refuses to move a terminal task (`store::terminal`), so a task

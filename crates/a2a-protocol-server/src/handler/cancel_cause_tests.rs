@@ -209,3 +209,16 @@ fn the_message_given_says_the_cause() {
         "canceled: a caller asked for it"
     );
 }
+
+/// Both cancels the server writes itself build their status here: `Canceled`,
+/// timestamped, with a message for the task that carries the cause (R-037).
+#[test]
+fn a_canceled_status_says_its_cause_on_a_message_for_its_task() {
+    let status = canceled_status(&TaskId::new("t"), &ContextId::new("c"), CancelCause::Halted);
+    assert_eq!(status.state, TaskState::Canceled);
+    assert!(status.timestamp.is_some());
+    let message = status.message.as_ref().expect("a message");
+    assert_eq!(cause_of(message), Some(CancelCause::Halted));
+    assert_eq!(message.task_id, Some(TaskId::new("t")));
+    assert_eq!(message.context_id, Some(ContextId::new("c")));
+}

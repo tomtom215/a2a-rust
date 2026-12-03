@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use a2a_protocol_types::cancel_cause::CancelCause;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole};
-use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
+use a2a_protocol_types::task::{Task, TaskId};
 
 use super::super::{HOOK_BUDGET, Reaper};
 use super::Ending;
@@ -122,13 +122,8 @@ impl Reaper {
     async fn store_ending(&self, task: Task, cause: CancelCause) -> Ending {
         let id = task.id.clone();
         let mut ended = task;
-        ended.status = TaskStatus::with_timestamp(TaskState::Canceled);
-        crate::handler::cancel_cause::stamp_status(
-            &mut ended.status,
-            &ended.id,
-            &ended.context_id,
-            Some(cause),
-        );
+        ended.status =
+            crate::handler::cancel_cause::canceled_status(&ended.id, &ended.context_id, cause);
         // An error is not proof the write did not land (FUP-02). Not
         // stored: the task is still parked behind its expired lease, which a
         // later pass reads again. Unknown: the claim stays, as for an ending
