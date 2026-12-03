@@ -9,7 +9,13 @@ tracker (its own §0): the work is done in the program's packages, and this tabl
 stands. Status is the package's in [`status.json`](../status.json); a cell that says more is a claim checked
 in the commit it names.
 
-## 1. Reconciliation (2026-11-28)
+## 1. Reconciliation (2026-11-28, corrected 2026-12-03)
+
+The outside review of 2026-12-03 (findings R-001 to R-037) is in the register
+([`docs/backlog/register.json`](../../backlog/register.json)): finding R-0*N* is row `X4-N`, which keeps the
+finding's failure text (`scope`) and acceptance text (`acceptance`) verbatim and says what remains. A
+narrower row a finding touches (ENG07-D13, ENG07-D17, BL-050, N-3, X-10) is named in its note, and closes
+nothing of the finding by itself. Status is the register's alone.
 
 | Packet | Program packages | State |
 |---|---|---|
@@ -17,11 +23,12 @@ in the commit it names.
 | ENG-02 | ENG-02b/02c (X2-17), D-2 | built; the strict profiles also need turn claims and a store that lists its parked tasks (X2-24) |
 | ENG-03 | FND-13, FND-08, FND-09 | FND-08 done; FND-13 partial (items 1 to 6 built, its hosted Accept runs not run); FND-09 partial |
 | ENG-04 | 04b: `09-change-history.md`; 04a: `11-complexity.md`; 04c | 04a and 04b done (fan-in, fan-out, cycles, API surface not measured); 04c not started |
-| ENG-05 | FND-05, FND-10 | not started beyond the decision log and this file |
 | ENG-06 | FND-07, FND-08, FND-12 | FND-07 done and its ordinal citations replaced; local mutation accounting (`scripts/mutants/local.py`); FND-12 not started |
 | ENG-09 | DVX-08 and the builder | `build()`'s checks extracted (`55bf0089`, 54 to 38) |
 | ENG-05 | FND-05, FND-10 | FND-05 built (`ff4efa3d`, `4f9d36b0`; partial only for the pull request's counts); FND-10 step 1 (`be9ec195`) |
-| ENG-07, ENG-08, ENG-10 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | ENG-07 step 1 done (the lifecycle trace, [E12](12-lifecycle-trace.md)); its eleven findings closed (register `ENG07-D1` to `-D11`, D8 partial), steps 2 and 3 begun (the `failed` status has one constructor, `end_status`, 2026-12-03; the shared `commit` of E12's candidate boundary not started), steps 4 to 6 not started; SPC-04 partial (`6efc60be`); see `plan_check.py --next` |
+| ENG-07 | COR packages | step 1 done (the lifecycle trace, [E12](12-lifecycle-trace.md)); its eleven findings closed (register `ENG07-D1` to `-D11`; D8 by the lease generation, `ed1b9568`). Step 3: one constructor for the `failed` status (`e82bc9a0`) and the `canceled` one (`70895f7d`), one decision for every ending write (`d9b2ac11`). Step 4, what a persistence failure does: an update the store did not take stops the run and fails the task, and an ending not stored is left owed (X-10, `a2ffc084`); the residuals `ENG07-D12` to `-D17` (D13, D16, D17 partial). Step 5: a lease grant fenced by the granting send's claim (`6b2a3cfa`, D16). Step 6: the dependency cycles through `error`, `streaming::sse` and the send path removed, the rest reviewed ([E11](11-complexity.md) *Dependency direction*). No single transition authority across every path yet (X4-37) |
+| ENG-08 | DVX, SWM packages | 08b: the outbound proxy, connector and root store written once, in `crates/a2a-protocol-net`, for client and server, and the copy check removed (`6dc6584e`; publishing the crate is the maintainer's decision, X4-26). 08c: the examples share one card-URL helper and one telemetry start-up (`677d783a`, `9ba58610`). 08a not started |
+| ENG-10 to ENG-17 | COR, DVX, OBS, PRF, SCL, SPC, SWM packages | SPC-04 partial (`6efc60be`); see `plan_check.py --next` |
 | ENG-18 | §6 of the program README | the session protocol |
 
 The decisions the packet's §"Maintainer decisions" lists are the maintainer's; the ones taken are in

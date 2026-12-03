@@ -556,9 +556,9 @@
    }
   },
   "last_verified": {
-   "commit": "5dfe7bd7",
+   "commit": "a2ffc084",
    "date": "2026-12-03",
-   "by": "the tree of its fix, on 5dfe7bd7: its regression tests, each failing under a hand mutant, on memory, SQLite and PostgreSQL (the commit message has the output)"
+   "by": "the tree of its fix, a2ffc084: its regression tests, each failing under a hand mutant, on memory, SQLite and PostgreSQL (the commit message has the output)"
   },
   "note": "The policy, decided by ENG-07 (2026-12-03). Discarded: an event the state machine refuses by rule, and a log entry whose append gave up while the task's own write landed (the stored task is whole; the log has a gap). Stopped: an update the store refused, or cannot say it took, after store_write_retry: the executor is cancelled, nothing more of the run is written, and the task is failed with end_status::NOT_STORED (background processor and blocking path alike). Recoverable: an ending the store could not reach is written again at close-out (COR-01); an ending the store answered with an error, and a failed status that could not be stored (after a lost update or a panic), are left owed, so the turn's claim stays for the reaper; an ending written by the run itself goes past every position it saw. Until then the run went on without the update (2026-11-25 sweep: VERIFIED open). Aliases: KL-20, ROADMAP antipattern 7.",
   "verification": "executed"
@@ -569,7 +569,7 @@
   "title": "CancelTask of a parked task writes Canceled with no event in the log; announce it from CancelTask",
   "area": "fleet-correctness",
   "severity_source": "low",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
@@ -585,14 +585,19 @@
    "docs/adr/0057-wake-a-waiting-subscriber-on-log-appends.md",
    "crates/a2a-protocol-server/src/handler/lifecycle/cancel_task.rs"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "2058058d",
-   "date": "2026-11-25",
-   "by": "E06 sweep"
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/lifecycle/cancel_announce_tests.rs",
+    "name": "a_parked_task_cancelled_is_logged_as_ended"
+   }
   },
-  "note": "VERIFIED open at HEAD: cancel_task.rs:147-163 writes save_status_delta(Canceled) after a throwaway writer; no event-log append. Aliases: X-11, KL-02. Severity \"low\" is from the 2026-11-01 triage (e.json:354); the 2026-11-11 review states none. ADR 0057 names the step; ROADMAP:184 says ADR 0057 itself repeats a stale sentence (\"the reaper writes no event\").",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "4a440bd6",
+   "date": "2026-12-03",
+   "by": "R-036: the fix commit's regression test found in the tree; the row had not been closed"
+  },
+  "note": "Fixed by 4a440bd6 (COR-02): CancelTask of a task no turn runs writes Canceled through the ending path, which appends the event to the log. Was open at 2058058d: cancel_task.rs:147-163 writes save_status_delta(Canceled) after a throwaway writer; no event-log append. Aliases: X-11, KL-02. Severity \"low\" is from the 2026-11-01 triage (e.json:354); the 2026-11-11 review states none. ADR 0057 names the step; ROADMAP:184 says ADR 0057 itself repeats a stale sentence (\"the reaper writes no event\").",
+  "verification": "executed"
  },
  {
   "id": "X-13",
@@ -5610,9 +5615,7 @@
  },
  {
   "id": "BL-050",
-  "aliases": [
-   "R-027"
-  ],
+  "aliases": [],
   "title": "Small, left as found: five identical examples/*/src/card_url.rs with no sync check; process metrics count their own fd (+1) and assume USER_HZ is 100",
   "area": "devex",
   "severity_source": "unstated",
@@ -5639,7 +5642,7 @@
    "date": "2026-12-03",
    "by": "R-027: blob 73703f4a (card_url.rs, five examples) and blob 456e59a5 (telemetry.rs, genai-agent and multi-lang-team) recomputed with git hash-object, then moved to the examples' harness crate; the harness and the five examples pass clippy -D warnings and their 89 tests; check_otel_wiring.py's self-test and tree check pass"
   },
-  "note": "The card URL and the examples' telemetry start-up are one copy each in a2a-example-harness (R-027); the service name is passed from each binary (env!(\"CARGO_BIN_NAME\")). tck/sut and itk keep their own identical telemetry.rs: they are built and packaged without the harness, a justified copy. check_otel_wiring.py follows a main to the harness's init.",
+  "note": "The card URL and the examples' telemetry start-up are one copy each in a2a-example-harness (R-027); the service name is passed from each binary (env!(\"CARGO_BIN_NAME\")). tck/sut and itk keep their own identical telemetry.rs: they are built and packaged without the harness, a justified copy. check_otel_wiring.py follows a main to the harness's init. The outside review's finding this row once aliased is its own row, X4-27, which carries the finding's full scope and acceptance; this row is narrower.",
   "verification": "executed",
   "remains": "Process metrics count their own fd (+1) and assume USER_HZ is 100."
  },
@@ -8376,7 +8379,7 @@
   "title": "scripts/check_advisory_floors.py checks the published crates' direct requirements only: an advisory in a transitive dependency a consumer resolves is invisible to it while CI is green",
   "area": "supply-chain",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
@@ -8389,14 +8392,20 @@
   "sources": [
    "docs/program/evidence/08-external-review-triage.md"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "60386972",
-   "date": "2026-11-29",
-   "by": "the triage's reading of requirements(); admitted to the plan by D-6 (a), 2026-11-29"
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/check_advisory_floors.py",
+    "anchor": "failed += transitive_self_test()",
+    "kind": "check"
+   }
   },
-  "verification": "read-only",
-  "note": "Decided to proceed 2026-11-29 (D-6 (a)), with N-2 (register X2-2)."
+  "last_verified": {
+   "commit": "1723468e",
+   "date": "2026-12-03",
+   "by": "R-036: check_advisory_floors.py --self-test, its transitive cases included, run on this tree"
+  },
+  "verification": "executed",
+  "note": "Decided to proceed 2026-11-29 (D-6 (a)), with N-2 (register X2-2). Fixed by 1723468e (R-031): the floors are checked over every crate a published crate compiles, per configuration and target (scripts/lib/advisory_graph.py transitive_requirements); the residual fixtures R-031 asks for are X4-31's."
  },
  {
   "id": "X2-3",
@@ -9445,9 +9454,7 @@
  },
  {
   "id": "ENG07-D13",
-  "aliases": [
-   "R-005"
-  ],
+  "aliases": [],
   "title": "Under DurableProduction an event whose push rows the outbox refused at reservation, or whose configs could not be read, was stored anyway: its deliveries were left to one attempt from memory or given up, and a stopped replica left a stored event no row owed",
   "area": "eng07-lifecycle",
   "severity_source": "unstated",
@@ -9473,7 +9480,7 @@
    "by": "processor_reserve_tests/durable.rs, 4 of 5 failing first (the fifth a guard), push_delivery/tests/config_list.rs's kept-record test failing first (0 deliveries), and durable_stores.rs failing first on a SQLite file and on PostgreSQL (stored with no row in the outbox); green after with the server crate's library suite on SQLite and PostgreSQL; 10 hand-applied mutants killed"
   },
   "verification": "executed",
-  "note": "Reopens X3-9's durability half (outside review R-005). An event is stored only once its rows are reserved: configs unread and an outbox refusing are tried again until they answer, a shutdown stores nothing, and build() refuses the profile with an outbox that keeps no reservations or a task store with no event log. Behaviour change for the maintainer to confirm: an outbox or config-store outage stalls the task under the profile.",
+  "note": "Reopens X3-9's durability half (outside review R-005). An event is stored only once its rows are reserved: configs unread and an outbox refusing are tried again until they answer, a shutdown stores nothing, and build() refuses the profile with an outbox that keeps no reservations or a task store with no event log. Behaviour change for the maintainer to confirm: an outbox or config-store outage stalls the task under the profile. The outside review's finding this row once aliased is its own row, X4-5, which carries the finding's full scope and acceptance; this row is narrower.",
   "remains": "Under the profile an outage of the outbox or the config store stalls the task (the behaviour change for the maintainer to confirm). Without the unsettled cap under the profile, unsettled reservations are bounded by the turn's events only. The blocking path's lane batch for events reserved as having no webhook is unchanged. The per-webhook bound and the lane's drops are R-004's: ENG07-D17."
  },
  {
@@ -9577,9 +9584,7 @@
  },
  {
   "id": "ENG07-D17",
-  "aliases": [
-   "R-004"
-  ],
+  "aliases": [],
   "title": "Under DurableProduction the push bound dropped deliveries owed: at push_queue_capacity a lane dropped a recording job of a stored event and the outbox dropped a waiting row (or the new one) and answered Ok(dropped), which the lanes counted durable",
   "area": "eng07-lifecycle",
   "severity_source": "P1 (outside review R-004)",
@@ -9591,6 +9596,10 @@
    {
     "path": "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/lanes.rs",
     "anchor": "pub(super) fn per_webhook("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/push/outbox/contract.rs",
+    "anchor": "pub async fn no_bound_drops_nothing("
    }
   ],
   "sources": [],
@@ -9601,8 +9610,8 @@
    "by": "durable_stores.rs's two-tenant bound test failing first on SQLite and PostgreSQL 16 (6 of 12 owed rows kept) and lanes_tests.rs's full-lane test failing first (5 recordings dropped); green after with the push-delivery, lane, reservation and outbox tests on SQLite and PostgreSQL; hand-applied mutants in the commit message"
   },
   "verification": "executed",
-  "note": "Under the profile every lane job and outbox row is a delivery owed for an event stored or reserved, so neither the lane nor the outbox's per-webhook bound drops anything there (PushLanes::per_webhook passes no bound; enqueue sheds nothing). Without the profile the bound still sheds notifications that end no turn, counted dropped, and Recorded::Durable says so. Behaviour change: under the profile a slow webhook's waiting rows and lane jobs are bounded by how far its tasks get ahead of it, not by push_queue_capacity.",
-  "remains": "No storage quota or admission limit bounds the outbox under the profile, and without it a lane still keeps endings past the bound (the unbounded terminal exception): which quota or admission policy (refuse the reservation and stall the task, or a per-tenant storage quota) is a maintainer decision. The shared outbox contract test still asserts the shedding bound (record with a finite per_webhook), which is the non-profile behaviour; no contract case states the profile's."
+  "note": "Under the profile every lane job and outbox row is a delivery owed for an event stored or reserved, so neither the lane nor the outbox's per-webhook bound drops anything there (PushLanes::per_webhook passes no bound; enqueue sheds nothing). Without the profile the bound still sheds notifications that end no turn, counted dropped, and Recorded::Durable says so. Behaviour change: under the profile a slow webhook's waiting rows and lane jobs are bounded by how far its tasks get ahead of it, not by push_queue_capacity. The outside review's finding this row once aliased is its own row, X4-4, which carries the finding's full scope and acceptance; this row is narrower.",
+  "remains": "No storage quota or admission limit bounds the outbox under the profile, and without it a lane still keeps endings past the bound (the unbounded terminal exception): which quota or admission policy (refuse the reservation and stall the task, or a per-tenant storage quota) is a maintainer decision. The shared outbox contract states both: the shedding bound outside the profile and, in run_all on every store, no_bound_drops_nothing under it (ee8218ed)."
  },
  {
   "id": "X3-8",
@@ -9990,5 +9999,1210 @@
   },
   "verification": "executed",
   "note": "Found by ENG-07's read-only trace as CONJECTURED; reproduced 2026-11-29 (the webhook received the ending under 2 ids) and fixed: an ending's rows take a delivery id derived from its status however they are recorded."
+ },
+ {
+  "id": "X4-1",
+  "aliases": [
+   "R-001"
+  ],
+  "title": "Unverified integration and release-candidate provenance",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-001)",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "none",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "No commit addresses release-candidate provenance. Infrastructure that a manifest could use landed elsewhere (R-020 source identity, R-021/R-022/R-025 leg evidence checks), but no evidence manifest exists. Local evidence: None for this finding. Hosted qualification: pending: every required CI gate at the final SHA, recorded with identities, feature args and outcomes.",
+  "verification": "read-only",
+  "scope": "GitHub branch and commit comparison independently establish the pin; main is 128 commits behind with zero divergence; ff4efa3d..pin is 48 commits, 159 files, +11,157/−2,580. Main comparison is truncated at 300 files. Branch Actions API returned zero runs. Handoff admits it used several different trees, did not run final-round mutations, default preflight, hosted platforms, and other listed gates. This is a verification gap, not evidence that the branch does not compile.",
+  "acceptance": "`git merge-base`, `git diff --stat`/`--name-status` and `git status --porcelain` match the evidence manifest. All required gate identities, actual commits, feature args and outcomes are recorded at final SHA. Every intentionally unavailable check is separately identified as NOT RUN/BLOCKED. No final release/merge recommendation on a partial run.",
+  "remains": "Evidence manifest matching git merge-base, diff --stat/--name-status and status --porcelain; all gate identities, commits, feature args and outcomes recorded at the final SHA; every unavailable check named NOT RUN/BLOCKED; no merge/release recommendation on a partial run."
+ },
+ {
+  "id": "X4-2",
+  "aliases": [
+   "R-002"
+  ],
+  "title": "SSE event-size accounting fails on empty data lines",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-002)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser/limits_tests.rs",
+    "anchor": "empty_data_lines_count_against_the_limit"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "41a1418b",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "The parser keeps one data String and charges each line's value plus its joining LF, with checked arithmetic, before keeping it; past the limit the event is refused (EventTooLarge) and skipped to its blank line. Tests: the_newline_between_data_lines_counts_against_the_limit, empty_data_lines_count_against_the_limit, an_empty_data_event_is_valid_under_any_limit, the_charge_holds_across_terminators_and_chunk_splits. Commits: 41a1418b. Local evidence: 4 new tests failed before (output in message), pass after; client --all-features 1615 passed, --no-default-features 1223 passed; clippy clean. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`current_event_size += value.len()` charges zero for an empty `data:` line; `data_lines.push(value)` still grows a Vec<String>. `join(\"\\n\")` also adds separators not charged. An indefinitely open event can grow storage without crossing a configured limit. Main has the same two operations (main parser lines 327,349). This is a direct source-level counterexample to the parser's memory-protection statement; no Rust run performed here.",
+  "acceptance": "Add a small-bound test feeding empty data lines without the blank separator and assert an EventTooLarge (or equivalent typed error) before retained bytes exceed the bound. Verify recovery after a blank line and a valid frame; test empty data once, multibyte replacement, separator exactly at limit, split chunks, huge single line and `usize::MAX` configuration arithmetic. Assert bounded retained data and no phantom accepted frame. Property test equivalent parsing across arbitrary chunk partitions (when within resources).",
+  "remains": "No test for multibyte replacement, a huge single line, or usize::MAX limit arithmetic. Retained bytes are not asserted directly. The chunk-partition check uses fixed chunk sizes (1, 2, 3, 7, whole), not a property test over arbitrary partitions."
+ },
+ {
+  "id": "X4-3",
+  "aliases": [
+   "R-003"
+  ],
+  "title": "SSE backlog draining copies the full remaining suffix per frame",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-003)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser/limits_tests.rs",
+    "anchor": "draining_the_backlog_copies_linearly"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "01f1528e",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "resume parses the VecDeque backlog in place through as_slices and drains the used prefix, so each fed byte is copied once. A cfg(test) copy counter backs draining_the_backlog_copies_linearly (copied(2N) <= 2.25x copied(N)); a_queue_of_one_delivers_what_a_whole_parse_does compares a queue of one with a whole parse over 300 mixed events in uneven chunks. Commits: 01f1528e. Local evidence: Linear-copy test failed before (28013986 -> 112027986 bytes, x4.00); both pass after; client 1618 / 1226 passed. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`next_frame` pops one entry then calls `resume`; resume collects every byte of backlog into a new Vec before parsing only until the ready queue fills. With a full ready queue, draining N equal-length frames of s bytes can copy s*N*(N+1)/2 bytes. E.g. 100,000 16-byte frames entail about 80 GB cumulative copying from 1.6 MB original queued input. This is an analytical example, not a measured benchmark. Main lacks this backlog implementation; this is a branch regression.",
+  "acceptance": "Test a queue capacity of one with a chunk containing many frames and interleaved feeds, compare exact ordered output and overflow behavior to a reference model. Instrument bytes copied or moved in test/benchmark builds and establish linear work as input size grows; record allocations and peak retained bytes for mixed event sizes and chunking. Benchmark before/after under identical build/configuration. Do not gate on an invented wall-clock threshold.",
+  "remains": "Allocations and peak retained bytes for mixed event sizes and chunking were not recorded. There is no before/after benchmark under an identical build."
+ },
+ {
+  "id": "X4-4",
+  "aliases": [
+   "R-004"
+  ],
+  "title": "Push-lane and outbox capacity is a soft bound with unbounded terminal exception",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-004)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/durable_stores.rs",
+    "anchor": "sqlite_under_durable_production_the_bound_displaces_no_owed_row"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "ee8218ed",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Under DurableProduction the lanes record and reserve with no per-webhook bound, and a full lane sheds nothing; the best-effort shedding outside the profile is unchanged and documented. Tests: sqlite_/postgres_under_durable_production_the_bound_displaces_no_owed_row (two tenants, interrupted turns), under_durable_production_a_full_lane_drops_no_recording, under_durable_production_a_recording_taken_again_displaces_no_row, and contract no_bound_drops_nothing in run_all on memory/SQLite/PostgreSQL. Commits: ee8218ed. Local evidence: Red before on SQLite and PostgreSQL 16 (left 6, right 12) and the lane test (left 5, right 0); 5 hand mutants killed; 199/199 lane/push/outbox/durable tests with --run-ignored all on SQLite and PostgreSQL 16. Hosted qualification: not required. Related narrower row: ENG07-D17. Decision owed: Which quota or admission policy bounds the outbox under DurableProduction (ENG07-D17).",
+  "verification": "executed",
+  "scope": "At capacity the lane drops an ordinary pending item or refuses the new ordinary item. If all waiting items and the new item end turns, `None => {}` is followed by `queue.push_back`. `ends_turn` includes interrupted states, so repeated parked/continued turns can grow the queue, not just one final task event. Outbox contract test explicitly requires 3 rows with capacity 2. Main already contains the exception. Protecting endings is intentional; the misfit is claiming a hard bounded resource contract while granting that exception.",
+  "acceptance": "Fill a lane with endings under a blocked sender, enqueue ordinary and ending events, exercise repeated interrupted turns and multiple tenant partitions. Assert hard bounds, no loss of any already-promised durable obligation, correct observable refusal or coalescing, and ordered recovery. Replace the old over-capacity assertion only with the stronger policy plus compatibility note; execute the shared outbox contract on memory/SQLite/PostgreSQL.",
+  "remains": "No hard bound under the profile: the backlog is bounded only by how far tasks get ahead, and endings past the bound remain an unbounded exception. Refusal/coalescing policy and ordered recovery after a blocked sender are not tested. The register row ENG07-D17 still says no contract case states the profile's, although no_bound_drops_nothing is in run_all, so the row is stale."
+ },
+ {
+  "id": "X4-5",
+  "aliases": [
+   "R-005"
+  ],
+  "title": "DurableProduction can lose queued or refused delivery obligations",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-005)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/durable_stores.rs",
+    "anchor": "sqlite_under_durable_production_an_event_waits_for_the_outbox"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "a2ffc084",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Under the profile, reserve_at retries an unread config list and a refusing outbox with backoff, and nothing is stored behind a refused reservation (processor, panic path, SyncCollector::fold). build() refuses the profile with an unreserving outbox. X-10 (a2ffc084) stops a run whose update the store did not take. Tests: processor_reserve_tests/durable.rs (5), a_kept_record_whose_configs_cannot_be_read_reads_them_again, durable_stores.rs on a SQLite file and PostgreSQL 16, push_needs_an_outbox_that_keeps_reservations. Commits: ffd330d2, a2ffc084. Local evidence: Red-before for each named test; 10 hand mutants killed; server library suite --all-features 3934/3934 incl. PostgreSQL. Integration-test targets not run for ffd330d2. Hosted qualification: not required. Related narrower row: ENG07-D13. Decision owed: Confirm the behaviour change that an outbox or config-store outage stalls task progress under DurableProduction (ENG07-D13).",
+  "verification": "executed",
+  "scope": "`recording` queues an async future before persistence; `enqueue` may discard it. `record_with_ids` returns `ConfigsUnread` before rows are made; queued caller ignores Recorded. On outbox error it attempts the delivery from memory, then retries `record` while process lives; shutdown returns FromMemory. `Ok(dropped)` is treated as Durable. The maintained decision explicitly says stable ID is not durability and an outbox failure must not silently drop a promised obligation. Existing terminal-claim recovery is useful but not evidence for arbitrary queued deliveries. Scope: a direct volatile path exists; trace every caller/reservation to determine which events reach it and whether replay already covers each. Do not claim all normal durable streaming events use this fallback.",
+  "acceptance": "On real SQLite file and PostgreSQL, exercise blocking/streaming, cancellation, shutdown and reaper under outbox down, config store down, DB write committed but reply lost, saturation and process death at every boundary before/after event commit, reservation, publication and acknowledgement. Recover on a second process without the first process's memory; compare the authoritative event sequence, pending obligations, webhook delivery IDs and terminal state. Assert no missing promised obligations, duplicate attempts use one ID, and distinct events do not collide. Verify best-effort profile behavior separately, and prove no duplicate logical publication/obligation after recovery (physical retries may repeat under the same ID). Keep existing X3-11 BEGIN IMMEDIATE regression and mixed-store failure cases.",
+  "remains": "No process death at every boundary (before/after event commit, reservation, publication, ack) with recovery on a second process that lacks the first's memory. No comparison of event sequence, pending obligations, webhook delivery IDs and terminal state across that recovery. Cancellation/shutdown/reaper under config-store-down and saturation are not exercised on both real stores. Best-effort profile behaviour is not verified separately."
+ },
+ {
+  "id": "X4-6",
+  "aliases": [
+   "R-006"
+  ],
+  "title": "Typed streaming events round-trip through synthetic JSON-RPC/SSE",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-006)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/streaming/event_stream/typed_tests.rs",
+    "anchor": "a_typed_stream_is_built_without_a_runtime"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "8dc4da44",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Typed events (gRPC, from_event_channel) no longer go through JSON-RPC SSE re-framing and a bridge task: they get the same size limit, record, terminal and REQUIRED checks. typed_tests.rs compares typed, JSON-RPC SSE and HTTP+JSON SSE frames over 9 sequences. The SLIMRPC fan-out logic moves into a Router, with exhaustive schedule tests and one shared flush deadline (stalled_members_share_one_flush_deadline). Commits: b274cac0, a99964a5, 1f69d41e, 8dc4da44. Local evidence: 2 of 9 typed tests red before; measured 25.0 -> 2.0 allocations/event, ~1550 -> 299 ns median (event_channel_cost.rs, --ignored); client 1651/1259; SLIMRPC binding 151 passed, 10 ignored (SPIRE). Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`from_event_channel` takes typed `StreamResponse`, serde_json serializes it, formats an SSE envelope, spawns a bridge, adds another channel, then EventStream's parser/decoder turns it back into typed data. Code justifies this to share terminal detection. Main has the same architecture. Sharing domain semantics does not require sharing an HTTP wire representation. Actual performance delta is unmeasured.",
+  "acceptance": "Run identical event sequences through real JSON-RPC SSE, HTTP+JSON SSE, gRPC and WebSocket including errors, malformed/unknown cases, cancellation/drop, pending-map cleanup, content-signature rejection, replay cursor, first/idle timeout and terminal follow-up. Prove one application event is delivered and checked exactly once. Measure allocations, serde passes, tasks and buffered bytes for typed inputs, and compare throughput and latency without promising a result in advance.",
+  "remains": "No identical event sequences run through real JSON-RPC SSE, HTTP+JSON SSE, gRPC and WebSocket transports (typed_tests compares frames in-process). No transport-level tests of cancellation/drop, pending-map cleanup, content-signature rejection, replay cursor or first-timeout. Serde passes, task counts and buffered bytes were not measured per binding."
+ },
+ {
+  "id": "X4-7",
+  "aliases": [
+   "R-007"
+  ],
+  "title": "Unknown delegated spending restores the original grant",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-007)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/delegation/continuation_tests.rs",
+    "anchor": "an_unreported_turn_is_not_granted_its_meter_again"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "2704c802",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "An unreported turn's meter is carried as 0 (exhausted), and it stays unknown after later reports; the settlement keeps the whole reservation. Tests: an_unreported_turn_is_not_granted_its_meter_again (scripted transport), an_unreported_turn_leaves_the_meter_exhausted_and_reserved (replaces the defect assertion), a_meter_a_report_leaves_out_is_exhausted_and_the_rest_counted, a_report_after_an_unreported_turn_does_not_restore_the_meter, an_overspent_report_leaves_nothing_and_is_charged_as_overdraft; reported_turns_are_summed is unchanged. Commits: 2704c802. Local evidence: Scripted-transport test red before (left Some(100), right Some(0)); client 1624/1232. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`handed_back(None)` puts a meter in `unknown`; `left()` clones original grant and subtracts only if not unknown. Test `an_unreported_turn_leaves_the_meter_as_granted_and_reserved` asserts tokens=100 after missing report, while settlement retains the original reservation. With a 100-unit grant a cooperative peer that actually spent 100 but lost its report can receive another 100; no malicious peer is needed. A dishonest peer can also underreport, which the SDK cannot independently measure. This behavior is already on main/#232.",
+  "acceptance": "Replace the old assertion with the conservation invariant: granted=100; turn spends 100 but report is absent; no second 100 can be issued; parent retains reservation. Cover missing individual meter, known->unknown->known, duplicate/out-of-order reports, overspend, zero remaining, elapsed deadline during backoff, lost response/reattach and two sibling grants. Verify legitimate reported turns still sum (10+15+5) and refund only known unused units. Use a scripted external peer plus real SDK peer, not only ChildBudget unit checks.",
+  "remains": "No tests for duplicate or out-of-order reports, zero remaining, an elapsed deadline during backoff, lost response/reattach, or two sibling grants. Refund of only known unused units is not shown separately. No real SDK peer; only a scripted transport."
+ },
+ {
+  "id": "X4-8",
+  "aliases": [
+   "R-008"
+  ],
+  "title": "Cancellation debt acquisition conflates contention, failure and ambiguous commit",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-008)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/owed_cancel_faults.rs",
+    "anchor": "a_cancel_whose_write_reply_is_lost_still_tells_its_ending_once"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "106fff5f",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "An unattended cancel takes an owed-ending marker before the hook (Taken/Held/Unavailable) and refuses under strict profiles when the marker is Unavailable. Since f6bb0538 the marker is a renewed claim that fences the status write. A lost write reply is read back (ending_written), and unknowns keep the ending owed for the reaper. Tests: a_cancel_whose_write_reply_is_lost_still_tells_its_ending_once, a_cancel_overtaken_by_another_while_it_holds_the_marker_is_told_once, a_strict_cancel_that_cannot_record_its_ending_is_refused_first, a_slow_hook_keeps_the_cancels_claim, a_cancel_whose_claim_was_taken_over_changes_nothing (+ postgres_ variant), a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed. Commits: 0c7e38ba, cb0db5ca, f6bb0538, d9b2ac11, 106fff5f. Local evidence: Red-before for each; hand mutants killed; owed_cancel+cancel_task on PostgreSQL 16 36/36; server all-features 5280 passed (before enum refactor). Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`mark_ending_owed()` returns Option<String>: both claim conflict and Err become None. `on_cancel_task` writes canceled status regardless, then discovers remote state. On error + successful status write + crash before publication, no acquired debt is established by this path. On status-write error it calls ending_told even if commit was ambiguous. Existing test covers failure AFTER a successful write/marker, not automatically these interleavings. A custom independent claim/task store or transient claim failure is sufficient to construct the gap; end-to-end proof required.",
+  "acceptance": "Deterministic injected failure of claim acquisition, lost claim response, known held claim, absent claim, successful status commit with reply loss, process death immediately after status, slow publication past marker TTL, and remote takeover. Assert either no accepted cancellation or recoverable state/event/webhook debt; second process settles exactly one logical ending. Run real SQLite/PostgreSQL and custom-store capability contract. Test original parked and local live happy paths remain valid.",
+  "remains": "No test for a lost claim-acquisition response or a slow publication past the marker TTL (0c7e38ba lists the latter as not done; f6bb0538 renews during the hook but names no publication test). No real process death followed by a second process settling exactly one ending; it is modelled by StatusWriteThenStop and a timeout. Most cases run on SQLite only; there is no custom-store capability contract."
+ },
+ {
+  "id": "X4-9",
+  "aliases": [
+   "R-009"
+  ],
+  "title": "Local mutation source-fingerprint mismatch still reaches a passing aggregation",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-009)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/mutants/local.py",
+    "anchor": "after the last shard"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "510f1153",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "local.py takes the source identity before listing and checks it after listing, after each shard and at the end; any change or unidentifiable source is INVALID (exit 3/2) with nothing accounted. Stale wider-run shard dirs are removed. Self-test cases cover a change during listing, during a shard and after the last shard, an unidentifiable source, and a stale shard-1. Commits: 510f1153. Local evidence: Packet probe R-009 exited 0 before, not reproduced after; local self-test 15/15, incremental 33/33. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "After run, local.py writes a fingerprint only if it still equals want. It prints INCOMPLETE for mismatch, but still invokes `incremental.account(expected, out)` over all outcomes. account has no fingerprint check. A complete-looking synthetic report + changing fingerprint returns exit 0. Existing self-test only changes the fingerprint BETWEEN runs (272–279), not DURING a run. `shard_done` also checks counts/infrastructure but not all invalid verdict reasons. The included baseline probe directly targets the real function with a fake runner.",
+  "acceptance": "Run `tools/baseline_probes.py` R-009 on clean pin; transplant the case into native local.py self-test using fake runner and fp sequence. Assert matching complete synthetic results pass, source changes DURING listing/run/aggregation fail, old snapshot/out dir/changed test same mutant identities fail, partial/duplicate/unknown/unviable-without-evidence fail. A failure is verified nonzero and cannot be reported PASS in final summary. Test genuine complete same-fingerprint reuse remains valid. Re-run existing mutation accounting/prove-gates-fail tests.",
+  "remains": "No self-test case for a changed test with the same mutant identities. prove_gates_fail re-run not recorded. Partial/unknown/unviable-without-evidence refusal rests on incremental.py account and R-023, not on a local.py fixture."
+ },
+ {
+  "id": "X4-10",
+  "aliases": [
+   "R-010"
+  ],
+  "title": "Resume cursor advances before successful validation; recoverable error policy unclear",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-010)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-client/tests/resume_cursor_e2e.rs",
+    "name": "a_resume_from_the_cursor_an_error_left_replays_the_event"
+   }
+  },
+  "last_verified": {
+   "commit": "fe5b4cad",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "last_event_id moves only when an event is delivered or a known-unknown kind is skipped. Buffered frames behind a terminal event or an error frame are dropped. cursor_tests.rs (run via next() and StreamExt) covers malformed known, not-JSON, unknown value, skipped unknown kind, protocol error, refused event, terminal buffered frames, empty/NUL ids and malformed without id. The e2e test runs JSON-RPC and HTTP+JSON over HTTP and replays from the cursor. Commits: fe5b4cad. Local evidence: 5 of 9 cursor tests and the e2e test red before (outputs in message); client 1634/1242, doctests 36. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`last_event_id = frame.id` occurs before decode; content/REQUIRED failure restores previous ID, but decode errors do not. Existing test deliberately expects the stream to go on after unknown enum errors; maintainer approved typed unknown-value errors and skipping unknown kinds, not silent loss. A known malformed payload can therefore move the cursor before delivery, and `Phase::Finished`/buffer draining behavior needs explicit verification. This is a semantic contract gap; not proof that all continuation after errors is wrong.",
+  "acceptance": "Feed known IDs 1/2/3: valid, malformed known, valid. Immediately after error resume cursor must reflect chosen contract (last accepted ID for strict replay); verify server replay from it. Separate tests for unknown event kind, unknown enum, malformed JSON, protocol error, signature/REQUIRED error, empty/NUL IDs and terminal buffered frames. Test both direct next and StreamExt, with actual transport integration. Preserve approved unknown-field skip and typed unknown enum error; document any change to recoverable behavior."
+ },
+ {
+  "id": "X4-11",
+  "aliases": [
+   "R-011"
+  ],
+  "title": "Cancel token is signaled before application cancellation hook can reject",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-011)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/tests/cancel_hook_error.rs",
+    "anchor": "a_cancel_whose_hook_fails_still_ends_the_task"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "889f8dd4",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Canceled is now written after the executor's cancel hook whether or not it failed (unless the hook wrote a terminal state), and the store is settled before the hook's error is returned. This chooses the contract that the token already fired, the reverse of the acceptance's \"executor continues\". Tests: a_cancel_whose_hook_fails_still_ends_the_task, a_halt_whose_hook_fails_still_ends_the_task, a_hook_that_writes_then_fails_ends_the_task_once, a_cancel_refused_by_an_interceptor_leaves_the_task_running. Commits: 889f8dd4. Local evidence: 3 of 5 red before; server all-features 5270, default 3410. PostgreSQL suites not run. Hosted qualification: not required. Decision owed: Whether to add a refusable pre-token AgentExecutor hook (additive API) and a time bound on the cancel hook.",
+  "verification": "executed",
+  "scope": "CancelTask signals the local token before calling executor.cancel through writer.cancel_with; `?` propagates a hook error after the token has been signaled. Documentation says the cancel context allows an executor to refuse the operation. Main contains the same ordering. A live executor can observe cancellation despite an error returned to the caller. Interceptor admission happens earlier, so this is not a claim that unauthenticated callers bypass authentication.",
+  "acceptance": "A barrier-controlled live executor observes token; cancellation hook deterministically returns error. Caller receives refusal and executor continues without Canceled/event/webhook/audit-as-accepted. Accepted hook triggers token, exactly one authoritative Canceled transition and cleanup. Cover hook writes then returns Err, hook hangs/times out, remote cancellation, complete race, retry, and unauthorized actor. Ensure cancel-request audit is distinct from accepted outcome.",
+  "remains": "The acceptance's case (the hook refuses, the caller is refused, and the executor continues with no Canceled/event/webhook) is not possible: the token fires before the hook. No tests for a hook that hangs or times out, remote cancellation, a full race, retry, or an unauthorized actor. Cancel-request audit is not shown to be distinct from the accepted outcome."
+ },
+ {
+  "id": "X4-12",
+  "aliases": [
+   "R-012"
+  ],
+  "title": "Non-acceptance is a trusted peer assertion, not a universal proof",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-012)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/error/after_acceptance_tests.rs",
+    "anchor": "an_after_hooks_refusal_carries_no_signal"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "cb0db5ca",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "ServerError::after_acceptance strips refusal signals after acceptance: the after hook, the cancel hook, the inline push config at the cap, the send response phase and (FUP-04) every post-hook cancel error. The client gains RefusalTrust::LocalOnly (default PeerMarked, maintainer-approved 2026-11-28). Tests: after_acceptance_tests (4), local_only_does_not_resend_a_send_after_a_marked_refusal, under_local_only_a_peers_marked_refusal_keeps_the_grant, under_local_only_a_refusal_of_the_key_is_final, a_marked_refusal_after_an_ambiguous_attempt_does_not_hide_it, a_store_refusal_after_the_hook_is_not_passed_on_as_not_accepted. Commits: 1cde10ad, cb0db5ca. Local evidence: 3 of 4 server tests red before; types 908, client 1640/1248, server 5266/3184, sdk 119. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`proves_not_accepted` treats exact NOT_ACCEPTED, typed halt/key refusal and selected local errors as proof. `start_keyed` removes its generated key on typed refusal. The maintainer explicitly approved the marker as a trusted assertion under a documented peer contract on 28 Nov; raw 429/503/RetryInfo are correctly no longer sufficient. This is not a finding of unauthorized design or evidence of forged peer replies in practice. The residual concern is explicit trust/downgrade control and preventing propagation of a subordinate's refusal after the outer operation began. `not_retry_safe` strips markers only for Protocol unavailable; verify all other post-admission paths, including interceptors/executors, before alleging a leak.",
+  "acceptance": "Use a substituted response after a child ran: raw 429/503/RetryInfo remain ambiguous; marked refusals in approved trusted scope behave as documented. Verify strict policy refuses automatic unkeyed resend/refund under untrusted marker or prior ambiguous attempt. Exercise all bindings, wrong domain/type/body, nested downstream marker, halt and keys-unsupported, after-hook errors, earlier ambiguity followed by refusal and journal grant settlement. Preserve X2-19/X2-23 regressions and typed error mapping.",
+  "remains": "The send response-phase path has no test (stated in the message). No exercise of all bindings, wrong domain/type/body, nested downstream marker, or halt/keys-unsupported per binding. No substituted-response-after-child-ran scenario showing raw 429/503/RetryInfo stay ambiguous end to end. Journal grant settlement under strict policy is checked by one client unit test only."
+ },
+ {
+  "id": "X4-13",
+  "aliases": [
+   "R-013"
+  ],
+  "title": "Idempotency key and message ID do not establish immutable request equivalence",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-013)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/delegation/continuation_resend_tests.rs",
+    "anchor": "a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "7db64713",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "The continuation loop resends a lost continuation only when the error proves non-acceptance, or when the message is keyed and the agent is known to honour keys. Tests: a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe and a_continuation_sent_again_gets_no_new_time_or_grant. Commits: 7db64713. Local evidence: The first test was red before (left 3 sends, right 2); client 1642/1250. Hosted qualification: not required. Decision owed: Whether to add a request content fingerprint (changes the public TaskStore trait and the SQLite/PostgreSQL schemas via migration).",
+  "verification": "executed",
+  "scope": "Store call binds key, message ID, task ID, not content fingerprint. Continuation retries reuse ID/key but recalculate remaining time/budget after each wait; on unkeyed peers a repeated ambiguous send may not be deduped. Same logical ID can name nonidentical payload. The current contract may intentionally define identity by message ID; no claim that all changed payloads execute twice. This is a contract gap plus an audit target for unkeyed retries.",
+  "acceptance": "Test same request/key concurrently -> same task and one execution; same key/same message ID with changed body/task/tenant/budget -> documented conflict or explicitly allowed change, no silent wrong result. Lost response and retry with elapsed time cannot grant extra budget; unkeyed ambiguity cannot duplicate work in strict mode. Include real persistent store and old/new mixed-version behavior; protect existing callers' keys. Document the contract precisely.",
+  "remains": "Server side not done: a key binds (key, message id, task id), not content, so a resend with a changed body/task/tenant/budget silently replays the first task. No concurrent same-key test, no real persistent store, no mixed-version test, no documented contract."
+ },
+ {
+  "id": "X4-14",
+  "aliases": [
+   "R-014"
+  ],
+  "title": "Scheduled mutation workflow consumes extreme runner capacity and fails",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-014)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/mutants/sweep.py",
+    "anchor": "EXPECTED_SHARDS is"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "5dfe7bd7",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "EXPECTED_SHARDS is corrected (69 -> 70, now 71 with the net crate), and sweep.py --self-test fails when it disagrees with the matrix. An always-run step classifies every shard (completed/cancelled/aborted/.../missing, double-graded) and exits 3 INCOMPLETE unless all completed. sweep.py merge reuses only same-HEAD completed shards; the budget is a required input. Commits: 5dfe7bd7. Local evidence: Self-test (14 of 15 before); step replay: healthy sweep 1 -> 0, one artifact missing 0 -> 3. Hosted qualification: pending: a complete scheduled sweep with run metadata, resume of a missing shard, before/after critical path, job durations, queueing and per-mutant cost. Decision owed: R-014 budget values (minutes, concurrency) and the resume permission.",
+  "verification": "executed",
+  "scope": "Actions run 46344801784 on main (30 Nov 2026 03:05:04Z to 12:51:17Z) failed. Full jobs endpoint: 73 total, 6 success, 4 failure, 61 cancelled, 2 skipped; sum of reported job durations 916,125 s (~254h29m, not billed runner minutes). Shard 44/60 found 241 mutants, baseline 188 s build +164 s test, computed test timeout 824 s, exited 143 on runner shutdown. Other shards approached their 240-minute ceiling. No evidence that a specific product bug caused the shutdown. This is a demonstrated incomplete and wasteful campaign on main, not a target-branch hosted failure.",
+  "acceptance": "Collect complete run metadata and per-shard result sets. Demonstrate complete exactly-once mutant accounting, infra abort classified ungraded, successful resume with missing shard only, and no loss of previously meaningful killed mutants. Compare before/after critical path, sum of actual job durations, queueing, baseline and per-mutant build/test cost; record what changed. Full campaign may span hosted scheduling; no PASS when incomplete. Required PR mutation scope must remain independently defensible (R-035).",
+  "remains": "Complete hosted run metadata and per-shard result sets; demonstrated resume of only the missing shard; no loss of earlier killed mutants; before/after cost comparison."
+ },
+ {
+  "id": "X4-15",
+  "aliases": [
+   "R-015"
+  ],
+  "title": "Repeated CI feature-matrix execution has measurable residual cost",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-015)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/ci/leg_overlap.py",
+    "anchor": "def measure(directory: Path, order: list[str]) -> dict:"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "888b11be",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "leg_overlap.py measures, from leg.sh's uploaded listings, which tests a later leg re-ran from the same compiled binary. run_costs.py --steps gives per-step durations. No leg was removed or reordered. Commits: 888b11be. Local evidence: leg_overlap self-test 14/14 with hand mutants killed; run_costs self-test 2/2. Hosted qualification: pending: hosted runs carrying leg.sh listings to measure overlap, queue, critical path, runner-duration sum, cache hits and flakes.",
+  "verification": "executed",
+  "scope": "Current workflow defines 16 nextest legs on each Linux compiler and 3 each on Windows/macOS: 38 leg executions + 12 doctest invocations. PR #232 reduced 24 jobs to 22; actual sum of job durations 41,907s before (run 45814698991, one failure) vs 18,938s after (45844186482, green), #233 19,449s (45866165787, green). The latter's Linux test jobs ran 4,050/3,776s and Windows/macOS 3,029/2,275s. These are historical observed durations, not estimates. This proves reduction was real; further waste must be measured, not assumed from same test names.",
+  "acceptance": "Before/after matrix coverage ledger shows every previous required invariant still tested or equivalent evidence. Deliberately break a no-default/feature-only path, OS-specific path and independent failure, verify gate catches each. Compare actual queue, critical path, runner-duration sum, cache hit and flake outcomes from identical candidate classes. Keep #232 archive installer and Linux-only MSRV policy unless evidence justifies a change. No arbitrary time or code-size threshold; DEC-03 measurement first.",
+  "remains": "No before/after matrix coverage ledger. No deliberate break of a no-default/feature-only path, an OS-specific path or an independent failure. No measurements taken (the message says overlap is unmeasured). DEC-03 measurement not done."
+ },
+ {
+  "id": "X4-16",
+  "aliases": [
+   "R-016"
+  ],
+  "title": "Self-referential test selection verifies execution, not required coverage",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-016)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/lib/required_coverage.py",
+    "anchor": "passed in no leg on"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "6fbf93f7",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "required_coverage.py checks each register row's closing test by exact binary and full path (test_identity.py), on the platforms its cfg allows, in check_leg_reports. check_backlog checks PostgreSQL closing tests against run_postgres_suites and accounts for [profile.mutation] exclusions. Negative fixtures cover another module, another binary, a suffix, another package and platform absences. Commits: 2ecbb9f5, 6fbf93f7. Local evidence: Removing B-30's closing test passed before (0 problems) and fails after; self-tests check_leg_reports 36/36, check_backlog 21/21; all 76 closing tests resolved against a real nextest list of 8613. Hosted qualification: pending: the third-party peer (tck) job and PostgreSQL job results at a commit, with the pinned peer's identity captured. Decision owed: Confirm the non-gate reasons in EXCLUDED as approved non-gates.",
+  "verification": "executed",
+  "scope": "Checker derives expected commands from workflow and compares run identity to a listing with same command; if both omit an invariant, it can still pass. This is not a flaw in identity equality itself. Mutation profile has explicit exclusions (including live third-party peer). Maintainer approved that exclusion only if peer test runs elsewhere and is accounted for. The checker cannot by itself prove that.",
+  "acceptance": "Negative fixtures: remove a required test from both list and report; remove required leg; use wrong toolchain, DB mode, empty selection, substitute same count/different IDs, duplicate ID, skipped required peer, job absent/cancelled. Required assurance must fail or report incomplete, not green. Independently run third-party peer job with pinned peer and capture identity. All previous valid nextest identity tests still pass.",
+  "remains": "No fixtures for job absent/cancelled, a skipped required peer, or the wrong DB mode. Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced. No independent run of the third-party peer job with its pinned identity."
+ },
+ {
+  "id": "X4-17",
+  "aliases": [
+   "R-017"
+  ],
+  "title": "Tests encode faulty contracts and test-count optimization is misleading",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-017)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/tests/jsonrpc_edge_tests.rs",
+    "anchor": "jsonrpc_options_returns_204"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "d45be4c6",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "The two faulty contracts the finding names were reframed with their fixes (R-007 budget tests, 2704c802; the outbox contract under DurableProduction, ee8218ed). d45be4c6: a read of the client and server suites for what each test can fail on; tests that accepted any outcome or could not fail now assert the contract (JSON-RPC send, batch, invalid request, subscribe; executor failure and timeout; REST cancel status; OPTIONS; SSE parser data; WebSocket send; otel counters and pool gauges; metrics callbacks; shutdown reports; error-path metrics; push-config overwrite limits), each shown failing under a hand mutant its old assertion let through; eight exact duplicate client tests removed, each mapped in the commit message to its surviving test in crates/a2a-protocol-client/src/auth/tests.rs. Commits: 2704c802, ee8218ed, d45be4c6. Local evidence: d45be4c6 message: one mutant per strengthened test (two re-applied by the session lead); client 1626/1626, server lib and changed binaries 4056/4056, clippy clean. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Budget test explicitly expects original 100 units after unknown spend (R-007). Outbox test explicitly expects overflow beyond capacity (R-004). These are not worthless solely because they encode a policy; they are evidence the policy needs correction/qualification. Large suite counts and mutation kills against the existing asserted contract do not establish the right contract. No claim that all tests are low-value.",
+  "acceptance": "Per removed/replaced test, map old identity to surviving test(s), invariant and feature/backend scope. Before/after selected identities and relevant mutant kill sets match the intended stronger contract. Deliberately invert/remove enforcement and show new tests fail. Run independent real backend/peer tests. No coverage percentages or test counts as sole acceptance.",
+  "remains": "No shared contract suites for PushConfigStore and TaskStore run against every store; the longest tests are not split; the remaining tests are not classified (invariant, regression, contract, smoke, shape); the test-selection identities and mutant kill sets before and after were not compared by the mutation gate."
+ },
+ {
+  "id": "X4-18",
+  "aliases": [
+   "R-018"
+  ],
+  "title": "Assurance/governance complexity is a maintenance and context cost",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P2 (outside review R-018)",
+  "status": "open",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "none",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "No commit for this finding. 6dc6584e incidentally retired scripts/check_net_copies.py (replaced by the a2a-protocol-net crate). Local evidence: None for this finding. Hosted qualification: not required. Decision owed: Whether to remove the external packet after translation or store it once as immutable historical evidence.",
+  "verification": "read-only",
+  "scope": "Git tree: 3,873 blobs; 1,962 Rust files (19,855,195 bytes), 1,088 test-path files (9,713,549 bytes; inline tests not separately counted); 181 Python scripts under scripts, 478 markdown files. docs/audits ~5.27 MB, other docs ~5.75 MB, book ~5.64 MB, scripts ~3.74 MB, changelog ~1.04 MB. Volume is not itself a defect. The concretely defective gates R-009/020/021/022/023/026/028/031/033 establish a cost of maintaining duplicated/fragile verification logic. Existing program already requires consolidation.",
+  "acceptance": "Each retired script/document has explicit replacement or documented obsolete guarantee; `check_backlog.py`, plan checker, spec ledger and existing gate-probe suite pass. New agents can locate the single current decision/status and canonical command without reading history. Measure duplicate execution, number of independent update sites and changed gate cost; preserve audit provenance and citations. Remove external packet after translating findings into existing authorities, or store it once as immutable historical evidence.",
+  "remains": "No retirement inventory with replacements. No single current decision/status locator for agents. No measurement of duplicate execution, update sites or gate cost. The external packet is neither translated and removed nor stored once as immutable evidence (only docs/program/evidence/10-engineering-packet.md exists)."
+ },
+ {
+  "id": "X4-19",
+  "aliases": [
+   "R-019"
+  ],
+  "title": "SSE frame-count limit is not a practical byte cap; zero capacity cannot progress",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-019)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/streaming/sse_parser/parser/limits_tests.rs",
+    "anchor": "a_long_event_id_does_not_multiply_what_the_queue_holds"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "6d694b89",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "with_max_queued_frames(0) is normalised to 1. The queue is also bounded in bytes (with_max_queued_bytes, default DEFAULT_MAX_EVENT_SIZE), pausing parsing without loss. Rustdoc corrected (16 MiB default, pause-not-drop, MIN_BACKLOG). Tests: a_frame_bound_of_zero_is_one, a_long_event_id_does_not_multiply_what_the_queue_holds, the_byte_bound_pauses_parsing_and_loses_nothing. Commits: 71032d30, 6d694b89. Local evidence: Zero-bound test red before (left 0, right 1); long-id test red before (67108864 bytes in 64 frames); client 1620/1228, doctests 36. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Default ready queue is 4096 frames; default per-event size is 16 MiB. Those two limits compose to a theoretical ~64 GiB payload envelope before metadata and backlog, if feed() is called with many large frames before drain (not a measured allocation or normal EventStream behavior). `with_max_queued_frames(0)` sets zero; parse stops before any byte; resume condition never permits parsing. Input can be held until overflow instead of producing data. Docs still say 4 MiB in new() and oldest-frame dropping in setter; both contradict current implementation.",
+  "acceptance": "Exact-bound, zero, one, large configured limits, many large frames, many tiny frames, large repeated persistent IDs and overflow recovery tests. Verify no frames lost within supported envelope, explicit typed overflow beyond it, bounded memory and deterministic forward progress. Correct rustdoc for actual default/overflow behavior. Profile allocations/retained bytes rather than asserting theoretical limit only.",
+  "remains": "No exact-bound, one or large configured-limit tests. No many-tiny-frames or many-large-frames tests. No overflow-recovery test across the byte bound. Allocations and retained bytes were not profiled (the acceptance asks for profiling, not the theoretical limit)."
+ },
+ {
+  "id": "X4-20",
+  "aliases": [
+   "R-020"
+  ],
+  "title": "Preflight source fingerprint hashes untracked names, not contents",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-020)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/lib/source_identity.py",
+    "anchor": "an untracked file's new content kept the identity (R-020)"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "510f1153",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "source_identity.py hashes HEAD's tree, the staged and unstaged diff, and each untracked file's path, mode and bytes (a symlink's target); a git failure raises Unavailable. preflight_verdict.sh refuses at start (2) and is INVALID at end (3). Its self-test has 14 cases on real git fixtures: no commit, untracked edit, rename, mode, staged/unstaged, symlink, binary, newline in name, broken HEAD, mid-run edit -> 3. Commits: 510f1153. Local evidence: Packet probe before: identical hash, and mid-run edit exited 0; after: source_identity 14/14, preflight --quick passes. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "`source_fingerprint` concatenates `git diff HEAD --binary` with `git ls-files --others --exclude-standard`; untracked contents are never read. Editing a new Rust/test/config file while keeping the name gives the same fingerprint. Git stderr suppressed and command failures may be conflated with no changes. The source-change INVALID rule cannot detect that case. Baseline probe uses temporary Git repository; no project edits.",
+  "acceptance": "R-020 probe: same untracked path changes bytes -> different hash or invalid. Add native tests for rename, binary/NUL-safe diff, staged/unstaged changes, symlink, Git failure, ignored relevant config, empty repo and simultaneous runs. Test source changes during gate -> nonzero INVALID; successful immutable snapshot -> correct fingerprint and candidate. Final checker refuses stale verdict and unavailable fingerprint.",
+  "remains": "No test for simultaneous runs. Ignored files are excluded by design, so ignored relevant config is not covered. The final checker refusing a stale verdict is not evidenced."
+ },
+ {
+  "id": "X4-21",
+  "aliases": [
+   "R-021"
+  ],
+  "title": "Local nextest verifier can accept 0 of 0 selected tests",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-021)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/lib/nextest_counts.py",
+    "anchor": "an empty selection is refused"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "888b11be",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "nextest_counts.verify is the one validator, refusing an empty selection, failures, count and identity mismatches (missing, extra, twice). check_leg_reports uses it, and a non-object listing is unreadable (2). 888b11be's test_preflight_legs drives preflight's leg path with a fake nextest over missing/malformed/empty evidence. Commits: 639ba7b1, 888b11be. Local evidence: Probe exit 0 before, refused after; nextest_counts 14/14; test_preflight_legs 26/26 (8 before). Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Standalone nextest_counts.main computes want=0 and ran=0, identity_problems empty, returns 0. preflight uses this script to validate successful nextest runs. Hosted leg checker explicitly rejects empty selection; local path is weaker. With an empty listing and empty JUnit both parsers accept, local check can say 0 of 0 ran. This is a negative fixture proof, not a claim that current normal legs select zero.",
+  "acceptance": "R-021 probe with `{rust-suites:{}}` and `<testsuites/>` returns nonzero after fix. Native fixture for missing/empty/malformed list, empty report, mismatched/duplicate identity and intentional optional-empty policy; healthy one-test and real multi-suite run pass. Exercise through actual preflight wrapper as well as direct helper.",
+  "remains": "No intentional optional-empty policy is defined or tested."
+ },
+ {
+  "id": "X4-22",
+  "aliases": [
+   "R-022"
+  ],
+  "title": "Leg report validation ignores recorded OS and toolchain",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-022)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/ci/check_leg_reports.py",
+    "anchor": "A2A_MATRIX_RUST"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "888b11be",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Each leg's meta must record this job's OS, rustc -V and host triple, and a numbered matrix toolchain must match the job's rustc. 888b11be also compares command, sha, exit and leg name. Self-test cases: another OS, compiler or host, no toolchain line, and five matrix-toolchain cases. Commits: 639ba7b1, 888b11be. Local evidence: Probe gave problems [] before; check_leg_reports 27/27 then 31-36; healthy fixture of this machine passes. Hosted qualification: pending: actual macOS and Windows leg reports through the checker.",
+  "verification": "executed",
+  "scope": "leg.sh writes os and rustc toolchain; problems() checks leg, SHA, exit and command but not meta os/toolchain. Healthy fixture with wrong OS and compiler can pass when identity/count matches. GitHub's runner selection is separate defense; the report checker does not independently establish its claimed environment provenance.",
+  "acceptance": "R-022 probe modifies healthy meta os/toolchain; must fail. Native tests wrong/missing OS, MSRV vs stable, architecture, tool version, stale artifact, wrong SHA/argv, conflicting metadata. Test all valid OS matrix fixtures and actual reports. Record runner and test environment separately; identity overlap across different feature configs is not treated as identical evidence.",
+  "remains": "nextest/tool version is not checked, and runner and test environment are not recorded separately. Conflicting metadata has no fixture. Only this machine's fixture was tested; no real reports from all matrix OSes. prove_gates_fail leg_reports injection not run."
+ },
+ {
+  "id": "X4-23",
+  "aliases": [
+   "R-023"
+  ],
+  "title": "Mutation evidence accepts generic cargo errors and collapses duplicate planned identities",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-023)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/mutants/incremental.py",
+    "anchor": "failed to download"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "7911c24e",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Unviable now requires an error-level rustc diagnostic located in the mutated package's source. A duplicate listed identity raises ValueError (exit 2), and the identity includes the span end. Cases: download error, build-script failure and registry-located E0308 are refused; a denied lint and E0308 located in the package are accepted; a warning is not an error. Commits: 7911c24e. Local evidence: 5 of 7 new cases red before; incremental 33/33; probes R-023a/b refused. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "COMPILE_ERROR is broad `^error(...)?` excluding three prefixes; an infrastructure `error: failed to download fixture-crate` can satisfy it. `plan` stores expected identities in a dict, overwriting exact duplicate IDs before accounting. Actual mutant collisions are not established; planner must refuse malformed/duplicate listings. Existing self-test accepts real denied lint and checks linker kill/no log, but not every generic cargo failure. Baseline probes model both negative cases.",
+  "acceptance": "R-023a synthetic generic download error is refused as unviable; R-023b duplicate listed identity rejected. Native fixtures for compiler mismatch, denied lint if accepted, cargo fetch, build script failure, rustc killed, linker error, corrupt/missing log, baseline failed/absent, timeout, report partial, duplicate/unknown mutant and valid complete shard. Prove valid compile failure classified separately; surviving mutants remain visible and gate fails.",
+  "remains": "No fixtures for compiler mismatch, rustc killed, linker error, corrupt/missing log, baseline failed/absent, timeout, partial report, unknown mutant or a valid complete shard with survivors visible. Not checked against a real mutant's log (stated)."
+ },
+ {
+  "id": "X4-24",
+  "aliases": [
+   "R-024"
+  ],
+  "title": "Mutation disk monitor watches output filesystem and kills only parent PID",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-024)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/mutants/supervise.py",
+    "anchor": "def descendants(pid: int, table: dict[int, int]) -> list[int]:"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "a8ad14fa",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Admission charges each filesystem (TMPDIR for worker copies, output dir) and watches both. A shard runs in its own session with its own TMPDIR. A stop sends SIGINT, then SIGKILL to every descendant read from the process table, then reaps and removes the shard's TMPDIR. local.py refuses non-POSIX. Commits: a8ad14fa. Local evidence: Old abort left 3 of 3 processes running; supervise self-test 6/6, local 15/15. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Disk admission/watch use `free(out)` although cargo-mutants creates worker trees under a temporary location; configured out, TMPDIR, cargo home and target may live on different filesystems. `watch` calls `proc.kill(); proc.wait()` on direct cargo process; it does not explicitly terminate descendants or establish cleanup. This is an observable supervision limitation; actual process leak depends on OS/tool behavior. Handoff records real disk exhaustion/shared-lock incidents. No new measured leak claimed.",
+  "acceptance": "Synthetic mount/free providers with output spacious but worker scratch full -> refusal; child+grandchild fixture on supported POSIX and appropriate Windows method -> both gone/reaped after abort. Fault injection disk drops mid-run, incomplete evidence cannot pass. Confirm actual worker scratch mapping, no leaked locks/temp trees, resume valid shards only. If process tool already cleans descendants on a platform, retain proof and simplify rather than adding unnecessary supervisor.",
+  "remains": "No real cargo-mutants shard was run to confirm the worker scratch mapping (stated as owed). No check that no locks or temp trees leak, and no resume of valid shards after an abort. No Windows method (refused instead). Incomplete evidence failing after a mid-run disk drop is not separately shown."
+ },
+ {
+  "id": "X4-25",
+  "aliases": [
+   "R-025"
+  ],
+  "title": "Local preflight repeats listing work already performed by leg.sh",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-025)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/ci/test_preflight_legs.py",
+    "anchor": "stale_evidence"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "888b11be",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Preflight's leg gates give each leg its own RUNNER_TEMP and validate leg.sh's evidence with check_leg_reports --leg instead of re-listing. Missing, stale, malformed, empty, partial, failing or mismatched evidence is INCOMPLETE (3). Commits: 888b11be. Local evidence: test_preflight_legs 8 of 26 before (nextest calls run,list,list), 26/26 after; hand mutants killed. Hosted qualification: pending: hosted leg behaviour and upload intact.",
+  "verification": "executed",
+  "scope": "leg.sh runs nextest, copies JUnit, runs `cargo nextest list` and writes meta. preflight recognizes the wrapper, runs it, then independently copies JUnit and reruns the same `cargo nextest list`. This is a direct duplicate invocation on the local path, not merely feature repetition. Actual incremental compile/list cost not measured here.",
+  "acceptance": "A fake nextest executable records argv and writes synthetic reports; through local preflight one test leg invokes run exactly once and list once; failure/nonzero, missing listing, stale artifact, empty and wrong IDs all fail. Compare measured real local runtime/cache/build counts before/after. Hosted leg behavior and upload intact.",
+  "remains": "Real local runtime, cache and build counts were not measured before/after (stated)."
+ },
+ {
+  "id": "X4-26",
+  "aliases": [
+   "R-026"
+  ],
+  "title": "18 duplicated network functions are held together by a brittle text-copy gate",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-026)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-net/tests/env_roots.rs",
+    "anchor": "the_certificate_ssl_cert_file_names_is_trusted_besides_mozillas"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "6dc6584e",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "The 18 duplicated functions now live once in a new crate, a2a-protocol-net (proxy rules, connector, roots), used by client and server. check_net_copies.py and its tokenizer fixtures (37798bc9) were removed. Behaviour changes are shown by reverting: a_blank_variable_is_unset_and_the_next_name_is_read, and telemetry_ssl_cert_file. cargo-mutants on the net crate left 1 survivor, killed by env_roots.rs. Commits: 37798bc9, 6dc6584e. Local evidence: net 46/23/43/24 per feature set, client 1634/1259, server 5584 (PostgreSQL 16) / 3209; SLIMRPC 151/151; cargo package of 5 crates; lockfiles checked. Hosted qualification: pending: macOS and Windows legs and hosted CI. Decision owed: Publish a2a-protocol-net on crates.io under that name (a new published crate and dependency).",
+  "verification": "executed",
+  "scope": "The gate explicitly lists 12 proxy and 6 TLS functions. Independent retrieval of both source pairs found all 18 equivalent under the gate's whitespace/visibility normalization. The gate uses raw brace counting and collapses all whitespace including string literal contents; distinct literals \"a b\" vs \"a b\" are accepted as equal. This is an exact false equivalence of the checker, not proof production strings currently differ. E11 describes historical drift and duplicates. Some additional function text matches are ambiguous under raw brace parsing; do not count them as proven beyond the 18.",
+  "acceptance": "R-026 literal whitespace negative fixture fails; tests braces within raw strings/comments, duplicate function names/contexts, cfg-specific variants. Prove all 18 shared functions have one implementation or justified separation. Run TLS root precedence, invalid PEM, custom CA, proxy/no_proxy, DNS pin/rebinding, tunnel/forward, direct and no-default-feature tests on both client/server plus standalone package/SLIMRPC builds. Verify dependency graph and published manifest compatibility.",
+  "remains": "cargo-semver-checks, cargo-hack and cargo-deny not run (not installed), so published-manifest and API compatibility are unverified. The net crate is unpublished, so client and server cannot be published. The literal-whitespace negative fixture no longer exists in the tree (its gate was removed)."
+ },
+ {
+  "id": "X4-27",
+  "aliases": [
+   "R-027"
+  ],
+  "title": "Exact duplicate example tests and helper implementations",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-027)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "examples/harness/src/card_url.rs",
+    "anchor": "the_card_names_a_url_a_client_can_dial"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "9ba58610",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "card_url.rs (5 copies) and telemetry start-up now live once in a2a-example-harness, and tck/sut uses the harness. itk keeps its copy, with the reason documented. Removed test copies map to the harness test, and check_otel_wiring accepts the harness init. No two tracked .rs files share a blob. Commits: 677d783a, 9ba58610. Local evidence: Example crates 89/89, harness 25/25, itk cargo check, tck/sut build; check scripts pass. Hosted qualification: pending: official TCK run against the SUT (official-tck.yml). Related narrower row: BL-050.",
+  "verification": "executed",
+  "scope": "Git tree exact group A: blob 73703f4a6ec0c04809b1679184e3b14883d36fb7 in echo-agent, genai-agent, mcp-agent, multi-lang-team, rig-agent `src/card_url.rs`. Each contains identical `the_card_names_a_url_a_client_can_dial` six-assertion test; four duplicate test definitions beyond one canonical test, and identical helper. Group B: blob 456e59a55e82cb0ef476c9a9e440b2f67fdcd1ff in genai-agent and multi-lang-team `src/telemetry.rs`, `itk/src/telemetry.rs`, `tck/sut/src/telemetry.rs`; identical implementation with caller-specific CARGO_BIN_NAME macro. These were previously noted in E10 and remain at pin. No evidence of widespread duplicate whole Rust test files beyond these groups. Full lexical/semantic duplication scan not completed here.",
+  "acceptance": "Recompute exact Git blob groups and lexical test body candidates at pin, then after changes. All removed tests have mapping to canonical test and unique behavior retained. Verify each example's standalone build and endpoint advertisement including IPv4/IPv6 unspecified/loopback, explicit public URL, blank value and telemetry service names. Execute TCK/ITK/SLIMRPC independent builds. Report actual duplicate reductions, justified copies and unexamined candidates separately.",
+  "remains": "Lexical test-body duplicate candidates were not computed. Endpoint advertisement (IPv4/IPv6 unspecified/loopback, explicit URL, blank) rests on the one card_url test; per-example telemetry service names were not verified by running. Example end-to-end runs and ITK/SLIMRPC independent runs not done. Unexamined candidates not reported separately."
+ },
+ {
+  "id": "X4-28",
+  "aliases": [
+   "R-028"
+  ],
+  "title": "Dropped-ServeReport gate accepts explicit discard and does not prove observation",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-028)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/check_dropped_serve.py",
+    "anchor": "let _ = tokio::spawn(server.serve_with_shutdown(d, s));"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "d571aae1",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "check_dropped_serve.py scans 370 pages. It matches tokio::spawn, tokio::task::spawn and an imported spawn, and flags unbound, _-bound or abort-only handles. Three book sites are fixed and 50 sites are kept as a ratchet baseline (scripts/dropped_serve_baseline.txt). A defect injection is registered for prove_gates_fail. Commits: 9bc8a7b9, d571aae1. Local evidence: New gate exit 1 on 3 book sites; self-test 24/24; book doctests 353 passed; probe NOT_REPRODUCED. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "BOUND regex accepts any word as binding, including `_`, so `let _ = tokio::spawn(server.serve_with_shutdown(d, s));` passes. It accepts a named handle never awaited, scans limited pages and literal `tokio::spawn(`; not proof that ServeReport is checked. Existing tests verify syntactic binding only. This is a gate capability gap; not a claim that current quickstart still discards it.",
+  "acceptance": "R-028 explicit discard fixture detected. Add cases named but unused handle, returned/awaited handle, spawn alias/multiline and harmless unrelated call. A production-refused configuration makes example fail rather than print success; graceful clean shutdown checked. Existing ServeReport API and docs remain compatible. Remove gate only after equivalent or stronger executable checks replace it.",
+  "remains": "50 example sites remain (DVX-04). No example fails on a production-refused configuration instead of printing success, and graceful clean shutdown is not checked. The returned/awaited-handle case is not evidenced. Two book test blocks fail when extracted and run (recorded as a separate finding)."
+ },
+ {
+  "id": "X4-29",
+  "aliases": [
+   "R-029"
+  ],
+  "title": "Staged precommit uses working-tree toolchain pin; preflight rejects instead of selects",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-029)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": "scripts/ci/test_pre_commit.py",
+    "anchor": "case_staged_pin",
+    "kind": "check"
+   }
+  },
+  "last_verified": {
+   "commit": "41752962",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "The hook selects the pin from the staged snapshot. Preflight selects the pinned toolchain through rustup when it is installed and refuses an explicit off-pin RUSTUP_TOOLCHAIN (MSRV) unless overridden. Git local env vars are cleared, and each hook writes its own verdict file. test_pre_commit cases: staged_pin, explicit_toolchain, git_env, own_verdict, linked_worktree, untracked, git_commit (GIT_INDEX_FILE), commit_paths, gates_fail. test_preflight_toolchain has 7 cases. Commits: 41752962. Local evidence: test_pre_commit 11 of 14 red cases named before, 14/14 after; test_preflight_toolchain 0/7 -> 7/7; end-to-end preflight --quick from rustc 1.97 selects 1.100.0. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Hook snapshots the index, but sets RUSTUP_TOOLCHAIN from `$root/.github/ci-stable.txt` (working tree) instead of snapshot file, unless environment already specifies toolchain. Staged pin and working tree may differ; quick tier can refuse correct staged state because it checks under wrong pin. Preflight documentation explicitly requires caller set matching toolchain. Existing handoff asks to fix automatic selection. This is local friction and provenance risk, not proof of a false pass today.",
+  "acceptance": "Real git commit fixture with staged old/new pin and opposite working-tree pin, explicit wrong env, alternate index, worktree and untracked file. Correct staged snapshot chosen, source untouched, errors fail before commit; hook never leaks files or overwrites other invocation evidence. Test pinned toolchain absent, installed, override, MSRV case. Existing nine precommit tests remain valid."
+ },
+ {
+  "id": "X4-30",
+  "aliases": [
+   "R-030"
+  ],
+  "title": "Stream public documentation contradicts actual error and buffering behavior",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P2 (outside review R-030)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-client/src/streaming/event_stream/cursor_tests.rs",
+    "anchor": "a_skipped_unknown_kind_moves_the_cursor"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "fe5b4cad",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Parser rustdoc corrected (16 MiB default, pause-and-Overflow not drop, MIN_BACKLOG). next()/last_event_id docs state the recoverable-error and cursor behaviour. cursor_tests covers unknown kind, unknown value, malformed, signature/REQUIRED refusal, cursor and terminal behaviour. Commits: 71032d30, fe5b4cad. Local evidence: Client tests and doctests 36 pass; cargo doc -D warnings run in b274cac0. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Parser new() says 4 MiB; constant is 16 MiB. Setter says oldest frame dropped while latest queue design retains/backlogs and reports overflow. EventStream next says stream finished after error, while explicit unknown-enum test expects a subsequent Completed. The latter is deliberate forward compatibility; docs/semantics must agree, not remove test because prose was stale.",
+  "acceptance": "Docs compile and agree with actual default and parser/stream tests. Test both unknown-kind and unknown-value, fatal malformed/signature error behavior, cursor and terminal behavior; one canonical behavior reference. Any compatibility note accurately describes old/new behavior.",
+  "remains": "No single canonical stream behaviour reference: behaviour is spread across rustdoc, book/src/client/streaming.md and pitfalls/fixed.md."
+ },
+ {
+  "id": "X4-31",
+  "aliases": [
+   "R-031"
+  ],
+  "title": "Transitive advisory-floor check combines independent consumers and can miss allowed vulnerable versions",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-031)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/lib/advisory_graph.py",
+    "anchor": "a floor in another published crate does not narrow this one's route"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "1723468e",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Floors are judged per published crate per configuration (default, no-default, each feature alone), with edges from cargo tree --target all and cfg evaluated against every rustc target (target_cfg.py). Real exposures were floored (bytes, time, ring, rustls, webpki-roots). Self-test cases: two roots, a configuration without the floor, target-only floors, the bumpalo cfg shape. Commits: 1723468e. Local evidence: Live run against advisory-db 9f3c50ad: 46 pairs -> 0; self-tests 15/15 and target_cfg 16/16; changed configurations cargo check --locked; injection exits 1. Hosted qualification: not required. Related narrower row: N-3.",
+  "verification": "executed",
+  "scope": "The older direct-only description is stale: `transitive_requirements` now walks locked metadata. It starts from ALL published workspace roots, combines requirements per resolved package and deletes a transitive package if ANY root declares it directly. Example A direct c>=2.5.9, unrelated consumer B->helper->c^2.2, locked c2.5.9: global check deletes c because A has a floor; B independently can resolve c2.2.0. Similar false narrowing occurs across mutually exclusive features/targets or a different intermediate version; approximation of lockfile dependency versions is acknowledged in doc. This is a demonstrated algorithmic counterexample, not a claim about a currently exploitable named dependency version.",
+  "acceptance": "R-031 synthetic two-root fixture demonstrates missing c. Add native cases independent roots, mutually exclusive optional features/platform target, renamed dependency, dual versions, lower intermediate dependency, prerelease/version comparator semantics, direct floor active vs inactive. Assert B-only vulnerable route detected, A-only safe route not spuriously flagged. Run published-crate isolated consumers and cargo-deny/advisory floors with actual data; verify package/feature matrix and independent bindings. Report concrete advisory/package/feature evidence, not generic all safe.",
+  "remains": "No fixtures for a renamed dependency, dual versions, a lower intermediate dependency, prerelease/version-comparator semantics, or a direct floor active vs inactive. No isolated published-crate consumer builds, and cargo-deny was not run."
+ },
+ {
+  "id": "X4-32",
+  "aliases": [
+   "R-032"
+  ],
+  "title": "Lease generation fencing is incomplete for expiry and stale reaper cleanup",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-032)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/stale.rs",
+    "anchor": "the_commit_point_leaves_a_grant_made_after_the_list"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "6b2a3cfa",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "LeaseStore gains lapsed_grants, expire_grant and release_lapsed (generation and deadline fenced, one statement each on memory/SQLite/PostgreSQL), and the reaper uses them. 6b2a3cfa fences the grant by the sender's turn claim (claim_fence.rs, including a PostgreSQL race via pg_blocking_pids). Tests: stale.rs (2), store/lease/tests/fenced.rs contract on 3 stores, sqlite_/postgres_a_grant_under_a_claim_taken_over_is_refused, postgres_a_grant_racing_a_takeover_is_refused. Commits: 79e39669, 6b2a3cfa. Local evidence: Probe on all 3 stores and 2 reaper tests red before; store::lease+lapsed 67/67 with PostgreSQL; 516/516 lease/claim/reaper on SQLite and PostgreSQL; server 5273/3413. Hosted qualification: not required. Decision owed: Whether Profile::Production refuses a lease store that takes the defaults or grants unfenced (ENG07-D16).",
+  "verification": "executed",
+  "scope": "`release_fenced` uses generation, which is an important fix. Expire uses tenant/task/deadline only in memory and SQL; two different grants with equal deadline are not distinguishable at that API. Reaper's `read_one` has an unconditional release for an old lapsed row when it believes task finished/gone. It relies on assumption no new grant can appear; verify callers and task/lease reuse before asserting a production race. Maintainer explicitly required stale owner not release, expire or otherwise change newer grant atomically. Store interface alone fails the equal-deadline stale-expiry counterexample; production reachability must be proved with real interleaving.",
+  "acceptance": "Direct contract: grant A and B on same key with same expired deadline but distinct generation; stale A expiry/release cannot change B. Test old page read, new grant, stale cleanup, renewal during expiry, takeover with delayed old worker, stale same-deadline values, ambiguous commit. Real SQLite/PostgreSQL and in-memory contract; migration interruption/rolling old/new and rollback constraints. Verify existing generation tests, legacy drains and current legitimate renewal. If production path already makes a specific race impossible, document/test proof and still align API/claim with explicit invariant.",
+  "remains": "No migration interruption, rolling old/new or rollback tests (a mixed-version fleet was not run). No ambiguous-commit case. cargo-semver-checks not run. Defaults keep the old behaviour for stores that do not override."
+ },
+ {
+  "id": "X4-33",
+  "aliases": [
+   "R-033"
+  ],
+  "title": "PostgreSQL coverage discovery can succeed with an empty plan or only one case per module",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P0 (outside review R-033)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/run_postgres_suites.py",
+    "anchor": "the plan is empty"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "2c2c52ea",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "run_postgres_suites.py lists each target's and module's identities before the run and requires each listed identity to pass. It fails an empty plan, an empty target/module, or a missing/failed/ignored test. Self-test 13/13 covers one of two missing, a nested #[path], a helper module, another binary, an empty URL, and a NAMED_ELSEWHERE drift. Commits: 2c2c52ea. Local evidence: Probe exit 0 before; live PostgreSQL 16.15: 15 targets and 38 modules, 143 identities passed. Hosted qualification: pending: the CI PostgreSQL job running the new runner.",
+  "verification": "executed",
+  "scope": "Plan searches for literal env var in Rust files, approximates paths with regex, skips named lists; runner requires at least one test per found target/module, not each required test identity. Empty plan bypasses both test blocks and returns 0, even with no DB calls. New default PGSSLMODE=disable is for local CI test DB; do not infer product TLS policy. Fixture with mocked empty plan is a negative assurance counterexample, not claim current plan is empty. Handoff reports 15 targets and 38 modules for prior tree, not exact final proof.",
+  "acceptance": "R-033 empty-plan probe returns nonzero/incomplete; native fixture missing one of multiple required IDs, nested `#[path]`, helper-only env reference, ignored peer and named elsewhere job missing, wrong DB, missing/empty env. With real DB capture exact selected/executed identities and backend version, and ensure intentional exclusions documented with alternate evidence. Use actual SQLite and PostgreSQL qualification separately.",
+  "remains": "Which database a test reaches is not checked against the URL (wrong DB, stated). The backend version is captured in the message, not by the runner. Intentional exclusions (2 NOT_IN_CI) have no alternate evidence shown. No separate SQLite qualification."
+ },
+ {
+  "id": "X4-34",
+  "aliases": [
+   "R-034"
+  ],
+  "title": "Mutation shards repeatedly compile nextest despite pinned archive installer",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-034)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/ci/test_install_cargo_mutants.py",
+    "anchor": "cold: no cargo install of nextest"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "5dfe7bd7",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "nextest comes from the pinned archive checked against its digest, with no source build unless A2A_NEXTEST_SOURCE_BUILD=1. cargo-mutants is built once per version/crate/patch/platform, stamped, fetched verified and cached only when the stamp and patch self-test match. Commits: 5dfe7bd7. Local evidence: test_install_cargo_mutants 8 failures before, 15/15 after. Hosted qualification: pending: install/build cost and cache hits in the real workflow.",
+  "verification": "executed",
+  "scope": "Ordinary CI uses pinned nextest release archives. Mutation installer unconditionally builds patched cargo-mutants, then builds nextest from source when pinned binary absent. Scheduled run shard logs show both tools compiled; example shard setup ~229s. There is already an installer capable of verified archive download on CI platforms. Patched cargo-mutants cannot be replaced with an unpatched upstream binary because repository relies on its patch.",
+  "acceptance": "Cold and warm fixture: pinned existing tools do not reinstall; wrong version/patch/digest refused or replaced under explicit safe path; supported archive avoids source build. Verify patch probe and nextest selection identity same as before. Record actual install/build cost and cache hits in real workflow, no arbitrary duration claim.",
+  "remains": "That the patch probe and nextest selection identity are the same as before is not evidenced. No real-workflow cost or cache-hit record."
+ },
+ {
+  "id": "X4-35",
+  "aliases": [
+   "R-035"
+  ],
+  "title": "Incremental mutation scope ignores deletions/test-only and configuration-only changes",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-035)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/mutants/test_scope.py",
+    "anchor": "a deletion-only change"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "5dfe7bd7",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "manifest.py impact/seal plans once from one merge base, with a per-path decision (impact.py) and whole-file selection for delete-only, test, fixture, feature and dependency changes. Shards refuse a mismatched manifest, head or listing. Unmapped changes fail unless the PR has the mutation-scope-reviewed label. Commits: 5dfe7bd7. Local evidence: test_scope.py against 677d783a: 22 failures before, 0 after; prove_workflow_gates_fail --only mutants 9 proven; check_mutation_scope injection exits 1. Hosted qualification: pending: cargo-mutants 27.1.0 taking the whole-file selection diffs, fork-PR head checkout. Decision owed: The mutation-scope-reviewed label and whether it is re-applied per head; mutating the PR head vs the merge ref; a cap on dependency mappings.",
+  "verification": "executed",
+  "scope": "Plan selects `crates/${crate}/src/**/*.rs` diff and only proceeds when added non-header lines exist. Test-only edits, removed assertions, deletion-only change and changes to feature/config/build scripts may select no product mutants even if earlier mutation protection is lost. Plan and shards also recompute diff from base rather than consuming one immutable diff artifact; mismatch should fail accounting, but costs work. This is a limited incremental scope, not necessarily a defect in the full scheduled sweep. Zero-mutant honest no-op is valid only when independent impact analysis establishes no relevant mutation assurance loss.",
+  "acceptance": "Synthetic PR cases production add, delete, test assertion removed, renamed file, fixture changes, feature switch, gate change, docs-only, moving base; prove plan selects required meaningful mutations or explicit reviewed zero scope. Planner/shards consume identical diff hash and tool flags. Deliberately remove a known killing assertion and ensure required gate detects it. Missing artifacts and re-run with different base are incomplete, not green.",
+  "remains": "No real run removing a known killing assertion to show the required gate detects it. The missing-artifact/re-run-with-different-base path is covered only by script fixtures."
+ },
+ {
+  "id": "X4-36",
+  "aliases": [
+   "R-036"
+  ],
+  "title": "Register and plan carry stale duplicate status/evidence",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-036)",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "none",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "No commit for this finding. Only three packet IDs map to register rows (aliases R-004 -> ENG07-D17, R-005 -> ENG07-D13, R-027 -> BL-050); the other 34 have no row or alias. Local evidence: None for this finding. Hosted qualification: not required.",
+  "verification": "read-only",
+  "scope": "At pin `register.json` has X-10 and E-F25 as open with notes asserting old code; `status.json` marks COR-01/COR-02 done (PR #231); handoff and source contain new remediation but residuals R-005/008 remain. N-3 is open with direct-only old description despite transitive_requirements implementation (R-031). E10 reconciliation still names ENG07-D8 partial although register fixed and latest handoff reports generation. These are concrete inconsistencies, not proof every closed entry is wrong. Counts: 296 register rows, 185 not fixed/accepted (82 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 1 stale); 94 packages, 75 todo/partial (69/6).",
+  "acceptance": "Run `python3 scripts/check_backlog.py`, `python3 docs/program/tools/plan_check.py . --next` and relevant ledgers; verify each packet ID maps to an existing row/alias or one new canonical row. No second mutable tracker. Closed rows point to actual executed test/commit or explicitly read-only resolution; stale/fixed status conflicts resolved without hiding residual. Handoff current facts only, archival links preserved. Negative fixture for stale alias/status/citation in existing checker if it can be added simply.",
+  "remains": "Map each packet ID to an existing row/alias or one new canonical row; resolve stale status (e.g. ENG07-D17's remains contradicts contract.rs run_all); point closed rows to executed tests; run check_backlog.py, plan_check.py --next and the ledgers; add a negative fixture for a stale alias/status/citation."
+ },
+ {
+  "id": "X4-37",
+  "aliases": [
+   "R-037"
+  ],
+  "title": "Complexity hotspots remain across lifecycle and transport despite local length ratchets",
+  "area": "x4-review-2026-12-03",
+  "severity_source": "P1 (outside review R-037)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/end_status.rs",
+    "anchor": "each_reason_carries_what_it_did_before"
+   }
+  ],
+  "sources": [
+   "docs/program/evidence/10-engineering-packet.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "bca6f593",
+   "date": "2026-12-03",
+   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+  },
+  "note": "Single constructors cover every failed status (failed_status/FailReason) and canceled status (canceled_status). WebSocket results use one serialization rule (result_value). One ending-write decision (ending_written: Stored/NotStored/Unsettled) is used by CancelTask and the reaper. One stop rule for unstored updates (X-10). Tests: each_reason_carries_what_it_did_before, a_canceled_status_says_its_cause_on_a_message_for_its_task, a_result_that_does_not_serialize_is_an_internal_error, ambiguous_ending.rs, outage_stops_tests.rs. bca6f593: the dependency cycles that ran through error, streaming::sse, dispatch::rest and the send path removed by moving each item to the module that owns it; the cycles measured by scripts/metrics/module_cycles.py, and what remains reviewed for cohesion, direction and duplicated authority in docs/program/evidence/11-complexity.md. Commits: e82bc9a0, 70895f7d, d9b2ac11, a2ffc084, 106fff5f, bca6f593. Local evidence: Hand mutants killed per commit; ambiguous_ending 14/14 (SQLite+PostgreSQL); server 5281/3414; filtered 680/680 and 555/555 with PostgreSQL. Hosted qualification: not required.",
+  "verification": "executed",
+  "scope": "Repository E11 measured earlier tree 11943756+build refactor: cognitive complexity 94 background process_event_with, 62 JSON-RPC execute_request_with_query, 50 sync process_event; builder 38 after extraction. Metrics are historical reported evidence, not rerun here. Current cancel/lifecycle review confirms duplicated decisions and broad coordination concerns. Function-length caps/boxing can relocate complexity without removing authority. Need current measurement of dependency edges, fan-in/out, cycles, API surface, allocation/future size and change amplification. Do not declare arbitrary numeric complexity target.",
+  "acceptance": "One semantic transition authority and explicit durable effect protocol used by blocking, streaming, cancel, halt, lease loss, shutdown, takeover/reaper. Model/table tests plus real backend barriers at each seam. Compare before/after call graph, number of semantic implementations/touchpoints, public API and representative measurements. Preserve independent client/server/SLIMRPC packages, supported features, latency and external conformance. Box a future only after considering state/size, not to silence Clippy mechanically.",
+  "remains": "No single semantic transition authority or explicit durable-effect protocol across blocking, streaming, cancel, halt, lease loss, shutdown and takeover: ENG-07 step 4 is begun (persistence-failure semantics, a2ffc084) and step 6 begun (cycles, bca6f593), neither finished. Module cycles are measured before and after (bca6f593); no call graph, touchpoint count, public API comparison or latency measurement. Found by the review and not changed (a behaviour change): a send refused at shutdown answers Unavailable with retry-after on the send path, and InternalError with the same text when the sync collector refuses it under DurableProduction before the outbox took its rows (R-005 path). The handler cycle remains (configuration types named back into handler)."
  }
 ]

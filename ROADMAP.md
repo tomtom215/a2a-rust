@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 302 rows: 80 open, 71 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 112 fixed, 1 stale. The 186 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 81 open, 103 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -107,7 +107,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `D-18` (open): Parked-task expiry: the stream that ends without a terminal state; the continuation that races the sweep
   - `D-21` (partial): A rolling deploy no longer cancels tasks; it fails every turn still running after 5 s as transient and refuses new sends retryably, but the work is still lost and has to
   - `E-F12` (partial): max_concurrent_tasks is enforced per process, so a fleet of N admits N times the limit, and the docs do not say so.
-  - `E-F25` (open): CancelTask of a parked task writes Canceled with no event in the log; announce it from CancelTask
   - `G-20` (partial): The blocking-send half is fixed for JSON-RPC, HTTP+JSON and WebSocket with tests; other timeouts still say only 'timed out', and the gRPC blocking send is still capped at
   - `KL-01` (open): Steering: a message handed to a replica that just died is accepted and unread until the claim expires; no gRPC/WebSocket tests; two-process proof not in CI
   - `KL-13` (open): Load and admission across a fleet: ORCA over gRPC trailers, queue-cap gauge, priority, preemption, fleet-wide admission and limits (H7, H9, H17)
@@ -192,8 +191,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `BL-043` (open): Spec ledger: MAY entries relabelled SUPPORTED are not started
   - `BL-048` (open): Interop: card_signature_interop.py checks Python only
   - `X-22` (decision): Decide whether itk.yml pins A2A_ITK_REVISION as acts.yml does; record this repository's own ACTS counts per binding
-- **supply-chain**
-  - `N-3` (open): scripts/check_advisory_floors.py checks the published crates' direct requirements only: an advisory in a transitive dependency a consumer resolves is invisible to it while CI is green
 - **testing-verification**
   - `AA22-OW11` (open): The coordinator end-to-end test against a2a-go that phase 1 promised and did not build
   - `BL-006` (open): Qualify what the qualification matrix lists as not covered: multi-host network, SQLite under faults, disk full, OOM kills, clock skew, slow database, 60 replicas, a provider other than llama.cpp
@@ -228,6 +225,42 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
 - **x2-review-2026-11**
   - `X2-2` (open): A continuation's save can overwrite an event another replica's still-running turn folded; only a compare-and-set write would refuse the stale save
   - `X2-3` (open): rpc.client.call.duration's error.type and rpc.status_code take a code the peer chose (JSON-RPC's as_i32), so a hostile peer can grow the series count
+- **x4-review-2026-12-03**
+  - `X4-1` (open): Unverified integration and release-candidate provenance
+  - `X4-11` (partial): Cancel token is signaled before application cancellation hook can reject
+  - `X4-12` (partial): Non-acceptance is a trusted peer assertion, not a universal proof
+  - `X4-13` (partial): Idempotency key and message ID do not establish immutable request equivalence
+  - `X4-14` (partial): Scheduled mutation workflow consumes extreme runner capacity and fails
+  - `X4-15` (partial): Repeated CI feature-matrix execution has measurable residual cost
+  - `X4-16` (partial): Self-referential test selection verifies execution, not required coverage
+  - `X4-17` (partial): Tests encode faulty contracts and test-count optimization is misleading
+  - `X4-18` (open): Assurance/governance complexity is a maintenance and context cost
+  - `X4-19` (partial): SSE frame-count limit is not a practical byte cap; zero capacity cannot progress
+  - `X4-2` (partial): SSE event-size accounting fails on empty data lines
+  - `X4-20` (partial): Preflight source fingerprint hashes untracked names, not contents
+  - `X4-21` (partial): Local nextest verifier can accept 0 of 0 selected tests
+  - `X4-22` (partial): Leg report validation ignores recorded OS and toolchain
+  - `X4-23` (partial): Mutation evidence accepts generic cargo errors and collapses duplicate planned identities
+  - `X4-24` (partial): Mutation disk monitor watches output filesystem and kills only parent PID
+  - `X4-25` (partial): Local preflight repeats listing work already performed by leg.sh
+  - `X4-26` (partial): 18 duplicated network functions are held together by a brittle text-copy gate
+  - `X4-27` (partial): Exact duplicate example tests and helper implementations
+  - `X4-28` (partial): Dropped-ServeReport gate accepts explicit discard and does not prove observation
+  - `X4-3` (partial): SSE backlog draining copies the full remaining suffix per frame
+  - `X4-30` (partial): Stream public documentation contradicts actual error and buffering behavior
+  - `X4-31` (partial): Transitive advisory-floor check combines independent consumers and can miss allowed vulnerable versions
+  - `X4-32` (partial): Lease generation fencing is incomplete for expiry and stale reaper cleanup
+  - `X4-33` (partial): PostgreSQL coverage discovery can succeed with an empty plan or only one case per module
+  - `X4-34` (partial): Mutation shards repeatedly compile nextest despite pinned archive installer
+  - `X4-35` (partial): Incremental mutation scope ignores deletions/test-only and configuration-only changes
+  - `X4-36` (open): Register and plan carry stale duplicate status/evidence
+  - `X4-37` (partial): Complexity hotspots remain across lifecycle and transport despite local length ratchets
+  - `X4-4` (partial): Push-lane and outbox capacity is a soft bound with unbounded terminal exception
+  - `X4-5` (partial): DurableProduction can lose queued or refused delivery obligations
+  - `X4-6` (partial): Typed streaming events round-trip through synthetic JSON-RPC/SSE
+  - `X4-7` (partial): Unknown delegated spending restores the original grant
+  - `X4-8` (partial): Cancellation debt acquisition conflates contention, failure and ambiguous commit
+  - `X4-9` (partial): Local mutation source-fingerprint mismatch still reaches a passing aggregation
 
 <!-- backlog-register:end -->
 
