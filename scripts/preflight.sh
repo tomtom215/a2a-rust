@@ -229,43 +229,24 @@ run_gate() {
 
     printf '\n\033[1m▶ %s\033[0m\n' "$cmd"
     reclaim_before_gate "$cmd"
-    # The JUnit report the run will write (`.config/nextest.toml`), removed
-    # first so that one an earlier run left is never counted as this one's.
-    local junit=""
-    # A ci.yml test leg (`scripts/ci/leg.sh NAME CMD`) is counted as CMD.
-    local inner=$cmd; [[ "$cmd" == "scripts/ci/leg.sh "* ]] && { inner=${cmd#scripts/ci/leg.sh }; inner=${inner#* }; }
-    if [[ "$inner" == "cargo nextest run "* ]]; then
-        local profile=default
-        if [[ "$inner" =~ --profile[=\ ]([A-Za-z0-9_-]+) ]]; then
-            profile="${BASH_REMATCH[1]}"
-        fi
-        junit="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/nextest/$profile/junit.xml"
-        rm -f "$junit"
-    fi
+    # A nextest gate's stale report removed and, for a ci.yml test leg, a
+    # directory of this invocation for its evidence (lib/preflight_nextest.sh).
+    nextest_prepare "$cmd" "$log"
     # Exit status is captured directly. Never pipe a gate through tee/head —
     # the pipeline's status is the last command's, which is how a failing gate
     # reports success.
-    if (cd "$REPO_ROOT" && eval "$cmd") >"$log" 2>&1; then
+    if (nextest_gate "$cmd") >"$log" 2>&1; then
         status=0
     else
         status=$?
     fi
     local elapsed=$((SECONDS - start))
-    # A nextest run that exited 0 has passed only if its JUnit report records
-    # every test its command selects, none failed (scripts/lib/nextest_counts.py):
-    # otherwise INCOMPLETE. The report is kept beside the gate's log, one per
-    # configuration.
-    if [ "$status" -eq 0 ] && [ -n "$junit" ]; then
-        local listing="$log.list.json"
-        [ -f "$junit" ] && cp "$junit" "$log.junit.xml"
-        if (cd "$REPO_ROOT" && eval "${inner/cargo nextest run /cargo nextest list } --message-format json") \
-            >"$listing" 2>>"$log" \
-            && python3 "$REPO_ROOT/scripts/lib/nextest_counts.py" "$listing" "$log.junit.xml" >>"$log"; then
-            :
-        else
-            status=3
-            printf '  INCOMPLETE: %s\n' "$(tail -1 "$log")"
-        fi
+    # A nextest run that exited 0 has passed only if it ran every test its
+    # command selects, none failed, and a leg left its own evidence of that
+    # (meta of this leg, commit and command): otherwise INCOMPLETE. A leg's
+    # evidence stays beside the gate's log, in $log.legs/a2a-legs/NAME.
+    if [ "$status" -eq 0 ] && [ -n "$NEXTEST_JUNIT" ]; then
+        nextest_account "$log" || status=$?
     fi
 
     # One line per gate, written as the gate finishes, for a wrapper that wants
@@ -430,6 +411,8 @@ tier_full() {
 . "$REPO_ROOT/scripts/lib/preflight_prechecks.sh"
 # shellcheck source=lib/preflight_verdict.sh
 . "$REPO_ROOT/scripts/lib/preflight_verdict.sh"
+# shellcheck source=lib/preflight_nextest.sh
+. "$REPO_ROOT/scripts/lib/preflight_nextest.sh"
 rm -f "$VERDICT_FILE"  # a run refused before it starts leaves no verdict, not the last one
 
 # ── Entry point ──────────────────────────────────────────────────────────────

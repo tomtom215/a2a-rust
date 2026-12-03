@@ -31,6 +31,8 @@ cannot drift from what runs.
 
     check_leg_reports.py [DIR]            DIR defaults to ${RUNNER_TEMP:-target}/a2a-legs
     check_leg_reports.py --healthy-fixture DIR
+    check_leg_reports.py --leg NAME COMMAND DIR   one leg's evidence in DIR, run
+                                          with COMMAND (preflight, R-025)
     check_leg_reports.py --self-test
 
 The commit expected is `GITHUB_SHA` when set, else `git rev-parse HEAD`; the
@@ -124,39 +126,71 @@ def problems(legs: dict[str, bool], directory: Path, os_name: str, sha: str,
     out += [f"{leg}: a leg the workflow does not name on {os_name} (stale, renamed or duplicated)"
             for leg in sorted(found - want)]
     for leg in sorted(want & found):
-        d = directory / leg
-        if not (d / "meta").is_file():
-            out.append(f"{leg}: no meta file")
-            continue
-        meta = read_meta(d / "meta")
-        if meta.get("leg") != leg:
-            out.append(f"{leg}: its meta names leg {meta.get('leg')!r}")
-        if meta.get("sha") != sha:
-            out.append(f"{leg}: a report of commit {meta.get('sha')!r}, not of {sha}")
-        if meta.get("exit") != "0":
-            out.append(f"{leg}: the run exited {meta.get('exit')!r}")
-        if commands is not None and meta.get("command") != commands.get(leg):
-            out.append(f"{leg}: run with {meta.get('command')!r}, not the workflow's {commands.get(leg)!r}")
-        for key in ("os", "toolchain", "host"):
-            if meta.get(key) != env.get(key):
-                out.append(f"{leg}: its meta records {key} {meta.get(key)!r}, not this job's {env.get(key)!r}")
-        try:
-            report = (d / "junit.xml").read_text(encoding="utf-8")
-            nextest_counts.recorded(report)
-        except (OSError, ET.ParseError) as e:
-            out.append(f"{leg}: no readable JUnit report ({e.__class__.__name__})")
-            continue
-        try:
-            listing = json.loads((d / "list.json").read_text(encoding="utf-8"))
-            if not isinstance(listing, dict):
-                raise ValueError("not a JSON object")
-        except (OSError, ValueError) as e:
-            out.append(f"{leg}: no readable listing of what it selects ({e.__class__.__name__})")
-            continue
-        out += [f"{leg}: {p}" for p in nextest_counts.verify(listing, report)]
+        out += leg_problems(leg, directory / leg, sha, env, commands)
     if required is not None:
         out += required_coverage.missing(required, required_coverage.passed(directory), os_name)
     return out
+
+
+def leg_problems(leg: str, d: Path, sha: str, env: dict[str, str],
+                 commands: dict[str, str] | None = None) -> list[str]:
+    """Every reason the evidence in `d` is not leg `leg`'s complete, passing
+    run at commit `sha` on the machine `env` describes, run with its command
+    in `commands` (not compared when None); empty when it is. The one check
+    of a leg's evidence, for this job (`problems`) and for preflight
+    (`--leg`, R-025)."""
+    if not d.is_dir():
+        return [f"{leg}: it left no evidence (did it run?)"]
+    if not (d / "meta").is_file():
+        return [f"{leg}: no meta file"]
+    out = []
+    meta = read_meta(d / "meta")
+    if meta.get("leg") != leg:
+        out.append(f"{leg}: its meta names leg {meta.get('leg')!r}")
+    if meta.get("sha") != sha:
+        out.append(f"{leg}: a report of commit {meta.get('sha')!r}, not of {sha}")
+    if meta.get("exit") != "0":
+        out.append(f"{leg}: the run exited {meta.get('exit')!r}")
+    if commands is not None and meta.get("command") != commands.get(leg):
+        out.append(f"{leg}: run with {meta.get('command')!r}, not the workflow's {commands.get(leg)!r}")
+    for key in ("os", "toolchain", "host"):
+        if meta.get(key) != env.get(key):
+            out.append(f"{leg}: its meta records {key} {meta.get(key)!r}, not this job's {env.get(key)!r}")
+    try:
+        report = (d / "junit.xml").read_text(encoding="utf-8")
+        nextest_counts.recorded(report)
+    except (OSError, ET.ParseError) as e:
+        return out + [f"{leg}: no readable JUnit report ({e.__class__.__name__})"]
+    try:
+        listing = json.loads((d / "list.json").read_text(encoding="utf-8"))
+        if not isinstance(listing, dict):
+            raise ValueError("not a JSON object")
+        found = nextest_counts.verify(listing, report)
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        # AttributeError, TypeError: JSON of another shape than nextest's.
+        return out + [f"{leg}: no readable listing of what it selects ({e.__class__.__name__})"]
+    return out + [f"{leg}: {p}" for p in found]
+
+
+def one_leg(leg: str, command: str, d: Path) -> int:
+    """`--leg`: preflight's check of the one leg it has just run, in the
+    directory of its own invocation it pointed `leg.sh` at (R-025): the same
+    `leg_problems` as the test job's, against the command preflight ran,
+    this checkout's HEAD and this machine. The checks across legs (every leg
+    the workflow names, the register's required tests) stay the job's: a
+    preflight tier runs some of the legs."""
+    sha = head_sha()
+    found = leg_problems(leg, d, sha, this_env(this_os()), {leg: command})
+    for p in found:
+        print(f"check_leg_reports: {p}")
+    if found:
+        print(f"check_leg_reports: INCOMPLETE, leg {leg} at {sha[:12]}: {found[0]}")
+        return 1
+    report = (d / "junit.xml").read_text(encoding="utf-8")
+    listing = json.loads((d / "list.json").read_text(encoding="utf-8"))
+    print(f"check_leg_reports: leg {leg} at {sha[:12]}: {nextest_counts.recorded(report)[0]} of "
+          f"{len(nextest_counts.selected_ids(listing))} selected tests ran (JUnit), its meta holds")
+    return 0
 
 
 def this_env(os_name: str) -> dict[str, str]:
@@ -337,6 +371,24 @@ def self_test() -> int:
         failures.append("a leg named twice was accepted")
     except ValueError:
         pass
+    with tempfile.TemporaryDirectory() as tmp:
+        d, env = Path(tmp), {"os": "Linux", "toolchain": "rustc", "host": "h"}
+        write_healthy(d, legs, "Linux", sha, commands, env)
+        one = {"all": commands["all"]}
+        leg_cases = [
+            ("one leg, healthy", lambda: None, None),
+            ("one leg, run with another command", lambda: (d / "all" / "meta").write_text(
+                (d / "all" / "meta").read_text().replace("command=", "command=x "), encoding="utf-8"),
+             "not the workflow's"),
+            ("one leg, a listing of another shape", lambda: (d / "all" / "list.json").write_text(
+                '{"rust-suites": {"s": []}}', encoding="utf-8"), "no readable listing of what it selects"),
+            ("one leg, no directory", lambda: __import__("shutil").rmtree(d / "all"), "left no evidence"),
+        ]
+        for what, defect, want in leg_cases:
+            defect()
+            got = leg_problems("all", d / "all", sha, env, one)
+            if not (not got if want is None else any(want in p for p in got)):
+                failures.append(f"{what}: wanted {'nothing' if want is None else want!r}, got {got}")
     tc_cases = [
         ({"toolchain": "rustc 1.94.1 (x)"}, "1.94", None), ({"toolchain": "rustc 1.94.1 (x)"}, "stable", None),
         ({"toolchain": "rustc 1.100.0 (x)"}, "1.94", "not the matrix's"),
@@ -349,7 +401,7 @@ def self_test() -> int:
             failures.append(f"toolchain {env} vs {wanted}: wanted {want!r}, got {got!r}")
     for f in failures:
         print(f"check_leg_reports self-test FAIL: {f}")
-    total = len(cases) + 2 + len(tc_cases)
+    total = len(cases) + 2 + len(leg_cases) + len(tc_cases)
     print(f"check_leg_reports self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
@@ -357,6 +409,11 @@ def self_test() -> int:
 def main(argv: list[str]) -> int:
     if argv == ["--self-test"]:
         return self_test()
+    if argv[:1] == ["--leg"]:
+        if len(argv) != 4:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return one_leg(argv[1], argv[2], Path(argv[3]))
     try:
         text = WORKFLOW.read_text(encoding="utf-8")
         legs, commands = expected_legs(text), expected_commands(text)

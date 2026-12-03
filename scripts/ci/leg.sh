@@ -57,10 +57,17 @@ list=("${args[@]}")
 list[2]=list
 "${list[@]}" --message-format json >"$out/list.json" 2>"$out/list.err" || rm -f "$out/list.json"
 
+# Outside a runner, the OS as check_leg_reports.py names it (`this_os`), so
+# that preflight's check of this meta holds on a Mac too (R-025).
+os=${RUNNER_OS:-$(uname -s)}
+case "$os" in
+    Darwin) os=macOS ;;
+    MINGW* | MSYS* | CYGWIN*) os=Windows ;;
+esac
 {
     printf 'leg=%s\n' "$name"
     printf 'sha=%s\n' "$(git -C "$root" rev-parse HEAD)"
-    printf 'os=%s\n' "${RUNNER_OS:-$(uname -s)}"
+    printf 'os=%s\n' "$os"
     printf 'toolchain=%s\n' "$(rustc -V 2>/dev/null | tr -d '\r')"
     printf 'host=%s\n' "$(rustc -vV 2>/dev/null | tr -d '\r' | sed -n 's/^host: //p')"
     printf 'exit=%s\n' "$status"
