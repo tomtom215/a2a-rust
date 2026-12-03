@@ -182,10 +182,9 @@ impl RequestHandler {
                                 self.drop_marker(marker.as_deref()).await;
                                 return Err(ServerError::TaskNotFound(task_id.clone()));
                             }
-                            Err(e) => {
-                                self.drop_marker(marker.as_deref()).await;
-                                return Err(e.into());
-                            }
+                            // Unread, the task may have been ended meanwhile
+                            // by another writer: the marker stays (FUP-01).
+                            Err(e) => return Err(e.into()),
                         };
                         if current.status.state == a2a_protocol_types::task::TaskState::Canceled {
                             return Ok(current);
@@ -242,11 +241,17 @@ impl RequestHandler {
                             Some(self.request_remote_cancel(&task_id).await)
                         };
                         // Re-read to return the authoritative final state.
-                        let final_task = self
-                            .task_store
-                            .get(&task_id)
-                            .await?
-                            .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+                        // Unread, the status this cancel wrote is the answer:
+                        // it landed, and an error would say it may not have
+                        // (FUP-04).
+                        let final_task = match self.task_store.get(&task_id).await {
+                            Ok(Some(task)) => task,
+                            Ok(None) => return Err(ServerError::TaskNotFound(task_id.clone())),
+                            Err(_e) => {
+                                trace_warn!(task_id = %task_id, error = %_e, "canceled task not read back; answering the status written");
+                                updated
+                            }
+                        };
 
                         // No turn runs the task anywhere (it was parked, or its
                         // replica is gone), so no processor will tell its webhooks
@@ -272,9 +277,13 @@ impl RequestHandler {
                         Ok(final_task)
                     }
                     .await;
+                    // The token has fired and the hook has run: every error
+                    // from here is the answer of a request that did work,
+                    // and passes on no signal of a refusal before it, the
+                    // hook's or the store's (R-012, FUP-04).
                     match (hooked, settled) {
                         (Err(e), Ok(_)) => Err(ServerError::from(e).after_acceptance()),
-                        (_, settled) => settled,
+                        (_, settled) => settled.map_err(ServerError::after_acceptance),
                     }
                 }
                 .await;

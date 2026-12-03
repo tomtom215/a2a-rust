@@ -127,9 +127,11 @@ async fn postgres_an_unattended_cancel_told_leaves_no_claim() {
     drop_pg_schema(&schema).await;
 }
 
-/// The cancel stored `canceled` and then failed before it announced (the
-/// read after its write refused, as a process killed there would stop): the
-/// ending must still be recorded as owed, and the reaper completes it. Until
+/// The cancel stored `canceled` and then stopped before it announced, as a
+/// process killed there stops (the request dropped once its write landed):
+/// the ending must still be recorded as owed, and the reaper completes it.
+/// Until 2026-12-03 a failed read after the write stood in for the kill; a
+/// cancel now answers the status it wrote when that read fails (FUP-04). Until
 /// 2026-11-29 the record was taken after the write (ENG07-D4's first fix),
 /// and an error or a kill between the two left an ended task with nothing
 /// saying its ending was owed (the review of 2026-11-29).
@@ -140,15 +142,13 @@ async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed_on(rig
         .with_turn_claim_timing(HANDLER_TTL, Duration::from_secs(1))
         .build()
         .expect("builds");
-    // The cancel's reads: before, after the cancel hook, and after its write.
-    *rig.store.fault.lock().unwrap() = Some(Fault::LaterTaskRead(2));
-    let answer = handler
-        .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
-        .await;
-    assert!(
-        answer.is_err(),
-        "the read after the write failed: {answer:?}"
-    );
+    *rig.store.fault.lock().unwrap() = Some(Fault::StatusWriteThenStop);
+    let answer = tokio::time::timeout(
+        Duration::from_millis(500),
+        handler.on_cancel_task(CancelTaskParams::new(rig.id.clone()), None),
+    )
+    .await;
+    assert!(answer.is_err(), "stopped after the write: {answer:?}");
     assert_eq!(
         rig.store
             .inner

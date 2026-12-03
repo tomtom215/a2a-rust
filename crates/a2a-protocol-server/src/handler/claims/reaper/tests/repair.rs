@@ -65,6 +65,12 @@ pub(super) enum Fault {
     /// Another writer's `Completed` lands first, so the store refuses the
     /// write as a terminal-state conflict.
     StatusWriteConflicts,
+    /// The status write fails, does not land, and its error says the
+    /// request was refused before any work (a custom store's signal).
+    StatusWriteRefused,
+    /// The status write lands and its answer never comes: the request is
+    /// dropped there, as a process killed after the write stops.
+    StatusWriteThenStop,
 }
 
 /// A SQLite task store that fails one call once, when armed.
@@ -97,6 +103,17 @@ impl TaskStore for Faulty {
         self.inner.save(t)
     }
     fn save_status_delta<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
+        if self.trips(Fault::StatusWriteThenStop) {
+            return Box::pin(async move {
+                self.inner.save_status_delta(t).await?;
+                std::future::pending().await
+            });
+        }
+        if self.trips(Fault::StatusWriteRefused) {
+            return Box::pin(async {
+                Err(a2a_protocol_types::acceptance::refused_before_work(down()))
+            });
+        }
         if self.trips(Fault::StatusWriteFails) {
             return Box::pin(async { Err(down()) });
         }

@@ -241,6 +241,103 @@ async fn a_cancel_refused_as_a_terminal_conflict_keeps_the_ending_owed() {
     remove_sqlite(&rig.path);
 }
 
+/// Another canceller ended the task during the hook, and the re-read after
+/// the hook failed: whether the task ended is unknown, so the marker stays
+/// for the reaper, which tells the ending once (FUP-01). Until then a
+/// failed re-read released it, and the ending was told by nobody.
+#[tokio::test]
+async fn a_cancel_whose_reread_fails_after_another_ended_it_keeps_the_ending_owed() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let h = handler(
+        &rig,
+        Hook {
+            store: Some(Arc::clone(&rig.store.inner)),
+        },
+    );
+    *rig.store.fault.lock().unwrap() = Some(Fault::LaterTaskRead(1));
+    let answer = h
+        .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
+        .await;
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(stored(&rig).await, TaskState::Canceled);
+    assert!(!rig.claim_free().await, "the marker stays");
+    after_the_reaper(&rig).await;
+    assert_eq!(rig.ending().await.len(), 1, "told once");
+    assert!(rig.claim_free().await);
+    remove_sqlite(&rig.path);
+}
+
+/// The re-read after the hook failed and the task had not ended: the
+/// marker stays all the same, since the read cannot tell (FUP-01). The
+/// marker proved no turn held the task's claim, so the reaper finds a task
+/// nobody runs: a `working` one it ends `failed`, class transient, as any
+/// orphan, and tells once; a parked one it leaves as it was.
+#[tokio::test]
+async fn a_cancel_whose_reread_fails_leaves_the_task_to_the_reaper() {
+    for (from, after) in [
+        (TaskState::Working, TaskState::Failed),
+        (TaskState::InputRequired, TaskState::InputRequired),
+    ] {
+        let rig = rig_with(from, false).await;
+        let h = handler(&rig, Hook { store: None });
+        *rig.store.fault.lock().unwrap() = Some(Fault::LaterTaskRead(1));
+        let answer = h
+            .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
+            .await;
+        assert!(answer.is_err(), "{answer:?}");
+        assert_eq!(stored(&rig).await, from);
+        assert!(!rig.claim_free().await, "the marker stays");
+        after_the_reaper(&rig).await;
+        assert_eq!(stored(&rig).await, after);
+        let told = usize::from(after.is_terminal());
+        assert_eq!(rig.ending().await.len(), told, "{from:?}");
+        assert!(rig.claim_free().await);
+        remove_sqlite(&rig.path);
+    }
+}
+
+/// The cancel's write landed and the read after it failed: the answer is
+/// the status it wrote, not an error, and the ending is told now (FUP-04).
+#[tokio::test]
+async fn a_cancel_whose_last_read_fails_answers_what_it_wrote() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let h = handler(&rig, Hook { store: None });
+    *rig.store.fault.lock().unwrap() = Some(Fault::LaterTaskRead(2));
+    let answer = h
+        .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
+        .await;
+    assert_eq!(
+        answer.map(|t| t.status.state).ok(),
+        Some(TaskState::Canceled)
+    );
+    assert_eq!(rig.ending().await.len(), 1, "told now");
+    assert!(rig.claim_free().await);
+    remove_sqlite(&rig.path);
+}
+
+/// A store error after the hook ran is the answer of a request that did
+/// work: whatever refusal signal the store put on it is not passed on as
+/// proof that the cancel was not accepted (FUP-04, R-012).
+#[tokio::test]
+async fn a_store_refusal_after_the_hook_is_not_passed_on_as_not_accepted() {
+    let rig = rig_with(TaskState::Working, false).await;
+    let h = handler(&rig, Hook { store: None });
+    *rig.store.fault.lock().unwrap() = Some(Fault::StatusWriteRefused);
+    let answer = h
+        .on_cancel_task(CancelTaskParams::new(rig.id.clone()), None)
+        .await;
+    let Err(error) = answer else {
+        panic!("the write failed: {answer:?}")
+    };
+    assert!(
+        !a2a_protocol_types::acceptance::is_not_accepted(&error.to_a2a_error()),
+        "{error:?}"
+    );
+    assert_eq!(stored(&rig).await, TaskState::Working);
+    assert!(rig.claim_free().await, "the write did not land");
+    remove_sqlite(&rig.path);
+}
+
 /// The write failed and did not land: the cancel is not accepted, the task
 /// is as it was, and no marker is left behind it.
 #[tokio::test]
