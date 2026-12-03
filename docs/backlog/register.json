@@ -8323,7 +8323,7 @@
   ],
   "closed_by": {
    "test": {
-    "path": "crates/a2a-protocol-client/src/delegation/continuation_tests.rs",
+    "path": "crates/a2a-protocol-client/src/delegation/continuation_resend_tests.rs",
     "name": "a_continuation_sent_again_is_the_same_request"
    },
    "commit": null

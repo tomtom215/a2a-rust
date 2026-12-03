@@ -427,42 +427,6 @@ async fn no_continuation_is_sent_after_the_grant_runs_out() {
     assert!(matches!(outcome, Outcome::Canceled(_)), "{outcome:?}");
 }
 
-/// X2-1: a continuation whose response was lost is sent again as the same
-/// request, its message id and idempotency key unchanged, so a server that
-/// took the first is not asked to run the turn twice; the next hand-off is a
-/// new continuation. Before the fix each retry had a new id and key.
-#[tokio::test(start_paused = true)]
-async fn a_continuation_sent_again_is_the_same_request() {
-    let first_key = "k".repeat(64);
-    let (outcome, sends, _) = Box::pin(run_losing(
-        vec![
-            vec![status(TaskState::Working, true)],
-            vec![],
-            vec![status(TaskState::Working, true)],
-            vec![status(TaskState::Completed, false)],
-        ],
-        DelegationOptions::new(),
-        vec![1],
-        Some(&first_key),
-    ))
-    .await;
-    assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
-    assert_eq!(sends.len(), 4);
-    let id = |n: usize| message_of(&sends[n])["messageId"].clone();
-    let key = |n: usize| {
-        let m: Message = serde_json::from_value(message_of(&sends[n]).clone()).unwrap();
-        idempotency::key_of(&m).unwrap().unwrap().to_owned()
-    };
-    assert_eq!(key(0), first_key);
-    assert_eq!(
-        (id(1), key(1)),
-        (id(2), key(2)),
-        "the lost send, sent again"
-    );
-    assert_ne!(key(1), first_key);
-    assert_ne!((id(3), key(3)), (id(2), key(2)), "the next hand-off");
-}
-
 /// N26-03: a halt is final (COR-05), so a continuation the server refuses as
 /// halted is not sent again. Before the fix every continuation the policy
 /// allowed was sent (4 sends where 2 are due), and the halt was logged and
@@ -487,3 +451,7 @@ async fn a_halted_continuation_is_not_sent_again() {
     assert!(matches!(outcome, Outcome::Lost(_)), "{outcome:?}");
     assert_eq!(took, Duration::from_secs(1), "the first wait, and no other");
 }
+
+#[cfg(test)]
+#[path = "continuation_resend_tests.rs"]
+mod resend;

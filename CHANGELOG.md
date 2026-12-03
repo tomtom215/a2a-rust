@@ -296,6 +296,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A delegation no longer sends a lost continuation again to an agent not
+  known to deduplicate it** (R-013). A continuation of a handed-back child
+  whose send failed was sent again after any error but a halt; when the
+  response was lost, the agent may have taken the first send, and one that
+  does not honour idempotency keys could run the turn twice. It is now sent
+  again only after a refusal that proves it was not accepted, or, keyed, to
+  an agent the client knows honours keys; otherwise the child is resumed as
+  after a lost stream (ADR 0054, amended).
+
 - **An error that follows the acceptance of a request no longer says it was
   refused before any work** (R-012). An interceptor's `after` hook, an
   executor's cancel hook and the response phase of a send could return an
