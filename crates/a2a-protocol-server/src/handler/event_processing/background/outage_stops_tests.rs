@@ -189,7 +189,7 @@ async fn sqlite_a_lost_update_fails_the_task() {
     let path = std::env::temp_dir().join(format!("a2a-x10-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite:{}?mode=rwc", path.display());
     let store = crate::store::SqliteTaskStore::new(&url).await.unwrap();
-    a_lost_update_fails_the_task_on(std::sync::Arc::new(store)).await;
+    Box::pin(a_lost_update_fails_the_task_on(std::sync::Arc::new(store))).await;
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
     }
@@ -209,7 +209,7 @@ async fn postgres_a_lost_update_fails_the_task() {
     let sep = if url.contains('?') { '&' } else { '?' };
     let scoped = format!("{url}{sep}options=-c%20search_path%3D{schema}");
     let store = crate::store::PostgresTaskStore::new(&scoped).await.unwrap();
-    a_lost_update_fails_the_task_on(std::sync::Arc::new(store)).await;
+    Box::pin(a_lost_update_fails_the_task_on(std::sync::Arc::new(store))).await;
     sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
