@@ -11152,25 +11152,30 @@
   "title": "Register and plan carry stale duplicate status/evidence",
   "area": "x4-review-2026-12-03",
   "severity_source": "P1 (outside review R-036)",
-  "status": "open",
+  "status": "partial",
   "target": null,
   "needs_decision": false,
   "blocks": [],
-  "evidence": [],
+  "evidence": [
+   {
+    "path": "scripts/check_backlog.py",
+    "anchor": "an alias that is another row's id or alias"
+   }
+  ],
   "sources": [
    "docs/program/evidence/10-engineering-packet.md"
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "none",
+   "commit": "6f05ac81",
    "date": "2026-12-03",
    "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
   },
-  "note": "No commit for this finding. Only three packet IDs map to register rows (aliases R-004 -> ENG07-D17, R-005 -> ENG07-D13, R-027 -> BL-050); the other 34 have no row or alias. Local evidence: None for this finding. Hosted qualification: not required.",
-  "verification": "read-only",
+  "note": "80685188: every finding R-0N is its own row X4-N with the finding's failure and acceptance text verbatim (scope, acceptance), its commits, local evidence, hosted status and remains; the three aliases on narrower rows (ENG07-D17, ENG07-D13, BL-050) removed and each row named; no second tracker (the register stays the one). Stale rows resolved against the tree: X-10 fixed (a2ffc084), E-F25 fixed (4a440bd6), N-3 fixed (1723468e), ENG07-D17's remains, E10's ENG07-D8 and ENG-07/ENG-08 lines. 6f05ac81: the handoff's Now rewritten to current facts, archival links kept. Commits: 80685188, 6f05ac81. Local evidence: check_backlog (self-test and tree, 0 problems), plan_check . --next exit 0, check_spec_ledger passes; every test or anchor a row cites resolves. Hosted qualification: not required.",
+  "verification": "executed",
   "scope": "At pin `register.json` has X-10 and E-F25 as open with notes asserting old code; `status.json` marks COR-01/COR-02 done (PR #231); handoff and source contain new remediation but residuals R-005/008 remain. N-3 is open with direct-only old description despite transitive_requirements implementation (R-031). E10 reconciliation still names ENG07-D8 partial although register fixed and latest handoff reports generation. These are concrete inconsistencies, not proof every closed entry is wrong. Counts: 296 register rows, 185 not fixed/accepted (82 open, 67 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 1 stale); 94 packages, 75 todo/partial (69/6).",
   "acceptance": "Run `python3 scripts/check_backlog.py`, `python3 docs/program/tools/plan_check.py . --next` and relevant ledgers; verify each packet ID maps to an existing row/alias or one new canonical row. No second mutable tracker. Closed rows point to actual executed test/commit or explicitly read-only resolution; stale/fixed status conflicts resolved without hiding residual. Handoff current facts only, archival links preserved. Negative fixture for stale alias/status/citation in existing checker if it can be added simply.",
-  "remains": "Map each packet ID to an existing row/alias or one new canonical row; resolve stale status (e.g. ENG07-D17's remains contradicts contract.rs run_all); point closed rows to executed tests; run check_backlog.py, plan_check.py --next and the ledgers; add a negative fixture for a stale alias/status/citation."
+  "remains": "No negative fixture was added to check_backlog for a stale alias, status or citation: a stale status is a disagreement with the tree that the checker cannot see without a model of each finding, and no simple rule was found that would not also refuse legitimate rows."
  },
  {
   "id": "X4-37",

@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 81 open, 103 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 80 open, 104 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -253,7 +253,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `X4-33` (partial): PostgreSQL coverage discovery can succeed with an empty plan or only one case per module
   - `X4-34` (partial): Mutation shards repeatedly compile nextest despite pinned archive installer
   - `X4-35` (partial): Incremental mutation scope ignores deletions/test-only and configuration-only changes
-  - `X4-36` (open): Register and plan carry stale duplicate status/evidence
+  - `X4-36` (partial): Register and plan carry stale duplicate status/evidence
   - `X4-37` (partial): Complexity hotspots remain across lifecycle and transport despite local length ratchets
   - `X4-4` (partial): Push-lane and outbox capacity is a soft bound with unbounded terminal exception
   - `X4-5` (partial): DurableProduction can lose queued or refused delivery obligations
