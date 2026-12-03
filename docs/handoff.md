@@ -19,95 +19,42 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-11-29: branch `claude/eager-knuth-smdpk4`, pushed on the maintainer's instruction with the commit that last
-changed this file (the earlier push was `ff4efa3d`). No pull request and no hosted CI run yet.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6. The
-review's packet, and which packages carry each item:
-[`program/evidence/10-engineering-packet.md`](program/evidence/10-engineering-packet.md). What is open:
-[`backlog/register.json`](backlog/register.json) (`python3 scripts/check_backlog.py`), not this file.
+**2026-12-03: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
+R-037) worked through. No pull request and no hosted CI run.** Start at [`CLAUDE.md`](../CLAUDE.md), then
+[`program/README.md`](program/README.md) §6. Where each finding stands is register row `X4-N` for R-0*N*
+([`backlog/register.json`](backlog/register.json), `python3 scripts/check_backlog.py`): each row keeps the finding's
+failure text (`scope`) and acceptance text (`acceptance`) verbatim, its commits, and in `remains` what its acceptance
+still asks. Not this file.
 
-- **This round** (each commit's message has its evidence, failing first):
-  - the review's source findings of `ff4efa3d`, X3-1 to X3-7 (local mutation runs bound to a fingerprint of the
-    source and admitted by measured disk; no unviable grade without a compile error in its log, a killed linker
-    being the machine's; test identities, not counts, with each leg's command checked; `commit.sh` refusing
-    others' staged changes; the X2 and X3 findings in the register, executed or read-only; the drain check failing
-    closed under the strict profiles);
-  - the maintainer's approved AA22-C20 (SSE parsing to WHATWG §9.2.6, a full queue lossless with a bounded,
-    reported overflow) and AA22-T5 with SPC-04 (unknown event kinds skipped, unknown enum values
-    `ClientError::UnrecognizedValue`, the types closed); AA22-C14's WebSocket frames; DOC-03 (the binding's
-    RUSTSEC-2026-0459 waiver: documents corrected, `package_binding.py --for-publish` refuses it until fixed or
-    accepted);
-  - FND-05's register and checker; FND-10 step 1 (this file split by rate of change);
-  - devex: DVX-05 (`conformance::serve_on_loopback`; four examples no longer bind a probe, drop it and bind
-    again), DVX-06 (`JsonRpcDispatcher` serves `/health`, `/ready`, `/load`, DEC-11), DVX-01
-    (`ServeReport::into_result`, returning `io::Result<()>` because `ServeReport` is `#[must_use]`, and the
-    `check_dropped_serve.py` gate), DVX-10 in part (`AgentCard::with_bearer_auth`, a supplied store adopting the
-    handler's metrics, the discovery crate's docs.rs metadata, the facade's sentence, two outgrown documents);
-    found doing it: the book's Production example had been refused by `build()` since the profile began to
-    require turn claims (`a350a293`, now pinned by a test);
-  - ENG-07: the lifecycle trace ([`program/evidence/12-lifecycle-trace.md`](program/evidence/12-lifecycle-trace.md))
-    and its eleven findings closed, ten reproduced first (a blocking send's endings logged and announced as the
-    store holds them, D2, D3, D11; one delivery id per ending, D10; an invalid transition failing the task, D1;
-    an unattended cancel's untold ending and an ending cut off by shutdown each left a claim for the reaper, D4,
-    D7; a remote cancel's cause reaching the turn, D5; an ending without an outbox queued in the task's lane,
-    D6, so `CancelTask` no longer waits for the webhook; a turn that lost its claim not releasing the task's
-    lease, D8, partial: closing it fully needs a lease generation, a schema migration), and D9 a documentation
-    correction (the kept claim, not the lease, records an owed ending once the task is stored ended);
-  - the maintainer's decisions of 2026-11-29 (`docs/decisions.md`), carried out: ENG07-D8 closed fully, a lease
-    grant has a generation (SQLite and PostgreSQL migrations, interrupted migration, mixed versions and rollback
-    qualified on both stores; the Production profile refuses a store that does not fence its grants, `ed1b9568`);
-    X3-9's durability obligation under DurableProduction (the memory fallback keeps a delivery the outbox refused
-    until the outbox takes it, same id), D6's lane qualified (bounded waiting, saturation, shutdown), DVX-10's
-    conditions (`with_bearer_auth` never weakens a requirement; a shared store keeps the first handler's metrics)
-    (`15814fec`); the D4 and D7 crash windows closed (`TurnClaimStore::release_unless_ended`; the owed marker taken
-    before the Canceled write, `4632df75`), with the reaper scenarios run on PostgreSQL too (`dbffdd6a`);
-  - the killed-replica test's load-sensitive failure separated: fixture defects fixed, and a product defect
-    reproduced and fixed, the SQLite outbox's deferred transaction failing with SQLITE_BUSY (5) and
-    SQLITE_BUSY_SNAPSHOT (517) under a concurrent writer, now `BEGIN IMMEDIATE` (`1adcaac5`; X3-10 revised,
-    X3-11);
-  - the pre-commit hook verifying a detached-worktree snapshot of the index, leaving the working tree untouched,
-    and tested through `git commit` itself (`aba83764`); `run_postgres_suites.py` defaulting `PGSSLMODE=disable`;
-  - found while verifying: CI's workspace clippy red again, 43 `large_futures` errors from one inline fold that
-    only a workspace build's feature unification pushes past the bound (`fd2413d7`; per-crate clippy had passed);
-    CI's workspace clippy red since `05eea6ef`; CI's PostgreSQL script missing a
-    `#[path]`-included module; the pre-commit hook judging untracked files the commit does not hold; register
-    citations FND-10's move broke (now `check_backlog` is in the quick tier, which the hook runs); the outbox's
-    memory fallback sending without a delivery id (X3-9) and the killed-replica tests hanging when a pass ended
-    short of its kill point (X3-10), both found as a load-dependent failure of one test (2 of 32, then 1 of 64,
-    under 16 parallel jobs; 0 of 128 after).
-- **Verification of record** (Rust 1.100.0, PostgreSQL 16, `CARGO_PROFILE_DEV_DEBUG=0` as CI):
-  - at `fd2413d7`'s tree: the server crate, all features, 5262 of 5262 (nextest); every clippy command of
-    `ci.yml`'s clippy job, 14, each exiting 0. At `1adcaac5`'s tree: the rest of the workspace, all features, 2970 of
-    2970; CI's PostgreSQL script 15 targets and 38 modules each running at least one, exit 0 (run with
-    `PGSSLMODE` unset, relying on the new default); `scripts/ci/test_pre_commit.py` 9 of 9 at `aba83764`. The
-    preflight default tier was not run this round;
-  - preflight default tier at `fa65979e`, invocation `672aeded`, clean tree: all features 8178 of 8178 and no
-    default features 8146 of 8146, each by identity against its listing; 539 doctests; workspace clippy failed
-    there (fixed in `a2140519`, both commands exiting 0 after);
-  - after it, per change: the server crate 5243 of 5243 (`cd8d6514`'s tree, before doc and panic-path
-    rewrites whose tests ran after); CI's PostgreSQL script on `39bc8096`'s tree, 125 passed, 0 failed, every one of
-    its 15 targets and 33 modules running at least one (with `PGSSLMODE=disable`: the local server accepts
-    TLS and `statement_count` refuses it, see *Environment facts*); the in-repo TCK on debug builds against
-    echo-agent and the SUT, JSON-RPC, REST and WebSocket 21 of 21 and gRPC 20 of 20 (`2a6ecd19`); the book's
-    doctests 352 passed, 4 ignored; the client 1610 of 1610 and the types 905 of 905 (`6efc60be`; the types
-    906 of 906 at `28319443`); clippy on each changed crate under CI's feature sets;
-  - `cargo semver-checks` 0.51.0, all features, against crates.io 0.16.0: types, client, server, sdk, 202 checks
-    pass each, no semver update required (the additions are a variant of a `#[non_exhaustive]` enum each and one
-    method);
-  - mutation: the integrated diff `origin/main...b3442589` selects types 20, client 124, server 551, sdk 0,
-    discovery 0 (695). Graded here: the client's 124 (`local.py`, fingerprinted): 94 caught, 26 unviable each with a compile error in its log, 4 survived, closed in `ba6454ed` (two killed by new tests, each checked by applying it by hand; two equivalent, their condition removed); types 20 earlier (18 caught, 2 unviable). The server's 551 are for CI's incremental gate.
-- **Not verified here:** every workflow on GitHub (no run yet); Windows and macOS; `cargo-deny`; PostgreSQL other
-  than 16; the Java and Go TCK peers; the fuzz targets; the live-model and load tests (they need a model or a
-  release build); a rollback to 0.16.0 after the new release granted leases (unsupported).
-- **What is built of the plan:** `python3 docs/program/tools/plan_check.py . --next`, not this file.
+- **Done in this round, each commit's message carrying its failing-first evidence and mutants:** the evidence gates the
+  review found accepting empty, stale, other-platform or unviable evidence; the SSE parser's bounds and linear drain;
+  the stream cursor; delegated budgets; cancel and its hook; the after-acceptance signal; owed endings; leases fenced by
+  the claim; the push bound under DurableProduction; reservation before store; what a persistence failure does (X-10:
+  an update the store did not take stops the run and fails the task, an ending not stored is left owed); one
+  outbound-HTTP crate, `a2a-protocol-net`, for client and server (the copy check retired); one immutable mutation plan
+  per base and head; tests that accepted any outcome made to assert the contract; the server's upward dependency
+  cycles removed and the rest reviewed ([`program/evidence/11-complexity.md`](program/evidence/11-complexity.md)).
+- **Verification of record:** the default-tier preflight on the commit that last changed this file; its verdict is
+  `target/preflight/verdict.json` of that run, and the final report of the session names it. Per change, the commit
+  messages.
+- **Not verified here:** every workflow on GitHub; macOS and Windows; `cargo-semver-checks`, `cargo-hack` and
+  `cargo-deny` (not installed in the session image); the live-model, soak and readiness-bar tests (they need a model
+  server or a release build alone on the machine); PostgreSQL other than 16.
+- **Unverified on GitHub:** the commits carry the maintainer's author and one `Signed-off-by`, added by
+  `scripts/commit.sh` under the maintainer's rule in `CLAUDE.md`; they are not cryptographically signed. That the
+  sign-off certifies the change is the maintainer's to confirm.
 
 ### First, next
 
-1. A hosted run: a pull request with the `mutation-test` label, or `gh workflow run ci.yml --ref
-   claude/eager-knuth-smdpk4`. Commits are the maintainer's, one sign-off, not cryptographically signed.
-2. FND-13's hosted Accept checks; X2-25's `third-party-peer` job and X2-26's tests on the runners.
-3. ENG-07 steps 2 to 6 (lifecycle consolidation, as the maintainer's directive of 2026-11-29 frames it: no second
-   lifecycle framework); reconciling N1 to N7. (`scripts/preflight.sh` choosing the pinned toolchain itself: done
-   2026-12-02, R-029.) Then ENG-04c, FND-10 steps 2 to 5, ENG-08.
+1. The maintainer's decisions the register names (`needs_decision`): publishing `a2a-protocol-net` (X4-26; until it
+   is published, client and server cannot be); the outbox quota under DurableProduction (X4-4, ENG07-D17); the stall
+   on an outbox outage (X4-5, ENG07-D13); the cancel hook's contract (X4-11); a request fingerprint for idempotency
+   keys (X4-13); mutation budgets and resume (X4-14), the label policy and head or merge ref (X4-35); the EXCLUDED
+   reasons (X4-16); lease defaults and rollout (X4-32, ENG07-D16); retiring assurance volume (X4-18).
+2. A hosted run of the branch: a pull request with the `mutation-test` label, or a dispatched `ci.yml`. It owes the
+   measurements X4-14, X4-15 and X4-34 wait on, and X4-1's evidence manifest at the final SHA.
+3. `pin-project-lite` 0.2.18 in `Cargo.lock` is yanked (also on `origin/main`): update it.
+4. The shutdown refusal's two codes (X4-37's remains), then ENG-07 steps 4 and 6 to their end.
 
 ### Environment facts that still hold
 
