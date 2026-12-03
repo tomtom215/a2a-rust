@@ -251,6 +251,10 @@ impl RequestHandler {
                     "push config rejected the send, and rolling the task row back failed"
                 );
             }
+            // The row, the lease and the audit record were written: not a
+            // refusal before any work, whatever the refusal says (R-012). A
+            // continuation's config is refused before its save, and keeps it.
+            return Err(refused.after_acceptance());
         }
         Err(refused)
     }

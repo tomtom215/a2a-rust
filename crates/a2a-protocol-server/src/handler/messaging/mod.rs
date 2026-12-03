@@ -198,7 +198,10 @@ impl RequestHandler {
                             .await
                     }
                 }
-            }?;
+            }
+            // Committed: an error from here on follows work, and carries no
+            // proof of a refusal before it (R-012).
+            .map_err(crate::error::ServerError::after_acceptance)?;
             Ok(response)
         }
         .await;

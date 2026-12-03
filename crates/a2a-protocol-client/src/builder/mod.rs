@@ -786,6 +786,14 @@ impl ClientBuilder {
         self
     }
 
+    /// Sets [`ClientConfig::refusal_trust`]: which refusals prove that a
+    /// request was not accepted (R-012).
+    #[must_use]
+    pub const fn with_refusal_trust(mut self, trust: crate::RefusalTrust) -> Self {
+        self.config.refusal_trust = trust;
+        self
+    }
+
     /// Refuses a call that carries a credential to an `http://` or `ws://`
     /// endpoint on a host other than loopback, before sending it (spec
     /// §13.4: "Credentials SHOULD be transmitted only over encrypted

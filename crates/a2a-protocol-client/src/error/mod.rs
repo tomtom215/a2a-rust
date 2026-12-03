@@ -480,6 +480,8 @@ pub type ClientResult<T> = Result<T, ClientError>;
 mod acceptance;
 mod retry_after;
 
+pub use acceptance::RefusalTrust;
+
 pub(crate) use retry_after::parse_retry_after;
 #[cfg(test)]
 use retry_after::parse_retry_after_at;

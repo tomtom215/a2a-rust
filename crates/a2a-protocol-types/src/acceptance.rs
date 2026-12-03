@@ -100,6 +100,43 @@ pub fn without_mark(mut error: A2aError) -> A2aError {
     error
 }
 
+/// `error` without any detail a client reads as proof of no acceptance.
+///
+/// Those are the mark [`refused_before_work`] adds, a halt's
+/// ([`crate::halt::is_halted`]) and a refusal of idempotency keys
+/// ([`crate::idempotency::refuses_keys`]). Any other detail stays.
+///
+/// For an error raised once the request was accepted (R-012): one an
+/// interceptor's `after` hook, an executor's cancel hook, or the response
+/// phase of a send returns, which may carry a signal it took from another
+/// peer and which no longer says what this request did.
+#[must_use]
+pub fn without_refusal_signals(mut error: A2aError) -> A2aError {
+    let signal = |d: &serde_json::Value| {
+        d.get("@type").and_then(serde_json::Value::as_str) == Some(ERROR_INFO)
+            && d.get("domain").and_then(serde_json::Value::as_str) == Some(A2A_RUST_ERROR_DOMAIN)
+            && d.get("reason")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|r| {
+                    [
+                        NOT_ACCEPTED_REASON,
+                        crate::halt::HALTED_REASON,
+                        crate::idempotency::KEYS_UNSUPPORTED_REASON,
+                    ]
+                    .contains(&r)
+                })
+    };
+    error.data = match error.data.take() {
+        Some(serde_json::Value::Array(details)) => {
+            let kept: Vec<_> = details.into_iter().filter(|d| !signal(d)).collect();
+            (!kept.is_empty()).then_some(serde_json::Value::Array(kept))
+        }
+        Some(detail) if signal(&detail) => None,
+        other => other,
+    };
+    error
+}
+
 /// Whether `detail` is the typed detail of a refusal made before any work.
 #[must_use]
 pub fn is_not_accepted_detail(detail: &serde_json::Value) -> bool {
@@ -303,5 +340,33 @@ mod tests {
         ] {
             assert!(!body_says_not_accepted(&body), "{body}");
         }
+    }
+
+    /// R-012: after acceptance, none of the three signals is left, in a list
+    /// or alone, and every other detail stays.
+    #[test]
+    fn without_refusal_signals_drops_the_three_and_nothing_else() {
+        let other = serde_json::json!({ "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "1s" });
+        let keys = crate::idempotency::keys_unsupported("x").data.unwrap()[0].clone();
+        let all = A2aError::with_data(
+            crate::error::ErrorCode::UnsupportedOperation,
+            "x",
+            serde_json::json!([
+                not_accepted_detail(),
+                crate::halt::halted_detail(),
+                keys,
+                other
+            ]),
+        );
+        assert!(is_not_accepted(&all) && crate::halt::is_halted(&all));
+        assert!(crate::idempotency::refuses_keys(&all));
+        let left = without_refusal_signals(all);
+        assert_eq!(left.data, Some(serde_json::json!([other])));
+        for alone in [not_accepted_detail(), crate::halt::halted_detail()] {
+            let e = A2aError::with_data(crate::error::ErrorCode::InternalError, "x", alone);
+            assert_eq!(without_refusal_signals(e).data, None);
+        }
+        let plain = A2aError::internal("x");
+        assert_eq!(without_refusal_signals(plain.clone()).data, plain.data);
     }
 }

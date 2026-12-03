@@ -69,6 +69,14 @@ async fn start(
     answers: Vec<Result<(), A2aError>>,
     key: Option<&str>,
 ) -> (ClientResult<Delegation>, Vec<Message>) {
+    start_under(answers, key, crate::RefusalTrust::PeerMarked).await
+}
+
+async fn start_under(
+    answers: Vec<Result<(), A2aError>>,
+    key: Option<&str>,
+    trust: crate::RefusalTrust,
+) -> (ClientResult<Delegation>, Vec<Message>) {
     let sent = Arc::new(Mutex::new(Vec::new()));
     // A client that knows nothing of its agent: no card, no assertion.
     let client = Arc::new(
@@ -77,6 +85,7 @@ async fn start(
                 answers,
                 sent: Arc::clone(&sent),
             })
+            .with_refusal_trust(trust)
             .build()
             .unwrap(),
     );
@@ -129,4 +138,20 @@ async fn the_callers_key_is_never_taken_off_and_any_other_refusal_is_final() {
     let (started, sent) = start(vec![Err(untyped), Ok(())], None).await;
     assert!(started.is_err(), "only the typed refusal is resent");
     assert_eq!(sent.len(), 1);
+}
+
+/// R-012: under `RefusalTrust::LocalOnly` the typed refusal is the agent's
+/// word, so the start does not take its key off and send again: the
+/// refusal is returned, after one send.
+#[tokio::test]
+async fn under_local_only_a_refusal_of_the_key_is_final() {
+    let (started, sent) = start_under(
+        vec![Err(keys_unsupported("no keys")), Ok(())],
+        None,
+        crate::RefusalTrust::LocalOnly,
+    )
+    .await;
+    assert!(matches!(started, Err(ClientError::Protocol(ref e)) if idempotency::refuses_keys(e)));
+    assert_eq!(sent.len(), 1, "no unkeyed resend");
+    assert!(key_of(&sent[0]).is_some());
 }

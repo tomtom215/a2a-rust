@@ -273,6 +273,32 @@ impl ServerError {
         }
     }
 
+    /// This error for a request that was accepted (R-012): it no longer says
+    /// what this request did, so it carries nothing a client reads as proof
+    /// that the request was not accepted. An overload keeps its code and its
+    /// delay without the mark [`to_a2a_error`](Self::to_a2a_error) gives it,
+    /// a halt its code and text without its detail, and an A2A error loses
+    /// those details and the refusal of idempotency keys
+    /// ([`a2a_protocol_types::acceptance::without_refusal_signals`]); every
+    /// other detail stays.
+    ///
+    /// Applied where an error can follow acceptance: an interceptor's
+    /// `after` hook, the response phase of a send, a new task's inline push
+    /// config refused after its row was saved, and an executor's cancel
+    /// hook. An executor's own failure never reaches the caller as an error.
+    #[must_use]
+    pub(crate) fn after_acceptance(self) -> Self {
+        use a2a_protocol_types::acceptance::without_refusal_signals;
+        match self {
+            Self::Protocol(e) => Self::Protocol(without_refusal_signals(e)),
+            Self::Overloaded(msg) => {
+                Self::Protocol(A2aError::rate_limited(msg, OVERLOAD_RETRY_AFTER))
+            }
+            Self::Halted(msg) => Self::Protocol(A2aError::internal(format!("halted: {msg}"))),
+            other => other,
+        }
+    }
+
     /// The canonical status name (`google.rpc.Code`) the HTTP bindings put in
     /// an AIP-193 error body's `status`: the code the gRPC dispatcher sends
     /// for the same error.
@@ -419,6 +445,8 @@ pub type ServerResult<T> = Result<T, ServerError>;
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
+mod after_acceptance_tests;
 #[cfg(test)]
 mod label_tests;
 #[cfg(test)]

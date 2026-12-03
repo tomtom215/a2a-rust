@@ -260,7 +260,7 @@ impl Delegation {
         let mut this = match Self::start_keyed(Arc::clone(&client), params, added).await {
             Ok(this) => this,
             Err(e) => {
-                if e.proves_not_accepted() {
+                if e.proves_not_accepted_under(client.refusal_trust()) {
                     if let Some(grant) = budget {
                         grant.release();
                     }

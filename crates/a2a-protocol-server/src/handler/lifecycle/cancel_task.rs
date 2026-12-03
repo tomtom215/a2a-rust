@@ -129,7 +129,12 @@ impl RequestHandler {
                         self.event_queue_manager.writer_for_cancel(&task_id).await,
                         std::sync::Arc::new(asked),
                     );
-                    writer.cancel_with(self.executor.as_ref(), &ctx).await?;
+                    // The token is fired and the cancel recorded: the hook's
+                    // error follows work, and proves no refusal before it (R-012).
+                    writer
+                        .cancel_with(self.executor.as_ref(), &ctx)
+                        .await
+                        .map_err(|e| crate::error::ServerError::from(e).after_acceptance())?;
 
                     // Re-read the task to narrow the TOCTOU window: if the background
                     // processor completed/failed the task between our initial check and

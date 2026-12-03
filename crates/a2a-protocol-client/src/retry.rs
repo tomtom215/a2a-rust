@@ -324,8 +324,11 @@ pub(crate) fn carries_idempotency_key(
 /// bare 503 (2026-11-26), `Timeout`, connection errors, and `502`/`504` (a
 /// gateway may already have forwarded the request to a backend that
 /// processed it). A halt is never retried at all ([`ClientError::is_halted`]).
-fn safe_to_retry_non_idempotent(error: &ClientError) -> bool {
-    error.proves_not_accepted()
+///
+/// Under [`RefusalTrust::LocalOnly`](crate::RefusalTrust::LocalOnly) a
+/// peer's marked refusal does not qualify (R-012).
+fn safe_to_retry_non_idempotent(error: &ClientError, trust: crate::RefusalTrust) -> bool {
+    error.proves_not_accepted_under(trust)
 }
 
 /// Computes the delay before the next retry: the server's `Retry-After` (from
@@ -375,6 +378,8 @@ pub(crate) struct RetryTransport {
     /// caller asserting it. Never assumed: an unkeyed peer is the default,
     /// because the cost of being wrong is a duplicated task.
     peer_honours_idempotency: bool,
+    /// Which refusals let a non-idempotent call be sent again (R-012).
+    refusal_trust: crate::RefusalTrust,
     /// The policy's budget with its balance.
     ledger: Option<budget::Ledger>,
     /// The pool's budget for this client's origin, shared by every client of
@@ -390,6 +395,7 @@ impl RetryTransport {
             inner,
             policy,
             peer_honours_idempotency: false,
+            refusal_trust: crate::RefusalTrust::PeerMarked,
             ledger,
             shared: None,
         }
@@ -475,6 +481,12 @@ impl RetryTransport {
         self.peer_honours_idempotency = honours;
         self
     }
+
+    /// Which refusals let a non-idempotent call be sent again.
+    pub(crate) const fn with_refusal_trust(mut self, trust: crate::RefusalTrust) -> Self {
+        self.refusal_trust = trust;
+        self
+    }
 }
 
 impl Transport for RetryTransport {
@@ -516,7 +528,7 @@ impl Transport for RetryTransport {
             // avoiding deep-clone of the serde_json::Value tree on every retry.
             let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
             let started = Instant::now();
-            let mut history = History::new(method);
+            let mut history = History::new(method, self.refusal_trust);
             self.call_made();
 
             for attempt in 0..=self.policy.max_retries {
@@ -550,7 +562,9 @@ impl Transport for RetryTransport {
                     // whose outcome is ambiguous (a timeout the server may have
                     // already processed).
                     Err(e)
-                        if e.is_retryable() && (idempotent || safe_to_retry_non_idempotent(&e)) =>
+                        if e.is_retryable()
+                            && (idempotent
+                                || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
                     {
                         trace_warn!(method, attempt, error = %e, "transient error, will retry");
                         history.retrying_after(&e);
@@ -581,7 +595,7 @@ impl Transport for RetryTransport {
             // avoiding deep-clone of the serde_json::Value tree on every retry.
             let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
             let started = Instant::now();
-            let mut history = History::new(method);
+            let mut history = History::new(method, self.refusal_trust);
             self.call_made();
 
             for attempt in 0..=self.policy.max_retries {
@@ -616,7 +630,9 @@ impl Transport for RetryTransport {
                     // (SendStreamingMessage) are only retried when the server
                     // rejected the request up front (429/503).
                     Err(e)
-                        if e.is_retryable() && (idempotent || safe_to_retry_non_idempotent(&e)) =>
+                        if e.is_retryable()
+                            && (idempotent
+                                || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
                     {
                         trace_warn!(method, attempt, error = %e, "transient error, will retry");
                         history.retrying_after(&e);
@@ -640,20 +656,22 @@ impl Transport for RetryTransport {
 /// methods are returned as they were.
 struct History {
     tracked: bool,
+    trust: crate::RefusalTrust,
     earlier: Option<ClientError>,
 }
 
 impl History {
-    fn new(method: &str) -> Self {
+    fn new(method: &str, trust: crate::RefusalTrust) -> Self {
         Self {
             tracked: !is_idempotent_method(method),
+            trust,
             earlier: None,
         }
     }
 
     /// Notes an attempt that failed and is to be retried.
     fn retrying_after(&mut self, e: &ClientError) {
-        if self.tracked && self.earlier.is_none() && !safe_to_retry_non_idempotent(e) {
+        if self.tracked && self.earlier.is_none() && !safe_to_retry_non_idempotent(e, self.trust) {
             self.earlier = Some(crate::token_provider::flight::replicate(e));
         }
     }
@@ -1672,20 +1690,37 @@ mod tests {
             "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
         } })
         .to_string();
-        assert!(safe_to_retry_non_idempotent(&delayed(429, &mark)));
-        assert!(safe_to_retry_non_idempotent(&delayed(503, &mark)));
+        assert!(safe_to_retry_non_idempotent(
+            &delayed(429, &mark),
+            crate::RefusalTrust::PeerMarked
+        ));
+        assert!(safe_to_retry_non_idempotent(
+            &delayed(503, &mark),
+            crate::RefusalTrust::PeerMarked
+        ));
         for hint in [mk(429), mk(503), delayed(429, ""), delayed(503, "")] {
-            assert!(!safe_to_retry_non_idempotent(&hint), "{hint:?}");
+            assert!(
+                !safe_to_retry_non_idempotent(&hint, crate::RefusalTrust::PeerMarked),
+                "{hint:?}"
+            );
         }
         // Ambiguous: the server may already have processed the request.
-        assert!(!safe_to_retry_non_idempotent(&mk(502)));
-        assert!(!safe_to_retry_non_idempotent(&mk(504)));
-        assert!(!safe_to_retry_non_idempotent(&ClientError::Timeout(
-            "t".into()
-        )));
-        assert!(!safe_to_retry_non_idempotent(&ClientError::HttpClient(
-            "reset".into()
-        )));
+        assert!(!safe_to_retry_non_idempotent(
+            &mk(502),
+            crate::RefusalTrust::PeerMarked
+        ));
+        assert!(!safe_to_retry_non_idempotent(
+            &mk(504),
+            crate::RefusalTrust::PeerMarked
+        ));
+        assert!(!safe_to_retry_non_idempotent(
+            &ClientError::Timeout("t".into()),
+            crate::RefusalTrust::PeerMarked
+        ));
+        assert!(!safe_to_retry_non_idempotent(
+            &ClientError::HttpClient("reset".into()),
+            crate::RefusalTrust::PeerMarked
+        ));
     }
 
     /// A non-idempotent method (`SendMessage`) that fails with an ambiguous
@@ -1909,6 +1944,38 @@ mod tests {
                 .await;
             assert_eq!(result.is_ok(), calls_made == 2, "{result:?}");
             assert_eq!(calls.load(Ordering::SeqCst), calls_made, "{retry_after:?}");
+        }
+    }
+
+    /// R-012: under `RefusalTrust::LocalOnly` a marked 503 is the peer's
+    /// word, so a non-idempotent call is not sent again after it; an
+    /// idempotent one still is.
+    #[tokio::test]
+    async fn local_only_does_not_resend_a_send_after_a_marked_refusal() {
+        let mark = serde_json::json!({ "error": {
+            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        } })
+        .to_string();
+        for (method, calls_made) in [("SendMessage", 1), ("GetTask", 2)] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let inner = Fail503 {
+                remaining: Arc::new(AtomicUsize::new(1)),
+                calls: Arc::clone(&calls),
+                retry_after: Some(Duration::from_millis(1)),
+                body: mark.clone(),
+            };
+            let transport = RetryTransport::new(
+                Box::new(inner),
+                RetryPolicy::default()
+                    .with_initial_backoff(Duration::from_millis(1))
+                    .with_max_retries(3),
+            )
+            .with_refusal_trust(crate::RefusalTrust::LocalOnly);
+            let result = transport
+                .send_request(method, serde_json::Value::Null, &HashMap::new())
+                .await;
+            assert_eq!(result.is_ok(), calls_made == 2, "{method}: {result:?}");
+            assert_eq!(calls.load(Ordering::SeqCst), calls_made, "{method}");
         }
     }
 

@@ -121,6 +121,14 @@ struct After {
 const OWNER: &str = "supervisor";
 
 async fn start_failing(make: fn() -> ClientError, mode: Settle) -> After {
+    start_failing_under(make, mode, crate::RefusalTrust::PeerMarked).await
+}
+
+async fn start_failing_under(
+    make: fn() -> ClientError,
+    mode: Settle,
+    trust: crate::RefusalTrust,
+) -> After {
     let sends = Arc::new(AtomicUsize::new(0));
     let client = Arc::new(
         ClientBuilder::new("http://stub.invalid")
@@ -128,6 +136,7 @@ async fn start_failing(make: fn() -> ClientError, mode: Settle) -> After {
                 make,
                 sends: Arc::clone(&sends),
             })
+            .with_refusal_trust(trust)
             .build()
             .unwrap(),
     );
@@ -297,6 +306,28 @@ async fn refusals_made_before_processing_return_the_grant() {
         retry_after: None,
     };
     assert_refused(&start_failing(open, Settle::Accept).await);
+}
+
+/// R-012: under `RefusalTrust::LocalOnly` a peer's marked refusal is the
+/// peer's word, not proof: the grant stays reserved and the record open. A
+/// refusal the client made itself, an open circuit, still returns the grant.
+#[tokio::test(start_paused = true)]
+async fn under_local_only_a_peers_marked_refusal_keeps_the_grant() {
+    let local = crate::RefusalTrust::LocalOnly;
+    let peer: [fn() -> ClientError; 4] = [
+        || marked(429, None),
+        || marked(503, Some(Duration::from_secs(1))),
+        || a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
+        || a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
+    ];
+    for make in peer {
+        assert_ambiguous(&start_failing_under(make, Settle::Accept, local).await);
+    }
+    let open = || ClientError::CircuitOpen {
+        origin: "http://agent".into(),
+        retry_after: None,
+    };
+    assert_refused(&start_failing_under(open, Settle::Accept, local).await);
 }
 
 /// The 2026-11-28 review: a retry hint alone says "try later", not "nothing

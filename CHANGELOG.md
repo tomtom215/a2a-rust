@@ -47,6 +47,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ClientBuilder::with_refusal_trust(RefusalTrust::LocalOnly)`** (and
+  `ClientConfig::refusal_trust`, `A2aClient::refusal_trust`,
+  `ClientError::proves_not_accepted_under`), R-012. A peer's refusal that
+  says on the wire it was made before any work (this SDK's mark, its typed
+  refusals of idempotency keys and of a halted job or tenant) is the peer's
+  assertion. Under `LocalOnly` only a refusal this client made before sending
+  is proof: the retry policy does not resend a non-idempotent call after a
+  peer's marked refusal, a delegation keeps its budget reservation and its
+  journal record open after one, and a delegation does not resend unkeyed
+  after a refusal of its key. The default, `PeerMarked`, is the behaviour
+  before.
 - **`SseParser::with_max_queued_bytes(n)`** bounds the bytes of text (data,
   event type and event ID) the parser's frame queue holds, beside
   `with_max_queued_frames`; see *Fixed*.
@@ -284,6 +295,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2026-11-19 on that stale baseline (`docs/official-tck-findings.md` §27).
 
 ### Fixed
+
+- **An error that follows the acceptance of a request no longer says it was
+  refused before any work** (R-012). An interceptor's `after` hook, an
+  executor's cancel hook and the response phase of a send could return an
+  error carrying this SDK's mark of a refusal before any work, a halt's
+  detail or a refusal of idempotency keys (one taken from another peer, say),
+  and a new task's inline push config refused at the server's cap after the
+  task row was saved carried the mark; a client of this SDK read each as
+  proof that nothing was done, resent a non-idempotent send, and returned a
+  delegation's budget. The server now strips those signals from each
+  (`ServerError::after_acceptance`, `acceptance::without_refusal_signals` in
+  the types crate). **Behaviour change:** those errors are now ambiguous to a
+  client; an overload in those places keeps its `RetryInfo` delay without
+  the mark. A refusal before any work, an interceptor's `before` hook's
+  included, is unchanged.
 
 - **A stream's resume cursor no longer passes an event it did not deliver**
   (R-010). `EventStream::last_event_id` moved to a frame's `id:` before the

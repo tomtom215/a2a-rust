@@ -39,10 +39,39 @@
 //! ([`a2a_protocol_types::acceptance`], on its server's overload, rate-limit,
 //! throttle and shutdown refusals) and its typed refusals of idempotency
 //! keys and of a halted job or tenant.
+//!
+//! Those wire refusals are a peer's assertion, trusted under the peer
+//! contract the maintainer approved on 2026-11-28: a peer of this SDK makes
+//! them before any work. The client cannot check that, so an application
+//! that must not duplicate work at any peer, or must not refund a budget on
+//! another party's word, takes [`RefusalTrust::LocalOnly`]
+//! (`ClientBuilder::with_refusal_trust`, R-012): only a refusal this client
+//! made before sending is then proof, for the retry layer's resend of a
+//! non-idempotent call, a delegation's refund and journal settlement, and a
+//! delegation's unkeyed resend after a refusal of its key.
 
 use a2a_protocol_types::{acceptance, halt, idempotency};
 
 use super::ClientError;
+
+/// Which refusals prove that a request was not accepted (R-012).
+///
+/// `#[non_exhaustive]`: a level added later does not break a `match`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum RefusalTrust {
+    /// A refusal this client made before sending, and a peer's refusal that
+    /// says on the wire it was made before any work (this SDK's mark, its
+    /// typed refusals of idempotency keys and of a halted job or tenant).
+    /// The default, and the behaviour before this setting existed.
+    #[default]
+    PeerMarked,
+    /// Only a refusal this client made before sending. A peer's marked
+    /// refusal is as ambiguous as any other error: a non-idempotent call is
+    /// not resent after it, a delegation keeps its reservation, and a
+    /// delegation does not resend unkeyed after a refusal of its key.
+    LocalOnly,
+}
 
 impl ClientError {
     /// Whether this error shows that the request was not accepted, so that
@@ -65,18 +94,44 @@ impl ClientError {
     /// accepted work: every HTTP status without the mark, `429` and a `503`
     /// naming a delay included, every A2A error code, a `RetryInfo` delay
     /// alone, a timeout, a lost connection, and an error after an ambiguous
-    /// attempt. See the [module documentation](self) for why.
+    /// attempt. Decision D-1 (`docs/decisions.md`) says why. The wire
+    /// refusals are trusted as the peer's assertion;
+    /// [`proves_not_accepted_under`](Self::proves_not_accepted_under) with
+    /// [`RefusalTrust::LocalOnly`] does not trust them.
     #[must_use]
     pub fn proves_not_accepted(&self) -> bool {
-        match self {
+        self.refused_locally() || self.refused_by_peer_before_work()
+    }
+
+    /// [`proves_not_accepted`](Self::proves_not_accepted), with the peer's
+    /// wire refusals counted only when `trust` is
+    /// [`RefusalTrust::PeerMarked`].
+    #[must_use]
+    pub fn proves_not_accepted_under(&self, trust: RefusalTrust) -> bool {
+        match trust {
+            RefusalTrust::PeerMarked => self.proves_not_accepted(),
+            RefusalTrust::LocalOnly => self.refused_locally(),
+        }
+    }
+
+    /// Refused by this client before anything was sent.
+    const fn refused_locally(&self) -> bool {
+        matches!(
+            self,
             Self::Config(_)
-            | Self::InvalidEndpoint(_)
-            | Self::CapabilityNotDeclared { .. }
-            | Self::InvalidAuthScheme(_)
-            | Self::InsecureWebhook(_)
-            | Self::InsecureTransport(_)
-            | Self::CircuitOpen { .. }
-            | Self::TooManyPendingRequests { .. } => true,
+                | Self::InvalidEndpoint(_)
+                | Self::CapabilityNotDeclared { .. }
+                | Self::InvalidAuthScheme(_)
+                | Self::InsecureWebhook(_)
+                | Self::InsecureTransport(_)
+                | Self::CircuitOpen { .. }
+                | Self::TooManyPendingRequests { .. }
+        )
+    }
+
+    /// A peer's refusal that says on the wire it was made before any work.
+    fn refused_by_peer_before_work(&self) -> bool {
+        match self {
             Self::UnexpectedStatus { body, .. } => acceptance::body_says_not_accepted(body),
             Self::Protocol(e) => {
                 acceptance::is_not_accepted(e) || idempotency::refuses_keys(e) || halt::is_halted(e)
@@ -161,6 +216,36 @@ mod tests {
         for e in &proven {
             assert!(e.proves_not_accepted(), "{e:?}");
         }
+    }
+
+    /// R-012: `LocalOnly` keeps the client's own refusals and drops every
+    /// peer's; `PeerMarked` is `proves_not_accepted`.
+    #[test]
+    fn local_only_trusts_only_the_clients_own_refusals() {
+        use super::RefusalTrust::{LocalOnly, PeerMarked};
+        let local = [
+            ClientError::Config("no".into()),
+            ClientError::CircuitOpen {
+                origin: "http://x".into(),
+                retry_after: None,
+            },
+            ClientError::TooManyPendingRequests { limit: 1 },
+        ];
+        let peer = [
+            marked_status(503),
+            a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
+            halted(),
+            a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
+        ];
+        for e in &local {
+            assert!(e.proves_not_accepted_under(LocalOnly), "{e:?}");
+            assert!(e.proves_not_accepted_under(PeerMarked), "{e:?}");
+        }
+        for e in &peer {
+            assert!(!e.proves_not_accepted_under(LocalOnly), "{e:?}");
+            assert!(e.proves_not_accepted_under(PeerMarked), "{e:?}");
+        }
+        assert_eq!(super::RefusalTrust::default(), PeerMarked);
     }
 
     /// The other column: what may have followed accepted work.

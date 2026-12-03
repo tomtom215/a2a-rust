@@ -311,6 +311,20 @@ pub struct ClientConfig {
     /// [`ClientError::InsecureWebhook`](crate::ClientError::InsecureWebhook).
     /// `http://` to `localhost`, `127.0.0.0/8` or `::1` is allowed either way.
     pub require_https_webhooks: bool,
+
+    /// Which refusals prove that a request was not accepted (R-012; default
+    /// [`RefusalTrust::PeerMarked`](crate::RefusalTrust::PeerMarked)).
+    ///
+    /// The default trusts a peer's refusal that says on the wire it was made
+    /// before any work, as a peer of this SDK makes it.
+    /// [`RefusalTrust::LocalOnly`](crate::RefusalTrust::LocalOnly) trusts only
+    /// refusals this client made before sending, for an application that must
+    /// not duplicate work, or return a delegation's budget, on a peer's word.
+    /// Under it the retry policy does not resend a non-idempotent call after a
+    /// peer's marked refusal, a [`Delegation`](crate::delegation::Delegation)
+    /// keeps its reservation and its journal record open after one, and a
+    /// delegation does not resend unkeyed after a refusal of its key.
+    pub refusal_trust: crate::RefusalTrust,
 }
 
 impl ClientConfig {
@@ -325,6 +339,13 @@ impl ClientConfig {
     #[must_use]
     pub const fn with_require_https_webhooks(mut self, on: bool) -> Self {
         self.require_https_webhooks = on;
+        self
+    }
+
+    /// Sets [`refusal_trust`](Self::refusal_trust).
+    #[must_use]
+    pub const fn with_refusal_trust(mut self, trust: crate::RefusalTrust) -> Self {
+        self.refusal_trust = trust;
         self
     }
 
@@ -354,6 +375,7 @@ impl ClientConfig {
             baggage: crate::BaggagePolicy::Off,
             propagators: crate::Propagators::from_env(),
             require_https_webhooks: false,
+            refusal_trust: crate::RefusalTrust::PeerMarked,
         }
     }
 }
@@ -382,6 +404,7 @@ impl Default for ClientConfig {
             baggage: crate::BaggagePolicy::Off,
             propagators: crate::Propagators::from_env(),
             require_https_webhooks: false,
+            refusal_trust: crate::RefusalTrust::PeerMarked,
         }
     }
 }
