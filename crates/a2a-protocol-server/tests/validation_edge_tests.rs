@@ -703,24 +703,24 @@ async fn custom_max_event_size() {
 
 #[tokio::test]
 async fn metrics_receives_callbacks() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
 
-    let counter = Arc::new(AtomicUsize::new(0));
+    let methods = Arc::new(Mutex::new(Vec::<String>::new()));
 
-    struct SharedCountingMetrics {
-        requests: Arc<AtomicUsize>,
+    struct RecordingMetrics {
+        requests: Arc<Mutex<Vec<String>>>,
     }
 
-    impl a2a_protocol_server::metrics::Metrics for SharedCountingMetrics {
-        fn on_request(&self, _method: &str) {
-            self.requests.fetch_add(1, Ordering::Relaxed);
+    impl a2a_protocol_server::metrics::Metrics for RecordingMetrics {
+        fn on_request(&self, method: &str) {
+            self.requests.lock().unwrap().push(method.to_owned());
         }
     }
 
     let handler = RequestHandlerBuilder::new(CompletingExecutor)
         .without_agent_card()
-        .with_metrics(SharedCountingMetrics {
-            requests: Arc::clone(&counter),
+        .with_metrics(RecordingMetrics {
+            requests: Arc::clone(&methods),
         })
         .build()
         .unwrap();
@@ -730,10 +730,11 @@ async fn metrics_receives_callbacks() {
         .await
         .unwrap();
 
-    // Metrics should have received at least one request callback
-    assert!(
-        counter.load(Ordering::Relaxed) > 0,
-        "metrics on_request should have been called at least once"
+    // One blocking send is one request, recorded under its method name.
+    assert_eq!(
+        *methods.lock().unwrap(),
+        vec!["SendMessage".to_owned()],
+        "metrics on_request should have been called once, for SendMessage"
     );
 }
 

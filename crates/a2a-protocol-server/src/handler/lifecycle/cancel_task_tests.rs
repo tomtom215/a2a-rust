@@ -124,9 +124,13 @@ async fn cancel_task_does_not_leak_event_queue() {
 
 #[tokio::test]
 async fn cancel_task_error_path_records_metrics() {
-    // Exercises the Err match arm (lines 114, 118) by triggering TaskNotFound.
+    // The Err match arm via TaskNotFound: one request, then one error under
+    // the method's label, and no response.
+    let metrics = RecordingMetrics::default();
+    let calls = std::sync::Arc::clone(&metrics.0);
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
+        .with_metrics(metrics)
         .build()
         .unwrap();
     let params = CancelTaskParams::new("nonexistent-for-metrics".to_owned());
@@ -135,7 +139,29 @@ async fn cancel_task_error_path_records_metrics() {
         matches!(result, Err(ServerError::TaskNotFound(_))),
         "expected TaskNotFound, got: {result:?}"
     );
-    // The error metrics path (on_error + on_latency) was exercised.
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["request CancelTask", "error CancelTask task_not_found"],
+    );
+}
+
+/// Records every request/response/error callback, in order.
+#[derive(Default)]
+struct RecordingMetrics(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::metrics::Metrics for RecordingMetrics {
+    fn on_request(&self, method: &str) {
+        self.0.lock().unwrap().push(format!("request {method}"));
+    }
+    fn on_response(&self, method: &str) {
+        self.0.lock().unwrap().push(format!("response {method}"));
+    }
+    fn on_error(&self, method: &str, error_kind: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("error {method} {error_kind}"));
+    }
 }
 
 /// The default `AgentExecutor::cancel` must make a WORKING task

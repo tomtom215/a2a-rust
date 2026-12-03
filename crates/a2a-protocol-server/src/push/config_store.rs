@@ -571,6 +571,19 @@ mod tests {
             result.is_ok(),
             "overwriting an existing config should not count toward the limit"
         );
+        // The overwrite replaced the value; it did not add a second config.
+        let stored = store.get("task-1", "c1").await.unwrap().expect("c1 kept");
+        assert_eq!(stored.url, "https://b.com");
+        assert_eq!(store.list("task-1").await.unwrap().len(), 1);
+        // The limit still holds for a new id.
+        let err = store
+            .set(make_config("task-1", Some("c2"), "https://c.com"))
+            .await
+            .expect_err("a new id is still refused at the per-task limit");
+        assert!(
+            format!("{err}").contains("push config limit exceeded"),
+            "got: {err}"
+        );
     }
 
     #[tokio::test]
@@ -613,6 +626,19 @@ mod tests {
         assert!(
             result.is_ok(),
             "overwriting should not count toward global limit"
+        );
+        // The overwrite replaced the value; it did not add a second config.
+        let stored = store.get("t1", "c1").await.unwrap().expect("c1 kept");
+        assert_eq!(stored.url, "https://b.com");
+        assert_eq!(store.count().await.unwrap(), Some(1));
+        // The limit still holds for a new id, on any task.
+        let err = store
+            .set(make_config("t2", Some("c2"), "https://c.com"))
+            .await
+            .expect_err("a new id is still refused at the global limit");
+        assert!(
+            format!("{err}").contains("global push config limit exceeded"),
+            "got: {err}"
         );
     }
 

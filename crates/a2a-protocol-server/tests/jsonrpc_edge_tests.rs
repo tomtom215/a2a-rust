@@ -336,7 +336,7 @@ async fn jsonrpc_missing_params_returns_error() {
 // ── OPTIONS request ─────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn jsonrpc_options_returns_204_or_200() {
+async fn jsonrpc_options_returns_204() {
     let addr = start_jsonrpc_server().await;
     let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http::<Full<Bytes>>();
@@ -349,9 +349,10 @@ async fn jsonrpc_options_returns_204_or_200() {
         .unwrap();
 
     let resp = client.request(req).await.unwrap();
-    assert!(
-        resp.status().as_u16() == 204 || resp.status().as_u16() == 200,
-        "OPTIONS should return 204 or 200"
+    assert_eq!(
+        resp.status().as_u16(),
+        204,
+        "OPTIONS answers 204 No Content"
     );
 }
 

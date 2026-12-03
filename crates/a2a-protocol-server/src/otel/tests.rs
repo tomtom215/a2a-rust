@@ -193,9 +193,10 @@ fn on_request_increments_counter() {
     let (metrics, reader) = metrics_with_reader();
     metrics.on_request("test/method");
     let rm = collect_metrics(&reader);
-    assert!(
-        find_sum_u64(&rm, "a2a.server.requests") > 0,
-        "request counter should be incremented"
+    assert_eq!(
+        find_sum_u64(&rm, "a2a.server.requests"),
+        1,
+        "one call adds exactly one to the request counter"
     );
 }
 
@@ -204,9 +205,10 @@ fn on_response_increments_counter() {
     let (metrics, reader) = metrics_with_reader();
     metrics.on_response("test/method");
     let rm = collect_metrics(&reader);
-    assert!(
-        find_sum_u64(&rm, "a2a.server.responses") > 0,
-        "response counter should be incremented"
+    assert_eq!(
+        find_sum_u64(&rm, "a2a.server.responses"),
+        1,
+        "one call adds exactly one to the response counter"
     );
 }
 
@@ -215,9 +217,10 @@ fn on_error_increments_counter() {
     let (metrics, reader) = metrics_with_reader();
     metrics.on_error("test/method", "timeout");
     let rm = collect_metrics(&reader);
-    assert!(
-        find_sum_u64(&rm, "a2a.server.errors") > 0,
-        "error counter should be incremented"
+    assert_eq!(
+        find_sum_u64(&rm, "a2a.server.errors"),
+        1,
+        "one call adds exactly one to the error counter"
     );
 }
 
@@ -274,14 +277,24 @@ fn on_connection_pool_stats_records_all_instruments() {
     });
     let rm = collect_metrics(&reader);
 
-    assert!(
-        find_sum_u64(&rm, "a2a.server.pool.created") > 0,
-        "pool.created counter should be incremented"
-    );
-    assert!(
-        find_sum_u64(&rm, "a2a.server.pool.closed") > 0,
-        "pool.closed counter should be incremented"
-    );
+    // The first report's totals are all new, so each counter adds the total.
+    assert_eq!(find_sum_u64(&rm, "a2a.server.pool.created"), 42);
+    assert_eq!(find_sum_u64(&rm, "a2a.server.pool.closed"), 3);
+    // The gauges hold the report's current values.
+    assert_eq!(find_gauge_u64(&rm, "a2a.server.pool.active"), Some(5));
+    assert_eq!(find_gauge_u64(&rm, "a2a.server.pool.idle"), Some(10));
+}
+
+/// The summed value of the U64 gauge `name`, or `None` if it was not exported.
+fn find_gauge_u64(rm: &ResourceMetrics, name: &str) -> Option<u64> {
+    rm.scope_metrics()
+        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
+        .find_map(|metric| match metric.data() {
+            AggregatedMetrics::U64(MetricData::Gauge(gauge)) if metric.name() == name => {
+                Some(gauge.data_points().map(GaugeDataPoint::value).sum())
+            }
+            _ => None,
+        })
 }
 
 // ── Real-meter assertions ────────────────────────────────────────────────────

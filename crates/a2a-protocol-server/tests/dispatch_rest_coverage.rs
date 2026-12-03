@@ -873,7 +873,7 @@ async fn subscribe_existing_task_returns_sse() {
 // ══════════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
-async fn cancel_existing_task() {
+async fn cancel_completed_task_is_not_cancelable() {
     let (addr, _handle) = start_rest_server().await;
     let client = http_client();
 
@@ -905,13 +905,17 @@ async fn cancel_existing_task() {
         .unwrap();
 
     let resp = client.request(req).await.expect("cancel");
-    // Completed tasks cannot be cancelled (TaskNotCancelable -> 409), but we exercise
-    // the handler path either way. The status will be 200, 400, or 409.
+    // SimpleExecutor completes the task before the blocking send answers, and
+    // a completed task cannot be cancelled: TaskNotCancelable, which the
+    // HTTP+JSON binding answers 400 since A2A v1.0.1 (not 409).
     let status = resp.status().as_u16();
-    assert!(
-        status == 200 || status == 400 || status == 409,
-        "cancel should return 200, 400, or 409, got {status}"
-    );
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("error body");
+    assert_eq!(status, 400, "body: {body}");
+    let reason = body["error"]["details"]
+        .as_array()
+        .and_then(|d| d.iter().find_map(|x| x["reason"].as_str()));
+    assert_eq!(reason, Some("TASK_NOT_CANCELABLE"), "body: {body}");
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
