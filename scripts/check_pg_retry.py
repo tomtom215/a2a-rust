@@ -180,8 +180,20 @@ def findings(src: str) -> list[tuple[int, str]]:
     return found
 
 
+def is_test_file(rel: str) -> bool:
+    """A test module's own file, by the crate's naming: `tests.rs`, or a file
+    or directory under `tests/`, or ending `_tests` (`lease/parked_tests.rs`,
+    `reaper/lapsed_tests/…`), each declared under `#[cfg(test)]`. Until
+    2026-12-03 only the first two were known, and the gate failed on test
+    files whose statements run on pools of their own."""
+    parts = rel.split("/")
+    stem = parts[-1].removesuffix(".rs")
+    return stem == "tests" or "tests" in parts[:-1] or any(
+        p.endswith("_tests") for p in parts[:-1] + [stem])
+
+
 def in_scope(rel: str, src: str) -> bool:
-    if rel.endswith("/tests.rs") or "/tests/" in rel:
+    if is_test_file(rel):
         return False
     if not STATEMENTS_IN_FILE.search(blank(src)):
         return False
@@ -252,6 +264,14 @@ SCOPE_CASES = [
      "/// Use `PostgresLeaseStore` across hosts.\nfn f(p: &SqlitePool) { sqlx::query(\"\").execute(p); }",
      False),
     ("a postgres path", "src/store/postgres.rs", "fn f() { sqlx::query(\"\"); }", True),
+    ("a test file ending _tests", "src/handler/lease/upgrade_postgres_tests.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a file under a _tests directory", "src/reaper/lapsed_tests/persistent/killed/outbox.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a tests.rs and a tests directory", "src/store/lease/tests/fenced.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a name that only contains tests", "src/store/postgres_attestsx.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", True),
 ]
 
 

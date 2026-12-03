@@ -35,9 +35,8 @@ pub(super) async fn unless_ended(
         ClaimedTasks::Plain => TASK_ENDED_PLAIN_SQL,
         ClaimedTasks::Tenant => TASK_ENDED_TENANT_SQL,
     };
-    let mut tx = store
-        .pool
-        .begin()
+    // Retried: a transaction that did not begin did nothing.
+    let mut tx = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || store.pool.begin())
         .await
         .map_err(|e| failed("release", &e))?;
     let claim: Option<(String, String)> = sqlx::query_as(LOCK_CLAIM_SQL)

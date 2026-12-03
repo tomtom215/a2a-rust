@@ -123,14 +123,18 @@ impl LeaseStore for PostgresLeaseStore {
         generation: u64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
-            // Retry-safe: a second run deletes nothing the first did not.
-            let done = sqlx::query(RELEASE_FENCED_SQL)
-                .bind(tenant)
-                .bind(task)
-                .bind(i64::try_from(generation).unwrap_or(i64::MAX))
-                .execute(&self.pool)
-                .await
-                .map_err(|e| failed("release", &e))?;
+            // Retried: a second run deletes nothing the first did not. Its
+            // answer can then be `false` for a row the first deleted; the
+            // watcher that calls this does not read it.
+            let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                sqlx::query(RELEASE_FENCED_SQL)
+                    .bind(tenant)
+                    .bind(task)
+                    .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(|e| failed("release", &e))?;
             Ok(done.rows_affected() > 0)
         })
     }

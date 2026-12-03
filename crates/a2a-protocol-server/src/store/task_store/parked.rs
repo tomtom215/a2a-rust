@@ -95,37 +95,6 @@ fn bound(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(i64::MAX)
 }
 
-/// A page from a `tasks` or `tenant_tasks` table of SQLite.
-#[cfg(feature = "sqlite")]
-pub async fn sqlite(
-    pool: &sqlx::SqlitePool,
-    partitioned: bool,
-    after: Option<&ParkedTask>,
-    limit: usize,
-) -> Result<Vec<ParkedTask>, sqlx::Error> {
-    let question = |_: usize| "?".to_owned();
-    let (partition, id) = after.map_or(("", ""), |a| (a.partition.as_str(), a.task_id.as_str()));
-    if partitioned {
-        let sql = tenant_sql(|n| format!("?{n}"));
-        return sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(partition)
-            .bind(id)
-            .bind(bound(limit))
-            .fetch_all(pool)
-            .await
-            .map(rows);
-    }
-    if !partition.is_empty() {
-        return Ok(Vec::new());
-    }
-    sqlx::query_as(sqlx::AssertSqlSafe(plain_sql(question)))
-        .bind(id)
-        .bind(bound(limit))
-        .fetch_all(pool)
-        .await
-        .map(rows)
-}
-
 /// A page from a `tasks` or `tenant_tasks` table of PostgreSQL.
 #[cfg(feature = "postgres")]
 pub async fn postgres(
@@ -157,6 +126,14 @@ pub async fn postgres(
     .await
     .map(rows)
 }
+
+// The SQLite page is a module of its own, apart from the PostgreSQL one:
+// `scripts/check_pg_retry.py` reads a file at a time, and a SQLite pool's
+// statements are not PostgreSQL's.
+#[cfg(feature = "sqlite")]
+mod sqlite;
+#[cfg(feature = "sqlite")]
+pub use sqlite::sqlite;
 
 #[cfg(test)]
 #[path = "parked_tests.rs"]
