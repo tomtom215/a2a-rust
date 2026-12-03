@@ -345,6 +345,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the hook ran is answered as after acceptance, without a store's
   refused-before-work signal.
 
+- **The claim reaper keeps a task's claim until it knows its ending was
+  stored** (FUP-02). Failing a task its replica left running, or canceling a
+  parked task whose lease lapsed or whose work was halted, it released the
+  claim whenever the status write answered an error, and when it could not
+  read the task. The claim was the only record of the task: one still
+  running was never found again, and a write that had landed behind a lost
+  reply left a failed or canceled task whose ending was never logged or sent
+  to its webhooks. The reaper now reads its write back as `CancelTask` does,
+  one decision shared by the three: a write found stored is told at once,
+  and one it cannot settle keeps the claim, so the look after the claim is
+  stale ends the task or completes its ending. Its lease is deleted only
+  after the ending is known to be stored.
+
 - **The claim reaper changes only the lease grant it read** (R-032). Its
   commit point expired a parked task's lease by deadline alone, and its
   cleanup of a finished or missing task's lapsed lease deleted the row by

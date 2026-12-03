@@ -30,6 +30,7 @@ use crate::store::{InMemoryLeaseStore, LeaseStore, TaskStore};
 
 use super::super::Held;
 
+mod ambiguous_ending;
 mod backlog;
 mod finish;
 mod outbox;

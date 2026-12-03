@@ -167,7 +167,7 @@ impl Reaper {
             self.cancel_halted(tenant, task_id, &lost, claims.ttl).await
         })
         .await;
-        if ending == (Ending::Ended { owed: true }) {
+        if ending.keeps_claim() {
             held.keep_for_repair();
             drop(held);
         } else {

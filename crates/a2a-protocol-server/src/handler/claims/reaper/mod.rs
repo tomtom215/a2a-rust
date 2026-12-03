@@ -382,9 +382,12 @@ impl Reaper {
         let mut task = match self.task_store.get(&id).await {
             Ok(Some(task)) => task,
             Ok(None) => return (false, false),
+            // Unread, it is still owed: the claim stays, and the next look
+            // after it is stale reads it again (FUP-02). Released, it was the
+            // last record of a task nothing else would end.
             Err(_e) => {
-                trace_warn!(task_id, error = %_e, "abandoned task not read");
-                return (false, false);
+                trace_warn!(task_id, error = %_e, "abandoned task not read; its claim is kept");
+                return (false, true);
             }
         };
         if !matches!(task.status.state, TaskState::Submitted | TaskState::Working) {
@@ -397,10 +400,25 @@ impl Reaper {
         );
         task.status = status.clone();
         // The terminal-state rule refuses it if the task finished meanwhile,
-        // and the fence if a send took the claim over since.
-        if let Err(_e) = self.task_store.save_status_delta(&task).await {
-            trace_warn!(task_id, error = %_e, "abandoned task not ended");
-            return (false, false);
+        // and the fence if a send took the claim over since. Anything but a
+        // stored status keeps the claim (FUP-02): the next look after it is
+        // stale fails a task still running, or completes the ending of one
+        // that ended (`finish_ended`). Released, a write that landed behind
+        // a lost reply left a failed task whose ending no look found.
+        let written = self.task_store.save_status_delta(&task).await;
+        match crate::handler::event_processing::ending::ending_written(
+            &*self.task_store,
+            &task,
+            written,
+        )
+        .await
+        {
+            crate::handler::event_processing::ending::Written::Stored => {}
+            crate::handler::event_processing::ending::Written::NotStored(_e)
+            | crate::handler::event_processing::ending::Written::Unsettled(_e) => {
+                trace_warn!(task_id, error = %_e, "abandoned task not known to be ended; its claim is kept");
+                return (false, true);
+            }
         }
         trace_warn!(
             task_id,
@@ -424,6 +442,15 @@ impl Reaper {
     /// process that died: without this the row stayed until it was past the
     /// margin, and a `GetTask` carrying the lease extension went on renewing
     /// it meanwhile (audit H3, part b).
+    ///
+    /// By key, not fenced by grant: safe because both callers (`fail` and the
+    /// parked pass) call it only once `ending_written` says the terminal
+    /// status is stored, and no lease can be granted after that. A lease is
+    /// granted only by a send, in `commit`'s `start_lease`, under the send's
+    /// claim and after `read_under_claim` refused a terminal task; a terminal
+    /// status is never left. So the row deleted here is this task's last
+    /// lease or nothing (FUP-05). The lapsed pass, which releases a lease that
+    /// may be renewed under it, is fenced by grant (`release_lapsed`, R-032).
     async fn release_lease(&self, task_id: &str) {
         let Some(leases) = &self.leases else { return };
         if let Err(_e) = leases.release(&TenantContext::partition(), task_id).await {

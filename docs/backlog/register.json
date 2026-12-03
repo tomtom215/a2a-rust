@@ -9401,6 +9401,38 @@
   "note": "Found by ENG-07's lifecycle trace (a read-only trace, 2026-11-29); reproduced before the fix."
  },
  {
+  "id": "ENG07-D12",
+  "aliases": [],
+  "title": "The claim reaper released its claim when its terminal status write answered an error, or when it could not read the task: a task left running was never found again, and a write that had landed behind a lost reply left an ending nobody told",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/ending.rs",
+    "anchor": "pub async fn ending_written("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/ambiguous_ending.rs",
+    "name": "a_task_left_running_whose_failed_write_reply_is_lost_is_told"
+   }
+  },
+  "last_verified": {
+   "commit": "6fbf93f7",
+   "date": "2026-12-03",
+   "by": "its tests failing first with the reaper's callers at this commit (6 of 7; the seventh is a guard that passes before and after), on SQLite; the PostgreSQL variants run by scripts/run_postgres_suites.py"
+  },
+  "verification": "executed",
+  "note": "Raised by the outside review of e82bc9a0 (FUP-02). One decision, ending_written, now settles every ending write for CancelTask, Reaper::fail and the parked and halted passes; the reaper keeps its claim on anything but a stored status."
+ },
+ {
   "id": "X3-8",
   "aliases": [],
   "title": "scripts/run_postgres_suites.py named a #[path]-included test file by its file name (store::task_store::parked_tests), so its filter matched nothing and the PostgreSQL job refused it as running no test",
@@ -9720,7 +9752,7 @@
    "by": "its test failing first (the new owner's grant was released); the generation contract on the in-memory, SQLite and PostgreSQL stores; the migration tests on both SQL stores"
   },
   "verification": "executed",
-  "note": "Approved 2026-11-29. Every grant has a store-raised generation and a turn's end deletes only its own (one conditional DELETE); the ownership flag stays as an early exit. Migration: a column and a counter on SQLite and PostgreSQL, qualified for existing rows, an interrupted migration, concurrent opens and rollback. Limitation, pinned by a test and in ADR 0020: a takeover by a replica of the release before is not fenced during a rolling upgrade."
+  "note": "Approved 2026-11-29. Every grant has a store-raised generation and a turn's end deletes only its own (one conditional DELETE); the ownership flag stays as an early exit. Migration: a column and a counter on SQLite and PostgreSQL, qualified for existing rows, an interrupted migration, concurrent opens and rollback. Limitation, pinned by a test and in ADR 0020: a takeover by a replica of the release before is not fenced during a rolling upgrade. 2026-12-03 (FUP-05): the claim reaper's own release, Reaper::release_lease, still deletes by key; it is now called only once the reaper's terminal status is known to be stored (ENG07-D12), and the lifecycle trace (E12, duplicate decision 9) gives why that deletes no lease a turn that can still run holds: a lease is granted only by a send holding the task's claim, which refuses a task already ended (read_under_claim) before the grant. Argued from the code, not model-checked."
  },
  {
   "id": "ENG07-D9",

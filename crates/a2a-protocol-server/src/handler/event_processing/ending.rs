@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Telling a task's webhooks and its log that it ended, from a path with no
-//! background processor to do it: the claim reaper, and a `CancelTask` of a
-//! task no turn is running (COR-02, register E-F25 and X-11).
+//! Storing a task's ending, and telling its webhooks and its log that it
+//! ended, from a path with no background processor to do it: the claim
+//! reaper, and a `CancelTask` of a task no turn is running (COR-02, register
+//! E-F25 and X-11).
 
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::task::TaskId;
+use a2a_protocol_types::task::{Task, TaskId, TaskStatus};
 
 use crate::handler::PushLanes;
 use crate::handler::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
-use crate::store::TaskStore;
+use crate::store::{TaskStore, TerminalStateConflict};
 
 /// Where an ending is announced.
 #[derive(Clone, Copy)]
@@ -23,6 +25,52 @@ pub struct EndingSinks<'a> {
     pub push_lanes: &'a PushLanes,
     pub limits: &'a HandlerLimits,
     pub metrics: &'a dyn Metrics,
+}
+
+/// What a write of a task's terminal status did, as far as its writer can
+/// tell (FUP-02).
+#[derive(Debug)]
+pub enum Written {
+    /// The status is stored: the write said so, or it returned an error and
+    /// the stored status carries this write's message.
+    Stored,
+    /// It is not stored, and the task has not ended (or is gone): nothing
+    /// is owed to the task by this write.
+    NotStored(A2aError),
+    /// It cannot be told: the task was ended by another writer, which may
+    /// not have told its ending, or could not be read back. Whatever records
+    /// that the ending may be owed (a claim) is kept.
+    Unsettled(A2aError),
+}
+
+/// Decides what `write`, the outcome of storing `ours` (a task whose new
+/// status is terminal), did. An error is not proof the write did not land:
+/// a reply lost after the commit is an error too. So the status is read
+/// back, and this write's is known by its message id, which is new to each
+/// ending these paths write.
+///
+/// The one decision `CancelTask`, `Reaper::fail` and the parked pass make
+/// after writing an ending. Until FUP-02 only `CancelTask` read back (R-008);
+/// the reaper's two paths released their claim on any error, and a write
+/// that had landed left a finished task whose ending no later look found.
+pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult<()>) -> Written {
+    let Err(error) = write else {
+        return Written::Stored;
+    };
+    if TerminalStateConflict::from_error(&error).is_some() {
+        return Written::Unsettled(error);
+    }
+    let id = |status: &TaskStatus| status.message.as_ref().map(|m| m.id.clone());
+    match store.get(&ours.id).await {
+        Ok(Some(stored))
+            if id(&stored.status).is_some() && id(&stored.status) == id(&ours.status) =>
+        {
+            Written::Stored
+        }
+        Ok(Some(stored)) if stored.status.state.is_terminal() => Written::Unsettled(error),
+        Ok(_) => Written::NotStored(error),
+        Err(_) => Written::Unsettled(error),
+    }
 }
 
 /// Records `event`, a stored task's ending, in the outbox, appends it to the

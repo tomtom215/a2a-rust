@@ -24,6 +24,9 @@ pub enum Fault {
     /// The status write lands and its answer is an error: a reply lost
     /// after the commit (R-008).
     StatusWriteLost,
+    /// The status write lands, its answer is an error, and the next task
+    /// read fails: a writer that cannot tell whether it wrote (FUP-02).
+    StatusWriteLostUnread,
     /// The status write fails and does not land.
     StatusWriteFails,
     /// Another writer's `Canceled` lands in the write's place, and the
@@ -83,6 +86,13 @@ impl TaskStore for Faulty {
         }
         if self.trips(Fault::StatusWriteFails) {
             return Box::pin(async { Err(down()) });
+        }
+        if self.trips(Fault::StatusWriteLostUnread) {
+            return Box::pin(async move {
+                self.inner.save_status_delta(t).await?;
+                *self.fault.lock().unwrap() = Some(Fault::TaskRead);
+                Err(down())
+            });
         }
         if self.trips(Fault::StatusWriteLost) {
             return Box::pin(async move {
@@ -187,5 +197,12 @@ impl TaskStore for Faulty {
         limit: usize,
     ) -> F<'a, Vec<RecordedEvent>> {
         self.inner.read_events(id, after, limit)
+    }
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> crate::store::ParkedPage<'a> {
+        self.inner.parked_tasks(after, limit)
     }
 }

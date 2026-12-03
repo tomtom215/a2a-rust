@@ -109,6 +109,17 @@ pub(super) enum Ending {
     Unresolved,
     /// Not now: a later pass reads it again.
     Later,
+    /// Its canceled status may have been stored: the claim is kept, as for
+    /// an ending not told (FUP-02).
+    Unsettled,
+}
+
+impl Ending {
+    /// Whether the claim stays, unrenewed, for a later look to complete
+    /// what may be owed.
+    pub(super) const fn keeps_claim(self) -> bool {
+        matches!(self, Self::Ended { owed: true } | Self::Unsettled)
+    }
 }
 
 /// Whether a lease lapsed at `deadline_ms` lapsed longer ago than
@@ -301,7 +312,7 @@ impl Reaper {
                 .await
         })
         .await;
-        if ending == (Ending::Ended { owed: true }) {
+        if ending.keeps_claim() {
             // Ended, and its ending not durable: the claim stays, unrenewed,
             // and a later pass completes the ending of the now finished task
             // (N05).

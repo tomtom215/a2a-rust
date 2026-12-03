@@ -129,9 +129,28 @@ impl Reaper {
             &ended.context_id,
             Some(cause),
         );
-        if let Err(_e) = self.task_store.save_status_delta(&ended).await {
-            trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not ended");
-            return Ending::Later;
+        // An error is not proof the write did not land (FUP-02). Not
+        // stored: the task is still parked behind its expired lease, which a
+        // later pass reads again. Unknown: the claim stays, as for an ending
+        // not told, and the look after it is stale completes the ending of
+        // the canceled task (`finish_ended`) or hands a parked one back.
+        let written = self.task_store.save_status_delta(&ended).await;
+        match crate::handler::event_processing::ending::ending_written(
+            &*self.task_store,
+            &ended,
+            written,
+        )
+        .await
+        {
+            crate::handler::event_processing::ending::Written::Stored => {}
+            crate::handler::event_processing::ending::Written::NotStored(_e) => {
+                trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not ended");
+                return Ending::Later;
+            }
+            crate::handler::event_processing::ending::Written::Unsettled(_e) => {
+                trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not known to be ended; its claim is kept");
+                return Ending::Unsettled;
+            }
         }
         trace_warn!(task_id = %id, cause = %cause, "ended the parked task: canceled");
         if cause == CancelCause::LeaseLapsed {

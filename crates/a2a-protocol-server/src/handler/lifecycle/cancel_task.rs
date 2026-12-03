@@ -16,6 +16,7 @@ use crate::request_context::RequestContext;
 
 use super::super::RequestHandler;
 use super::super::claims::{OwedEnding, OwedMarker, RemoteTurn, UnrecordedEnding};
+use super::super::event_processing::ending::Written;
 use super::super::helpers::{build_call_context, task_id_param};
 use super::super::messaging::terminal::TerminalTracking;
 
@@ -224,19 +225,25 @@ impl RequestHandler {
                             Some(marker) => marker.fenced(write).await,
                             None => write.await,
                         };
-                        if let Err(e) = written {
-                            if crate::store::TerminalStateConflict::from_error(&e).is_some() {
-                                // Ended by another writer: the marker stays.
+                        match crate::handler::event_processing::ending::ending_written(
+                            &*self.task_store,
+                            &updated,
+                            written,
+                        )
+                        .await
+                        {
+                            Written::Stored => {}
+                            Written::NotStored(e) => {
+                                self.drop_marker(marker).await;
+                                return Err(e.into());
+                            }
+                            // Ended by another writer: the marker stays.
+                            Written::Unsettled(e)
+                                if crate::store::TerminalStateConflict::from_error(&e).is_some() =>
+                            {
                                 return Err(ServerError::TaskNotCancelable(task_id));
                             }
-                            match self.status_landed(&task_id, &updated.status).await {
-                                Some(true) => {}
-                                Some(false) => {
-                                    self.drop_marker(marker).await;
-                                    return Err(e.into());
-                                }
-                                None => return Err(e.into()),
-                            }
+                            Written::Unsettled(e) => return Err(e.into()),
                         }
                         let remote = if runs_here {
                             None
@@ -330,27 +337,6 @@ impl RequestHandler {
     async fn drop_marker(&self, marker: Option<OwedEnding>) {
         if let Some(marker) = marker {
             marker.release().await;
-        }
-    }
-
-    /// After a status write that returned an error, whether it landed:
-    /// `Some(true)` when the stored status carries its message (the id is
-    /// new to each cancel), `Some(false)` when the task is not ended or is
-    /// gone, `None` when it was ended by another writer or cannot be read,
-    /// so its ending may be owed (R-008).
-    async fn status_landed(
-        &self,
-        task_id: &a2a_protocol_types::task::TaskId,
-        ours: &TaskStatus,
-    ) -> Option<bool> {
-        let id = |status: &TaskStatus| status.message.as_ref().map(|m| m.id.clone());
-        match self.task_store.get(task_id).await {
-            Ok(Some(stored)) if id(&stored.status).is_some() && id(&stored.status) == id(ours) => {
-                Some(true)
-            }
-            Ok(Some(stored)) if stored.status.state.is_terminal() => None,
-            Ok(_) => Some(false),
-            Err(_) => None,
         }
     }
 
