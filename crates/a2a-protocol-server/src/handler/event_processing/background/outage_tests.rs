@@ -27,31 +27,39 @@ use crate::store::{InMemoryTaskStore, RecordedEvent, TaskStore};
 type Fut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<T>> + Send + 'a>>;
 
 /// The budget each case gives a write.
-const RETRY: Duration = Duration::from_secs(1);
+pub(super) const RETRY: Duration = Duration::from_secs(1);
 
 /// An in-memory store that refuses every write as unavailable while `down`.
-struct Outage {
-    inner: InMemoryTaskStore,
+pub(super) struct Outage {
+    pub(super) inner: std::sync::Arc<dyn TaskStore>,
     down: AtomicBool,
     /// Refuse with an answer (an internal error) rather than as unavailable.
-    answers: AtomicBool,
+    pub(super) answers: AtomicBool,
     /// Writes refused so far.
     refused: AtomicUsize,
+    /// Refuse only the log's appends, as unavailable: the task itself is
+    /// still written.
+    appends_down: AtomicBool,
 }
 
 impl Outage {
-    async fn new() -> Self {
-        let inner = InMemoryTaskStore::new();
+    pub(super) async fn new() -> Self {
+        Self::over(std::sync::Arc::new(InMemoryTaskStore::new())).await
+    }
+
+    /// The same over `inner`, a real store, seeded with task `t` working.
+    pub(super) async fn over(inner: std::sync::Arc<dyn TaskStore>) -> Self {
         inner.save(&task(TaskState::Working)).await.expect("seed");
         Self {
             inner,
             down: AtomicBool::new(false),
             answers: AtomicBool::new(false),
             refused: AtomicUsize::new(0),
+            appends_down: AtomicBool::new(false),
         }
     }
 
-    fn set_down(&self, down: bool) {
+    pub(super) fn set_down(&self, down: bool) {
         self.down.store(down, Ordering::SeqCst);
     }
 
@@ -68,7 +76,7 @@ impl Outage {
         })
     }
 
-    async fn state(&self) -> TaskState {
+    pub(super) async fn state(&self) -> TaskState {
         self.inner
             .get(&TaskId::new("t"))
             .await
@@ -78,7 +86,7 @@ impl Outage {
             .state
     }
 
-    async fn logged(&self) -> Vec<u64> {
+    pub(super) async fn logged(&self) -> Vec<u64> {
         self.inner
             .read_events(&TaskId::new("t"), 0, 100)
             .await
@@ -115,6 +123,10 @@ impl TaskStore for Outage {
         seq: u64,
         event: &'a StreamResponse,
     ) -> Fut<'a, ()> {
+        if self.appends_down.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Box::pin(async { Err(A2aError::unavailable("the log is down")) });
+        }
         self.refuse()
             .unwrap_or_else(|| self.inner.append_event(id, seq, event))
     }
@@ -138,13 +150,13 @@ impl TaskStore for Outage {
 }
 
 /// The limits each case runs under, and the same with no write retried.
-fn limits() -> (HandlerLimits, HandlerLimits) {
+pub(super) fn limits() -> (HandlerLimits, HandlerLimits) {
     let limits = HandlerLimits::default().with_store_write_retry(RETRY);
     let down = limits.clone().with_store_write_retry(Duration::ZERO);
     (limits, down)
 }
 
-fn processor<'a>(
+pub(super) fn processor<'a>(
     id: &'a TaskId,
     store: &'a Outage,
     f: &'a Fixture,
@@ -287,6 +299,12 @@ async fn a_new_artifact_rides_out_a_blip_shorter_than_the_budget() {
 /// The breaker closes on the first write the store takes: an event after the
 /// outage gets the whole budget again, so a blip shorter than it is ridden
 /// out rather than losing the event.
+///
+/// The breaker is opened by a log append that gave up while the task's own
+/// write lands: a lost log entry leaves the stored task whole, so the run goes
+/// on (X-10). Until 2026-12-03 it was opened by a lost update, after which the
+/// run went on without it; such a loss now stops the run
+/// (`a_lost_update_stops_the_run_and_fails_the_task`).
 #[tokio::test(start_paused = true)]
 async fn a_write_that_lands_closes_the_breaker() {
     let f = Fixture::new(TaskState::Working).await;
@@ -296,9 +314,9 @@ async fn a_write_that_lands_closes_the_breaker() {
     let id = TaskId::new("t");
     let mut run = processor(&id, &store, &f, &limits, &down, &shutdown);
 
-    store.set_down(true);
-    run.handle(Ok(artifact(1))).await; // opens the breaker
-    store.set_down(false);
+    store.appends_down.store(true, Ordering::SeqCst);
+    run.handle(Ok(artifact(1))).await; // its log append gives up: opens the breaker
+    store.appends_down.store(false, Ordering::SeqCst);
     run.handle(Ok(artifact(2))).await; // lands: closes it
 
     // A blip of a third of the budget during the next event.
@@ -310,8 +328,9 @@ async fn a_write_that_lands_closes_the_breaker() {
     assert_eq!(
         store.logged().await,
         vec![2, 3],
-        "event 3 waited the blip out"
+        "event 1's entry is the log's gap; event 3 waited the blip out"
     );
+    assert!(!f.cancel.is_cancelled(), "a lost log entry stops nothing");
 }
 
 /// A shutdown during the outage: one more budget, then the ending is left

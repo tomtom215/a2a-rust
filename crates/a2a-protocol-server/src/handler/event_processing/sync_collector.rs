@@ -70,6 +70,9 @@ struct CollectState {
     /// store rules on it: a terminal event is logged after the ruling, and a
     /// refused one is replaced there by the stored verdict (ENG-07, D2).
     pending_terminal: Option<u64>,
+    /// The highest log position of an event this run folded: an ending it
+    /// writes itself goes past it (`append_ending_after`, X-10).
+    seen: u64,
 }
 
 impl CollectState {
@@ -83,6 +86,15 @@ impl CollectState {
             self.push_events.push(event.clone());
         }
     }
+}
+
+/// Whether `folded` failed because the store did not take a write: an error
+/// that is neither another writer's ending nor a lost claim (those are
+/// [`SyncCollector::unless_superseded`]'s).
+fn store_failed(folded: &ServerResult<()>) -> bool {
+    matches!(folded, Err(ServerError::Protocol(e))
+        if crate::store::TerminalStateConflict::from_error(e).is_none()
+            && crate::store::ClaimLost::from_error(e).is_none())
 }
 
 /// Restores an artifact to its pre-append state after a failed save.
@@ -365,6 +377,7 @@ impl SyncCollector {
             push_events: Vec::new(),
             cancel: self.executor_token(task_id).await,
             pending_terminal: None,
+            seen: 0,
         })
     }
 
@@ -489,7 +502,14 @@ impl SyncCollector {
     ) -> ServerResult<()> {
         // Its push notifications go out after the collection, so the event
         // is stored once this returns.
+        // Whether the event ends the task: a store failure on it leaves the
+        // ending owed, where one on an update stops the run (X-10).
+        let ends = event
+            .as_ref()
+            .is_ok_and(|e| crate::streaming::event_queue::carries_terminal_state(&e.event));
+        let update = event.is_ok();
         let seq = event.as_ref().ok().and_then(|e| e.seq);
+        state.seen = state.seen.max(seq.unwrap_or(0));
         let _applying = seq
             .zip(self.applied.as_deref())
             .map(|(seq, mark)| mark.applying(seq));
@@ -518,6 +538,7 @@ impl SyncCollector {
         // processor's do (`TaskStore::get_with_position`, audit register R69).
         let fold = self.process_event(event, task_id, state);
         let folded = crate::store::applied::scope_if(seq, fold);
+        let mut stored = false;
         let folded = match reservation {
             // Boxed, as in the background processor: the scope would hold the
             // whole fold inline.
@@ -541,12 +562,59 @@ impl SyncCollector {
                     }
                     _ => super::background::Fate::ByFold,
                 };
+                stored = matches!(fate, super::background::Fate::Stored);
                 let _ = reservation.settle(fate).await;
                 folded
             }
             None => folded.await,
         };
+        if update && !stored && store_failed(&folded) {
+            if ends {
+                // The ending is not known stored: the claim stays for the reaper.
+                super::note_ending_owed();
+            } else {
+                self.stop_unstored(task_id, state).await;
+            }
+        }
         self.unless_superseded(folded, task_id, state).await
+    }
+
+    /// The store did not take an update of the task, nor can it say it holds
+    /// it, after the whole `store_write_retry` (register X-10). The run stops:
+    /// what the executor emits next would build on a task the store does not
+    /// have. The executor is cancelled, and the task failed, stored, logged
+    /// and announced; when that write is not known stored either, its ending is
+    /// owed and the turn's claim kept for the reaper. The caller is still
+    /// answered with the store's error. Until 2026-12-03 nothing more of the
+    /// executor's events was stored and the task stayed in the state it was
+    /// in, its executor running on.
+    async fn stop_unstored(&self, task_id: &TaskId, state: &mut CollectState) {
+        trace_error!(
+            task_id = %task_id,
+            "sync collector: the task store did not take an update of the task; \
+             its run is stopped and the task failed"
+        );
+        if let Some(cancel) = &state.cancel {
+            cancel.cancel();
+        }
+        let ending = crate::handler::event_processing::failure_event(
+            &mut state.task,
+            &crate::handler::event_processing::end_status::FailReason::NotStored,
+        );
+        let saved = super::persisting(
+            self.limits.store_write_retry,
+            &*self.metrics,
+            crate::metrics::persistence_operation::FAILED_STATE,
+            || self.task_store.save_status_delta(&state.task),
+        )
+        .await;
+        match super::ending::ending_written(&*self.task_store, &state.task, saved).await {
+            super::ending::Written::Stored => {
+                state.saw_task_shaped_event = true;
+                self.end_here(task_id, &ending, None, state).await;
+            }
+            _ => super::note_ending_owed(),
+        }
     }
 
     /// Passes `folded` through, except a store refusal: the task was already
@@ -713,6 +781,16 @@ impl SyncCollector {
         } else {
             None
         };
+        // An outbox that did not durably take the ending's deliveries: the
+        // ending stays out of the log, which is what the reaper looks for, and
+        // the turn's claim is kept for it, as `Processor::announce` does (N06;
+        // until 2026-12-03 this path logged it, and the claim was released
+        // over webhooks nothing durably owed).
+        if recorded.as_ref().is_some_and(|r| !r.is_durable()) {
+            super::note_ending_owed();
+            state.record_for_push(self.push_sender.is_some(), ending);
+            return;
+        }
         match at {
             Some(seq) => {
                 let positioned = crate::streaming::StreamEvent::at(seq, ending.clone());
@@ -726,12 +804,13 @@ impl SyncCollector {
                 .await;
             }
             None => {
-                super::append_ending(
+                super::append_ending_after(
                     &*self.task_store,
                     task_id,
                     ending,
                     &*self.metrics,
                     self.limits.store_write_retry,
+                    state.seen,
                 )
                 .await;
             }
@@ -1046,12 +1125,25 @@ impl SyncCollector {
                     );
                 } else {
                     artifacts.push(update.artifact.clone());
-                    let delta = crate::store::ArtifactDelta::Pushed {
-                        index: artifacts.len() - 1,
-                    };
-                    self.task_store
-                        .save_artifact_delta(last_task, delta)
-                        .await?;
+                    let index = artifacts.len() - 1;
+                    let delta = crate::store::ArtifactDelta::Pushed { index };
+                    // Written again while the store is unavailable, and taken
+                    // back out of memory if it is not stored, as the background
+                    // processor's push is (until 2026-12-03 written once, and
+                    // kept in memory when it failed: X-10).
+                    if let Err(e) = super::persisting(
+                        self.limits.store_write_retry,
+                        &*self.metrics,
+                        crate::metrics::persistence_operation::ARTIFACT_PUSH,
+                        || self.task_store.save_artifact_delta(last_task, delta),
+                    )
+                    .await
+                    {
+                        if let Some(artifacts) = last_task.artifacts.as_mut() {
+                            artifacts.truncate(index);
+                        }
+                        return Err(ServerError::from(e));
+                    }
                     state.saw_task_shaped_event = true;
                     state.record_for_push(self.push_sender.is_some(), stream_resp);
                 }
@@ -3155,3 +3247,6 @@ mod ending_tests;
 #[cfg(test)]
 #[path = "sync_collector_reserve_tests.rs"]
 mod reserve_tests;
+#[cfg(test)]
+#[path = "sync_collector_store_failure_tests.rs"]
+mod store_failure_tests;

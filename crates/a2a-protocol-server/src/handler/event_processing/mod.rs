@@ -27,11 +27,15 @@ mod stale_reads;
 pub fn panic_failure(
     task: &mut a2a_protocol_types::task::Task,
 ) -> a2a_protocol_types::events::StreamResponse {
-    let status = end_status::failed_status(
-        &end_status::FailReason::Panicked,
-        &task.id,
-        &task.context_id,
-    );
+    failure_event(task, &end_status::FailReason::Panicked)
+}
+
+/// `task` failed for `reason`: its status set, and the event that says so.
+pub fn failure_event(
+    task: &mut a2a_protocol_types::task::Task,
+    reason: &end_status::FailReason<'_>,
+) -> a2a_protocol_types::events::StreamResponse {
+    let status = end_status::failed_status(reason, &task.id, &task.context_id);
     task.status = status.clone();
     a2a_protocol_types::events::StreamResponse::StatusUpdate(
         a2a_protocol_types::events::TaskStatusUpdateEvent::new(
@@ -205,6 +209,22 @@ pub async fn append_ending(
     metrics: &dyn crate::metrics::Metrics,
     retry: std::time::Duration,
 ) -> bool {
+    append_ending_after(task_store, task_id, event, metrics, retry, 0).await
+}
+
+/// [`append_ending`] at a position past `seen` too: the highest position the
+/// writer's run has seen. A position whose append gave up is a gap in the log
+/// that a live subscriber may have seen another event at, and an ending
+/// written into it would be one a subscriber resuming past it never reads
+/// (X-10, 2026-12-03).
+pub async fn append_ending_after(
+    task_store: &dyn crate::store::TaskStore,
+    task_id: &a2a_protocol_types::task::TaskId,
+    event: &a2a_protocol_types::events::StreamResponse,
+    metrics: &dyn crate::metrics::Metrics,
+    retry: std::time::Duration,
+    seen: u64,
+) -> bool {
     if !task_store.supports_event_log() {
         return true;
     }
@@ -220,7 +240,7 @@ pub async fn append_ending(
                 .and_then(|(_, position)| position)
                 .unwrap_or(0);
             task_store
-                .append_event(task_id, end.max(stored).saturating_add(1), event)
+                .append_event(task_id, end.max(stored).max(seen).saturating_add(1), event)
                 .await
         },
     )

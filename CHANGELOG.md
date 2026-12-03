@@ -321,6 +321,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An update the task store did not take stops the task's run and fails the
+  task** (register X-10, ENG-07). When the store refused a status or artifact
+  update, or could not say whether it took it, for the whole
+  `store_write_retry`, the run went on without the update: the executor's
+  later events were stored over a task that lacked it, and a later
+  `completed` could be stored for work the store did not hold. Now, on the
+  background path and the blocking path alike, the executor is cancelled,
+  nothing more of the run is written (an ending it still sends is reported
+  unconfirmed), and the task is ended `failed` with the message
+  *"An update of this task could not be stored, so the agent's work on it
+  was stopped."* (`end_status::NOT_STORED`), its failure class `transient`. What is still discarded is what was always discarded
+  by rule (an event the state machine refuses, such as an artifact with no
+  parts), and a log entry whose append gave up while the task's own write
+  landed: the stored task is whole and authoritative, and the log has a gap
+  at that position. An ending that is not stored is never dropped: one the
+  store could not reach is written again at the run's close (COR-01), and
+  one the store answered with an error, or a `failed` status that could not
+  be stored (after a lost update or an executor panic), is left owed, so the
+  turn's claim stays for the reaper (until now the claim was released over a
+  task nothing would end). On the blocking path a new artifact is now written
+  again while the store is unavailable, as every other write is, and an
+  ending whose deliveries the outbox did not durably take is left out of the
+  log and owed, as on the background path (N06).
 - **A cancel no turn runs tells its ending once, whatever its write answers**
   (R-008). `CancelTask` on a task no turn runs takes a claim row as the
   record that the task's ending is owed. It now takes it before the

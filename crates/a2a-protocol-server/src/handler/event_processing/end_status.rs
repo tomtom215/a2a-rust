@@ -37,7 +37,16 @@ pub enum FailReason<'a> {
     /// The queue carried an error, or the executor asked for a move the
     /// state machine refuses: no message, no class.
     Unexplained,
+    /// The store did not take one of the task's updates, so its run was
+    /// stopped rather than continued against a task the store does not hold
+    /// (register X-10): [`NOT_STORED`], class `transient`.
+    NotStored,
 }
+
+/// The message of a task whose run was stopped because the store did not take
+/// one of its updates. Which update, and the store's error, are logged.
+pub const NOT_STORED: &str =
+    "An update of this task could not be stored, so the agent's work on it was stopped.";
 
 /// The `failed` status for `reason`, its message (if any) addressed to the
 /// task.
@@ -51,6 +60,7 @@ pub fn failed_status(
         FailReason::Executor { error, class } => (error.to_string(), Some(*class)),
         FailReason::Panicked => (PANICKED.to_owned(), None),
         FailReason::Abandoned(why) => ((*why).to_owned(), Some(FailureClass::Transient)),
+        FailReason::NotStored => (NOT_STORED.to_owned(), Some(FailureClass::Transient)),
         FailReason::Unexplained => return status,
     };
     let mut note = Message::new(
@@ -115,5 +125,22 @@ mod tests {
                 assert_eq!(m.context_id.as_ref(), Some(&context));
             }
         }
+    }
+
+    /// X-10: a run stopped over an update the store did not take says so, is
+    /// transient (the same work may succeed once the store is back), and has a
+    /// message id of its own, by which `ending_written` knows its write.
+    #[test]
+    fn an_update_not_stored_says_so_and_is_transient() {
+        let (task, context) = (TaskId::new("t"), ContextId::new("c"));
+        let one = failed_status(&FailReason::NotStored, &task, &context);
+        let two = failed_status(&FailReason::NotStored, &task, &context);
+        assert_eq!(one.state, TaskState::Failed);
+        assert_eq!(
+            says(&one),
+            Some((NOT_STORED.to_owned(), Some(FailureClass::Transient)))
+        );
+        let id = |s: &TaskStatus| s.message.as_ref().map(|m| m.id.clone());
+        assert_ne!(id(&one), id(&two), "each write is known by its own id");
     }
 }

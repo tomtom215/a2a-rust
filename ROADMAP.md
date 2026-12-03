@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 302 rows: 81 open, 71 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 111 fixed, 1 stale. The 187 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 302 rows: 80 open, 71 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 112 fixed, 1 stale. The 186 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -115,7 +115,6 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `S3` (open): Fleet-wide inference quota and cost reservation with a declared overshoot bound
   - `SEC-14` (partial): Outbound webhook concurrency is now bounded per destination and overall, in front of any sender. There is still no per-caller quota, no per-destination rate, no URL verif
   - `W2-hostile-3` (partial): A finished task whose owner died is completed only after about three claim lifetimes
-  - `X-10` (open): A store outage longer than store_write_retry loses the event being written and can leave a task unfinished
 - **governance**
   - `BL-004` (decision): Decide: is a field a specification revision adds a minor or a patch addition
   - `BL-032` (maintainer-action): Register a2a-rust.dev so conduct@ and security@ addresses can be restored

@@ -533,7 +533,7 @@
   "title": "A store outage longer than store_write_retry loses the event being written and can leave a task unfinished",
   "area": "fleet-correctness",
   "severity_source": "unstated",
-  "status": "open",
+  "status": "fixed",
   "target": null,
   "needs_decision": false,
   "blocks": [],
@@ -545,16 +545,23 @@
    "CHANGELOG.md",
    "docs/audits/2026-11-11-external-review/findings.json",
    "crates/a2a-protocol-server/src/handler/limits/mod.rs",
-   "crates/a2a-protocol-server/src/handler/event_processing/background/state_machine.rs"
+   "crates/a2a-protocol-server/src/handler/event_processing/background/state_machine.rs",
+   "crates/a2a-protocol-server/src/handler/event_processing/background/outage_stops_tests.rs",
+   "crates/a2a-protocol-server/src/handler/event_processing/sync_collector_store_failure_tests.rs"
   ],
-  "closed_by": null,
-  "last_verified": {
-   "commit": "2058058d",
-   "date": "2026-11-25",
-   "by": "E06 sweep"
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/outage_stops_tests.rs",
+    "name": "a_lost_update_stops_the_run_and_fails_the_task"
+   }
   },
-  "note": "VERIFIED open at HEAD: persisting() gives up after store_write_retry (30 s), the status is reverted in memory and Outcome::StoreFailed returned; nothing re-queues it. Register README names it the row closest to blocking 0.16.0. Candidates recorded (neither built): a breaker after one write used the whole budget, and a direct store write of the failure (handoff:691-693). Aliases: KL-20, ROADMAP antipattern 7.",
-  "verification": "read-only"
+  "last_verified": {
+   "commit": "5dfe7bd7",
+   "date": "2026-12-03",
+   "by": "the tree of its fix, on 5dfe7bd7: its regression tests, each failing under a hand mutant, on memory, SQLite and PostgreSQL (the commit message has the output)"
+  },
+  "note": "The policy, decided by ENG-07 (2026-12-03). Discarded: an event the state machine refuses by rule, and a log entry whose append gave up while the task's own write landed (the stored task is whole; the log has a gap). Stopped: an update the store refused, or cannot say it took, after store_write_retry: the executor is cancelled, nothing more of the run is written, and the task is failed with end_status::NOT_STORED (background processor and blocking path alike). Recoverable: an ending the store could not reach is written again at close-out (COR-01); an ending the store answered with an error, and a failed status that could not be stored (after a lost update or a panic), are left owed, so the turn's claim stays for the reaper; an ending written by the run itself goes past every position it saw. Until then the run went on without the update (2026-11-25 sweep: VERIFIED open). Aliases: KL-20, ROADMAP antipattern 7.",
+  "verification": "executed"
  },
  {
   "id": "E-F25",
