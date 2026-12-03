@@ -386,6 +386,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the lapsed-lease pass already did (X2-20), and keep the claim until it is
   told.
 
+- **A lease grant is refused once the send's turn claim was taken over**
+  (FUP-05). A send reads its task under its claim and grants the lease after
+  it; one that stalled between the two past the claim's time to live woke
+  after another send had taken the claim over and granted its own lease, and
+  replaced it: a new generation and the stale deadline, so the newer turn's
+  release deleted nothing and the stale turn's release deleted the lease the
+  newer turn ran under. The SQLite and PostgreSQL lease stores now grant
+  under a turn's claim only while that claim holds, in the grant's own
+  statement (PostgreSQL locks the claim row `FOR SHARE`, so a takeover in
+  flight is waited for), and answer `ClaimLost`; the send is refused. They
+  can check only where the claims are in their database, as when built on
+  the task store's pool; a lease store elsewhere grants as before.
+  Compatibility: no schema or API change.
+
 - **The claim reaper changes only the lease grant it read** (R-032). Its
   commit point expired a parked task's lease by deadline alone, and its
   cleanup of a finished or missing task's lapsed lease deleted the row by

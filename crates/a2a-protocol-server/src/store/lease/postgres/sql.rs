@@ -80,6 +80,29 @@ pub(super) const GRANT_SQL: &str = concat!(
     RETURNING generation"
 );
 
+/// [`GRANT_SQL`] for a turn holding claim token `$4`: no row is written, and
+/// none is returned, unless that token still holds the claim on the task
+/// (FUP-05). The claim row is locked `FOR SHARE`, so a takeover's `UPDATE`
+/// of it waits for this grant to commit, and a takeover committed first is
+/// seen: the row is read again at its latest version and no longer matches.
+pub(super) const GRANT_CLAIMED_SQL: &str = concat!(
+    "WITH held AS (
+        SELECT 1 FROM a2a_task_claims WHERE token = $4 AND task_id = $2 FOR SHARE
+    )
+    INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation)
+    SELECT $1, $2, $3, ",
+    deadline_after!("$3::bigint"),
+    ", 2, nextval('a2a_lease_generation') FROM held
+    ON CONFLICT (tenant, task_id) DO UPDATE
+    SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms,
+        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation
+    RETURNING generation"
+);
+
+/// Whether the schema the pool reads keeps turn claims: the task store's,
+/// when the lease store shares its database, as it usually does.
+pub(super) const CLAIMS_HERE_SQL: &str = "SELECT to_regclass('a2a_task_claims') IS NOT NULL";
+
 /// The release of one grant: the row goes only while it is still that grant
 /// (`LeaseStore::release_fenced`).
 pub(super) const RELEASE_FENCED_SQL: &str =

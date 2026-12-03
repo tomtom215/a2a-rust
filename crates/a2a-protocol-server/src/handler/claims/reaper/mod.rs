@@ -353,8 +353,9 @@ impl Reaper {
     /// parked pass) call it only once `ending_written` says the terminal
     /// status is stored, and no lease can be granted after that. A lease is
     /// granted only by a send, in `commit`'s `start_lease`, under the send's
-    /// claim and after `read_under_claim` refused a terminal task; a terminal
-    /// status is never left. So the row deleted here is this task's last
+    /// claim and after `read_under_claim` refused a terminal task, and the SQL
+    /// lease stores refuse the grant itself unless that claim still holds
+    /// (FUP-05); a terminal status is never left. So the row deleted here is this task's last
     /// lease or nothing (FUP-05). The lapsed pass, which releases a lease that
     /// may be renewed under it, is fenced by grant (`release_lapsed`, R-032).
     async fn release_lease(&self, task_id: &str) {

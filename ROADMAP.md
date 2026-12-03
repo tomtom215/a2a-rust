@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 300 rows: 82 open, 68 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 111 fixed, 1 stale. The 185 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 301 rows: 82 open, 69 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 111 fixed, 1 stale. The 186 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -94,6 +94,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `WT-D-6` (open): Server and SDK crate READMEs: hidden "# " lines show on crates.io; SDK Quick Start has no dependency line or fn main
 - **eng07-lifecycle**
   - `ENG07-D13` (partial): Under DurableProduction an event whose push rows the outbox refused at reservation, or whose configs could not be read, was stored anyway: its deliveries were left to one attempt from memory or given up, and a stopped replica left a stored event no row owed
+  - `ENG07-D16` (partial): A lease grant was not fenced by the granting send's turn claim: a send that stalled past its claim's time to live after reading its task replaced the lease of the send that took the claim over
 - **fleet-correctness**
   - `B-10` (partial): Quiet WebSocket and gRPC streams still carry no traffic by default on either side, so an L7 load balancer's idle timeout (often 60 s) closes them. Turning keepalive on by
   - `B-12` (partial): The direct WebSocket dial is still tokio's sequential connect with no happy eyeballs and no TCP keepalive.

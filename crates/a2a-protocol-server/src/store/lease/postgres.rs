@@ -24,16 +24,20 @@ use super::{LapsedLeases, LeaseStore};
 mod sql;
 
 use sql::{
-    ADD_EXPIRED_SQL, ADD_GENERATION_SQL, ADD_KEY_VERSION_SQL, CREATE_GENERATION_SEQUENCE_SQL,
-    CREATE_INDEX_SQL, CREATE_PRE_PARTITION_INDEX_SQL, CREATE_TABLE_SQL, EXPIRE_GRANT_SQL,
-    EXPIRE_SQL, GRANT_SQL, LAPSED_AFTER_SQL, LAPSED_HEAD_SQL, LAPSED_MANY_SQL, LAPSED_SQL,
-    PRE_PARTITION_SQL, RELEASE_FENCED_SQL, RELEASE_LAPSED_SQL, RENEW_SQL, SWEEP_SQL,
+    ADD_EXPIRED_SQL, ADD_GENERATION_SQL, ADD_KEY_VERSION_SQL, CLAIMS_HERE_SQL,
+    CREATE_GENERATION_SEQUENCE_SQL, CREATE_INDEX_SQL, CREATE_PRE_PARTITION_INDEX_SQL,
+    CREATE_TABLE_SQL, EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL, LAPSED_AFTER_SQL,
+    LAPSED_HEAD_SQL, LAPSED_MANY_SQL, LAPSED_SQL, PRE_PARTITION_SQL, RELEASE_FENCED_SQL,
+    RELEASE_LAPSED_SQL, RENEW_SQL, SWEEP_SQL,
 };
 
 /// Leases in a PostgreSQL table, `a2a_leases`, created if absent.
 #[derive(Debug, Clone)]
 pub struct PostgresLeaseStore {
     pool: PgPool,
+    /// Whether the schema keeps turn claims, read once: grants are fenced
+    /// by the turn's claim only where they are.
+    claims_here: std::sync::Arc<tokio::sync::OnceCell<bool>>,
 }
 
 impl PostgresLeaseStore {
@@ -58,7 +62,28 @@ impl PostgresLeaseStore {
         )
         .await
         .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            claims_here: std::sync::Arc::default(),
+        })
+    }
+
+    /// The claim token a grant made now is fenced by: the turn's
+    /// (`claim::current_fence`), when this schema keeps the claims.
+    async fn grant_fence(&self) -> A2aResult<Option<String>> {
+        let Some(token) = crate::store::claim::current_fence() else {
+            return Ok(None);
+        };
+        let here = self
+            .claims_here
+            .get_or_try_init(|| async {
+                sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL)
+                    .fetch_one(&self.pool)
+                    .await
+            })
+            .await
+            .map_err(|e| failed("grant", &e))?;
+        Ok(here.then_some(token))
     }
 }
 
@@ -103,15 +128,37 @@ impl LeaseStore for PostgresLeaseStore {
         Box::pin(async move {
             // Checked, not retried: a second run after a renewal landed would set
             // the deadline back over it.
-            let generation: i64 = crate::store::pg_retry::checked(
-                sqlx::query_scalar(GRANT_SQL)
-                    .bind(tenant)
-                    .bind(task)
-                    .bind(ttl_ms)
-                    .fetch_one(&self.pool),
-            )
-            .await
+            let granted: Option<i64> = match self.grant_fence().await? {
+                Some(token) => {
+                    crate::store::pg_retry::checked(
+                        sqlx::query_scalar(GRANT_CLAIMED_SQL)
+                            .bind(tenant)
+                            .bind(task)
+                            .bind(ttl_ms)
+                            .bind(token)
+                            .fetch_optional(&self.pool),
+                    )
+                    .await
+                }
+                None => {
+                    crate::store::pg_retry::checked(
+                        sqlx::query_scalar(GRANT_SQL)
+                            .bind(tenant)
+                            .bind(task)
+                            .bind(ttl_ms)
+                            .fetch_optional(&self.pool),
+                    )
+                    .await
+                }
+            }
             .map_err(|e| failed("grant", &e))?;
+            // No row: the turn's claim was taken over (FUP-05).
+            let Some(generation) = granted else {
+                return Err(crate::store::claim::ClaimLost::new(
+                    a2a_protocol_types::task::TaskId::new(task),
+                )
+                .into());
+            };
             Ok(Some(u64::try_from(generation).unwrap_or(0)))
         })
     }

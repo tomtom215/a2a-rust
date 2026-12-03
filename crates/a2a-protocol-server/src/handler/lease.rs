@@ -163,8 +163,10 @@ impl RequestHandler {
     ///
     /// # Errors
     ///
-    /// [`ServerError::Internal`] when the store cannot be written: the send
-    /// is refused rather than run with a lease nobody could renew.
+    /// [`ServerError::Internal`] when the store cannot be written, or refused
+    /// the grant because the send's claim on the task was taken over since
+    /// the send read it (FUP-05): the send is refused rather than run with a
+    /// lease nobody could renew, or one that replaced the newer turn's.
     pub(crate) async fn start_lease(
         &self,
         task: &str,

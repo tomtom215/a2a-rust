@@ -18,6 +18,7 @@ use std::pin::Pin;
 
 use a2a_protocol_types::error::A2aResult;
 
+mod clock;
 mod listing;
 mod memory;
 #[cfg(feature = "postgres")]
@@ -27,6 +28,7 @@ mod sqlite;
 #[cfg(test)]
 mod tests;
 
+pub use clock::{deadline_lapsed, now_unix_ms};
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 use listing::lapsed_rows;
 pub use listing::{LapsedGrants, LapsedLease, LapsedLeases};
@@ -35,22 +37,6 @@ pub use memory::InMemoryLeaseStore;
 pub use postgres::PostgresLeaseStore;
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteLeaseStore;
-
-/// Milliseconds since the Unix epoch, now.
-#[must_use]
-pub fn now_unix_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
-/// Whether a lease ending at `deadline_ms` has lapsed at `now_ms`: it holds
-/// through its deadline's millisecond, so a renewal that lands on it is not
-/// too late.
-#[must_use]
-pub const fn deadline_lapsed(deadline_ms: i64, now_ms: i64) -> bool {
-    now_ms > deadline_ms
-}
 
 /// Where leases are kept: a time to live and a deadline per task, keyed by
 /// tenant (`""` without one) and task id.
@@ -152,6 +138,15 @@ pub trait LeaseStore: Send + Sync + 'static {
     /// so a turn holding it can release its own grant and no later one
     /// ([`release_fenced`](Self::release_fenced), ENG07-D8). A renewal keeps
     /// the generation.
+    ///
+    /// Under a turn's claim (`claim::current_fence`), the stores this crate
+    /// ships grant nothing unless that claim still holds, in the grant's own
+    /// statement, and answer a [`ClaimLost`](crate::store::ClaimLost) error:
+    /// a send that read its task under its claim and stalled past the claim's
+    /// time to live must not replace the lease of the send that took the
+    /// claim over (FUP-05). They can only where the claims are in their
+    /// database, as when the lease store is built on the task store's pool;
+    /// a lease store elsewhere grants as before.
     ///
     /// The default grants and answers `None`: the store has no generation,
     /// and the turn's end releases by key, as before, which can delete the

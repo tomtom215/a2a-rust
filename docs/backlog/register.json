@@ -9534,6 +9534,37 @@
   "note": "Residual of FUP-02 raised with the outside review's follow-up: the lapsed-lease pass completed such an ending (X2-20), the abandoned and halted passes released the claim because the task was no longer running or parked. Both now complete the ending under the claim and keep it while the ending is owed."
  },
  {
+  "id": "ENG07-D16",
+  "aliases": [],
+  "title": "A lease grant was not fenced by the granting send's turn claim: a send that stalled past its claim's time to live after reading its task replaced the lease of the send that took the claim over",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "partial",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/store/lease/sqlite.rs",
+    "anchor": "async fn grant_fence("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/lease/postgres/sql.rs",
+    "anchor": "pub(super) const GRANT_CLAIMED_SQL"
+   }
+  ],
+  "sources": [],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "106fff5f",
+   "date": "2026-12-03",
+   "by": "store/lease/tests/claim_fence.rs failing first on SQLite and PostgreSQL 16 (the stale grant stored as generation 2), passing after; the PostgreSQL race test (a takeover held open while the grant runs, the grant seen blocked by it through pg_blocking_pids) kills the mutant without FOR SHARE; 5 hand-applied mutants killed"
+  },
+  "verification": "executed",
+  "note": "Residual of FUP-05 raised with the outside review's follow-up: start_lease allocated a generation without an expected claim identity, and the earlier read under the claim was not ownership at the grant.",
+  "remains": "Fenced only where the claims table is in the lease store's database (built on the task store's pool, the documented use); a lease store on another database, the in-memory store, and a store of your own grant unfenced, as before. Whether Production should refuse that combination is a maintainer decision."
+ },
+ {
   "id": "X3-8",
   "aliases": [],
   "title": "scripts/run_postgres_suites.py named a #[path]-included test file by its file name (store::task_store::parked_tests), so its filter matched nothing and the PostgreSQL job refused it as running no test",

@@ -9,6 +9,8 @@ use super::*;
 
 #[cfg(feature = "sqlite")]
 mod batched;
+#[cfg(feature = "sqlite")]
+mod claim_fence;
 mod commit;
 mod fenced;
 mod generation;
