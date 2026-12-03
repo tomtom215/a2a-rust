@@ -318,3 +318,105 @@ async fn postgres_a_halted_task_whose_canceled_write_cannot_be_read_back_keeps_i
     a_halted_task_whose_canceled_write_cannot_be_read_back_keeps_its_claim_on(rig).await;
     super::repair_cases::drop_pg_schema(&schema).await;
 }
+
+/// A task that ended between the pass's selection of it and its read under
+/// the claim, by a writer that stopped before logging or announcing the
+/// ending: the pass completes that ending, once, and only then releases the
+/// claim, which was the last record that it was owed. Until 2026-12-03 the
+/// abandoned and halted passes released the claim because the task was no
+/// longer running or parked, and no later look found the ending (FUP-02).
+async fn an_ending_that_landed_before_the_read_is_completed_on(rig: &Rig) {
+    told_at_once(rig, TaskState::Canceled).await;
+    rig.reaper.look().await;
+    assert_eq!(rig.ending().await.len(), 1, "once");
+}
+
+async fn a_task_left_running_that_ended_before_the_read_on(rig: Rig) {
+    *rig.store.fault.lock().unwrap() = Some(Fault::EndedBeforeRead {
+        reads: 0,
+        then_append: false,
+    });
+    rig.reaper.look().await;
+    an_ending_that_landed_before_the_read_is_completed_on(&rig).await;
+}
+
+#[tokio::test]
+async fn a_task_left_running_that_ended_before_the_read_has_its_ending_completed() {
+    let rig = rig_from(TaskState::Working).await;
+    let path = rig.path.clone();
+    a_task_left_running_that_ended_before_the_read_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_task_left_running_that_ended_before_the_read_has_its_ending_completed() {
+    let (rig, schema) = super::repair_cases::pg_rig_with(TaskState::Working, true).await;
+    a_task_left_running_that_ended_before_the_read_on(rig).await;
+    super::repair_cases::drop_pg_schema(&schema).await;
+}
+
+/// The halted pass reads the task before the claim (still parked) and again
+/// under it, where it has ended.
+async fn a_halted_task_that_ended_before_the_read_under_the_claim_on(rig: Rig) {
+    let rig = halted_rig(rig);
+    *rig.store.fault.lock().unwrap() = Some(Fault::EndedBeforeRead {
+        reads: 1,
+        then_append: false,
+    });
+    rig.reaper.look_halted().await.unwrap();
+    an_ending_that_landed_before_the_read_is_completed_on(&rig).await;
+}
+
+#[tokio::test]
+async fn a_halted_task_that_ended_before_the_read_under_the_claim_has_its_ending_completed() {
+    let rig = rig_with(TaskState::InputRequired, false).await;
+    let path = rig.path.clone();
+    a_halted_task_that_ended_before_the_read_under_the_claim_on(rig).await;
+    remove_sqlite(&path);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_a_halted_task_that_ended_before_the_read_under_the_claim_has_its_ending_completed()
+ {
+    let (rig, schema) = super::repair_cases::pg_rig_with(TaskState::InputRequired, false).await;
+    a_halted_task_that_ended_before_the_read_under_the_claim_on(rig).await;
+    super::repair_cases::drop_pg_schema(&schema).await;
+}
+
+/// As above, and the ending's log append fails: the ending is still owed, so
+/// the claim is kept, and the next look after it is stale completes it once.
+/// A pass that released the claim once it had tried, whatever the try's
+/// outcome, left the ending owed with no record of it.
+async fn an_ending_completed_after_a_failed_append_on(rig: Rig, halted: bool) {
+    let rig = if halted { halted_rig(rig) } else { rig };
+    *rig.store.fault.lock().unwrap() = Some(Fault::EndedBeforeRead {
+        reads: usize::from(halted),
+        then_append: true,
+    });
+    if halted {
+        rig.reaper.look_halted().await.unwrap();
+    } else {
+        rig.reaper.look().await;
+    }
+    owed_until_the_next_look(&rig, TaskState::Canceled).await;
+}
+
+#[tokio::test]
+async fn a_task_left_running_that_ended_before_the_read_keeps_its_claim_while_its_ending_is_owed() {
+    let rig = rig_from(TaskState::Working).await;
+    let path = rig.path.clone();
+    an_ending_completed_after_a_failed_append_on(rig, false).await;
+    remove_sqlite(&path);
+}
+
+#[tokio::test]
+async fn a_halted_task_that_ended_before_the_read_keeps_its_claim_while_its_ending_is_owed() {
+    let rig = rig_with(TaskState::InputRequired, false).await;
+    let path = rig.path.clone();
+    an_ending_completed_after_a_failed_append_on(rig, true).await;
+    remove_sqlite(&path);
+}

@@ -378,7 +378,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one decision shared by the three: a write found stored is told at once,
   and one it cannot settle keeps the claim, so the look after the claim is
   stale ends the task or completes its ending. Its lease is deleted only
-  after the ending is known to be stored.
+  after the ending is known to be stored. A task that another writer ended
+  between the reaper's choice of it and its read under the claim (a replica
+  that stored the ending and stopped before logging and sending it) had its
+  claim released by the abandoned-task and halted passes, because the task
+  was no longer running or parked; they now complete that ending first, as
+  the lapsed-lease pass already did (X2-20), and keep the claim until it is
+  told.
 
 - **The claim reaper changes only the lease grant it read** (R-032). Its
   commit point expired a parked task's lease by deadline alone, and its

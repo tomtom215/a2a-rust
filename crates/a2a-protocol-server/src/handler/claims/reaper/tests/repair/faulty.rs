@@ -41,6 +41,15 @@ pub enum Fault {
     /// The status write lands and its answer never comes: the request is
     /// dropped there, as a process killed after the write stops.
     StatusWriteThenStop,
+    /// Before the task read after this many more succeed, another writer's
+    /// `Canceled` lands, and that writer stops before logging or announcing
+    /// it: a replica that ended the task between the pass's selection of it
+    /// and its read under the claim, then died (FUP-02). With `then_append`,
+    /// the next log append fails once that has landed.
+    EndedBeforeRead {
+        reads: usize,
+        then_append: bool,
+    },
 }
 
 /// A SQLite task store that fails one call once, when armed.
@@ -143,6 +152,35 @@ impl TaskStore for Faulty {
         }
         if self.trips(Fault::TaskRead) {
             return Box::pin(async { Err(down()) });
+        }
+        let lands = {
+            let mut fault = self.fault.lock().unwrap();
+            match *fault {
+                Some(Fault::EndedBeforeRead {
+                    reads: 0,
+                    then_append,
+                }) => {
+                    *fault = then_append.then_some(Fault::Append);
+                    true
+                }
+                Some(Fault::EndedBeforeRead { reads, then_append }) => {
+                    *fault = Some(Fault::EndedBeforeRead {
+                        reads: reads - 1,
+                        then_append,
+                    });
+                    false
+                }
+                _ => false,
+            }
+        };
+        if lands {
+            return Box::pin(async move {
+                let mut theirs = self.inner.get(id).await?.expect("the task");
+                theirs.status =
+                    a2a_protocol_types::task::TaskStatus::with_timestamp(TaskState::Canceled);
+                self.inner.save_status_delta(&theirs).await?;
+                self.inner.get(id).await
+            });
         }
         self.inner.get(id)
     }

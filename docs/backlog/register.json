@@ -9498,6 +9498,42 @@
   "note": "Found while tracing R-005: the FUP-02 defect on the processor's path. The save is now settled by ending_written, as CancelTask and the reaper settle theirs; a conflict or a lost claim still releases the row."
  },
  {
+  "id": "ENG07-D15",
+  "aliases": [],
+  "title": "The abandoned-task and halted reaper passes released their claim on a task that another writer ended between the pass's selection of it and its read under the claim: an ending stored and never logged or sent lost its last record",
+  "area": "eng07-lifecycle",
+  "severity_source": "unstated",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/abandoned.rs",
+    "anchor": "async fn fail("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/halted.rs",
+    "anchor": "async fn cancel_halted("
+   }
+  ],
+  "sources": [],
+  "closed_by": {
+   "commit": null,
+   "test": {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests/ambiguous_ending.rs",
+    "name": "a_task_left_running_that_ended_before_the_read_has_its_ending_completed"
+   }
+  },
+  "last_verified": {
+   "commit": "8dc4da44",
+   "date": "2026-12-03",
+   "by": "tests/ambiguous_ending.rs's four ended-before-the-read tests failing first on SQLite and PostgreSQL (the ending logged 0 times), passing after with the reaper's related tests; 4 hand-applied mutants killed"
+  },
+  "verification": "executed",
+  "note": "Residual of FUP-02 raised with the outside review's follow-up: the lapsed-lease pass completed such an ending (X2-20), the abandoned and halted passes released the claim because the task was no longer running or parked. Both now complete the ending under the claim and keep it while the ending is owed."
+ },
+ {
   "id": "X3-8",
   "aliases": [],
   "title": "scripts/run_postgres_suites.py named a #[path]-included test file by its file name (store::task_store::parked_tests), so its filter matched nothing and the PostgreSQL job refused it as running no test",

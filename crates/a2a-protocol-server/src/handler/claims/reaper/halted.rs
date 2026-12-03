@@ -192,6 +192,16 @@ impl Reaper {
                 return Ending::Later;
             }
         };
+        // Ended since the read before the claim: completed under it, as the
+        // lapsed pass does (X2-20); released without it, the claim was the
+        // last record that the ending was owed (FUP-02).
+        if task.status.state.is_terminal() {
+            return if self.complete_ending(task_id).await {
+                Ending::Nothing
+            } else {
+                Ending::Ended { owed: true }
+            };
+        }
         if !task.status.state.is_interrupted() || !self.halted.covers(tenant, &task) {
             return Ending::Later;
         }
