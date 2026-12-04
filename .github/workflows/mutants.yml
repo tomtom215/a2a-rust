@@ -1972,6 +1972,13 @@ jobs:
               echo "::error::earlier run ${run} is '${got}', not '${want}': its reports are not this plan's evidence."
               exit 1
             fi
+            # Its shards ran only if its plan job authorized them.
+            plan=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "Mutants incremental (plan)") | .conclusion] | join(",")')
+            if [ "$plan" != "success" ]; then
+              echo "::error::earlier run ${run}'s plan job concluded '${plan}', not 'success': nothing authorized its shards."
+              exit 1
+            fi
             gh run download "$run" --repo "$GITHUB_REPOSITORY" -p 'mutation-report-incremental-shard-*' -D "earlier/$run"
           done
 
@@ -2030,14 +2037,16 @@ jobs:
           fi
           # This run's part and the earlier parts named, gathered by the plan's
           # digest (scripts/mutants/resume.py), then accounted as one plan.
-          sources=(shards)
+          # Each source is bound to the run its reports came from, as the API
+          # names it: a report naming any other run is refused.
+          sources=("shards@${GITHUB_RUN_ID}")
           for spec in ${EARLIER:-}; do
             if ! [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]]; then
               echo "::error::earlier_runs entry '${spec}' is not RUN_ID or RUN_ID=crate:k,..."
               exit 1
             fi
             run=${spec%%=*}
-            sources+=("earlier/${run}${spec#"$run"}")
+            sources+=("earlier/${run}@${run}${spec#"$run"}")
           done
           set +e
           python3 scripts/mutants/resume.py gather --manifest-sha256 "$MANIFEST_SHA256" --out gathered \

@@ -432,7 +432,7 @@ PLAN_DIGEST = "d" * 64
 
 
 def incremental_plan(root: Path, *, graded: int, missed: int = 0, plan_digest: str = PLAN_DIGEST,
-                     earlier: bool = False) -> None:
+                     earlier: bool = False, earlier_names: str = "12345") -> None:
     """A plan of two server mutants, and one shard's outcomes grading the
     first `graded` of them, `missed` of those surviving, stamped with
     `plan_digest`; with the planner and the gatherer the step runs, copied
@@ -460,7 +460,7 @@ def incremental_plan(root: Path, *, graded: int, missed: int = 0, plan_digest: s
         (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
         (shard / "IDENTITY.json").write_text(json.dumps({
             "manifest_sha256": plan_digest, "crate": "a2a-protocol-server", "shard": 0, "of": 1,
-            "head": "h", "base": "b", "run_id": "1"}))
+            "head": "h", "base": "b", "run_id": earlier_names if where.startswith("earlier/") else "1"}))
 
 
 def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> dict[str, str]:
@@ -1562,18 +1562,19 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # dispatched in this repository at this run's head, and finished: the
     # reports' own identity is written by whoever made them (CodeQL review,
     # 2026-12-04). `gh` answers the runs API as GitHub would.
-    def earlier_run(answer: str, runs: str = "123") -> Setup:
+    def earlier_run(answer: str, runs: str = "123", plan: str = "success") -> Setup:
         def setup(d: Path) -> dict:
             bin_dir = d / "bin"
             bin_dir.mkdir()
             gh = bin_dir / "gh"
             gh.write_text('#!/usr/bin/env bash\n'
+                          'if [ "$1" = api ] && [[ "$2" == */jobs* ]]; then printf "%s\\n" "$FAKE_PLAN"; exit 0; fi\n'
                           'if [ "$1" = api ]; then printf "%s\\n" "$FAKE_RUN"; exit 0; fi\n'
                           'if [ "$1 $2" = "run download" ]; then mkdir -p "${@: -1}"; exit 0; fi\n'
                           'exit 2\n')
             gh.chmod(0o755)
             return {"inputs.earlier_runs": runs, "github.token": "unused", "__cwd__": str(d),
-                    "__env__": {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_RUN": answer,
+                    "__env__": {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_RUN": answer, "FAKE_PLAN": plan,
                                 "GITHUB_SHA": "c" * 40, "GITHUB_RUN_ID": "999", "GITHUB_REPOSITORY": "owner/repo"}}
         return setup
 
@@ -1591,6 +1592,8 @@ def build_registry() -> dict[str, Probe | Exempt]:
                    "not this plan's evidence"),
             Defect("this run named as its own earlier part", earlier_run(good_run, runs="999"),
                    "names this run"),
+            Defect("a run whose plan job did not authorize its shards", earlier_run(good_run, plan="failure"),
+                   "nothing authorized its shards"),
         ],
     )
     reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
@@ -1649,6 +1652,12 @@ def build_registry() -> dict[str, Probe | Exempt]:
                 "a shard supplied by this run and an earlier one",
                 lambda d: (incremental_plan(d, graded=2, earlier=True), {"inputs.earlier_runs": "12345"})[1],
                 "supplied twice",
+            ),
+            Defect(
+                "an earlier run's report naming another run",
+                lambda d: (incremental_plan(d, graded=2, earlier=True, earlier_names="777"),
+                           {"inputs.earlier_runs": "12345=a2a-protocol-server:0"})[1],
+                "was downloaded from run 12345",
             ),
             Defect(
                 "an earlier run named in another form",

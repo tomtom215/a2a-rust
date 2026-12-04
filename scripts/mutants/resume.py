@@ -13,9 +13,11 @@ ran it. Then:
     resume.py gather --manifest-sha256 HEX --out DIR SOURCE...
 
 where each SOURCE is a directory of downloaded shard reports, optionally
-followed by `=crate:k,crate:k` to take only those shards from it (the shards
-of an earlier run whose result is to be kept, when another of its shards is
-run again). It links every report into DIR, one per shard, and refuses, by
+followed by `@RUN_ID`, the run its reports were downloaded from as GitHub's
+API reports it, and then by `=crate:k,crate:k` to take only those shards from
+it (the shards of an earlier run whose result is to be kept, when another of
+its shards is run again). A report's identity is written by the shard that
+made it; with `@RUN_ID`, one naming another run is refused. It links every report into DIR, one per shard, and refuses, by
 name: a report with no readable IDENTITY.json; one of another plan (another
 manifest digest, so another head, base, diff or selection); a shard supplied
 twice; a shard named for a source that holds no report of it; and an output
@@ -55,7 +57,8 @@ def gather(manifest_sha256: str, out: Path, sources: list[str]) -> list[str]:
         return [f"{out} is not empty: reports gathered before would be counted again"]
     out.mkdir(parents=True, exist_ok=True)
     for spec in sources:
-        root, _, only = spec.partition("=")
+        located, _, only = spec.partition("=")
+        root, _, run_id = located.partition("@")
         wanted = {tuple(e.rsplit(":", 1)) for e in only.split(",") if e} if only else None
         taken = set()
         for report in sorted(p for p in Path(root).iterdir() if p.is_dir()) if Path(root).is_dir() else []:
@@ -67,6 +70,10 @@ def gather(manifest_sha256: str, out: Path, sources: list[str]) -> list[str]:
                 problems.append(f"{root}/{report.name}: no readable identity ({e})")
                 continue
             if wanted is not None and shard not in wanted:
+                continue
+            if run_id and str(ident.get("run_id", "")) != run_id:
+                problems.append(f"{root}/{report.name}: names run {ident.get('run_id')!r}, but was downloaded "
+                                f"from run {run_id}")
                 continue
             if plan != manifest_sha256:
                 problems.append(f"{root}/{report.name}: of plan {plan}, not {manifest_sha256}")
@@ -149,6 +156,16 @@ def self_test() -> int:
         report(root, "r1", 0, "P", [0, 1])
         if not any("has no report of p shard 1" in p for p in account(root, ["r1=p:0,p:1"])[0]):
             failures.append("a named shard the run lacked was not reported")
+        # A report naming a run other than the one it was downloaded from is
+        # refused; the right run is taken.
+        root = Path(t) / "runid"
+        report(root, "r1", 0, "P", [0, 1])
+        report(root, "r1", 1, "P", [2, 3])
+        report(root, "r2", 2, "P", [4, 5])
+        if not any("downloaded from run r9" in p for p in account(root, ["r1@r1", "r2@r9"])[0]):
+            failures.append("a report naming another run than its source was taken")
+        if account(root, ["r1@r1", "r2@r2"]) != ([], 0):
+            failures.append("reports bound to the runs they came from were refused")
         # A report with no identity is refused.
         root = Path(t) / "bare"
         report(root, "r1", 0, "P", [0, 1])
@@ -162,7 +179,7 @@ def self_test() -> int:
             failures.append("reports were gathered into a non-empty directory")
     for f in failures:
         print(f"resume self-test FAIL: {f}")
-    total = 8
+    total = 10
     print(f"resume self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
