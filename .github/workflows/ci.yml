@@ -383,6 +383,7 @@ jobs:
           python3 scripts/mutants/test_scope.py
           python3 scripts/mutants/sweep.py --self-test
           python3 scripts/mutants/allowance.py --self-test
+          python3 scripts/mutants/resume.py --self-test
           python3 scripts/mutants/local.py --self-test
           python3 scripts/mutants/supervise.py --self-test
           python3 scripts/run_postgres_suites.py --self-test

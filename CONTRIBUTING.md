@@ -508,11 +508,15 @@ scopes. Know which one applies to you:
 
 | Gate | Scope | When | Blocking? |
 |---|---|---|---|
-| `Mutation Testing (incremental)` | mutants in the lines your PR changed (`--in-diff`) | every pull request; the `mutation-test` label plans the run and quotes its runner cost, and the mutants run only from a dispatch naming that plan's token (`scripts/mutants/allowance.py`: at most 4 jobs at once and 16 runner-hours); the check fails until then | **yes** |
+| `Mutation Testing (incremental)` | mutants in the lines your PR changed (`--in-diff`) | every pull request; the `mutation-test` label plans the run and quotes its runner cost, and the mutants run only from a dispatch, on the pull request's branch at its head, naming that plan's token (`scripts/mutants/allowance.py`: at most 4 jobs at once and 16 runner-hours). A plan over that runs in the parts the plan prints, one dispatch and token each, each later one naming the earlier parts' runs (`earlier_runs`); `scripts/mutants/resume.py` puts their reports together by the plan's digest, and the check fails until every planned mutant is graded | **yes**, by intent: the repository's settings do not enforce it (below) |
 | `Mutants Summary` | the whole workspace | weekly, and on `workflow_dispatch` | no — it reports |
 
 **What a contributor is accountable for is the first row.** Your PR must add no
-surviving mutants to the code it touches. That check is required and it works.
+surviving mutants to the code it touches. That check is the gate, but no branch
+rule requires it: read through the REST API on 2026-12-04, `main` is not protected
+and its one ruleset, `protect-main`, is disabled and has no status-check rule.
+Requiring `Mutation Testing (incremental)` is the maintainer's settings decision
+(register `X4-14`).
 
 "The lines your PR changed" includes what a change can weaken without adding a
 line (R-035, `scripts/mutants/impact.py`): a hunk that only deletes, or that

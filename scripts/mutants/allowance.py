@@ -34,6 +34,15 @@ a moved base or another selection gives another token. Shard timeouts are
 not shortened to fit: a plan over the allowance is not run, and says what it
 would need (unfinished work stays INCOMPLETE).
 
+A plan over the allowance runs in parts (owner, 2026-12-04): --subset names
+the shards one dispatch runs (`crate:k`, comma-separated; blank, the whole
+plan), and the token then binds that subset too, with `within` judged on the
+subset. The quote also prints `parts=`: the plan dealt, in order, into
+subsets that each fit, with each one's token, so every part is authorized on
+its own. `subset_matrix=` is the shard job's matrix for the subset. The parts'
+reports are put together by scripts/mutants/resume.py, keyed by this plan's
+manifest digest, and the final accounting still asks for every planned mutant.
+
     allowance.py --self-test
 """
 
@@ -58,7 +67,22 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def quote(plan: Path, manifest_sha256: str, authorize: str = "") -> dict:
+def parse_subset(text: str) -> list[tuple[str, int]]:
+    """`crate:k,crate:k` as sorted pairs; blank is no subset."""
+    out = set()
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        crate, sep, k = part.rpartition(":")
+        if not sep or not crate or not k.isdigit():
+            raise ValueError(f"subset entry {part!r} is not crate:k")
+        out.add((crate, int(k)))
+    return sorted(out)
+
+
+def _token(terms: dict) -> str:
+    return hashlib.sha256(json.dumps(terms, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def quote(plan: Path, manifest_sha256: str, authorize: str = "", subset: str = "") -> dict:
     manifest_path = plan / "manifest.json"
     if sha256(manifest_path) != manifest_sha256:
         raise ValueError(f"{manifest_path} is not the sealed manifest {manifest_sha256}")
@@ -70,15 +94,30 @@ def quote(plan: Path, manifest_sha256: str, authorize: str = "") -> dict:
                      if s["of"])
     if shards != planned:
         raise ValueError(f"matrix.json's {len(shards)} shard(s) are not the manifest's {len(planned)}")
-    ceiling = len(shards) * SHARD_MINUTES
-    terms = {"manifest_sha256": manifest_sha256, "head": manifest["head"], "base": manifest["base"],
-             "shards": [list(s) for s in shards], "shard_minutes": SHARD_MINUTES, "max_parallel": MAX_PARALLEL,
-             "allowance_minutes": ALLOWANCE_MINUTES}
-    token = hashlib.sha256(json.dumps(terms, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    wanted = parse_subset(subset)
+    known = {(c, k) for c, k, _ in shards}
+    if not set(wanted) <= known:
+        raise ValueError(f"subset names shard(s) the plan has not: {sorted(set(wanted) - known)}")
+    chosen = [s for s in shards if (s[0], s[1]) in set(wanted)] if wanted else shards
+
+    def terms_for(part: list[tuple[str, int, int]]) -> dict:
+        return {"manifest_sha256": manifest_sha256, "head": manifest["head"], "base": manifest["base"],
+                "shards": [list(s) for s in shards], "subset": [list(s) for s in part],
+                "shard_minutes": SHARD_MINUTES, "max_parallel": MAX_PARALLEL,
+                "allowance_minutes": ALLOWANCE_MINUTES}
+
+    ceiling = len(chosen) * SHARD_MINUTES
+    token = _token(terms_for(chosen))
     within = ceiling <= ALLOWANCE_MINUTES
-    return {"shards": len(shards), "ceiling_minutes": ceiling, "within": within, "token": token,
-            "authorized": within and bool(shards) and authorize == token, "head": manifest["head"],
-            "base": manifest["base"]}
+    per_part = max(1, ALLOWANCE_MINUTES // SHARD_MINUTES)
+    parts = [shards[i:i + per_part] for i in range(0, len(shards), per_part)]
+    return {"shards": len(chosen), "planned_shards": len(shards), "ceiling_minutes": ceiling, "within": within,
+            "token": token, "authorized": within and bool(chosen) and authorize == token,
+            "head": manifest["head"], "base": manifest["base"],
+            "subset_matrix": {"include": [i for i in include
+                                          if (i["crate"], int(i["shard"]), int(i["of"])) in set(chosen)]},
+            "parts": [{"subset": ",".join(f"{c}:{k}" for c, k, _ in part), "token": _token(terms_for(part))}
+                      for part in parts]}
 
 
 def workflow_terms(workflow: Path) -> tuple[int | None, int | None]:
@@ -135,6 +174,32 @@ def self_test() -> int:
             failures.append("a matrix other than the manifest's was quoted")
         except ValueError:
             pass
+        # A plan over the allowance runs in parts, each authorized on its own
+        # (owner, 2026-12-04): the parts cover every shard once; a part's
+        # token runs that part only, under this plan, head and base.
+        parts = q4["parts"]
+        covered = [e for part in parts for e in part["subset"].split(",")]
+        if sorted(covered) != sorted(f"server:{k}" for k in range(6)) or len(parts) != 2:
+            failures.append(f"the parts do not cover the plan once: {parts}")
+        for part in parts:
+            qp = quote(p4, d4, part["token"], part["subset"])
+            if not (qp["authorized"] and qp["within"]) or qp["token"] != part["token"]:
+                failures.append(f"a part's own token did not authorize it: {part} {qp}")
+            if qp["subset_matrix"]["include"] != [i for i in json.loads((p4 / "matrix.json").read_text())["include"]
+                                                   if f"server:{i['shard']}" in part["subset"].split(",")]:
+                failures.append(f"a part's matrix is not its subset: {qp['subset_matrix']}")
+        if quote(p4, d4, parts[0]["token"], parts[1]["subset"])["authorized"]:
+            failures.append("a part's token authorized another part")
+        if quote(p4, d4, parts[0]["token"])["authorized"]:
+            failures.append("a part's token authorized the whole plan")
+        p6, d6 = plan(Path(t) / "big2", {"server": 6}, head="h2")
+        if quote(p6, d6, parts[0]["token"], parts[0]["subset"])["authorized"]:
+            failures.append("a part's token authorized the same subset of another head")
+        try:
+            quote(p4, d4, "", "server:9")
+            failures.append("a subset naming a shard the plan has not was quoted")
+        except ValueError:
+            pass
         p5, d5 = plan(Path(t) / "empty", {})
         if quote(p5, d5, quote(p5, d5)["token"])["authorized"]:
             failures.append("an empty plan was authorized to run shards")
@@ -144,7 +209,7 @@ def self_test() -> int:
                         f"this file's terms are {SHARD_MINUTES} and {MAX_PARALLEL}")
     for f in failures:
         print(f"allowance self-test FAIL: {f}")
-    total = 10
+    total = 16
     print(f"allowance self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
@@ -159,13 +224,16 @@ def main(argv: list[str]) -> int:
         opts[a[2:]] = next(it, "")
     if argv[:1] == ["quote"] and {"plan", "manifest-sha256"} <= opts.keys():
         try:
-            q = quote(Path(opts["plan"]), opts["manifest-sha256"], opts.get("authorize", ""))
+            q = quote(Path(opts["plan"]), opts["manifest-sha256"], opts.get("authorize", ""),
+                      opts.get("subset", ""))
         except (OSError, ValueError, KeyError) as e:
             print(f"allowance: refused: {e}", file=sys.stderr)
             return 1
-        for k in ("shards", "ceiling_minutes", "within", "token", "authorized"):
+        for k in ("shards", "planned_shards", "ceiling_minutes", "within", "token", "authorized"):
             v = q[k]
             print(f"{k}={str(v).lower() if isinstance(v, bool) else v}")
+        for k in ("subset_matrix", "parts"):
+            print(f"{k}={json.dumps(q[k], separators=(',', ':'))}")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

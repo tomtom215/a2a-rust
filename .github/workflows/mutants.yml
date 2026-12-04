@@ -88,6 +88,18 @@ on:
         description: "Incremental run: the scope digest a failed plan printed, if its unexamined paths need no mutants"
         required: false
         type: string
+      # A plan over the allowance runs in parts, each authorized on its own
+      # (owner, 2026-12-04; scripts/mutants/allowance.py, resume.py): the
+      # part's shards, with the token the plan printed for that part, and the
+      # earlier runs whose parts' reports count toward the same plan.
+      shards:
+        description: "Incremental run: the part to run, as the plan printed it (crate:k,...; blank = the whole plan)"
+        required: false
+        type: string
+      earlier_runs:
+        description: "Incremental run: earlier runs of this plan whose shard reports count (RUN_ID or RUN_ID=crate:k,..., space-separated)"
+        required: false
+        type: string
 
 # Mutation testing only reads sources — never grant the default token more.
 permissions:
@@ -1324,7 +1336,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      matrix: ${{ steps.allowance.outputs.subset_matrix }}
       total: ${{ steps.plan.outputs.total }}
       head: ${{ steps.plan.outputs.head }}
       manifest_sha256: ${{ steps.plan.outputs.manifest_sha256 }}
@@ -1345,8 +1357,15 @@ jobs:
       # (R-034): the installer keeps a cached binary only when its stamp names
       # this version, crate digest, patch digest and platform, and the binary
       # passes the patch self-test; nextest comes from its checked archive.
+      # These jobs run the code of the head they check out, which on a
+      # dispatch is any commit the dispatcher names, in the default branch's
+      # cache scope: a cache they saved there could be restored by the weekly
+      # sweep on main (CodeQL, cache poisoning, 2026-12-04). So they restore,
+      # and save only on a pull request event, whose caches only that pull
+      # request's runs can read.
       - name: Restore the patched cargo-mutants build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mutants-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/cargo-mutants
@@ -1354,6 +1373,14 @@ jobs:
           key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
         run: scripts/install_cargo_mutants.sh
+      - name: Save the patched cargo-mutants build (pull request events only)
+        if: github.event_name == 'pull_request' && steps.mutants-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: List the mutants the diff selects, and plan the shards
         id: plan
         env:
@@ -1386,21 +1413,25 @@ jobs:
         env:
           MANIFEST_SHA256: ${{ steps.plan.outputs.manifest_sha256 }}
           AUTHORIZE: ${{ inputs.authorize }}
+          SUBSET: ${{ inputs.shards }}
           PR_HEAD: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
           PR_BASE: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
         run: |
           set -euo pipefail
           python3 scripts/mutants/allowance.py quote --plan plan --manifest-sha256 "$MANIFEST_SHA256" \
-            --authorize "${AUTHORIZE:-}" > plan/allowance.txt
+            --authorize "${AUTHORIZE:-}" --subset "${SUBSET:-}" > plan/allowance.txt
           cat plan/allowance.txt >> "$GITHUB_OUTPUT"
           token=$(sed -n 's/^token=//p' plan/allowance.txt)
           {
             echo "### Hosted allowance"
             echo '```'
-            cat plan/allowance.txt
+            grep -v '^subset_matrix=' plan/allowance.txt
             echo '```'
-            echo "To run these shards, dispatch this workflow with pr_head=${PR_HEAD}, pr_base=${PR_BASE}, authorize=${token}."
-            echo "The token is for this head, base and plan only."
+            echo "To run these shards, dispatch this workflow on the pull request's branch with pr_head=${PR_HEAD}, pr_base=${PR_BASE}, authorize=${token}${SUBSET:+, shards=${SUBSET}}."
+            echo "Over the allowance, the plan runs in the parts below, one dispatch each; name the earlier parts' runs in earlier_runs on each later one."
+            sed -n 's/^parts=//p' plan/allowance.txt \
+              | python3 -c 'import json,sys; print("\n".join("- shards=%s authorize=%s" % (p["subset"], p["token"]) for p in json.load(sys.stdin)))'
+            echo "Each token is for this head, base, plan and part only."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the plan
         if: always()
@@ -1479,6 +1510,7 @@ jobs:
       # so every shard of a crate gets the same mix of files. Until
       # 2026-11-28 a fixed list: 40 server shards and 6 others whatever the
       # diff selected (FND-13).
+      # Only the dispatched part's shards (allowance.py subset_matrix).
       matrix: ${{ fromJSON(needs.mutants-incremental-plan.outputs.matrix) }}
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
@@ -1532,6 +1564,9 @@ jobs:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Saved only on a pull request event (see the cargo-mutants cache).
+          save-if: ${{ github.event_name == 'pull_request' }}
 
       # protoc is bundled via the `protoc-bin-vendored` crate.
 
@@ -1540,8 +1575,15 @@ jobs:
       # (R-034): the installer keeps a cached binary only when its stamp names
       # this version, crate digest, patch digest and platform, and the binary
       # passes the patch self-test; nextest comes from its checked archive.
+      # These jobs run the code of the head they check out, which on a
+      # dispatch is any commit the dispatcher names, in the default branch's
+      # cache scope: a cache they saved there could be restored by the weekly
+      # sweep on main (CodeQL, cache poisoning, 2026-12-04). So they restore,
+      # and save only on a pull request event, whose caches only that pull
+      # request's runs can read.
       - name: Restore the patched cargo-mutants build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mutants-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/cargo-mutants
@@ -1549,6 +1591,14 @@ jobs:
           key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
         run: scripts/install_cargo_mutants.sh
+      - name: Save the patched cargo-mutants build (pull request events only)
+        if: github.event_name == 'pull_request' && steps.mutants-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
 
       # The shard's own listing of its selection, before any build: it must
       # be the manifest's list for this shard, mutant by mutant and in order,
@@ -1819,9 +1869,15 @@ jobs:
       # `home/runner/work/...` where nothing looked for it.
       - name: Fold the run log into the report
         if: always() && steps.bind.outcome == 'success'
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
         run: |
           mkdir -p mutants.out
           cp /tmp/mutants-run.log mutants.out/mutants-run.log || true
+          # The plan, shard and run this report is of: what resume.py keys a
+          # later part's gathering on (X4-14).
+          python3 -c 'import json,os,sys; m=json.load(open("plan/manifest.json")); json.dump({"manifest_sha256": os.environ["MANIFEST_SHA256"], "crate": sys.argv[1], "shard": int(sys.argv[2]), "of": int(sys.argv[3]), "head": m["head"], "base": m["base"], "run_id": os.environ["GITHUB_RUN_ID"]}, open("mutants.out/IDENTITY.json", "w"))' \
+            "${{ matrix.crate }}" "${{ matrix.shard }}" "${{ matrix.of }}"
 
       - name: Upload mutation report
         if: always() && steps.bind.outcome == 'success'
@@ -1843,6 +1899,10 @@ jobs:
     if: always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_head != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Reads earlier runs' shard reports when a dispatch names them.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the plan
@@ -1856,6 +1916,22 @@ jobs:
         with:
           pattern: mutation-report-incremental-shard-*
           path: shards/
+      # The earlier parts' reports, from the runs the dispatch names; which of
+      # them count is decided by resume.py below, by the plan's digest.
+      - name: Download earlier parts' shard reports
+        if: inputs.earlier_runs != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EARLIER: ${{ inputs.earlier_runs }}
+        # An entry that is not RUN_ID[=crate:k,...] is skipped here and
+        # refused by the gate below.
+        run: |
+          set -euo pipefail
+          for spec in $EARLIER; do
+            [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]] || continue
+            run=${spec%%=*}
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" -p 'mutation-report-incremental-shard-*' -D "earlier/$run"
+          done
 
       # The plan accounted against below is the one the plan job sealed
       # (R-035): its manifest's SHA-256 is that job's output, and every file
@@ -1880,6 +1956,10 @@ jobs:
           TOKEN: ${{ needs.mutants-incremental-plan.outputs.token }}
           CEILING: ${{ needs.mutants-incremental-plan.outputs.ceiling_minutes }}
           SHARD_RESULT: ${{ needs.mutants-incremental-shard.result }}
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+          EARLIER: ${{ inputs.earlier_runs }}
+          EVENT: ${{ github.event_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
         run: |
           if [ "$LABELLED" != "true" ]; then
             {
@@ -1900,10 +1980,31 @@ jobs:
             exit 1
           fi
           echo "Planned: ${PLANNED} mutant(s); shard matrix result: ${SHARD_RESULT}"
+          # A dispatch's check is reported on the commit it was dispatched at:
+          # only on the pull request's head does it stand for the plan's.
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$GITHUB_SHA" != "$PR_HEAD" ]; then
+            echo "::error::dispatched at ${GITHUB_SHA}, not the pull request's head ${PR_HEAD}: this check would not be the head's. Dispatch on the pull request's branch at that head."
+            exit 1
+          fi
+          # This run's part and the earlier parts named, gathered by the plan's
+          # digest (scripts/mutants/resume.py), then accounted as one plan.
+          sources=(shards)
+          for spec in ${EARLIER:-}; do
+            if ! [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]]; then
+              echo "::error::earlier_runs entry '${spec}' is not RUN_ID or RUN_ID=crate:k,..."
+              exit 1
+            fi
+            run=${spec%%=*}
+            sources+=("earlier/${run}${spec#"$run"}")
+          done
           set +e
-          python3 scripts/mutants/incremental.py account --expected plan/expected.json shards > account.txt
+          python3 scripts/mutants/resume.py gather --manifest-sha256 "$MANIFEST_SHA256" --out gathered \
+            "${sources[@]}" > account.txt
+          GATHER=$?
+          python3 scripts/mutants/incremental.py account --expected plan/expected.json gathered >> account.txt
           ACCOUNT=$?
           set -e
+          [ "$GATHER" -eq 0 ] || ACCOUNT=1
           cat account.txt
           {
             echo "# Mutation Testing — incremental (aggregated)"

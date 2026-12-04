@@ -427,13 +427,22 @@ def sweep_shard_count() -> int:
 MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test') || inputs.pr_head != ''"
 
 
-def incremental_plan(root: Path, *, graded: int, missed: int = 0) -> None:
+# The plan digest the aggregator's probes declare, and its shard reports carry.
+PLAN_DIGEST = "d" * 64
+
+
+def incremental_plan(root: Path, *, graded: int, missed: int = 0, plan_digest: str = PLAN_DIGEST,
+                     earlier: bool = False) -> None:
     """A plan of two server mutants, and one shard's outcomes grading the
-    first `graded` of them, `missed` of those surviving; with the planner
-    the step runs, copied in."""
+    first `graded` of them, `missed` of those surviving, stamped with
+    `plan_digest`; with the planner and the gatherer the step runs, copied
+    in. With `earlier`, an earlier run (12345) holds a second report of the
+    same shard."""
+    for name in ("incremental.py", "resume.py"):
+        tool = root / "scripts" / "mutants" / name
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     tool = root / "scripts" / "mutants" / "incremental.py"
-    tool.parent.mkdir(parents=True, exist_ok=True)
-    tool.write_text((REPO / "scripts" / "mutants" / "incremental.py").read_text(encoding="utf-8"))
     mutants = [{"package": "a2a-protocol-server", "file": "src/lib.rs", "function": {"function_name": "f"},
                 "genre": "FnValue", "replacement": "()", "name": f"src/lib.rs:{n}:5: replace f with ()",
                 "span": {"start": {"line": n, "column": 5}}} for n in (1, 2)]
@@ -445,9 +454,13 @@ def incremental_plan(root: Path, *, graded: int, missed: int = 0) -> None:
     outcomes = [{"scenario": "Baseline", "summary": "Success"}] + [
         {"scenario": {"Mutant": m}, "summary": "MissedMutant" if k < missed else "CaughtMutant"}
         for k, m in enumerate(mutants[:graded])]
-    shard = root / "shards" / "mutation-report-incremental-shard-a2a-protocol-server-0"
-    shard.mkdir(parents=True, exist_ok=True)
-    (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+    for where in ["shards"] + (["earlier/12345"] if earlier else []):
+        shard = root / where / "mutation-report-incremental-shard-a2a-protocol-server-0"
+        shard.mkdir(parents=True, exist_ok=True)
+        (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+        (shard / "IDENTITY.json").write_text(json.dumps({
+            "manifest_sha256": plan_digest, "crate": "a2a-protocol-server", "shard": 0, "of": 1,
+            "head": "h", "base": "b", "run_id": "1"}))
 
 
 def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> dict[str, str]:
@@ -505,7 +518,8 @@ def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int 
     return {"__cwd__": str(root)}
 
 
-def quoted_plan(root: Path, *, wrong_digest: bool = False, other_matrix: bool = False) -> dict[str, str]:
+def quoted_plan(root: Path, *, wrong_digest: bool = False, other_matrix: bool = False,
+                subset: str = "") -> dict[str, str]:
     """A sealed plan of two server shards as the allowance step reads it:
     manifest.json and matrix.json, and the manifest's digest as the plan
     step's output (or another, `wrong_digest`); `other_matrix` a matrix.json
@@ -522,7 +536,8 @@ def quoted_plan(root: Path, *, wrong_digest: bool = False, other_matrix: bool = 
         {"crate": "a2a-protocol-server", "shard": k, "of": 2} for k in range(shards)]}))
     digest = hashlib.sha256((plan / "manifest.json").read_bytes()).hexdigest()
     return {"__cwd__": str(root), "steps.plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else digest,
-            "inputs.authorize": "", "github.event.pull_request.head.sha || inputs.pr_head": "1" * 40,
+            "inputs.authorize": "", "inputs.shards": subset,
+            "github.event.pull_request.head.sha || inputs.pr_head": "1" * 40,
             "github.event.pull_request.base.sha || inputs.pr_base": "2" * 40}
 
 
@@ -1521,6 +1536,8 @@ def build_registry() -> dict[str, Probe | Exempt]:
                    "is not the sealed manifest"),
             Defect("a matrix that is not the manifest's shard set", lambda d: quoted_plan(d, other_matrix=True),
                    "are not the manifest's"),
+            Defect("a part naming a shard the plan has not", lambda d: quoted_plan(d, subset="a2a-protocol-server:7"),
+                   "the plan has not"),
         ],
     )
     reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
@@ -1566,8 +1583,37 @@ def build_registry() -> dict[str, Probe | Exempt]:
                            {"needs.mutants-incremental-plan.outputs.authorized": "false"})[1],
                 "INCOMPLETE",
             ),
+            # Parts of a plan run in several dispatches (X4-14): a report of
+            # another plan, a shard supplied twice and an earlier run named
+            # wrongly each fail, and so does a dispatch whose check would land
+            # on another commit than the pull request's head.
+            Defect(
+                "a shard report of another plan",
+                lambda d: incremental_plan(d, graded=2, plan_digest="e" * 64),
+                "of plan",
+            ),
+            Defect(
+                "a shard supplied by this run and an earlier one",
+                lambda d: (incremental_plan(d, graded=2, earlier=True), {"inputs.earlier_runs": "12345"})[1],
+                "supplied twice",
+            ),
+            Defect(
+                "an earlier run named in another form",
+                lambda d: (incremental_plan(d, graded=2), {"inputs.earlier_runs": "run;rm"})[1],
+                "is not RUN_ID",
+            ),
+            Defect(
+                "a dispatch at a commit other than the pull request's head",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"github.event_name": "workflow_dispatch", "__env__": {"GITHUB_SHA": "f" * 40}})[1],
+                "not the pull request's head",
+            ),
         ],
         context={
+            "needs.mutants-incremental-plan.outputs.manifest_sha256": PLAN_DIGEST,
+            "inputs.earlier_runs": "",
+            "github.event_name": "pull_request",
+            "github.event.pull_request.head.sha || inputs.pr_head": "a" * 40,
             "needs.mutants-incremental-plan.result": "success",
             "needs.mutants-incremental-plan.outputs.total": "2",
             "needs.mutants-incremental-plan.outputs.authorized": "true",

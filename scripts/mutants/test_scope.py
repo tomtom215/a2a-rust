@@ -214,6 +214,7 @@ def context(repo: Repo, labels: tuple[str, ...] = ("mutation-test",), scope: str
             # A pull request event: its own head and base, no dispatch input.
             "github.event.pull_request.base.sha || inputs.pr_base": repo.base,
             "github.event.pull_request.head.sha || inputs.pr_head": repo.head, "inputs.authorize": "",
+            "inputs.shards": "",
             "contains(github.event.pull_request.labels.*.name, 'mutation-test')": has("mutation-test")}
 
 
@@ -386,6 +387,15 @@ def check_allowance(root: Path, repo: Repo, ctx: dict[str, str], plan_out: dict[
         code, out, again = run_step(raw, dict(ctx, **{"inputs.authorize": token}), repo.path)
         if code != 0 or again.get("authorized") != want:
             failures.append(f"allowance, token {token[:8]}: wanted authorized={want}, got {again} (exit {code})")
+    # Each part the step prints is authorized by its own token, as a subset.
+    parts = json.loads(got.get("parts") or "[]")
+    if got.get("shards", "0") != "0" and not parts:
+        failures.append(f"allowance: a plan of {got.get('shards')} shard(s) printed no parts")
+    for part in parts:
+        code, out, again = run_step(raw, dict(ctx, **{"inputs.authorize": part["token"],
+                                                      "inputs.shards": part["subset"]}), repo.path)
+        if code != 0 or again.get("authorized") != "true":
+            failures.append(f"allowance, part {part['subset']}: not authorized by its token, got {again} (exit {code})")
     (repo.path / "plan" / "allowance.txt").unlink(missing_ok=True)
 
 
