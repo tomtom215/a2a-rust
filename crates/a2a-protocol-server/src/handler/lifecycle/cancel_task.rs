@@ -16,7 +16,7 @@ use crate::request_context::RequestContext;
 
 use super::super::RequestHandler;
 use super::super::claims::{OwedEnding, OwedMarker, RemoteTurn, UnrecordedEnding};
-use super::super::event_processing::ending::Written;
+use super::super::event_processing::ending::{Ending, EndingSinks, Written};
 use super::super::helpers::{build_call_context, task_id_param};
 use super::super::messaging::terminal::TerminalTracking;
 
@@ -218,18 +218,24 @@ impl RequestHandler {
                         // An error is not proof the write did not land: a reply
                         // lost after the commit is an error too. The status is
                         // read back, and ours is known by its message id (R-008).
+                        //
+                        // The ending's deliveries are reserved before it is
+                        // written (ENG-07 step 4), so a stop after the write
+                        // leaves rows any replica's worker arms, not a canceled
+                        // task whose webhooks were never told.
+                        let mut ending = match Ending::reserve(self.ending_sinks(), &updated).await {
+                            Ok(ending) => ending,
+                            Err(e) => {
+                                self.drop_marker(marker).await;
+                                return Err(e.into());
+                            }
+                        };
                         let write = self.task_store.save_status_delta(&updated);
                         let written = match &marker {
                             Some(marker) => marker.fenced(write).await,
                             None => write.await,
                         };
-                        match crate::handler::event_processing::ending::ending_written(
-                            &*self.task_store,
-                            &updated,
-                            written,
-                        )
-                        .await
-                        {
+                        match ending.written(&updated, written).await {
                             Written::Stored => {}
                             Written::NotStored(e) => {
                                 self.drop_marker(marker).await;
@@ -282,8 +288,9 @@ impl RequestHandler {
                             Some(RemoteTurn::Running) | None => false,
                         };
                         if unattended && final_task.status.state == TaskState::Canceled {
-                            self.announce_cancel(&final_task, marker).await;
+                            self.announce_cancel(&final_task, marker, ending).await;
                         } else {
+                            ending.withdraw().await;
                             self.drop_marker(marker).await;
                         }
 
@@ -330,6 +337,18 @@ impl RequestHandler {
         result
     }
 
+    /// Where this handler's endings are told.
+    fn ending_sinks(&self) -> EndingSinks<'_> {
+        EndingSinks {
+            task_store: &*self.task_store,
+            push_config_store: &*self.push_config_store,
+            push_sender: self.push_sender.as_deref(),
+            push_lanes: &self.push_lanes,
+            limits: &self.limits,
+            metrics: &*self.metrics,
+        }
+    }
+
     /// Releases the owed-ending marker of a cancel whose ending is not owed
     /// by it: its write did not land, or a turn tells the ending.
     async fn drop_marker(&self, marker: Option<OwedEnding>) {
@@ -349,39 +368,20 @@ impl RequestHandler {
     /// is stale (ENG07-D4). Until 2026-11-29 a failure was only logged, and
     /// nothing later found the task. Without turn claims there is no reaper
     /// to find it, and the failure is only logged.
-    async fn announce_cancel(&self, task: &Task, marker: Option<OwedEnding>) {
-        let event = a2a_protocol_types::events::StreamResponse::StatusUpdate(
-            a2a_protocol_types::events::TaskStatusUpdateEvent::new(
-                task.id.clone(),
-                task.context_id.clone(),
-                task.status.clone(),
-            ),
-        );
-        let told = crate::handler::event_processing::ending::announce_ending(
-            crate::handler::event_processing::ending::EndingSinks {
-                task_store: &*self.task_store,
-                push_config_store: &*self.push_config_store,
-                push_sender: self.push_sender.as_deref(),
-                push_lanes: &self.push_lanes,
-                limits: &self.limits,
-                metrics: &*self.metrics,
-            },
-            &task.id,
-            &event,
-        )
-        .await;
+    async fn announce_cancel(&self, _task: &Task, marker: Option<OwedEnding>, ending: Ending<'_>) {
+        let told = ending.tell().await;
         match (told, marker) {
             (true, Some(marker)) => marker.release().await,
             (true, None) => {}
             (false, Some(_)) => {
                 trace_warn!(
-                    task_id = %task.id,
+                    task_id = %_task.id,
                     "cancel of a task no turn runs: its ending was not durably told to its webhooks and log; its claim is kept for the reaper"
                 );
             }
             (false, None) => {
                 trace_warn!(
-                    task_id = %task.id,
+                    task_id = %_task.id,
                     "cancel of a task no turn runs: its ending was not durably told to its webhooks and log"
                 );
             }
@@ -396,3 +396,7 @@ mod tests;
 #[cfg(test)]
 #[path = "cancel_announce_tests.rs"]
 mod announce_tests;
+
+#[cfg(test)]
+#[path = "cancel_reserved_tests.rs"]
+mod reserved_tests;

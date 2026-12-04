@@ -5,7 +5,6 @@
 //! taken under a claim of the reaper's own, failed if it still runs, and the
 //! ending of one that ended meanwhile completed (`Reaper::look`).
 
-use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::super::TurnClaims;
@@ -80,21 +79,31 @@ impl Reaper {
             &id,
             &task.context_id,
         );
-        task.status = status.clone();
+        task.status = status;
         // The terminal-state rule refuses it if the task finished meanwhile,
         // and the fence if a send took the claim over since. Anything but a
         // stored status keeps the claim (FUP-02): the next look after it is
         // stale fails a task still running, or completes the ending of one
         // that ended (`finish_ended`). Released, a write that landed behind
         // a lost reply left a failed task whose ending no look found.
-        let written = self.task_store.save_status_delta(&task).await;
-        match crate::handler::event_processing::ending::ending_written(
-            &*self.task_store,
+        //
+        // The ending's deliveries are reserved before it is written (ENG-07
+        // step 4): a stop after the write leaves rows any replica's worker
+        // arms from the stored state, as well as the claim.
+        let mut ending = match crate::handler::event_processing::ending::Ending::reserve(
+            self.ending_sinks(),
             &task,
-            written,
         )
         .await
         {
+            Ok(ending) => ending,
+            Err(_e) => {
+                trace_warn!(task_id, error = %_e, "abandoned task's ending not reserved; its claim is kept");
+                return (false, true);
+            }
+        };
+        let written = self.task_store.save_status_delta(&task).await;
+        match ending.written(&task, written).await {
             crate::handler::event_processing::ending::Written::Stored => {}
             crate::handler::event_processing::ending::Written::NotStored(_e)
             | crate::handler::event_processing::ending::Written::Unsettled(_e) => {
@@ -109,11 +118,6 @@ impl Reaper {
         self.metrics
             .on_claim(crate::metrics::control::claim::REAPED);
         self.release_lease(task_id).await;
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-            id.clone(),
-            task.context_id.clone(),
-            status,
-        ));
-        (true, !self.announce(&id, &event).await)
+        (true, !ending.tell().await)
     }
 }

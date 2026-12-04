@@ -41,9 +41,17 @@
 //!   afterwards, as before, and the rows of two events can then reach the
 //!   outbox out of order (a webhook sees them in the order the outbox got
 //!   them);
-//! * a verdict push (a task ended by a panic, a cancel from another
-//!   replica, the claim reaper), which is not an event the processor
-//!   received, and the blocking `SendMessage` path's batch.
+//! * the reaper's completion of an ending another writer stored and did not
+//!   tell (`Reaper::complete_ending`): it records after the fact, being
+//!   itself the recovery of that ending.
+//! * the blocking `SendMessage` path's events reserved as having no webhook,
+//!   which its lane batch delivers after the request (register ENG07-D13).
+//!
+//! An ending no queued event carries is reserved the same way, ahead of its
+//! status write, with [`reserve_ending`](PushLanes::reserve_ending) and
+//! settled by the state the task is stored in: the processor's panic ending,
+//! and, through `ending::Ending` (ENG-07 step 4), `CancelTask` of a task no
+//! turn runs and the reaper's abandoned, lapsed-lease and halted passes.
 
 use std::future::Future;
 use std::sync::Arc;

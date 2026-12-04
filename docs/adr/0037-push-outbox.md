@@ -315,6 +315,20 @@ pair of stores.
     removed if it was refused. A reservation at position 0 is settled by the state
     the task is stored in (`ending_verdict`): `failed` arms it, anything else
     removes it, which a terminal state's permanence makes exact.
+11. **Every other ending written outside a turn is reserved the same way**
+    (2026-12-04, ENG-07 step 4): `CancelTask` of a task no turn runs, and the
+    reaper's abandoned, lapsed-lease and halted passes, through one step,
+    `ending::Ending`. It reserves before the status write; removes the rows when
+    the write certainly did not land (not ended, or refused by the terminal-state
+    rule or the claim's fence); leaves them for the worker's `ending_verdict` when
+    the outcome is unknown; and arms them before the log append. A cancel whose
+    ending a running turn tells withdraws its rows. These paths used to record
+    after the write, so a stop in between left an ended task whose webhooks were
+    never told unless a turn claim kept the ending owed. The reaper's completion
+    of an ending another writer stored (`complete_ending`) still records after the
+    fact: it is itself that recovery. A worker arming the rows of an unknown write
+    whose stored ending was another writer's in the same state tells the ending
+    twice: at least once, as decision 4.
 
 **Options taken and not taken for the hold.** The hold is a wall-clock guess at
 how long a live processor can be inside one fold, and it must exceed two retried

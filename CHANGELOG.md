@@ -422,6 +422,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A task ended outside a turn has its webhooks' ending reserved before its
+  status is written** (ENG-07 step 4). `CancelTask` of a task no turn runs,
+  and the claim reaper's abandoned, lapsed-lease and halted passes, wrote the
+  terminal status first and recorded its deliveries in the push outbox
+  after. A process that stopped in between left a task the store held as
+  ended whose webhooks were never told, unless a turn claim was kept for the
+  reaper; without turn claims nothing kept one. They now reserve the rows
+  first, as the background processor's panic ending already did, through
+  one shared step (`ending::Ending`): rows of a write that did not land are
+  removed, rows of a write whose outcome is unknown are settled by any
+  replica's outbox worker from the stored state, and a cancel whose ending a
+  running turn tells withdraws its own. Under `Profile::DurableProduction` a
+  cancel the outbox cannot reserve for at shutdown now answers `Unavailable`
+  and writes nothing.
 - **The WebSocket binding answers a result it cannot serialize with an
   internal error, as HTTP does.** Its unary methods (`GetTask`, `ListTasks`,
   `CancelTask`, the push-configuration methods, `GetExtendedAgentCard`) and a

@@ -59,6 +59,8 @@ type F<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 struct ParksAppend {
     inner: Arc<SqliteTaskStore>,
     park: std::sync::atomic::AtomicBool,
+    /// The next status write lands and is never answered (`reserved`).
+    park_write: std::sync::atomic::AtomicBool,
     parked: tokio::sync::Notify,
 }
 
@@ -67,6 +69,17 @@ impl TaskStore for ParksAppend {
         self.inner.save(t)
     }
     fn save_status_delta<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> F<'a, ()> {
+        if self
+            .park_write
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Box::pin(async move {
+                self.inner.save_status_delta(t).await?;
+                self.parked.notify_one();
+                std::future::pending::<()>().await;
+                Ok(())
+            });
+        }
         self.inner.save_status_delta(t)
     }
     fn try_save_status_delta<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> F<'a, bool> {
@@ -200,6 +213,7 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
     let store = Arc::new(ParksAppend {
         inner: sqlite,
         park: std::sync::atomic::AtomicBool::new(false),
+        park_write: std::sync::atomic::AtomicBool::new(false),
         parked: tokio::sync::Notify::new(),
     });
     let id = format!("orphan-{}", uuid::Uuid::new_v4());
@@ -250,6 +264,9 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
         path,
     }
 }
+
+#[path = "outbox/reserved.rs"]
+mod reserved;
 
 async fn delivered(sender: &Ids) -> Vec<(StreamResponse, Option<String>)> {
     tokio::time::timeout(Duration::from_secs(10), async {

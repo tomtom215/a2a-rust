@@ -298,19 +298,20 @@ impl Reaper {
     /// told. So a recording that is not durable (the configs unread, the
     /// outbox refusing) is not followed by the log's append (N06).
     async fn announce(&self, id: &TaskId, event: &StreamResponse) -> bool {
-        crate::handler::event_processing::ending::announce_ending(
-            crate::handler::event_processing::ending::EndingSinks {
-                task_store: &*self.task_store,
-                push_config_store: &*self.push_config_store,
-                push_sender: self.push_sender.as_deref(),
-                push_lanes: &self.push_lanes,
-                limits: &self.limits,
-                metrics: &*self.metrics,
-            },
-            id,
-            event,
-        )
-        .await
+        crate::handler::event_processing::ending::announce_ending(self.ending_sinks(), id, event)
+            .await
+    }
+
+    /// Where the reaper's endings are told.
+    fn ending_sinks(&self) -> crate::handler::event_processing::ending::EndingSinks<'_> {
+        crate::handler::event_processing::ending::EndingSinks {
+            task_store: &*self.task_store,
+            push_config_store: &*self.push_config_store,
+            push_sender: self.push_sender.as_deref(),
+            push_lanes: &self.push_lanes,
+            limits: &self.limits,
+            metrics: &*self.metrics,
+        }
     }
 
     /// Whether the task's log ends with a status update to `state`; `None`

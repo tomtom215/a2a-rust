@@ -71,6 +71,7 @@ async fn child_replica() {
         Arc::new(ClaimsNothing(
             Arc::clone(&stores.outbox),
             super::outbox::Refuse::Nothing,
+            Arc::default(),
         )),
         &stores.tasks,
     );

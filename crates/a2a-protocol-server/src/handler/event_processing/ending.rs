@@ -8,13 +8,14 @@
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
+use a2a_protocol_types::events::TaskStatusUpdateEvent;
 use a2a_protocol_types::task::{Task, TaskId, TaskStatus};
 
 use crate::handler::PushLanes;
 use crate::handler::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
-use crate::store::{TaskStore, TerminalStateConflict};
+use crate::store::{ClaimLost, TaskStore, TerminalStateConflict};
 
 /// Where an ending is announced.
 #[derive(Clone, Copy)]
@@ -72,6 +73,122 @@ pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult
         Err(_) => Written::Unsettled(error),
     }
 }
+
+/// A task's ending whose deliveries are reserved before its status is
+/// written (ENG-07 step 4): the one order every path that writes an ending
+/// with no background processor keeps (`CancelTask` of a task no turn runs,
+/// the reaper's abandoned pass), as the processor's own panic ending does.
+///
+/// 1. [`reserve`](Self::reserve): the ending's rows are put in the outbox,
+///    unarmed, before the status is written.
+/// 2. The caller writes the status and gives the result to
+///    [`written`](Self::written), which reads it back (`ending_written`) and
+///    removes the rows when the write certainly did not land.
+/// 3. [`tell`](Self::tell) arms them and appends the ending to the log, or
+///    [`withdraw`](Self::withdraw) removes them when someone else tells it.
+///
+/// The failure windows, and what recovers each:
+/// - a stop between 1 and 2, or after a write whose outcome is unknown: the
+///   rows' hold runs out and any replica's worker arms them if the task is
+///   stored in the ending's terminal state (`ending_verdict`), and removes
+///   them otherwise. Until 2026-12-04 these paths recorded the deliveries
+///   only after the write, so a stop in between left an ended task whose
+///   webhooks were never told unless a claim was kept for the reaper, and
+///   without turn claims nothing kept one;
+/// - a stop between 3's arming and its append: the log lacks the ending,
+///   which the reaper completes where turn claims are kept;
+/// - no outbox, or one that keeps no reservations: nothing is reserved, and
+///   [`tell`](Self::tell) is [`announce_ending`], as before.
+///
+/// A worker arming the rows of a write whose outcome was unknown can tell an
+/// ending twice when the stored ending was another writer's in the same
+/// state: delivery is at least once, and the rows' ids are new to this ending.
+pub struct Ending<'a> {
+    sinks: EndingSinks<'a>,
+    task_id: TaskId,
+    event: StreamResponse,
+    reserved: Option<Box<super::background::Reservation>>,
+}
+
+impl<'a> Ending<'a> {
+    /// Reserves the deliveries of `ours`'s status, the ending about to be
+    /// written. An error when the outbox refused them because the server is
+    /// shutting down under `Profile::DurableProduction` (R-005): the status
+    /// must then not be written.
+    pub async fn reserve(sinks: EndingSinks<'a>, ours: &Task) -> A2aResult<Self> {
+        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            ours.id.clone(),
+            ours.context_id.clone(),
+            ours.status.clone(),
+        ));
+        // Boxed, as each await below: an `Ending` lives across its caller's
+        // awaits, and these futures would otherwise grow every caller's.
+        let reserved = Box::pin(sinks.push_lanes.reserve_ending(&ours.id, &event)).await;
+        if reserved
+            .as_ref()
+            .is_some_and(super::background::Reservation::refused)
+        {
+            return Err(A2aError::unavailable(NOT_RESERVED));
+        }
+        Ok(Self {
+            sinks,
+            task_id: ours.id.clone(),
+            event,
+            reserved: reserved.map(Box::new),
+        })
+    }
+
+    /// What the write of `ours` did ([`ending_written`]). Rows reserved for a
+    /// write that certainly did not land are removed: the store answered
+    /// that the task is not ended, or refused ours because another writer
+    /// ended it or took the turn's claim over. A write whose outcome is
+    /// unknown leaves them for the worker.
+    pub async fn written(&mut self, ours: &Task, write: A2aResult<()>) -> Written {
+        let refused = write.as_ref().err().is_some_and(|e| {
+            TerminalStateConflict::from_error(e).is_some() || ClaimLost::from_error(e).is_some()
+        });
+        let written = Box::pin(ending_written(self.sinks.task_store, ours, write)).await;
+        if (refused || matches!(written, Written::NotStored(_)))
+            && let Some(reserved) = self.reserved.take()
+        {
+            Box::pin(reserved.release_now()).await;
+        }
+        written
+    }
+
+    /// The status is stored and no one else tells it: its deliveries are
+    /// made claimable and it is appended to the task's log. Whether it is now
+    /// durably told; when not, the log is left without it (N06).
+    pub async fn tell(self) -> bool {
+        let Some(reserved) = self.reserved else {
+            return Box::pin(announce_ending(self.sinks, &self.task_id, &self.event)).await;
+        };
+        if !Box::pin(reserved.arm_now()).await {
+            return false;
+        }
+        Box::pin(super::append_ending(
+            self.sinks.task_store,
+            &self.task_id,
+            &self.event,
+            self.sinks.metrics,
+            self.sinks.limits.store_write_retry,
+        ))
+        .await
+    }
+
+    /// The status is stored and a running turn tells it: the rows reserved
+    /// here are removed, so its webhooks hear it once.
+    pub async fn withdraw(self) {
+        if let Some(reserved) = self.reserved {
+            Box::pin(reserved.release_now()).await;
+        }
+    }
+}
+
+/// What a path writing an ending answers when shutdown left no room to
+/// reserve its deliveries: nothing was written.
+pub const NOT_RESERVED: &str = "this server is shutting down and could not reserve the \
+    deliveries of this task's ending, so it did not write it; nothing was changed, try again";
 
 /// Records `event`, a stored task's ending, in the outbox, appends it to the
 /// task's log, and delivers it to the webhooks when there is no outbox.

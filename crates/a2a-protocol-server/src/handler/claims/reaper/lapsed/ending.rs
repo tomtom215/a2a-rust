@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use a2a_protocol_types::cancel_cause::CancelCause;
-use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
+
 use a2a_protocol_types::message::{Message, MessageId, MessageRole};
 use a2a_protocol_types::task::{Task, TaskId};
 
@@ -129,14 +129,25 @@ impl Reaper {
         // later pass reads again. Unknown: the claim stays, as for an ending
         // not told, and the look after it is stale completes the ending of
         // the canceled task (`finish_ended`) or hands a parked one back.
-        let written = self.task_store.save_status_delta(&ended).await;
-        match crate::handler::event_processing::ending::ending_written(
-            &*self.task_store,
+        //
+        // The ending's deliveries are reserved before it is written (ENG-07
+        // step 4): a stop after the write leaves rows any replica's worker
+        // arms from the stored state, as well as the claim. Refused at
+        // shutdown, nothing is written and a later pass reads the task again.
+        let mut told = match crate::handler::event_processing::ending::Ending::reserve(
+            self.ending_sinks(),
             &ended,
-            written,
         )
         .await
         {
+            Ok(told) => told,
+            Err(_e) => {
+                trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task's ending not reserved");
+                return Ending::Later;
+            }
+        };
+        let written = self.task_store.save_status_delta(&ended).await;
+        match told.written(&ended, written).await {
             crate::handler::event_processing::ending::Written::Stored => {}
             crate::handler::event_processing::ending::Written::NotStored(_e) => {
                 trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not ended");
@@ -153,13 +164,8 @@ impl Reaper {
                 .on_lease(crate::metrics::control::lease::LAPSED);
         }
         self.release_lease(&id.0).await;
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-            id.clone(),
-            ended.context_id.clone(),
-            ended.status,
-        ));
         Ending::Ended {
-            owed: !self.announce(&id, &event).await,
+            owed: !told.tell().await,
         }
     }
 

@@ -52,11 +52,15 @@ impl PushSender for Sink {
 
 /// The dead replica's view of the shared outbox: what it writes reaches the
 /// outbox, and it claims and settles nothing, so every delivery is the
-/// survivor's.
-pub(super) struct ClaimsNothing(pub(super) Arc<dyn PushOutbox>, pub(super) Refuse);
+/// survivor's. The third field counts the reservations it made.
+pub(super) struct ClaimsNothing(
+    pub(super) Arc<dyn PushOutbox>,
+    pub(super) Refuse,
+    pub(super) Arc<std::sync::atomic::AtomicUsize>,
+);
 
-/// Whether the dead replica's view refuses every record, as an outbox that
-/// is down at that moment does.
+/// Whether the dead replica's view refuses every record and reservation, as
+/// an outbox that is down at that moment does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refuse {
     Nothing,
@@ -122,6 +126,14 @@ impl PushOutbox for ClaimsNothing {
         per_webhook: usize,
         hold: Duration,
     ) -> OutboxFuture<'a, usize> {
+        if self.1 == Refuse::Records {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::internal(
+                    "the outbox is down",
+                ))
+            });
+        }
+        self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0
             .reserve(reservation, log_seq, deliveries, per_webhook, hold)
     }
@@ -363,10 +375,15 @@ async fn killed_with_an_outbox_refusing(at: Point, stores: &Stores, refuse: Refu
     let id = format!("parked-{}", uuid::Uuid::new_v4());
     subscribe(&stores.configs, &id).await;
     let (dead_sink, sink) = (Arc::new(Sink::default()), Arc::new(Sink::default()));
+    let reserved = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let dead_lanes = lanes(
         &stores.configs,
         &dead_sink,
-        Arc::new(ClaimsNothing(Arc::clone(&stores.outbox), refuse)),
+        Arc::new(ClaimsNothing(
+            Arc::clone(&stores.outbox),
+            refuse,
+            Arc::clone(&reserved),
+        )),
         &stores.tasks,
     );
     let live_lanes = lanes(
@@ -389,6 +406,16 @@ async fn killed_with_an_outbox_refusing(at: Point, stores: &Stores, refuse: Refu
     .await;
     let sent = delivered_once(stores, &sink, &id, at).await;
     let dead = dead_sink.0.lock().unwrap().clone();
+    // The ending's deliveries are reserved before its status is written
+    // (ENG-07 step 4): a replica killed at its write, or after it, left rows
+    // for them, which the survivor settles from what the store holds.
+    if refuse == Refuse::Nothing {
+        assert_eq!(
+            reserved.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{at:?}: the dead replica reserved its ending before it wrote it"
+        );
+    }
     if reached {
         assert!(dead.is_empty(), "{at:?}: the dead replica delivered");
     } else {
