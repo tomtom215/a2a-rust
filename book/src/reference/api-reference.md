@@ -262,6 +262,7 @@ are rustdoc's job.
 | `EventStream` | Async SSE event stream |
 | `RetryPolicy` | Configurable retry with exponential backoff |
 | `RetryBudget` | Retries as a bounded fraction of calls, so retries cannot multiply an overload (`RetryPolicy::with_budget`) |
+| `RefusalTrust` | Which refusals prove a request was not accepted: a peer's marked refusal too (`PeerMarked`, the default) or only one this client made before sending (`LocalOnly`); read by the retry layer's resend of a non-idempotent call and a delegation's refund (`ClientBuilder::with_refusal_trust`, R-012) |
 | `HttpPool` | One set of HTTP connections many clients share, with an optional maximum connection lifetime, HTTP/2 PING and idle limits (`ClientBuilder::with_pool`, `HttpPool::shared()`), and per-origin state: a circuit breaker, an in-flight cap and a retry budget shared by its clients (`HttpPool::origins()`); needs `tls-rustls` |
 | `HttpPoolBuilder` | Builds an `HttpPool`: TLS configuration, connect and idle timeouts, idle connections per host, connection lifetime, HTTP/2 keep-alive (`HttpPool::builder()`) |
 | `OriginSnapshot` | One origin's state from `HttpPool::origins()`: calls in flight, how much longer it is ejected, failures and ejections in a row |

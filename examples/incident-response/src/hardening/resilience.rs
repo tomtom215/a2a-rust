@@ -43,15 +43,33 @@ async fn faulting_proxy(upstream: String, status: u16) -> String {
                     let seen = Arc::clone(&seen);
                     async move {
                         if seen.fetch_add(1, Ordering::SeqCst) < FAULTS {
+                            // A 503 here stands for a server refusing before any
+                            // work, which says so on the wire with this SDK's
+                            // mark (`a2a_protocol_types::acceptance`). A retry
+                            // hint alone (`Retry-After`) says "try later", not
+                            // "nothing was done": a gateway answers 503 after its
+                            // upstream ran the request, and a client does not
+                            // re-send a non-idempotent call on it (2026-11-28
+                            // review of decision D-1).
+                            let body = if status == 503 {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": null,
+                                    "error": {
+                                        "code": -32603,
+                                        "message": "upstream unavailable",
+                                        "data": [a2a_protocol_types::acceptance::not_accepted_detail()],
+                                    },
+                                })
+                                .to_string()
+                            } else {
+                                "upstream unavailable".to_owned()
+                            };
                             let mut resp = hyper::Response::new(http_body_util::Full::new(
-                                bytes::Bytes::from_static(b"upstream unavailable"),
+                                bytes::Bytes::from(body),
                             ));
                             *resp.status_mut() = hyper::StatusCode::from_u16(status)
                                 .unwrap_or(hyper::StatusCode::SERVICE_UNAVAILABLE);
-                            // A 503 here stands for a server refusing before any
-                            // work, which says so with `Retry-After`: a bare 503
-                            // may follow a run, and a client does not re-send a
-                            // non-idempotent call on it (decision D-1).
                             if status == 503 {
                                 resp.headers_mut().insert(
                                     hyper::header::RETRY_AFTER,
@@ -133,10 +151,12 @@ async fn forward(
 /// 1. **No policy, `503` → fails.** Establishes the injector is really
 ///    faulting. Without this, a retrying client that succeeded would prove
 ///    nothing: maybe nothing ever failed.
-/// 2. **Policy, `503` with `Retry-After` → succeeds.** That is the server
-///    refusing the request up front, so re-sending a non-idempotent
-///    `SendMessage` cannot double-execute it. (A bare `503` may come from a
-///    proxy after the request ran, and is not re-sent: decision D-1.)
+/// 2. **Policy, `503` marked as refused before any work → succeeds.** The
+///    mark (`a2a_protocol_types::acceptance`) is the server saying it stored
+///    and ran nothing, so re-sending a non-idempotent `SendMessage` cannot
+///    double-execute it. A `503` without it, `Retry-After` or not, may come
+///    from a gateway after the request ran, and is not re-sent (2026-11-28
+///    review of decision D-1).
 /// 3. **Policy, `502` → still fails.** A gateway returning `502` may already
 ///    have handed the request to a backend that ran it. Retrying there would
 ///    silently create a second task. A retry layer that treats every 5xx alike

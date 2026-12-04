@@ -108,15 +108,29 @@ def lib_modules() -> list[str]:
     filter for `store::task_store::parked_tests` matched nothing, the test
     module being `store::task_store::parked::tests` (2026-11-29)."""
     src = crate_dir() / "src"
-    included: dict[pathlib.Path, list[str]] = {}
+    # Which file includes each file, under which name. The includer's own
+    # module is resolved the same way, so a file included from a file that
+    # was itself included is under the includer's module, not the one its
+    # file name says: `durable_stores.rs`, included by
+    # `processor_reserve_tests.rs`, itself `processor::reserve_tests`, read as
+    # `processor_reserve_tests::durable_stores` and matched nothing (CI on
+    # 6982f4f6, 2026-12-04).
+    parent: dict[pathlib.Path, tuple[pathlib.Path, str]] = {}
     for path in src.rglob("*.rs"):
         for target, name in PATH_MOD.findall(path.read_text(encoding="utf-8")):
-            included[(path.parent / target).resolve()] = module_of(src, path) + [name]
+            parent[(path.parent / target).resolve()] = (path.resolve(), name)
+
+    def module(path: pathlib.Path, seen: frozenset = frozenset()) -> list[str]:
+        if path in parent and path not in seen:
+            includer, name = parent[path]
+            return module(includer, seen | {path}) + [name]
+        return module_of(src, path)
+
     found = set()
     for path in src.rglob("*.rs"):
         if URL_ENV not in path.read_text(encoding="utf-8"):
             continue
-        found.add("::".join(included.get(path.resolve(), module_of(src, path))))
+        found.add("::".join(module(path.resolve())))
     return sorted(found)
 
 
@@ -328,12 +342,17 @@ def self_test() -> int:
             (CRATE_DIR / "src" / "store" / "mod.rs").write_text('#[cfg(test)]\n#[path = "parked_tests.rs"]\nmod tests;\n')
             (CRATE_DIR / "src" / "store" / "parked_tests.rs").write_text(f'std::env::var("{URL_ENV}");\n')
             (CRATE_DIR / "src" / "helper.rs").write_text(f'// opens {URL_ENV}\n')
+            # A file included from a file that is itself included.
+            (CRATE_DIR / "src" / "run.rs").write_text('#[path = "run_tests.rs"]\nmod tests;\n')
+            (CRATE_DIR / "src" / "run_tests").mkdir()
+            (CRATE_DIR / "src" / "run_tests.rs").write_text('#[path = "run_tests/stores.rs"]\nmod stores;\n')
+            (CRATE_DIR / "src" / "run_tests" / "stores.rs").write_text(f'// {URL_ENV}\n')
             (CRATE_DIR / "tests" / "suite" / "main.rs").write_text(f'// {URL_ENV}\n')
             (CRATE_DIR / "tests" / "flat.rs").write_text(f'// {URL_ENV}\n')
             (ROOT / ".github" / "workflows").mkdir(parents=True)
             (ROOT / ".github" / "workflows" / "ci.yml").write_text("run: cargo test --test flat\n")
             NAMED_ELSEWHERE, NOT_IN_CI = {"test:flat": ".github/workflows/ci.yml"}, {}
-            if (test_targets(), lib_modules()) != (["flat", "suite"], ["helper", "store::tests"]):
+            if (test_targets(), lib_modules()) != (["flat", "suite"], ["helper", "run::tests::stores", "store::tests"]):
                 failures.append(f"nested #[path] and directory targets: {test_targets()}, {lib_modules()}")
             with contextlib.redirect_stdout(io.StringIO()):
                 if check() != 0:
