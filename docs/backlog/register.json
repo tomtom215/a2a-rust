@@ -10465,7 +10465,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "580977b8",
    "date": "2026-12-04",
    "by": "SQLite file and PostgreSQL 16, --run-ignored all: tests/idempotency_fingerprint.rs 9 tests run, 9 passed; the isolated mutant baseline (fingerprint, idempotency, key-binding, turn-first and steer-duplicate tests) 130 run, 130 passed. 15 hand mutants in an isolated copy of the tree (own target directory, one build at a time), the copy restored and the live tree unchanged by SHA-256 manifest: 14 killed (answer compares equal, answer never Changed, per-attempt metadata kept, response shape kept, empty output modes kept, the handler claiming unbound, the held-key read unbound, the profiles ignoring binding, the SQLite and PostgreSQL claims dropping the fingerprint, the holder reading none, the in-memory store keeping none, SQLite and PostgreSQL never adding the column); 1 equivalent in this build (the canonical key sort: serde_json's preserve_order is off, so a Map is already sorted). Follow-up: the authorization scope (TenantContext::partition: the tenant, and the caller when callers are isolated) is part of the fingerprint, and a legacy key is asserted never rebound. 3 more hand mutants in the isolated copy (baseline 35 run, 35 passed; copy restored, live tree unchanged): the scope left out, the scope constant, the SQLite claim rebinding a legacy key; all killed."
   },
@@ -10576,7 +10576,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "294b59a4",
    "date": "2026-12-04",
    "by": "check_obligations self-test and --check, check_backlog self-test and check; 15 hand mutants of the verifier, all killed"
   },
@@ -10584,7 +10584,7 @@
   "verification": "executed",
   "scope": "Checker derives expected commands from workflow and compares run identity to a listing with same command; if both omit an invariant, it can still pass. This is not a flaw in identity equality itself. Mutation profile has explicit exclusions (including live third-party peer). Maintainer approved that exclusion only if peer test runs elsewhere and is accounted for. The checker cannot by itself prove that.",
   "acceptance": "Negative fixtures: remove a required test from both list and report; remove required leg; use wrong toolchain, DB mode, empty selection, substitute same count/different IDs, duplicate ID, skipped required peer, job absent/cancelled. Required assurance must fail or report incomplete, not green. Independently run third-party peer job with pinned peer and capture identity. All previous valid nextest identity tests still pass.",
-  "remains": "Not run hosted: no soak or third-party-peer record exists yet, so neither obligation is VERIFIED at any commit; check_obligations.py fetch has not run against GitHub. psql on the hosted runner is assumed, not checked; without it the soak records no server and verifies INCOMPLETE (fail closed). Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced."
+  "remains": "Not run hosted: no hosted soak or third-party-peer record exists yet, so neither obligation is VERIFIED from GitHub at any commit; check_obligations.py fetch has not run against GitHub. Locally at 294b59a4 both soaks ran under the obligation profile (A2A_SOAK_SECS=10, 1 of 1 passed each), record_obligation.py recorded PostgreSQL 160015, and verify gave soak VERIFIED and third-party-peer INCOMPLETE (no record); with the database URL pointed at a closed port the soak verified INCOMPLETE. psql on the hosted runner is assumed, not checked; without it the soak records no server and verifies INCOMPLETE (fail closed). Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced."
  },
  {
   "id": "X4-17",
@@ -10650,7 +10650,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "a49ed784",
    "date": "2026-12-04",
    "by": "check_backlog.py self-test and check; frozen.py self-test; 5 hand mutants of frozen.py, all killed; measure_authorities.py run"
   },
@@ -10901,7 +10901,7 @@
   "severity_source": "P1 (outside review R-026)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
@@ -10914,15 +10914,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "6dc6584e",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "a49ed784",
+   "date": "2026-12-04",
+   "by": "cargo-deny 0.22.3 --all-features check: advisories, bans, licenses, sources ok (advisory DB newest commit 2026-12-03). cargo package --workspace with CI's exclude list: 5 crates packaged and verified, net first. cargo-hack 0.6.46: net --feature-powerset --no-dev-deps, and --each-feature for types, client, server, sdk, all built. cargo-semver-checks 0.52.0 against crates.io 0.16.0 for types, server, client, sdk, default and all features: no semver update required."
   },
   "note": "The 18 duplicated functions now live once in a new crate, a2a-protocol-net (proxy rules, connector, roots), used by client and server. check_net_copies.py and its tokenizer fixtures (37798bc9) were removed. Behaviour changes are shown by reverting: a_blank_variable_is_unset_and_the_next_name_is_read, and telemetry_ssl_cert_file. cargo-mutants on the net crate left 1 survivor, killed by env_roots.rs. Commits: 37798bc9, 6dc6584e. Local evidence: net 46/23/43/24 per feature set, client 1634/1259, server 5584 (PostgreSQL 16) / 3209; SLIMRPC 151/151; cargo package of 5 crates; lockfiles checked. Hosted qualification: pending: macOS and Windows legs and hosted CI. Decision owed: Publish a2a-protocol-net on crates.io under that name (a new published crate and dependency).",
   "verification": "executed",
   "scope": "The gate explicitly lists 12 proxy and 6 TLS functions. Independent retrieval of both source pairs found all 18 equivalent under the gate's whitespace/visibility normalization. The gate uses raw brace counting and collapses all whitespace including string literal contents; distinct literals \"a b\" vs \"a b\" are accepted as equal. This is an exact false equivalence of the checker, not proof production strings currently differ. E11 describes historical drift and duplicates. Some additional function text matches are ambiguous under raw brace parsing; do not count them as proven beyond the 18.",
   "acceptance": "R-026 literal whitespace negative fixture fails; tests braces within raw strings/comments, duplicate function names/contexts, cfg-specific variants. Prove all 18 shared functions have one implementation or justified separation. Run TLS root precedence, invalid PEM, custom CA, proxy/no_proxy, DNS pin/rebinding, tunnel/forward, direct and no-default-feature tests on both client/server plus standalone package/SLIMRPC builds. Verify dependency graph and published manifest compatibility.",
-  "remains": "cargo-semver-checks, cargo-hack and cargo-deny not run (not installed), so published-manifest and API compatibility are unverified. The net crate is unpublished, so client and server cannot be published. The literal-whitespace negative fixture no longer exists in the tree (its gate was removed)."
+  "remains": "Run locally on Linux only; hosted Linux, macOS and Windows not run for the packaged builds. The net crate is not on crates.io, so it has no SemVer baseline, and client and server cannot be published until it is: its name and Trusted Publishing are the owner's to set up, and publication is the owner's (RELEASING.md gives the order types, net, server, client, sdk). The proxy limitation stays explicit (connector.rs; book push-notifications/delivery.md, 'Behind a proxy'): a proxy resolves the name itself, so the SSRF pin does not apply through it, and a non-http proxy URL is not supported and goes direct. Not prepared yet: strict-profile destination enforcement through a proxy, or a trusted-proxy requirement, each separately qualified. The literal-whitespace negative fixture no longer exists in the tree (its gate was removed)."
  },
  {
   "id": "X4-27",
@@ -11223,7 +11223,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "18875a97",
    "date": "2026-12-04",
    "by": "test_scope.py run: plan, scope, shards, rules ok, 0 failures; red-before against the earlier tree"
   },
