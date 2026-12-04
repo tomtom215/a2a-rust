@@ -20,8 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before. The binding's manifest pins `curve25519-dalek` to `=4.1.3`, the
   version the guard mirrors, so a downstream project's own resolution cannot
   pick another 4.x under it: the repository's builds are held by the lockfile,
-  a dependent's by the pin. No crate in the workspace depends on
-  `curve25519-dalek`.
+  a dependent's by the pin. With the maintainer's approval, the binding's
+  `deny.toml` and `osv-scanner.toml` carry a temporary exception for the
+  advisory, conditional on that pin, the guard and its tests (which check the
+  exception too), expiring or due for review on 2027-01-04. This mitigates the
+  advisory in the binding's builds; it does not fix `curve25519-dalek`, whose
+  fix is 5.1.0, which the SLIM stack does not yet take. No crate in the
+  workspace depends on `curve25519-dalek`, and the workspace's own advisory
+  configuration is unchanged.
 - **An idempotency key is bound to what the send that claimed it asked for**
   (X4-13). A send reusing a key and a message id with another body, other ids
   or metadata, or other accepted output modes or inline push config was

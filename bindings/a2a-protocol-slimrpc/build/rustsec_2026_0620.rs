@@ -62,6 +62,10 @@ pub fn affected(inputs: &Inputs<'_>) -> bool {
 mod tests {
     use super::{Inputs, MIRRORS, affected};
 
+    /// Until when the advisory's exception in `deny.toml` and
+    /// `osv-scanner.toml` stands, as the maintainer accepted it on 2026-12-04.
+    const EXCEPTION_REVIEW_BY: &str = "2027-01-04";
+
     fn on(release: &'static str) -> Inputs<'static> {
         Inputs {
             release,
@@ -163,6 +167,56 @@ mod tests {
             [MIRRORS],
             "build/rustsec_2026_0620.rs mirrors curve25519-dalek 4.1.3's build script; \
              re-derive it, and the RUSTSEC-2026-0620 exception, for the version now locked"
+        );
+    }
+
+    /// The advisory's exception is conditional on this file: each config that
+    /// waives RUSTSEC-2026-0620 waives it once, says it rests on the pin and on
+    /// this guard, and expires (osv-scanner) or is due for review (cargo-deny,
+    /// which has no expiry) on the date the maintainer set.
+    #[test]
+    fn the_advisory_exception_rests_on_this_guard_and_expires() {
+        for (file, text) in [
+            ("deny.toml", include_str!("../deny.toml")),
+            ("osv-scanner.toml", include_str!("../osv-scanner.toml")),
+        ] {
+            let entries: Vec<&str> = text
+                .split("RUSTSEC-2026-0620\"")
+                .skip(1)
+                // To the end of the entry: a deny.toml inline table, or an
+                // osv-scanner.toml table, which a blank line or the file ends.
+                .map(|rest| {
+                    let end = [" },", "\n\n"]
+                        .iter()
+                        .filter_map(|close| rest.find(close))
+                        .min()
+                        .unwrap_or(rest.len());
+                    &rest[..end]
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "{file}: one RUSTSEC-2026-0620 entry");
+            let entry = entries[0];
+            for needed in [
+                format!("={MIRRORS}"),
+                "build/rustsec_2026_0620.rs".to_owned(),
+                format!("review by {EXCEPTION_REVIEW_BY}"),
+            ] {
+                assert!(
+                    entry.contains(&needed),
+                    "{file}: the exception names {needed}"
+                );
+            }
+        }
+        let osv = include_str!("../osv-scanner.toml");
+        let entry = osv
+            .split("id = \"RUSTSEC-2026-0620\"")
+            .nth(1)
+            .expect("osv-scanner.toml waives it");
+        assert!(
+            entry
+                .trim_start()
+                .starts_with(&format!("ignoreUntil = {EXCEPTION_REVIEW_BY}\n")),
+            "osv-scanner.toml: the waiver expires on {EXCEPTION_REVIEW_BY}"
         );
     }
 }
