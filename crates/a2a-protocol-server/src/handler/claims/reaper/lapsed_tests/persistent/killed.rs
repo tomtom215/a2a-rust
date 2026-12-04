@@ -121,6 +121,19 @@ impl TaskStore for Dies {
     fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
         self.inner.release_idempotency_key(key)
     }
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        self.inner
+            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+    }
+    fn binds_request_content(&self) -> bool {
+        self.inner.binds_request_content()
+    }
     fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
         self.inner.idempotency_holder(key)
     }
@@ -437,6 +450,9 @@ async fn postgres_a_task_that_finished_between_the_reads_has_its_ending_complete
     super::postgres::drop_schema(&schema).await;
 }
 
+#[cfg(unix)]
+#[cfg(test)]
+mod cancel;
 #[cfg(test)]
 mod outbox;
 #[cfg(unix)]

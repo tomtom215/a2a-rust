@@ -360,13 +360,47 @@ pair of stores.
       (`tests/turn_claims`); for `supersede`, `a_refused_write_supersedes_the_run`;
     - *persistence* (told only as stored): `a_completion_whose_acknowledgement_was_lost_is_confirmed_by_reading_it_back`;
       `a_refused_terminal_event_is_answered_and_logged_as_the_stored_state`;
-    - *delivery identity* (one delivery per derived id):
+    - *delivery identity* (every delivery of one ending carries its one derived
+      id; delivery stays at least once, decision 4, and "once" in these test
+      names means one logical delivery under one id, not one attempt):
       `an_event_whose_save_was_applied_but_reported_failed_is_delivered_once`;
       `a_turn_that_tells_a_left_ending_adds_no_second_delivery`, on the in-memory,
       SQLite and PostgreSQL stores, a turn refused by a claim-free cancel;
     - *recovery* (whatever is untold is owed):
       `sqlite_a_processor_killed_at_each_boundary_is_recovered_by_another_process`
       and its `postgres_` twin; `a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed`.
+13. **`DurableProduction` requires the claims this recovery rests on**
+    (2026-12-04, X4-37). The recoverable protocol of decisions 10 to 12 is what
+    the profile offers in place of committing a task's status and its outbox
+    rows in one transaction where both stores share a database (owner,
+    2026-12-04: accepted in principle, provided its guarantees are established).
+    Its log half rests on the claim an ending's writer takes before the status
+    write: when the writer dies, the claim, neither renewed nor released, is
+    found behind the finished task by another process's reaper
+    (`ended_unreleased`), which records the ending for the webhooks and appends
+    it to the log (`complete_ending`). Its webhook half rests on the rows
+    reserved before the write, which any process's worker settles by the stored
+    state. Until this decision the profile required neither claims nor anything
+    of them: `without_turn_claims()` built with a warning (only `Production`
+    refused it), and an ending whose writer died after the status write and
+    before the log append was never logged. `build()` now refuses, under
+    `DurableProduction`, a handler with no turn claims, claims whose
+    `TurnClaimStore::durability()` is not `Persistent` (a claim that dies with
+    its process records nothing), and claims whose
+    `TurnClaimStore::serves_the_reaper()` is `false` (their `abandoned` and
+    `ended_unreleased` find none of the task store's tasks). The SQL task
+    stores' claims over a file or a server answer both; the in-memory claims
+    are `Volatile`. Pinned by
+    `durable_production_alone_refuses_a_handler_without_turn_claims` and
+    `turn_claims_that_cannot_carry_a_dead_processs_ending_are_refused`, and,
+    with real process death, by
+    `sqlite_a_cancel_whose_process_is_killed_has_its_ending_finished_by_another`
+    and its `postgres_` twin: a whole `DurableProduction` handler cancelling a
+    task no turn runs is killed with `SIGKILL` before its status write, after
+    it, and inside its log append, and another process's handler logs the
+    stored ending once, delivers it under one delivery id, owes nothing in the
+    outbox and releases the claim. Without claims, outside the profile, the
+    window between the status write and the log append is not recovered.
 
 **Options taken and not taken for the hold.** The hold is a wall-clock guess at
 how long a live processor can be inside one fold, and it must exceed two retried

@@ -30,7 +30,7 @@ use crate::push::{PushConfigStore, PushOutbox, PushSender, current_delivery_id};
 
 /// Each delivery's event and delivery id.
 #[derive(Default)]
-pub(super) struct Sink(Mutex<Vec<(StreamResponse, Option<String>)>>);
+pub(super) struct Sink(pub(super) Mutex<Vec<(StreamResponse, Option<String>)>>);
 
 impl PushSender for Sink {
     fn send<'a>(
