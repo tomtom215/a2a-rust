@@ -116,6 +116,8 @@ pub struct SqliteTurnClaims {
     /// Set once the steering table exists (`sqlite_steering`); a store that
     /// never takes steering never creates it.
     steering_ready: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    /// The database's identity (`super::authority`).
+    authority: std::sync::Arc<str>,
 }
 
 impl SqliteTurnClaims {
@@ -132,19 +134,29 @@ impl SqliteTurnClaims {
                 .await
                 .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         }
+        let authority = super::authority::sqlite_establish(&pool)
+            .await
+            .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         Ok(Self {
             pool,
             tasks: None,
             steering_ready: std::sync::Arc::default(),
+            authority,
         })
     }
 
-    /// Over a pool whose schema the caller has already applied.
-    pub(crate) fn over(pool: SqlitePool, tasks: super::ClaimedTasks) -> Self {
+    /// Over a pool whose schema the caller has already applied, and whose
+    /// identity it read (`super::authority::sqlite_establish`).
+    pub(crate) fn over(
+        pool: SqlitePool,
+        tasks: super::ClaimedTasks,
+        authority: std::sync::Arc<str>,
+    ) -> Self {
         Self {
             pool,
             tasks: Some(tasks),
             steering_ready: std::sync::Arc::default(),
+            authority,
         }
     }
 }
@@ -201,6 +213,10 @@ pub async fn lost_in(
 }
 
 impl TurnClaimStore for SqliteTurnClaims {
+    fn authority(&self) -> Option<std::sync::Arc<str>> {
+        Some(std::sync::Arc::clone(&self.authority))
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,

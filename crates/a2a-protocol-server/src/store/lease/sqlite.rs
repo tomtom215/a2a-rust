@@ -39,6 +39,9 @@ pub struct SqliteLeaseStore {
     /// Whether the database keeps turn claims, read once: grants are fenced
     /// by the turn's claim only where they are.
     claims_here: std::sync::Arc<tokio::sync::OnceCell<bool>>,
+    /// The identity of the claims this database keeps, read when opened
+    /// (`claim::authority`); `None` where it keeps none.
+    claim_authority: Option<std::sync::Arc<str>>,
 }
 
 impl SqliteLeaseStore {
@@ -71,9 +74,19 @@ impl SqliteLeaseStore {
         for sql in [CREATE_INDEX_SQL, CREATE_GENERATION_SQL, SEED_GENERATION_SQL] {
             sqlx::query(sql).execute(&pool).await.map_err(migrate)?;
         }
+        // Read now, so `build` can tell where the claims are; a database
+        // without them is read again at the first grant under a claim.
+        let here = sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL)
+            .fetch_one(&pool)
+            .await
+            .map_err(migrate)?;
+        let claim_authority = crate::store::claim::authority::sqlite_read(&pool)
+            .await
+            .map_err(migrate)?;
         Ok(Self {
             pool,
-            claims_here: std::sync::Arc::default(),
+            claims_here: std::sync::Arc::new(tokio::sync::OnceCell::new_with(here.then_some(true))),
+            claim_authority,
         })
     }
 
@@ -152,6 +165,11 @@ impl LeaseStore for SqliteLeaseStore {
 
     fn fences_grants(&self) -> bool {
         true
+    }
+
+    /// The identity beside the claims in this database, read when opened.
+    fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
+        self.claim_authority.clone()
     }
 
     fn grant<'a>(

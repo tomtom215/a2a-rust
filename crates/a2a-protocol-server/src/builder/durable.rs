@@ -205,6 +205,7 @@ impl RequestHandlerBuilder {
             self.check_durable_task_store()?;
             self.check_durable_push()?;
             self.check_durable_side_stores()?;
+            self.check_lease_grants_follow_the_claims()?;
         }
         Ok(())
     }

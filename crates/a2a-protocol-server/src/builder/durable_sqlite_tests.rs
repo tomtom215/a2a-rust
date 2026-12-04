@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::push::{InMemoryPushOutbox, SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-use crate::store::{SqliteHaltStore, SqliteTaskStore, TenantAwareSqliteTaskStore};
+use crate::store::{LeaseStore as _, SqliteHaltStore, SqliteTaskStore, TenantAwareSqliteTaskStore};
 
 /// A database file of its own for each call, removed by the guard.
 struct Db(std::path::PathBuf);
@@ -82,20 +82,19 @@ async fn halts_and_audit_kept_in_memory_are_refused() {
 }
 
 /// COR-09: a lease store over a SQLite file is durable, and the refusal of
-/// one in memory names it.
+/// one in memory names it. The file is the task store's (X4-32).
 #[tokio::test]
 async fn a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not() {
     let db = Db::new();
-    let leases = Db::new();
-    on_file(&db)
+    let builder = on_file(&db).await;
+    let leases = crate::store::SqliteLeaseStore::new(&db.url())
         .await
-        .with_lease_store(
-            crate::store::SqliteLeaseStore::new(&leases.url())
-                .await
-                .unwrap(),
-        )
+        .unwrap();
+    assert!(leases.claim_authority().is_some());
+    builder
+        .with_lease_store(leases)
         .build()
-        .expect("a lease store over a file");
+        .expect("a lease store over the task store's file");
     // Unnamed and named in-memory databases, opened by the store or passed
     // in as a pool: each is refused. A named one was taken for a file until
     // 2026-11-27.
@@ -117,6 +116,10 @@ async fn a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not() {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "durable_claim_authority_tests.rs"]
+mod claim_authority;
 
 #[cfg(feature = "audit")]
 #[tokio::test]

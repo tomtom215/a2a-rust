@@ -63,6 +63,8 @@ use crate::store::terminal::{refusal, sql_write_allowed};
 #[derive(Debug, Clone)]
 pub struct SqliteTaskStore {
     pool: SqlitePool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](SqliteTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -124,8 +126,10 @@ impl SqliteTaskStore {
         let runner = super::migration::MigrationRunner::new(pool.clone());
         runner.run_pending().await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -211,8 +215,10 @@ impl SqliteTaskStore {
         .execute(&pool)
         .await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -637,6 +643,7 @@ impl TaskStore for SqliteTaskStore {
             crate::store::claim::SqliteTurnClaims::over(
                 self.pool.clone(),
                 crate::store::claim::ClaimedTasks::Plain,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }

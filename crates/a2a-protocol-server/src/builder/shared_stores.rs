@@ -10,6 +10,7 @@
 use super::{CardSetting, RequestHandlerBuilder};
 use crate::error::{ServerError, ServerResult};
 use crate::store::Durability;
+use std::sync::Arc;
 
 /// The refusal for `store`, which keeps its state in this process or does
 /// not say whether it does.
@@ -66,15 +67,7 @@ impl RequestHandlerBuilder {
     /// leaves a halt unable to reach them. The profile promises both (the
     /// 2026-11-28 review).
     pub(super) fn check_parked_tasks_are_ended(&self) -> ServerResult<()> {
-        let claims = match &self.turn_claims {
-            super::TurnClaimsChoice::Off => false,
-            super::TurnClaimsChoice::Given(_) => true,
-            super::TurnClaimsChoice::FromStore => self
-                .task_store
-                .as_ref()
-                .is_some_and(|store| store.turn_claims().is_some()),
-        };
-        if !claims {
+        if !self.takes_turn_claims() {
             return Err(ServerError::Config(
                 "the production profile needs turn claims: without them the handler runs no \
                  reaper, so a parked task whose lease lapsed, or that a halt covers, is never \
@@ -99,6 +92,88 @@ impl RequestHandlerBuilder {
         }
         Ok(())
     }
+}
+
+impl RequestHandlerBuilder {
+    /// Whether the built handler takes a claim on each task for each turn.
+    fn takes_turn_claims(&self) -> bool {
+        !matches!(self.turn_claim_authority(), Claims::Off)
+    }
+
+    /// The turn claims the built handler takes, by the identity of the
+    /// database they are kept in.
+    fn turn_claim_authority(&self) -> Claims {
+        let claims = match &self.turn_claims {
+            super::TurnClaimsChoice::Off => None,
+            super::TurnClaimsChoice::Given(claims) => Some(Arc::clone(claims)),
+            super::TurnClaimsChoice::FromStore => self
+                .task_store
+                .as_ref()
+                .and_then(|store| store.turn_claims()),
+        };
+        match claims.map(|claims| claims.authority()) {
+            None => Claims::Off,
+            Some(None) => Claims::Unnamed,
+            Some(Some(id)) => Claims::Named(id),
+        }
+    }
+
+    /// Refuses, under `Production` and `DurableProduction`, a lease store
+    /// other processes share unless its grants are shown to check the
+    /// handler's own turn claims in the grant's statement: the lease store's
+    /// [`claim_authority`](crate::store::LeaseStore::claim_authority) must be
+    /// the claims' [`authority`](crate::store::TurnClaimStore::authority), the
+    /// identity of the database they are kept in (`claim::authority`). That
+    /// the lease store's database has a claims table shows nothing: two
+    /// databases set up apart each have one. Otherwise a send that lost its
+    /// task to another replica could replace that replica's lease (X4-32,
+    /// FUP-05). A handler without turn claims, and a lease store in this
+    /// process, are left to their own checks.
+    pub(super) fn check_lease_grants_follow_the_claims(&self) -> ServerResult<()> {
+        let claims = self.turn_claim_authority();
+        let Some(leases) = &self.lease_store else {
+            return Ok(());
+        };
+        if matches!(claims, Claims::Off) || leases.is_process_local() {
+            return Ok(());
+        }
+        let fix = "Open SqliteLeaseStore or PostgresLeaseStore on the task store's database, after \
+                   the task store";
+        let why = match (claims, leases.claim_authority()) {
+            (Claims::Named(claims), Some(granted)) if claims == granted => return Ok(()),
+            (Claims::Off | Claims::Unnamed, _) => {
+                "the turn claims do not name the database they are kept in \
+                          (`TurnClaimStore::authority()` is `None`), so nothing shows the lease \
+                          store checks them"
+            }
+            (Claims::Named(_), None) => {
+                "the lease store does not name the claims its grants check \
+                                (`claim_authority()` is `None`): its database keeps no turn \
+                                claims, or it was opened before the task store made them"
+            }
+            (Claims::Named(_), Some(_)) => {
+                "the lease store checks its grants against the turn claims \
+                                   of another database (its `claim_authority()` is not the \
+                                   claims' `authority()`), although both keep a claims table"
+            }
+        };
+        Err(ServerError::Config(format!(
+            "the production profile found a shared lease store whose grants are not shown to \
+             check this handler's turn claims: {why}. A send that lost its task to another \
+             replica could then replace that replica's lease. {fix}"
+        )))
+    }
+}
+
+/// The turn claims a handler takes, by the identity of the database they are
+/// kept in (`claim::authority`).
+enum Claims {
+    /// None: no turn, no claim to check a grant against.
+    Off,
+    /// Claims that name no database (`TurnClaimStore::authority()` is `None`).
+    Unnamed,
+    /// Claims kept in the database of this identity.
+    Named(Arc<str>),
 }
 
 /// The store's durability, when it is not one the profile accepts.

@@ -33,8 +33,9 @@ type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 struct ForeignLeases(InMemoryLeaseStore);
 
 /// The same store, declaring what a store whose state every replica reads
-/// declares: `Durability::Persistent`.
-struct DeclaredLeases(InMemoryLeaseStore);
+/// declares: `Durability::Persistent`; and the identity of the claims its
+/// grants check in their own statement, when it names one (X4-32).
+struct DeclaredLeases(InMemoryLeaseStore, Option<std::sync::Arc<str>>);
 
 impl LeaseStore for DeclaredLeases {
     fn durability(&self) -> crate::store::Durability {
@@ -45,6 +46,9 @@ impl LeaseStore for DeclaredLeases {
     }
     fn fences_grants(&self) -> bool {
         true
+    }
+    fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
+        self.1.clone()
     }
     fn grant_fenced<'a>(
         &'a self,
@@ -107,14 +111,25 @@ fn refusal(b: RequestHandlerBuilder) -> String {
 /// The production profile over the SQLite task store, with an authenticator,
 /// and no halt or lease store yet.
 async fn shared() -> RequestHandlerBuilder {
-    RequestHandlerBuilder::new(Idle)
+    shared_with_authority().await.0
+}
+
+/// [`shared`], and the identity of the database its task store keeps its
+/// turn claims in: what a lease store whose grants check them declares.
+async fn shared_with_authority() -> (RequestHandlerBuilder, std::sync::Arc<str>) {
+    let store = SqliteTaskStore::new(&shared_db()).await.unwrap();
+    let authority = crate::store::TaskStore::turn_claims(&store)
+        .and_then(|claims| claims.authority())
+        .expect("the SQLite store's claims name their database");
+    let builder = RequestHandlerBuilder::new(Idle)
         .without_agent_card()
         .with_profile(Profile::Production)
-        .with_task_store(SqliteTaskStore::new(&shared_db()).await.unwrap())
+        .with_task_store(store)
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([(
             "t", "alice",
         )]))
-        .share_tasks_across_callers()
+        .share_tasks_across_callers();
+    (builder, authority)
 }
 
 async fn shared_halt() -> SqliteHaltStore {
@@ -148,7 +163,7 @@ async fn a_halt_store_in_memory_is_refused_over_a_shared_task_store() {
         shared()
             .await
             .with_halt_store(InMemoryHaltStore::new())
-            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new())),
+            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new(), None)),
     );
     assert!(why.contains("the halt store"), "{why}");
     assert!(why.contains("SqliteHaltStore"), "{why}");
@@ -186,15 +201,62 @@ async fn a_store_that_does_not_declare_its_durability_is_refused() {
     assert!(!why.contains("keeps its state in this process"), "{why}");
 }
 
+/// X4-32: a shared lease store of the caller's own is accepted only when it
+/// names, as the claims its grants check, the identity of the database this
+/// handler's turn claims are kept in: one that names none is refused, and so
+/// is one that names another database's.
+#[tokio::test]
+async fn a_shared_lease_store_whose_grants_ignore_the_claim_is_refused() {
+    for (named, reason) in [
+        (None, "is `None`"),
+        (Some("another".into()), "another database"),
+    ] {
+        let why = refusal(
+            shared()
+                .await
+                .with_halt_store(shared_halt().await)
+                .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new(), named)),
+        );
+        assert!(why.contains("claim_authority()"), "{why}");
+        assert!(why.contains(reason), "{why}");
+    }
+}
+
+/// X4-32: claims that name no database (`TurnClaimStore::authority()` is
+/// `None`, as the in-memory claims') cannot show that a shared lease store's
+/// grants check them, whatever identity that store names: refused.
+#[tokio::test]
+async fn claims_that_name_no_database_are_refused_beside_a_shared_lease_store() {
+    let why = refusal(
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .with_profile(Profile::Production)
+            .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([(
+                "t", "alice",
+            )]))
+            .share_tasks_across_callers()
+            .with_turn_claims(crate::store::InMemoryTurnClaims::new())
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(DeclaredLeases(
+                InMemoryLeaseStore::new(),
+                Some("any".into()),
+            )),
+    );
+    assert!(
+        why.contains("`TurnClaimStore::authority()` is `None`"),
+        "{why}"
+    );
+}
+
 /// A store of the caller's own that declares `Persistent` is accepted, as
 /// the shared stores this crate ships are.
 #[tokio::test]
 async fn shared_stores_and_stores_that_declare_persistence_are_accepted() {
+    let (builder, authority) = shared_with_authority().await;
     accepted(
-        shared()
-            .await
+        builder
             .with_halt_store(shared_halt().await)
-            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new())),
+            .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new(), Some(authority))),
     );
 }
 
@@ -247,15 +309,17 @@ fn pushing_card() -> a2a_protocol_types::agent_card::AgentCard {
     card
 }
 
-async fn with_stores(b: RequestHandlerBuilder) -> RequestHandlerBuilder {
+async fn with_stores(
+    (b, authority): (RequestHandlerBuilder, std::sync::Arc<str>),
+) -> RequestHandlerBuilder {
     b.with_halt_store(shared_halt().await)
-        .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new()))
+        .with_lease_store(DeclaredLeases(InMemoryLeaseStore::new(), Some(authority)))
         .with_push_sender(crate::push::HttpPushSender::new())
 }
 
 #[tokio::test]
 async fn a_push_config_store_in_memory_is_refused_when_the_card_promises_push() {
-    let b = with_stores(shared().await).await;
+    let b = with_stores(shared_with_authority().await).await;
     let why = refusal(
         b.with_agent_card(pushing_card())
             .with_push_config_store(InMemoryPushConfigStore::new()),
@@ -267,7 +331,7 @@ async fn a_push_config_store_in_memory_is_refused_when_the_card_promises_push() 
 
 #[tokio::test]
 async fn the_tenant_aware_push_config_store_in_memory_is_refused_too() {
-    let b = with_stores(shared().await).await;
+    let b = with_stores(shared_with_authority().await).await;
     let why = refusal(
         b.with_agent_card(pushing_card())
             .with_push_config_store(crate::push::TenantAwareInMemoryPushConfigStore::new()),
@@ -277,7 +341,7 @@ async fn the_tenant_aware_push_config_store_in_memory_is_refused_too() {
 
 #[tokio::test]
 async fn a_push_config_store_that_is_shared_is_accepted() {
-    let b = with_stores(shared().await).await;
+    let b = with_stores(shared_with_authority().await).await;
     accepted(
         b.with_agent_card(pushing_card())
             .with_push_config_store(SqlitePushConfigStore::new(&shared_db()).await.unwrap()),
@@ -288,7 +352,7 @@ async fn a_push_config_store_that_is_shared_is_accepted() {
 /// not the profile's business.
 #[tokio::test]
 async fn a_push_config_store_in_memory_is_accepted_when_no_push_is_promised() {
-    let b = with_stores(shared().await).await;
+    let b = with_stores(shared_with_authority().await).await;
     accepted(b.with_push_config_store(InMemoryPushConfigStore::new()));
 }
 
@@ -301,7 +365,7 @@ mod audit {
 
     #[tokio::test]
     async fn an_audit_store_in_memory_is_refused_over_a_shared_task_store() {
-        let b = with_stores(shared().await).await;
+        let b = with_stores(shared_with_authority().await).await;
         let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
         let why = refusal(b.with_audit(log));
         assert!(why.contains("the audit store"), "{why}");
@@ -311,7 +375,7 @@ mod audit {
 
     #[tokio::test]
     async fn an_audit_store_that_is_shared_is_accepted() {
-        let b = with_stores(shared().await).await;
+        let b = with_stores(shared_with_authority().await).await;
         let store = SqliteAuditStore::new(&shared_db()).await.unwrap();
         accepted(b.with_audit(Arc::new(AuditLog::new(Arc::new(store)))));
     }

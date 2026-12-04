@@ -9559,7 +9559,7 @@
   "severity_source": "unstated",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
@@ -9574,13 +9574,13 @@
   "sources": [],
   "closed_by": null,
   "last_verified": {
-   "commit": "106fff5f",
+   "commit": "(this commit)",
    "date": "2026-12-03",
-   "by": "store/lease/tests/claim_fence.rs failing first on SQLite and PostgreSQL 16 (the stale grant stored as generation 2), passing after; the PostgreSQL race test (a takeover held open while the grant runs, the grant seen blocked by it through pg_blocking_pids) kills the mutant without FOR SHARE; 5 hand-applied mutants killed"
+   "by": "see X4-32"
   },
   "verification": "executed",
   "note": "Residual of FUP-05 raised with the outside review's follow-up: start_lease allocated a generation without an expected claim identity, and the earlier read under the claim was not ownership at the grant.",
-  "remains": "Fenced only where the claims table is in the lease store's database (built on the task store's pool, the documented use); a lease store on another database, the in-memory store, and a store of your own grant unfenced, as before. Whether Production should refuse that combination is a maintainer decision."
+  "remains": "Decided by X4-32: Production and DurableProduction refuse a shared lease store that is not shown, by the claim authority, to fence on the handler's claims. Outside the production profiles a lease store on another database, the in-memory store and a store of your own still grant unfenced, as before. Residuals are X4-32's."
  },
  {
   "id": "ENG07-D17",
@@ -10351,7 +10351,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "5d9bfa70",
    "date": "2026-12-03",
    "by": "cancel_hook_error tests 10/10 three runs; token-before-admission mutant killed by 4 tests in each of three runs"
   },
@@ -11034,12 +11034,20 @@
   "severity_source": "P0 (outside review R-032)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed_tests/stale.rs",
     "anchor": "the_commit_point_leaves_a_grant_made_after_the_list"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/claim/authority.rs",
+    "anchor": "pub async fn sqlite_establish("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/builder/shared_stores.rs",
+    "anchor": "pub(super) fn check_lease_grants_follow_the_claims("
    }
   ],
   "sources": [
@@ -11047,15 +11055,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "6b2a3cfa",
+   "commit": "(this commit)",
    "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "by": "authority tests and the builder refusals failing first (an identity read from table existence alone accepted a lease store over another database's claims). Hand mutants: 11 of the earlier probe design, all killed; 18 of the authority design run in an isolated copy of the tree (15 killed, 2 malformed and not compiled, 1 survived), then 4 in a second isolated run after an_identity_with_no_claims_beside_it_is_not_read was added on SQLite and PostgreSQL (the 2 malformed ones corrected, the survivor and a SQLite counterpart: all 4 killed); both runs ended with the copy restored and the live tree unchanged by SHA-256 manifest. Full server suite --all-features with PostgreSQL 16 before the two added tests: 5603 passed, 1 skipped"
   },
-  "note": "LeaseStore gains lapsed_grants, expire_grant and release_lapsed (generation and deadline fenced, one statement each on memory/SQLite/PostgreSQL), and the reaper uses them. 6b2a3cfa fences the grant by the sender's turn claim (claim_fence.rs, including a PostgreSQL race via pg_blocking_pids). Tests: stale.rs (2), store/lease/tests/fenced.rs contract on 3 stores, sqlite_/postgres_a_grant_under_a_claim_taken_over_is_refused, postgres_a_grant_racing_a_takeover_is_refused. Commits: 79e39669, 6b2a3cfa. Local evidence: Probe on all 3 stores and 2 reaper tests red before; store::lease+lapsed 67/67 with PostgreSQL; 516/516 lease/claim/reaper on SQLite and PostgreSQL; server 5273/3413. Hosted qualification: not required. Decision owed: Whether Profile::Production refuses a lease store that takes the defaults or grants unfenced (ENG07-D16).",
+  "note": "LeaseStore gains lapsed_grants, expire_grant and release_lapsed (generation and deadline fenced, one statement each on memory/SQLite/PostgreSQL), and the reaper uses them. 6b2a3cfa fences the grant by the sender's turn claim (claim_fence.rs, including a PostgreSQL race via pg_blocking_pids). Tests: stale.rs (2), store/lease/tests/fenced.rs contract on 3 stores, sqlite_/postgres_a_grant_under_a_claim_taken_over_is_refused, postgres_a_grant_racing_a_takeover_is_refused. Commits: 79e39669, 6b2a3cfa. Local evidence: Probe on all 3 stores and 2 reaper tests red before; store::lease+lapsed 67/67 with PostgreSQL; 516/516 lease/claim/reaper on SQLite and PostgreSQL; server 5273/3413. Hosted qualification: not required. Decision owed: Whether Profile::Production refuses a lease store that takes the defaults or grants unfenced (ENG07-D16). X4-32 decision (owner, production lease fencing): a claims table's existence is not taken as the authority. Each database that keeps claims keeps one identity (a2a_claim_authority, a random id written once by the first claim or task store to open it, read back by every later one); TurnClaimStore::authority and LeaseStore::claim_authority report it, a lease store only reading it beside the claims its grant statement checks. Production and DurableProduction refuse a shared lease store whose identity is not the handler's claims' (none, unnamed claims, or another database's); a configuration without turn claims is not asked for one, and the in-memory lease store under allow_process_local_stores keeps its exemption. The runtime fence stays one atomic statement, and a lease store beside another database's claims refuses every grant (ClaimLost). Tests: authority_tests.rs (two SQLite files and two PostgreSQL schemas, each with a claims table, have different identities; eight concurrent openers agree; a lease store writes none), claim_fence.rs (beside other claims every grant refused, SQLite and PostgreSQL; the durable profile refuses leases where the claims are not), durable_claim_authority_tests.rs, profile_shared_tests.rs.",
   "verification": "executed",
   "scope": "`release_fenced` uses generation, which is an important fix. Expire uses tenant/task/deadline only in memory and SQL; two different grants with equal deadline are not distinguishable at that API. Reaper's `read_one` has an unconditional release for an old lapsed row when it believes task finished/gone. It relies on assumption no new grant can appear; verify callers and task/lease reuse before asserting a production race. Maintainer explicitly required stale owner not release, expire or otherwise change newer grant atomically. Store interface alone fails the equal-deadline stale-expiry counterexample; production reachability must be proved with real interleaving.",
   "acceptance": "Direct contract: grant A and B on same key with same expired deadline but distinct generation; stale A expiry/release cannot change B. Test old page read, new grant, stale cleanup, renewal during expiry, takeover with delayed old worker, stale same-deadline values, ambiguous commit. Real SQLite/PostgreSQL and in-memory contract; migration interruption/rolling old/new and rollback constraints. Verify existing generation tests, legacy drains and current legitimate renewal. If production path already makes a specific race impossible, document/test proof and still align API/claim with explicit invariant.",
-  "remains": "No migration interruption, rolling old/new or rollback tests (a mixed-version fleet was not run). No ambiguous-commit case. cargo-semver-checks not run. Defaults keep the old behaviour for stores that do not override."
+  "remains": "A copy or restore of a database keeps its original's identity, so a lease store over the copy is told apart only at a grant, which the fence refuses (fails closed, not unfenced). The identity table is made when a store opens, not by the versioned migration runner. No migration interruption, rolling old/new or rollback tests (a mixed-version fleet was not run); a replica of an earlier release does not check the identity. No ambiguous-commit case. cargo-semver-checks not run."
  },
  {
   "id": "X4-33",

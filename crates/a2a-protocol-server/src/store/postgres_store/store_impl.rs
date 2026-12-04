@@ -58,6 +58,7 @@ impl TaskStore for PostgresTaskStore {
                 self.pool.clone(),
                 self.metrics.clone(),
                 crate::store::claim::ClaimedTasks::Plain,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }

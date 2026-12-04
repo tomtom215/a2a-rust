@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
+  store unless its grants are shown to check the handler's own turn claims**
+  (X4-32). A lease grant made during a turn checks the turn's claim in the
+  statement that grants it, but only against the claims table of the lease
+  store's database, and a claims table there does not show it is the one the
+  handler takes its claims in. Each SQL database that keeps turn claims now has
+  an identity, a random id written once to a new one-row table,
+  `a2a_claim_authority`, by the first task or claim store that opens it. New
+  `TurnClaimStore::authority` reports it for the claims, and new
+  `LeaseStore::claim_authority` for the claims a lease store's grants check
+  (both default `None`). The profiles refuse a shared lease store whose identity
+  is missing or is not the claims'. A lease store on another file or database,
+  which these profiles accepted, is now refused, including one that keeps claims
+  of its own; so is one opened before the task store made the claims. Open
+  `SqliteLeaseStore` or `PostgresLeaseStore` on the task store's database, after
+  the task store. A handler without turn claims, and a lease store in process
+  memory, are not asked for one. A restored copy of a database keeps the
+  original's identity; used beside the original, its grants are refused as lost
+  claims, never made unfenced.
+
 - **OTLP export over TLS trusts the certificates `SSL_CERT_FILE` and
   `SSL_CERT_DIR` name, as every other outbound client does.** It trusted
   Mozilla's roots and the exporter's extra CAs only, so a collector behind the

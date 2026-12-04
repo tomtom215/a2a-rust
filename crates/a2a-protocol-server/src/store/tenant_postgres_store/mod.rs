@@ -47,6 +47,8 @@ use super::tenant_idempotency as idem;
 #[derive(Debug, Clone)]
 pub struct TenantAwarePostgresTaskStore {
     pool: PgPool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](TenantAwarePostgresTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -200,8 +202,10 @@ impl TenantAwarePostgresTaskStore {
         )
         .await?;
 
+        let claim_authority = crate::store::claim::authority::pg_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
@@ -336,6 +340,7 @@ mod tests {
         use crate::store::TaskStore as _;
         let store = TenantAwarePostgresTaskStore {
             pool: PgPool::connect_lazy("postgres://u:p@db.internal:6543/a2a").unwrap(),
+            claim_authority: "unread".into(),
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,

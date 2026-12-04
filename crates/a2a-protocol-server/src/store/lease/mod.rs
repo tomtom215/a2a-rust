@@ -146,7 +146,7 @@ pub trait LeaseStore: Send + Sync + 'static {
     /// time to live must not replace the lease of the send that took the
     /// claim over (FUP-05). They can only where the claims are in their
     /// database, as when the lease store is built on the task store's pool;
-    /// a lease store elsewhere grants as before.
+    /// elsewhere they grant as before, and the production profiles refuse it.
     ///
     /// The default grants and answers `None`: the store has no generation,
     /// and the turn's end releases by key, as before, which can delete the
@@ -202,6 +202,12 @@ pub trait LeaseStore: Send + Sync + 'static {
     /// the SDK cannot check.
     fn fences_grants(&self) -> bool {
         false
+    }
+
+    /// The `TurnClaimStore::authority` of the claims [`grant_fenced`](Self::grant_fenced) checks in
+    /// its own statement; the production profiles refuse a shared store whose answer is not the handler's.
+    fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
+        None
     }
 
     /// Renews `task`'s lease from `now_ms`; whether it had one.

@@ -116,6 +116,54 @@ async fn sqlite_a_lease_store_without_the_claims_grants_under_a_fence() {
     );
 }
 
+/// X4-32: a lease store whose database keeps claims, but not the claims the
+/// turn holds (a task store of its own beside it), names that database's
+/// identity, not the claims' (which `build` refuses under the production
+/// profiles). Used anyway, it cannot tell the token from a lost one: every
+/// grant under a claim is refused as lost and nothing is stored. It fails
+/// closed, never unfenced.
+async fn claims_elsewhere_refuse(claims: Arc<dyn TurnClaimStore>, leases: &dyn LeaseStore) {
+    let (theirs, ours) = (claims.authority(), leases.claim_authority());
+    assert!(
+        theirs.is_some() && ours.is_some() && theirs != ours,
+        "{theirs:?} {ours:?}"
+    );
+    let task = format!("t-{}", uuid::Uuid::new_v4());
+    let token = uuid::Uuid::new_v4().to_string();
+    assert!(
+        claims
+            .claim("", &task, "a", &token, Duration::from_secs(60))
+            .await
+            .unwrap()
+    );
+    let err = grant_as(leases, &token, &task, 60_000)
+        .await
+        .expect_err("a grant fenced by claims it cannot see was stored");
+    assert!(ClaimLost::from_error(&err).is_some(), "{err:?}");
+    assert_eq!(leases.deadline("", &task).await.unwrap(), None, "no lease");
+}
+
+#[tokio::test]
+async fn sqlite_a_lease_store_beside_other_claims_refuses_every_grant() {
+    let paths: Vec<_> = (0..2)
+        .map(|_| std::env::temp_dir().join(format!("a2a-claim-fence-{}.db", uuid::Uuid::new_v4())))
+        .collect();
+    let urls: Vec<_> = paths
+        .iter()
+        .map(|p| format!("sqlite:{}?mode=rwc", p.display()))
+        .collect();
+    let tasks = crate::store::SqliteTaskStore::new(&urls[0]).await.unwrap();
+    let claims = crate::store::TaskStore::turn_claims(&tasks).expect("claims");
+    let _other = crate::store::SqliteTaskStore::new(&urls[1]).await.unwrap();
+    let leases = crate::store::SqliteLeaseStore::new(&urls[1]).await.unwrap();
+    claims_elsewhere_refuse(claims, &leases).await;
+    for p in &paths {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", p.display()));
+        }
+    }
+}
+
 #[cfg(feature = "postgres")]
 mod postgres {
     use super::*;
@@ -128,15 +176,7 @@ mod postgres {
         sqlx::PgPool,
         String,
     ) {
-        let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-        let schema = format!("a2a_claim_fence_{}", uuid::Uuid::new_v4().simple());
-        let admin = sqlx::PgPool::connect(&url).await.unwrap();
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
-            .execute(&admin)
-            .await
-            .unwrap();
-        let sep = if url.contains('?') { '&' } else { '?' };
-        let scoped = format!("{url}{sep}options=-c%20search_path%3D{schema}");
+        let (scoped, schema) = scratch_schema().await;
         let tasks = crate::store::PostgresTaskStore::new(&scoped).await.unwrap();
         let claims = crate::store::TaskStore::turn_claims(&tasks).expect("claims");
         let pool = sqlx::PgPool::connect(&scoped).await.unwrap();
@@ -154,6 +194,101 @@ mod postgres {
             .execute(&admin)
             .await
             .unwrap();
+    }
+
+    /// A scratch schema on the test database, and a pool whose
+    /// `search_path` is it.
+    async fn scratch_schema() -> (String, String) {
+        let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+        let schema = format!("a2a_claim_fence_{}", uuid::Uuid::new_v4().simple());
+        let admin = sqlx::PgPool::connect(&url).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let sep = if url.contains('?') { '&' } else { '?' };
+        (
+            format!("{url}{sep}options=-c%20search_path%3D{schema}"),
+            schema,
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+    async fn postgres_a_lease_store_beside_other_claims_refuses_every_grant() {
+        let (claims, _leases, pool, schema) = stores().await;
+        let (other_url, other) = scratch_schema().await;
+        let _tasks = crate::store::PostgresTaskStore::new(&other_url)
+            .await
+            .unwrap();
+        let other_pool = sqlx::PgPool::connect(&other_url).await.unwrap();
+        let leases = crate::store::PostgresLeaseStore::from_pool(other_pool.clone())
+            .await
+            .unwrap();
+        claims_elsewhere_refuse(claims, &leases).await;
+        drop_schema(other_pool, &other).await;
+        drop_schema(pool, &schema).await;
+    }
+
+    struct Idle;
+    crate::agent_executor!(Idle, |_ctx, _q| async { Ok(()) });
+
+    /// X4-32 under `DurableProduction`: a lease store in a schema that keeps
+    /// no claims is refused, and so is one in a schema set up apart with
+    /// claims of its own (a claims table there shows nothing); one on the
+    /// task store's schema builds.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+    async fn postgres_the_durable_profile_refuses_leases_where_the_claims_are_not() {
+        let (task_url, tasks_schema) = scratch_schema().await;
+        let (bare_url, bare_schema) = scratch_schema().await;
+        let (apart_url, apart_schema) = scratch_schema().await;
+        crate::store::TenantAwarePostgresTaskStore::new(&apart_url)
+            .await
+            .unwrap();
+        let builder = || async {
+            crate::RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .with_profile(crate::profile::Profile::DurableProduction)
+                .with_interceptor(crate::BearerTokenAuthInterceptor::with_labelled_tokens([(
+                    "t", "alice",
+                )]))
+                .with_task_store(
+                    crate::store::TenantAwarePostgresTaskStore::new(&task_url)
+                        .await
+                        .unwrap(),
+                )
+        };
+        let mut pools = Vec::new();
+        for (url, reason) in [(&bare_url, "is `None`"), (&apart_url, "another database")] {
+            let builder = builder().await;
+            let pool = sqlx::PgPool::connect(url).await.unwrap();
+            let leases = crate::store::PostgresLeaseStore::from_pool(pool.clone())
+                .await
+                .unwrap();
+            match builder.with_lease_store(leases).build() {
+                Err(crate::error::ServerError::Config(why)) => {
+                    assert!(why.contains("claim_authority()"), "{why}");
+                    assert!(why.contains(reason), "{why}");
+                }
+                other => panic!("expected a refusal, got {:?}", other.map(|_| ())),
+            }
+            pools.push(pool);
+        }
+        let builder = builder().await;
+        let here = sqlx::PgPool::connect(&task_url).await.unwrap();
+        let leases = crate::store::PostgresLeaseStore::from_pool(here.clone())
+            .await
+            .unwrap();
+        assert!(leases.claim_authority().is_some());
+        builder
+            .with_lease_store(leases)
+            .build()
+            .expect("a lease store on the task store's schema");
+        let apart = pools.pop().expect("apart");
+        drop_schema(apart, &apart_schema).await;
+        drop_schema(pools.pop().expect("bare"), &bare_schema).await;
+        drop_schema(here, &tasks_schema).await;
     }
 
     #[tokio::test]

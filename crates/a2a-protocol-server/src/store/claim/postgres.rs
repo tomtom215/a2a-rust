@@ -146,6 +146,8 @@ pub struct PostgresTurnClaims {
             std::sync::Arc<steering::Listener>,
         )>,
     >,
+    /// The database's identity (`super::authority`).
+    authority: std::sync::Arc<str>,
 }
 
 impl PostgresTurnClaims {
@@ -170,6 +172,9 @@ impl PostgresTurnClaims {
         )
         .await
         .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
+        let authority = super::authority::pg_establish(&pool)
+            .await
+            .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         Ok(Self {
             renewals: renewal_pool(&pool),
             pool,
@@ -177,15 +182,18 @@ impl PostgresTurnClaims {
             metrics: crate::metrics::MetricsHandle::default(),
             steering_ready: std::sync::Arc::default(),
             steering_signals: std::sync::Arc::default(),
+            authority,
         })
     }
 
-    /// Over a pool whose schema the caller has already applied, beside the
-    /// task table `tasks`.
+    /// Over a pool whose schema the caller has already applied, and whose
+    /// identity it read (`super::authority::pg_establish`), beside the task
+    /// table `tasks`.
     pub(crate) fn over(
         pool: PgPool,
         metrics: crate::metrics::MetricsHandle,
         tasks: super::ClaimedTasks,
+        authority: std::sync::Arc<str>,
     ) -> Self {
         Self {
             renewals: renewal_pool(&pool),
@@ -194,6 +202,7 @@ impl PostgresTurnClaims {
             metrics,
             steering_ready: std::sync::Arc::default(),
             steering_signals: std::sync::Arc::default(),
+            authority,
         }
     }
 
@@ -245,6 +254,10 @@ pub async fn holds(pool: &PgPool, token: &str, task_id: &str) -> Result<bool, sq
 }
 
 impl TurnClaimStore for PostgresTurnClaims {
+    fn authority(&self) -> Option<std::sync::Arc<str>> {
+        Some(std::sync::Arc::clone(&self.authority))
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,

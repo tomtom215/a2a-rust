@@ -72,6 +72,8 @@ use crate::metrics::MetricsHandle;
 #[derive(Debug, Clone)]
 pub struct TenantAwareSqliteTaskStore {
     pool: SqlitePool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](TenantAwareSqliteTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -197,8 +199,10 @@ impl TenantAwareSqliteTaskStore {
             .execute(&pool)
             .await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -302,6 +306,7 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             crate::store::claim::SqliteTurnClaims::over(
                 self.pool.clone(),
                 crate::store::claim::ClaimedTasks::Tenant,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }

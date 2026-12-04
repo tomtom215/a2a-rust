@@ -341,7 +341,17 @@ let child = Delegation::start_leased(worker, params, Duration::from_secs(30)).aw
 # }
 ```
 
-The agent side, sharing one store across replicas:
+The agent side, sharing one store across replicas. Open the lease store on
+the task store's database (here its pool), after the task store: a grant made
+during a turn then checks, in the statement that grants it, that the turn
+still holds its claim on the task, so a send that lost its task to another
+replica cannot replace that replica's lease. Each database that keeps turn
+claims has an identity, written once when a task store first opens it;
+`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
+store unless it names the same identity as the handler's claims
+(`LeaseStore::claim_authority`, `TurnClaimStore::authority`). A claims table in
+the lease store's own database is not enough: two databases set up apart each
+have one.
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;

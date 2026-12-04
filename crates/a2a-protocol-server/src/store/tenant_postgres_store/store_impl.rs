@@ -13,8 +13,7 @@
 //! the isolation — not a wrapper, not a filter applied afterwards — so a statement added here
 //! without the `tenant_id` predicate is a cross-tenant read.
 
-use std::future::Future;
-use std::pin::Pin;
+use std::{future::Future, pin::Pin};
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::params::ListTasksParams;
@@ -61,6 +60,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
                 self.pool.clone(),
                 self.metrics.clone(),
                 crate::store::claim::ClaimedTasks::Tenant,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }

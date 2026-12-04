@@ -83,6 +83,8 @@ mod sqlite_steering;
 #[cfg(feature = "postgres")]
 pub(crate) mod upgrade;
 
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(crate) mod authority;
 mod lost;
 mod memory;
 pub use lost::{CLAIM_LOST_MARKER, ClaimLost};
@@ -381,6 +383,16 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     /// default) instead of arriving at once. Correctness does not depend on
     /// it: a signal that is lost or never sent is made up by the poll.
     fn steering_signals(&self) -> Option<tokio::sync::broadcast::Receiver<()>> {
+        None
+    }
+
+    /// The identity of the database these claims are kept in, which a lease
+    /// store whose grants check them reports too (`claim::authority`); `None`
+    /// when the store has none. The production profiles refuse a shared lease
+    /// store unless both name the same one (X4-32). The SQL stores answer
+    /// `Some`; a store of your own answers its lease store's identity only
+    /// if that store's grants check these claims in their own statement.
+    fn authority(&self) -> Option<std::sync::Arc<str>> {
         None
     }
 }
