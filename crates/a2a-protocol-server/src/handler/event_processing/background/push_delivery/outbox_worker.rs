@@ -25,8 +25,9 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::Recorded;
-use super::lanes::{Lanes, ends_turn};
+use super::lanes::Lanes;
 use crate::metrics::push_outcome;
+use crate::push::ends_turn;
 use crate::push::outbox::{self, ClaimedDelivery, NewDelivery, PushOutbox};
 use crate::store::tenant::TenantContext;
 

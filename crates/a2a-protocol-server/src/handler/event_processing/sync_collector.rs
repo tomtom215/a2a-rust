@@ -1319,7 +1319,7 @@ impl SyncCollector {
         // request's tenant and span across to its worker, which shutdown
         // waits for. Until 2026-10-30 each request spawned its own job,
         // unbounded and unordered against the next turn's (audit D-06).
-        let ends_turn = job.events.iter().any(super::background::ends_turn);
+        let ends_turn = job.events.iter().any(crate::push::ends_turn);
         let task_id = job.task_id.clone();
         // Recorded in the push outbox instead, when the handler has one
         // (ADR 0037).

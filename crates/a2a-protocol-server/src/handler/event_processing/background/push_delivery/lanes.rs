@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::outbox_worker::{self, Outboxed};
+use crate::push::ends_turn;
 
 use crate::handler::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
@@ -383,16 +384,6 @@ impl PushLanes {
                 .is_empty()
         })
     }
-}
-
-/// Whether `event` ends a turn: a terminal or interrupted status.
-pub const fn ends_turn(event: &StreamResponse) -> bool {
-    let state = match event {
-        StreamResponse::StatusUpdate(update) => update.status.state,
-        StreamResponse::Task(task) => task.status.state,
-        _ => return false,
-    };
-    state.is_terminal() || state.is_interrupted()
 }
 
 /// Runs one lane's deliveries until it is empty.

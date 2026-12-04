@@ -134,6 +134,11 @@ split a type, not an inversion. The commit that added this section has the befor
   instantiate; `WatchedExecutor` from `handler::messaging::execute` to `handler::event_processing::watched`,
   with the collectors that poll it; `SHUTTING_DOWN` from `handler::messaging` to `handler::shutdown`. The
   event processor no longer depends on the send path that calls it.
+- `ends_turn`, whether an event ends a turn, from the handler's push lanes to `push` (2026-12-04): the
+  outbox's contract and push health decided by it through `crate::handler`, so `push::outbox` sat in the
+  handler cycle on that one edge. Measured with the method above at depth 2, before: 775 edges, 9 cycles,
+  largest 20 modules; after: 774 edges, 9 cycles, largest 19, `push::outbox` out of it. Crate-private,
+  so no public path changed.
 
 **What remains, and why it is kept.**
 
@@ -162,9 +167,10 @@ split a type, not an inversion. The commit that added this section has the befor
   turn reserved, the processor's writes at a log position with delivery buffered at least once, and
   `end_here` records an explicit marker. Merging them would put those three protocols behind one flag;
   they share the decision (`d9b2ac11`) and the status constructors instead.
-- **Found, not changed (it changes behaviour):** a send refused at shutdown is `Unavailable` with a
-  retry-after on the send path, and `InternalError` with the same text ("send again") when the sync
-  collector refuses it under DurableProduction before the outbox took its rows (R-005). One of the two
-  codes is wrong for the same condition; register X4-37 carries it.
+- **Found 2026-12-03, since resolved (`a8791dee`):** the two shutdown answers shared one text. A send
+  refused at shutdown before work is `Unavailable` with a retry-after and the not-accepted mark
+  (`SHUTTING_DOWN`); a send the sync collector stops after acceptance under DurableProduction, its task
+  already stored, is `InternalError` with its own text (`SHUT_DOWN_AFTER_ACCEPTANCE`): they are two
+  conditions, and now say so.
 - Not reduced: the complexity of the two event folds (`process_event_with`, `process_event`) above. They
   are the lifecycle core and are reduced only with ENG-07 step 4's tests in place.

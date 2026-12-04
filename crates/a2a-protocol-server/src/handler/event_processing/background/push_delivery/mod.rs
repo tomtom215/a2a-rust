@@ -23,7 +23,7 @@ mod outbox_worker;
 mod reservation;
 mod settling;
 mod verdict;
-pub use lanes::{PushLanes, ends_turn};
+pub use lanes::PushLanes;
 
 /// What recording an event's webhook deliveries in the push outbox came to
 /// (adversarial review N06, 2026-11-13).

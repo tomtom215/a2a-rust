@@ -26,7 +26,7 @@ pub(crate) mod claims;
 mod concurrency;
 mod event_processing;
 mod turn_slots;
-pub(crate) use event_processing::{PushLanes, ends_turn};
+pub(crate) use event_processing::PushLanes;
 pub(crate) mod halt;
 pub(crate) mod helpers;
 mod ids;

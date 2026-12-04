@@ -18,12 +18,12 @@ mod processor;
 mod push_delivery;
 #[cfg(test)]
 pub(in crate::handler::event_processing) mod reserve_testing;
+pub use push_delivery::PushLanes;
 pub use push_delivery::deliver_push_bg;
 #[cfg(test)]
 pub(in crate::handler::event_processing) use push_delivery::reservation_hold;
 pub use push_delivery::timeout_outcome;
 pub(in crate::handler::event_processing) use push_delivery::{Fate, Reservation, push_requested};
-pub use push_delivery::{PushLanes, ends_turn};
 pub use push_delivery::{deliver_to_every_config, delivery_concurrency, list_configs};
 mod state_machine;
 

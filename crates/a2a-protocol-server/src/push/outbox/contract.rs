@@ -40,7 +40,7 @@ pub fn delivery(tenant: &str, config: &str, state: TaskState) -> NewDelivery {
         caller: None,
         task_id: "t1".to_owned(),
         config_id: config.to_owned(),
-        ends_turn: crate::handler::ends_turn(&event),
+        ends_turn: crate::push::ends_turn(&event),
         event,
     }
 }
