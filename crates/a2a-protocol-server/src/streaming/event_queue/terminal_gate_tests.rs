@@ -163,7 +163,7 @@ async fn best_effort_broadcasts_the_event_unchanged_when_no_verdict_arrives() {
     let writer = std::sync::Arc::new(
         writer
             .with_terminal_gate()
-            .with_terminal_confirmation(crate::handler::TerminalConfirmation::BestEffort),
+            .with_terminal_confirmation(crate::limits::TerminalConfirmation::BestEffort),
     );
     let w = std::sync::Arc::clone(&writer);
     let write = tokio::spawn(async move { w.write(status(TaskState::Completed)).await });
@@ -184,7 +184,7 @@ async fn best_effort_broadcasts_the_event_unchanged_when_the_store_says_it_kept_
     let writer = std::sync::Arc::new(
         writer
             .with_terminal_gate()
-            .with_terminal_confirmation(crate::handler::TerminalConfirmation::BestEffort),
+            .with_terminal_confirmation(crate::limits::TerminalConfirmation::BestEffort),
     );
     let gate = writer.terminal_gate().expect("gated");
     let w = std::sync::Arc::clone(&writer);

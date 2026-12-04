@@ -34,7 +34,7 @@ pub(crate) mod input_modes;
 mod introspection;
 pub(crate) mod lease;
 mod lifecycle;
-mod limits;
+
 pub(crate) mod lineage;
 mod load;
 /// Per-key locks shared by the messaging and push-config paths.
@@ -46,6 +46,7 @@ mod push_config_page;
 mod push_config_race_tests;
 mod renamed;
 mod review;
+mod served;
 mod shutdown;
 pub(crate) mod subscribers;
 mod tenant_resolution;
@@ -55,10 +56,11 @@ mod unreadable;
 #[cfg(feature = "websocket")]
 pub(crate) mod upgrade;
 
+pub use crate::rpc_span::InboundTracePolicy;
 pub use claims::{DEFAULT_TURN_CLAIM_RENEWAL, DEFAULT_TURN_CLAIM_TTL, MIN_TURN_CLAIM_TTL};
 pub use halt::{DEFAULT_HALT_POLL_INTERVAL, HaltReport, HaltScope};
-pub use helpers::InboundTracePolicy;
 pub use lease::{DEFAULT_MAX_LEASE_TTL, MIN_LEASE_TTL};
+pub(crate) use tenant_resolution::CallerIsolation;
 
 /// How long [`RequestHandler::readiness`] waits for the task store before it
 /// answers `"timeout"`.
@@ -95,7 +97,7 @@ use crate::streaming::{EventQueueManager, InMemoryQueueReader};
 use crate::tenant_config::PerTenantConfig;
 use crate::tenant_resolver::TenantResolver;
 
-pub use limits::{HandlerLimits, MIN_MESSAGE_ID_LENGTH, TerminalConfirmation};
+pub use crate::limits::{HandlerLimits, MIN_MESSAGE_ID_LENGTH, TerminalConfirmation};
 pub(crate) use load::LoadReporting;
 pub use load::{LOAD_HEADER, LoadReport};
 pub use tenant_resolution::MAX_TENANT_LEN;
@@ -139,7 +141,7 @@ pub struct RequestHandler {
     pub(crate) metrics: Arc<dyn Metrics>,
     pub(crate) limits: HandlerLimits,
     /// The open `SubscribeToTask` streams, against `limits`' two bounds.
-    pub(crate) subscribers: Arc<subscribers::Subscribers>,
+    pub(crate) subscribers: Arc<crate::streaming::subscribers::Subscribers>,
     /// Whether a message's file references must point outside private
     /// networks; see
     /// [`refuse_private_file_urls`](crate::builder::RequestHandlerBuilder::refuse_private_file_urls).
@@ -162,7 +164,7 @@ pub struct RequestHandler {
     /// the tenant (spec §13.1), as `build()` resolved it: per identified
     /// caller by default with an authenticating interceptor. See
     /// [`isolate_tasks_by_caller`](crate::RequestHandlerBuilder::isolate_tasks_by_caller).
-    pub(crate) caller_isolation: crate::builder::CallerIsolation,
+    pub(crate) caller_isolation: CallerIsolation,
 
     /// What to do with a `traceparent` an as-yet-unauthenticated peer sent.
     ///
@@ -288,6 +290,20 @@ impl RequestHandler {
         self.tenant_resolver.as_deref()
     }
 
+    /// The audit log and the metrics its failures go to, cloned for a task
+    /// spawned off this handler; `None` when the handler records nothing.
+    #[cfg(feature = "audit")]
+    pub(crate) fn audit_hook(
+        &self,
+    ) -> Option<(
+        Arc<crate::audit::AuditLog>,
+        Arc<dyn crate::metrics::Metrics>,
+    )> {
+        self.audit
+            .clone()
+            .map(|log| (log, Arc::clone(&self.metrics)))
+    }
+
     /// Returns the per-tenant limits this handler enforces, if any were set.
     ///
     /// The handler applies them itself; this accessor is for inspection, and
@@ -390,7 +406,7 @@ impl RequestHandler {
                     ),
                 ));
             }
-            if self.caller_isolation == crate::builder::CallerIsolation::IdentifiedCallers {
+            if self.caller_isolation == CallerIsolation::IdentifiedCallers {
                 return Ok(());
             }
             return Err(crate::error::ServerError::Protocol(

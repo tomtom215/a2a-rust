@@ -43,7 +43,7 @@ use tokio_util::task::TaskTracker;
 use super::outbox_worker::{self, Outboxed};
 use crate::push::ends_turn;
 
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::PushOutbox;
 use crate::push::{PushConfigStore, PushSender};

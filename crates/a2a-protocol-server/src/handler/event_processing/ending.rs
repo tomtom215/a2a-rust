@@ -12,7 +12,7 @@ use a2a_protocol_types::events::TaskStatusUpdateEvent;
 use a2a_protocol_types::task::{Task, TaskId, TaskStatus};
 
 use crate::handler::PushLanes;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
 use crate::store::{ClaimLost, TaskStore, TerminalStateConflict};

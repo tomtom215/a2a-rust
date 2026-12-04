@@ -50,7 +50,7 @@ impl A2aServiceImpl {
         };
         if let Err(status) = &admitted {
             record_refused(
-                &self.handler,
+                &*self.handler,
                 RpcSystem::Grpc,
                 method,
                 started,

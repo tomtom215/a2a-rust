@@ -21,7 +21,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   write of the failure); E05 §5 S-C.
 - **Gates.** none. **Depends.** none. **Release.** `[0.16.x]`; removes a Known Limitation.
 - **Read first.** `S/handler/event_processing/background/state_machine.rs` (the status update is reverted
-  in memory and logged after `persisting` gives up), `S/handler/limits/mod.rs` (`store_write_retry`),
+  in memory and logged after `persisting` gives up), `S/limits/mod.rs` (`store_write_retry`),
   `crates/a2a-protocol-server/tests/transient_store_errors` (the CI-sized outage cases),
   `scripts/live/README.md`.
 - **Do.**
@@ -39,7 +39,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
      `Metrics::on_persistence_error`.
   4. State cancellation safety for whatever holds a lock or a partial write across an await.
 - **Touch.** `S/handler/event_processing/background/` (the state machine and its neighbours),
-  `S/handler/limits/mod.rs` if a bound is added, the tests, `CHANGELOG.md` (*Fixed*, and remove the Known
+  `S/limits/mod.rs` if a bound is added, the tests, `CHANGELOG.md` (*Fixed*, and remove the Known
   Limitation), `docs/audits/0.16.0-release/findings.json` (X-10).
 - **Accept.** The new test fails before and passes after (both outputs in the commit message). A second
   test: N queued events during an outage drain in a time bounded by one retry budget plus N writes, not N

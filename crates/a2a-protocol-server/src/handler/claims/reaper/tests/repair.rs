@@ -129,7 +129,7 @@ fn lanes(
     configs: &Arc<Configs>,
     sent: &Arc<Sent>,
     store: &Arc<Faulty>,
-    limits: &crate::handler::limits::HandlerLimits,
+    limits: &crate::limits::HandlerLimits,
 ) -> crate::handler::PushLanes {
     crate::handler::PushLanes::with_reservations(
         Arc::clone(configs) as Arc<dyn PushConfigStore>,
@@ -214,7 +214,7 @@ pub(super) async fn rig_on(
     let configs = configs_with_a_hook(&id).await;
     let sent = Arc::new(Sent::default());
     // A config lookup's retries end quickly, so a "down" store is down past them.
-    let limits = crate::handler::limits::HandlerLimits {
+    let limits = crate::limits::HandlerLimits {
         store_write_retry: Duration::from_millis(100),
         ..Default::default()
     };

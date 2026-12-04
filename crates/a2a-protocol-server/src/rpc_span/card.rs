@@ -36,7 +36,7 @@
 //! `network.protocol.version` and, for a 5xx, `error.type`: nothing the
 //! caller chooses freely, so the series stay bounded.
 
-use crate::handler::InboundTracePolicy;
+use super::InboundTracePolicy;
 
 /// The route the card is served at.
 #[cfg_attr(not(feature = "tracing"), allow(dead_code))]

@@ -275,7 +275,7 @@ impl JsonRpcDispatcher {
         rpc_req: &JsonRpcRequest,
         headers: &HashMap<String, String>,
     ) -> crate::rpc_span::ServerSpan {
-        crate::rpc_span::ServerSpan::open_jsonrpc(&self.handler, rpc_req, Some(headers))
+        crate::rpc_span::ServerSpan::open_jsonrpc(&*self.handler, rpc_req, Some(headers))
     }
 
     /// Dispatches a single JSON-RPC request and returns an HTTP response.

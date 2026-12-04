@@ -52,7 +52,7 @@ use tokio::time::Instant;
 use super::ends_turn;
 use super::gate::admission::Admission;
 use super::{PushConfigStore, PushSender};
-use crate::handler::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::push_outcome;
 use crate::store::tenant::TenantContext;
 

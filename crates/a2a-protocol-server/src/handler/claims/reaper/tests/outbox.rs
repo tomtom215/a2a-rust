@@ -161,7 +161,7 @@ async fn lanes(
 ) -> (
     Arc<InMemoryPushConfigStore>,
     Arc<Ids>,
-    crate::handler::limits::HandlerLimits,
+    crate::limits::HandlerLimits,
     crate::handler::PushLanes,
 ) {
     let configs = Arc::new(InMemoryPushConfigStore::new());
@@ -170,7 +170,7 @@ async fn lanes(
         .await
         .unwrap();
     let sender = Arc::new(Ids::default());
-    let limits = crate::handler::limits::HandlerLimits::default();
+    let limits = crate::limits::HandlerLimits::default();
     let lanes = crate::handler::PushLanes::with_reservations(
         Arc::clone(&configs) as Arc<dyn PushConfigStore>,
         Some(Arc::clone(&sender) as Arc<dyn PushSender>),

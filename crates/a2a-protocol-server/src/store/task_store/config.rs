@@ -220,7 +220,7 @@ pub struct TaskStoreConfig {
     /// a key outlives its task by design (a day against an hour). The cap is
     /// per store, so per tenant partition in a tenant-aware store.
     ///
-    /// [`HandlerLimits::max_id_length`]: crate::handler::HandlerLimits::max_id_length
+    /// [`HandlerLimits::max_id_length`]: crate::limits::HandlerLimits::max_id_length
     pub max_idempotency_keys: Option<usize>,
 
     /// How many events one task's log may hold before the oldest are dropped.

@@ -185,9 +185,7 @@ async fn an_inline_push_config_refused_after_the_save_carries_no_mark() {
     let h = RequestHandlerBuilder::new(Done)
         .without_agent_card()
         .with_push_sender(Accepts)
-        .with_handler_limits(
-            crate::handler::HandlerLimits::default().with_max_total_push_configs(1),
-        )
+        .with_handler_limits(crate::limits::HandlerLimits::default().with_max_total_push_configs(1))
         .build()
         .expect("builds");
     h.task_store

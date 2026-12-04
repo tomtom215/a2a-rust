@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
+use crate::RequestHandler;
 use crate::error::ServerError;
 use crate::metrics::{Metrics, RpcCall};
 

@@ -11,7 +11,7 @@
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::TaskId;
 
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::gate::admission::Admission;
 use crate::push::{PushConfigStore, PushSender};

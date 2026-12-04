@@ -728,7 +728,7 @@ impl WebSocketDispatcher {
     /// JSON-RPC code it was answered with.
     fn record_unrouted(&self, code: &str) {
         crate::rpc_span::record_unrouted(
-            &self.handler,
+            &*self.handler,
             crate::rpc_span::RpcSystem::JsonRpc,
             std::time::Instant::now(),
             code,

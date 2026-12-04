@@ -222,7 +222,7 @@ pub(super) async fn the_reaper_completes_the_ending_of_a_finished_task(
         lapsed_cursor: super::super::LapsedCursor::default(),
         halted: super::super::HaltedPass::default(),
         callers_isolated: false,
-        limits: crate::handler::limits::HandlerLimits::default(),
+        limits: crate::limits::HandlerLimits::default(),
         metrics: Arc::clone(&finished) as Arc<dyn crate::metrics::Metrics>,
     };
 

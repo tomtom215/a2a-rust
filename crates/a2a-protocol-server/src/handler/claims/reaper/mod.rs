@@ -62,7 +62,7 @@ use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::TurnClaims;
 use crate::executor::AgentExecutor;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
 use crate::store::tenant::TenantContext;

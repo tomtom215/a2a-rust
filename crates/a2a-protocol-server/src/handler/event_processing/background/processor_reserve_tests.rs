@@ -21,7 +21,7 @@ use tokio_util::task::TaskTracker;
 
 use super::tests::{artifact, status, task};
 use super::*;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};

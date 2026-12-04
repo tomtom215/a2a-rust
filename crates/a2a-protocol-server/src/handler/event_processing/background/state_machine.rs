@@ -11,7 +11,7 @@
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::persistence_operation;
 use crate::store::{ArtifactDelta, TaskStore, TerminalStateConflict};
 
@@ -661,7 +661,7 @@ mod tests {
     use a2a_protocol_types::message::Part;
     use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
     use crate::push::InMemoryPushConfigStore;
     use crate::store::InMemoryTaskStore;
 

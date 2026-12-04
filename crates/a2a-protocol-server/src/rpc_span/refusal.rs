@@ -14,20 +14,14 @@
 
 use std::time::Instant;
 
-use super::RpcSystem;
-use crate::handler::RequestHandler;
+use super::{RpcSystem, Served};
 use crate::metrics::RpcCall;
 
 /// Records a request refused before it named a method — a body that is not
 /// JSON-RPC, a batch over the limit, an unsupported content type — as a
 /// failed call without `rpc.method`, which the conventions require only "if
 /// available".
-pub fn record_unrouted(
-    handler: &RequestHandler,
-    system: RpcSystem,
-    started: Instant,
-    status: &str,
-) {
+pub fn record_unrouted(handler: &dyn Served, system: RpcSystem, started: Instant, status: &str) {
     record(handler, system, None, started, status);
 }
 
@@ -36,7 +30,7 @@ pub fn record_unrouted(
 /// request's metadata or body.
 #[cfg(feature = "grpc")]
 pub fn record_refused(
-    handler: &RequestHandler,
+    handler: &dyn Served,
     system: RpcSystem,
     method: &str,
     started: Instant,
@@ -52,13 +46,13 @@ pub fn record_refused(
 }
 
 fn record(
-    handler: &RequestHandler,
+    handler: &dyn Served,
     system: RpcSystem,
     method: Option<&str>,
     started: Instant,
     status: &str,
 ) {
-    handler.metrics.on_rpc_call(&RpcCall {
+    handler.metrics().on_rpc_call(&RpcCall {
         system: system.name(),
         method,
         duration: started.elapsed(),
@@ -82,7 +76,7 @@ pub fn refused<B>(mut resp: hyper::Response<B>) -> hyper::Response<B> {
 /// Records `resp` as an unrouted call with its HTTP status if it was
 /// marked [`refused`], and removes the mark.
 pub fn record_if_refused<B>(
-    handler: &RequestHandler,
+    handler: &dyn Served,
     system: RpcSystem,
     started: Instant,
     resp: &mut hyper::Response<B>,

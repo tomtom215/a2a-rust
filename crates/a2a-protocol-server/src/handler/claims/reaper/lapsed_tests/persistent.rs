@@ -109,7 +109,7 @@ fn replica(
         lapsed_cursor: super::super::LapsedCursor::default(),
         halted: super::super::HaltedPass::default(),
         callers_isolated: false,
-        limits: crate::handler::limits::HandlerLimits::default(),
+        limits: crate::limits::HandlerLimits::default(),
         metrics: Arc::new(crate::metrics::NoopMetrics),
     };
     (reaper, claims)

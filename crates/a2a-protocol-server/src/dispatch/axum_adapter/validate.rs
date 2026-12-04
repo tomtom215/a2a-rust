@@ -34,7 +34,7 @@ pub(super) async fn validate_a2a_request(
         Some(resp) => refused(resp),
         None => next.run(req).await,
     };
-    record_if_refused(&state.handler, RpcSystem::HttpJson, started, &mut resp);
+    record_if_refused(&*state.handler, RpcSystem::HttpJson, started, &mut resp);
     resp
 }
 

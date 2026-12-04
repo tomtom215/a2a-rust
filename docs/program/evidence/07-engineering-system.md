@@ -862,7 +862,7 @@ Every site below names `SubscribeToTask`/`subscribe_to_task` today (V by grep) u
 
 **Server**
 10. Handler entry: new file under `server/src/handler/lifecycle/` (model `subscribe.rs:646 on_subscribe_to_task`: metrics `:655,723-728`, tenant `:658`, call context `:667`, capability check `:676`) named `on_<wire_method_snake>`; `mod` line in `handler/mod.rs:23-53`; struct fields in `handler/mod.rs:119` wired through `builder.rs`/`builder/`.
-11. `server/src/handler/capability.rs` (capability gating per method, `:14`), `handler/undeclared_binding.rs`, `handler/subscribers.rs` (stream slots/limits `:63-71`), `handler/limits/` (new limits ⇒ `HandlerLimits` + `with_*` + `check_inert_bounds.py`), `handler/shutdown/` (in-flight accounting), `handler/load.rs`.
+11. `server/src/handler/capability.rs` (capability gating per method, `:14`), `handler/undeclared_binding.rs`, `streaming/subscribers.rs` (stream slots/limits, `Subscribers::take`), `limits/` (new limits ⇒ `HandlerLimits` + `with_*` + `check_inert_bounds.py`), `handler/shutdown/` (in-flight accounting), `handler/load.rs`.
 12. JSON-RPC: `dispatch/jsonrpc/mod.rs` streaming arm `:322-352`, unary arm `:404-461`, batch refusal `:417-421`; params `jsonrpc/params.rs`. ⚠ HTTP request/response cannot carry a client stream: bidi needs a decision per binding (not offered, or mapped onto WebSocket).
 13. REST (hyper): route in `dispatch/rest/mod.rs:335-365`, handler fn `:615-647`, params `rest/params.rs`/`query.rs`, `media_type.rs:237`, span `rest/span.rs`.
 14. REST (axum): `dispatch/axum_adapter.rs` route `:609-615`, inner handler `:962-988`, catch-all tests `:1183-1210`.

@@ -139,14 +139,45 @@ split a type, not an inversion. The commit that added this section has the befor
   handler cycle on that one edge. Measured with the method above at depth 2, before: 775 edges, 9 cycles,
   largest 20 modules; after: 774 edges, 9 cycles, largest 19, `push::outbox` out of it. Crate-private,
   so no public path changed.
+- The handler cycle itself (ENG-07 step 6, 2026-12-04), by moving each type the handler's parts named
+  back to the module that reads it, or by having the dependent module declare what it reads:
+  - `HandlerLimits` and `TerminalConfirmation` from `handler::limits` to `limits`, below the handler and
+    the push and streaming parts that read them; public as `handler::HandlerLimits` as before.
+  - `audit` names `store::halt::HaltScope`, its owner, and `audit_hook` is in `handler`, where the field is.
+  - `rpc_span` reads four things of the handler serving a call (trace policy, agent card, baggage
+    policy, metrics) through its own crate-private trait `Served` (`rpc_span/served.rs`), which the
+    handler implements (`handler/served.rs`); `InboundTracePolicy` is defined in `rpc_span`, which applies it, and
+    re-exported where it was. The public `BindingSpan::open(&RequestHandler, ..)` keeps its signature
+    and is defined in `handler/served.rs`.
+  - Signing a `SendMessage` result (`signed`) is in `handler::messaging`, beside the result type, not
+    in `provenance`.
+  - The subscription counter (`Subscribers`, `SubscriberSlot`) is in `streaming::subscribers`, beside
+    the reader that holds a slot; the handler's bounds on it stay in `handler/subscribers.rs`.
+  - `CallerIsolation` is in `handler::tenant_resolution`, where it is read; the builder imports it.
+
+  Measured with the method above at depth 2, before (`b394d75d`): 237 modules, 774 edges, 9 cycles,
+  largest 19 (`audit`, `builder`, `handler` and seven of its children, `profile`, `provenance`,
+  `push::gate`, `push::health`, `push::request`, `push::sender`, `rpc_span`, `store::traced`,
+  `streaming::event_queue`). After: 240 modules, 775 edges, 10 cycles, largest 8 (the store and metrics
+  cycle below). The handler is in no cycle with a module outside it; the one left inside it is
+  `handler::claims`, `event_processing` and `messaging` (below). The tenth cycle is `push::request` and
+  `push::sender`, which were inside the 19. `rpc_span`'s production code no longer names
+  `RequestHandler`. No test changed but for the module paths it names.
 
 **What remains, and why it is kept.**
 
-- *The handler cycle.* `RequestHandler` holds the stores, limits, audit, push and streaming parts, and
-  several of them name its configuration types back (`HandlerLimits`, `TerminalConfirmation`,
-  `SubscriberSlot`, `truncate_history`). Breaking it means moving the configuration types out of `handler`
-  into a module below both, a public-path change with re-exports across a large surface: ENG-09/ENG-10,
-  not done here.
+- *The handler cycle* (until 2026-12-04, above): the configuration and helper types the handler's parts
+  named back. Not done: the handler's fields stay `pub(crate)` to its children, so broad access within
+  the handler is unchanged; only `rpc_span`'s was narrowed to what it reads. *Access from outside the
+  handler, reviewed 2026-12-04* by compiling the server crate (all features, all targets) with every
+  `RequestHandler` field made `pub(in crate::handler)` and reading the privacy errors (E0616, which a
+  write would raise too): outside `handler`, production code reads six fields and writes none. These are
+  `agent_card::per_caller`, which reads the extended-card provider, push sender and advertised extensions
+  it builds a caller's card from; the dispatchers, which read `agent_card` and `inbound_trace_policy`; and
+  `serve::connections`, which reads `metrics`. The others are tests (`profile`'s, `builder`'s and the
+  dispatchers' own). The handler is built in one place and nothing outside it changes a field afterwards,
+  so these are reads of configuration fixed at construction across the crate's own boundary; accessors
+  would change no reachable state, and none were added.
 - *`claims` and `event_processing`.* The reaper ends a task through `event_processing::ending` and
   `end_status`, the one place an ending is written and told (ENG-07 step 3, `d9b2ac11`); `event_processing`
   names `claims::TurnClaim` for the claim it keeps. The cycle is the price of one authority for endings,
@@ -162,11 +193,14 @@ split a type, not an inversion. The commit that added this section has the befor
   (`cancel_cause::canceled_status`, `70895f7d`), the ending write's decision (`d9b2ac11`), a WebSocket
   result's serialization (`result_value`, `70895f7d`, which also fixed a serialization failure answering
   success with `null`).
-- Three paths tell an ending (`announce_ending`, the background processor's, the sync collector's
-  `end_here`). They differ in what they must keep, not in what they decide: the reaper's arms rows a dead
-  turn reserved, the processor's writes at a log position with delivery buffered at least once, and
-  `end_here` records an explicit marker. Merging them would put those three protocols behind one flag;
-  they share the decision (`d9b2ac11`) and the status constructors instead.
+- Three paths tell an ending (an ending written outside a turn, the background processor's, the sync
+  collector's `end_here`). They differ in what they must keep, not in what they decide: the processor's
+  writes at a log position with delivery buffered at least once, and `end_here` records an explicit
+  marker. They share the decision (`d9b2ac11`) and the status constructors. Since 2026-12-04 (ENG-07 step
+  4) every ending written outside a turn, `CancelTask` of a task no turn runs and the reaper's abandoned,
+  lapsed-lease and halted passes, goes through one step, `handler::event_processing::ending::Ending`:
+  reserve the outbox rows, write the status, release or leave the rows by what is known of the write,
+  then arm and tell. The processor's own terminal and supersede paths do not use it yet (register X4-37).
 - **Found 2026-12-03, since resolved (`a8791dee`):** the two shutdown answers shared one text. A send
   refused at shutdown before work is `Unavailable` with a retry-after and the not-accepted mark
   (`SHUTTING_DOWN`); a send the sync collector stops after acceptance under DurableProduction, its task

@@ -120,7 +120,7 @@ pub trait Metrics: Send + Sync + 'static {
     /// the store degrading before it starts losing data. `operation` is one
     /// of [`persistence_operation`]; both labels are bounded.
     ///
-    /// [`HandlerLimits::store_write_retry`]: crate::handler::HandlerLimits::store_write_retry
+    /// [`HandlerLimits::store_write_retry`]: crate::limits::HandlerLimits::store_write_retry
     fn on_store_retry(&self, _operation: &str, _cause: &str) {}
 
     /// Called after each attempt to deliver a push notification.

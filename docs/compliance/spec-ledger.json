@@ -893,7 +893,7 @@
    "status": "TESTED",
    "impl_evidence": [
     "crates/a2a-protocol-server/src/handler/lifecycle/subscribe.rs RequestHandler::subscribe_reattach_hook",
-    "crates/a2a-protocol-server/src/handler/limits/mod.rs HandlerLimits::default",
+    "crates/a2a-protocol-server/src/limits/mod.rs HandlerLimits::default",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueReader::next_frame",
     "crates/a2a-protocol-server/src/handler/messaging/terminal.rs TerminalTracking::cancel_with"
    ],
@@ -3461,12 +3461,12 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/push/sender.rs DEFAULT_PUSH_REQUEST_TIMEOUT",
-    "crates/a2a-protocol-server/src/handler/limits/mod.rs HandlerLimits::default",
+    "crates/a2a-protocol-server/src/limits/mod.rs HandlerLimits::default",
     "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/mod.rs deliver_once"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/src/push/sender.rs the_default_schedule_starts_every_attempt_inside_the_default_bound",
-    "crates/a2a-protocol-server/src/handler/limits/tests.rs default_values",
+    "crates/a2a-protocol-server/src/limits/tests.rs default_values",
     "crates/a2a-protocol-server/src/handler/event_processing/background/push_delivery/tests/mod.rs deliver_push_bg_logs_delivery_timeout"
    ],
    "notes": "HttpPushSender's per-request timeout defaults to 10s and HandlerLimits::push_delivery_timeout, which bounds a whole delivery with its retries, to 30s: both inside the recommended 10-30s. At the defaults every attempt of the three-attempt schedule starts inside the bound (5s, 16s, 28s when each request runs to its timeout); the first two finish. Until 2026-10-12 the bound was 5s and truncated the schedule to one attempt.",
@@ -7106,7 +7106,7 @@
    "requirement": "MAY optionally resend a final Task snapshot before closing",
    "status": "TESTED",
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/handler/limits/fields.rs HandlerLimits",
+    "crates/a2a-protocol-server/src/limits/fields.rs HandlerLimits",
     "crates/a2a-protocol-server/src/handler/lifecycle/subscribe.rs RequestHandler::final_snapshot_hook",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueReader::final_snapshot",
     "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs InMemoryQueueReader::next_frame",
@@ -8592,7 +8592,7 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/handler/lifecycle/list_tasks.rs RequestHandler::on_list_tasks",
-    "crates/a2a-protocol-server/src/handler/limits/fields.rs HandlerLimits",
+    "crates/a2a-protocol-server/src/limits/fields.rs HandlerLimits",
     "crates/a2a-protocol-server/src/handler/push_config.rs RequestHandler::validate_and_store_push_config",
     "crates/a2a-protocol-server/src/dispatch/rest/query.rs parse_query_param_u32",
     "crates/a2a-protocol-server/src/dispatch/rest/query.rs parse_list_tasks_query"
@@ -8620,7 +8620,7 @@
     "crates/a2a-protocol-server/src/dispatch/rest/params.rs RestDispatcher::read_params",
     "crates/a2a-protocol-server/src/dispatch/jsonrpc/mod.rs JsonRpcDispatcher::dispatch_inner",
     "crates/a2a-protocol-server/src/dispatch/grpc/dispatcher.rs GrpcDispatcher::into_service",
-    "crates/a2a-protocol-server/src/handler/limits/fields.rs HandlerLimits",
+    "crates/a2a-protocol-server/src/limits/fields.rs HandlerLimits",
     "crates/a2a-protocol-server/src/dispatch/rest/response.rs read_body_limited"
    ],
    "test_evidence": [

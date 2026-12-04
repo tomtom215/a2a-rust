@@ -2936,7 +2936,7 @@ mod tests {
     #[tokio::test]
     async fn collect_events_artifact_limit_enforced() {
         // Covers lines 119-124: artifact limit reached, excess dropped.
-        use crate::handler::limits::HandlerLimits;
+        use crate::limits::HandlerLimits;
         use a2a_protocol_types::artifact::{Artifact, ArtifactId};
         use a2a_protocol_types::events::TaskArtifactUpdateEvent;
         use a2a_protocol_types::message::Part;

@@ -89,7 +89,7 @@ pub const fn lease(push_delivery_timeout: Duration) -> Duration {
 /// a fold can take, however long the task store makes it retry (the log
 /// write, then the save, each for up to `store_write_retry`), so that a hold
 /// that runs out belonged to a replica that stopped.
-pub const fn hold(limits: &crate::handler::limits::HandlerLimits) -> Duration {
+pub const fn hold(limits: &crate::limits::HandlerLimits) -> Duration {
     limits
         .store_write_retry
         .saturating_mul(3)

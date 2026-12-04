@@ -42,9 +42,9 @@ pub const DROPPED: &str = "dropped";
 /// A delivery not attempted, because its webhook is suspended.
 ///
 /// A webhook is suspended after
-/// [`HandlerLimits::push_suspend_after`](crate::handler::HandlerLimits::push_suspend_after)
+/// [`HandlerLimits::push_suspend_after`](crate::limits::HandlerLimits::push_suspend_after)
 /// failed deliveries in a row, for
-/// [`push_suspend_for`](crate::handler::HandlerLimits::push_suspend_for) and
+/// [`push_suspend_for`](crate::limits::HandlerLimits::push_suspend_for) and
 /// longer after each failed probe. Counted once per skipped delivery, one
 /// per config. A delivery that ends a turn is attempted anyway, and
 /// counted as whatever it came to; a success ends the suspension (audit
@@ -52,7 +52,7 @@ pub const DROPPED: &str = "dropped";
 pub const SUSPENDED: &str = "suspended";
 /// The webhook answered `410 Gone` and its config was removed.
 ///
-/// See [`HandlerLimits::push_remove_gone`](crate::handler::HandlerLimits::push_remove_gone).
+/// See [`HandlerLimits::push_remove_gone`](crate::limits::HandlerLimits::push_remove_gone).
 /// Counted for each delivery that learned it; a blocking send's batch
 /// reads its configs once, so its later events are counted too, and the
 /// config takes no delivery after that (audit D-05).

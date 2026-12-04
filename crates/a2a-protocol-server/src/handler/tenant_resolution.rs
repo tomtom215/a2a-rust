@@ -167,3 +167,44 @@ impl RequestHandler {
         ))
     }
 }
+
+/// Whether callers in one tenant share its tasks or each get their own.
+///
+/// Unset on the builder means [`IdentifiedCallers`](Self::IdentifiedCallers)
+/// when an interceptor authenticates and [`Shared`](Self::Shared) otherwise;
+/// [`RequestHandlerBuilder::build`](crate::RequestHandlerBuilder::build)
+/// resolves it to one of these. Defined here, where the handler reads it, so
+/// the handler names nothing of the builder's (ENG-07 step 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallerIsolation {
+    /// One set of records per tenant:
+    /// [`RequestHandlerBuilder::share_tasks_across_callers`](
+    /// crate::RequestHandlerBuilder::share_tasks_across_callers), or no
+    /// authenticating interceptor.
+    Shared,
+    /// A partition per identified caller; a request no interceptor identified
+    /// (an unlabelled bearer token or API key) stays in the tenant's shared
+    /// records, as it would with no isolation, and a JWT without `sub` is
+    /// refused. The default with an authenticating interceptor.
+    IdentifiedCallers,
+    /// A partition per caller, and a request no interceptor identified is
+    /// refused: [`RequestHandlerBuilder::isolate_tasks_by_caller`](
+    /// crate::RequestHandlerBuilder::isolate_tasks_by_caller).
+    EveryCaller,
+}
+
+impl CallerIsolation {
+    /// Whether a caller gets a partition of its own: every isolation but
+    /// [`Shared`](Self::Shared).
+    pub const fn isolates(self) -> bool {
+        !matches!(self, Self::Shared)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_shared_isolates_no_caller() {
+    assert!(!CallerIsolation::Shared.isolates());
+    assert!(CallerIsolation::IdentifiedCallers.isolates());
+    assert!(CallerIsolation::EveryCaller.isolates());
+}

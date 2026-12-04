@@ -21,7 +21,7 @@
 //!   It is never dropped: under
 //!   [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
 //!   the task waits, trying again with backoff, until rows are delivered or
-//!   expire ([`push_outbox_max_age`](crate::handler::HandlerLimits::push_outbox_max_age))
+//!   expire ([`push_outbox_max_age`](crate::limits::HandlerLimits::push_outbox_max_age))
 //!   and make room.
 //! * [`outbox_oversized`] when it could not fit even into an empty outbox: its
 //!   own rows, with nothing else held, pass a bound. Waiting cannot help, so it

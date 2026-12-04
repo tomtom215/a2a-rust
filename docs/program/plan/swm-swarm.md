@@ -226,7 +226,7 @@ unfixed handle multiplies each defect by its width.
   count by parent: say in the pull request what it costs each store (an index on the lineage column, or a
   counter) and measure the statement count. A client-side cap already exists in the group (SWM-04); this is
   the bound that holds when the parent is not this SDK.
-- **Touch.** `S/handler/limits/mod.rs`, `S/handler/lineage.rs`, the stores, tests, ADR 0034 (amendment),
+- **Touch.** `S/limits/mod.rs`, `S/handler/lineage.rs`, the stores, tests, ADR 0034 (amendment),
   `scripts/inert_bounds_allowlist.txt` if a sibling does not read the new bound (gate 45 of
   `static-checks`), `CHANGELOG.md`.
 - **Accept.** A test: with the limit at N, child N plus 1 under one parent is refused with the documented

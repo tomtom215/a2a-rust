@@ -111,7 +111,7 @@ impl RestDispatcher {
         let media = media_type::ResponseMediaType::from_headers(req.headers());
         let negotiable = media_type::is_negotiable_path(req.uri().path());
         let mut resp = self.dispatch_unlabelled(req).await;
-        record_if_refused(&self.handler, RpcSystem::HttpJson, started, &mut resp);
+        record_if_refused(&*self.handler, RpcSystem::HttpJson, started, &mut resp);
         if negotiable {
             media.apply(resp.headers_mut());
         }

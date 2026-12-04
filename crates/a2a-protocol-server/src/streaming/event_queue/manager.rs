@@ -91,7 +91,7 @@ pub struct EventQueueManager {
     /// (ADR 0047).
     byte_budget: Option<super::byte_budget::ByteBudget>,
     /// What a subscriber is told of a terminal event the store did not confirm.
-    terminal_confirmation: crate::handler::TerminalConfirmation,
+    terminal_confirmation: crate::limits::TerminalConfirmation,
     /// How many queues the map holds, stored at every change of it, so the
     /// load signal reads it without the map's lock (ADR 0046).
     live: Arc<std::sync::atomic::AtomicUsize>,
@@ -171,7 +171,7 @@ impl Default for EventQueueManager {
             max_concurrent_queues: None,
             metrics: None,
             byte_budget: None,
-            terminal_confirmation: crate::handler::TerminalConfirmation::Required,
+            terminal_confirmation: crate::limits::TerminalConfirmation::Required,
             live: Arc::default(),
         }
     }
@@ -203,7 +203,7 @@ impl EventQueueManager {
             max_concurrent_queues: None,
             metrics: None,
             byte_budget: None,
-            terminal_confirmation: crate::handler::TerminalConfirmation::Required,
+            terminal_confirmation: crate::limits::TerminalConfirmation::Required,
             live: Arc::default(),
         }
     }
@@ -223,7 +223,7 @@ impl EventQueueManager {
     /// at least [`HandlerLimits::store_write_retry`], the time its consumer
     /// may spend on one write while the store is unavailable.
     ///
-    /// [`HandlerLimits::store_write_retry`]: crate::handler::HandlerLimits::store_write_retry
+    /// [`HandlerLimits::store_write_retry`]: crate::limits::HandlerLimits::store_write_retry
     #[must_use]
     pub(crate) const fn with_write_timeout(mut self, write_timeout: std::time::Duration) -> Self {
         self.write_timeout = write_timeout;
@@ -235,7 +235,7 @@ impl EventQueueManager {
     #[must_use]
     pub(crate) const fn with_terminal_confirmation(
         mut self,
-        confirmation: crate::handler::TerminalConfirmation,
+        confirmation: crate::limits::TerminalConfirmation,
     ) -> Self {
         self.terminal_confirmation = confirmation;
         self

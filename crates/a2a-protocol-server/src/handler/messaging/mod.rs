@@ -102,7 +102,7 @@ impl RequestHandler {
             })
             .await
             .map_err(crate::error::ServerError::not_retry_safe)
-            .and_then(|sent| self.outbound.sign_sent(sent))
+            .and_then(|sent| signed(&self.outbound, sent))
         } else {
             // Refused before the send was looked at: nothing was done.
             Err(crate::error::ServerError::Protocol(
@@ -201,6 +201,29 @@ impl RequestHandler {
         .await;
         call.finish(result).await
     }
+}
+
+/// Signs what `SendMessage` returns: a stream frame by frame as it is read, a
+/// blocking answer now. Here, beside the handler's result type, so that
+/// signing names nothing of the handler's (ENG-07 step 6).
+///
+/// # Errors
+///
+/// As [`Outbound::sign_event`](crate::provenance::Outbound::sign_event).
+fn signed(
+    outbound: &crate::provenance::Outbound,
+    sent: super::SendMessageResult,
+) -> ServerResult<super::SendMessageResult> {
+    use super::SendMessageResult;
+    Ok(match sent {
+        SendMessageResult::Stream(reader) => {
+            SendMessageResult::Stream(reader.with_outbound(outbound.clone()))
+        }
+        SendMessageResult::Response(mut response) => {
+            outbound.sign_response(&mut response)?;
+            SendMessageResult::Response(response)
+        }
+    })
 }
 
 #[cfg(test)]

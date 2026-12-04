@@ -58,7 +58,9 @@ mod link;
 mod names;
 #[cfg(feature = "otel")]
 mod otel;
+mod policy;
 mod refusal;
+mod served;
 mod spawn;
 mod stream;
 #[cfg(feature = "tool-loop")]
@@ -67,9 +69,6 @@ mod tool;
 mod tool_metrics;
 mod webhook;
 
-#[cfg(feature = "tracing")]
-use crate::handler::InboundTracePolicy;
-use crate::handler::RequestHandler;
 use crate::metrics::{Metrics, RpcCall};
 #[cfg(feature = "tracing")]
 pub use a2a::{
@@ -78,6 +77,9 @@ pub use a2a::{
 #[cfg(feature = "tracing")]
 pub use agent::OutputRecorder;
 pub use agent::{ExecutorSpan, SpanSettings};
+pub use policy::InboundTracePolicy;
+pub use served::Served;
+
 pub use binding::{BindingSpan, CustomBinding};
 use call::{Call, Pending};
 pub use card::{CardCall, CardConnection};
@@ -163,7 +165,7 @@ impl ServerSpan {
     /// process — a new root when there is none.
     #[cfg_attr(not(feature = "otel"), allow(unused_variables))]
     pub fn open(
-        handler: &RequestHandler,
+        handler: &dyn Served,
         system: RpcSystem,
         method: &str,
         headers: Option<&HashMap<String, String>>,
@@ -171,7 +173,7 @@ impl ServerSpan {
         let qualified = a2a_method(method);
         #[cfg(feature = "tracing")]
         let span = {
-            let policy = handler.inbound_trace_policy;
+            let policy = handler.inbound_trace_policy();
             if policy == InboundTracePolicy::Drop {
                 tracing::Span::none()
             } else {
@@ -182,7 +184,7 @@ impl ServerSpan {
                     qualified
                 };
                 let span = call_span(name, system, qualified);
-                a2a::record_agent(&span, handler.agent_card.as_ref());
+                a2a::record_agent(&span, handler.agent_card());
                 if let Some(headers) = headers {
                     address::record(&span, headers);
                 }
@@ -195,7 +197,7 @@ impl ServerSpan {
                 #[cfg(feature = "otel")]
                 if policy == InboundTracePolicy::Continue
                     && let Some(parent) =
-                        headers.and_then(|h| otel::inbound_parent(h, &handler.baggage))
+                        headers.and_then(|h| otel::inbound_parent(h, handler.baggage()))
                 {
                     use tracing_opentelemetry::OpenTelemetrySpanExt as _;
                     // Refused only when the span is already entered or has no
@@ -208,10 +210,10 @@ impl ServerSpan {
         Self {
             system,
             method: qualified,
-            metrics: Arc::clone(&handler.metrics),
+            metrics: Arc::clone(handler.metrics()),
             tenant: call_tenant::Cell::default(),
             #[cfg(feature = "tracing")]
-            untraced: handler.inbound_trace_policy == InboundTracePolicy::Drop,
+            untraced: handler.inbound_trace_policy() == InboundTracePolicy::Drop,
             #[cfg(feature = "tracing")]
             span,
         }
@@ -227,7 +229,7 @@ impl ServerSpan {
     /// id, which the conventions say not to capture). The two the peer
     /// chooses are cut to 128 bytes.
     pub fn open_jsonrpc(
-        handler: &RequestHandler,
+        handler: &dyn Served,
         request: &a2a_protocol_types::jsonrpc::JsonRpcRequest,
         headers: Option<&HashMap<String, String>>,
     ) -> Self {

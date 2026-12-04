@@ -15,8 +15,7 @@
 
 use std::collections::HashMap;
 
-use super::ServerSpan;
-use crate::handler::RequestHandler;
+use super::{Served, ServerSpan};
 
 impl ServerSpan {
     /// Links the span to the remote span `headers` name in a `traceparent`
@@ -35,13 +34,13 @@ impl ServerSpan {
     #[cfg_attr(not(feature = "websocket"), allow(dead_code))]
     pub fn with_link(
         self,
-        handler: &RequestHandler,
+        handler: &dyn Served,
         headers: &HashMap<String, String>,
         parent: &str,
         state: &str,
     ) -> Self {
         #[cfg(feature = "otel")]
-        if handler.inbound_trace_policy == crate::handler::InboundTracePolicy::Continue
+        if handler.inbound_trace_policy() == super::InboundTracePolicy::Continue
             && let Some(linked) = super::otel::remote_span(headers, parent, state)
         {
             use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -61,7 +60,7 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
-    use crate::handler::InboundTracePolicy;
+    use crate::rpc_span::InboundTracePolicy;
     use crate::rpc_span::RpcSystem;
 
     /// Every span the provider ends.

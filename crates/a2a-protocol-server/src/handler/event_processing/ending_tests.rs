@@ -18,7 +18,7 @@ use tokio_util::task::TaskTracker;
 
 use super::{EndingSinks, announce_ending};
 use crate::handler::PushLanes;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::NoopMetrics;
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
 use crate::store::InMemoryTaskStore;

@@ -12,7 +12,7 @@
 //! the task's lane once the event is stored, claimed by a worker on whichever
 //! replica gets to it first, retried with backoff until the webhook answers
 //! or the row is older than
-//! [`push_outbox_max_age`](crate::handler::HandlerLimits::push_outbox_max_age),
+//! [`push_outbox_max_age`](crate::limits::HandlerLimits::push_outbox_max_age),
 //! and removed when it is done.
 //!
 //! # What a receiver sees

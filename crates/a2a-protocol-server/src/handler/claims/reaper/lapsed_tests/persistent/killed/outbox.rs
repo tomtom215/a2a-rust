@@ -169,7 +169,7 @@ pub(super) fn lanes(
     crate::handler::PushLanes::with_reservations(
         Arc::clone(configs),
         Some(Arc::clone(sink) as Arc<dyn PushSender>),
-        crate::handler::limits::HandlerLimits::default(),
+        crate::limits::HandlerLimits::default(),
         Arc::new(crate::metrics::NoopMetrics),
         TaskTracker::new(),
         Some((outbox, CancellationToken::new())),

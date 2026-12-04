@@ -47,7 +47,7 @@ pub mod persistence_operation {
     /// broadcast, on a resubscribe that asked to resume.
     ///
     /// Reported when the wait bounded by
-    /// [`HandlerLimits::subscribe_replay_catchup`](crate::handler::HandlerLimits::subscribe_replay_catchup)
+    /// [`HandlerLimits::subscribe_replay_catchup`](crate::limits::HandlerLimits::subscribe_replay_catchup)
     /// expired with the log still short of the writer's position. The replay
     /// was served with what the log held, so the subscriber is missing the
     /// shortfall — this is the only signal that it happened.

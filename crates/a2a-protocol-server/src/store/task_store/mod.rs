@@ -59,7 +59,7 @@ pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEv
 /// [`append_event`](Self::append_event) fails with an error that says "not
 /// now" ([`A2aError::is_unavailable`]), a turn's event consumer makes the same
 /// call again, for up to
-/// [`HandlerLimits::store_write_retry`](crate::handler::HandlerLimits::store_write_retry).
+/// [`HandlerLimits::store_write_retry`](crate::limits::HandlerLimits::store_write_retry).
 /// The first call may have applied before its answer was lost, so each of
 /// these must leave the store as one call would when called twice with the
 /// same arguments: a save writes the same row, a delta that already applied

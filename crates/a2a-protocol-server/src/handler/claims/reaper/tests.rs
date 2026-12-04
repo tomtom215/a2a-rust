@@ -273,7 +273,7 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         lapsed_cursor: super::LapsedCursor::default(),
         halted: super::HaltedPass::default(),
         callers_isolated: false,
-        limits: crate::handler::limits::HandlerLimits::default(),
+        limits: crate::limits::HandlerLimits::default(),
         metrics: Arc::clone(&claim_events) as Arc<dyn crate::metrics::Metrics>,
     };
 
