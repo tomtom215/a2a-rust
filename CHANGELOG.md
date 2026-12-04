@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The SLIMRPC binding refuses to build the backend RUSTSEC-2026-0620
+  affects** (X4-26). Its build script fails a build that would compile
+  `curve25519-dalek` 4.1.3's AVX-512 backend, which needs a nightly `rustc`
+  on `x86_64`, unless the serial or fiat backend is selected
+  (`--cfg curve25519_dalek_backend="serial"`). A stable `rustc` builds as
+  before. No crate in the workspace depends on `curve25519-dalek`.
 - **An idempotency key is bound to what the send that claimed it asked for**
   (X4-13). A send reusing a key and a message id with another body, other ids
   or metadata, or other accepted output modes or inline push config was

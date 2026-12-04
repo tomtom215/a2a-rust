@@ -648,6 +648,18 @@ Every negative case above is paired with a control that succeeds in the same
 window, because "did not connect" on its own can mean the fixture was broken
 rather than the security control working.
 
+**Nightly compilers.** The SLIM stack reaches `curve25519-dalek` 4.1.3, whose
+AVX-512 backend RUSTSEC-2026-0620 affects. That backend compiles only on a
+nightly `rustc` for `x86_64`. This crate's build script refuses that
+configuration (`build/rustsec_2026_0620.rs`). On nightly, select the serial
+backend:
+
+```sh
+RUSTFLAGS='--cfg curve25519_dalek_backend="serial"' cargo build
+```
+
+A stable `rustc` needs nothing.
+
 ## Running a node
 
 `slim-node` is a standalone SLIM node — it routes and runs nothing itself.
