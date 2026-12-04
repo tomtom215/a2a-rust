@@ -15,10 +15,12 @@ use a2a_protocol_types::idempotency::{
     IDEMPOTENCY_EXTENSION_URI, IDEMPOTENCY_METADATA_KEY, key_of,
 };
 use a2a_protocol_types::message::{Message, MessageId};
+use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use crate::error::{ServerError, ServerResult};
 use crate::handler::RequestHandler;
+use crate::store::RequestFingerprint;
 use crate::store::task_store::IdempotencyClaim;
 
 /// What a send's idempotency key means for the rest of the send.
@@ -59,6 +61,23 @@ fn key_reused(held_by: &MessageId) -> ServerError {
     ))
 }
 
+/// The refusal of a key held by this message id for a different request:
+/// the same key and message id, another body or configuration (X4-13).
+fn key_changed(held_by: &MessageId, task: &TaskId) -> ServerError {
+    ServerError::InvalidParams(format!(
+        "idempotency key is already held by message `{held_by}` for a different request, \
+         on task `{task}`: the message's content, ids or metadata, or what the send asked \
+         of the agent, differ from the send that claimed the key. A retry resends the \
+         identical request, so this is a reuse of the key and the message id, and answering \
+         it with that task would answer a request that was never sent."
+    ))
+}
+
+/// The fingerprint a keyed send's claim binds (`handler::messaging::fingerprint`).
+fn fingerprint_of(params: &MessageSendParams) -> RequestFingerprint {
+    super::fingerprint::of_send(&params.message, params.configuration.as_ref())
+}
+
 impl RequestHandler {
     /// Reads the send's idempotency key, if any, and claims it.
     ///
@@ -70,7 +89,9 @@ impl RequestHandler {
     ///
     /// * [`ServerError::InvalidParams`] when the key is malformed, or when it
     ///   is held by a different message — a reused key, which is never a
-    ///   retry.
+    ///   retry — or by this message id for a different request, when the
+    ///   store binds what a key was claimed for
+    ///   ([`binds_request_content`](crate::store::TaskStore::binds_request_content)).
     /// * [`ServerError::Protocol`], `UnsupportedOperation` with the typed
     ///   detail [`keys_unsupported`](a2a_protocol_types::idempotency::keys_unsupported),
     ///   when the configured store cannot honour keys. Ignoring the key instead would give the caller
@@ -80,16 +101,18 @@ impl RequestHandler {
     ///   longer exists, which a retention sweep can cause.
     pub(super) async fn claim_send_key(
         &self,
-        message: &Message,
+        params: &MessageSendParams,
         task_id: &TaskId,
     ) -> ServerResult<SendKey> {
+        let message = &params.message;
         let Some(key) = self.send_key_of(message)? else {
             return Ok(SendKey::Absent);
         };
 
+        let fingerprint = fingerprint_of(params);
         let claim = self
             .task_store
-            .claim_idempotency_key(key, &message.id, task_id)
+            .claim_idempotency_key_for(key, &message.id, task_id, &fingerprint)
             .await
             .map_err(|e| unavailable_or(&*self.metrics, e))?;
         match claim {
@@ -99,6 +122,7 @@ impl RequestHandler {
                 Ok(SendKey::Replay(Box::new(task)))
             }
             IdempotencyClaim::Conflict { held_by } => Err(key_reused(&held_by)),
+            IdempotencyClaim::Changed { held_by, task } => Err(key_changed(&held_by, &task)),
         }
     }
 
@@ -147,8 +171,9 @@ impl RequestHandler {
     /// refusal of a new key.
     pub(in crate::handler) async fn replay_of_held_key(
         &self,
-        message: &Message,
+        params: &MessageSendParams,
     ) -> ServerResult<Option<Box<Task>>> {
+        let message = &params.message;
         let Some(key) = self.send_key_of(message)? else {
             return Ok(None);
         };
@@ -157,13 +182,18 @@ impl RequestHandler {
             .idempotency_holder(key)
             .await
             .map_err(|e| unavailable_or(&*self.metrics, e))?;
-        match holder {
-            None => Ok(None),
-            Some(holder) if holder.message_id == message.id => {
-                let task = self.await_claimed_task(&holder.task_id).await?;
+        let Some(holder) = holder else {
+            return Ok(None);
+        };
+        match holder.answer(&message.id, Some(&fingerprint_of(params))) {
+            IdempotencyClaim::Replay(task_id) => {
+                let task = self.await_claimed_task(&task_id).await?;
                 Ok(Some(Box::new(task)))
             }
-            Some(holder) => Err(key_reused(&holder.message_id)),
+            IdempotencyClaim::Changed { held_by, task } => Err(key_changed(&held_by, &task)),
+            IdempotencyClaim::Conflict { held_by } => Err(key_reused(&held_by)),
+            // `answer` never says a held key was claimed.
+            IdempotencyClaim::Claimed => Ok(None),
         }
     }
 

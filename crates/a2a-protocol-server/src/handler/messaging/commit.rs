@@ -147,9 +147,8 @@ impl RequestHandler {
         // cold branch inlined here enlarges the send future for every send,
         // and all three dispatch futures sit just under clippy's
         // `large_futures` threshold.
-        let message = &params.message;
         let claimed =
-            self.claimed_view(&task_id, stored_task, message, call_ctx, &mut context_lock);
+            self.claimed_view(&task_id, stored_task, &params, call_ctx, &mut context_lock);
         let turn = match Box::pin(claimed).await? {
             Claimed::Turn(turn) => turn,
             Claimed::Waiting(task) => return Ok(Committed::Waiting(task)),

@@ -59,11 +59,15 @@ async fn a_send_asking_for_its_turn_holds_no_key() {
     assert_eq!(task_of(&answered).id, TaskId::new(TASK));
     assert_eq!(
         holder(&store).await,
-        Some(IdempotencyHolder::new(
-            MessageId::new("m1"),
-            TaskId::new(TASK)
-        )),
-        "the key is taken once the turn is held"
+        Some(
+            IdempotencyHolder::new(MessageId::new("m1"), TaskId::new(TASK)).with_fingerprint(Some(
+                super::super::super::fingerprint::of_send(
+                    &continuation("m1").message,
+                    continuation("m1").configuration.as_ref(),
+                )
+            ))
+        ),
+        "the key is taken once the turn is held, bound to what the send asked for"
     );
 }
 

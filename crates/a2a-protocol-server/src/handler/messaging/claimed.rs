@@ -17,6 +17,7 @@
 //! pinned.
 
 use a2a_protocol_types::message::Message;
+use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::super::RequestHandler;
@@ -118,10 +119,11 @@ impl RequestHandler {
         &self,
         task_id: &TaskId,
         stored: Option<Task>,
-        message: &Message,
+        params: &MessageSendParams,
         call_ctx: &CallContext,
         context_lock: &mut ContextLock,
     ) -> ServerResult<Claimed> {
+        let message = &params.message;
         self.send_key_of(message)?;
         let claim = match self.try_claim_turn(task_id).await? {
             TurnAttempt::Off => None,
@@ -131,7 +133,7 @@ impl RequestHandler {
             // (audit E-F23). The task is read again under the claim below,
             // which is what the lock's find and save need of it.
             TurnAttempt::Busy => match context_lock
-                .unlocked_during(self.claim_turn(task_id, message))
+                .unlocked_during(self.claim_turn(task_id, params))
                 .await?
             {
                 Waited::Turn(claim) => claim,
@@ -140,7 +142,7 @@ impl RequestHandler {
         };
         // Held, so a retry that took the key meanwhile is a replay, and
         // dropping the claim releases the turn this send no longer needs.
-        let key = match Box::pin(self.claim_send_key(message, task_id)).await? {
+        let key = match Box::pin(self.claim_send_key(params, task_id)).await? {
             SendKey::Replay(task) => return Ok(Claimed::Replay(task)),
             SendKey::Claimed(key) => Some(key),
             SendKey::Absent => None,

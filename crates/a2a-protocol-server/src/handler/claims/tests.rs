@@ -358,7 +358,7 @@ async fn a_send_waiting_on_another_replica_backs_off() {
     let refused = handler
         .claim_turn(
             &TaskId::new("held-elsewhere"),
-            &a2a_protocol_types::message::Message::user_text("m", "x"),
+            &MessageSendParams::new(a2a_protocol_types::message::Message::user_text("m", "x")),
         )
         .await;
     assert!(

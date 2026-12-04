@@ -65,6 +65,10 @@ pub mod tenant_postgres_store;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod tenant_idempotency;
 
+// The key claim the four SQL stores share (X4-13).
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod key_claim;
+
 // Shared by all four SQL event-log implementations, for the same reason.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_log_sql;
@@ -92,8 +96,8 @@ pub use retention::{PurgeReport, RetentionPolicy, terminal_states};
 pub use task_store::{
     ArtifactDelta, DEFAULT_IDEMPOTENCY_KEY_TTL, DEFAULT_MAX_EVENTS_PER_TASK,
     DEFAULT_MAX_IDEMPOTENCY_KEYS, DEFAULT_MAX_PAGE_SIZE, HistoryLimit, IdempotencyClaim,
-    IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent, TaskStore,
-    TaskStoreConfig,
+    IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent,
+    RequestFingerprint, TaskStore, TaskStoreConfig,
 };
 pub use tenant::{TenantAwareInMemoryTaskStore, TenantContext, TenantStoreConfig};
 pub use terminal::{TERMINAL_STATE_CONFLICT_MARKER, TerminalStateConflict, refuses_write};

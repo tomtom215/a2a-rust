@@ -27,7 +27,6 @@ use crate::store::task_store::{
     ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent, TaskStore,
 };
 use a2a_protocol_types::message::MessageId;
-use sqlx::Row as _;
 
 use super::{event_log, idempotency};
 use crate::store::log_notify;
@@ -69,55 +68,21 @@ impl TaskStore for PostgresTaskStore {
         message_id: &'a MessageId,
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
-        Box::pin(async move {
-            // One transaction around the insert and the read that follows it,
-            // with `FOR UPDATE` on the read. Without both, a release landing
-            // between them would leave a losing claim seeing no holder — and a
-            // claim that neither inserted nor found a holder must never be
-            // mistaken for a successful one.
-            let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
-                .await
-                .map_err(to_a2a_error)?;
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
 
-            let inserted = sqlx::query(idempotency::CLAIM_SQL)
-                .bind(key)
-                .bind(message_id.0.as_str())
-                .bind(task_id.0.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(to_a2a_error)?
-                .rows_affected();
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
 
-            if inserted == 1 {
-                tx.commit().await.map_err(to_a2a_error)?;
-                return Ok(IdempotencyClaim::Claimed);
-            }
-
-            let holder = sqlx::query(idempotency::HOLDER_SQL)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(to_a2a_error)?;
-            tx.commit().await.map_err(to_a2a_error)?;
-
-            let Some(row) = holder else {
-                return Err(A2aError::internal(
-                    "idempotency key was neither claimed nor held; the row vanished \
-                     inside the claiming transaction",
-                ));
-            };
-
-            let held_by: String = row.try_get("message_id").map_err(to_a2a_error)?;
-            let held_task: String = row.try_get("task_id").map_err(to_a2a_error)?;
-
-            if held_by == message_id.0 {
-                Ok(IdempotencyClaim::Replay(TaskId::new(held_task)))
-            } else {
-                Ok(IdempotencyClaim::Conflict {
-                    held_by: MessageId::new(held_by),
-                })
-            }
-        })
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -150,15 +115,8 @@ impl TaskStore for PostgresTaskStore {
             })
             .await
             .map_err(to_a2a_error)?;
-            row.map(|row| {
-                let message: String = row.try_get("message_id").map_err(to_a2a_error)?;
-                let task: String = row.try_get("task_id").map_err(to_a2a_error)?;
-                Ok(IdempotencyHolder::new(
-                    MessageId::new(message),
-                    TaskId::new(task),
-                ))
-            })
-            .transpose()
+            row.map(|row| crate::store::key_claim::postgres::holder(&row).map_err(to_a2a_error))
+                .transpose()
         })
     }
 
@@ -828,5 +786,28 @@ impl TaskStore for PostgresTaskStore {
             .map(Some)
             .map_err(to_a2a_error)
         })
+    }
+}
+
+impl PostgresTaskStore {
+    /// The claim behind both of the trait's claims (`crate::store::key_claim`).
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &MessageId,
+        task_id: &TaskId,
+        fingerprint: Option<&crate::store::RequestFingerprint>,
+    ) -> A2aResult<IdempotencyClaim> {
+        let tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
+            .await
+            .map_err(to_a2a_error)?;
+        let claim = crate::store::key_claim::Claim {
+            scope: None,
+            key,
+            message_id,
+            task_id,
+            fingerprint,
+        };
+        crate::store::key_claim::postgres::claim(tx, &idempotency::KEY_SQL, claim).await
     }
 }

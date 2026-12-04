@@ -207,6 +207,21 @@ impl TaskStore for AuditedTaskStore {
         self.inner.claim_idempotency_key(key, message_id, task_id)
     }
 
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        self.inner
+            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+    }
+
+    fn binds_request_content(&self) -> bool {
+        self.inner.binds_request_content()
+    }
+
     fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
         self.inner.release_idempotency_key(key)
     }

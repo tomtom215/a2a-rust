@@ -31,6 +31,29 @@ fn refusal(store: &str, durability: Durability, effect: &str, fix: &str) -> Serv
 }
 
 impl RequestHandlerBuilder {
+    /// Refuses a task store that honours idempotency keys but keeps only the
+    /// message id with a key
+    /// ([`TaskStore::binds_request_content`](crate::store::TaskStore::binds_request_content)
+    /// `false`): a send reusing a key and a message id for another request
+    /// would be answered with the first send's task, a silent wrong answer
+    /// (X4-13). `profile` names the profile in the refusal.
+    pub(super) fn check_keys_bind_requests(&self, profile: &str) -> ServerResult<()> {
+        match &self.task_store {
+            Some(store) if store.supports_idempotency() && !store.binds_request_content() => {
+                Err(ServerError::Config(format!(
+                    "the {profile} profile found a task store that honours idempotency keys \
+                     but whose `binds_request_content()` is the trait's default, `false`: it \
+                     keeps only the message id with a key, so a send reusing a key and a \
+                     message id for a different request is answered with the first send's \
+                     task. A store of your own implements `claim_idempotency_key_for`, keeping \
+                     the fingerprint with the key, and answers `true`; or answer `false` from \
+                     `supports_idempotency()` to refuse keyed sends"
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Refuses a lease store that does not say it serves the claim reaper
     /// ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
     /// the profile requires a lease store so that a task delegated here does

@@ -155,20 +155,31 @@ read it from. With a journal, the record holds the key, and
 `DelegationOptions::resending` sends the message again under it
 ([Delegation](delegation.md)). ADR 0026 has the rest.
 
-## The three outcomes
+## The four outcomes
 
 | What arrives | What happens |
 |---|---|
 | A key nobody holds | The send proceeds and the key is claimed. |
-| The **same message** again | The task the first send created is returned. Nothing executes. |
+| The **same request** again | The task the first send created is returned. Nothing executes. |
 | A **different message**, same key | `InvalidParams`. The send is refused. |
+| The **same message id**, same key, **a different request** | `InvalidParams`. The send is refused. |
 
-The third is the one worth understanding. A genuine retry resends the identical
-message — you kept it in order to resend it — so a different message id means
-the key was reused across two distinct sends. Returning the first task there
-would hand you a result for a message you did not just send, and you would act
-on it. A silent wrong answer is the failure you can least detect, so it is
-reported instead.
+The last two are the ones worth understanding. A genuine retry resends the
+identical request — you kept it in order to resend it — so a different message
+id, or the same message id with another body, means the key was reused across
+two distinct sends. Returning the first task there would hand you a result for
+a message you did not just send, and you would act on it. A silent wrong answer
+is the failure you can least detect, so it is reported instead.
+
+What counts as the same request: the message (its parts, ids, extensions and
+metadata) and what the send's configuration asks of the agent (its accepted
+output modes and inline push config). A retry may differ in what is
+recomputed for each attempt — the budget it carries
+(`a2a-rust.com/budget`), its lease, and the response shape it asks for
+(`historyLength`, `returnImmediately`) — and is still a retry. The server
+keeps a SHA-256 fingerprint of the request with the key. A key written by an
+earlier release, which kept none, or by a store of your own that does not
+implement `claim_idempotency_key_for`, is still answered by message id alone.
 
 A key outlives its task on purpose. If a retention sweep removed the task, a
 retry reports `TaskNotFound` rather than finding the key free and running the

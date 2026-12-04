@@ -9475,7 +9475,7 @@
   "sources": [],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "99fc5395",
    "date": "2026-12-04",
    "by": "SQLite file and PostgreSQL 16, --run-ignored all: killed_process.rs and configs_down_stores.rs, 5 tests run, 5 passed (one of them the child process's entry point, which does nothing without its variables). 8 hand mutants in an isolated copy of the tree (own target directory, one build at a time), each run ending with the copy restored and the live tree unchanged by SHA-256 manifest: settling always releases, settling always arms, settle_task settles nothing, a fresh delivery id per attempt (each killed on both stores); the SQLite claim never taking a lapsed lease, and ignoring a webhook's order (each killed by the SQLite test); unread configs giving up under the profile, and a shutdown during the wait not refusing (each killed on both stores)."
   },
@@ -10174,7 +10174,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "99fc5395",
    "date": "2026-12-04",
    "by": "SQLite file and PostgreSQL 16, --run-ignored all: killed_process.rs and configs_down_stores.rs, 5 tests run, 5 passed (one of them the child process's entry point, which does nothing without its variables). 8 hand mutants in an isolated copy of the tree (own target directory, one build at a time), each run ending with the copy restored and the live tree unchanged by SHA-256 manifest: settling always releases, settling always arms, settle_task settles nothing, a fresh delivery id per attempt (each killed on both stores); the SQLite claim never taking a lapsed lease, and ignoring a webhook's order (each killed by the SQLite test); unread configs giving up under the profile, and a shutdown during the wait not refusing (each killed on both stores)."
   },
@@ -10434,6 +10434,26 @@
    {
     "path": "crates/a2a-protocol-client/src/delegation/continuation_resend_tests.rs",
     "anchor": "a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe"
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/idempotency_fingerprint.rs",
+    "anchor": "async fn sqlite_keys_are_bound_to_the_request("
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/idempotency_fingerprint.rs",
+    "anchor": "async fn postgres_keys_of_an_earlier_release_answer_by_message_identity("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/messaging/idempotency_tests/changed.rs",
+    "anchor": "async fn the_same_message_id_with_another_body_is_refused_and_runs_nothing("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/messaging/idempotency_tests/changed.rs",
+    "anchor": "async fn a_retry_with_less_budget_and_another_shape_is_a_retry("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/builder/key_binding_tests.rs",
+    "anchor": "fn durable_production_refuses_keys_bound_to_the_message_id_alone("
    }
   ],
   "sources": [
@@ -10441,15 +10461,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "7db64713",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "SQLite file and PostgreSQL 16, --run-ignored all: tests/idempotency_fingerprint.rs 9 tests run, 9 passed; the isolated mutant baseline (fingerprint, idempotency, key-binding, turn-first and steer-duplicate tests) 130 run, 130 passed. 15 hand mutants in an isolated copy of the tree (own target directory, one build at a time), the copy restored and the live tree unchanged by SHA-256 manifest: 14 killed (answer compares equal, answer never Changed, per-attempt metadata kept, response shape kept, empty output modes kept, the handler claiming unbound, the held-key read unbound, the profiles ignoring binding, the SQLite and PostgreSQL claims dropping the fingerprint, the holder reading none, the in-memory store keeping none, SQLite and PostgreSQL never adding the column); 1 equivalent in this build (the canonical key sort: serde_json's preserve_order is off, so a Map is already sorted)."
   },
-  "note": "The continuation loop resends a lost continuation only when the error proves non-acceptance, or when the message is keyed and the agent is known to honour keys. Tests: a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe and a_continuation_sent_again_gets_no_new_time_or_grant. Commits: 7db64713. Local evidence: The first test was red before (left 3 sends, right 2); client 1642/1250. Hosted qualification: not required. Decision owed: Whether to add a request content fingerprint (changes the public TaskStore trait and the SQLite/PostgreSQL schemas via migration).",
+  "note": "The continuation loop resends a lost continuation only when the error proves non-acceptance, or when the message is keyed and the agent is known to honour keys. Tests: a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe and a_continuation_sent_again_gets_no_new_time_or_grant. Commits: 7db64713. Local evidence: The first test was red before (left 3 sends, right 2); client 1642/1250. Hosted qualification: not required. Decision owed: Whether to add a request content fingerprint (changes the public TaskStore trait and the SQLite/PostgreSQL schemas via migration). X4-13 owner decision (fingerprints): the handler fingerprints a keyed send (SHA-256, domain-tagged, over the message with its metadata minus the budget, lease and key, and the configuration minus historyLength and returnImmediately, keys sorted; handler/messaging/fingerprint.rs) and claims with TaskStore::claim_idempotency_key_for. The bundled stores keep it with the key in the claim's insert (store/key_claim.rs for the four SQL stores) and answer IdempotencyClaim::Changed for the same message id with another fingerprint, refused as InvalidParams naming the task; the read of a held key (replay_of_held_key) compares it too. A nullable fingerprint column (SQLite and PostgreSQL migration 10, added in place, guarded so a data-only PostgreSQL role still starts) keeps keys of an earlier release, or of its replicas during a rolling upgrade, answered by message id. Production and DurableProduction refuse a store that honours keys without binds_request_content. Tests: tests/idempotency_fingerprint.rs (in memory, SQLite file, tenant SQLite, PostgreSQL 16 schema, tenant PostgreSQL: claim, replay, changed, conflict, a key with no fingerprint, a table without the column, 24 racing claims of one key with two fingerprints); idempotency_tests/changed.rs; turn_first/reading.rs a_key_this_message_id_holds_for_another_request_is_refused; builder/key_binding_tests.rs; handler/messaging/fingerprint_tests.rs (the digest pinned and reproduced independently in Python).",
   "verification": "executed",
   "scope": "Store call binds key, message ID, task ID, not content fingerprint. Continuation retries reuse ID/key but recalculate remaining time/budget after each wait; on unkeyed peers a repeated ambiguous send may not be deduped. Same logical ID can name nonidentical payload. The current contract may intentionally define identity by message ID; no claim that all changed payloads execute twice. This is a contract gap plus an audit target for unkeyed retries.",
   "acceptance": "Test same request/key concurrently -> same task and one execution; same key/same message ID with changed body/task/tenant/budget -> documented conflict or explicitly allowed change, no silent wrong result. Lost response and retry with elapsed time cannot grant extra budget; unkeyed ambiguity cannot duplicate work in strict mode. Include real persistent store and old/new mixed-version behavior; protect existing callers' keys. Document the contract precisely.",
-  "remains": "Server side not done: a key binds (key, message id, task id), not content, so a resend with a changed body/task/tenant/budget silently replays the first task. No concurrent same-key test, no real persistent store, no mixed-version test, no documented contract."
+  "remains": "Unkeyed ambiguity in strict mode is handled on the client only (the continuation loop resends a lost continuation only when keyed to an agent known to honour keys); the server does not require keys under a strict profile. Decision owed: whether Production or DurableProduction should refuse unkeyed sends, a behaviour change for every existing client. A tenant change is another key space by construction (tested: the same key is free in another tenant), not a Changed answer. Fields of SendMessageConfiguration added later count in the fingerprint until decided otherwise. The serde_json key sort is an equivalent mutant in this workspace (preserve_order off) and is kept for downstream builds that enable it. Hosted qualification not run."
  },
  {
   "id": "X4-14",

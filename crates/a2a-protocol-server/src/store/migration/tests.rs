@@ -141,18 +141,23 @@ async fn a_column_from_pool_already_added_does_not_fail_its_migration() {
         .expect("from_pool adds the column");
 
     // v9's table `from_pool` also created, and its `IF NOT EXISTS` lets it
-    // apply over it, which is the same property for the turn claims table.
+    // apply over it, which is the same property for the turn claims table;
+    // v10's column `from_pool` also added, as v8's.
     let applied = MigrationRunner::new(pool.clone()).run_pending().await;
-    assert_eq!(applied.expect("v8 and v9 apply"), [8, 9]);
-    for table in ["tasks", "task_artifact_appends"] {
-        let columns: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = 'applied_seq'",
-        )
-        .bind(table)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(columns, 1, "{table}");
+    assert_eq!(applied.expect("v8 to v10 apply"), [8, 9, 10]);
+    for (table, column) in [
+        ("tasks", "applied_seq"),
+        ("task_artifact_appends", "applied_seq"),
+        ("idempotency_keys", "fingerprint"),
+    ] {
+        let columns: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2")
+                .bind(table)
+                .bind(column)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(columns, 1, "{table}.{column}");
     }
 }
 

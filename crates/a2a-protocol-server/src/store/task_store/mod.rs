@@ -39,6 +39,8 @@ pub(crate) use history::TASK_HISTORY_LIMIT;
 #[cfg(test)]
 pub(crate) use history::{MAX_TASK_HISTORY_BYTES, MAX_TASK_HISTORY_MESSAGES};
 pub use parked::{ParkedPage, ParkedTask};
+mod fingerprint;
+pub use fingerprint::RequestFingerprint;
 pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
 
 /// Trait for persisting and retrieving [`Task`] objects.
@@ -440,18 +442,22 @@ pub trait TaskStore: Send + Sync + 'static {
     ///
     /// Concurrent claims of one key must resolve to exactly one
     /// [`Claimed`](IdempotencyClaim::Claimed); every other caller observes
-    /// [`Replay`](IdempotencyClaim::Replay) or
-    /// [`Conflict`](IdempotencyClaim::Conflict). An implementation that is not
+    /// [`Replay`](IdempotencyClaim::Replay),
+    /// [`Conflict`](IdempotencyClaim::Conflict) or, through
+    /// [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for),
+    /// [`Changed`](IdempotencyClaim::Changed). An implementation that is not
     /// atomic here reintroduces the double execution this prevents.
     ///
     /// # What counts as the same request
     ///
-    /// The `message_id`, not the message body. A genuine retry resends the
-    /// identical message — the caller kept it in order to resend it — so its
-    /// id is unchanged, while a distinct send carries a fresh one. This
-    /// compares message *identity* and deliberately does not hash content: a
-    /// caller reusing one `MessageId` for two bodies has already broken an
-    /// invariant the protocol cannot check on its behalf.
+    /// Here, the `message_id` alone: a genuine retry resends the identical
+    /// message, so its id is unchanged, while a distinct send carries a fresh
+    /// one. The handler claims through
+    /// [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for),
+    /// which also compares a [`RequestFingerprint`] of what the send asked
+    /// for, so a caller reusing one key and `MessageId` for another body is
+    /// refused rather than answered with the first send's task (X4-13). A key
+    /// claimed here keeps no fingerprint and is answered by message identity.
     ///
     /// # Errors
     ///
@@ -471,6 +477,44 @@ pub trait TaskStore: Send + Sync + 'static {
                 "this task store does not implement idempotency keys",
             ))
         })
+    }
+
+    /// [`claim_idempotency_key`](TaskStore::claim_idempotency_key), binding
+    /// the key to what the send asked for (X4-13): a store that
+    /// [`binds_request_content`](TaskStore::binds_request_content) keeps
+    /// `fingerprint` with the key, atomically with the claim, and answers a
+    /// later claim by the same message id with another fingerprint
+    /// [`Changed`](IdempotencyClaim::Changed) rather than
+    /// [`Replay`](IdempotencyClaim::Replay) (see
+    /// [`IdempotencyHolder::answer`]). The handler calls this one.
+    ///
+    /// # Errors
+    ///
+    /// As [`claim_idempotency_key`](TaskStore::claim_idempotency_key). The
+    /// default ignores `fingerprint` and calls it, which keeps the earlier
+    /// contract (message identity) for a store written before this method.
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
+        let _ = fingerprint;
+        self.claim_idempotency_key(key, message_id, task_id)
+    }
+
+    /// Whether [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for)
+    /// keeps the fingerprint with the key, so a reused key and message id for
+    /// another request is refused (X4-13).
+    ///
+    /// Defaults to `false`. `Profile::Production` and
+    /// `Profile::DurableProduction` refuse a store that honours keys
+    /// ([`supports_idempotency`](TaskStore::supports_idempotency)) without
+    /// this. The bundled stores answer `true`. A wrapper that forwards to
+    /// another store must forward this too.
+    fn binds_request_content(&self) -> bool {
+        false
     }
 
     /// Releases a key claimed by [`claim_idempotency_key`](TaskStore::claim_idempotency_key),

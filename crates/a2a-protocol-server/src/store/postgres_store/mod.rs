@@ -247,6 +247,8 @@ impl PostgresTaskStore {
                 // The other half of pg migration 4. It must exist here too, or a
                 // store built by `from_pool` refuses every keyed send.
                 idempotency::CREATE_TABLE_SQL,
+                // The other half of pg migration 10 (X4-13).
+                idempotency::ADD_FINGERPRINT_SQL,
                 // The other half of pg migration 5. After `tasks`, because it
                 // carries a foreign key to it.
                 event_log::CREATE_TABLE_SQL,

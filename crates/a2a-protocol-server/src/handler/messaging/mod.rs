@@ -49,6 +49,7 @@ mod decisions;
 mod drop_spawn;
 mod eviction;
 mod execute;
+mod fingerprint;
 mod idempotency;
 mod mode;
 mod quorum;

@@ -1814,6 +1814,7 @@ impl RequestHandlerBuilder {
             );
         }
         self.check_stores_are_shared()?;
+        self.check_keys_bind_requests("production")?;
         self.check_lease_store_serves_the_reaper()?;
         self.check_lease_grants_follow_the_claims()?;
         self.check_parked_tasks_are_ended()?;

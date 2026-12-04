@@ -20,10 +20,7 @@
 //! constants here rather than one string: `SQLite` binds `?1`, `PostgreSQL`
 //! `$1`, and `PostgreSQL` additionally takes `FOR UPDATE` on the holder read.
 
-use a2a_protocol_types::message::MessageId;
-use a2a_protocol_types::task::TaskId;
-
-use super::task_store::{IdempotencyClaim, IdempotencyHolder};
+use super::task_store::IdempotencyHolder;
 
 /// `SQLite`'s tenant-scoped key table.
 #[cfg(feature = "sqlite")]
@@ -48,27 +45,36 @@ pub(super) const PG_CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS tenant_idem
     )";
 
 #[cfg(feature = "sqlite")]
-pub(super) const SQLITE_CLAIM: &str = "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id) \
-     VALUES (?1, ?2, ?3, ?4) ON CONFLICT(tenant_id, key) DO NOTHING";
+pub(super) const SQLITE_CLAIM: &str = "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id, fingerprint) \
+     VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(tenant_id, key) DO NOTHING";
 
 #[cfg(feature = "postgres")]
-pub(super) const PG_CLAIM: &str = "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id) \
-     VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, key) DO NOTHING";
+pub(super) const PG_CLAIM: &str = "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id, fingerprint) \
+     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, key) DO NOTHING";
+
+/// Adds the `fingerprint` column (X4-13) to a table an earlier release made,
+/// guarded as `postgres_store::idempotency::ADD_FINGERPRINT_SQL` is.
+#[cfg(feature = "postgres")]
+pub(super) const PG_ADD_FINGERPRINT: &str = "DO $$ BEGIN \
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
+        WHERE table_schema = current_schema() AND table_name = 'tenant_idempotency_keys' \
+        AND column_name = 'fingerprint') \
+    THEN ALTER TABLE tenant_idempotency_keys ADD COLUMN fingerprint BYTEA; END IF; END $$";
 
 #[cfg(feature = "sqlite")]
-pub(super) const SQLITE_HOLDER: &str = "SELECT message_id, task_id FROM tenant_idempotency_keys \
+pub(super) const SQLITE_HOLDER: &str = "SELECT message_id, task_id, fingerprint FROM tenant_idempotency_keys \
      WHERE tenant_id = ?1 AND key = ?2";
 
 /// `FOR UPDATE` so the row cannot be released between the losing insert and
 /// this read: the losing claim must see the winner, never an empty table.
 #[cfg(feature = "postgres")]
-pub(super) const PG_HOLDER: &str = "SELECT message_id, task_id FROM tenant_idempotency_keys \
+pub(super) const PG_HOLDER: &str = "SELECT message_id, task_id, fingerprint FROM tenant_idempotency_keys \
      WHERE tenant_id = $1 AND key = $2 FOR UPDATE";
 
 /// [`PG_HOLDER`] without the lock, for `TaskStore::idempotency_holder`: a
 /// read that takes nothing, whose answer the caller treats as a hint.
 #[cfg(feature = "postgres")]
-pub(super) const PG_PEEK: &str = "SELECT message_id, task_id FROM tenant_idempotency_keys \
+pub(super) const PG_PEEK: &str = "SELECT message_id, task_id, fingerprint FROM tenant_idempotency_keys \
      WHERE tenant_id = $1 AND key = $2";
 
 #[cfg(feature = "sqlite")]
@@ -121,41 +127,14 @@ pub(super) type HolderFuture<'a> = std::pin::Pin<
 >;
 
 /// The holder a row read by `TaskStore::idempotency_holder` names.
-fn holder(held_by: String, held_task: String) -> IdempotencyHolder {
-    IdempotencyHolder::new(MessageId::new(held_by), TaskId::new(held_task))
-}
-
-/// The holder a `SQLite` row names.
 #[cfg(feature = "sqlite")]
-pub(super) fn sqlite_holder(
-    row: &sqlx::sqlite::SqliteRow,
-) -> Result<IdempotencyHolder, sqlx::Error> {
-    use sqlx::Row as _;
-    Ok(holder(row.try_get("message_id")?, row.try_get("task_id")?))
-}
+pub(super) const SQLITE_KEYS: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
+    claim: SQLITE_CLAIM,
+    holder: SQLITE_HOLDER,
+};
 
-/// The holder a `PostgreSQL` row names.
 #[cfg(feature = "postgres")]
-pub(super) fn pg_holder(row: &sqlx::postgres::PgRow) -> Result<IdempotencyHolder, sqlx::Error> {
-    use sqlx::Row as _;
-    Ok(holder(row.try_get("message_id")?, row.try_get("task_id")?))
-}
-
-/// Turns the row a losing claim read into its outcome.
-///
-/// A holder whose message matches is the caller's own earlier attempt — a
-/// genuine retry. Any other message means the key was reused across two
-/// distinct sends, which is reported rather than answered.
-pub(super) fn outcome(
-    held_by: String,
-    held_task: String,
-    message_id: &MessageId,
-) -> IdempotencyClaim {
-    if held_by == message_id.0 {
-        IdempotencyClaim::Replay(TaskId::new(held_task))
-    } else {
-        IdempotencyClaim::Conflict {
-            held_by: MessageId::new(held_by),
-        }
-    }
-}
+pub(super) const PG_KEYS: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
+    claim: PG_CLAIM,
+    holder: PG_HOLDER,
+};

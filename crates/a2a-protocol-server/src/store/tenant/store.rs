@@ -447,6 +447,28 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
         })
     }
 
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a a2a_protocol_types::message::MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<super::super::task_store::IdempotencyClaim>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let store = self.get_store().await?;
+            store
+                .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+                .await
+        })
+    }
+
+    /// Each partition is an `InMemoryTaskStore`, which keeps fingerprints.
+    fn binds_request_content(&self) -> bool {
+        true
+    }
+
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,

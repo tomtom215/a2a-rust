@@ -176,6 +176,9 @@ impl TenantAwarePostgresTaskStore {
                 // when a sweep removed its task, letting that send run a second
                 // time.
                 idem::PG_CREATE_TABLE,
+                // What each key's send asked for (X4-13), on a table an
+                // earlier release made too.
+                idem::PG_ADD_FINGERPRINT,
                 // Keyed `(tenant_id, task_id, seq)` for the same reason, and with
                 // a sharper consequence: an unscoped log would hand one tenant's
                 // resuming subscriber another tenant's messages. Unlike the key
@@ -327,6 +330,31 @@ mod caller_keys;
 mod list;
 mod log_bounds;
 mod store_impl;
+
+impl TenantAwarePostgresTaskStore {
+    /// The claim behind both of the trait's claims, in the caller's tenant
+    /// (`crate::store::key_claim`).
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &a2a_protocol_types::message::MessageId,
+        task_id: &a2a_protocol_types::task::TaskId,
+        fingerprint: Option<&crate::store::RequestFingerprint>,
+    ) -> a2a_protocol_types::error::A2aResult<crate::store::task_store::IdempotencyClaim> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        let tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+        let claim = crate::store::key_claim::Claim {
+            scope: Some(&tenant),
+            key,
+            message_id,
+            task_id,
+            fingerprint,
+        };
+        crate::store::key_claim::postgres::claim(tx, &idem::PG_KEYS, claim).await
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -148,6 +148,7 @@ fn a_key_claimed_exactly_ttl_ago_is_expired_and_one_tick_later_is_kept() {
                 MessageId::new("m1"),
                 TaskId::new("t1"),
                 now.checked_sub(age).expect("the test clock predates now"),
+                None,
             ),
         );
         (data, now)

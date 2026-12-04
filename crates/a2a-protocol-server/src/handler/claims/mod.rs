@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use a2a_protocol_types::message::Message;
+use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -263,7 +263,7 @@ impl RequestHandler {
     pub(super) async fn claim_turn(
         &self,
         task_id: &TaskId,
-        message: &Message,
+        params: &MessageSendParams,
     ) -> ServerResult<Waited> {
         let Some(claims) = &self.turn_claims else {
             return Ok(Waited::Turn(None));
@@ -274,7 +274,7 @@ impl RequestHandler {
         let mut wait = RETRY_FIRST;
         let mut started;
         loop {
-            if let Some(task) = self.replay_of_held_key(message).await? {
+            if let Some(task) = self.replay_of_held_key(params).await? {
                 return Ok(Waited::Replay(task));
             }
             started = Instant::now();

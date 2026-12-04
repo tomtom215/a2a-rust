@@ -203,6 +203,7 @@ impl RequestHandlerBuilder {
                 ));
             }
             self.check_durable_task_store()?;
+            self.check_keys_bind_requests("durable-production")?;
             self.check_durable_push()?;
             self.check_durable_side_stores()?;
             self.check_lease_grants_follow_the_claims()?;

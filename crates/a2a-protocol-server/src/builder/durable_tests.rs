@@ -130,6 +130,9 @@ mod sqlite;
 #[path = "capability_tests.rs"]
 mod capability;
 
+#[path = "key_binding_tests.rs"]
+mod key_binding_tests;
+
 /// A hatch that turns a guarantee off removes it from what was checked, and
 /// is reported with what it gives up.
 #[cfg(feature = "signing")]

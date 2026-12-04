@@ -73,54 +73,23 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<
         Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
     > {
-        use crate::store::task_store::IdempotencyClaim;
-        use sqlx::Row as _;
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
 
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            // One transaction, and `FOR UPDATE` on the read: without both, a
-            // release landing between the losing insert and the read would
-            // leave the claim seeing no holder, and a claim that neither
-            // inserted nor found a holder must never pass for a successful one.
-            let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a a2a_protocol_types::message::MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
+    > {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
 
-            let inserted = sqlx::query(idem::PG_CLAIM)
-                .bind(&tenant)
-                .bind(key)
-                .bind(message_id.0.as_str())
-                .bind(task_id.0.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?
-                .rows_affected();
-
-            if inserted == 1 {
-                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-                return Ok(IdempotencyClaim::Claimed);
-            }
-
-            let holder = sqlx::query(idem::PG_HOLDER)
-                .bind(&tenant)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-
-            let Some(row) = holder else {
-                return Err(A2aError::internal(
-                    "idempotency key was neither claimed nor held; the row vanished \
-                     inside the claiming transaction",
-                ));
-            };
-
-            let held_by: String = row.try_get("message_id").map_err(|e| to_a2a_error(&e))?;
-            let held_task: String = row.try_get("task_id").map_err(|e| to_a2a_error(&e))?;
-
-            Ok(idem::outcome(held_by, held_task, message_id))
-        })
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -154,8 +123,10 @@ impl TaskStore for TenantAwarePostgresTaskStore {
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;
-            row.map(|row| idem::pg_holder(&row).map_err(|e| to_a2a_error(&e)))
-                .transpose()
+            row.map(|row| {
+                crate::store::key_claim::postgres::holder(&row).map_err(|e| to_a2a_error(&e))
+            })
+            .transpose()
         })
     }
 
