@@ -352,5 +352,13 @@ async fn postgres_under_durable_production_the_bound_displaces_no_owed_row() {
         .unwrap();
 }
 
+#[cfg(test)]
+#[path = "configs_down_stores.rs"]
+mod configs_down_stores;
 #[path = "quota_stores.rs"]
 mod quota_stores;
+
+#[cfg(unix)]
+#[cfg(test)]
+#[path = "killed_process.rs"]
+mod killed_process;
