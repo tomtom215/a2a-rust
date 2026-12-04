@@ -30,11 +30,18 @@ acceptance still asks. Not this file. What is kept where is
 - **Done since 2026-12-03, each commit's message carrying its failing-first evidence and mutants:**
   - leases fenced by claim-store identity, not by a table's existence (X4-32);
   - cancel admission qualified at the interceptor boundary (X4-11);
-  - a hard per-tenant push-outbox quota, refused not dropped (X4-4);
+  - a hard push-outbox quota per tenant and in total, refused not dropped, read from trigger-kept counts; a recording
+    that could never fit is refused for good and fails its task under DurableProduction (X4-4, ADR 0058). The
+    in-memory outbox was measured: about 15 times a row's counted bytes resident, and admission growing with its
+    backlog; owed, in the row;
   - a killed processor's obligations recovered by another process (X4-5);
   - idempotency keys bound to an immutable request fingerprint that includes the authorization scope, checked at
     replay and at claim, on SQLite and PostgreSQL (X4-13);
-  - scope exceptions bound to the exact head, base, diff and plan (X4-35);
+  - scope exceptions bound to the exact head, base, diff and plan (X4-35); a plan over the hosted allowance runs as
+    separately authorized parts, gathered and accounted as one plan (X4-14, X4-35; built, not run hosted);
+  - `ends_turn` moved under `push`, out of the handler cycle (ENG-07 step 6, X4-37);
+  - the failures of PR 241's hosted CI at 6982f4f6 that were this branch's, each fixed from its job's log (commit
+    0e5e0045; one comment on the PR lists them all);
   - soak and third-party-peer obligations verified from what the jobs ran (X4-16);
   - frozen evidence held to its digests, and one place for each kind of state (X4-18);
   - the five-crate publication order, with packaging, features, SemVer and advisories checked (X4-26).
@@ -58,7 +65,9 @@ acceptance still asks. Not this file. What is kept where is
    dispatch its shards is the maintainer's call. It owes the measurements X4-14, X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13),
-   and the hosted mutation budget and resume (X4-14). Publishing `a2a-protocol-net`, and then server and client, is
+   the hosted mutation budget and resume (X4-14), and RUSTSEC-2026-0620 in the SLIMRPC binding's lockfile, which
+   has no upstream fix and fails its jobs (X4-26). Whether `main` requires the `Mutation Testing (incremental)`
+   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. Publishing `a2a-protocol-net`, and then server and client, is
    the maintainer's act: RELEASING.md gives the order.
 3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
    requirement, each qualified separately.
@@ -78,7 +87,9 @@ needs `ssh-keygen` (`apt-get update && apt-get install -y openssh-client`) and m
 "$HOME/.local/bin"`, then put that directory on `PATH`). A clone may be shallow (`git rev-parse --is-shallow-repository`); if it is, `git fetch --unshallow --tags origin` first.
 PostgreSQL 16 starts with `pg_ctlcluster 16 main start`; its `postgres` user then has no password, so run `su postgres -c
 "psql -c \"ALTER USER postgres PASSWORD 'postgres'\""` once; this image has `ssl = on`, so set `PGSSLMODE=disable` (the
-`statement_count` test now refuses TLS by name). A server mutation worker builds its own copy of the tree (about 17 GB):
+`statement_count` test now refuses TLS by name). A database that ran a development build keeps that build's push-outbox trigger bodies (ADR 0058): before
+testing a change to them, `DROP FUNCTION IF EXISTS a2a_push_outbox_usage_count(), a2a_push_outbox_usage_move(),
+a2a_push_outbox_usage_clear() CASCADE; DROP TABLE IF EXISTS a2a_push_outbox_usage;`. A server mutation worker builds its own copy of the tree (about 17 GB):
 with `--jobs 2`, free about 40 GB first (`rm -rf target/debug/{deps,build,incremental}`), or use one job. Build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 CARGO_PROFILE_TEST_DEBUG=0`. `cargo-deny`, `cargo-hack` and `cargo-semver-checks` are not in the image; `cargo install --locked` them (the versions X4-26 names). The spec ledger cites `CHANGELOG.md` by heading since FND-02, so a changelog entry no longer
 moves a citation; `scripts/preflight.sh --quick` runs the build-free gates in seconds. `git stash` refuses to run while an
