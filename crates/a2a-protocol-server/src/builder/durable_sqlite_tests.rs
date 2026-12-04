@@ -196,6 +196,18 @@ async fn push_needs_a_durable_config_store_and_outbox() {
     assert!(why.contains("the push outbox"), "{why}");
 
     let outbox = Db::new();
+    // A durable outbox that bounds no tenant's backlog (X4-4).
+    let why = refusal(
+        with_configs(on_file(&db).await, configs.url())
+            .await
+            .with_push_outbox(Arc::new(
+                SqlitePushOutbox::new(&outbox.url())
+                    .await
+                    .unwrap()
+                    .without_quota(),
+            )),
+    );
+    assert!(why.contains("keeps no per-tenant quota"), "{why}");
     with_configs(on_file(&db).await, configs.url())
         .await
         .with_push_outbox(Arc::new(

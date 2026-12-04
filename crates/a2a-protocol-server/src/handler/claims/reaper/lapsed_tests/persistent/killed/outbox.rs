@@ -111,6 +111,9 @@ impl PushOutbox for ClaimsNothing {
     fn supports_reservations(&self) -> bool {
         self.0.supports_reservations()
     }
+    fn quota(&self) -> Option<crate::push::outbox::OutboxQuota> {
+        self.0.quota()
+    }
     fn reserve<'a>(
         &'a self,
         reservation: &'a str,

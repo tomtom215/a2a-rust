@@ -132,7 +132,7 @@ async fn an_older_table_is_upgraded(url: &str) {
     // upgraded in place and its rows are armed.
     let a = emptied(url).await;
     let old = delivery("t", "a", TaskState::Working);
-    for column in ["armed", "reservation", "log_seq", "hold_until"] {
+    for column in ["armed", "reservation", "log_seq", "hold_until", "bytes"] {
         let drop_column = format!("ALTER TABLE a2a_push_outbox DROP COLUMN {column}");
         crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
             sqlx::query(sqlx::AssertSqlSafe(drop_column.clone())).execute(&a.pool)
@@ -170,4 +170,17 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     another_replica_settles_a_stopped_replicas_reservation(&url).await;
     two_replicas_settle_one_reservation(&url).await;
     an_older_table_is_upgraded(&url).await;
+    contract::quota::run_all(|q| {
+        let url = url.clone();
+        async move { emptied(&url).await.with_quota(q) }
+    })
+    .await;
+    quota::recorders_at_once_admit_exactly_the_quota(&url, emptied(&url).await).await;
+    quota::a_recorder_waits_for_the_tenants_lock(&url, emptied(&url).await).await;
+    quota::a_row_an_earlier_build_wrote_counts_its_body(emptied(&url).await).await;
+    quota::the_quota_holds_across_a_restart(&url, emptied(&url).await).await;
 }
+
+#[cfg(test)]
+#[path = "postgres_quota_tests.rs"]
+mod quota;

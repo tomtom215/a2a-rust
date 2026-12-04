@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The push outbox bounds each tenant's backlog: a hard quota of rows and
+  bytes, refused whole and never dropped.** `OutboxQuota` (default 100 000
+  rows and 256 MiB per tenant, with 10 000 rows and 32 MiB more for deliveries
+  that end a turn) is kept by `InMemoryPushOutbox`, `SqlitePushOutbox` and
+  `PostgresPushOutbox` unless `without_quota` is called, and reported by the
+  new `PushOutbox::quota` (default `None`). Use is read from the rows in the
+  recording's transaction, under SQLite's write lock or a per-tenant advisory
+  lock in PostgreSQL. A recording past the quota is refused with an error
+  `push::is_outbox_full` recognizes; under `Profile::DurableProduction` the
+  event waits with backoff until there is room, and `build` refuses an outbox
+  with no quota. The tables gain a nullable `bytes` column and an index,
+  added in place. A deployment whose tenants hold more than the default must
+  raise it before upgrading (X4-4, X4-5).
+
 - **`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
   store unless its grants are shown to check the handler's own turn claims**
   (X4-32). A lease grant made during a turn checks the turn's claim in the

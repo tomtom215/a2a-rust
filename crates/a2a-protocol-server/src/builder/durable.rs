@@ -277,6 +277,14 @@ impl RequestHandlerBuilder {
                  stored before its deliveries are recorded and lost with the process. Use \
                  SqlitePushOutbox or PostgresPushOutbox"
             ))),
+            // A tenant's backlog is bounded by a quota, which refuses rather
+            // than drops (X4-4): without one it is bounded only by the disk.
+            Some(o) if o.quota().is_none() => Err(ServerError::Config(format!(
+                "the durable-production profile: {promised} the push outbox keeps no \
+                 per-tenant quota (PushOutbox::quota), so one tenant's backlog of owed \
+                 deliveries is unbounded. Keep the stores' default quota or set one with \
+                 with_quota"
+            ))),
             Some(_) => match &self.task_store {
                 Some(store) if !store.supports_event_log() => Err(ServerError::Config(format!(
                     "the durable-production profile: {promised} the task store keeps no \

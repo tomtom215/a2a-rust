@@ -351,3 +351,6 @@ async fn postgres_under_durable_production_the_bound_displaces_no_owed_row() {
         .await
         .unwrap();
 }
+
+#[path = "quota_stores.rs"]
+mod quota_stores;

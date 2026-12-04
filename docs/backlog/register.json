@@ -9574,7 +9574,7 @@
   "sources": [],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "de9814d0",
    "date": "2026-12-03",
    "by": "see X4-32"
   },
@@ -9590,7 +9590,7 @@
   "severity_source": "P1 (outside review R-004)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
@@ -9605,13 +9605,13 @@
   "sources": [],
   "closed_by": null,
   "last_verified": {
-   "commit": "6b2a3cfa",
-   "date": "2026-12-03",
-   "by": "durable_stores.rs's two-tenant bound test failing first on SQLite and PostgreSQL 16 (6 of 12 owed rows kept) and lanes_tests.rs's full-lane test failing first (5 recordings dropped); green after with the push-delivery, lane, reservation and outbox tests on SQLite and PostgreSQL; hand-applied mutants in the commit message"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "18 hand mutants of the quota in an isolated copy of the tree (own target directory, one build at a time): 15 killed in the first run, which a container restart stopped after 16 (its per-mutant lines are in the run log; no results file was written); the survivor (the in-memory outbox kept a refused recording's written row) killed once a_refused_recording_drops_nothing asserted pending, and the 2 cut off by the restart, both killed, in a second run that ended with the copy restored and the live tree unchanged by SHA-256 manifest. Filtered suite test(/outbox|quota|push|reserve|durable|builder|lapsed/) --run-ignored all with PostgreSQL 16: 742/742.  After cargo fmt (whitespace only), the same filter on the formatted tree failed once in its first run after a container restart (postgres_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id; its failure message was not kept) and passed in the 11 runs after (742/742 each); that test passed 20 more targeted runs beside the PostgreSQL outbox tests. Unreproduced, cause unknown."
   },
   "verification": "executed",
   "note": "Under the profile every lane job and outbox row is a delivery owed for an event stored or reserved, so neither the lane nor the outbox's per-webhook bound drops anything there (PushLanes::per_webhook passes no bound; enqueue sheds nothing). Without the profile the bound still sheds notifications that end no turn, counted dropped, and Recorded::Durable says so. Behaviour change: under the profile a slow webhook's waiting rows and lane jobs are bounded by how far its tasks get ahead of it, not by push_queue_capacity. The outside review's finding this row once aliased is its own row, X4-4, which carries the finding's full scope and acceptance; this row is narrower.",
-  "remains": "No storage quota or admission limit bounds the outbox under the profile, and without it a lane still keeps endings past the bound (the unbounded terminal exception): which quota or admission policy (refuse the reservation and stall the task, or a per-tenant storage quota) is a maintainer decision. The shared outbox contract states both: the shedding bound outside the profile and, in run_all on every store, no_bound_drops_nothing under it (ee8218ed)."
+  "remains": "Decided by X4-4: a per-tenant quota bounds the outbox under the profile, endings within a headroom of their own, refused (never dropped) past it. Residuals are X4-4's."
  },
  {
   "id": "X3-8",
@@ -10104,12 +10104,24 @@
   "severity_source": "P1 (outside review R-004)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/durable_stores.rs",
     "anchor": "sqlite_under_durable_production_the_bound_displaces_no_owed_row"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/push/outbox/quota.rs",
+    "anchor": "pub struct OutboxQuota"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/push/outbox/contract/quota.rs",
+    "anchor": "pub async fn the_quota_is_a_hard_bound_refused_whole("
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/quota_stores.rs",
+    "anchor": "async fn sqlite_under_durable_production_the_quota_holds_and_strands_nothing("
    }
   ],
   "sources": [
@@ -10117,15 +10129,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "ee8218ed",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "18 hand mutants of the quota in an isolated copy of the tree (own target directory, one build at a time): 15 killed in the first run, which a container restart stopped after 16 (its per-mutant lines are in the run log; no results file was written); the survivor (the in-memory outbox kept a refused recording's written row) killed once a_refused_recording_drops_nothing asserted pending, and the 2 cut off by the restart, both killed, in a second run that ended with the copy restored and the live tree unchanged by SHA-256 manifest. Filtered suite test(/outbox|quota|push|reserve|durable|builder|lapsed/) --run-ignored all with PostgreSQL 16: 742/742.  After cargo fmt (whitespace only), the same filter on the formatted tree failed once in its first run after a container restart (postgres_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id; its failure message was not kept) and passed in the 11 runs after (742/742 each); that test passed 20 more targeted runs beside the PostgreSQL outbox tests. Unreproduced, cause unknown."
   },
-  "note": "Under DurableProduction the lanes record and reserve with no per-webhook bound, and a full lane sheds nothing; the best-effort shedding outside the profile is unchanged and documented. Tests: sqlite_/postgres_under_durable_production_the_bound_displaces_no_owed_row (two tenants, interrupted turns), under_durable_production_a_full_lane_drops_no_recording, under_durable_production_a_recording_taken_again_displaces_no_row, and contract no_bound_drops_nothing in run_all on memory/SQLite/PostgreSQL. Commits: ee8218ed. Local evidence: Red before on SQLite and PostgreSQL 16 (left 6, right 12) and the lane test (left 5, right 0); 5 hand mutants killed; 199/199 lane/push/outbox/durable tests with --run-ignored all on SQLite and PostgreSQL 16. Hosted qualification: not required. Related narrower row: ENG07-D17. Decision owed: Which quota or admission policy bounds the outbox under DurableProduction (ENG07-D17).",
+  "note": "Under DurableProduction the lanes record and reserve with no per-webhook bound, and a full lane sheds nothing; the best-effort shedding outside the profile is unchanged and documented. Tests: sqlite_/postgres_under_durable_production_the_bound_displaces_no_owed_row (two tenants, interrupted turns), under_durable_production_a_full_lane_drops_no_recording, under_durable_production_a_recording_taken_again_displaces_no_row, and contract no_bound_drops_nothing in run_all on memory/SQLite/PostgreSQL. Commits: ee8218ed. Local evidence: Red before on SQLite and PostgreSQL 16 (left 6, right 12) and the lane test (left 5, right 0); 5 hand mutants killed; 199/199 lane/push/outbox/durable tests with --run-ignored all on SQLite and PostgreSQL 16. Hosted qualification: not required. Related narrower row: ENG07-D17. Decision owed: Which quota or admission policy bounds the outbox under DurableProduction (ENG07-D17). X4-4 decision (owner: outbox quotas): every built-in outbox keeps a per-tenant OutboxQuota of rows and stored body bytes, with headroom only deliveries ending a turn may use (default 100 000 rows / 256 MiB, +10 000 / 32 MiB; without_quota opts out, and DurableProduction refuses an outbox with none). Use is read from the rows in the recording's transaction, under SQLite's write lock (BEGIN IMMEDIATE) or a per-tenant pg_advisory_xact_lock, so nothing is counted apart from the rows and nothing needs recovery after a crash. A recording past the quota is refused whole (the per-webhook drop it made rolled back), with an error push::is_outbox_full recognizes; a recording into an empty tenant is admitted whatever its size. Tests: contract/quota.rs (8 rules) on memory, SQLite and PostgreSQL 16; sqlite_quota_tests.rs and postgres_quota_tests.rs (16 recorders on two pools admit exactly the quota; a recorder waits on the tenant's lock, shown through pg_locks; a row an earlier build wrote counts its body; the bound holds across a reopen); quota_stores.rs under the profile on a SQLite file and a PostgreSQL schema.",
   "verification": "executed",
   "scope": "At capacity the lane drops an ordinary pending item or refuses the new ordinary item. If all waiting items and the new item end turns, `None => {}` is followed by `queue.push_back`. `ends_turn` includes interrupted states, so repeated parked/continued turns can grow the queue, not just one final task event. Outbox contract test explicitly requires 3 rows with capacity 2. Main already contains the exception. Protecting endings is intentional; the misfit is claiming a hard bounded resource contract while granting that exception.",
   "acceptance": "Fill a lane with endings under a blocked sender, enqueue ordinary and ending events, exercise repeated interrupted turns and multiple tenant partitions. Assert hard bounds, no loss of any already-promised durable obligation, correct observable refusal or coalescing, and ordered recovery. Replace the old over-capacity assertion only with the stronger policy plus compatibility note; execute the shared outbox contract on memory/SQLite/PostgreSQL.",
-  "remains": "No hard bound under the profile: the backlog is bounded only by how far tasks get ahead, and endings past the bound remain an unbounded exception. Refusal/coalescing policy and ordered recovery after a blocked sender are not tested. The register row ENG07-D17 still says no contract case states the profile's, although no_bound_drops_nothing is in run_all, so the row is stale."
+  "remains": "Repeated interrupted turns across several tenants against a full quota, and a lane full of endings under a blocked sender with the quota, are not exercised together. That a lane's in-memory jobs under the profile are bounded through the quota (each is a reserved row) is CONJECTURED, not tested. Replicas of an earlier release do not check the quota (mixed fleet not run). A tenant whose writers keep usage above zero can hold back one event larger than the quota (no fairness). The default sizes are not measured against a workload. cargo-semver-checks not run."
  },
  {
   "id": "X4-5",
@@ -10143,6 +10155,10 @@
    {
     "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/durable_stores.rs",
     "anchor": "sqlite_under_durable_production_an_event_waits_for_the_outbox"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests/quota_stores.rs",
+    "anchor": "async fn sqlite_under_durable_production_the_quota_holds_and_strands_nothing("
    }
   ],
   "sources": [
@@ -10150,11 +10166,11 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "a2ffc084",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "18 hand mutants of the quota in an isolated copy of the tree (own target directory, one build at a time): 15 killed in the first run, which a container restart stopped after 16 (its per-mutant lines are in the run log; no results file was written); the survivor (the in-memory outbox kept a refused recording's written row) killed once a_refused_recording_drops_nothing asserted pending, and the 2 cut off by the restart, both killed, in a second run that ended with the copy restored and the live tree unchanged by SHA-256 manifest. Filtered suite test(/outbox|quota|push|reserve|durable|builder|lapsed/) --run-ignored all with PostgreSQL 16: 742/742.  After cargo fmt (whitespace only), the same filter on the formatted tree failed once in its first run after a container restart (postgres_a_killed_replicas_ending_reaches_the_webhook_once_under_one_id; its failure message was not kept) and passed in the 11 runs after (742/742 each); that test passed 20 more targeted runs beside the PostgreSQL outbox tests. Unreproduced, cause unknown."
   },
-  "note": "Under the profile, reserve_at retries an unread config list and a refusing outbox with backoff, and nothing is stored behind a refused reservation (processor, panic path, SyncCollector::fold). build() refuses the profile with an unreserving outbox. X-10 (a2ffc084) stops a run whose update the store did not take. Tests: processor_reserve_tests/durable.rs (5), a_kept_record_whose_configs_cannot_be_read_reads_them_again, durable_stores.rs on a SQLite file and PostgreSQL 16, push_needs_an_outbox_that_keeps_reservations. Commits: ffd330d2, a2ffc084. Local evidence: Red-before for each named test; 10 hand mutants killed; server library suite --all-features 3934/3934 incl. PostgreSQL. Integration-test targets not run for ffd330d2. Hosted qualification: not required. Related narrower row: ENG07-D13. Decision owed: Confirm the behaviour change that an outbox or config-store outage stalls task progress under DurableProduction (ENG07-D13).",
+  "note": "Under the profile, reserve_at retries an unread config list and a refusing outbox with backoff, and nothing is stored behind a refused reservation (processor, panic path, SyncCollector::fold). build() refuses the profile with an unreserving outbox. X-10 (a2ffc084) stops a run whose update the store did not take. Tests: processor_reserve_tests/durable.rs (5), a_kept_record_whose_configs_cannot_be_read_reads_them_again, durable_stores.rs on a SQLite file and PostgreSQL 16, push_needs_an_outbox_that_keeps_reservations. Commits: ffd330d2, a2ffc084. Local evidence: Red-before for each named test; 10 hand mutants killed; server library suite --all-features 3934/3934 incl. PostgreSQL. Integration-test targets not run for ffd330d2. Hosted qualification: not required. Related narrower row: ENG07-D13. Decision owed: Confirm the behaviour change that an outbox or config-store outage stalls task progress under DurableProduction (ENG07-D13). X4-5 decision (owner: stall durable progress with bounded waits and backoff): a quota refusal is one more refusal reserve_at and record_until_taken already wait out, backing off to 5 s, never dropping; quota_stores.rs shows an event past the quota not stored and then stored and delivered once when room returns, and an ending taking the headroom while ordinary rows fill the quota.",
   "verification": "executed",
   "scope": "`recording` queues an async future before persistence; `enqueue` may discard it. `record_with_ids` returns `ConfigsUnread` before rows are made; queued caller ignores Recorded. On outbox error it attempts the delivery from memory, then retries `record` while process lives; shutdown returns FromMemory. `Ok(dropped)` is treated as Durable. The maintained decision explicitly says stable ID is not durability and an outbox failure must not silently drop a promised obligation. Existing terminal-claim recovery is useful but not evidence for arbitrary queued deliveries. Scope: a direct volatile path exists; trace every caller/reservation to determine which events reach it and whether replay already covers each. Do not claim all normal durable streaming events use this fallback.",
   "acceptance": "On real SQLite file and PostgreSQL, exercise blocking/streaming, cancellation, shutdown and reaper under outbox down, config store down, DB write committed but reply lost, saturation and process death at every boundary before/after event commit, reservation, publication and acknowledgement. Recover on a second process without the first process's memory; compare the authoritative event sequence, pending obligations, webhook delivery IDs and terminal state. Assert no missing promised obligations, duplicate attempts use one ID, and distinct events do not collide. Verify best-effort profile behavior separately, and prove no duplicate logical publication/obligation after recovery (physical retries may repeat under the same ID). Keep existing X3-11 BEGIN IMMEDIATE regression and mixed-store failure cases.",
@@ -11055,7 +11071,7 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "(this commit)",
+   "commit": "de9814d0",
    "date": "2026-12-03",
    "by": "authority tests and the builder refusals failing first (an identity read from table existence alone accepted a lease store over another database's claims). Hand mutants: 11 of the earlier probe design, all killed; 18 of the authority design run in an isolated copy of the tree (15 killed, 2 malformed and not compiled, 1 survived), then 4 in a second isolated run after an_identity_with_no_claims_beside_it_is_not_read was added on SQLite and PostgreSQL (the 2 malformed ones corrected, the survivor and a SQLite counterpart: all 4 killed); both runs ended with the copy restored and the live tree unchanged by SHA-256 manifest. Full server suite --all-features with PostgreSQL 16 before the two added tests: 5603 passed, 1 skipped"
   },

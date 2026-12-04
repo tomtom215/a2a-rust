@@ -16,6 +16,11 @@ async fn the_in_memory_outbox_keeps_the_contract() {
     contract::run_all(|| async { InMemoryPushOutbox::new() }).await;
 }
 
+#[tokio::test]
+async fn the_in_memory_outbox_keeps_the_quota_contract() {
+    contract::quota::run_all(|q| async move { InMemoryPushOutbox::new().with_quota(q) }).await;
+}
+
 /// A lease runs for exactly its length: claimed again at 10 s, not before.
 #[tokio::test(start_paused = true)]
 async fn a_lease_runs_for_exactly_its_length() {

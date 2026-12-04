@@ -94,6 +94,9 @@ impl crate::push::outbox::PushOutbox for Flaky {
     fn supports_reservations(&self) -> bool {
         true
     }
+    fn quota(&self) -> Option<crate::push::outbox::OutboxQuota> {
+        self.inner.quota()
+    }
     fn reserve<'a>(
         &'a self,
         reservation: &'a str,

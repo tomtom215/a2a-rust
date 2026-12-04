@@ -44,6 +44,8 @@ use a2a_protocol_types::events::StreamResponse;
 
 mod memory;
 pub use memory::InMemoryPushOutbox;
+mod quota;
+pub use quota::{OUTBOX_FULL_REASON, OutboxQuota, is_outbox_full, outbox_full};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod body;
@@ -162,7 +164,19 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// that is not claimed and does not end a turn, or, when there is none,
     /// the new one unless it ends a turn (kept past the bound). Returns how
     /// many were dropped.
+    ///
+    /// An outbox with a [`quota`](Self::quota) refuses a recording that does
+    /// not fit it whole, writing nothing, with [`outbox_full`]'s error.
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize>;
+
+    /// The per-tenant bound this outbox keeps on what it holds (X4-4), if it
+    /// keeps one: past it [`record`](Self::record) and
+    /// [`reserve`](Self::reserve) refuse with [`outbox_full`]'s error.
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuses an outbox that keeps none. The default is `None`.
+    fn quota(&self) -> Option<OutboxQuota> {
+        None
+    }
 
     /// Claims up to `max` rows that are due, not under another owner's lease,
     /// and have no earlier unfinished row of the same tenant, caller, task and
@@ -384,6 +398,8 @@ pub fn jitter() -> u32 {
 mod contract;
 #[cfg(test)]
 mod postgres_tests;
+#[cfg(test)]
+mod sqlite_quota_tests;
 #[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]

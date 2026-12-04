@@ -34,7 +34,7 @@ pub use config_store::{InMemoryPushConfigStore, PushConfigStore};
 pub use outbox::PostgresPushOutbox;
 #[cfg(feature = "sqlite")]
 pub use outbox::SqlitePushOutbox;
-pub use outbox::{InMemoryPushOutbox, PushOutbox};
+pub use outbox::{InMemoryPushOutbox, OutboxQuota, PushOutbox, is_outbox_full, outbox_full};
 pub use request::{current_delivery_id, with_delivery_id};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};
 pub use tenant_config_store::TenantAwareInMemoryPushConfigStore;
