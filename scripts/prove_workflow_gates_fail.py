@@ -1667,11 +1667,23 @@ def build_registry() -> dict[str, Probe | Exempt]:
             Defect(
                 "a dispatch at a commit other than the pull request's head",
                 lambda d: (incremental_plan(d, graded=2),
-                           {"github.event_name": "workflow_dispatch", "__env__": {"GITHUB_SHA": "f" * 40}})[1],
+                           {"github.event_name": "workflow_dispatch",
+                            "__env__": {"GITHUB_SHA": "f" * 40, "GITHUB_RUN_ID": "1"}})[1],
                 "not the pull request's head",
+            ),
+            # This run's own reports are bound to it as well: one naming
+            # another run is refused (the fixture's reports name run 1).
+            Defect(
+                "this run's report naming another run",
+                lambda d: (incremental_plan(d, graded=2), {"__env__": {"GITHUB_RUN_ID": "2"}})[1],
+                "was downloaded from run 2",
             ),
         ],
         context={
+            # The run the step's own reports were downloaded from, which the
+            # healthy reports name. Pinned: on a hosted runner GITHUB_RUN_ID is
+            # that run's, which no fixture report names.
+            "__env__": {"GITHUB_RUN_ID": "1"},
             "needs.mutants-incremental-plan.outputs.manifest_sha256": PLAN_DIGEST,
             "inputs.earlier_runs": "",
             "github.event_name": "pull_request",
