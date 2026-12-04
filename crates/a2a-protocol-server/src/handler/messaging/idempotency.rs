@@ -75,7 +75,11 @@ fn key_changed(held_by: &MessageId, task: &TaskId) -> ServerError {
 
 /// The fingerprint a keyed send's claim binds (`handler::messaging::fingerprint`).
 fn fingerprint_of(params: &MessageSendParams) -> RequestFingerprint {
-    super::fingerprint::of_send(&params.message, params.configuration.as_ref())
+    super::fingerprint::of_send(
+        &crate::store::tenant::TenantContext::partition(),
+        &params.message,
+        params.configuration.as_ref(),
+    )
 }
 
 impl RequestHandler {

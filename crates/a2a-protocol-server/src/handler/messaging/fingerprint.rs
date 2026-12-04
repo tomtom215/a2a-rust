@@ -30,8 +30,16 @@
 //!   so a client may resend blocking what it first sent non-blocking.
 //! * The request's own metadata (`MessageSendParams::metadata`): it is about
 //!   the call, not what the call asks for.
-//! * The tenant: keys are kept per tenant already, so the same key in
-//!   another tenant is another key.
+//!
+//! # The authorization scope
+//!
+//! The partition the send is made in (its tenant, and its caller when the
+//! handler isolates callers) is part of the fingerprint. A tenant-aware store
+//! keeps keys per partition already, so there the same key in another scope
+//! is another key; a store with one key space (`SqliteTaskStore`,
+//! `PostgresTaskStore`, the in-memory store) would otherwise answer a second
+//! caller's send under the first caller's key and message id with the first
+//! caller's task. It is answered `Changed` instead.
 //!
 //! # Canonical form
 //!
@@ -90,8 +98,11 @@ fn canonical(value: Value) -> Value {
     }
 }
 
-/// The fingerprint of a send of `message` with `configuration`.
+/// The fingerprint of a send of `message` with `configuration`, made in the
+/// authorization scope `scope` (the tenant, and the caller when the handler
+/// isolates callers: `TenantContext::partition`).
 pub(super) fn of_send(
+    scope: &str,
     message: &Message,
     configuration: Option<&SendMessageConfiguration>,
 ) -> RequestFingerprint {
@@ -130,6 +141,7 @@ pub(super) fn of_send(
     let mut whole = Map::new();
     whole.insert("configuration".to_owned(), configuration);
     whole.insert("message".to_owned(), message);
+    whole.insert("scope".to_owned(), Value::String(scope.to_owned()));
     let bytes = serde_json::to_vec(&canonical(Value::Object(whole))).unwrap_or_default();
     let mut digest = Sha256::new();
     digest.update(TAG);

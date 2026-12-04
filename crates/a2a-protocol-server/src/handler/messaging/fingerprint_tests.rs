@@ -17,20 +17,32 @@ fn message(text: &str, metadata: Option<Value>) -> Message {
 #[test]
 fn the_same_request_has_the_same_fingerprint() {
     let one = message("hello", Some(json!({"a": 1})));
-    assert_eq!(of_send(&one, None), of_send(&one.clone(), None));
+    assert_eq!(of_send("", &one, None), of_send("", &one.clone(), None));
 }
 
 #[test]
 fn another_body_is_another_request() {
     assert_ne!(
-        of_send(&message("hello", None), None),
-        of_send(&message("goodbye", None), None)
+        of_send("", &message("hello", None), None),
+        of_send("", &message("goodbye", None), None)
     );
     let mut two_parts = message("hello", None);
     two_parts.parts.push(Part::text("again"));
     assert_ne!(
-        of_send(&message("hello", None), None),
-        of_send(&two_parts, None)
+        of_send("", &message("hello", None), None),
+        of_send("", &two_parts, None)
+    );
+}
+
+/// Another tenant, or another caller, sending the same message under the
+/// same key is another request (the authorization scope is bound).
+#[test]
+fn another_scope_is_another_request() {
+    let plain = message("hello", None);
+    assert_ne!(of_send("", &plain, None), of_send("acme", &plain, None));
+    assert_ne!(
+        of_send("acme\u{1f}alice", &plain, None),
+        of_send("acme\u{1f}bob", &plain, None)
     );
 }
 
@@ -41,9 +53,9 @@ fn another_task_or_context_is_another_request() {
     tasked.task_id = Some(a2a_protocol_types::task::TaskId::new("t2"));
     let mut contexted = plain.clone();
     contexted.context_id = Some(a2a_protocol_types::task::ContextId::new("c2"));
-    assert_ne!(of_send(&plain, None), of_send(&tasked, None));
-    assert_ne!(of_send(&plain, None), of_send(&contexted, None));
-    assert_ne!(of_send(&tasked, None), of_send(&contexted, None));
+    assert_ne!(of_send("", &plain, None), of_send("", &tasked, None));
+    assert_ne!(of_send("", &plain, None), of_send("", &contexted, None));
+    assert_ne!(of_send("", &tasked, None), of_send("", &contexted, None));
 }
 
 #[test]
@@ -53,12 +65,18 @@ fn what_the_configuration_asks_of_the_agent_counts() {
         SendMessageConfiguration::new().with_accepted_output_modes(vec!["text/plain".to_owned()]);
     let json = SendMessageConfiguration::new()
         .with_accepted_output_modes(vec!["application/json".to_owned()]);
-    assert_ne!(of_send(&plain, None), of_send(&plain, Some(&text)));
-    assert_ne!(of_send(&plain, Some(&text)), of_send(&plain, Some(&json)));
+    assert_ne!(of_send("", &plain, None), of_send("", &plain, Some(&text)));
+    assert_ne!(
+        of_send("", &plain, Some(&text)),
+        of_send("", &plain, Some(&json))
+    );
     let pushed = SendMessageConfiguration::new().with_task_push_notification_config(
         a2a_protocol_types::push::TaskPushNotificationConfig::new("", "https://example.com/hook"),
     );
-    assert_ne!(of_send(&plain, None), of_send(&plain, Some(&pushed)));
+    assert_ne!(
+        of_send("", &plain, None),
+        of_send("", &plain, Some(&pushed))
+    );
 }
 
 /// `historyLength` and `returnImmediately` shape the response; a retry's own
@@ -71,8 +89,8 @@ fn what_shapes_only_the_response_is_left_out() {
         .with_history_length(0)
         .with_return_immediately(true);
     assert_eq!(
-        of_send(&plain, Some(&asked)),
-        of_send(&plain, Some(&shaped))
+        of_send("", &plain, Some(&asked)),
+        of_send("", &plain, Some(&shaped))
     );
 }
 
@@ -85,11 +103,14 @@ fn an_absent_configuration_is_an_empty_one() {
     let empty: SendMessageConfiguration = serde_json::from_str("{}").expect("parses");
     let no_modes: SendMessageConfiguration =
         serde_json::from_str(r#"{"acceptedOutputModes": [], "historyLength": 3}"#).expect("parses");
-    assert_eq!(of_send(&plain, None), of_send(&plain, Some(&empty)));
-    assert_eq!(of_send(&plain, None), of_send(&plain, Some(&no_modes)));
+    assert_eq!(of_send("", &plain, None), of_send("", &plain, Some(&empty)));
+    assert_eq!(
+        of_send("", &plain, None),
+        of_send("", &plain, Some(&no_modes))
+    );
     assert_ne!(
-        of_send(&plain, None),
-        of_send(&plain, Some(&SendMessageConfiguration::new()))
+        of_send("", &plain, None),
+        of_send("", &plain, Some(&SendMessageConfiguration::new()))
     );
 }
 
@@ -111,12 +132,12 @@ fn the_names_left_out_are_the_configurations_own() {
 #[test]
 fn metadata_that_says_what_is_asked_is_covered() {
     assert_ne!(
-        of_send(&message("hello", Some(json!({"mode": "draft"}))), None),
-        of_send(&message("hello", Some(json!({"mode": "final"}))), None)
+        of_send("", &message("hello", Some(json!({"mode": "draft"}))), None),
+        of_send("", &message("hello", Some(json!({"mode": "final"}))), None)
     );
     assert_ne!(
-        of_send(&message("hello", None), None),
-        of_send(&message("hello", Some(json!({"mode": "draft"}))), None)
+        of_send("", &message("hello", None), None),
+        of_send("", &message("hello", Some(json!({"mode": "draft"}))), None)
     );
 }
 
@@ -142,10 +163,10 @@ fn the_per_attempt_metadata_is_left_out() {
             IDEMPOTENCY_METADATA_KEY: "0123456789abcdef0123",
         })),
     );
-    assert_eq!(of_send(&first, None), of_send(&retry, None));
+    assert_eq!(of_send("", &first, None), of_send("", &retry, None));
     // Only those three: the rest of the metadata still counts.
     let plain = message("hello", Some(json!({"mode": "draft"})));
-    assert_eq!(of_send(&first, None), of_send(&plain, None));
+    assert_eq!(of_send("", &first, None), of_send("", &plain, None));
 }
 
 #[test]
@@ -155,16 +176,16 @@ fn the_order_of_an_objects_keys_does_not_count() {
     let ba: Value = serde_json::from_str(r#"{"b": [ {"p": 2, "q": 1} ], "a": {"y": 2, "x": 1}}"#)
         .expect("json");
     assert_eq!(
-        of_send(&message("hello", Some(ab)), None),
-        of_send(&message("hello", Some(ba)), None)
+        of_send("", &message("hello", Some(ab)), None),
+        of_send("", &message("hello", Some(ba)), None)
     );
 }
 
 #[test]
 fn the_order_of_an_arrays_items_counts() {
     assert_ne!(
-        of_send(&message("hello", Some(json!({"l": [1, 2]}))), None),
-        of_send(&message("hello", Some(json!({"l": [2, 1]}))), None)
+        of_send("", &message("hello", Some(json!({"l": [1, 2]}))), None),
+        of_send("", &message("hello", Some(json!({"l": [2, 1]}))), None)
     );
 }
 
@@ -173,7 +194,7 @@ fn the_order_of_an_arrays_items_counts() {
 /// every in-flight retry across an upgrade `Changed`.
 #[test]
 fn the_form_is_pinned() {
-    let fingerprint = of_send(&message("hello", None), None);
+    let fingerprint = of_send("", &message("hello", None), None);
     let hex = fingerprint
         .as_bytes()
         .iter()
@@ -185,4 +206,4 @@ fn the_form_is_pinned() {
     assert_eq!(hex, PINNED);
 }
 
-const PINNED: &str = "5430d2ea542be9e3387199276c7b300f449c45b308b8823df5da9cab53500896";
+const PINNED: &str = "2c7947d68fae2a0822a7cc3834966fb5ff5d8b122e448459de35de32c33e0eba";

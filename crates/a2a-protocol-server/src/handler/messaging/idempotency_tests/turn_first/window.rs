@@ -62,6 +62,7 @@ async fn a_send_asking_for_its_turn_holds_no_key() {
         Some(
             IdempotencyHolder::new(MessageId::new("m1"), TaskId::new(TASK)).with_fingerprint(Some(
                 super::super::super::fingerprint::of_send(
+                    "",
                     &continuation("m1").message,
                     continuation("m1").configuration.as_ref(),
                 )

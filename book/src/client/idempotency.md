@@ -171,15 +171,17 @@ two distinct sends. Returning the first task there would hand you a result for
 a message you did not just send, and you would act on it. A silent wrong answer
 is the failure you can least detect, so it is reported instead.
 
-What counts as the same request: the message (its parts, ids, extensions and
-metadata) and what the send's configuration asks of the agent (its accepted
-output modes and inline push config). A retry may differ in what is
+What counts as the same request: the tenant and caller sending it, the
+message (its parts, ids, extensions and metadata) and what the send's
+configuration asks of the agent (its accepted output modes and inline push
+config). A retry may differ in what is
 recomputed for each attempt — the budget it carries
 (`a2a-rust.com/budget`), its lease, and the response shape it asks for
 (`historyLength`, `returnImmediately`) — and is still a retry. The server
 keeps a SHA-256 fingerprint of the request with the key. A key written by an
 earlier release, which kept none, or by a store of your own that does not
-implement `claim_idempotency_key_for`, is still answered by message id alone.
+implement `claim_idempotency_key_for`, is still answered by message id alone,
+and is never rebound to a later request's fingerprint.
 
 A key outlives its task on purpose. If a retention sweep removed the task, a
 retry reports `TaskNotFound` rather than finding the key free and running the

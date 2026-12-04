@@ -12,7 +12,8 @@
 //!   exactly one claims it, and every other is answered by comparing its
 //!   fingerprint with the winner's, which the store kept in the same insert.
 //! * A key an earlier release wrote, with no fingerprint (its insert names no
-//!   such column), is answered by message identity, as that release would.
+//!   such column), is answered by message identity, as that release would,
+//!   and is never rebound: a later claim writes no fingerprint onto it.
 //! * A key table an earlier release created, without the column, gains it
 //!   when this release opens the store, and its keys answer as above.
 
@@ -100,6 +101,11 @@ async fn unbound_key(store: &dyn TaskStore) {
         IdempotencyClaim::Conflict {
             held_by: MessageId::new("m1"),
         }
+    );
+    assert_eq!(
+        store.idempotency_holder(KEY).await.unwrap().expect("held"),
+        holder,
+        "never rebound: a later claim writes no fingerprint onto the key"
     );
     store.release_idempotency_key(KEY).await.unwrap();
 }

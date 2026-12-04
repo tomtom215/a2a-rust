@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (X4-13). A send reusing a key and a message id with another body, other ids
   or metadata, or other accepted output modes or inline push config was
   answered with the first send's task as if it were a retry; it is now refused
-  with `InvalidParams`. The handler computes a SHA-256 fingerprint of the
-  message and of what the configuration asks of the agent, leaving out what a
-  client recomputes for each attempt (the budget, the lease, the key itself,
+  with `InvalidParams`, as is the same send from another tenant or caller over
+  a store with one key space. The handler computes a SHA-256 fingerprint of
+  the authorization scope (the tenant, and the caller when callers are
+  isolated), the message and what the configuration asks of the agent,
+  leaving out what a client recomputes for each attempt (the budget, the lease, the key itself,
   `historyLength` and `returnImmediately`), and claims with new
   `TaskStore::claim_idempotency_key_for`. The bundled stores keep the
   fingerprint with the key in the claim's insert and answer the new
@@ -26,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables gain a nullable `fingerprint` column (SQLite migration 10, PostgreSQL
   migration 10, and added in place when a store opens), so a key written by an
   earlier release, or by a replica of one during a rolling upgrade, keeps none
-  and is answered by message id as before. New `TaskStore::binds_request_content`
+  and is answered by message id as before; it is never rebound (a later claim
+  writes no fingerprint onto it), and expires as any key does. New `TaskStore::binds_request_content`
   (default `false`) says whether a store keeps it; `Profile::Production` and
   `Profile::DurableProduction` refuse a store that honours keys without it.
 

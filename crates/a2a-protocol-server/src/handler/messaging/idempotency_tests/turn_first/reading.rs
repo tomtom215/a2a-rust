@@ -88,7 +88,7 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
     handler.task_store.save(&task).await.expect("saves");
     let first = keyed_params("m1", Some(KEY));
     let fingerprint =
-        super::super::super::fingerprint::of_send(&first.message, first.configuration.as_ref());
+        super::super::super::fingerprint::of_send("", &first.message, first.configuration.as_ref());
     handler
         .task_store
         .claim_idempotency_key_for(
@@ -116,6 +116,50 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
         .await
         .expect("reads")
         .expect("the request the key was claimed for");
+    assert_eq!(replay.id, TaskId::new("t-held"));
+}
+
+/// Over a store with one key space, a key held in one authorization scope is
+/// not another scope's retry: the same key and message id from another caller
+/// is refused, not answered with the first caller's task (X4-13).
+#[tokio::test]
+async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
+    use crate::store::tenant::TenantContext;
+    let handler = handler_over_memory();
+    let task = Task::new(
+        TaskId::new("t-held"),
+        ContextId::new("ctx"),
+        TaskStatus::new(TaskState::Working),
+    );
+    handler.task_store.save(&task).await.expect("saves");
+    let send = keyed_params("m1", Some(KEY));
+    let fingerprint = super::super::super::fingerprint::of_send(
+        "alice",
+        &send.message,
+        send.configuration.as_ref(),
+    );
+    handler
+        .task_store
+        .claim_idempotency_key_for(
+            KEY,
+            &MessageId::new("m1"),
+            &TaskId::new("t-held"),
+            &fingerprint,
+        )
+        .await
+        .expect("claims");
+
+    let refused = TenantContext::scope("bob", handler.replay_of_held_key(&send))
+        .await
+        .expect_err("another scope's key");
+    assert!(
+        matches!(&refused, ServerError::InvalidParams(m) if m.contains("different request")),
+        "{refused:?}"
+    );
+    let replay = TenantContext::scope("alice", handler.replay_of_held_key(&send))
+        .await
+        .expect("reads")
+        .expect("its own scope's retry");
     assert_eq!(replay.id, TaskId::new("t-held"));
 }
 
