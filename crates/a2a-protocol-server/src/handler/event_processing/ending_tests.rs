@@ -90,7 +90,7 @@ async fn an_ending_announced_without_an_outbox_waits_behind_the_tasks_lane() {
     let told = announce_ending(
         EndingSinks {
             task_store: &store,
-            push_config_store: &*configs,
+            push_config_store: Some(&*configs),
             push_sender: Some(&*sender),
             push_lanes: &lanes,
             limits: &limits,
@@ -165,7 +165,7 @@ async fn an_announce_does_not_wait_for_a_webhook_that_hangs() {
         announce_ending(
             EndingSinks {
                 task_store: &store,
-                push_config_store: &*configs,
+                push_config_store: Some(&*configs),
                 push_sender: Some(&*sender),
                 push_lanes: &lanes,
                 limits: &limits,
@@ -204,7 +204,7 @@ async fn a_saturated_lane_keeps_the_ending_and_delivers_it_last() {
         announce_ending(
             EndingSinks {
                 task_store: &store,
-                push_config_store: &*configs,
+                push_config_store: Some(&*configs),
                 push_sender: Some(&*sender),
                 push_lanes: &lanes,
                 limits: &limits,
@@ -230,4 +230,94 @@ async fn a_saturated_lane_keeps_the_ending_and_delivers_it_last() {
         1
     );
     assert!(seen.len() <= 4, "the bound dropped updates: {seen:?}");
+}
+
+/// A task store whose log refuses every append, as unavailable.
+struct LogDown(InMemoryTaskStore);
+
+impl crate::store::TaskStore for LogDown {
+    fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> Fut<'a, ()> {
+        self.0.save(task)
+    }
+    fn get<'a>(&'a self, id: &'a TaskId) -> Fut<'a, Option<a2a_protocol_types::task::Task>> {
+        self.0.get(id)
+    }
+    fn list<'a>(
+        &'a self,
+        p: &'a a2a_protocol_types::params::ListTasksParams,
+    ) -> Fut<'a, a2a_protocol_types::responses::TaskListResponse> {
+        self.0.list(p)
+    }
+    fn insert_if_absent<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> Fut<'a, bool> {
+        self.0.insert_if_absent(task)
+    }
+    fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
+        self.0.delete(id)
+    }
+    fn supports_event_log(&self) -> bool {
+        true
+    }
+    fn append_event<'a>(&'a self, _: &'a TaskId, _: u64, _: &'a StreamResponse) -> Fut<'a, ()> {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unavailable(
+                "the log is down",
+            ))
+        })
+    }
+    fn last_event_seq<'a>(&'a self, id: &'a TaskId) -> Fut<'a, u64> {
+        self.0.last_event_seq(id)
+    }
+    fn read_events<'a>(
+        &'a self,
+        id: &'a TaskId,
+        after: u64,
+        limit: usize,
+    ) -> Fut<'a, Vec<crate::store::RecordedEvent>> {
+        self.0.read_events(id, after, limit)
+    }
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> Fut<'a, Option<u64>> {
+        self.0.earliest_event_seq(id)
+    }
+    fn event_log_covers<'a>(&'a self, id: &'a TaskId, after: u64) -> Fut<'a, bool> {
+        self.0.event_log_covers(id, after)
+    }
+}
+
+/// With no outbox, an ending whose log append fails is still sent to its
+/// webhooks, and reported not durably told, so it stays owed: nothing else
+/// records that the webhook is owed it, and a claim-free `CancelTask` keeps
+/// no claim for the reaper to tell it again. Until 2026-12-04 the failed
+/// append skipped the send here, while the processor's own announce sent it.
+#[tokio::test]
+async fn without_an_outbox_an_ending_the_log_refused_is_still_sent() {
+    let configs = hooked().await;
+    let sender = Arc::new(Held {
+        seen: Mutex::new(Vec::new()),
+        gate: Semaphore::new(0),
+    });
+    let (lanes, limits) = lanes_with(&sender, &configs, 16);
+    let limits = limits.with_store_write_retry(std::time::Duration::ZERO);
+    let store = LogDown(InMemoryTaskStore::new());
+    let (told, owed) = super::super::owing_ending(announce_ending(
+        EndingSinks {
+            task_store: &store,
+            push_config_store: Some(&*configs),
+            push_sender: Some(&*sender),
+            push_lanes: &lanes,
+            limits: &limits,
+            metrics: &NoopMetrics,
+        },
+        &TaskId::new("t"),
+        &status(TaskState::Canceled),
+    ))
+    .await;
+    assert!(!told, "the log lacks the ending");
+    assert!(owed, "so it is owed");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !sender.seen.lock().unwrap().contains(&TaskState::Canceled) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the ending was sent to its webhook");
 }

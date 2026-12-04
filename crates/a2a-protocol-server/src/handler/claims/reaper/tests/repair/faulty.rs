@@ -217,7 +217,7 @@ impl TaskStore for Faulty {
     }
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self.trips(Fault::Append) {
-            // Not "unavailable": `append_ending` does not wait it out.
+            // Not "unavailable": `append_ending_after` does not wait it out.
             return Box::pin(async { Err(A2aError::invalid_params("the append was refused")) });
         }
         self.inner.append_event(id, seq, e)

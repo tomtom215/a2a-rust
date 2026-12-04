@@ -170,7 +170,7 @@ impl<'a> Processor<'a> {
                 _ => return,
             }
         };
-        self.announce(status, None).await;
+        self.announce_stored(status).await;
     }
 
     /// Whether the event's reservation, under `DurableProduction`, leaves it

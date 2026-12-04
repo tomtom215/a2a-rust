@@ -432,6 +432,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An ending whose log append fails is still sent to its webhooks when there
+  is no push outbox** (ENG-07 step 4). `CancelTask` of a task no turn runs and
+  the claim reaper skipped the webhook delivery when the append failed, while
+  the background processor sent it. Without turn claims nothing kept the
+  ending owed, so the webhooks never heard it. One rule now serves all three:
+  the delivery is queued, and the ending is left owed for the reaper, which
+  can deliver it again (at least once). The processor's own endings now go
+  through the same step as the other paths (ADR 0037 decision 12).
 - **A claim-free `CancelTask` of a `working` task no longer drops its ending's
   deliveries** (ENG-07 step 4). Without turn claims, a cancel counted a task
   stored as `working` as attended by a turn that would tell its ending, and

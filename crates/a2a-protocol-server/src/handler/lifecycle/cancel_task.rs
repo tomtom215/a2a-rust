@@ -351,7 +351,7 @@ impl RequestHandler {
     fn ending_sinks(&self) -> EndingSinks<'_> {
         EndingSinks {
             task_store: &*self.task_store,
-            push_config_store: &*self.push_config_store,
+            push_config_store: Some(&*self.push_config_store),
             push_sender: self.push_sender.as_deref(),
             push_lanes: &self.push_lanes,
             limits: &self.limits,

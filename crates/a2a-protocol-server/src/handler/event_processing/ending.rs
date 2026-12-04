@@ -2,9 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Storing a task's ending, and telling its webhooks and its log that it
-//! ended, from a path with no background processor to do it: the claim
-//! reaper, and a `CancelTask` of a task no turn is running (COR-02, register
-//! E-F25 and X-11).
+//! ended: the claim reaper, a `CancelTask` of a task no turn is running
+//! (COR-02, register E-F25 and X-11), and a background processor's endings
+//! that no queued event carried (a panic, an update the store did not take, an
+//! ending another writer stored; ENG-07 step 4).
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
@@ -21,7 +22,9 @@ use crate::store::{ClaimLost, TaskStore, TerminalStateConflict};
 #[derive(Clone, Copy)]
 pub struct EndingSinks<'a> {
     pub task_store: &'a dyn TaskStore,
-    pub push_config_store: &'a dyn PushConfigStore,
+    /// Read only when there are no push lanes, to deliver in place; a
+    /// background processor, which always has lanes, gives none.
+    pub push_config_store: Option<&'a dyn PushConfigStore>,
     pub push_sender: Option<&'a dyn PushSender>,
     pub push_lanes: &'a PushLanes,
     pub limits: &'a HandlerLimits,
@@ -75,9 +78,9 @@ pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult
 }
 
 /// A task's ending whose deliveries are reserved before its status is
-/// written (ENG-07 step 4): the one order every path that writes an ending
-/// with no background processor keeps (`CancelTask` of a task no turn runs,
-/// the reaper's abandoned pass), as the processor's own panic ending does.
+/// written (ENG-07 step 4): the one order every path that writes an ending no
+/// queued event carries keeps: `CancelTask` of a task no turn runs, the
+/// reaper's passes, and the background processor's own `failed` ending.
 ///
 /// 1. [`reserve`](Self::reserve): the ending's rows are put in the outbox,
 ///    unarmed, before the status is written.
@@ -110,6 +113,9 @@ pub struct Ending<'a> {
     task_id: TaskId,
     event: StreamResponse,
     reserved: Option<Box<super::background::Reservation>>,
+    /// The log position the ending goes past: the highest a processor's run
+    /// has seen (`append_ending_after`), 0 for a path with no run.
+    seen: u64,
 }
 
 impl<'a> Ending<'a> {
@@ -137,7 +143,34 @@ impl<'a> Ending<'a> {
             task_id: ours.id.clone(),
             event,
             reserved: reserved.map(Box::new),
+            seen: 0,
         })
+    }
+
+    /// An ending already stored, by another writer or before this one looked,
+    /// whose deliveries were not reserved: [`tell`](Self::tell) is
+    /// [`announce_ending`]. The background processor's close-out of a task
+    /// another replica ended.
+    pub const fn unreserved(
+        sinks: EndingSinks<'a>,
+        task_id: TaskId,
+        event: StreamResponse,
+    ) -> Self {
+        Self {
+            sinks,
+            task_id,
+            event,
+            reserved: None,
+            seen: 0,
+        }
+    }
+
+    /// Appends the ending past `seen`, the highest position the writer's run
+    /// has seen, rather than at the log's next position.
+    #[must_use]
+    pub const fn after(mut self, seen: u64) -> Self {
+        self.seen = seen;
+        self
     }
 
     /// What the write of `ours` did ([`ending_written`]). Rows reserved for a
@@ -163,17 +196,43 @@ impl<'a> Ending<'a> {
     /// durably told; when not, the log is left without it (N06).
     pub async fn tell(self) -> bool {
         let Some(reserved) = self.reserved else {
-            return Box::pin(announce_ending(self.sinks, &self.task_id, &self.event)).await;
+            return Box::pin(announce_ending_after(
+                self.sinks,
+                &self.task_id,
+                &self.event,
+                self.seen,
+            ))
+            .await;
         };
         if !Box::pin(reserved.arm_now()).await {
             return false;
         }
-        Box::pin(super::append_ending(
+        Box::pin(super::append_ending_after(
             self.sinks.task_store,
             &self.task_id,
             &self.event,
             self.sinks.metrics,
             self.sinks.limits.store_write_retry,
+            self.seen,
+        ))
+        .await
+    }
+
+    /// The status is stored and this writer already sent it to the webhooks
+    /// (a processor that pushed its terminal event): the rows reserved here
+    /// are removed, so they hear it once, and the ending is appended to the
+    /// log. Whether the log has it.
+    pub async fn told_webhooks(self) -> bool {
+        if let Some(reserved) = self.reserved {
+            Box::pin(reserved.release_now()).await;
+        }
+        Box::pin(super::append_ending_after(
+            self.sinks.task_store,
+            &self.task_id,
+            &self.event,
+            self.sinks.metrics,
+            self.sinks.limits.store_write_retry,
+            self.seen,
         ))
         .await
     }
@@ -217,23 +276,38 @@ pub const NOT_RESERVED: &str = "this server is shutting down and could not reser
 /// rather than a log that has it and webhooks that were never told. So a
 /// recording that is not durable (the configs unread, the outbox refusing) is
 /// not followed by the log's append (adversarial review N06). Whether the
-/// ending is now durably told.
+/// ending is now durably told: recorded (or sent, without an outbox) and
+/// logged. A log append that failed leaves it owed, for the reaper.
+///
+/// Without an outbox the ending is sent whether or not the append landed:
+/// nothing else records that the webhook is owed it, and the reaper telling
+/// it again makes delivery at least once, the outbox's contract too. Until
+/// 2026-12-04 an append that failed skipped the send here, while the
+/// processor's own announce sent it; one rule now serves both.
 pub async fn announce_ending(sinks: EndingSinks<'_>, id: &TaskId, event: &StreamResponse) -> bool {
+    announce_ending_after(sinks, id, event, 0).await
+}
+
+/// [`announce_ending`], appending past `seen` (`append_ending_after`).
+pub async fn announce_ending_after(
+    sinks: EndingSinks<'_>,
+    id: &TaskId,
+    event: &StreamResponse,
+    seen: u64,
+) -> bool {
     let recorded = sinks.push_lanes.record_now(id, event).await;
     if recorded.is_some_and(|r| !r.is_durable()) {
         return false;
     }
-    if !super::append_ending(
+    let logged = super::append_ending_after(
         sinks.task_store,
         id,
         event,
         sinks.metrics,
         sinks.limits.store_write_retry,
+        seen,
     )
-    .await
-    {
-        return false;
-    }
+    .await;
     if recorded.is_none() {
         if sinks.push_lanes.delivers() {
             // Queued in the task's lane, behind what it still holds of the
@@ -242,11 +316,11 @@ pub async fn announce_ending(sinks: EndingSinks<'_>, id: &TaskId, event: &Stream
             // could overtake them; the caller also waited for the webhook
             // (ENG07-D6).
             sinks.push_lanes.push(id, event);
-        } else {
+        } else if let Some(configs) = sinks.push_config_store {
             super::deliver_push_bg(
                 id,
                 event,
-                sinks.push_config_store,
+                configs,
                 sinks.push_sender,
                 sinks.limits,
                 sinks.metrics,
@@ -254,7 +328,7 @@ pub async fn announce_ending(sinks: EndingSinks<'_>, id: &TaskId, event: &Stream
             .await;
         }
     }
-    true
+    logged
 }
 
 #[cfg(test)]

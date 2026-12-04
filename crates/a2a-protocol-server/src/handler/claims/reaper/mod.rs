@@ -306,7 +306,7 @@ impl Reaper {
     fn ending_sinks(&self) -> crate::handler::event_processing::ending::EndingSinks<'_> {
         crate::handler::event_processing::ending::EndingSinks {
             task_store: &*self.task_store,
-            push_config_store: &*self.push_config_store,
+            push_config_store: Some(&*self.push_config_store),
             push_sender: self.push_sender.as_deref(),
             push_lanes: &self.push_lanes,
             limits: &self.limits,

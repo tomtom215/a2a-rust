@@ -10,10 +10,10 @@ use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::TaskStatus;
 
 use super::Processor;
-use crate::handler::event_processing::ending::{Written, ending_written};
+use crate::handler::event_processing::ending::{Ending, EndingSinks, Written};
 use crate::store::{ClaimLost, TerminalStateConflict};
 
-impl Processor<'_> {
+impl<'a> Processor<'a> {
     /// The executor panicked: a task it left running is marked `Failed`,
     /// unless it is already finished — here, or by another writer.
     pub(in super::super) async fn executor_panicked(&mut self) {
@@ -35,22 +35,16 @@ impl Processor<'_> {
         {
             return;
         }
-        let failed_event =
-            crate::handler::event_processing::failure_event(&mut self.last_task, reason);
-        // The ending's rows are reserved before it is saved, settled by the
-        // state the task is stored in: a stop between the save and the record
-        // leaves rows another replica arms, not a failed task nobody announces.
-        let reservation = self
-            .deps
-            .push
-            .reserve_ending(self.task_id, &failed_event)
-            .await;
-        if reservation
-            .as_ref()
-            .is_some_and(super::super::Reservation::refused)
-        {
+        crate::handler::event_processing::failure_event(&mut self.last_task, reason);
+        // Through `Ending`, as every path writing an ending no queued event
+        // carries (ENG-07 step 4): its rows reserved before the save, so a
+        // stop between the save and the record leaves rows another replica
+        // arms, not a failed task nobody announces. Refused at shutdown under
+        // `DurableProduction` (R-005): nothing is saved.
+        let Ok(ending) = Ending::reserve(self.ending_sinks(), &self.last_task).await else {
             return;
-        }
+        };
+        let mut ending = ending.after(self.seen);
         let task = &self.last_task;
         let saved = crate::handler::event_processing::persisting(
             self.deps.limits.store_write_retry,
@@ -59,37 +53,17 @@ impl Processor<'_> {
             || self.deps.task_store.save(task),
         )
         .await;
-        // An error is not proof the save did not land: read back, as every
-        // path that writes an ending does (FUP-02). Until R-005 the rows were
-        // released on any error, and a task the store holds as failed was
-        // never announced.
-        let written = match saved {
-            Err(e)
-                if TerminalStateConflict::from_error(&e).is_some()
-                    || ClaimLost::from_error(&e).is_some() =>
-            {
-                Written::NotStored(e)
-            }
-            saved => ending_written(self.deps.task_store, &self.last_task, saved).await,
-        };
-        match written {
-            Written::Stored => {}
-            Written::NotStored(e) => {
-                if let Some(reservation) = reservation {
-                    reservation.release_now().await;
-                }
-                return self.not_saved(&e).await;
-            }
-            // The rows stay, and the worker settles them from the store.
-            Written::Unsettled(e) => return self.not_saved(&e).await,
+        // An error is not proof the save did not land: `written` reads back
+        // (FUP-02), and removes the rows only when it certainly did not.
+        match ending.written(&self.last_task, saved).await {
+            // Saved: the webhooks hear what the store now holds, and the log
+            // records it. Not before, and not when the save failed, or they
+            // would be told of a state the task is not in (audit D-03).
+            Written::Stored => self.announce(ending).await,
+            // Refused (another writer ended it, or took the turn over), or
+            // not stored, or not known to be: `not_saved` says which.
+            Written::NotStored(e) | Written::Unsettled(e) => self.not_saved(&e).await,
         }
-        // Saved: the webhooks hear what the store now holds, and the log
-        // records it. Not before, and not when the save failed, or they would
-        // be told of a state the task is not in (audit D-03).
-        let StreamResponse::StatusUpdate(failed) = failed_event else {
-            return;
-        };
-        self.announce(failed.status, reservation).await;
     }
 
     /// A `Failed` status [`fail_here`](Self::fail_here) wrote was not saved,
@@ -119,53 +93,45 @@ impl Processor<'_> {
     }
 
     /// Tells the task's webhooks how it ended, unless this processor already
-    /// did, and records the ending in its log at the next position.
-    pub(super) async fn announce(
-        &mut self,
-        status: TaskStatus,
-        reserved: Option<super::super::Reservation>,
-    ) {
+    /// did, and records the ending in its log past what the run has seen.
+    /// Whatever is left untold (a recording that is not durable, a failed
+    /// append) is left owed, so the turn's claim stays for the reaper (N06).
+    pub(super) async fn announce(&mut self, ending: Ending<'_>) {
+        let told = if self.pushed_terminal {
+            ending.told_webhooks().await
+        } else {
+            ending.tell().await
+        };
+        if !told {
+            crate::handler::event_processing::note_ending_owed();
+        }
+        self.pushed_terminal = true;
+        self.ended = true;
+    }
+
+    /// Tells `status`, an ending already stored by another writer, as
+    /// [`announce`](Self::announce) does: no write of its own to reserve for.
+    pub(super) async fn announce_stored(&mut self, status: TaskStatus) {
         let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
             self.task_id.clone(),
             self.last_task.context_id.clone(),
             status,
         ));
-        // Recorded in the outbox before it is logged, when there is one (see
-        // `PushLanes::record_now`): a stop in between leaves the log without
-        // the ending, which the reaper completes, not a log with it and
-        // webhooks that were never told.
-        let (recorded, durable) = match reserved {
-            // Reserved before the status was saved: armed now that it is stored.
-            Some(reservation) if !self.pushed_terminal => (true, reservation.arm_now().await),
-            Some(reservation) => {
-                reservation.release_now().await;
-                (true, true)
-            }
-            None if self.pushed_terminal => (false, true),
-            None => self.record_ending(&event).await,
-        };
-        // Not queued durably: the ending stays out of the log, which is what
-        // the reaper looks for, and the claim is kept for it (N06).
-        if durable {
-            crate::handler::event_processing::append_ending_after(
-                self.deps.task_store,
-                self.task_id,
-                &event,
-                self.deps.metrics,
-                self.deps.limits.store_write_retry,
-                self.seen,
-            )
-            .await;
-        } else {
-            crate::handler::event_processing::note_ending_owed();
+        let ending = Ending::unreserved(self.ending_sinks(), self.task_id.clone(), event);
+        self.announce(ending.after(self.seen)).await;
+    }
+
+    /// Where this processor's endings are told: its own lanes, which always
+    /// deliver (`deliver_push_bg` is never reached from here).
+    pub(super) const fn ending_sinks(&self) -> EndingSinks<'a> {
+        EndingSinks {
+            task_store: self.deps.task_store,
+            push_config_store: None,
+            push_sender: None,
+            push_lanes: self.deps.push,
+            limits: self.deps.limits,
+            metrics: self.deps.metrics,
         }
-        if !self.pushed_terminal {
-            if !recorded {
-                self.deps.push.push(self.task_id, &event);
-            }
-            self.pushed_terminal = true;
-        }
-        self.ended = true;
     }
 
     /// Records the ending's deliveries in the outbox: whether the outbox took

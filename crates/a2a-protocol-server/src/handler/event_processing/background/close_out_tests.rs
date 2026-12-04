@@ -133,6 +133,22 @@ async fn a_panics_failed_is_logged() {
     assert_eq!(f.logged().await.len(), 1, "not twice");
 }
 
+/// An executor that panicked after queuing more: the events drained after
+/// its `failed` ending tell its webhooks nothing more. The ending marks the
+/// terminal as pushed, so a later event the store refuses over the stored
+/// `failed` (`supersede`) does not push that verdict again.
+#[tokio::test]
+async fn events_drained_after_a_panics_ending_push_nothing_more() {
+    let f = Fixture::new(TaskState::Working).await;
+    let id = TaskId::new("t");
+    let mut run = f.processor(&id);
+    run.executor_panicked().await;
+    run.handle(Ok(artifact(1))).await;
+    run.handle(Ok(status(2, TaskState::Completed))).await;
+    run.close_out().await;
+    assert_eq!(f.pushed().await, vec![TaskState::Failed], "told once");
+}
+
 /// A turn whose claim another replica took over leaves the ending, whatever
 /// it is, to that replica: this one tells no one and records nothing.
 #[tokio::test]

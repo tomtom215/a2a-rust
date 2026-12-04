@@ -203,21 +203,12 @@ pub async fn keeping_claim_if_owed(
 /// returned, `false`, so that the caller keeps the task's claim and the reaper
 /// appends the ending later (adversarial review N05, 2026-11-13); `true`
 /// when the ending is appended or the store keeps no log.
-pub async fn append_ending(
-    task_store: &dyn crate::store::TaskStore,
-    task_id: &a2a_protocol_types::task::TaskId,
-    event: &a2a_protocol_types::events::StreamResponse,
-    metrics: &dyn crate::metrics::Metrics,
-    retry: std::time::Duration,
-) -> bool {
-    append_ending_after(task_store, task_id, event, metrics, retry, 0).await
-}
-
-/// [`append_ending`] at a position past `seen` too: the highest position the
-/// writer's run has seen. A position whose append gave up is a gap in the log
-/// that a live subscriber may have seen another event at, and an ending
-/// written into it would be one a subscriber resuming past it never reads
-/// (X-10, 2026-12-03).
+///
+/// The position is past `seen` too: the highest position the writer's run
+/// has seen, 0 for a writer with no run. A position whose append gave up is
+/// a gap in the log that a live subscriber may have seen another event at,
+/// and an ending written into it would be one a subscriber resuming past it
+/// never reads (X-10, 2026-12-03).
 pub async fn append_ending_after(
     task_store: &dyn crate::store::TaskStore,
     task_id: &a2a_protocol_types::task::TaskId,

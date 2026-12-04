@@ -414,3 +414,29 @@ async fn a_store_that_returns_after_shutdown_began_still_takes_the_ending() {
     assert!(!owed, "the ending was taken, not left to the reaper");
     assert_eq!(store.state().await, TaskState::Completed);
 }
+
+/// A `failed` ending the processor writes itself (a panic) whose log append
+/// fails is left owed, so the turn's claim stays for the reaper, as every
+/// other path that tells an ending through `Ending` leaves it (ENG-07 step
+/// 4). It held before the processor's endings were routed through `Ending`
+/// (the append notes it owed); this keeps it held.
+#[tokio::test(start_paused = true)]
+async fn a_panic_ending_whose_log_append_fails_is_left_owed() {
+    let f = Fixture::new(TaskState::Working).await;
+    let store = Outage::new().await;
+    let (limits, down) = limits();
+    let shutdown = CancellationToken::new();
+    let id = TaskId::new("t");
+    let mut run = processor(&id, &store, &f, &limits, &down, &shutdown);
+
+    store.appends_down.store(true, Ordering::SeqCst);
+    let ((), owed) = crate::handler::event_processing::owing_ending(run.executor_panicked()).await;
+
+    assert_eq!(
+        store.state().await,
+        TaskState::Failed,
+        "the ending is stored"
+    );
+    assert!(store.logged().await.is_empty(), "and not logged");
+    assert!(owed, "so it is left to the reaper");
+}

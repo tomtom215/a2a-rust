@@ -335,6 +335,25 @@ pair of stores.
     fact: it is itself that recovery. A worker arming the rows of an unknown write
     whose stored ending was another writer's in the same state tells the ending
     twice: at least once, as decision 4.
+12. **The background processor's own endings go through the same step**
+    (2026-12-04, ENG-07 step 4). Its `failed` ending (a panic, an update the
+    store did not take, a recording too large for the outbox) and its close-out
+    of a task another writer ended are told by `Ending`, past the highest log
+    position its run has seen (`Ending::after`); one that already pushed its
+    terminal event removes the rows and appends only (`Ending::told_webhooks`).
+    Whatever is left untold is owed, so the turn's claim stays for the reaper.
+    With no outbox, an ending is sent to its webhooks whether or not its log
+    append lands: nothing else records that the webhooks are owed it, and the
+    reaper telling it again makes delivery at least once, as decision 4. Until
+    2026-12-04 the processor kept that rule and `announce_ending` did not, so a
+    claim-free `CancelTask` whose append failed told no webhook. Two paths stay
+    outside `Ending`, each for a reason: an executor's own terminal event is
+    reserved per event at its log position (item 2) and settled by the state the
+    store holds (`reconcile`), because an executor's status may carry no message
+    id, which `ending_written` reads back by; and `supersede` writes no ending,
+    it adopts another writer's stored one, so there is no write to reserve
+    before, and it records that ending with the same `record_now` and logs it at
+    the refused event's position, as the reaper's `complete_ending` does.
 
 **Options taken and not taken for the hold.** The hold is a wall-clock guess at
 how long a live processor can be inside one fold, and it must exceed two retried
