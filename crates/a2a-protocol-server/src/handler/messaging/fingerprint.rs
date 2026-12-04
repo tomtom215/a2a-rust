@@ -78,7 +78,7 @@ const TAG: &[u8] = b"a2a-rust idempotency request fingerprint v1\0";
 
 /// `value` with every object's keys sorted, at every depth.
 ///
-/// Without serde_json's `preserve_order` feature, which this workspace does
+/// Without `serde_json`'s `preserve_order` feature, which this workspace does
 /// not enable, a `Map` is a `BTreeMap` and is sorted already. A downstream
 /// build can enable it through feature unification, and then a `Map` keeps
 /// the order a client sent; this keeps the digest the same either way.
