@@ -217,6 +217,18 @@ impl TurnClaimStore for SqliteTurnClaims {
         Some(std::sync::Arc::clone(&self.authority))
     }
 
+    fn durability(&self) -> crate::store::Durability {
+        if crate::sqlite_pool::is_in_memory(&self.pool) {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
+    fn serves_the_reaper(&self) -> bool {
+        self.tasks.is_some()
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,

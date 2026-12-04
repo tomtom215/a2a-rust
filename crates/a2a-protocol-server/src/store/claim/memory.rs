@@ -74,6 +74,13 @@ impl InMemoryTurnClaims {
 }
 
 impl TurnClaimStore for InMemoryTurnClaims {
+    /// Kept in this process: a claim dies with it, so nothing records what
+    /// a dead process owed. Its `serves_the_reaper` is the default, `false`:
+    /// it keeps no tasks to look in.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Volatile
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,

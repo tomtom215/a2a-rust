@@ -238,6 +238,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`DurableProduction` refuses a handler without persistent turn claims**
+  (X4-37, ADR 0037 decision 13). An ending whose writer dies between its
+  status write and its log append is logged by another process's reaper from
+  the claim the writer left; the profile did not ask for that claim, and
+  `without_turn_claims()` built under it with a warning. `build()` now refuses
+  it, claims whose new `TurnClaimStore::durability()` is not `Persistent`, and
+  claims whose new `TurnClaimStore::serves_the_reaper()` is `false`. The SQL
+  task stores over a file or a server provide such claims. A claim store of
+  your own answers both (the defaults are `Unknown` and `false`); one used
+  outside the profile is unaffected. Webhook delivery stays at least once: the
+  delivery id an ending keeps lets a webhook tell a repeat from a second
+  ending.
 - **A proxy variable that holds only blanks is unset in the client crate, as
   in the server crate.** The client's copy of the rules took `HTTPS_PROXY=" "`
   as set: it named no proxy and hid a lower-case `https_proxy`. The next name

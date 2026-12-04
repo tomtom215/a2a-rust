@@ -258,6 +258,14 @@ impl TurnClaimStore for PostgresTurnClaims {
         Some(std::sync::Arc::clone(&self.authority))
     }
 
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
+    fn serves_the_reaper(&self) -> bool {
+        self.tasks.is_some()
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,

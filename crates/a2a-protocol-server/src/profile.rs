@@ -165,7 +165,15 @@ pub enum Profile {
     /// * when the agent card declares push notifications, a push-config store
     ///   and a push outbox are set and both are `Persistent`: otherwise a
     ///   webhook registered, or a delivery owed, is lost with the process;
-    /// * a halt, lease or audit store, when one is set, is `Persistent`.
+    /// * a halt, lease or audit store, when one is set, is `Persistent`;
+    /// * the handler takes turn claims that are `Persistent`
+    ///   ([`TurnClaimStore::durability`](crate::store::TurnClaimStore::durability))
+    ///   and find the task store's tasks
+    ///   ([`TurnClaimStore::serves_the_reaper`](crate::store::TurnClaimStore::serves_the_reaper)):
+    ///   an ending whose writer dies between its status write and its log
+    ///   append is completed by another process's reaper from the claim it
+    ///   left, and nothing else completes it (X4-37). The SQL task stores
+    ///   over a file or a server provide such claims.
     ///
     /// The bundled in-memory stores, and the SQLite stores over
     /// `sqlite::memory:`, are process-local; the SQLite stores over a file and

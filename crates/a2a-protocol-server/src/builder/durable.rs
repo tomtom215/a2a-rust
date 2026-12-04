@@ -74,10 +74,12 @@ const DURABLE: &[&str] = &[
     "with push notifications declared, the push-config store and the push outbox keep their \
      rows beyond this process",
     "a halt, lease or audit store that is set keeps its state beyond this process",
+    "turn claims are taken and kept beyond this process, where another process's reaper \
+     finds a dead one's unfinished endings",
 ];
 const DURABLE_UNSEEN: &[&str] = &[
-    "a store of your own that declares `Durability::Persistent` or `health_verified()` is \
-     what it declares",
+    "a store of your own that declares `Durability::Persistent`, `health_verified()` or \
+     `serves_the_reaper()` is what it declares",
     "the databases are backed up and a restore has been rehearsed",
     "the database outlives the loss of its host",
     "a tool loop's step journal is durable (it belongs to the executor, which the handler \
@@ -206,6 +208,7 @@ impl RequestHandlerBuilder {
             self.check_keys_bind_requests("durable-production")?;
             self.check_durable_push()?;
             self.check_durable_side_stores()?;
+            self.check_durable_claims()?;
             self.check_lease_grants_follow_the_claims()?;
         }
         Ok(())

@@ -123,18 +123,63 @@ impl RequestHandlerBuilder {
         !matches!(self.turn_claim_authority(), Claims::Off)
     }
 
-    /// The turn claims the built handler takes, by the identity of the
-    /// database they are kept in.
-    fn turn_claim_authority(&self) -> Claims {
-        let claims = match &self.turn_claims {
+    /// The turn claims the built handler takes, if any.
+    fn turn_claim_store(&self) -> Option<Arc<dyn crate::store::TurnClaimStore>> {
+        match &self.turn_claims {
             super::TurnClaimsChoice::Off => None,
             super::TurnClaimsChoice::Given(claims) => Some(Arc::clone(claims)),
             super::TurnClaimsChoice::FromStore => self
                 .task_store
                 .as_ref()
                 .and_then(|store| store.turn_claims()),
+        }
+    }
+
+    /// Refuses, under `DurableProduction`, turn claims that cannot carry what
+    /// a process that died owed (X4-37). The ending of a task is recovered
+    /// from the claim its writer took before the status write: a claim left
+    /// behind a finished task is found by the reaper of any process
+    /// (`ended_unreleased`), which appends the missing ending to the log and
+    /// arms its webhook rows. That holds only if there are claims, if a claim
+    /// outlives its process (`durability()` is `Persistent`), and if the claim
+    /// store finds the task store's tasks (`serves_the_reaper()`). Before this
+    /// check the profile asked for none of the three: `without_turn_claims()`
+    /// built, with a warning, and a process killed between an ending's status
+    /// write and its log append left a log that nothing completed.
+    pub(super) fn check_durable_claims(&self) -> ServerResult<()> {
+        let fix = "Use a task store that provides persistent turn claims (SqliteTaskStore over \
+                   a file, PostgresTaskStore, or their TenantAware forms)";
+        let Some(claims) = self.turn_claim_store() else {
+            return Err(ServerError::Config(format!(
+                "the durable-production profile needs turn claims: an ending whose writer \
+                 dies after its status write and before its log append is completed by \
+                 another process's reaper from the claim it left, and without claims there \
+                 is none (without_turn_claims, or a task store that provides none). {fix}"
+            )));
         };
-        match claims.map(|claims| claims.authority()) {
+        if let Some(d) = unless_persistent(claims.durability()) {
+            return Err(ServerError::Config(format!(
+                "the durable-production profile found turn claims whose durability is {d:?}, \
+                 not Persistent: a claim that dies with its process cannot record the ending \
+                 that process owed, so no other process completes it. {fix}"
+            )));
+        }
+        if !claims.serves_the_reaper() {
+            return Err(ServerError::Config(format!(
+                "the durable-production profile found turn claims whose \
+                 `serves_the_reaper()` is `false`: their `abandoned` and `ended_unreleased` \
+                 do not find this handler's tasks, so the reaper completes no ending a dead \
+                 process owed. A claim store of your own that keeps its claims beside the \
+                 task store's tasks and implements both answers `true`. {fix}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The turn claims the built handler takes, by the identity of the
+    /// database they are kept in.
+    fn turn_claim_authority(&self) -> Claims {
+        match self.turn_claim_store().map(|claims| claims.authority()) {
             None => Claims::Off,
             Some(None) => Claims::Unnamed,
             Some(Some(id)) => Claims::Named(id),

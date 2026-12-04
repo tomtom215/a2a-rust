@@ -111,6 +111,10 @@ fn a_store_that_binds_its_keys_or_honours_none_is_accepted() {
         durable()
             .with_interceptor(authenticated())
             .with_task_store(OwnStore::new(keys, binds))
+            .with_turn_claims(super::DeclaredClaims::new(
+                crate::store::Durability::Persistent,
+                true,
+            ))
             .share_tasks_across_callers()
             .build()
             .unwrap_or_else(|e| panic!("keys {keys}, binds {binds}: {e}"));

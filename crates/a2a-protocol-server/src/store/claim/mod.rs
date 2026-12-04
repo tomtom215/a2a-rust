@@ -395,6 +395,22 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     fn authority(&self) -> Option<std::sync::Arc<str>> {
         None
     }
+
+    /// Where the claims are kept. A claim left by a process that died is the
+    /// record that its ending is owed, so `DurableProduction` refuses claims
+    /// that are not `Persistent` (X4-37). The default, `Unknown`, is refused.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Unknown
+    }
+
+    /// Whether [`abandoned_except_handed_off`](Self::abandoned_except_handed_off)
+    /// and [`ended_unreleased`](Self::ended_unreleased) find the tasks of the
+    /// task store these claims fence, which is how the reaper finishes what a
+    /// dead process owed. The defaults find nothing, so the default is
+    /// `false`, which `DurableProduction` refuses (X4-37).
+    fn serves_the_reaper(&self) -> bool {
+        false
+    }
 }
 
 /// Which task table a claim store's [`abandoned`](TurnClaimStore::abandoned)

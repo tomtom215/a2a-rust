@@ -24,6 +24,64 @@ fn authenticated() -> BearerTokenAuthInterceptor {
     BearerTokenAuthInterceptor::with_labelled_tokens([("t", "alice")])
 }
 
+/// Turn claims of a store of your own, kept in this process, that say what
+/// they are given to say of themselves (X4-37).
+pub(super) struct DeclaredClaims {
+    inner: crate::store::InMemoryTurnClaims,
+    durability: crate::store::Durability,
+    serves: bool,
+}
+
+impl DeclaredClaims {
+    pub(super) fn new(durability: crate::store::Durability, serves: bool) -> Self {
+        Self {
+            inner: crate::store::InMemoryTurnClaims::new(),
+            durability,
+            serves,
+        }
+    }
+}
+
+type Fut<'a, T> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<T>> + Send + 'a>,
+>;
+
+impl crate::store::TurnClaimStore for DeclaredClaims {
+    fn claim<'a>(
+        &'a self,
+        scope: &'a str,
+        task_id: &'a str,
+        owner: &'a str,
+        token: &'a str,
+        ttl: std::time::Duration,
+    ) -> Fut<'a, bool> {
+        self.inner.claim(scope, task_id, owner, token, ttl)
+    }
+    fn release<'a>(&'a self, token: &'a str) -> Fut<'a, ()> {
+        self.inner.release(token)
+    }
+    fn renew<'a>(
+        &'a self,
+        owner: &'a str,
+        tokens: &'a [String],
+        ttl: std::time::Duration,
+    ) -> Fut<'a, Vec<crate::store::HeldClaim>> {
+        self.inner.renew(owner, tokens, ttl)
+    }
+    fn request_cancel<'a>(&'a self, scope: &'a str, task_id: &'a str) -> Fut<'a, bool> {
+        self.inner.request_cancel(scope, task_id)
+    }
+    fn sweep(&self, older_than: std::time::Duration) -> Fut<'_, u64> {
+        self.inner.sweep(older_than)
+    }
+    fn durability(&self) -> crate::store::Durability {
+        self.durability
+    }
+    fn serves_the_reaper(&self) -> bool {
+        self.serves
+    }
+}
+
 fn durable() -> RequestHandlerBuilder {
     RequestHandlerBuilder::new(Idle)
         .without_agent_card()

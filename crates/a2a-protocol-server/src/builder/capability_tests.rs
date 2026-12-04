@@ -116,6 +116,10 @@ fn durable_production_accepts_a_store_that_declares_both() {
     let h = durable()
         .with_interceptor(authenticated())
         .with_task_store(Declared(InMemoryTaskStore::new()))
+        .with_turn_claims(super::DeclaredClaims::new(
+            crate::store::Durability::Persistent,
+            true,
+        ))
         .share_tasks_across_callers()
         .build()
         .expect("a declared store is accepted");

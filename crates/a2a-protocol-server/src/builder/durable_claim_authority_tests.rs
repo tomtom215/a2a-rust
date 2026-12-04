@@ -64,20 +64,92 @@ async fn a_lease_store_where_the_claims_are_not_is_refused() {
     }
 }
 
-/// A handler that takes no turn claims promises no fence between a claim and
-/// a grant: the durable profile does not ask a lease store for one.
+/// X4-37: `DurableProduction` alone, with no other profile, refuses a handler
+/// that takes no turn claims. The recovery of an ending whose writer died
+/// between its status write and its log append rests on the claim that writer
+/// left, which another process's reaper finds. Until 2026-12-04 this built
+/// (with a warning), and the test that stood here asserted that it did.
 #[tokio::test]
-async fn without_turn_claims_no_claim_authority_is_asked_for() {
+async fn durable_production_alone_refuses_a_handler_without_turn_claims() {
     let db = Db::new();
     let bare = Db::new();
-    on_file(&db)
-        .await
-        .without_turn_claims()
-        .with_lease_store(
+    let why = refusal(
+        on_file(&db).await.without_turn_claims().with_lease_store(
             crate::store::SqliteLeaseStore::new(&bare.url())
                 .await
                 .unwrap(),
-        )
+        ),
+    );
+    assert!(
+        why.contains("durable-production profile needs turn claims"),
+        "{why}"
+    );
+    let why = refusal(on_file(&db).await.without_turn_claims());
+    assert!(
+        why.contains("durable-production profile needs turn claims"),
+        "{why}"
+    );
+    // The task store's own claims, over its file, are what the profile wants.
+    let h = on_file(&db)
+        .await
         .build()
-        .expect("no claims, so no claim to check a grant against");
+        .expect("claims of the task store");
+    assert_eq!(h.profile_report().profiles, ["DurableProduction"]);
+}
+
+/// X4-37: claims the profile cannot recover an ending from are refused, for
+/// what they are, before anything else is asked of them: claims that die with
+/// the process (the in-memory store), claims that have not said (a store of
+/// your own keeping the default), and claims kept beyond the process whose
+/// reaper queries find no task (`serves_the_reaper()` is `false`).
+#[tokio::test]
+async fn turn_claims_that_cannot_carry_a_dead_processs_ending_are_refused() {
+    use crate::store::Durability;
+    let db = Db::new();
+    let why = refusal(
+        on_file(&db)
+            .await
+            .with_turn_claims(crate::store::InMemoryTurnClaims::new()),
+    );
+    assert!(why.contains("durability is Volatile"), "{why}");
+    for (durability, says) in [
+        (Durability::Unknown, "durability is Unknown"),
+        (Durability::Persistent, "`serves_the_reaper()` is `false`"),
+    ] {
+        let why = refusal(
+            on_file(&db)
+                .await
+                .with_turn_claims(DeclaredClaims::new(durability, false)),
+        );
+        assert!(why.contains(says), "{durability:?}: {why}");
+    }
+}
+
+/// What the bundled claim stores say of themselves: the SQLite ones by the
+/// database under them, the in-memory one as kept in this process and keeping
+/// no tasks.
+#[tokio::test]
+async fn each_claim_store_says_what_it_keeps_and_finds() {
+    use crate::store::{Durability, TaskStore as _, TurnClaimStore as _};
+    let db = Db::new();
+    let on_file = SqliteTaskStore::new(&db.url()).await.unwrap();
+    let claims = on_file.turn_claims().expect("the store's claims");
+    assert_eq!(claims.durability(), Durability::Persistent);
+    assert!(claims.serves_the_reaper());
+    let in_memory = SqliteTaskStore::new("sqlite::memory:").await.unwrap();
+    let claims = in_memory.turn_claims().expect("the store's claims");
+    assert_eq!(claims.durability(), Durability::Volatile);
+    assert!(claims.serves_the_reaper());
+    // Claims opened over a pool alone, with no task store's table beside
+    // them: kept in the file, and blind to its tasks.
+    let alone = crate::store::claim::SqliteTurnClaims::from_pool(
+        sqlx::SqlitePool::connect(&db.url()).await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(alone.durability(), Durability::Persistent);
+    assert!(!alone.serves_the_reaper());
+    let mem = crate::store::InMemoryTurnClaims::new();
+    assert_eq!(mem.durability(), Durability::Volatile);
+    assert!(!mem.serves_the_reaper());
 }
