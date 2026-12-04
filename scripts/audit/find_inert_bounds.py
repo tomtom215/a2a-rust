@@ -106,6 +106,12 @@ ANY_FILE_MOD = re.compile(r"(?:^|\n)\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s
 # The same declaration carrying `#[path = "..."]`, in either attribute order:
 # `#[cfg(test)] #[path = "processor_tests.rs"] mod tests;`. The file is not
 # where the module name says, so CFG_TEST_FILE_MOD alone never finds it.
+# Any `#[path = "..."] mod name;`, whatever its other attributes: inside a
+# test-only file, what it names is test-only too
+# (`builder/capability_tests.rs` declares `capability_parked_tests.rs` so).
+ANY_PATH_MOD = re.compile(
+    r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*;'
+)
 CFG_TEST_PATH_MOD = re.compile(
     r'(?:#\[cfg\(test\)\]\s*#\[path\s*=\s*"([^"]+)"\]'
     r'|#\[path\s*=\s*"([^"]+)"\]\s*#\[cfg\(test\)\])'
@@ -224,8 +230,12 @@ def test_only_files(paths) -> set:
     pending = list(out)
     while pending:
         path = pending.pop()
-        for name in ANY_FILE_MOD.findall(path.read_text(encoding="utf-8")):
-            if (hit := child(path, name)) is not None and hit not in out:
+        text = path.read_text(encoding="utf-8")
+        hits = [child(path, name) for name in ANY_FILE_MOD.findall(text)]
+        hits += [(path.parent / rel).resolve() for rel in ANY_PATH_MOD.findall(text)
+                 if (path.parent / rel).exists()]
+        for hit in hits:
+            if hit is not None and hit not in out:
                 out.add(hit)
                 pending.append(hit)
     return out

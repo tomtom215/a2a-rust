@@ -260,6 +260,8 @@ async fn left_by(at: Point, tasks: &Arc<dyn TaskStore>, dead_sent: &[String]) ->
 /// Kills the child at `at` over `url`, recovers in this process, runs the
 /// turn on to its ending, and compares.
 async fn killed_at(at: Point, url: &str) {
+    // One deadline for the whole call, not one per wait.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
     let (tasks, configs, outbox) = open(url).await;
     configs
         .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
@@ -279,7 +281,7 @@ async fn killed_at(at: Point, url: &str) {
     let lanes = lanes_over(&tasks, &configs, Arc::clone(&outbox), &sink, &limits);
     lanes.settle_task(&TaskId::new("t")).await;
     let ending = spawn_processor(&tasks, &lanes, &limits, status(2, TaskState::Completed));
-    tokio::time::timeout(Duration::from_secs(20), ending)
+    tokio::time::timeout_at(deadline, ending)
         .await
         .unwrap_or_else(|_| panic!("{at:?}: the ending was never stored"))
         .unwrap();
@@ -289,7 +291,7 @@ async fn killed_at(at: Point, url: &str) {
     } else {
         vec![Some(TaskState::Completed)]
     };
-    let sent = delivered(&outbox, &sink, &expected, at).await;
+    let sent = delivered(&outbox, &sink, &expected, at, deadline).await;
     assert_eq!(stored_state(&tasks).await, TaskState::Completed, "{at:?}");
     let mut want_log = if logged_first { vec![1] } else { vec![] };
     want_log.push(2);
@@ -311,6 +313,7 @@ async fn delivered(
     sink: &Sink,
     expected: &[Option<TaskState>],
     at: Point,
+    deadline: tokio::time::Instant,
 ) -> Vec<(Option<TaskState>, Option<String>)> {
     let logical = || {
         let mut seen: Vec<(Option<TaskState>, Option<String>)> = Vec::new();
@@ -323,7 +326,7 @@ async fn delivered(
         }
         seen
     };
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout_at(deadline, async {
         loop {
             let held = outbox.held_for_task("", None, "t").await.unwrap();
             if logical().len() >= expected.len()

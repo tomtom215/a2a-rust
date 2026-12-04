@@ -67,6 +67,8 @@ async fn configs_down_on(
     configs: Arc<dyn PushConfigStore>,
     outbox: Arc<dyn PushOutbox>,
 ) {
+    // One deadline for the whole call, not one per wait.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let configs = Arc::new(Down {
         inner: configs,
         down: AtomicBool::new(false),
@@ -93,7 +95,7 @@ async fn configs_down_on(
     assert!(!first.is_finished(), "did not wait for its configs");
     nothing_kept(&tasks, &outbox, "while the configs are down").await;
     stops.cancel();
-    tokio::time::timeout(Duration::from_secs(30), first)
+    tokio::time::timeout_at(deadline, first)
         .await
         .expect("went on waiting after the shutdown")
         .unwrap();
@@ -110,12 +112,12 @@ async fn configs_down_on(
     );
     nothing_kept(&tasks, &outbox, "the ending, while the configs are down").await;
     configs.down.store(false, Ordering::SeqCst);
-    tokio::time::timeout(Duration::from_secs(30), ending)
+    tokio::time::timeout_at(deadline, ending)
         .await
         .expect("the ending was never stored once the configs could be read")
         .unwrap();
     assert_eq!(stored_state(&tasks).await, TaskState::Canceled);
-    let delivered = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+    let delivered = tokio::time::timeout_at(deadline, seen.recv())
         .await
         .expect("the ending was never delivered")
         .unwrap();

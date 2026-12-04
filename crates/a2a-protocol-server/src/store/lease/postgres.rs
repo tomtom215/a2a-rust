@@ -65,10 +65,11 @@ impl PostgresLeaseStore {
         )
         .await
         .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
-        let here = sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL)
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
+        let here = crate::store::pg_retry::checked(
+            sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL).fetch_one(&pool),
+        )
+        .await
+        .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
         let claim_authority = crate::store::claim::authority::pg_read(&pool)
             .await
             .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
@@ -87,10 +88,10 @@ impl PostgresLeaseStore {
         };
         let here = self
             .claims_here
-            .get_or_try_init(|| async {
-                sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL)
-                    .fetch_one(&self.pool)
-                    .await
+            .get_or_try_init(|| {
+                crate::store::pg_retry::checked(
+                    sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL).fetch_one(&self.pool),
+                )
             })
             .await
             .map_err(|e| failed("grant", &e))?;

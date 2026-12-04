@@ -2018,6 +2018,7 @@ RELEASE_FILES = (
     "CITATION.cff",
     "SECURITY.md",
     "crates/a2a-protocol-types/Cargo.toml",
+    "crates/a2a-protocol-net/Cargo.toml",
     "crates/a2a-protocol-client/Cargo.toml",
     "crates/a2a-protocol-server/Cargo.toml",
     "crates/a2a-protocol-sdk/Cargo.toml",

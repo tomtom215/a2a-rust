@@ -43,6 +43,8 @@ async fn quota_on(
     configs: Arc<dyn PushConfigStore>,
     outbox: Arc<dyn PushOutbox>,
 ) {
+    // One deadline for the whole call, not one per wait.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     assert_eq!(outbox.quota(), Some(quota()));
     configs
         .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
@@ -72,7 +74,7 @@ async fn quota_on(
         .unwrap()[0]
         .seq;
     outbox.complete(filler_seq).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(30), first)
+    tokio::time::timeout_at(deadline, first)
         .await
         .expect("never stored once there was room")
         .unwrap();
@@ -83,21 +85,21 @@ async fn quota_on(
         .await
         .expect_err("full");
     let ending = run(status(2, TaskState::Completed));
-    tokio::time::timeout(Duration::from_secs(30), ending)
+    tokio::time::timeout_at(deadline, ending)
         .await
         .expect("the ending was held at the quota")
         .unwrap();
     assert_eq!(stored_state(&tasks).await, TaskState::Completed);
     flaky.hold_claims.store(false, Ordering::SeqCst);
-    delivered_once(&mut seen).await;
+    delivered_once(&mut seen, deadline).await;
     stops.cancel();
 }
 
 /// Both events reach the webhook, in order, and nothing more does.
-async fn delivered_once(seen: &mut mpsc::UnboundedReceiver<Seen>) {
+async fn delivered_once(seen: &mut mpsc::UnboundedReceiver<Seen>, deadline: tokio::time::Instant) {
     let mut states = Vec::new();
     while states.len() < 2 {
-        let got = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+        let got = tokio::time::timeout_at(deadline, seen.recv())
             .await
             .expect("never delivered from the outbox")
             .unwrap();
@@ -120,6 +122,8 @@ async fn oversized_on(
     configs: Arc<dyn PushConfigStore>,
     outbox: Arc<dyn PushOutbox>,
 ) {
+    // One deadline for the whole call, not one per wait.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     configs
         .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
         .await
@@ -132,7 +136,7 @@ async fn oversized_on(
     let lanes = durable_lanes(&tasks, configs, &flaky, seen_tx, &stops, &limits);
     let cancel = CancellationToken::new();
     let run = one_artifact_then_close_out(&tasks, &lanes, &limits, &cancel);
-    tokio::time::timeout(Duration::from_secs(30), run)
+    tokio::time::timeout_at(deadline, run)
         .await
         .expect("an event no room will be made for was waited for")
         .unwrap();
@@ -156,7 +160,7 @@ async fn oversized_on(
         text.contains(crate::handler::event_processing::end_status::PUSH_OVERSIZED),
         "{text}"
     );
-    let got = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+    let got = tokio::time::timeout_at(deadline, seen.recv())
         .await
         .expect("the failure was never delivered")
         .unwrap();

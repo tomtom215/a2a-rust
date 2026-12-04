@@ -84,6 +84,8 @@ async fn an_event_waits_for_the_outbox_on(
     configs: Arc<dyn PushConfigStore>,
     outbox: Arc<dyn PushOutbox>,
 ) {
+    // One deadline for the whole call, not one per wait.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     configs
         .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
         .await
@@ -110,12 +112,12 @@ async fn an_event_waits_for_the_outbox_on(
         "stored with no row in the outbox"
     );
     down(false);
-    tokio::time::timeout(Duration::from_secs(30), first)
+    tokio::time::timeout_at(deadline, first)
         .await
         .expect("never stored once the outbox was back")
         .unwrap();
     assert_eq!(stored().await, TaskState::InputRequired);
-    let delivered = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+    let delivered = tokio::time::timeout_at(deadline, seen.recv())
         .await
         .expect("never delivered from the outbox")
         .unwrap();
@@ -127,7 +129,7 @@ async fn an_event_waits_for_the_outbox_on(
     let second = run(status(2, TaskState::Working));
     tokio::time::sleep(Duration::from_millis(500)).await;
     stops.cancel();
-    tokio::time::timeout(Duration::from_secs(30), second)
+    tokio::time::timeout_at(deadline, second)
         .await
         .expect("went on waiting after the shutdown")
         .unwrap();
