@@ -119,10 +119,25 @@ def infrastructure(base: Path, outcome: dict) -> str | None:
     if signatures is None or not outcome.get("log_path"):
         return None
     try:
-        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
+        log = _log(base, outcome)
     except OSError:
         return None
     return next((why for text, why in signatures if text in log), None)
+
+
+# A terminal control sequence (CSI: ESC [ parameters, intermediates, final
+# byte). The hosted workflow sets CARGO_TERM_COLOR=always, so rustc colours
+# `error[E0277]` and `-->` in a mutant's log; read raw, no diagnostic
+# matched and every hosted unviable mutant was refused (pilot run
+# 47420234598, 71 of 71 from run 47418501886).
+CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _log(base: Path, outcome: dict) -> str:
+    """`outcome`'s log as text, without terminal control sequences or
+    carriage returns."""
+    text = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace")
+    return CONTROL.sub("", text).replace("\r", "")
 
 
 # What a build log shows when the mutant itself did not compile: an
@@ -164,7 +179,7 @@ def unviable_evidence(base: Path, outcome: dict) -> str | None:
     if not outcome.get("log_path"):
         return "no build log"
     try:
-        log = (base / outcome["log_path"]).read_text(encoding="utf-8", errors="replace").replace("\r", "")
+        log = _log(base, outcome)
     except OSError as e:
         return f"its build log cannot be read ({e.__class__.__name__})"
     root = _source_root(mutant["file"])
@@ -347,6 +362,21 @@ def self_test() -> int:
          "waited on another build's lock"),
         ("a genuinely unviable mutant", run({"a": logged(two, "Unviable", "m.log")}, exp2,
                                             {"m.log": "error[E0308]: mismatched types\n   --> s.rs:2:5\n"}), None),
+        # A hosted shard's log, coloured (CARGO_TERM_COLOR=always): the line
+        # of pilot run 47418501886's connector.rs:63 mutant, as it was written.
+        ("a coloured genuinely unviable mutant", run({"a": logged(pkg2, "Unviable", "m.log")}, exp_pkg2, {
+            "m.log": "\x1b[1m\x1b[91merror[E0277]\x1b[0m\x1b[1m: the trait bound `Connected: Default` is not "
+                     "satisfied\x1b[0m\n  \x1b[1m\x1b[94m--> \x1b[0mcrates/a2a-protocol-server/src/x.rs:63:9\n"}),
+         None),
+        ("a coloured diagnostic in another package is not the mutant's", run(
+            {"a": logged(pkg2, "Unviable", "m.log")}, exp_pkg2,
+            {"m.log": "\x1b[1m\x1b[91merror[E0308]\x1b[0m\x1b[1m: mismatched types\x1b[0m\n"
+                      "  \x1b[1m\x1b[94m--> \x1b[0m/root/.cargo/registry/src/x/lib.rs:3:1\n"}),
+         "no evidence it was unviable"),
+        ("a coloured warning is not an error", run({"a": logged(pkg2, "Unviable", "m.log")}, exp_pkg2, {
+            "m.log": "\x1b[1m\x1b[33mwarning\x1b[0m\x1b[1m: unused\x1b[0m\n"
+                     "  \x1b[1m\x1b[94m--> \x1b[0mcrates/a2a-protocol-server/src/x.rs:1:9\n"}),
+         "no evidence it was unviable"),
         ("a mutant in a package's source, diagnosed in the same package", run(
             {"a": logged(pkg2, "Unviable", "m.log")}, exp_pkg2,
             {"m.log": "error[E0277]: the trait bound is not satisfied\n"
