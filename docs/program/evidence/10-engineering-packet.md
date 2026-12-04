@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215) -->
 
+> **Frozen on 2026-12-04 (X4-18).** Not maintained. The packet (§2) is kept here once, verbatim, as historical
+> evidence; `frozen.json` beside this file holds its digest. Current status is not kept here: a program package's
+> is in [`status.json`](../status.json), a finding's in [`docs/backlog/register.json`](../../backlog/register.json)
+> (`python3 scripts/check_backlog.py --show ID` prints either). §1 is the reconciliation as it stood on 2026-12-03.
+
 # E10: the engineering-excellence packet of 2026-11-27, reconciled
 
 The packet an outside reviewer wrote against `claude/keen-volta-gl3nc2` at `dd9d8e76`, which the maintainer

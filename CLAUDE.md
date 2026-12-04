@@ -15,6 +15,9 @@ Read this first. It is short on purpose; the documents it points to are binding.
   ```
 
 - **Current state:** [`docs/handoff.md`](docs/handoff.md), from *Now* to *Environment facts that still hold*.
+- **Where one finding, package or decision stands**, from the one file that keeps it (register, `status.json`):
+  `python3 scripts/check_backlog.py --show ID`. What is kept where, and what is frozen evidence, is
+  [`docs/program/evidence/13-assurance-authorities.md`](docs/program/evidence/13-assurance-authorities.md).
 - **The rules:** [`CONTRIBUTING.md`](CONTRIBUTING.md). The rule list with the gate behind each rule, the
   ordered local verification recipe and the traps earlier sessions fell into are in
   [`docs/program/evidence/07-engineering-system.md`](docs/program/evidence/07-engineering-system.md),
@@ -23,7 +26,8 @@ Read this first. It is short on purpose; the documents it points to are binding.
 Take a ready package, finish it to its Accept checks, record it, take the next, and keep going: a session
 takes as many ready packages as it can, and neither a session nor a pull request is limited to one. Nothing
 in the plan is a quota or a limit on how much a session does. The outside review's packet, and which
-packages carry each of its items, is [`docs/program/evidence/10-engineering-packet.md`](docs/program/evidence/10-engineering-packet.md).
+packages carry each of its items, is [`docs/program/evidence/10-engineering-packet.md`](docs/program/evidence/10-engineering-packet.md),
+frozen as it stood on 2026-12-04.
 
 ## Commits
 

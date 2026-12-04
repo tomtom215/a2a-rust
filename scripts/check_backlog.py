@@ -42,8 +42,14 @@ reason; each job so named is an obligation that records what it ran
 `check_obligations.py verify` checks for an exact head. That a closing test needing no service passed is checked over the
 CI legs' reports, by `scripts/ci/check_leg_reports.py`.
 
+It also holds frozen evidence to its recorded digests
+(`scripts/lib/frozen.py`, X4-18).
+
     check_backlog.py              checks
     check_backlog.py --write      rewrites ROADMAP's generated block
+    check_backlog.py --show ID    where one finding (register id or alias),
+                                  program package or decision stands: the one
+                                  place each is kept (X4-18)
     check_backlog.py --self-test
 """
 
@@ -62,6 +68,8 @@ import required_coverage  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_obligations  # noqa: E402
+import frozen  # noqa: E402
+STATUS = Path("docs/program/status.json")
 REGISTER = Path("docs/backlog/register.json")
 ROADMAP = Path("ROADMAP.md")
 BEGIN = "<!-- backlog-register:begin -->"
@@ -217,6 +225,7 @@ def check(root: Path, write: bool = False, coverage: bool = False) -> int:
     if coverage:
         found += required_coverage.static_problems(root, rows)
         found += check_obligations.static_problems(root)
+        found += frozen.problems(root)
     roadmap = (root / ROADMAP).read_text(encoding="utf-8")
     block, want = block_of(roadmap), render(rows)
     if block is None:
@@ -294,15 +303,40 @@ def self_test() -> int:
             failed.append("a ROADMAP block that differs from the register passed")
     failed += [f"required coverage: {f}" for f in required_coverage.self_test()]
     failed += [f"obligations: {f}" for f in check_obligations.self_test()]
+    failed += frozen.self_test()
     total = len(cases) + 5
     print(f"check_backlog self-test: {total - len(failed)} of {total} passed"
           + "".join(f"\n  FAIL: {f}" for f in failed))
     return 1 if failed else 0
 
 
+def show(root: Path, ident: str) -> int:
+    """Print where `ident` stands, from the one place it is kept: a register
+    row (by id or alias), a program package or a decision in status.json."""
+    rows = json.loads((root / REGISTER).read_text(encoding="utf-8"))
+    status = json.loads((root / STATUS).read_text(encoding="utf-8"))
+    found = [(str(REGISTER), r) for r in rows if ident == r["id"] or ident in (r.get("aliases") or [])]
+    found += [(str(STATUS), p) for p in status["packages"] if p["id"] == ident]
+    if ident in status.get("decisions", {}):
+        found.append((f"{STATUS} decisions", {"id": ident, "decision": status["decisions"][ident]}))
+    if not found:
+        print(f"check_backlog: {ident} is in neither {REGISTER} nor {STATUS}", file=sys.stderr)
+        return 1
+    keys = ("id", "aliases", "title", "status", "needs_decision", "remains", "last_verified", "closed_by",
+            "landed", "deps", "decision")
+    for where, entry in found:
+        print(f"{ident}: {where}")
+        for k in keys:
+            if entry.get(k) not in (None, [], ""):
+                print(f"  {k}: {json.dumps(entry[k], ensure_ascii=False) if not isinstance(entry[k], str) else entry[k]}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv == ["--self-test"]:
         return self_test()
+    if len(argv) == 2 and argv[0] == "--show":
+        return show(ROOT, argv[1])
     if argv in ([], ["--write"]):
         return check(ROOT, write=argv == ["--write"], coverage=True)
     print(__doc__, file=sys.stderr)

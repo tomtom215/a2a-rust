@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215) -->
 
-> **Frozen audit input, 2026-11-25, of the tree at `2058058d`.** Not maintained. Written by a delegated
+> **Audit input of 2026-11-25, of the tree at `2058058d`, maintained since.** Written by a delegated
 > read-only audit for [`docs/program/README.md`](../README.md); its VERIFIED and INFERRED labels are the auditor's own.
-> Re-check an anchor before acting on it. `UPSTREAM/` is a local clone of the named upstream repository.
+> Sections A1, A2 and A3 (the rule list, the local recipe, the traps) are maintained: `CLAUDE.md` makes them binding,
+> and changes to a rule or a gate update them. Until 2026-12-04 this banner called the file frozen (X4-18). Numbers
+> outside those sections are of `2058058d`. Re-check an anchor before acting on it. `UPSTREAM/` is a local clone of
+> the named upstream repository.
 
 # 07 — Engineering system audit and architecture map (a2a-rust, `main` at `2058058d`)
 

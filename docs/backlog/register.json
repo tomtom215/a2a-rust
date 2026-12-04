@@ -10627,25 +10627,38 @@
   "title": "Assurance/governance complexity is a maintenance and context cost",
   "area": "x4-review-2026-12-03",
   "severity_source": "P2 (outside review R-018)",
-  "status": "open",
+  "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
-  "evidence": [],
+  "evidence": [
+   {
+    "path": "docs/program/evidence/13-assurance-authorities.md",
+    "anchor": "## 3. Retirement inventory"
+   },
+   {
+    "path": "scripts/lib/frozen.py",
+    "anchor": "def problems("
+   },
+   {
+    "path": "scripts/check_backlog.py",
+    "anchor": "def show("
+   }
+  ],
   "sources": [
    "docs/program/evidence/10-engineering-packet.md"
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "none",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "check_backlog.py self-test and check; frozen.py self-test; 5 hand mutants of frozen.py, all killed; measure_authorities.py run"
   },
-  "note": "No commit for this finding. 6dc6584e incidentally retired scripts/check_net_copies.py (replaced by the a2a-protocol-net crate). Local evidence: None for this finding. Hosted qualification: not required. Decision owed: Whether to remove the external packet after translation or store it once as immutable historical evidence.",
+  "note": "No commit for this finding. 6dc6584e incidentally retired scripts/check_net_copies.py (replaced by the a2a-protocol-net crate). Local evidence: None for this finding. Hosted qualification: not required. Decision owed: Whether to remove the external packet after translation or store it once as immutable historical evidence. X4-18 owner decision (2026-12-03), implemented 2026-12-04: docs/program/evidence/13-assurance-authorities.md is the inventory (the one place each kind of state is kept, what changed, what was not consolidated and why, the measured cost from scripts/measure_authorities.py, and the retirement table). check_backlog.py --show ID is the single locator (a register id or alias, a status.json package or decision), named in CLAUDE.md. Frozen evidence is held to SHA-256 digests in docs/program/evidence/frozen.json by scripts/lib/frozen.py, run by check_backlog.py: E10 (the 2026-11-27 packet, kept once, verbatim) is frozen, which retires its §1 State column as a second mutable status. 07-engineering-system.md's banner said frozen while eight commits maintained it; it now says which sections are maintained. The owner's 2026-12-03 decisions are quoted in docs/decisions.md. Measured: no script runs the same verdict over the same input twice (benchmarks.yml's three checks look duplicated but check the commit it pushes to main itself). The largest repeated execution is the two preflight test legs, which share almost every test identity (the measurement prints the overlap); it is a retirement candidate whose proof (which tests a feature changes) is owed. No gate is retired.",
   "verification": "read-only",
   "scope": "Git tree: 3,873 blobs; 1,962 Rust files (19,855,195 bytes), 1,088 test-path files (9,713,549 bytes; inline tests not separately counted); 181 Python scripts under scripts, 478 markdown files. docs/audits ~5.27 MB, other docs ~5.75 MB, book ~5.64 MB, scripts ~3.74 MB, changelog ~1.04 MB. Volume is not itself a defect. The concretely defective gates R-009/020/021/022/023/026/028/031/033 establish a cost of maintaining duplicated/fragile verification logic. Existing program already requires consolidation.",
   "acceptance": "Each retired script/document has explicit replacement or documented obsolete guarantee; `check_backlog.py`, plan checker, spec ledger and existing gate-probe suite pass. New agents can locate the single current decision/status and canonical command without reading history. Measure duplicate execution, number of independent update sites and changed gate cost; preserve audit provenance and citations. Remove external packet after translating findings into existing authorities, or store it once as immutable historical evidence.",
-  "remains": "No retirement inventory with replacements. No single current decision/status locator for agents. No measurement of duplicate execution, update sites or gate cost. The external packet is neither translated and removed nor stored once as immutable evidence (only docs/program/evidence/10-engineering-packet.md exists)."
+  "remains": "The 2026-12-03 packet's original text is not in the tree, and the owner holds it; its findings are in the register rows X4-N. The owner decides whether status.json and the register merge (the inventory recommends not to). Hosted CI has not run frozen.py or --show (check_backlog.py's CI step runs both)."
  },
  {
   "id": "X4-19",

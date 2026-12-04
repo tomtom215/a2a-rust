@@ -1,0 +1,14 @@
+{
+ "files": {
+  "docs/adopter-audit-2026-09-22.md": "16ebddfadff62f3d8da00f082a384496a6b6c33956f6753f91442c6df5feb049",
+  "docs/program/evidence/01-spec-v1.1-delta.md": "4c4df5a9d120ff74edb9d5cb6d0745972383d15f9ae33ab1284d92e839bd70d9",
+  "docs/program/evidence/02-peer-landscape.md": "7b07e2af3afd1c7541fd45c37dc4d6a1ab793d723cde428ba0b1a467760dd332",
+  "docs/program/evidence/03-swarm-audit.md": "8d4f10a4585a89bcadc2e6d9ad9452b3559eb4238fbefb2b1cf2fe23faa9a392",
+  "docs/program/evidence/04-devex-audit.md": "376a9ab00cbf6748078f51eb31d2ac77ae21ab9a43a574e9614857a979a9625f",
+  "docs/program/evidence/05-observability-perf-scale.md": "0c42307caaabb31b12a27323125d0ace796342d85e292bfcdd160c4e8f2c3ef1",
+  "docs/program/evidence/06-open-items.json": "5bf76ee68439ed4cd11a8c3f2549c605e263316d254c5271bf2aac54e4b50189",
+  "docs/program/evidence/06-open-items.md": "4f4dcc25a9ea7490d48650dbe7c19c8f77a3b7f228f33747ac484fd778af3642",
+  "docs/program/evidence/10-engineering-packet.md": "cdfba72fb74bc8e2e192e5100372305861ef852de76b5c9ed098dc6e208edfb7"
+ },
+ "note": "Frozen evidence and its SHA-256 (scripts/lib/frozen.py, X4-18). A change here is a change to evidence."
+}

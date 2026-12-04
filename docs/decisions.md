@@ -192,6 +192,29 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-03, the maintainer, on the outside review of 2026-12-03 (R-001 to R-037, register rows `X4-N`).**
+  Quoted as given. What each decision's implementation reached is the row's `note` and `remains`
+  (`python3 scripts/check_backlog.py --show X4-N`), not this log. Decisions given for X4-4, X4-5, X4-11,
+  X4-14 and X4-32 are recorded in those rows' notes.
+  - **X4-26:** "approve the shared a2a-protocol-net crate architecture and publication preparation. Verify
+    standalone packaged builds, supported features, SemVer and advisory compatibility, Linux/macOS/Windows and
+    coordinated publication order. Actual publication remains mine. Keep the existing proxy limitation explicit;
+    prepare separately qualified strict-profile destination enforcement or trusted-proxy requirements."
+  - **X4-13:** "approve immutable semantic request fingerprints for idempotency keys, with public-trait
+    compatibility and SQLite/PostgreSQL migration. Enforce equivalence in both the early replay lookup and atomic
+    claim. Bind execution-relevant fields and authorization scope. Preserve deadline and budget invariants. Legacy
+    records without fingerprints require an explicit compatibility policy, not automatic rebinding."
+  - **X4-35:** "approve incremental mutation on the PR head, with separate final integration verification on the
+    merge-test tree. Scope exceptions require authorization tied to the exact head, base, diff and plan. A
+    persistent label must not authorize later changed heads. Fail closed on unmapped dependencies rather than
+    silently truncate scope."
+  - **X4-16:** "approve the explicit non-gate classifications for measurements and live-model experiments in
+    EXCLUDED. Keep named soak and third-party-peer obligations separately verifiable. Prove actual execution and
+    identities; do not treat a workflow reference as evidence of completion."
+  - **X4-18:** "approve consolidation of duplicated assurance authorities. Retain the external review packet once
+    as immutable historical evidence, privately if required. The canonical register carries current status; do not
+    create a second mutable tracker. Inventory replacements and prove preserved guarantees before retiring gates."
+
 - **2026-11-29, the maintainer, on this branch's round of 2026-11-29:**
   - **ENG07-D8 approved:** a per-grant lease generation, with the SQLite and PostgreSQL schema migrations.
     A stale owner must not release, expire or otherwise change a newer grant, enforced atomically by the

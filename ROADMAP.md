@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 80 open, 104 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 79 open, 105 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -234,7 +234,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `X4-15` (partial): Repeated CI feature-matrix execution has measurable residual cost
   - `X4-16` (partial): Self-referential test selection verifies execution, not required coverage
   - `X4-17` (partial): Tests encode faulty contracts and test-count optimization is misleading
-  - `X4-18` (open): Assurance/governance complexity is a maintenance and context cost
+  - `X4-18` (partial): Assurance/governance complexity is a maintenance and context cost
   - `X4-19` (partial): SSE frame-count limit is not a practical byte cap; zero capacity cannot progress
   - `X4-2` (partial): SSE event-size accounting fails on empty data lines
   - `X4-20` (partial): Preflight source fingerprint hashes untracked names, not contents
