@@ -37,7 +37,9 @@ a closing test that needs PostgreSQL must be in a module or target
 `run_postgres_suites.py` runs, and one that needs another service must be
 run by name in a workflow step; each mutation-profile exclusion must be
 accounted for as run by a job that names it, or as a non-gate with its
-reason. That a closing test needing no service passed is checked over the
+reason; each job so named is an obligation that records what it ran
+(`scripts/check_obligations.py --check`, X4-16), whose records
+`check_obligations.py verify` checks for an exact head. That a closing test needing no service passed is checked over the
 CI legs' reports, by `scripts/ci/check_leg_reports.py`.
 
     check_backlog.py              checks
@@ -57,6 +59,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import required_coverage  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_obligations  # noqa: E402
 REGISTER = Path("docs/backlog/register.json")
 ROADMAP = Path("ROADMAP.md")
 BEGIN = "<!-- backlog-register:begin -->"
@@ -211,6 +216,7 @@ def check(root: Path, write: bool = False, coverage: bool = False) -> int:
     found = problems(root, rows)
     if coverage:
         found += required_coverage.static_problems(root, rows)
+        found += check_obligations.static_problems(root)
     roadmap = (root / ROADMAP).read_text(encoding="utf-8")
     block, want = block_of(roadmap), render(rows)
     if block is None:
@@ -287,6 +293,7 @@ def self_test() -> int:
         if run([good, other], roadmap=f"# R\n\n{render([good])}\n") == 0:
             failed.append("a ROADMAP block that differs from the register passed")
     failed += [f"required coverage: {f}" for f in required_coverage.self_test()]
+    failed += [f"obligations: {f}" for f in check_obligations.self_test()]
     total = len(cases) + 5
     print(f"check_backlog self-test: {total - len(failed)} of {total} passed"
           + "".join(f"\n  FAIL: {f}" for f in failed))

@@ -51,6 +51,10 @@ NEEDS = re.compile(r'#\[ignore\s*=\s*"needs ([^"]*)"')
 # or needs what no runner has. The reasons are `.config/nextest.toml`'s own.
 # X2-25 (maintainer, 2026-11-28) admitted the live-peer exclusion only if the
 # test runs with its peer elsewhere, accounted for: this entry is that account.
+# X4-16 (owner, 2026-12-03) approved the non-gate entries below as non-gates.
+# A job entry names where the test runs; that the job ran it, at which head
+# and with which peer or database, is checked separately, from the job's own
+# record, by scripts/check_obligations.py (a job's text is not that evidence).
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "binary(soak)": ("job", "soak.yml", "soak"),
     "binary(soak_multi_replica)": ("job", "soak.yml", "soak"),

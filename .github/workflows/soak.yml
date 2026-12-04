@@ -66,6 +66,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-nextest
+        run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
 
       # Duration by trigger: 60s on a PR keeps the signal without making every
       # PR wait, 1800s nightly is where a slow leak actually shows, and
@@ -86,25 +88,48 @@ jobs:
       # becomes the bottleneck and the server is never pushed hard enough to
       # leak measurably in the time available.
       #
-      # `--nocapture` because the sample table is the point. A soak that passes
+      # `--no-capture` because the sample table is the point. A soak that passes
       # and prints nothing is the same unevidenced claim this job exists to
       # replace, and the numbers in the log are what a reader compares against
       # the last run.
+      #
+      # nextest, not cargo test, for the JUnit report: the record of what ran
+      # that the obligation check reads (scripts/check_obligations.py, X4-16).
       - name: Soak (one process, in-memory store)
+        id: soak
         env:
           A2A_SOAK_SECS: ${{ steps.duration.outputs.seconds }}
         run: |
-          cargo test -p a2a-protocol-server --release --test soak \
-            -- --ignored --nocapture
+          mkdir -p "$RUNNER_TEMP/junit"
+          trap 'cp target/nextest/obligation/junit.xml "$RUNNER_TEMP/junit/soak.xml" || true' EXIT
+          cargo nextest run -p a2a-protocol-server --release --profile obligation --test soak \
+            --run-ignored only --no-capture
 
       # The two-replica run answers what the single-process one cannot: whether
       # the shared rate-limit counter's table stays bounded across many windows,
       # whether cross-replica reads hold up while both replicas are writing, and
       # whether latency degrades as the shared tables grow.
       - name: Soak (two replicas, shared PostgreSQL)
+        id: replicas
         env:
           A2A_SOAK_SECS: ${{ steps.duration.outputs.seconds }}
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: |
-          cargo test -p a2a-protocol-server --features postgres --release \
-            --test soak_multi_replica -- --ignored --nocapture
+          mkdir -p "$RUNNER_TEMP/junit"
+          trap 'cp target/nextest/obligation/junit.xml "$RUNNER_TEMP/junit/replicas.xml" || true' EXIT
+          cargo nextest run -p a2a-protocol-server --features postgres --release --profile obligation \
+            --test soak_multi_replica --run-ignored only --no-capture
+      # What ran, at which commit, against which database, whatever the
+      # outcome: the obligation check reads this, not this job's name
+      # (scripts/check_obligations.py, X4-16).
+      - name: Record the soak obligation
+        if: always()
+        env:
+          OUTCOME: ${{ steps.soak.outcome == 'success' && steps.replicas.outcome == 'success' && 'success' || format('{0}/{1}', steps.soak.outcome, steps.replicas.outcome) }}
+        run: python3 scripts/ci/record_obligation.py --obligation soak --outcome "$OUTCOME" --out "$RUNNER_TEMP/obligation" --junit "$RUNNER_TEMP/junit/soak.xml" "$RUNNER_TEMP/junit/replicas.xml" --postgres-url postgres://postgres:postgres@localhost:5432/postgres --env A2A_SOAK_TURN_CLAIMS A2A_SOAK_UPGRADE_GUARD
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: obligation-soak
+          path: ${{ runner.temp }}/obligation/
+          retention-days: 90

@@ -429,11 +429,27 @@ jobs:
           done
           echo "the peer did not start"; cat "$RUNNER_TEMP/peer.log"; exit 1
       - name: The delegation keeps its grant against the peer
+        id: peer
         env:
           A2A_TEST_PYTHON_REFUSING_PEER_URL: http://127.0.0.1:9311
         run: >
           cargo nextest run --profile ci -p a2a-protocol-client --test delegation_journal
           --run-ignored only -E 'test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)'
+      # What ran, at which commit, against which peer, whatever the outcome:
+      # the obligation check reads this, not this job's name
+      # (scripts/check_obligations.py, X4-16). The peer's version is read from
+      # the Python that ran it.
+      - name: Record the third-party peer obligation
+        if: always()
+        env:
+          OUTCOME: ${{ steps.peer.outcome }}
+        run: python3 scripts/ci/record_obligation.py --obligation third-party-peer --outcome "$OUTCOME" --out "$RUNNER_TEMP/obligation" --junit target/nextest/ci/junit.xml --peer-package a2a-sdk --peer-requirements .github/requirements/a2a-sdk-peer.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: obligation-third-party-peer
+          path: ${{ runner.temp }}/obligation/
+          retention-days: 90
 
   official-client-vs-rust-server:
     name: Official Python SDK client vs our server

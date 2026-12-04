@@ -899,6 +899,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "deploy.yml::manifests::Install kubeconform",
         # scripts/ci/install_nextest.sh downloads through fetch_verified.sh.
         "tck.yml::third-party-peer::Install cargo-nextest",
+        "soak.yml::soak::Install cargo-nextest",
     ):
         reg[key] = Exempt(
             "its verdict is scripts/ci/fetch_verified.sh's exit status, proved by "
@@ -915,6 +916,22 @@ def build_registry() -> dict[str, Probe | Exempt]:
             "a network clone of a pinned upstream under scripts/ci/retry.sh, which "
             "check_workflow_downloads.py requires of every clone; the retry wrapper "
             "is exercised by scripts/ci/test_retry.py in ci.yml"
+        )
+
+    # ── Obligation records (X4-16, 2026-12-04) ───────────────────────────────
+    #
+    # These steps write what their job ran; they decide nothing, and fail only
+    # on a usage error. The verdict over the record is
+    # scripts/check_obligations.py verify, whose rules its self-test proves
+    # on fixtures (run by check_backlog.py --self-test in ci.yml), and whose
+    # static half checks that each such job records and uploads under always().
+    for key in (
+        "soak.yml::soak::Record the soak obligation",
+        "tck.yml::third-party-peer::Record the third-party peer obligation",
+    ):
+        reg[key] = Exempt(
+            "records the job's outcome, reports and identities and decides nothing; the verdict is "
+            "scripts/check_obligations.py verify, proved by its self-test in ci.yml (check_backlog.py --self-test)"
         )
 
     # ── deploy.yml ───────────────────────────────────────────────────────────

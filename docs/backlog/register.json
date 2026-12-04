@@ -10559,12 +10559,16 @@
   "severity_source": "P1 (outside review R-016)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "scripts/lib/required_coverage.py",
     "anchor": "passed in no leg on"
+   },
+   {
+    "path": "scripts/check_obligations.py",
+    "anchor": "def verify_one("
    }
   ],
   "sources": [
@@ -10572,15 +10576,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "6fbf93f7",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "check_obligations self-test and --check, check_backlog self-test and check; 15 hand mutants of the verifier, all killed"
   },
-  "note": "required_coverage.py checks each register row's closing test by exact binary and full path (test_identity.py), on the platforms its cfg allows, in check_leg_reports. check_backlog checks PostgreSQL closing tests against run_postgres_suites and accounts for [profile.mutation] exclusions. Negative fixtures cover another module, another binary, a suffix, another package and platform absences. Commits: 2ecbb9f5, 6fbf93f7. Local evidence: Removing B-30's closing test passed before (0 problems) and fails after; self-tests check_leg_reports 36/36, check_backlog 21/21; all 76 closing tests resolved against a real nextest list of 8613. Hosted qualification: pending: the third-party peer (tck) job and PostgreSQL job results at a commit, with the pinned peer's identity captured. Decision owed: Confirm the non-gate reasons in EXCLUDED as approved non-gates.",
+  "note": "required_coverage.py checks each register row's closing test by exact binary and full path (test_identity.py), on the platforms its cfg allows, in check_leg_reports. check_backlog checks PostgreSQL closing tests against run_postgres_suites and accounts for [profile.mutation] exclusions. Negative fixtures cover another module, another binary, a suffix, another package and platform absences. Commits: 2ecbb9f5, 6fbf93f7. Local evidence: Removing B-30's closing test passed before (0 problems) and fails after; self-tests check_leg_reports 36/36, check_backlog 21/21; all 76 closing tests resolved against a real nextest list of 8613. Hosted qualification: pending: the third-party peer (tck) job and PostgreSQL job results at a commit, with the pinned peer's identity captured. Decision owed: Confirm the non-gate reasons in EXCLUDED as approved non-gates. X4-16 owner decision (2026-12-03), implemented 2026-12-04: the non-gate entries of EXCLUDED are approved non-gates (recorded at EXCLUDED). Each job entry is an obligation in scripts/check_obligations.py (soak: soak.yml job soak; third-party-peer: tck.yml job third-party-peer), verified separately from the other gates. Each job now records under if: always() what it ran (scripts/ci/record_obligation.py: head, run, job, outcome, JUnit reports, the peer's installed version and its requirements file's SHA-256, PostgreSQL's server_version_num, the soak's mode variables) and uploads it as obligation-NAME; the soak moved from cargo test to nextest (profile obligation, no per-test kill) for the JUnit report. check_obligations.py verify --evidence DIR --head SHA (after fetch) says VERIFIED only from those records: a job absent or skipped (no record), cancelled or failed, another head, workflow or job, a required test missing, skipped, failed or reported twice (the same count with another id), the peer at another version or from another requirements file, no PostgreSQL server (the wrong database mode) or a soak mode turned off are each INCOMPLETE. check_backlog.py runs the static half (every EXCLUDED job entry is an obligation naming its test; the job records and uploads under always()) and the self-test (15 verify fixtures, 6 static).",
   "verification": "executed",
   "scope": "Checker derives expected commands from workflow and compares run identity to a listing with same command; if both omit an invariant, it can still pass. This is not a flaw in identity equality itself. Mutation profile has explicit exclusions (including live third-party peer). Maintainer approved that exclusion only if peer test runs elsewhere and is accounted for. The checker cannot by itself prove that.",
   "acceptance": "Negative fixtures: remove a required test from both list and report; remove required leg; use wrong toolchain, DB mode, empty selection, substitute same count/different IDs, duplicate ID, skipped required peer, job absent/cancelled. Required assurance must fail or report incomplete, not green. Independently run third-party peer job with pinned peer and capture identity. All previous valid nextest identity tests still pass.",
-  "remains": "No fixtures for job absent/cancelled, a skipped required peer, or the wrong DB mode. Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced. No independent run of the third-party peer job with its pinned identity."
+  "remains": "Not run hosted: no soak or third-party-peer record exists yet, so neither obligation is VERIFIED at any commit; check_obligations.py fetch has not run against GitHub. psql on the hosted runner is assumed, not checked; without it the soak records no server and verifies INCOMPLETE (fail closed). Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced."
  },
  {
   "id": "X4-17",

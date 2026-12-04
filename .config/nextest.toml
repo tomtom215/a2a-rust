@@ -136,3 +136,16 @@ failure-output = "immediate-final"
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# ── Obligations ─────────────────────────────────────────────────────────────
+#
+# The soak job (soak.yml) runs for as long as it is asked to, up to 1800 s
+# nightly, so nothing here ends a slow test; the job's own timeout bounds it.
+# Its JUnit report is the record of what ran, which
+# scripts/check_obligations.py verifies for an exact head (X4-16).
+[profile.obligation]
+slow-timeout = { period = "60s" }
+fail-fast = false
+
+[profile.obligation.junit]
+path = "junit.xml"
