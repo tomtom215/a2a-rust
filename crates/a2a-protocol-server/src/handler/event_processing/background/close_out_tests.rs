@@ -284,10 +284,10 @@ async fn a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed
     let f = super::tests::Fixture::with_outbox(TaskState::Canceled, configs).await;
     let id = TaskId::new("t");
     let mut run = f.processor(&id);
-    let ((), owed) = crate::handler::event_processing::owing_ending(async {
+    let ((), owed) = Box::pin(crate::handler::event_processing::owing_ending(async {
         run.handle(Ok(status(1, TaskState::Completed))).await;
         run.close_out().await;
-    })
+    }))
     .await;
     assert!(owed, "the adopted ending was not durably queued");
     assert_eq!(
