@@ -1344,11 +1344,33 @@ jobs:
       token: ${{ steps.allowance.outputs.token }}
       ceiling_minutes: ${{ steps.allowance.outputs.ceiling_minutes }}
     steps:
+      # A dispatch runs the code of the commit it names. Run in the default
+      # branch's cache scope, that code could save caches the default
+      # branch's own runs restore (CodeQL, cache poisoning, 2026-12-04). So
+      # a dispatch runs only on the pull request's own branch, at its head,
+      # and is refused here, before anything checks that head out; the
+      # aggregate's same check came after the shards had run it.
+      - name: Refuse a dispatch not on the pull request's branch at its head
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PR_HEAD: ${{ inputs.pr_head }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            echo "::error::dispatched on ${DEFAULT_BRANCH}: a pull request's shards run on its own branch, never in the default branch's cache scope."
+            exit 1
+          fi
+          if [ "$GITHUB_SHA" != "$PR_HEAD" ]; then
+            echo "::error::dispatched at ${GITHUB_SHA}, not the pull request's head ${PR_HEAD}. Dispatch on the pull request's branch at that head."
+            exit 1
+          fi
       # The pull request's own head, not the merge ref GitHub recomputes when
-      # the base moves.
+      # the base moves. A dispatch's is its own commit, which the step above
+      # made the pull request's head.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0 # full history for the merge base
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -1518,7 +1540,10 @@ jobs:
       # The plan's head, by SHA: the commit the manifest lists mutants of.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.mutants-incremental-plan.outputs.head }}
+          # The plan job's own checkout, which its first step made the pull
+          # request's head on a dispatch; "Bind this shard to the plan" below
+          # refuses any other commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Download the plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1917,12 +1942,18 @@ jobs:
           pattern: mutation-report-incremental-shard-*
           path: shards/
       # The earlier parts' reports, from the runs the dispatch names; which of
-      # them count is decided by resume.py below, by the plan's digest.
+      # them count is decided by resume.py below, by the plan's digest. A
+      # report's identity is written by the shard that made it, and the
+      # plan's digest is a public output, so a run is taken only when it is
+      # this workflow, dispatched in this repository at this run's own head
+      # (the same workflow definition and code as this run) and finished;
+      # any other is refused before anything of it is downloaded.
       - name: Download earlier parts' shard reports
         if: inputs.earlier_runs != ''
         env:
           GH_TOKEN: ${{ github.token }}
           EARLIER: ${{ inputs.earlier_runs }}
+          WORKFLOW_PATH: .github/workflows/mutants.yml
         # An entry that is not RUN_ID[=crate:k,...] is skipped here and
         # refused by the gate below.
         run: |
@@ -1930,6 +1961,17 @@ jobs:
           for spec in $EARLIER; do
             [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]] || continue
             run=${spec%%=*}
+            if [ "$run" = "$GITHUB_RUN_ID" ]; then
+              echo "::error::earlier_runs names this run (${run})."
+              exit 1
+            fi
+            got=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" \
+              --jq '[.repository.full_name, .path, .event, .head_sha, .status] | join(" ")')
+            want="${GITHUB_REPOSITORY} ${WORKFLOW_PATH} workflow_dispatch ${GITHUB_SHA} completed"
+            if [ "$got" != "$want" ]; then
+              echo "::error::earlier run ${run} is '${got}', not '${want}': its reports are not this plan's evidence."
+              exit 1
+            fi
             gh run download "$run" --repo "$GITHUB_REPOSITORY" -p 'mutation-report-incremental-shard-*' -D "earlier/$run"
           done
 

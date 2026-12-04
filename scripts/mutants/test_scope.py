@@ -214,6 +214,7 @@ def context(repo: Repo, labels: tuple[str, ...] = ("mutation-test",), scope: str
             # A pull request event: its own head and base, no dispatch input.
             "github.event.pull_request.base.sha || inputs.pr_base": repo.base,
             "github.event.pull_request.head.sha || inputs.pr_head": repo.head, "inputs.authorize": "",
+            "github.event.pull_request.head.sha || github.sha": repo.head,
             "inputs.shards": "",
             "contains(github.event.pull_request.labels.*.name, 'mutation-test')": has("mutation-test")}
 
@@ -308,12 +309,17 @@ def check_scope(root: Path, tmp: Path, failures: list[str]) -> None:
         failures.append(f"scope, the retired --justified: wanted refused (exit 2), got {r.returncode}: {r.stderr[-300:]}")
 
 
+def checkout_step(root: Path, job: str) -> dict:
+    """The job's first `actions/checkout` step (a guard may come before it)."""
+    return next(s for s in steps(root, job) if str(s.get("uses", "")).startswith("actions/checkout@"))
+
+
 def check_shards(root: Path, tmp: Path, failures: list[str]) -> None:
     repo = Repo(tmp / "shards", root, ADD)
     ctx = context(repo)
     git(repo.path, "checkout", "-q", "--detach", repo.merge_ref())  # what the plan job's default checkout is
     plan_raw = step(root, "mutants-incremental-plan", "List the mutants the diff selects, and plan the shards")
-    checkout = steps(root, "mutants-incremental-plan")[0].get("with", {}).get("ref")
+    checkout = (checkout_step(root, "mutants-incremental-plan").get("with") or {}).get("ref")
     if checkout:
         git(repo.path, "checkout", "-q", "--detach", ctx[checkout.strip("${} ")])
     code, out, outputs = run_step(plan_raw, ctx, repo.path)
@@ -329,7 +335,10 @@ def check_shards(root: Path, tmp: Path, failures: list[str]) -> None:
     ctx.update({f"needs.mutants-incremental-plan.outputs.{k}": v for k, v in outputs.items()})
     ctx.update({"matrix.crate": CRATE, "matrix.shard": "0", "matrix.of": "1",
                 "github.base_ref": "main", "github.event.pull_request.base.sha": repo.base})
-    shard_ref = (steps(root, "mutants-incremental-shard")[0].get("with") or {}).get("ref")
+    shard_ref = (checkout_step(root, "mutants-incremental-shard").get("with") or {}).get("ref")
+    # A pull request event: the shard checks out the plan's head.
+    ctx["github.event_name == 'workflow_dispatch' && github.sha || needs.mutants-incremental-plan.outputs.head"] = \
+        ctx["needs.mutants-incremental-plan.outputs.head"]
 
     def shard_steps(at: str) -> tuple[int, str, str]:
         """Run the shard's steps before cargo-mutants builds anything, at

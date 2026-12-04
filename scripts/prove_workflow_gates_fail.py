@@ -1540,6 +1540,59 @@ def build_registry() -> dict[str, Probe | Exempt]:
                    "the plan has not"),
         ],
     )
+    # A dispatch runs the commit it names; it is refused before that commit
+    # is checked out unless it runs on the pull request's own branch at that
+    # head, outside the default branch's cache scope (CodeQL, 2026-12-04).
+    dispatch_head = "a" * 40
+    on_branch = {"inputs.pr_head": dispatch_head, "github.ref_name": "feature",
+                 "github.event.repository.default_branch": "main"}
+    reg["mutants.yml::mutants-incremental-plan::Refuse a dispatch not on the pull request's branch at its head"] = Probe(
+        healthy=lambda d: {"__env__": {"GITHUB_SHA": dispatch_head}},
+        defects=[
+            Defect("a dispatch on the default branch, at the head it names",
+                   lambda d: {"github.ref_name": "main", "__env__": {"GITHUB_SHA": dispatch_head}},
+                   "never in the default branch's cache scope"),
+            Defect("a dispatch on the branch at another commit",
+                   lambda d: {"__env__": {"GITHUB_SHA": "b" * 40}},
+                   "not the pull request's head"),
+        ],
+        context=on_branch,
+    )
+    # An earlier part's reports are taken only from a run of this workflow,
+    # dispatched in this repository at this run's head, and finished: the
+    # reports' own identity is written by whoever made them (CodeQL review,
+    # 2026-12-04). `gh` answers the runs API as GitHub would.
+    def earlier_run(answer: str, runs: str = "123") -> Setup:
+        def setup(d: Path) -> dict:
+            bin_dir = d / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text('#!/usr/bin/env bash\n'
+                          'if [ "$1" = api ]; then printf "%s\\n" "$FAKE_RUN"; exit 0; fi\n'
+                          'if [ "$1 $2" = "run download" ]; then mkdir -p "${@: -1}"; exit 0; fi\n'
+                          'exit 2\n')
+            gh.chmod(0o755)
+            return {"inputs.earlier_runs": runs, "github.token": "unused", "__cwd__": str(d),
+                    "__env__": {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_RUN": answer,
+                                "GITHUB_SHA": "c" * 40, "GITHUB_RUN_ID": "999", "GITHUB_REPOSITORY": "owner/repo"}}
+        return setup
+
+    good_run = f"owner/repo .github/workflows/mutants.yml workflow_dispatch {'c' * 40} completed"
+    reg["mutants.yml::mutants-incremental::Download earlier parts' shard reports"] = Probe(
+        healthy=earlier_run(good_run),
+        defects=[
+            Defect("a run of another workflow file", earlier_run(good_run.replace("mutants.yml", "forged.yml")),
+                   "not this plan's evidence"),
+            Defect("a run at another commit", earlier_run(good_run.replace("c" * 40, "d" * 40)),
+                   "not this plan's evidence"),
+            Defect("a run of another event", earlier_run(good_run.replace("workflow_dispatch", "push")),
+                   "not this plan's evidence"),
+            Defect("a run still in progress", earlier_run(good_run.replace("completed", "in_progress")),
+                   "not this plan's evidence"),
+            Defect("this run named as its own earlier part", earlier_run(good_run, runs="999"),
+                   "names this run"),
+        ],
+    )
     reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
         healthy=lambda d: sealed_plan(d),
         defects=[
