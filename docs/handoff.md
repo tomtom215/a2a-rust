@@ -44,6 +44,12 @@ acceptance still asks. Not this file. What is kept where is
     instead of withdrawing it, since a stored status is not evidence that a turn runs (tested on the in-memory,
     SQLite and PostgreSQL stores with two replicas); the background processor's own endings told through the same
     step, and, with no outbox, an ending whose log append fails still sent to its webhooks (ADR 0037 decision 12);
+  - DurableProduction refuses a handler without turn claims, or with claims that are not persistent or do not
+    serve the reaper, the prerequisites of the recovery the profile claims; a CancelTask killed with SIGKILL at each
+    point of its ending is finished by another process (X4-37, ADR 0037 decision 13);
+  - a dispatch of one shard unpacks its lone report flat, which the aggregate gathered as none (seen in hosted pilot
+    run 47418501886); `resume.py` now takes it, with zero-, one- and several-report self-test cases (X4-14); and a
+    hosted shard's coloured build logs, which made the account refuse every unviable mutant, are read as text;
   - the handler in no module cycle with what it uses (ENG-07 step 6, X4-37), with no public API change
     (`cargo-semver-checks`), the SLIMRPC binding built and tested against it, and access to the handler's fields
     from outside it reviewed by compilation (E11);
@@ -61,7 +67,8 @@ acceptance still asks. Not this file. What is kept where is
   evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
   commit messages.
 - **Not verified here:**
-  - every workflow on GitHub, macOS and Windows, and the MSRV leg;
+  - every workflow on GitHub at any head after 70dc2e16 (at 70dc2e16 every workflow passed but Mutation Testing,
+    whose pilot is X4-14's), macOS and Windows, and the MSRV leg;
   - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
   - hosted soak and third-party-peer records (X4-16);
   - the live-model and readiness-bar tests;
@@ -73,8 +80,10 @@ acceptance still asks. Not this file. What is kept where is
 
 ### First, next
 
-1. The hosted run of the draft pull request: CI on every platform, then the `mutation-test` plan. Whether and when to
-   dispatch its shards is the maintainer's call. It owes the measurements X4-14, X4-15 and X4-34 wait on, the hosted
+1. The hosted mutation pilot at 70dc2e16 ran and concluded INCOMPLETE (X4-14 has its runs, cost and outcomes; the
+   evidence is that head's only). A server shard of the plan's size needs about 300 minutes at the observed cost
+   against a 180-minute job timeout, so the plan's server sizing has to be resolved before any further shard is
+   requested; dispatching is the maintainer's call. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
@@ -84,9 +93,12 @@ acceptance still asks. Not this file. What is kept where is
    the maintainer's act: RELEASING.md gives the order.
 3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
    requirement, each qualified separately.
-4. ENG-07 step 4's remainder (X4-37): the status and outbox rows in one transaction where both stores share a
-   database. The processor's queued terminal events and `supersede` stay outside `Ending`, for the reasons ADR 0037
-   decision 12 gives.
+4. ENG-07 step 4 (X4-37): the owner accepted the recoverable reservation protocol in place of a same-database
+   transaction, provided its guarantees hold. DurableProduction now requires persistent turn claims that serve the
+   reaper, and a CancelTask whose process is killed is finished by another process on SQLite and PostgreSQL 16 (ADR
+   0037 decision 13). Outstanding: PostgreSQL turn claims opened without a task store (`serves_the_reaper()`
+   should answer false; not tested), step 6's call graph and touchpoint count, a mixed-version fleet. Delivery stays
+   at least once; the derived delivery id is not exactly-once delivery.
 5. What each X4 row's `remains` still asks, and the program's packages ready to start
    (`python3 docs/program/tools/plan_check.py . --next`).
 6. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
