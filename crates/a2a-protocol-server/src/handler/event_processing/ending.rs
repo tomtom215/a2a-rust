@@ -84,8 +84,10 @@ pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult
 /// 2. The caller writes the status and gives the result to
 ///    [`written`](Self::written), which reads it back (`ending_written`) and
 ///    removes the rows when the write certainly did not land.
-/// 3. [`tell`](Self::tell) arms them and appends the ending to the log, or
-///    [`withdraw`](Self::withdraw) removes them when someone else tells it.
+/// 3. [`tell`](Self::tell) arms them and appends the ending to the log,
+///    [`withdraw`](Self::withdraw) removes them when a turn known to run
+///    tells it, or [`leave`](Self::leave) keeps them for the worker when one
+///    may or may not.
 ///
 /// The failure windows, and what recovers each:
 /// - a stop between 1 and 2, or after a write whose outcome is unknown: the
@@ -177,11 +179,28 @@ impl<'a> Ending<'a> {
     }
 
     /// The status is stored and a running turn tells it: the rows reserved
-    /// here are removed, so its webhooks hear it once.
+    /// here are removed, so its webhooks hear it once. Only for a turn known
+    /// to run (one in this process, or a live claim's): see
+    /// [`leave`](Self::leave) otherwise.
     pub async fn withdraw(self) {
         if let Some(reserved) = self.reserved {
             Box::pin(reserved.release_now()).await;
         }
+    }
+
+    /// The status is stored, and whether a turn tells it is not known: nothing
+    /// shows that one runs (a stored `working` status does not; its process
+    /// may be gone), and nothing else records that the ending is owed. The
+    /// rows stay reserved. Once their hold runs out any replica's worker arms
+    /// them, the task being stored in the ending's state (`ending_verdict`).
+    /// A turn that does tell the ending records it under the same delivery
+    /// ids, which are derived from the ending (`delivery_ids`), and the outbox
+    /// keeps one row per id, so its webhooks hear it once either way. Its
+    /// cost: they hear it when the hold runs out, not sooner, and the log has
+    /// it only if a turn appends it.
+    pub fn leave(self) {
+        let Self { reserved, .. } = self;
+        drop(reserved);
     }
 }
 

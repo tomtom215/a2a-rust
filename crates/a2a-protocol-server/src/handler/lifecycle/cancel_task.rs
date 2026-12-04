@@ -289,6 +289,16 @@ impl RequestHandler {
                         };
                         if unattended && final_task.status.state == TaskState::Canceled {
                             self.announce_cancel(&final_task, marker, ending).await;
+                        } else if remote == Some(RemoteTurn::Unknown)
+                            && final_task.status.state == TaskState::Canceled
+                        {
+                            // Neither unattended nor known to be attended: no
+                            // claim says a turn runs, and a stored `working`
+                            // status is not one. The rows are left for the
+                            // worker, which arms them as stored; a turn that
+                            // also tells the ending adds no second delivery.
+                            ending.leave();
+                            self.drop_marker(marker).await;
                         } else {
                             ending.withdraw().await;
                             self.drop_marker(marker).await;

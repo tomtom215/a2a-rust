@@ -232,18 +232,25 @@ async fn a_cancel_stopped_after_its_write_leaves_its_ending_reserved() {
 }
 
 /// A `working` task without turn claims may be running on another replica,
-/// whose processor tells its ending: the rows this cancel reserved are
-/// removed, so its webhooks hear it once.
+/// or on none: its process may be gone, and its stored status does not say.
+/// The cancel's rows are left for the worker, which arms them from the stored
+/// state; until 2026-12-04 they were withdrawn, and with no turn to tell the
+/// ending its webhooks never heard it.
 #[tokio::test]
-async fn a_cancel_a_turn_tells_withdraws_its_reservation() {
+async fn a_claim_free_cancel_of_a_working_task_leaves_its_ending_to_the_worker() {
     let (store, outbox, handler) = rig(TaskState::Working, Write::Lands).await;
     let task = handler
         .on_cancel_task(CancelTaskParams::new("t".to_owned()), None)
         .await
         .expect("cancelable");
     assert_eq!(task.status.state, TaskState::Canceled);
-    assert_eq!(held(&outbox).await, 0, "withdrawn");
-    assert_eq!(outbox.pending().await.expect("pending"), 0, "and not armed");
+    assert_eq!(held(&outbox).await, 1, "left reserved, not withdrawn");
+    // `pending` counts every row, reserved or armed: the ending's one.
+    assert_eq!(outbox.pending().await.expect("pending"), 1);
+    // No turn tells it: the worker settles the rows from the stored state.
+    assert_eq!(handler.push_lanes.settle_task(&TaskId::new("t")).await, 1);
+    assert_eq!(held(&outbox).await, 0, "armed");
+    assert_eq!(outbox.pending().await.expect("pending"), 1, "one delivery");
     let _ = store;
 }
 
@@ -267,3 +274,6 @@ async fn a_cancel_whose_write_did_not_land_removes_its_reservation() {
         assert_eq!(outbox.pending().await.expect("pending"), 0, "and not armed");
     }
 }
+
+#[path = "cancel_reserved_replica_tests.rs"]
+mod replica;

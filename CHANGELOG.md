@@ -422,6 +422,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A claim-free `CancelTask` of a `working` task no longer drops its ending's
+  deliveries** (ENG-07 step 4). Without turn claims, a cancel counted a task
+  stored as `working` as attended by a turn that would tell its ending, and
+  removed the deliveries it had reserved. A stored `working` status is not
+  evidence that any process runs the task: when none did, its webhooks never
+  heard that it was canceled. The cancel now leaves the reservation for the
+  outbox worker, which arms it once its hold runs out, the task being stored as
+  canceled; a turn that does tell the ending records it under the same delivery
+  ids, so its webhooks hear it once. A cancel that knows a turn runs (in this
+  process, or a live claim) is unchanged.
 - **A task ended outside a turn has its webhooks' ending reserved before its
   status is written** (ENG-07 step 4). `CancelTask` of a task no turn runs,
   and the claim reaper's abandoned, lapsed-lease and halted passes, wrote the

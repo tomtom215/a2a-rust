@@ -321,8 +321,14 @@ pair of stores.
     `ending::Ending`. It reserves before the status write; removes the rows when
     the write certainly did not land (not ended, or refused by the terminal-state
     rule or the claim's fence); leaves them for the worker's `ending_verdict` when
-    the outcome is unknown; and arms them before the log append. A cancel whose
-    ending a running turn tells withdraws its rows. These paths used to record
+    the outcome is unknown; and arms them before the log append. A cancel
+    withdraws its rows only when a turn is known to run: in this process, or one
+    a live claim names. Without that evidence (no claim store, and a task stored
+    `working`, whose process may be gone) it leaves them for the worker, which
+    arms them from the stored state; a turn that does tell the ending records it
+    under the same delivery ids, derived from the ending, so its webhooks hear it
+    once, after the hold (2026-12-04; until then such a cancel withdrew them and,
+    with no turn running, nothing told the ending). These paths used to record
     after the write, so a stop in between left an ended task whose webhooks were
     never told unless a turn claim kept the ending owed. The reaper's completion
     of an ending another writer stored (`complete_ending`) still records after the
