@@ -39,7 +39,16 @@ acceptance still asks. Not this file. What is kept where is
     replay and at claim, on SQLite and PostgreSQL (X4-13);
   - scope exceptions bound to the exact head, base, diff and plan (X4-35); a plan over the hosted allowance runs as
     separately authorized parts, gathered and accounted as one plan (X4-14, X4-35; built, not run hosted);
-  - `ends_turn` moved under `push`, out of the handler cycle (ENG-07 step 6, X4-37);
+  - every ending written outside a turn reserved before its write, through one step, `Ending` (ENG-07 step 4,
+    X4-37); a claim-free cancel of a task stored `working` now leaves that reservation for the outbox worker
+    instead of withdrawing it, since a stored status is not evidence that a turn runs (tested on the in-memory,
+    SQLite and PostgreSQL stores with two replicas);
+  - the handler in no module cycle with what it uses (ENG-07 step 6, X4-37), with no public API change
+    (`cargo-semver-checks`), the SLIMRPC binding built and tested against it, and access to the handler's fields
+    from outside it reviewed by compilation (E11);
+  - the SLIMRPC binding's manifest pinned to the one `curve25519-dalek` its RUSTSEC-2026-0620 guard mirrors, so a
+    dependent's own resolution is held as the lockfile holds the repository's (X4-26);
+  - the gate prover's aggregate-step fixture pinned to the run id its reports name, with a mismatched-run case;
   - the failures of PR 241's hosted CI at 6982f4f6 that were this branch's, each fixed from its job's log (commit
     0e5e0045; one comment on the PR lists them all);
   - soak and third-party-peer obligations verified from what the jobs ran (X4-16);
@@ -66,14 +75,17 @@ acceptance still asks. Not this file. What is kept where is
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13),
    the hosted mutation budget and resume (X4-14), and RUSTSEC-2026-0620 in the SLIMRPC binding's lockfile, which
-   has no upstream fix and fails its jobs (X4-26). Whether `main` requires the `Mutation Testing (incremental)`
+   has no upstream fix and fails its cargo-deny and OSV jobs; the build it affects is refused and the version pinned,
+   and the exception proposed in the row is not added (X4-26). Whether `main` requires the `Mutation Testing (incremental)`
    check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. Publishing `a2a-protocol-net`, and then server and client, is
    the maintainer's act: RELEASING.md gives the order.
 3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
    requirement, each qualified separately.
-4. What each X4 row's `remains` still asks, and the program's packages ready to start
+4. ENG-07 step 4's remainder (X4-37): the processor's own terminal and supersede paths through `Ending`, and the
+   status and outbox rows in one transaction where both stores share a database.
+5. What each X4 row's `remains` still asks, and the program's packages ready to start
    (`python3 docs/program/tools/plan_check.py . --next`).
-5. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
+6. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
    worked on, one build at a time, and ends with the copy discarded and the checkout unchanged by SHA-256 manifest.
 
 ### Environment facts that still hold
