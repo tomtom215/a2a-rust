@@ -39,10 +39,7 @@ async fn quota_on(
     configs: Arc<dyn PushConfigStore>,
     outbox: Arc<dyn PushOutbox>,
 ) {
-    assert_eq!(
-        outbox.quota(),
-        Some(OutboxQuota::new(1, 1 << 20).with_ending_headroom(1, 1 << 20))
-    );
+    assert_eq!(outbox.quota(), Some(quota()));
     configs
         .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
         .await
@@ -88,6 +85,12 @@ async fn quota_on(
         .unwrap();
     assert_eq!(stored_state(&tasks).await, TaskState::Completed);
     flaky.hold_claims.store(false, Ordering::SeqCst);
+    delivered_once(&mut seen).await;
+    stops.cancel();
+}
+
+/// Both events reach the webhook, in order, and nothing more does.
+async fn delivered_once(seen: &mut mpsc::UnboundedReceiver<Seen>) {
     let mut states = Vec::new();
     while states.len() < 2 {
         let got = tokio::time::timeout(Duration::from_secs(30), seen.recv())
@@ -102,7 +105,6 @@ async fn quota_on(
     );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(seen.try_recv().is_err(), "delivered more than once");
-    stops.cancel();
 }
 
 fn quota() -> OutboxQuota {
