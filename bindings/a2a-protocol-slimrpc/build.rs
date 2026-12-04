@@ -50,9 +50,10 @@ fn main() {
     };
     assert!(
         !rustsec_2026_0620::affected(&inputs),
-        "this build would compile curve25519-dalek 4.1.3's AVX-512 backend, which \
+        "this build would compile curve25519-dalek {}'s AVX-512 backend, which \
          RUSTSEC-2026-0620 affects: rustc {release} is a nightly and the target is \
          x86_64. Build with a stable rustc, or select the serial backend with \
-         RUSTFLAGS='--cfg curve25519_dalek_backend=\"serial\"'."
+         RUSTFLAGS='--cfg curve25519_dalek_backend=\"serial\"'.",
+        rustsec_2026_0620::MIRRORS,
     );
 }

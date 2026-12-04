@@ -17,7 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `curve25519-dalek` 4.1.3's AVX-512 backend, which needs a nightly `rustc`
   on `x86_64`, unless the serial or fiat backend is selected
   (`--cfg curve25519_dalek_backend="serial"`). A stable `rustc` builds as
-  before. No crate in the workspace depends on `curve25519-dalek`.
+  before. The binding's manifest pins `curve25519-dalek` to `=4.1.3`, the
+  version the guard mirrors, so a downstream project's own resolution cannot
+  pick another 4.x under it: the repository's builds are held by the lockfile,
+  a dependent's by the pin. No crate in the workspace depends on
+  `curve25519-dalek`.
 - **An idempotency key is bound to what the send that claimed it asked for**
   (X4-13). A send reusing a key and a message id with another body, other ids
   or metadata, or other accepted output modes or inline push config was

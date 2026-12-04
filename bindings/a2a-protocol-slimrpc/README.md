@@ -651,8 +651,11 @@ rather than the security control working.
 **Nightly compilers.** The SLIM stack reaches `curve25519-dalek` 4.1.3, whose
 AVX-512 backend RUSTSEC-2026-0620 affects. That backend compiles only on a
 nightly `rustc` for `x86_64`. This crate's build script refuses that
-configuration (`build/rustsec_2026_0620.rs`). On nightly, select the serial
-backend:
+configuration (`build/rustsec_2026_0620.rs`). That file mirrors 4.1.3's own
+build script, so the manifest pins `curve25519-dalek = "=4.1.3"`: a project
+that depends on this crate resolves that version too, or fails to resolve,
+rather than building another release the guard does not describe. On nightly,
+select the serial backend:
 
 ```sh
 RUSTFLAGS='--cfg curve25519_dalek_backend="serial"' cargo build

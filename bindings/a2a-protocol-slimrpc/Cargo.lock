@@ -110,6 +110,7 @@ dependencies = [
  "agntcy-slim-rpc",
  "agntcy-slim-service",
  "agntcy-slim-session",
+ "curve25519-dalek",
  "futures",
  "prost",
  "rcgen",

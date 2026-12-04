@@ -18,8 +18,15 @@
 //!
 //! Every package's build script sees the same `RUSTC`, `RUSTC_WRAPPER` and
 //! `CARGO_CFG_*` for one target, so this crate's build script reaches the same
-//! answer as curve25519-dalek's. The mirror is of 4.1.3 only: a test in this
-//! file fails when the lockfile holds another version.
+//! answer as curve25519-dalek's. The mirror is of [`MIRRORS`] only, in two
+//! places a build can take its version from: this repository's lockfile, which
+//! a test here reads, and every other resolution, a downstream crate's
+//! included, which this crate's manifest pins to `=` that version (a test here
+//! reads that too). A graph that needs another 4.x then fails to resolve rather
+//! than build with a backend selection this file does not mirror.
+
+/// The curve25519-dalek version whose `build.rs` this file mirrors.
+pub const MIRRORS: &str = "4.1.3";
 
 /// What this crate's build script reads, as curve25519-dalek's reads it.
 pub struct Inputs<'a> {
@@ -53,7 +60,7 @@ pub fn affected(inputs: &Inputs<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inputs, affected};
+    use super::{Inputs, MIRRORS, affected};
 
     fn on(release: &'static str) -> Inputs<'static> {
         Inputs {
@@ -127,6 +134,23 @@ mod tests {
     }
 
     #[test]
+    fn the_manifest_pins_the_version_this_mirrors() {
+        let manifest = include_str!("../Cargo.toml");
+        let pins: Vec<&str> = manifest
+            .lines()
+            .filter(|line| line.starts_with("curve25519-dalek "))
+            .collect();
+        assert_eq!(
+            pins,
+            [format!(
+                "curve25519-dalek = {{ version = \"={MIRRORS}\", default-features = false }}"
+            )],
+            "a downstream build resolves curve25519-dalek itself: the pin keeps it on the \
+             version build/rustsec_2026_0620.rs mirrors"
+        );
+    }
+
+    #[test]
     fn the_lockfile_holds_the_version_this_mirrors() {
         let lock = include_str!("../Cargo.lock");
         let versions: Vec<&str> = lock
@@ -136,7 +160,7 @@ mod tests {
             .collect();
         assert_eq!(
             versions,
-            ["4.1.3"],
+            [MIRRORS],
             "build/rustsec_2026_0620.rs mirrors curve25519-dalek 4.1.3's build script; \
              re-derive it, and the RUSTSEC-2026-0620 exception, for the version now locked"
         );
