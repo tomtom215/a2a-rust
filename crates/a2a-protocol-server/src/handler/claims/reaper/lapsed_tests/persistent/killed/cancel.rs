@@ -237,16 +237,23 @@ async fn a_killed_canceller_at(at: Point, url: &str) {
     tokio::task::spawn_blocking(move || kill_a_canceller_at(&child_url, &child_id, at))
         .await
         .unwrap();
-    let stored = stores
+    what_the_dead_process_left(&stores, &id, at).await;
+    another_process_finishes_it(&stores, &id, at).await;
+}
+
+/// The status as of the kill point, nothing logged, and, once the dead
+/// process's claim expires, that claim behind a finished task.
+async fn what_the_dead_process_left(stores: &Stores, id: &str, at: Point) {
+    let left = stores
         .tasks
-        .get(&TaskId::new(&id))
+        .get(&TaskId::new(id))
         .await
         .unwrap()
         .unwrap()
         .status
         .state;
     assert_eq!(
-        stored,
+        left,
         if at == Point::BeforeTerminal {
             TaskState::Working
         } else {
@@ -255,19 +262,22 @@ async fn a_killed_canceller_at(at: Point, url: &str) {
         "{at:?}: what the dead process stored"
     );
     assert!(
-        logged(&stores.tasks, &id).await.is_empty(),
+        logged(&stores.tasks, id).await.is_empty(),
         "{at:?}: nothing logged"
     );
     // The dead process's claim, neither renewed nor released, expires; behind
     // a finished task it records the ending owed.
     tokio::time::sleep(TTL + Duration::from_millis(200)).await;
     assert_eq!(
-        claimed(&stores.tasks, &id).await,
+        claimed(&stores.tasks, id).await,
         at != Point::BeforeTerminal,
         "{at:?}: the owed ending's claim"
     );
+}
 
-    // The survivor: another handler, its reaper and its outbox worker.
+/// The survivor: another handler, its reaper and its outbox worker, finish
+/// the ending the dead process owed, once.
+async fn another_process_finishes_it(stores: &Stores, id: &str, at: Point) {
     let ends = if at == Point::BeforeTerminal {
         TaskState::Failed
     } else {
@@ -276,35 +286,35 @@ async fn a_killed_canceller_at(at: Point, url: &str) {
     let sink = Arc::new(Sink::default());
     let survivor = handler(
         Arc::clone(&stores.tasks),
-        &stores,
+        stores,
         Arc::clone(&stores.outbox),
         &sink,
     );
     survivor.start_reaper();
     let deadline = tokio::time::Instant::now() + TTL * 10;
     loop {
-        let log = logged(&stores.tasks, &id).await;
+        let log = logged(&stores.tasks, id).await;
         assert!(log.len() <= 1, "{at:?}: one ending, not {log:?}");
         let delivered = !sink.0.lock().unwrap().is_empty();
         if log == [ends]
             && delivered
             && stores.outbox.pending().await.unwrap() == 0
-            && !claimed(&stores.tasks, &id).await
+            && !claimed(&stores.tasks, id).await
         {
             break;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
             "{at:?}: not recovered: log {log:?}, delivered {delivered}, claimed {}",
-            claimed(&stores.tasks, &id).await
+            claimed(&stores.tasks, id).await
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // A further pass of the reaper and the worker adds nothing.
     tokio::time::sleep(TTL + Duration::from_secs(1)).await;
-    assert_eq!(logged(&stores.tasks, &id).await, [ends], "{at:?}");
-    let stored = stores.tasks.get(&TaskId::new(&id)).await.unwrap().unwrap();
-    assert_eq!(stored.status.state, ends, "{at:?}");
+    assert_eq!(logged(&stores.tasks, id).await, [ends], "{at:?}");
+    let finished = stores.tasks.get(&TaskId::new(id)).await.unwrap().unwrap();
+    assert_eq!(finished.status.state, ends, "{at:?}");
     let sent = sink.0.lock().unwrap().clone();
     assert!(
         sent.iter().all(|(event, _)| matches!(
