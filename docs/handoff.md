@@ -19,42 +19,53 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-12-03: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
-R-037) worked through. No pull request and no hosted CI run.** Start at [`CLAUDE.md`](../CLAUDE.md), then
-[`program/README.md`](program/README.md) §6. Where each finding stands is register row `X4-N` for R-0*N*
-([`backlog/register.json`](backlog/register.json), `python3 scripts/check_backlog.py`): each row keeps the finding's
-failure text (`scope`) and acceptance text (`acceptance`) verbatim, its commits, and in `remains` what its acceptance
-still asks. Not this file.
+**2026-12-04: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
+R-037) and the owner's decisions of 2026-12-03 on it worked through to a qualified checkpoint. Not complete, not
+merged, nothing published.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6.
+Where each finding stands is register row `X4-N` for R-0*N*: `python3 scripts/check_backlog.py --show X4-N`. Each row
+keeps the finding's failure text (`scope`) and acceptance text (`acceptance`), its commits, and in `remains` what its
+acceptance still asks. Not this file. What is kept where is
+[`program/evidence/13-assurance-authorities.md`](program/evidence/13-assurance-authorities.md).
 
-- **Done in this round, each commit's message carrying its failing-first evidence and mutants:** the evidence gates the
-  review found accepting empty, stale, other-platform or unviable evidence; the SSE parser's bounds and linear drain;
-  the stream cursor; delegated budgets; cancel and its hook; the after-acceptance signal; owed endings; leases fenced by
-  the claim; the push bound under DurableProduction; reservation before store; what a persistence failure does (X-10:
-  an update the store did not take stops the run and fails the task, an ending not stored is left owed); one
-  outbound-HTTP crate, `a2a-protocol-net`, for client and server (the copy check retired); one immutable mutation plan
-  per base and head; tests that accepted any outcome made to assert the contract; the server's upward dependency
-  cycles removed and the rest reviewed ([`program/evidence/11-complexity.md`](program/evidence/11-complexity.md)).
-- **Verification of record:** the default-tier preflight on the commit that last changed this file; its verdict is
-  `target/preflight/verdict.json` of that run, and the final report of the session names it. Per change, the commit
-  messages.
-- **Not verified here:** every workflow on GitHub; macOS and Windows; `cargo-semver-checks`, `cargo-hack` and
-  `cargo-deny` (not installed in the session image); the live-model, soak and readiness-bar tests (they need a model
-  server or a release build alone on the machine); PostgreSQL other than 16.
-- **Unverified on GitHub:** the commits carry the maintainer's author and one `Signed-off-by`, added by
-  `scripts/commit.sh` under the maintainer's rule in `CLAUDE.md`; they are not cryptographically signed. That the
-  sign-off certifies the change is the maintainer's to confirm.
+- **Done since 2026-12-03, each commit's message carrying its failing-first evidence and mutants:**
+  - leases fenced by claim-store identity, not by a table's existence (X4-32);
+  - cancel admission qualified at the interceptor boundary (X4-11);
+  - a hard per-tenant push-outbox quota, refused not dropped (X4-4);
+  - a killed processor's obligations recovered by another process (X4-5);
+  - idempotency keys bound to an immutable request fingerprint that includes the authorization scope, checked at
+    replay and at claim, on SQLite and PostgreSQL (X4-13);
+  - scope exceptions bound to the exact head, base, diff and plan (X4-35);
+  - soak and third-party-peer obligations verified from what the jobs ran (X4-16);
+  - frozen evidence held to its digests, and one place for each kind of state (X4-18);
+  - the five-crate publication order, with packaging, features, SemVer and advisories checked (X4-26).
+- **Verification of record:** the default-tier preflight whose sealed record names the pushed head, and that head's
+  evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
+  commit messages.
+- **Not verified here:**
+  - every workflow on GitHub, macOS and Windows, and the MSRV leg;
+  - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
+  - hosted soak and third-party-peer records (X4-16);
+  - the live-model and readiness-bar tests;
+  - PostgreSQL other than 16;
+  - a mixed-version fleet.
+- **The commits' authorship:** each carries the maintainer as author and one `Signed-off-by`, added by
+  `scripts/commit.sh` under the maintainer's rule in `CLAUDE.md`. They are not cryptographically signed. That a
+  sign-off certifies the change is the maintainer's to confirm; the DCO format check is not that certification.
 
 ### First, next
 
-1. The maintainer's decisions the register names (`needs_decision`): publishing `a2a-protocol-net` (X4-26; until it
-   is published, client and server cannot be); the outbox quota under DurableProduction (X4-4, ENG07-D17); the stall
-   on an outbox outage (X4-5, ENG07-D13); the cancel hook's contract (X4-11); a request fingerprint for idempotency
-   keys (X4-13); mutation budgets and resume (X4-14), the label policy and head or merge ref (X4-35); the EXCLUDED
-   reasons (X4-16); lease defaults and rollout (X4-32, ENG07-D16); retiring assurance volume (X4-18).
-2. A hosted run of the branch: a pull request with the `mutation-test` label, or a dispatched `ci.yml`. It owes the
-   measurements X4-14, X4-15 and X4-34 wait on, and X4-1's evidence manifest at the final SHA.
-3. `pin-project-lite` 0.2.18 in `Cargo.lock` is yanked (also on `origin/main`): update it.
-4. The shutdown refusal's two codes (X4-37's remains), then ENG-07 steps 4 and 6 to their end.
+1. The hosted run of the draft pull request: CI on every platform, then the `mutation-test` plan. Whether and when to
+   dispatch its shards is the maintainer's call. It owes the measurements X4-14, X4-15 and X4-34 wait on, the hosted
+   obligation records of X4-16, and X4-1's manifest checked at the final SHA.
+2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13),
+   and the hosted mutation budget and resume (X4-14). Publishing `a2a-protocol-net`, and then server and client, is
+   the maintainer's act: RELEASING.md gives the order.
+3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
+   requirement, each qualified separately.
+4. What each X4 row's `remains` still asks, and the program's packages ready to start
+   (`python3 docs/program/tools/plan_check.py . --next`).
+5. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
+   worked on, one build at a time, and ends with the copy discarded and the checkout unchanged by SHA-256 manifest.
 
 ### Environment facts that still hold
 
@@ -69,7 +80,7 @@ PostgreSQL 16 starts with `pg_ctlcluster 16 main start`; its `postgres` user the
 "psql -c \"ALTER USER postgres PASSWORD 'postgres'\""` once; this image has `ssl = on`, so set `PGSSLMODE=disable` (the
 `statement_count` test now refuses TLS by name). A server mutation worker builds its own copy of the tree (about 17 GB):
 with `--jobs 2`, free about 40 GB first (`rm -rf target/debug/{deps,build,incremental}`), or use one job. Build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
-CARGO_PROFILE_TEST_DEBUG=0`. The spec ledger cites `CHANGELOG.md` by heading since FND-02, so a changelog entry no longer
+CARGO_PROFILE_TEST_DEBUG=0`. `cargo-deny`, `cargo-hack` and `cargo-semver-checks` are not in the image; `cargo install --locked` them (the versions X4-26 names). The spec ledger cites `CHANGELOG.md` by heading since FND-02, so a changelog entry no longer
 moves a citation; `scripts/preflight.sh --quick` runs the build-free gates in seconds. `git stash` refuses to run while an
 intent-to-add entry (`git add -N`) is in the index, and says only "not uptodate. Cannot merge": unstage it first. Never set
 `CARGO_TARGET_DIR` for a `cargo mutants --jobs 2` run: both workers then build in one directory, block on its lock, and each
