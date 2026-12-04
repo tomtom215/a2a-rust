@@ -209,13 +209,18 @@ async fn record_with_ids(
             outboxed.wake.notify_one();
             Recorded::Durable
         }
-        Err(_err) => {
+        Err(err) => {
             trace_warn!(
                 task_id = %task_id,
-                error = %_err,
+                error = %err,
                 "the push outbox did not take these deliveries; delivering them from memory"
             );
             super::from_memory::deliver(lanes, task_id, &configs, &unrecorded).await;
+            // No room will be made for them (X4-4): not recorded again.
+            if crate::push::is_outbox_oversized(&err) {
+                lanes.metrics.on_push_delivery(push_outcome::OVERSIZED);
+                return Recorded::FromMemory;
+            }
             if keep {
                 return super::from_memory::record_until_taken(
                     lanes, outboxed, task_id, unrecorded,

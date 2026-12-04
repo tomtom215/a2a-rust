@@ -18,6 +18,7 @@ use crate::error::{ServerError, ServerResult};
 pub type CollectedEvents = crate::streaming::event_queue::PersistenceRx;
 
 use super::super::RequestHandler;
+use super::end_status;
 
 // ── &self methods (sync mode) ───────────────────────────────────────────────
 
@@ -493,6 +494,35 @@ impl SyncCollector {
             .map(|entry| entry.token.clone())
     }
 
+    /// The answer to a send whose event's reservation, under
+    /// `DurableProduction`, leaves the event not stored, if it does.
+    ///
+    /// Shut down before the outbox took the event's rows (R-005): the send was
+    /// accepted (its task exists), so a failure after acceptance, not the
+    /// refusal before work that tells a caller to send again. Rows the outbox
+    /// will never take (X4-4): the run stops, the task is failed, and the
+    /// caller is answered with the outbox's refusal.
+    async fn not_stored(
+        &self,
+        reservation: Option<&super::background::Reservation>,
+        task_id: &TaskId,
+        state: &mut CollectState,
+    ) -> Option<ServerError> {
+        if reservation.is_some_and(super::background::Reservation::refused) {
+            return Some(ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::internal(
+                    crate::handler::shutdown::SHUT_DOWN_AFTER_ACCEPTANCE,
+                ),
+            ));
+        }
+        let refusal = reservation
+            .and_then(super::background::Reservation::oversized)?
+            .clone();
+        self.stop_unstored(task_id, state, &end_status::FailReason::PushOversized)
+            .await;
+        Some(ServerError::Protocol(refusal))
+    }
+
     /// [`process_event`](Self::process_event), with a store refusal handled
     /// as [`unless_superseded`](Self::unless_superseded) describes.
     async fn fold(
@@ -523,19 +553,8 @@ impl SyncCollector {
             (Ok(queued), Some(_)) => self.push_lanes.reserve(task_id, seq, &queued.event).await,
             _ => None,
         };
-        // Under `DurableProduction`, shut down before the outbox took the
-        // event's rows: not stored (R-005). The send was accepted (its task
-        // exists), so this is a failure after acceptance, not the refusal
-        // before work that tells a caller to send again.
-        if reservation
-            .as_ref()
-            .is_some_and(super::background::Reservation::refused)
-        {
-            return Err(ServerError::Protocol(
-                a2a_protocol_types::error::A2aError::internal(
-                    crate::handler::shutdown::SHUT_DOWN_AFTER_ACCEPTANCE,
-                ),
-            ));
+        if let Some(refused) = self.not_stored(reservation.as_ref(), task_id, state).await {
+            return Err(refused);
         }
         // The store records `seq` with each write, as the background
         // processor's do (`TaskStore::get_with_position`, audit register R69).
@@ -576,7 +595,8 @@ impl SyncCollector {
                 // The ending is not known stored: the claim stays for the reaper.
                 super::note_ending_owed();
             } else {
-                self.stop_unstored(task_id, state).await;
+                self.stop_unstored(task_id, state, &end_status::FailReason::NotStored)
+                    .await;
             }
         }
         self.unless_superseded(folded, task_id, state).await
@@ -591,19 +611,25 @@ impl SyncCollector {
     /// answered with the store's error. Until 2026-12-03 nothing more of the
     /// executor's events was stored and the task stayed in the state it was
     /// in, its executor running on.
-    async fn stop_unstored(&self, task_id: &TaskId, state: &mut CollectState) {
+    ///
+    /// The same stop, with [`FailReason::PushOversized`](end_status::FailReason::PushOversized),
+    /// when under `DurableProduction` the push outbox refused one of the
+    /// task's events for good and it was not stored (X4-4).
+    async fn stop_unstored(
+        &self,
+        task_id: &TaskId,
+        state: &mut CollectState,
+        reason: &end_status::FailReason<'_>,
+    ) {
         trace_error!(
             task_id = %task_id,
-            "sync collector: the task store did not take an update of the task; \
+            "sync collector: an update of the task was not stored; \
              its run is stopped and the task failed"
         );
         if let Some(cancel) = &state.cancel {
             cancel.cancel();
         }
-        let ending = crate::handler::event_processing::failure_event(
-            &mut state.task,
-            &crate::handler::event_processing::end_status::FailReason::NotStored,
-        );
+        let ending = crate::handler::event_processing::failure_event(&mut state.task, reason);
         let saved = super::persisting(
             self.limits.store_write_retry,
             &*self.metrics,

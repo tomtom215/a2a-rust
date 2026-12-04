@@ -133,7 +133,8 @@ async fn a_panic_whose_failure_was_not_stored_leaves_the_ending_owed() {
 
     store.set_down(true);
     let ((), owed) = owing_ending(async {
-        tokio::time::timeout(Duration::from_secs(60), run.executor_panicked())
+        // Boxed: the close-out it runs is too large a future to hold inline.
+        tokio::time::timeout(Duration::from_secs(60), Box::pin(run.executor_panicked()))
             .await
             .expect("returns");
     })

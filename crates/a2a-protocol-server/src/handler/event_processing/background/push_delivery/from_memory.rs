@@ -61,7 +61,8 @@ pub(super) const RECORD_AGAIN_FIRST: std::time::Duration = std::time::Duration::
 pub(super) const RECORD_AGAIN_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Records `rows` again, the same rows and so the same delivery ids, until
-/// the outbox takes them, or the handler shuts down (X3-9). The lane waits
+/// the outbox takes them, refuses them for good (X4-4), or the handler shuts
+/// down (X3-9). The lane waits
 /// meanwhile, so the task's later deliveries stay behind them; the lane's
 /// queue is bounded as it always is. A shutdown first leaves them sent once,
 /// from memory: what a process stopped at that moment would have left.
@@ -94,6 +95,13 @@ pub(super) async fn record_until_taken(
                 }
                 outboxed.wake.notify_one();
                 return Recorded::Durable;
+            }
+            // No room will be made for them: they were sent once, from memory
+            // (X4-4).
+            Err(err) if crate::push::is_outbox_oversized(&err) => {
+                trace_error!(task_id = %_task_id, error = %err, "the push outbox refuses these deliveries for good; they were sent once, from memory");
+                lanes.metrics.on_push_delivery(push_outcome::OVERSIZED);
+                return Recorded::FromMemory;
             }
             Err(_err) => {
                 trace_warn!(task_id = %_task_id, error = %_err, "the push outbox still refuses these deliveries; trying again");

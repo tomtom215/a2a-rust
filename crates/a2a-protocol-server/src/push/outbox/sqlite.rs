@@ -30,6 +30,8 @@ macro_rules! now_ms {
 
 mod record;
 use record::Reserve;
+#[cfg(test)]
+pub(super) use record::USAGE_READ;
 
 const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
@@ -59,7 +61,8 @@ const SCHEMA: [&str; 5] = [
     // What `held` looks for, without reading a backlog of armed rows.
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_unarmed
         ON a2a_push_outbox (hold_ms) WHERE armed = 0",
-    // A tenant's use of its quota, read from the index alone.
+    // Read by nothing since the quota's counts (2026-12-04); kept, as an
+    // earlier build's table has it.
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant ON a2a_push_outbox (tenant, bytes)",
 ];
 
@@ -103,6 +106,7 @@ impl SqlitePushOutbox {
         for statement in SCHEMA.iter().skip(1).copied() {
             sqlx::query(statement).execute(&pool).await?;
         }
+        record::add_usage(&pool).await?;
         Ok(Self {
             pool,
             body: Body::default(),
@@ -218,15 +222,16 @@ impl SqlitePushOutbox {
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let (mut dropped, mut added) = (0, std::collections::BTreeMap::new());
+        let mut mine_total = super::quota::Usage::default();
         for (d, event) in deliveries.iter().zip(&bodies) {
-            let quota = self.quota.map(|q| (q, &mut added));
+            let quota = self.quota.map(|q| (q, &mut added, &mut mine_total));
             match Self::record_one(&mut tx, d, event, per_webhook, reserve.as_ref(), quota)
                 .await
                 .map_err(|e| to_a2a_error(&e))?
             {
                 Ok(n) => dropped += n,
                 // Rolled back as `tx` drops: nothing of the recording is kept.
-                Err(full) => return Err(super::outbox_full(&full)),
+                Err((tenant, verdict)) => return Err(super::quota::refusal_for(&tenant, verdict)),
             }
         }
         tx.commit().await.map_err(|e| to_a2a_error(&e))?;

@@ -132,6 +132,20 @@ async fn an_older_table_is_upgraded(url: &str) {
     // upgraded in place and its rows are armed.
     let a = emptied(url).await;
     let old = delivery("t", "a", TaskState::Working);
+    // An earlier build had no counts for the quota, nor their triggers.
+    for statement in [
+        "DROP TRIGGER a2a_push_outbox_usage_insert ON a2a_push_outbox",
+        "DROP TRIGGER a2a_push_outbox_usage_delete ON a2a_push_outbox",
+        "DROP TRIGGER a2a_push_outbox_usage_update ON a2a_push_outbox",
+        "DROP TRIGGER a2a_push_outbox_usage_truncate ON a2a_push_outbox",
+        "DROP TABLE a2a_push_outbox_usage",
+    ] {
+        crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+            sqlx::query(statement).execute(&a.pool)
+        })
+        .await
+        .unwrap();
+    }
     for column in ["armed", "reservation", "log_seq", "hold_until", "bytes"] {
         let drop_column = format!("ALTER TABLE a2a_push_outbox DROP COLUMN {column}");
         crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
@@ -154,7 +168,26 @@ async fn an_older_table_is_upgraded(url: &str) {
     .await
     .unwrap();
     let upgraded = PostgresPushOutbox::new(url).await.expect("outbox");
-    assert_eq!(upgraded.claim("u", 10, lease).await.unwrap().len(), 1);
+    // The counts were made from the rows there: the old row fills a quota of
+    // one for its tenant, and for the total.
+    let one = upgraded
+        .clone()
+        .with_quota(OutboxQuota::new(1, 1 << 20).with_total(2, 1 << 20));
+    let full = one
+        .record(vec![delivery("t", "b", TaskState::Working)], usize::MAX)
+        .await;
+    assert!(full.as_ref().is_err_and(super::is_outbox_full), "{full:?}");
+    one.record(vec![delivery("u", "b", TaskState::Working)], usize::MAX)
+        .await
+        .expect("another tenant, under the total");
+    let total = one
+        .record(vec![delivery("v", "b", TaskState::Working)], usize::MAX)
+        .await;
+    assert!(
+        total.as_ref().is_err_and(super::is_outbox_full),
+        "{total:?}"
+    );
+    assert_eq!(upgraded.claim("u", 10, lease).await.unwrap().len(), 2);
     assert!(upgraded.held(10).await.unwrap().is_empty());
 }
 
@@ -176,9 +209,11 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     })
     .await;
     quota::recorders_at_once_admit_exactly_the_quota(&url, emptied(&url).await).await;
-    quota::a_recorder_waits_for_the_tenants_lock(&url, emptied(&url).await).await;
+    quota::recorders_of_many_tenants_admit_exactly_the_total(&url, emptied(&url).await).await;
+    quota::a_recorder_waits_for_the_quotas_lock(&url, emptied(&url).await).await;
     quota::a_row_an_earlier_build_wrote_counts_its_body(emptied(&url).await).await;
     quota::the_quota_holds_across_a_restart(&url, emptied(&url).await).await;
+    quota::a_large_backlog_is_counted_and_never_scanned(emptied(&url).await, 20_000).await;
 }
 
 #[cfg(test)]

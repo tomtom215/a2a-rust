@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Writing rows into the SQLite outbox: the bound per webhook, the tenant's
-//! quota, the insert, and how a reserved row is marked.
+//! Writing rows into the SQLite outbox: the bound per webhook, the quota, the insert, and how a reserved row is marked.
 
 use std::collections::BTreeMap;
 
 use super::SqlitePushOutbox;
 use crate::push::outbox::NewDelivery;
 use crate::push::outbox::OutboxQuota;
-use crate::push::outbox::quota::Usage;
+use crate::push::outbox::quota::{Admit, InUse, Usage};
 
 /// The columns of the two-phase record (audit H14) and of the quota (X4-4),
 /// added to a table an earlier build of this outbox created without them.
@@ -54,6 +53,111 @@ pub(super) async fn add_columns(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Err
     Ok(())
 }
 
+/// A row's stored size: its `bytes`, or for a row an earlier build wrote, its
+/// body's length.
+macro_rules! row_bytes {
+    ($row:literal) => {
+        concat!(
+            "COALESCE(",
+            $row,
+            ".bytes, length(CAST(",
+            $row,
+            ".event AS BLOB)))"
+        )
+    };
+}
+
+/// Adds `$sign` rows of `$row` (`NEW` or `OLD`) to the counts of its tenant
+/// (`t:tenant`) and of the total (`*`).
+macro_rules! count {
+    ($row:literal, $sign:literal) => {
+        concat!(
+            "INSERT INTO a2a_push_outbox_usage (scope, rows, bytes) VALUES ('*', ",
+            $sign,
+            ", ",
+            $sign,
+            " * ",
+            row_bytes!($row),
+            "), ('t:' || ",
+            $row,
+            ".tenant, ",
+            $sign,
+            ", ",
+            $sign,
+            " * ",
+            row_bytes!($row),
+            ") ON CONFLICT (scope) DO UPDATE ",
+            "SET rows = rows + excluded.rows, bytes = bytes + excluded.bytes;"
+        )
+    };
+}
+
+/// The counts the quota reads (X4-4), kept by triggers in the transaction
+/// that changes a row, so they never differ from the rows, a replica of an
+/// earlier build included.
+const USAGE: [&str; 3] = [
+    concat!(
+        "CREATE TRIGGER a2a_push_outbox_usage_insert AFTER INSERT ON a2a_push_outbox BEGIN ",
+        count!("NEW", "1"),
+        " END"
+    ),
+    concat!(
+        "CREATE TRIGGER a2a_push_outbox_usage_delete AFTER DELETE ON a2a_push_outbox BEGIN ",
+        count!("OLD", "-1"),
+        " END"
+    ),
+    concat!(
+        "CREATE TRIGGER a2a_push_outbox_usage_update AFTER UPDATE OF tenant, bytes, event ",
+        "ON a2a_push_outbox BEGIN ",
+        count!("OLD", "-1"),
+        " ",
+        count!("NEW", "1"),
+        " END"
+    ),
+];
+
+/// Makes the counts and their triggers, once, from the rows there then. The
+/// write lock (`BEGIN IMMEDIATE`) keeps every writer out until it commits.
+pub(super) async fn add_usage(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let made: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'trigger' AND name = 'a2a_push_outbox_usage_insert'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if made == 0 {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS a2a_push_outbox_usage (
+                scope TEXT    PRIMARY KEY,
+                rows  INTEGER NOT NULL,
+                bytes INTEGER NOT NULL
+            )",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM a2a_push_outbox_usage")
+            .execute(&mut *tx)
+            .await?;
+        for statement in USAGE {
+            sqlx::query(statement).execute(&mut *tx).await?;
+        }
+        sqlx::query(concat!(
+            "INSERT INTO a2a_push_outbox_usage (scope, rows, bytes)
+             SELECT '*', COUNT(*), COALESCE(SUM(",
+            row_bytes!("o"),
+            "), 0) FROM a2a_push_outbox o
+             UNION ALL
+             SELECT 't:' || o.tenant, COUNT(*), COALESCE(SUM(",
+            row_bytes!("o"),
+            "), 0) FROM a2a_push_outbox o GROUP BY o.tenant"
+        ))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
 /// How a row being inserted was reserved, when it was.
 pub(super) struct Reserve<'a> {
     pub(super) id: &'a str,
@@ -61,8 +165,19 @@ pub(super) struct Reserve<'a> {
     pub(super) hold_ms: i64,
 }
 
+/// What the quota reads: a tenant's use and the total, from the counts
+/// alone (X4-4). The large-backlog test checks through `EXPLAIN` that it reads
+/// no row of the outbox itself.
+pub(in crate::push::outbox) const USAGE_READ: &str =
+    "SELECT COALESCE(SUM(CASE WHEN scope = '*' THEN 0 ELSE rows END), 0),
+            COALESCE(SUM(CASE WHEN scope = '*' THEN 0 ELSE bytes END), 0),
+            COALESCE(SUM(CASE WHEN scope = '*' THEN rows ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN scope = '*' THEN bytes ELSE 0 END), 0)
+     FROM a2a_push_outbox_usage WHERE scope IN ('*', 't:' || ?1)";
+
 impl SqlitePushOutbox {
-    /// Bounds each tenant's rows by `quota` (X4-4).
+    /// Bounds each tenant's rows, and every tenant's together, by `quota`
+    /// (X4-4).
     #[must_use]
     pub const fn with_quota(mut self, quota: OutboxQuota) -> Self {
         self.quota = Some(quota);
@@ -77,21 +192,31 @@ impl SqlitePushOutbox {
         self
     }
 
-    /// What `tenant`'s rows hold, this transaction's included. The
-    /// transaction holds the write lock (`BEGIN IMMEDIATE`), so no other
-    /// recorder writes between this read and the insert.
-    async fn usage(tx: &mut sqlx::SqliteConnection, tenant: &str) -> Result<Usage, sqlx::Error> {
-        let (rows, bytes): (i64, i64) = sqlx::query_as(
-            "SELECT COUNT(*), COALESCE(SUM(COALESCE(bytes, length(CAST(event AS BLOB)))), 0)
-             FROM a2a_push_outbox WHERE tenant = ?1",
-        )
-        .bind(tenant)
-        .fetch_one(&mut *tx)
-        .await?;
-        Ok(Usage {
-            rows: u64::try_from(rows).unwrap_or(0),
-            bytes: u64::try_from(bytes).unwrap_or(0),
-        })
+    /// What `tenant`'s rows hold and what every tenant's hold, this
+    /// transaction's included, from the counts the triggers keep
+    /// ([`add_usage`]). The transaction holds the write lock (`BEGIN
+    /// IMMEDIATE`), so no other recorder writes between this read and the
+    /// insert.
+    async fn usage(
+        tx: &mut sqlx::SqliteConnection,
+        tenant: &str,
+    ) -> Result<(Usage, Usage), sqlx::Error> {
+        let (rows, bytes, total_rows, total_bytes): (i64, i64, i64, i64) =
+            sqlx::query_as(USAGE_READ)
+                .bind(tenant)
+                .fetch_one(&mut *tx)
+                .await?;
+        let count = |n: i64| u64::try_from(n).unwrap_or(0);
+        Ok((
+            Usage {
+                rows: count(rows),
+                bytes: count(bytes),
+            },
+            Usage {
+                rows: count(total_rows),
+                bytes: count(total_bytes),
+            },
+        ))
     }
 
     /// Makes room under `per_webhook` for one more row of `d`'s webhook: how
@@ -138,16 +263,17 @@ impl SqlitePushOutbox {
     }
 
     /// Records one delivery inside `tx`, reserved when `reserve` is given,
-    /// under `quota` with what this recording `added` so far; whether a row
-    /// was dropped, or the tenant whose quota it does not fit.
+    /// under `quota` with what this recording added so far, per tenant and in
+    /// total; whether a row was dropped, or the tenant of a row that does not
+    /// fit and whether it ever could.
     pub(super) async fn record_one(
         tx: &mut sqlx::SqliteConnection,
         d: &NewDelivery,
         event: &str,
         per_webhook: usize,
         reserve: Option<&Reserve<'_>>,
-        quota: Option<(OutboxQuota, &mut BTreeMap<String, Usage>)>,
-    ) -> Result<Result<usize, String>, sqlx::Error> {
+        quota: Option<(OutboxQuota, &mut BTreeMap<String, Usage>, &mut Usage)>,
+    ) -> Result<Result<usize, (String, Admit)>, sqlx::Error> {
         // Recorded already (an id is a row's identity): left as it is.
         let present: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM a2a_push_outbox WHERE delivery_id = ?1")
@@ -161,12 +287,21 @@ impl SqlitePushOutbox {
             return Ok(Ok(1));
         };
         let bytes = u64::try_from(event.len()).unwrap_or(u64::MAX);
-        if let Some((quota, added)) = quota {
+        if let Some((quota, added, mine_total)) = quota {
             let mine = added.get(&d.tenant).copied().unwrap_or_default();
-            if !quota.admits(Self::usage(tx, &d.tenant).await?, mine, bytes, d.ends_turn) {
-                return Ok(Err(d.tenant.clone()));
+            let (tenant, total) = Self::usage(tx, &d.tenant).await?;
+            let held = InUse {
+                tenant,
+                total,
+                mine,
+                mine_total: *mine_total,
+            };
+            let verdict = quota.admit(held, bytes, d.ends_turn);
+            if verdict != Admit::Fits {
+                return Ok(Err((d.tenant.clone(), verdict)));
             }
             added.insert(d.tenant.clone(), mine.plus(bytes));
+            *mine_total = mine_total.plus(bytes);
         }
         sqlx::query(concat!(
             "INSERT INTO a2a_push_outbox

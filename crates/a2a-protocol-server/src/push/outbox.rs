@@ -45,7 +45,10 @@ use a2a_protocol_types::events::StreamResponse;
 mod memory;
 pub use memory::InMemoryPushOutbox;
 mod quota;
-pub use quota::{OUTBOX_FULL_REASON, OutboxQuota, is_outbox_full, outbox_full};
+pub use quota::{
+    OUTBOX_FULL_REASON, OUTBOX_OVERSIZED_REASON, OutboxQuota, is_outbox_full, is_outbox_oversized,
+    outbox_full, outbox_oversized,
+};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod body;

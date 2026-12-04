@@ -41,12 +41,22 @@ pub enum FailReason<'a> {
     /// stopped rather than continued against a task the store does not hold
     /// (register X-10): [`NOT_STORED`], class `transient`.
     NotStored,
+    /// Under `DurableProduction`, the push outbox refused one of the task's
+    /// events for good, as larger than its quota allows when it holds nothing
+    /// (X4-4), so the event could not be promised to the task's webhooks and
+    /// was not stored: [`PUSH_OVERSIZED`], class `budget_exhausted`.
+    PushOversized,
 }
 
 /// The message of a task whose run was stopped because the store did not take
 /// one of its updates. Which update, and the store's error, are logged.
 pub const NOT_STORED: &str =
     "An update of this task could not be stored, so the agent's work on it was stopped.";
+
+/// The message of a task whose run was stopped because one of its events was
+/// larger than the push outbox may hold. Which event, and the outbox's
+/// refusal, are logged.
+pub const PUSH_OVERSIZED: &str = "An update of this task was larger than its push notifications may carry, so the agent's work on it was stopped.";
 
 /// The `failed` status for `reason`, its message (if any) addressed to the
 /// task.
@@ -61,6 +71,10 @@ pub fn failed_status(
         FailReason::Panicked => (PANICKED.to_owned(), None),
         FailReason::Abandoned(why) => ((*why).to_owned(), Some(FailureClass::Transient)),
         FailReason::NotStored => (NOT_STORED.to_owned(), Some(FailureClass::Transient)),
+        FailReason::PushOversized => (
+            PUSH_OVERSIZED.to_owned(),
+            Some(FailureClass::BudgetExhausted),
+        ),
         FailReason::Unexplained => return status,
     };
     let mut note = Message::new(

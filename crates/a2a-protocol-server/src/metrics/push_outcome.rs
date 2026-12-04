@@ -71,6 +71,15 @@ pub const THROTTLED: &str = "throttled";
 /// Its webhook did not take it in that time; the event is still in the
 /// task's log, for a receiver to read after the gap.
 pub const EXPIRED: &str = "expired";
+/// Deliveries the push outbox refused for good: their rows are larger than
+/// its quota allows even when it holds nothing (`OutboxQuota`, X4-4), so no
+/// room will be made for them.
+///
+/// Counted once per refused recording or reservation. Under
+/// `Profile::DurableProduction` the event is not stored and the task's run is
+/// stopped and the task failed; otherwise the event is stored and its
+/// deliveries are sent once, from memory.
+pub const OVERSIZED: &str = "oversized";
 /// The outbox worker settled a push reservation that a replica left behind.
 ///
 /// The replica reserved an event's rows and stopped before arming or

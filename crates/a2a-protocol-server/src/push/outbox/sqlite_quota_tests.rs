@@ -121,3 +121,99 @@ async fn the_quota_holds_across_a_reopen() {
         .await;
     assert!(next.as_ref().is_err_and(is_outbox_full), "{next:?}");
 }
+
+/// A backlog of rows over 64 tenants, written in one statement as a replica
+/// that keeps no counts would: what the triggers counted equals what a scan of
+/// the rows finds, per tenant and in total. The quota's read touches no row of
+/// the outbox (its plan names only the counts table), so its cost does not grow
+/// with the backlog. Removed in one statement, every count returns to nothing.
+#[tokio::test]
+async fn a_large_backlog_is_counted_and_never_scanned() {
+    let a = SqlitePushOutbox::new("sqlite::memory:").await.unwrap();
+    let body = serde_json::to_string(&delivery("t", "a", TaskState::Working).event).unwrap();
+    sqlx::query(
+        "WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 20000)
+         INSERT INTO a2a_push_outbox
+            (delivery_id, tenant, task_id, config_id, event, ends_turn, recorded_ms, due_ms)
+         SELECT 'q' || i, 'q' || (i % 64), 't1', 'c' || i, ?1, 0, 0, 0 FROM g",
+    )
+    .bind(&body)
+    .execute(&a.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        counts_differ(&a.pool).await,
+        0,
+        "the counts differ from the rows"
+    );
+    // No release's own writes change a row's tenant or size once written; an
+    // edit by hand, or a later writer, does, and the counts follow it.
+    sqlx::query(
+        "UPDATE a2a_push_outbox SET tenant = 'moved', bytes = length(CAST(event AS BLOB)) + 7
+         WHERE delivery_id LIKE 'q1%'",
+    )
+    .execute(&a.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        counts_differ(&a.pool).await,
+        0,
+        "an update's counts differ from the rows"
+    );
+    reads_the_counts_only(&a.pool).await;
+    let full = OutboxQuota::new(u64::MAX, u64::MAX).with_total(20_000, u64::MAX);
+    let pool = a.pool.clone();
+    let next = a
+        .with_quota(full)
+        .record(vec![delivery("t", "b", TaskState::Working)], usize::MAX)
+        .await;
+    assert!(next.as_ref().is_err_and(is_outbox_full), "{next:?}");
+    sqlx::query("DELETE FROM a2a_push_outbox")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM a2a_push_outbox_usage WHERE rows <> 0 OR bytes <> 0",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "a count outlived its rows");
+}
+
+/// How many per-tenant counts, and the total, differ from a scan of the rows.
+async fn counts_differ(pool: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar(
+        "WITH r AS (SELECT tenant, COALESCE(bytes, length(CAST(event AS BLOB))) AS b FROM a2a_push_outbox)
+         SELECT COUNT(*) FROM (
+             SELECT 't:' || tenant, COUNT(*), SUM(b) FROM r GROUP BY tenant
+             UNION ALL SELECT '*', COUNT(*), SUM(b) FROM r
+             EXCEPT SELECT scope, rows, bytes FROM a2a_push_outbox_usage WHERE rows > 0)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The quota's read plans the counts table and no row of the outbox.
+async fn reads_the_counts_only(pool: &sqlx::SqlitePool) {
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN QUERY PLAN {}",
+        super::sqlite::USAGE_READ.replace("?1", "'q1'")
+    )))
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| sqlx::Row::get::<String, _>(r, "detail"))
+    .collect();
+    assert!(
+        plan.iter().any(|d| d.contains("a2a_push_outbox_usage")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .all(|d| !d.contains("a2a_push_outbox ") && !d.ends_with("a2a_push_outbox")),
+        "the quota's read scans the outbox: {plan:?}"
+    );
+}

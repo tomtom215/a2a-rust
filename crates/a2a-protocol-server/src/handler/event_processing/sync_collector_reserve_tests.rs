@@ -459,3 +459,6 @@ async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
     );
     assert_eq!(stored().await, TaskState::Working, "stored at shutdown");
 }
+
+#[path = "sync_collector_oversized_tests.rs"]
+mod oversized;

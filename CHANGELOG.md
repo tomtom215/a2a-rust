@@ -33,19 +33,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (default `false`) says whether a store keeps it; `Profile::Production` and
   `Profile::DurableProduction` refuse a store that honours keys without it.
 
-- **The push outbox bounds each tenant's backlog: a hard quota of rows and
-  bytes, refused whole and never dropped.** `OutboxQuota` (default 100 000
-  rows and 256 MiB per tenant, with 10 000 rows and 32 MiB more for deliveries
-  that end a turn) is kept by `InMemoryPushOutbox`, `SqlitePushOutbox` and
+- **The push outbox bounds each tenant's backlog and every tenant's together:
+  hard quotas of rows and bytes, refused whole and never dropped.**
+  `OutboxQuota` (default 100 000 rows and 256 MiB per tenant, and 1 000 000
+  rows and 2 GiB in total, each with headroom only deliveries ending a turn
+  may use: 10 000 rows and 32 MiB per tenant, 100 000 rows and 256 MiB in
+  total) is kept by `InMemoryPushOutbox`, `SqlitePushOutbox` and
   `PostgresPushOutbox` unless `without_quota` is called, and reported by the
-  new `PushOutbox::quota` (default `None`). Use is read from the rows in the
-  recording's transaction, under SQLite's write lock or a per-tenant advisory
-  lock in PostgreSQL. A recording past the quota is refused with an error
-  `push::is_outbox_full` recognizes; under `Profile::DurableProduction` the
-  event waits with backoff until there is room, and `build` refuses an outbox
-  with no quota. The tables gain a nullable `bytes` column and an index,
-  added in place. A deployment whose tenants hold more than the default must
-  raise it before upgrading (X4-4, X4-5).
+  new `PushOutbox::quota` (default `None`). `with_total` and
+  `with_total_ending_headroom` set the total. The SQL stores read use from a
+  new counts table, `a2a_push_outbox_usage`, that triggers keep in the
+  transaction that changes a row, under SQLite's write lock or one advisory
+  lock in PostgreSQL; the first start of this release creates it and counts
+  the rows already there, holding writers off meanwhile. A recording that
+  would fit once rows drain is refused with an error `push::is_outbox_full`
+  recognizes, and under `Profile::DurableProduction` the event waits with
+  backoff until there is room. One whose own rows could not fit into an
+  empty outbox is refused with an error `push::is_outbox_oversized`
+  recognizes and is not tried again: under `Profile::DurableProduction` the
+  event is not stored and the task is failed (`PUSH_OVERSIZED`), and
+  otherwise it is sent once from memory, counted `oversized`. `build` refuses
+  an outbox with no quota under that profile. The tables gain a nullable
+  `bytes` column and an index, added in place. A deployment whose tenants, or
+  whose outbox, hold more than the defaults must raise them before upgrading
+  (X4-4, X4-5). The byte bounds count stored event bodies: an
+  `InMemoryPushOutbox` row was measured at about 15 times its body's size,
+  so size that outbox's quota by rows (the delivery chapter has the figures).
 
 - **`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
   store unless its grants are shown to check the handler's own turn claims**

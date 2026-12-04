@@ -20,6 +20,9 @@ pub(super) enum Attempt {
     ConfigsUnread,
     /// The outbox did not take the rows.
     Refused,
+    /// The outbox refused the rows as larger than its quota allows when it
+    /// holds nothing: its refusal.
+    Oversized(a2a_protocol_types::error::A2aError),
 }
 
 impl PushLanes {
@@ -69,6 +72,17 @@ impl PushLanes {
                 // The worker also settles reservations a stopped replica left.
                 self.start_worker();
                 Attempt::Reserved(id, ids)
+            }
+            Err(err) if crate::push::is_outbox_oversized(&err) => {
+                trace_error!(
+                    task_id = %task_id,
+                    error = %err,
+                    "the push outbox refused a reservation no room will be made for"
+                );
+                lanes
+                    .metrics
+                    .on_push_delivery(crate::metrics::push_outcome::OVERSIZED);
+                Attempt::Oversized(err)
             }
             Err(_err) => {
                 trace_warn!(

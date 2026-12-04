@@ -144,9 +144,13 @@ impl<'a> Processor<'a> {
     pub(super) async fn close_out(&mut self) {
         self.settle_unsettled().await;
         self.write_pending_ending().await;
-        if matches!(self.stopped, Some(Stopped::Diverged)) && !self.ended {
-            self.fail_here(&crate::handler::event_processing::end_status::FailReason::NotStored)
-                .await;
+        if !self.ended {
+            use crate::handler::event_processing::end_status::FailReason;
+            match self.stopped {
+                Some(Stopped::Diverged) => self.fail_here(&FailReason::NotStored).await,
+                Some(Stopped::Oversized) => self.fail_here(&FailReason::PushOversized).await,
+                _ => {}
+            }
         }
         if self.ended {
             return;
@@ -167,6 +171,27 @@ impl<'a> Processor<'a> {
             }
         };
         self.announce(status, None).await;
+    }
+
+    /// Whether the event's reservation, under `DurableProduction`, leaves it
+    /// not stored: shut down before the outbox took its rows, as a stopped
+    /// process would not have stored it (R-005); or rows the outbox will never
+    /// take, which also stops the run (X4-4).
+    fn not_stored(
+        &mut self,
+        reservation: Option<&Reservation>,
+        seq: Option<u64>,
+        terminal: bool,
+    ) -> bool {
+        if reservation.is_some_and(Reservation::refused) {
+            return true;
+        }
+        if let Some(refusal) = reservation.and_then(Reservation::oversized) {
+            self.stop_oversized(refusal);
+            self.is_stopped(seq, terminal);
+            return true;
+        }
+        false
     }
 
     /// Folds one event from the persistence channel.
@@ -195,10 +220,7 @@ impl<'a> Processor<'a> {
         // worker settles from the store, rather than a stored event with no
         // delivery (audit H14).
         let reservation = self.reserve(&event, seq).await;
-        if reservation.as_ref().is_some_and(Reservation::refused) {
-            // Shut down before the outbox took the event's rows, under
-            // `DurableProduction`: not stored, as a stopped process would not
-            // have stored it (R-005).
+        if self.not_stored(reservation.as_ref(), seq, terminal.is_some()) {
             return;
         }
 

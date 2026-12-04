@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The quota every store keeps (X4-4): a hard per-tenant bound on rows and
-//! bytes, refused whole and marked, never dropped; headroom for endings; one
-//! tenant's backlog does not refuse another's; a recording made again after a
-//! reply was lost is not refused; and room comes back as rows are done.
+//! The quota every store keeps (X4-4): hard bounds on rows and bytes, per
+//! tenant and in total, refused whole and marked, never dropped; headroom for
+//! endings under each; one tenant's backlog does not refuse another's below
+//! the total; a recording no empty outbox could hold refused for good; a
+//! recording made again after a reply was lost is not refused; and room comes
+//! back as rows are done.
 
 use a2a_protocol_types::task::TaskState;
 
-use super::super::{OutboxQuota, PushOutbox, is_outbox_full};
+use super::super::{OutboxQuota, PushOutbox, is_outbox_full, is_outbox_oversized};
 use super::{HOUR, delivery, ids};
 
 /// The stored length of a delivery's body: its event as JSON.
@@ -157,17 +159,134 @@ pub async fn room_comes_back_as_rows_are_done(outbox: &dyn PushOutbox) {
     assert_eq!(outbox.pending().await.unwrap(), 2);
 }
 
-/// A tenant that holds nothing takes one recording larger than its quota, so
-/// such an event waits for a backlog to drain, not forever; then nothing more.
-pub async fn an_empty_tenant_takes_one_recording_past_its_quota(outbox: &dyn PushOutbox) {
-    outbox
-        .record(vec![delivery("t", "a", TaskState::Working)], usize::MAX)
-        .await
-        .expect("alone");
-    let next = outbox
-        .record(vec![delivery("t", "b", TaskState::Working)], usize::MAX)
+/// A recording that would pass the quota with nothing else held is refused
+/// as oversized, every time, and nothing of it is kept: no room will be made
+/// for it. Until 2026-12-04 a tenant that held nothing took it, and the bound
+/// was exceeded by it. An ending may use its headroom, and no more.
+pub async fn a_recording_no_room_could_hold_is_refused_for_good(outbox: &dyn PushOutbox) {
+    for _ in 0..2 {
+        let refused = outbox
+            .record(vec![delivery("t", "a", TaskState::Working)], usize::MAX)
+            .await;
+        assert!(
+            refused.as_ref().is_err_and(is_outbox_oversized),
+            "{refused:?}"
+        );
+        assert_eq!(outbox.pending().await.unwrap(), 0, "nothing of it kept");
+    }
+    if outbox.supports_reservations() {
+        let refused = outbox
+            .reserve(
+                "r",
+                7,
+                vec![delivery("t", "a", TaskState::Working)],
+                usize::MAX,
+                HOUR,
+            )
+            .await;
+        assert!(
+            refused.as_ref().is_err_and(is_outbox_oversized),
+            "{refused:?}"
+        );
+        assert!(
+            outbox
+                .held_for_task("t", None, "t1")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+/// Three rows of one recording into a tenant quota of two rows: its own rows
+/// pass it, so it is oversized, not full.
+pub async fn a_recording_past_its_tenants_rows_is_oversized(outbox: &dyn PushOutbox) {
+    let rows = (0..3)
+        .map(|i| delivery("u", &format!("c{i}"), TaskState::Working))
+        .collect();
+    let three = outbox.record(rows, usize::MAX).await;
+    assert!(three.as_ref().is_err_and(is_outbox_oversized), "{three:?}");
+    assert_eq!(outbox.pending().await.unwrap(), 0);
+}
+
+/// Every tenant's rows together are bounded by the total: a tenant holding
+/// nothing is refused while others hold it, as full, and fits once a row is
+/// done. An ending uses the total's headroom, and no more.
+pub async fn the_total_bounds_every_tenant_together(outbox: &dyn PushOutbox) {
+    for tenant in ["t", "u"] {
+        let row = delivery(tenant, "a", TaskState::Working);
+        outbox.record(vec![row], usize::MAX).await.unwrap();
+    }
+    let third = outbox
+        .record(vec![delivery("v", "a", TaskState::Working)], usize::MAX)
         .await;
-    assert!(next.as_ref().is_err_and(is_outbox_full), "{next:?}");
+    assert!(third.as_ref().is_err_and(is_outbox_full), "{third:?}");
+    // The total's headroom: one ending, not two.
+    outbox
+        .record(vec![delivery("v", "e", TaskState::Completed)], usize::MAX)
+        .await
+        .expect("an ending in the total's headroom");
+    let past = outbox
+        .record(vec![delivery("w", "e", TaskState::Completed)], usize::MAX)
+        .await;
+    assert!(past.as_ref().is_err_and(is_outbox_full), "{past:?}");
+    assert_eq!(outbox.pending().await.unwrap(), 3);
+    let seq = outbox.claim("me", 1, HOUR).await.unwrap()[0].seq;
+    outbox.complete(seq).await.unwrap();
+    outbox
+        .record(vec![delivery("w", "e", TaskState::Completed)], usize::MAX)
+        .await
+        .expect("room came back");
+}
+
+/// One recording whose own rows pass the total is oversized, though each
+/// tenant's quota would take it.
+pub async fn a_recording_past_the_total_is_oversized(outbox: &dyn PushOutbox) {
+    let rows = (0..3)
+        .map(|i| delivery("t", &format!("c{i}"), TaskState::Working))
+        .collect();
+    let refused = outbox.record(rows, usize::MAX).await;
+    assert!(
+        refused.as_ref().is_err_and(is_outbox_oversized),
+        "{refused:?}"
+    );
+    assert_eq!(outbox.pending().await.unwrap(), 0);
+}
+
+/// Many tenants recording in turn, each under its own quota, are bounded
+/// together by the total: exactly `total` rows are taken, every one past it
+/// refused as full. Done to the last row, the outbox takes exactly `total`
+/// again, so what is counted returns to nothing with the rows.
+pub async fn many_tenants_fill_the_total_and_drain_to_nothing(outbox: &dyn PushOutbox, total: u64) {
+    for round in 0..2 {
+        let mut taken = 0u64;
+        for i in 0..4 * total {
+            let row = delivery(
+                &format!("t{}", i % 16),
+                &format!("r{round}c{i}"),
+                TaskState::Working,
+            );
+            match outbox.record(vec![row], usize::MAX).await {
+                Ok(_) => taken += 1,
+                Err(e) => assert!(is_outbox_full(&e), "{e:?}"),
+            }
+        }
+        assert_eq!(taken, total, "round {round}");
+        assert_eq!(
+            outbox.pending().await.unwrap(),
+            usize::try_from(total).unwrap()
+        );
+        loop {
+            let claimed = outbox.claim("me", 64, HOUR).await.unwrap();
+            if claimed.is_empty() {
+                break;
+            }
+            for row in claimed {
+                outbox.complete(row.seq).await.unwrap();
+            }
+        }
+        assert_eq!(outbox.pending().await.unwrap(), 0, "round {round}");
+    }
 }
 
 /// Every quota rule, on a fresh outbox each with the quota it states: `fresh`
@@ -188,6 +307,22 @@ where
     tenants_are_bounded_apart(&fresh(rows2).await).await;
     recording_again_at_the_quota_is_not_refused(&fresh(rows2).await).await;
     room_comes_back_as_rows_are_done(&fresh(rows2).await).await;
-    an_empty_tenant_takes_one_recording_past_its_quota(&fresh(OutboxQuota::new(100, 1)).await)
-        .await;
+    let one_body =
+        OutboxQuota::new(2, body_len(TaskState::Working) - 1).with_ending_headroom(0, 1 << 20);
+    a_recording_no_room_could_hold_is_refused_for_good(&fresh(one_body).await).await;
+    a_recording_past_its_tenants_rows_is_oversized(&fresh(rows2).await).await;
+    let total = OutboxQuota::new(10, 1 << 20)
+        .with_ending_headroom(10, 1 << 20)
+        .with_total(2, 1 << 20)
+        .with_total_ending_headroom(1, 1 << 20);
+    the_total_bounds_every_tenant_together(&fresh(total).await).await;
+    a_recording_past_the_total_is_oversized(
+        &fresh(OutboxQuota::new(10, 1 << 20).with_total(2, 1 << 20)).await,
+    )
+    .await;
+    // The total binds by rows, and then by bytes, before any tenant's quota.
+    let by_rows = OutboxQuota::new(8, 1 << 20).with_total(40, 1 << 30);
+    many_tenants_fill_the_total_and_drain_to_nothing(&fresh(by_rows).await, 40).await;
+    let by_bytes = OutboxQuota::new(8, 1 << 20).with_total(1000, 30 * body_len(TaskState::Working));
+    many_tenants_fill_the_total_and_drain_to_nothing(&fresh(by_bytes).await, 30).await;
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::quota::Usage;
+use super::quota::{Admit, InUse, Usage};
 use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, OutboxQuota, PushOutbox};
 
 /// The webhook of a task a row is for: its rows are delivered in order.
@@ -117,12 +117,21 @@ impl InMemoryPushOutbox {
 }
 
 impl State {
-    /// What `tenant`'s rows hold.
-    fn usage(&self, tenant: &str) -> Usage {
-        self.rows
-            .values()
-            .filter(|row| row.delivery.tenant == tenant)
-            .fold(Usage::default(), |u, row| u.plus(row.bytes))
+    /// What `tenant`'s rows and every tenant's rows hold, with `mine` and
+    /// `mine_total`, what a recording added before its next row.
+    fn in_use(&self, tenant: &str, mine: Usage, mine_total: Usage) -> InUse {
+        let held = InUse {
+            mine,
+            mine_total,
+            ..InUse::default()
+        };
+        self.rows.values().fold(held, |mut held, row| {
+            held.total = held.total.plus(row.bytes);
+            if row.delivery.tenant == tenant {
+                held.tenant = held.tenant.plus(row.bytes);
+            }
+            held
+        })
     }
 
     /// Makes room for one more row of `key` under `per_webhook`; whether the
@@ -157,9 +166,25 @@ impl State {
 }
 
 impl InMemoryPushOutbox {
+    /// The quota's verdict on one more row of `bytes` for `tenant`, `mine`
+    /// and `mine_total` being what this recording added before it.
+    fn admit(
+        &self,
+        state: &State,
+        tenant: &str,
+        mine: Usage,
+        mine_total: Usage,
+        bytes: u64,
+        ends_turn: bool,
+    ) -> Admit {
+        self.quota.map_or(Admit::Fits, |quota| {
+            quota.admit(state.in_use(tenant, mine, mine_total), bytes, ends_turn)
+        })
+    }
+
     /// Inserts `deliveries` in order, each `reserved` as given; how many
-    /// were dropped for the bound. All or none: a row past its tenant's quota
-    /// refuses the whole recording, and nothing of it is kept.
+    /// were dropped for the bound. All or none: a row past the quota refuses
+    /// the whole recording, and nothing of it is kept.
     fn insert(
         &self,
         deliveries: Vec<NewDelivery>,
@@ -171,6 +196,7 @@ impl InMemoryPushOutbox {
         // What this recording changed, undone if a row of it does not fit.
         let (next, mut inserted, mut removed) = (state.next, Vec::new(), Vec::new());
         let mut added: BTreeMap<String, Usage> = BTreeMap::new();
+        let mut mine_total = Usage::default();
         let mut dropped = 0;
         for delivery in deliveries {
             // Recorded already (an id is a row's identity): left as it is.
@@ -190,17 +216,18 @@ impl InMemoryPushOutbox {
                     .map_or(0, |b| u64::try_from(b.len()).unwrap_or(u64::MAX));
                 let tenant = delivery.tenant.clone();
                 let mine = added.get(&tenant).copied().unwrap_or_default();
-                if let Some(quota) = self.quota
-                    && !quota.admits(state.usage(&tenant), mine, bytes, delivery.ends_turn)
-                {
+                let verdict =
+                    self.admit(&state, &tenant, mine, mine_total, bytes, delivery.ends_turn);
+                if verdict != Admit::Fits {
                     for seq in inserted {
                         state.rows.remove(&seq);
                     }
                     state.rows.extend(removed);
                     state.next = next;
-                    return Err(super::outbox_full(&tenant));
+                    return Err(super::quota::refusal_for(&tenant, verdict));
                 }
                 added.insert(tenant, mine.plus(bytes));
+                mine_total = mine_total.plus(bytes);
                 state.next += 1;
                 let seq = state.next;
                 inserted.push(seq);

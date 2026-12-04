@@ -29,6 +29,8 @@ use crate::store::pg_retry;
 
 mod record;
 use record::Reserve;
+#[cfg(test)]
+pub(super) use record::USAGE_READ;
 mod schema;
 use schema::SCHEMA;
 
@@ -213,7 +215,7 @@ impl PostgresPushOutbox {
         })
         .await
         .map_err(|e| to_a2a_error(&e))?;
-        recorded.map_err(|tenant| super::outbox_full(&tenant))
+        recorded.map_err(|(tenant, verdict)| super::quota::refusal_for(&tenant, verdict))
     }
 }
 

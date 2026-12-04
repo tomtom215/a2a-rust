@@ -116,6 +116,11 @@ pub struct Reservation {
     /// The lanes keep what they owe and shut down before the rows could be
     /// reserved: the event must not be stored (R-005).
     refused: bool,
+    /// The lanes keep what they owe and the outbox refused the event's rows as
+    /// larger than its quota allows when it holds nothing (X4-4): the outbox's
+    /// refusal. No room will be made for them, so the event cannot be promised
+    /// to the task's webhooks and must not be stored.
+    oversized: Option<a2a_protocol_types::error::A2aError>,
 }
 
 impl PushLanes {
@@ -178,15 +183,21 @@ impl PushLanes {
         }
         let durable = lanes.keep_unrecorded.load(Ordering::Acquire);
         let mut wait = super::from_memory::RECORD_AGAIN_FIRST;
-        let (id, ids, refused) = loop {
+        let (id, ids, refused, oversized) = loop {
             match self.try_reserve(lanes, task_id, seq, event).await {
-                Attempt::Reserved(id, ids) => break (Some(id), ids, false),
+                Attempt::Reserved(id, ids) => break (Some(id), ids, false, None),
                 Attempt::NoRows => return None,
                 Attempt::ConfigsUnread if !durable => return None,
                 // The outbox is down: nothing is reserved, but the event is
                 // still recorded in its place (awaited, before the next
                 // event's reservation), not queued behind it in the lane.
-                Attempt::Refused if !durable => break (None, Vec::new(), false),
+                // Rows no room will be made for are tried there once more,
+                // refused, and sent once from memory.
+                Attempt::Refused | Attempt::Oversized(_) if !durable => {
+                    break (None, Vec::new(), false, None);
+                }
+                // Not tried again: waiting cannot make room for it (X4-4).
+                Attempt::Oversized(refusal) => break (None, Vec::new(), false, Some(refusal)),
                 Attempt::ConfigsUnread | Attempt::Refused => {}
             }
             tokio::select! {
@@ -196,7 +207,7 @@ impl PushLanes {
                         task_id = %task_id,
                         "shut down before this event's push deliveries were reserved; it is not stored"
                     );
-                    break (None, Vec::new(), true);
+                    break (None, Vec::new(), true, None);
                 }
             }
             wait = (wait * 2).min(super::from_memory::RECORD_AGAIN_MAX);
@@ -210,6 +221,7 @@ impl PushLanes {
             event: event.clone(),
             wanted: Arc::new(AtomicBool::new(false)),
             refused,
+            oversized,
         })
     }
 
@@ -311,6 +323,16 @@ impl Reservation {
     /// it, as a process stopped there would not have (R-005).
     pub(in crate::handler::event_processing) const fn refused(&self) -> bool {
         self.refused
+    }
+
+    /// The lanes keep what they owe and the outbox refused this event's rows
+    /// for good, as larger than its quota allows when it holds nothing: the
+    /// refusal. Its caller must not store the event, and stops the task's run
+    /// (X4-4).
+    pub(in crate::handler::event_processing) const fn oversized(
+        &self,
+    ) -> Option<&a2a_protocol_types::error::A2aError> {
+        self.oversized.as_ref()
     }
 
     /// The fold is over: settles the rows by `fate`. A reservation that could
