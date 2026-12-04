@@ -270,6 +270,33 @@ async fn an_ending_durably_queued_is_logged_and_nothing_is_owed() {
     assert_eq!(f.logged().await, vec![(1, Some(TaskState::Canceled))]);
 }
 
+/// `supersede`, outside `Ending` (ADR 0037 decision 12), keeps its recovery
+/// rule: a turn's terminal event the store refuses over another writer's
+/// ending adopts that ending, and when its recording is not durable (the
+/// configs unread) the ending is left owed and out of the log, for the
+/// reaper, as `Ending::tell` leaves one.
+#[tokio::test]
+async fn a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed() {
+    let configs = std::sync::Arc::new(Unreadable(
+        crate::push::InMemoryPushConfigStore::new(),
+        std::sync::atomic::AtomicBool::new(true),
+    ));
+    let f = super::tests::Fixture::with_outbox(TaskState::Canceled, configs).await;
+    let id = TaskId::new("t");
+    let mut run = f.processor(&id);
+    let ((), owed) = crate::handler::event_processing::owing_ending(async {
+        run.handle(Ok(status(1, TaskState::Completed))).await;
+        run.close_out().await;
+    })
+    .await;
+    assert!(owed, "the adopted ending was not durably queued");
+    assert_eq!(
+        f.logged().await,
+        vec![],
+        "nor logged with its webhooks not told"
+    );
+}
+
 /// An ending the log refused is owed too, whoever appended it.
 #[tokio::test]
 async fn an_ending_the_log_refuses_is_owed() {

@@ -353,7 +353,20 @@ pair of stores.
     id, which `ending_written` reads back by; and `supersede` writes no ending,
     it adopts another writer's stored one, so there is no write to reserve
     before, and it records that ending with the same `record_now` and logs it at
-    the refused event's position, as the reaper's `complete_ending` does.
+    the refused event's position, as the reaper's `complete_ending` does. Each
+    keeps the invariants `Ending` keeps, each pinned by a test:
+    - *ownership* (a stale owner writes nothing): for the terminal event,
+      `a_replica_whose_claim_was_taken_over_writes_nothing_more`
+      (`tests/turn_claims`); for `supersede`, `a_refused_write_supersedes_the_run`;
+    - *persistence* (told only as stored): `a_completion_whose_acknowledgement_was_lost_is_confirmed_by_reading_it_back`;
+      `a_refused_terminal_event_is_answered_and_logged_as_the_stored_state`;
+    - *delivery identity* (one delivery per derived id):
+      `an_event_whose_save_was_applied_but_reported_failed_is_delivered_once`;
+      `a_turn_that_tells_a_left_ending_adds_no_second_delivery`, on the in-memory,
+      SQLite and PostgreSQL stores, a turn refused by a claim-free cancel;
+    - *recovery* (whatever is untold is owed):
+      `sqlite_a_processor_killed_at_each_boundary_is_recovered_by_another_process`
+      and its `postgres_` twin; `a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed`.
 
 **Options taken and not taken for the hold.** The hold is a wall-clock guess at
 how long a live processor can be inside one fold, and it must exceed two retried
