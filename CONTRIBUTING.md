@@ -520,9 +520,12 @@ touches an inline test or an assertion, re-examines its whole file; a changed
 test module, its module under test; a fixture, a `[features]` entry or a
 dependency, the files that use it. A change no rule maps (a build script, the
 toolchain, `.cargo/`, `.config/nextest.toml`, the mutation gate itself, a
-dependency nothing names) fails the plan and the job summary names it. If those
-paths truly need no mutants, the maintainer adds the `mutation-scope-reviewed`
-label, which the plan records as the justification.
+dependency nothing names) fails the plan, and the job summary names it and
+prints the plan's scope digest. If those paths truly need no mutants, the
+maintainer dispatches the plan with that digest as `scope_authorize`; the plan
+records it as the justification. The digest covers the head, the base, the diff
+and the unexamined paths, so it authorizes no later push (X4-35). No label
+authorizes a scope exception.
 
 The workspace sweep is a different matter, and honesty about it belongs here
 rather than in a footnote. **It is currently red: 55 surviving mutants,

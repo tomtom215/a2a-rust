@@ -33,9 +33,9 @@ with nothing said. This decides, for every changed path, one of:
                feature nothing names, a test whose module is not found
 
 An `unexamined` path fails the plan closed (scripts/mutants/manifest.py),
-naming what was not examined, unless the pull request carries the label
-JUSTIFICATION_LABEL: the maintainer's recorded decision that the paths listed
-need no mutants. The full scheduled sweep is unchanged; this is the
+naming what was not examined, unless the plan is dispatched with its own
+scope digest: the maintainer's recorded decision that the paths listed need
+no mutants, for that head, base, diff and plan only (X4-35). The full scheduled sweep is unchanged; this is the
 incremental gate's scope, not whole-repository coverage.
 
 Pure functions over a parsed diff and two trees (head and base); git is read
@@ -54,7 +54,6 @@ from typing import Callable
 
 MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-sdk",
                   "a2a-protocol-discovery", "a2a-protocol-server")
-JUSTIFICATION_LABEL = "mutation-scope-reviewed"
 
 SRC = re.compile(r"^crates/([^/]+)/src/(.+)$")
 TEST_MODULE = re.compile(r"(^|/)(tests\.rs$|[^/]+_tests\.rs$|tests/|[^/]+_tests/)")

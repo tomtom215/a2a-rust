@@ -11189,12 +11189,16 @@
   "severity_source": "P1 (outside review R-035)",
   "status": "partial",
   "target": null,
-  "needs_decision": true,
+  "needs_decision": false,
   "blocks": [],
   "evidence": [
    {
     "path": "scripts/mutants/test_scope.py",
     "anchor": "a deletion-only change"
+   },
+   {
+    "path": "scripts/mutants/test_scope.py",
+    "anchor": "def check_scope("
    }
   ],
   "sources": [
@@ -11202,15 +11206,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "5dfe7bd7",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "(this commit)",
+   "date": "2026-12-04",
+   "by": "test_scope.py run: plan, scope, shards, rules ok, 0 failures; red-before against the earlier tree"
   },
-  "note": "manifest.py impact/seal plans once from one merge base, with a per-path decision (impact.py) and whole-file selection for delete-only, test, fixture, feature and dependency changes. Shards refuse a mismatched manifest, head or listing. Unmapped changes fail unless the PR has the mutation-scope-reviewed label. Commits: 5dfe7bd7. Local evidence: test_scope.py against 677d783a: 22 failures before, 0 after; prove_workflow_gates_fail --only mutants 9 proven; check_mutation_scope injection exits 1. Hosted qualification: pending: cargo-mutants 27.1.0 taking the whole-file selection diffs, fork-PR head checkout. Decision owed: The mutation-scope-reviewed label and whether it is re-applied per head; mutating the PR head vs the merge ref; a cap on dependency mappings.",
+  "note": "manifest.py impact/seal plans once from one merge base, with a per-path decision (impact.py) and whole-file selection for delete-only, test, fixture, feature and dependency changes. Shards refuse a mismatched manifest, head or listing. Unmapped changes fail unless a dispatch carries the plan's scope digest (below). Commits: 5dfe7bd7. Local evidence: test_scope.py against 677d783a: 22 failures before, 0 after; prove_workflow_gates_fail --only mutants 9 proven; check_mutation_scope injection exits 1. Hosted qualification: pending: cargo-mutants 27.1.0 taking the whole-file selection diffs, fork-PR head checkout. Decision owed: The mutation-scope-reviewed label and whether it is re-applied per head; mutating the PR head vs the merge ref; a cap on dependency mappings. X4-35 owner decision (2026-12-03), done 2026-12-04: a scope exception is manifest.py impact --scope-authorization with the plan's scope_digest, the SHA-256 of the requested base, the merge base, the head, the diff's SHA-256 and every unexamined path with its reason, given as the mutants.yml dispatch input scope_authorize; the plan records it in impact.json and manifest.json, so the allowance token binds it too. The mutation-scope-reviewed label authorizes nothing; --justified is refused. test_scope.py check_scope: the plan's own digest passes; the label alone, a wrong digest, the digest after another commit on the head and after the base moves each fail closed. Against the tree before (a scratch copy of the new test that also resolves the label expression): the label alone passed an unmapped change (exit 0) and no digest was printed. The mutation runs on the PR head (plan checkout); the merge-test tree is CI's pull_request run, which checks out GitHub's merge ref. A dependency nothing names is unexamined and fails closed (test_scope.py rules); impact.py caps no mapping.",
   "verification": "executed",
   "scope": "Plan selects `crates/${crate}/src/**/*.rs` diff and only proceeds when added non-header lines exist. Test-only edits, removed assertions, deletion-only change and changes to feature/config/build scripts may select no product mutants even if earlier mutation protection is lost. Plan and shards also recompute diff from base rather than consuming one immutable diff artifact; mismatch should fail accounting, but costs work. This is a limited incremental scope, not necessarily a defect in the full scheduled sweep. Zero-mutant honest no-op is valid only when independent impact analysis establishes no relevant mutation assurance loss.",
   "acceptance": "Synthetic PR cases production add, delete, test assertion removed, renamed file, fixture changes, feature switch, gate change, docs-only, moving base; prove plan selects required meaningful mutations or explicit reviewed zero scope. Planner/shards consume identical diff hash and tool flags. Deliberately remove a known killing assertion and ensure required gate detects it. Missing artifacts and re-run with different base are incomplete, not green.",
-  "remains": "No real run removing a known killing assertion to show the required gate detects it. The missing-artifact/re-run-with-different-base path is covered only by script fixtures."
+  "remains": "No real run removing a known killing assertion to show the required gate detects it. The missing-artifact/re-run-with-different-base path is covered only by script fixtures. Hosted qualification of the dispatch path (scope_authorize, then authorize) not run; a scope exception takes two dispatches, the first to plan and quote, the second with the token."
  },
  {
   "id": "X4-36",

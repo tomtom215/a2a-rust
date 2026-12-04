@@ -10,7 +10,7 @@ merge ref with it, so a shard could mutate a diff the plan never listed, and
 only the final accounting noticed, after the work was spent. Now the plan job
 writes, once:
 
-    manifest.py impact --base-sha SHA --out DIR [--justified true|false]
+    manifest.py impact --base-sha SHA --out DIR [--scope-authorization HEX]
 
 resolves the merge base of SHA and HEAD once; writes DIR/diff.patch and
 DIR/numstat.txt (`git diff -M` between them), DIR/impact.json (every changed
@@ -20,8 +20,14 @@ whole-file patch (every line added, the shape `git diff --no-index /dev/null
 FILE` prints) for each `whole_file`, which `cargo mutants --in-diff` reads as
 "every mutant of this file". Prints the crates to list, one per line, on
 stdout. Exit 1, after writing all of that, when a path is unexamined and
-`--justified` is not `true` (the pull request has no JUSTIFICATION_LABEL):
-the plan fails closed and names what was not examined.
+HEX is not this plan's scope digest: the plan fails closed, names what was
+not examined and prints `scope_digest=` on stderr. The digest is the SHA-256
+of the requested base, the merge base, the head, the diff's SHA-256 and every
+unexamined path with its reason, so the maintainer's recorded decision that
+those paths need no mutants authorizes exactly that head, base, diff and plan
+and nothing later (owner decision X4-35, 2026-12-03). A label is not an
+authorization: it stays on the pull request while the head changes. The
+retired `--justified` is refused rather than ignored.
 
     manifest.py seal --out DIR
 
@@ -115,7 +121,14 @@ class GitTree(impact.Tree):
         super().__init__(git("ls-tree", "-r", "--name-only", "HEAD", cwd=root).split("\n"), head, at_base)
 
 
-def build(base_sha: str, out: Path, justified: bool, root: Path) -> int:
+def scope_digest(base_sha: str, merge_base: str, head: str, diff: str, unexamined: list[dict]) -> str:
+    terms = {"base": base_sha, "merge_base": merge_base, "head": head,
+             "diff_sha256": hashlib.sha256(diff.encode("utf-8")).hexdigest(),
+             "unexamined": [{"path": d["path"], "reason": d["reason"]} for d in unexamined]}
+    return hashlib.sha256(json.dumps(terms, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def build(base_sha: str, out: Path, authorization: str, root: Path) -> int:
     head = git("rev-parse", "HEAD", cwd=root).strip()
     merge_base = git("merge-base", base_sha, head, cwd=root).strip()
     diff = git("diff", "-M", "--no-color", "--no-ext-diff", merge_base, head, cwd=root)
@@ -135,9 +148,11 @@ def build(base_sha: str, out: Path, justified: bool, root: Path) -> int:
             (out / "selection" / f"{crate}.diff").write_text(text, encoding="utf-8")
             crates.append(crate)
     unexamined = result["unexamined"]
+    digest = scope_digest(base_sha, merge_base, head, diff, unexamined)
+    justified = bool(unexamined) and authorization == digest
     result.update(schema=SCHEMA, base={"requested": base_sha, "merge_base": merge_base}, head=head,
-                  crates=crates, justification={"label": impact.JUSTIFICATION_LABEL} if unexamined and justified
-                  else None)
+                  crates=crates, scope_digest=digest,
+                  justification={"scope_digest": digest} if justified else None)
     (out / "impact.json").write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
     (out / "summary.md").write_text(summary(result), encoding="utf-8")
     for crate in crates:
@@ -145,9 +160,13 @@ def build(base_sha: str, out: Path, justified: bool, root: Path) -> int:
     if unexamined and not justified:
         for d in unexamined:
             print(f"manifest: not examined: {d['path']}: {d['reason']}", file=sys.stderr)
+        if authorization:
+            print("manifest: the scope authorization given is not this plan's: it was made for another head, "
+                  "base, diff or set of unexamined paths.", file=sys.stderr)
         print(f"manifest: {len(unexamined)} change(s) no mutant re-examines; the plan fails closed. If they need "
-              f"none, a maintainer adds the label `{impact.JUSTIFICATION_LABEL}` to record that decision.",
-              file=sys.stderr)
+              f"none, the maintainer records that decision by dispatching this plan with "
+              f"scope_authorize={digest}; it authorizes this head, base, diff and plan only.", file=sys.stderr)
+        print(f"scope_digest={digest}", file=sys.stderr)
         return 1
     return 0
 
@@ -165,9 +184,12 @@ def summary(result: dict) -> str:
     if not result["decisions"]:
         lines.append("- the diff changes nothing")
     if result["unexamined"]:
-        lines += ["", f"{len(result['unexamined'])} change(s) not examined by any mutant; justified by the label "
-                  f"`{impact.JUSTIFICATION_LABEL}`." if result["justification"] else
-                  f"{len(result['unexamined'])} change(s) not examined by any mutant: the plan fails."]
+        lines += ["", f"{len(result['unexamined'])} change(s) not examined by any mutant; the maintainer's scope "
+                  f"authorization `{result['scope_digest']}` names this head, base, diff and plan."
+                  if result["justification"] else
+                  f"{len(result['unexamined'])} change(s) not examined by any mutant: the plan fails. A dispatch "
+                  f"with scope_authorize=`{result['scope_digest']}` records the maintainer's decision that they "
+                  f"need none, for this head, base, diff and plan only."]
     return "\n".join(lines) + "\n"
 
 
@@ -262,8 +284,12 @@ def main(argv: list[str]) -> int:
             print(__doc__, file=sys.stderr)
             return 2
     root = Path(git("rev-parse", "--show-toplevel").strip()) if cmd in ("impact", "verify") else Path.cwd()
+    if cmd == "impact" and "justified" in opts:
+        print("manifest: --justified is retired: a scope exception is --scope-authorization with this plan's "
+              "scope digest (X4-35)", file=sys.stderr)
+        return 2
     if cmd == "impact" and {"base-sha", "out"} <= opts.keys():
-        return build(opts["base-sha"], Path(opts["out"]), opts.get("justified") == "true", root)
+        return build(opts["base-sha"], Path(opts["out"]), opts.get("scope-authorization", ""), root)
     if cmd == "seal" and "out" in opts:
         return seal(Path(opts["out"]))
     if cmd == "args" and {"plan", "crate"} <= opts.keys():

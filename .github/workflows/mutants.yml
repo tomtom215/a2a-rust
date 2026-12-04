@@ -81,6 +81,13 @@ on:
         description: "Incremental run: the token its planned run printed for this head, base and plan"
         required: false
         type: string
+      # The maintainer's decision that the changes a plan cannot map need no
+      # mutants: the scope digest the failed plan printed, which names its
+      # head, base, diff and unexamined paths and nothing later (X4-35).
+      scope_authorize:
+        description: "Incremental run: the scope digest a failed plan printed, if its unexamined paths need no mutants"
+        required: false
+        type: string
 
 # Mutation testing only reads sources — never grant the default token more.
 permissions:
@@ -1299,10 +1306,12 @@ jobs:
   # nothing they mutate. A deletion, a test, a fixture, a feature or a
   # dependency selects the mutants of the files it can weaken; a change no
   # rule maps (a build script, the toolchain, the gate itself) fails the plan,
-  # naming it, unless the pull request carries the `mutation-scope-reviewed`
-  # label: the maintainer's recorded decision that those paths need no
-  # mutants. The plan is uploaded even when it fails, so its summary and
-  # impact.json say why.
+  # naming it and printing its scope digest, unless a dispatch carries that
+  # digest as scope_authorize: the maintainer's recorded decision that those
+  # paths need no mutants, bound to this head, base, diff and plan (X4-35,
+  # 2026-12-04; it was the `mutation-scope-reviewed` label, which stayed on
+  # the pull request while the head changed). The plan is uploaded even when
+  # it fails, so its summary and impact.json say why.
   mutants-incremental-plan:
     name: "Mutants incremental (plan)"
     # The label asks for a plan, and its quote; it runs no shard. Shards run
@@ -1349,14 +1358,14 @@ jobs:
         id: plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
-          # A dispatch carries no label: its scope is not reviewed.
-          JUSTIFIED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-scope-reviewed') }}
+          # Empty on a pull request event: no label authorizes a scope exception.
+          SCOPE_AUTHORIZE: ${{ inputs.scope_authorize }}
         run: |
           set -euo pipefail
           mkdir -p plan/listing
           status=0
           python3 scripts/mutants/manifest.py impact --base-sha "$BASE_SHA" --out plan \
-            --justified "$JUSTIFIED" > plan/crates.txt || status=$?
+            --scope-authorization "${SCOPE_AUTHORIZE:-}" > plan/crates.txt || status=$?
           cat plan/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$status" -ne 0 ]; then
             echo "::error::the mutation plan names changes no mutant re-examines (see the summary)."

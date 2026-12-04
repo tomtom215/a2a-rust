@@ -16,7 +16,11 @@ the real `run:` bodies of `.github/workflows/mutants.yml`:
              dependency change and a [features] change in a mutated crate
              (each must plan mutants), a docs-only change (must plan none and
              pass), and a workspace nextest configuration change (must fail
-             closed naming it, and pass with the justification label)
+             closed naming it, also with the retired label on)
+  scope      that configuration change again: the plan passes with the scope
+             digest its failed run printed, and fails closed with that digest
+             after another commit on the head, after the base moves, with a
+             wrong digest, and when given the retired --justified (X4-35)
   shards     after the plan, the base branch moves and the pull request's
              merge ref is recomputed: the shard job's steps, checked out as
              the workflow checks them out, must run the plan's selection of
@@ -203,21 +207,20 @@ def run_step(raw: dict, ctx: dict[str, str], cwd: Path) -> tuple[int, str, dict[
         return p.returncode, p.stdout + p.stderr, outputs
 
 
-def context(repo: Repo, labels: tuple[str, ...] = ("mutation-test",)) -> dict[str, str]:
+def context(repo: Repo, labels: tuple[str, ...] = ("mutation-test",), scope: str = "") -> dict[str, str]:
     has = lambda label: "true" if label in labels else "false"  # noqa: E731
-    return {"github.base_ref": "main", "github.event.pull_request.base.sha": repo.base,
+    return {"inputs.scope_authorize": scope, "github.base_ref": "main", "github.event.pull_request.base.sha": repo.base,
             "github.event.pull_request.head.sha": repo.head,
             # A pull request event: its own head and base, no dispatch input.
             "github.event.pull_request.base.sha || inputs.pr_base": repo.base,
             "github.event.pull_request.head.sha || inputs.pr_head": repo.head, "inputs.authorize": "",
-            "contains(github.event.pull_request.labels.*.name, 'mutation-scope-reviewed')":
-                has("mutation-scope-reviewed"),
             "contains(github.event.pull_request.labels.*.name, 'mutation-test')": has("mutation-test")}
 
 
-def plan(root: Path, repo: Repo, labels: tuple[str, ...] = ("mutation-test",)) -> tuple[int, str, dict]:
+def plan(root: Path, repo: Repo, labels: tuple[str, ...] = ("mutation-test",), scope: str = "") -> tuple[int, str, dict]:
     raw = step(root, "mutants-incremental-plan", "List the mutants the diff selects, and plan the shards")
-    return run_step(raw, context(repo, labels), repo.path)
+    shutil.rmtree(repo.path / "plan", ignore_errors=True)
+    return run_step(raw, context(repo, labels, scope), repo.path)
 
 
 def lanes(text: str) -> dict[str, str]:
@@ -240,8 +243,9 @@ PLAN_CASES = [
         "signing = []", 'signing = ["dep:serde"]')}, (), "mutants"),
     ("a docs-only change", {"docs/guide.md": "# Guide\n\nMore.\n"}, (), "none"),
     ("a configuration change no mutant maps", {".config/nextest.toml": "[profile.mutation]\n"}, (), "fails closed"),
-    ("the same, with the justification label", {".config/nextest.toml": "[profile.mutation]\n"},
-     ("mutation-scope-reviewed",), "none"),
+    # The retired label authorizes nothing: it outlives the head it was added for.
+    ("the same, with the retired label", {".config/nextest.toml": "[profile.mutation]\n"},
+     ("mutation-scope-reviewed",), "fails closed"),
 ]
 
 
@@ -259,6 +263,48 @@ def check_plan(root: Path, tmp: Path, failures: list[str]) -> None:
             failures.append(f"plan, {what}: wanted {want}, got {got} (exit {code}, total {total})\n{out[-800:]}")
         elif want == "fails closed" and ".config/nextest.toml" not in out:
             failures.append(f"plan, {what}: failed without naming what was not examined:\n{out[-800:]}")
+
+
+def check_scope(root: Path, tmp: Path, failures: list[str]) -> None:
+    """A scope exception is the plan's own digest, for its head, base, diff
+    and plan only (X4-35)."""
+    unmapped = {".config/nextest.toml": "[profile.mutation]\n"}
+    repo = Repo(tmp / "scope", root, unmapped)
+    code, out, _ = plan(root, repo)
+    digest = next((line.split("=", 1)[1] for line in out.splitlines() if line.startswith("scope_digest=")), "")
+    if code == 0 or len(digest) != 64:
+        failures.append(f"scope: an unmapped change did not fail closed printing its digest (exit {code}):\n{out[-600:]}")
+        return
+
+    def attempt(what: str, given: str, want_pass: bool) -> None:
+        code, out, outputs = plan(root, repo, scope=given)
+        if (code == 0) != want_pass:
+            failures.append(f"scope, {what}: wanted {'pass' if want_pass else 'fails closed'}, got exit {code}"
+                            f"\n{out[-600:]}")
+        elif want_pass:
+            impact_json = json.loads((repo.path / "plan" / "impact.json").read_text())
+            manifest = json.loads((repo.path / "plan" / "manifest.json").read_text())
+            if impact_json.get("justification") != {"scope_digest": given} or \
+                    manifest.get("justification") != {"scope_digest": given}:
+                failures.append(f"scope, {what}: the plan does not record the digest that authorized it: "
+                                f"{impact_json.get('justification')} / {manifest.get('justification')}")
+            elif outputs.get("total") != "0":
+                failures.append(f"scope, {what}: wanted no mutants, got total {outputs.get('total')}")
+        elif ".config/nextest.toml" not in out:
+            failures.append(f"scope, {what}: failed without naming what was not examined:\n{out[-600:]}")
+
+    attempt("the plan's own digest", digest, True)
+    attempt("a wrong digest", "0" * 64, False)
+    attempt("the digest with the label on", "", False)
+    repo.head = commit(repo.path, {"docs/guide.md": "# Guide\n\nLater.\n"}, "a later push")
+    attempt("the digest after another commit on the head", digest, False)
+    repo.move_base()
+    attempt("the digest after the base moves", digest, False)
+    shutil.rmtree(repo.path / "plan", ignore_errors=True)
+    r = subprocess.run([sys.executable, "scripts/mutants/manifest.py", "impact", "--base-sha", repo.base,
+                        "--out", "plan", "--justified", "true"], cwd=repo.path, capture_output=True, text=True)
+    if r.returncode != 2 or "retired" not in r.stderr:
+        failures.append(f"scope, the retired --justified: wanted refused (exit 2), got {r.returncode}: {r.stderr[-300:]}")
 
 
 def check_shards(root: Path, tmp: Path, failures: list[str]) -> None:
@@ -403,7 +449,7 @@ def main(argv: list[str]) -> int:
     root = Path(argv[argv.index("--root") + 1]).resolve() if "--root" in argv else HERE.parent.parent
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
-        for name, check in (("plan", check_plan), ("shards", check_shards), ("rules", check_rules)):
+        for name, check in (("plan", check_plan), ("scope", check_scope), ("shards", check_shards), ("rules", check_rules)):
             before = len(failures)
             (Path(tmp) / name).mkdir()
             try:
