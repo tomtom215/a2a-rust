@@ -50,6 +50,22 @@ def identity(report: Path) -> dict:
     raise ValueError("no IDENTITY.json")
 
 
+def reports_in(root: Path) -> list[Path]:
+    """The shard reports a download left in `root`. actions/download-artifact
+    puts each artifact a pattern matches in a directory of its own when it
+    matches several, and unpacks the artifact into `root` itself when it
+    matches one: a dispatch that runs one shard leaves its report there, with
+    its IDENTITY.json at the top (pilot run 47418501886, 2026-12-04, whose
+    aggregate read the report's `diff/` and `log/` as two reports without an
+    identity and gathered none). None matched leaves no directory, or an
+    empty one."""
+    if not root.is_dir():
+        return []
+    if (root / "IDENTITY.json").is_file():
+        return [root]
+    return sorted(p for p in root.iterdir() if p.is_dir())
+
+
 def gather(manifest_sha256: str, out: Path, sources: list[str]) -> list[str]:
     """Links each source's reports into `out`; the problems, by name."""
     problems, seen = [], {}
@@ -61,7 +77,7 @@ def gather(manifest_sha256: str, out: Path, sources: list[str]) -> list[str]:
         root, _, run_id = located.partition("@")
         wanted = {tuple(e.rsplit(":", 1)) for e in only.split(",") if e} if only else None
         taken = set()
-        for report in sorted(p for p in Path(root).iterdir() if p.is_dir()) if Path(root).is_dir() else []:
+        for report in reports_in(Path(root)):
             try:
                 ident = identity(report)
                 shard = (str(ident["crate"]), str(int(ident["shard"])))
@@ -172,6 +188,27 @@ def self_test() -> int:
         (root / "r1" / "mutation-report-incremental-shard-p-0" / "IDENTITY.json").unlink()
         if not any("no readable identity" in p for p in account(root, ["r1"])[0]):
             failures.append("a report with no identity was taken")
+        # The layouts a download leaves: none matched (no directory, or an
+        # empty one), one matched (its report unpacked into the directory
+        # itself), several matched (a directory each). Each is gathered whole,
+        # and only what was run counts.
+        root = Path(t) / "layouts"
+        report(root, "many", 0, "P", [0, 1])
+        report(root, "many", 1, "P", [2, 3])
+        report(root, "flat", 2, "P", [4, 5])
+        nested = root / "flat" / "mutation-report-incremental-shard-p-2"
+        (nested / "diff").mkdir()
+        (nested / "log").mkdir()
+        for f in nested.iterdir():
+            f.rename(root / "flat" / f.name)
+        nested.rmdir()
+        (root / "empty").mkdir()
+        if account(root, ["absent", "empty", "many", "flat"]) != ([], 0):
+            failures.append("zero, one and several downloaded reports did not account as one plan")
+        if account(root, ["flat"])[0] != [] or account(root, ["flat"])[1] == 0:
+            failures.append("one report unpacked into its directory was not gathered alone, as INCOMPLETE")
+        if account(root, ["absent", "empty"]) != ([], 1):
+            failures.append("no report downloaded was not INCOMPLETE without a problem")
         # Gathering into a directory that holds reports already is refused.
         full = root / "full"
         (full / "x").mkdir(parents=True)
@@ -179,7 +216,7 @@ def self_test() -> int:
             failures.append("reports were gathered into a non-empty directory")
     for f in failures:
         print(f"resume self-test FAIL: {f}")
-    total = 10
+    total = 13
     print(f"resume self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 
