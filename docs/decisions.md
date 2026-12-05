@@ -192,6 +192,26 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-05, the maintainer: final stabilization and convergence.** Quoted as given; it governs what follows it.
+  - "Beyond those, change code only when necessary to resolve: A confirmed correctness, security or durability
+    defect. A regression introduced by this branch. A genuine blocker to the agreed integration acceptance criteria."
+    Other improvements go to the register, not the tree.
+  - "No further hosted mutation shards are authorized without a separate decision." "PR #241 remains a draft until I
+    explicitly decide otherwise. No merge, tag, publication, history rewrite, security suppression or additional
+    hosted mutation execution is authorized."
+- **2026-12-05, the maintainer, after the bounded pilot at dc076abd.** Quoted as given; what was done with each is the
+  row's `remains`.
+  - **X4-14/X4-35:** "The second bounded mutation pilot is accepted as infrastructure qualification [...]. The full
+    remaining campaign is NOT authorized." "Keep the performance claims precise: the observed server worker-seconds
+    per mutant improved from 347 to 314, and runner-seconds per examined mutant from approximately 98.4 to 92.1.
+    Different mutant populations and the earlier cancellation mean this is not a controlled benchmark."
+  - **The timed-out mutant:** "Resolve the timed-out try_save_status_delta mutant with focused semantic verification.
+    [...] Prefer a direct regression assertion over increasing the mutation timeout."
+  - **The macOS proxy test:** "Do not mix automatically advancing virtual time with real socket I/O. Strengthen the
+    negative control [...]. Preserve the existing two-binding coverage."
+  - **X4-14/X4-15/X4-34:** "Do not reduce test selection or weaken mutation accounting merely to make the campaign
+    cheaper. Do not introduce another orchestration framework."
+  - **X4-38:** "The CodeQL alerts remain open under the existing decision."
 - **2026-12-05, the maintainer, at a6891a35: the bounded pilot and CodeQL.** Quoted as given; what was done with each
   is the row's `remains`.
   - **X4-14/X4-35:** "The measured-cost shard sizing and incremental compilation changes are accepted for bounded

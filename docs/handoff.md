@@ -57,6 +57,9 @@ acceptance still asks. Not this file. What is kept where is
     dependent's own resolution is held as the lockfile holds the repository's; the maintainer's temporary
     RUSTSEC-2026-0620 exception in the binding's `deny.toml` and `osv-scanner.toml`, review by 2027-01-04, held to the
     pin and the guard by a test (X4-26);
+  - the macOS failure at 27d29250 fixed at its cause: the proxy tests ran real sockets under tokio's auto-advancing
+    paused clock; they run on real time now, and the negative control proves the request reached the executor and
+    the proxy cut an idle connection, on both bindings (8351c0e0);
   - the gate prover's aggregate-step fixture pinned to the run id its reports name, with a mismatched-run case;
   - the failures of PR 241's hosted CI at 6982f4f6 that were this branch's, each fixed from its job's log (commit
     0e5e0045; one comment on the PR lists them all);
@@ -67,8 +70,9 @@ acceptance still asks. Not this file. What is kept where is
   evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
   commit messages.
 - **Not verified here:**
-  - every workflow on GitHub at any head after 70dc2e16 (at 70dc2e16 every workflow passed but Mutation Testing,
-    whose pilot is X4-14's), macOS and Windows, and the MSRV leg;
+  - hosted CI at any head after 27d29250, the last pushed before this file was written. At 27d29250, 86 check runs:
+    all succeeded or were skipped but CodeQL (X4-38, open by decision), the two mutation checks (fail closed: no
+    authorized shards) and Test (stable, macos-latest), whose cause is fixed in 8351c0e0;
   - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
   - hosted soak and third-party-peer records (X4-16);
   - the live-model and readiness-bar tests;
@@ -88,8 +92,11 @@ acceptance still asks. Not this file. What is kept where is
    at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). It ran at
    dc076abd: server shard 0/234 in 81.3 min and client shard 0/9 in 77.8 min, 0 missed, one server timeout; the
    second run's aggregate gathered the first's report without rerunning it, and the account stays INCOMPLETE. The
-   results, the cold-copy and relink build costs and the oversized job summary are X4-14's remains; the next step
-   is the owner's decision on them. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
+   owner accepted it as infrastructure qualification and authorized nothing further (decisions.md, 2026-12-05). Its
+   timed-out mutant is killed by a direct assertion (27209da0) and the oversized job summary is bounded, the full
+   account kept as an artifact (6398c433, not yet run hosted). Five performance options with their measurements
+   (cold-worker preparation, relinking, cache reuse, the setup constant, within-shard resumption) are X4-14's
+   remains, for the owner's decision; none is needed for bounded execution. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
