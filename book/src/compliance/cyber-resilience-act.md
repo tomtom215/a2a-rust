@@ -89,7 +89,7 @@ lists them.
 | (g) Data minimisation | Supported | Audit records hold content only as digests; spans carry no content unless you opt in; the in-memory store evicts terminal tasks after an hour |
 | (h), (i) Availability, limiting impact | Partial | Body, stream, tenant and rate limits, an executor timeout and graceful shutdown. Rate limits are off until their interceptor is installed and count per process |
 | (j) Small attack surface | Partial | Every transport, store and integration is behind a Cargo feature; the server's default features are tracing and OpenTelemetry only |
-| (k) Reducing the impact of an incident | Partial | The four crates forbid `unsafe`, a CI ratchet fails if their panic surface grows, and the parsers of untrusted input are fuzzed. The dependencies contain `unsafe` code |
+| (k) Reducing the impact of an incident | Partial | The published crates forbid `unsafe`, a CI ratchet fails if their panic surface grows, and the parsers of untrusted input are fuzzed. The dependencies contain `unsafe` code |
 | (l) Logging and monitoring | Partial | With `with_audit`, every call and task event in a per-tenant hash chain; spans, metrics and typed failures. The audit trail is opt-in, and watching it is yours |
 | (m) Secure removal of data | Partial | Erasure and purge calls. See [GDPR](./gdpr.md#what-erasure-does-not-reach) for what they do not reach |
 

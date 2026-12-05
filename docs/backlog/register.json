@@ -11369,11 +11369,11 @@
    }
   },
   "last_verified": {
-   "commit": "8b6cfe15",
+   "commit": "38dae10a",
    "date": "2026-12-05",
-   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+   "by": "grep over current documents for a four-crate count, each corrected claim checked against lib.rs, ci.yml, docs.yml and the binding's deny.toml"
   },
-  "note": "The order, prerequisites and release.yml (version check, packaging, SBOMs, publish) named five publishable crates; the checklist's version list, its dependency-pin grep, the workflow summary, the post-release check, the versioning section and the troubleshooting text said four and left net out. The scripts behind them already included net (check_release_tree.py PUBLISHED, release_evidence.py CRATES, release.yml's version loop). check_doc_versions.py's CRATES pattern omits net; no document carries an a2a-protocol-net dependency snippet, so it has nothing to miss today.",
+  "note": "The order, prerequisites and release.yml (version check, packaging, SBOMs, publish) named five publishable crates; the checklist's version list, its dependency-pin grep, the workflow summary, the post-release check, the versioning section and the troubleshooting text said four and left net out. The scripts behind them already included net (check_release_tree.py PUBLISHED, release_evidence.py CRATES, release.yml's version loop). check_doc_versions.py's CRATES pattern omits net; no document carries an a2a-protocol-net dependency snippet, so it has nothing to miss today. Phase 3, the same omission in the other current documents, corrected 2026-12-05: STABILITY.md (its scope and SemVer paragraph said the four crates were versioned in lockstep), the book's upgrading, CI/CD, API-docs and CRA pages, CONTRIBUTING (the lint attributes, checked present in all five lib.rs files), crates/README.md (crate map and table, which drew no net), the control map and the OpenSSF row, which also named only one of the SLIMRPC binding's two waived advisories and now names RUSTSEC-2026-0620 with its 2027-01-04 review. Left as written: dated records (audits, reviews, changelogs, ADR 0001), installation.md's feature graph (the crates the SDK forwards, which are four), the API-docs table (an /api/ link for net would redirect to a docs.rs page that exists only after its first publication), and CI's SemVer job, which checks the four crates with a crates.io baseline: net has none before its first release, so its API is not SemVer-checked in this one.",
   "remains": "None for the checklist. The first publication of a2a-protocol-net is the maintainer's (RELEASING.md, prerequisites, step 2).",
   "verification": "read-only"
  },
@@ -11451,6 +11451,35 @@
   },
   "note": "Read over REST on 2026-12-05: GET branches/main says protected false; the only ruleset, protect-main (13934282), is disabled, holds only deletion and non_fast_forward, targets ~DEFAULT_BRANCH and refs/heads/v*, has no bypass actors and no tag rule. GET branches/main/protection, environments and code-scanning alerts answered 403 to the session, so the crates-io environment's required reviewers and any organisation-level rule are unknown, not absent. release.yml's validate job requires a signed tag on main, which a tag ruleset would complement (decisions.md, 'A `v*` tag ruleset').",
   "remains": "The maintainer reads the live settings and either enables proportionate protection (no mandatory mutation check, per the 2026-12-05 decision; github-actions needs a bypass for the benchmark bot's push to main) or records a compensating control. A session cannot read or change them.",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-4",
+  "aliases": [],
+  "title": "scripts/live/adopter/01-package.sh packages four crates, without a2a-protocol-net, and clears a 0.16.0 cache path",
+  "area": "release-2026-12-05",
+  "severity_source": "release campaign 2026-12-05 (low: a manual walkthrough script, not on the release path)",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/live/adopter/01-package.sh",
+    "anchor": "CRATES=(a2a-protocol-types a2a-protocol-client a2a-protocol-server a2a-protocol-sdk)"
+   }
+  ],
+  "sources": [
+   "scripts/live/adopter/01-package.sh"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "38dae10a",
+   "date": "2026-12-05",
+   "by": "source reading"
+  },
+  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker).",
+  "remains": "Add a2a-protocol-net to CRATES in dependency order and derive the version from the workspace instead of 0.16.0; then run it once.",
   "verification": "read-only"
  }
 ]

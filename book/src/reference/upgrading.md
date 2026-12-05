@@ -61,9 +61,10 @@ patches still ask something of some deployments:
 (adopted 2026-09-09) is the commitment. What it says, condensed:
 
 - **SemVer 2.0.0, in the `0.y.z` sense.** A minor release may contain
-  breaking changes; a patch release may not. The four crates
-  (`a2a-protocol-types`, `-client`, `-server`, `-sdk`) are versioned in
-  lockstep and released together, so you bump all four at once.
+  breaking changes; a patch release may not. The published
+  crates (`a2a-protocol-types`, `-net`, `-client`, `-server`, `-sdk`) are
+  versioned in lockstep and released together, so you bump every one you
+  name in `Cargo.toml` at once.
 - **What counts as breaking:** whatever `cargo-semver-checks` says, plus any
   change to the JSON, gRPC or WebSocket bytes produced for a given input, or
   to which requests are rejected. Removing or renaming a public item, adding a
@@ -137,7 +138,7 @@ crates.
 say to you: it compares API surfaces, and an application has none. The honest
 tool is the compiler, then your tests:
 
-1. Bump all four crates to the same version in `Cargo.toml`.
+1. Bump every `a2a-protocol-*` crate you depend on to the same version in `Cargo.toml`.
 2. `cargo build --all-targets`. A change to a signature, a field or a type
    that your code names is a compile error; fix those from the section for
    your boundary. A change of behaviour, value or wire format compiles

@@ -161,7 +161,7 @@ Use `?`, `map_err`, `ok_or_else`, or explicit `match`. `expect()` is also
 forbidden unless the message explains an invariant that is *impossible* to
 violate at runtime (documented with `// SAFETY:` style comment).
 
-**Enforced as a ratchet, not as a lint.** All four crates set
+**Enforced as a ratchet, not as a lint.** Every published crate sets
 `#![deny(missing_docs)]`, `#![forbid(unsafe_code)]` and
 `#![warn(clippy::all, pedantic, nursery)]`, but **not**
 `clippy::unwrap_used` / `clippy::expect_used`. What holds the line instead is

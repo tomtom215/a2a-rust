@@ -4,7 +4,7 @@
 # API stability policy
 
 Adopted 2026-09-09. This document says what an adopter may rely on across
-releases of the four published crates (`a2a-protocol-types`,
+releases of the published crates (`a2a-protocol-types`, `a2a-protocol-net`,
 `a2a-protocol-client`, `a2a-protocol-server`, `a2a-protocol-sdk`), how a
 breaking change is introduced when one is unavoidable, and what still has to
 happen before a `1.0`. [ROADMAP.md](ROADMAP.md) tracks the open items;
@@ -62,10 +62,10 @@ The published crates say which commit they were built from
 
 ## 2. Semantic versioning, and what "breaking" means here
 
-All four crates follow [Semantic Versioning 2.0.0](https://semver.org/). In
+The published crates follow [Semantic Versioning 2.0.0](https://semver.org/). In
 the `0.x` series a **minor** release may contain breaking changes and a
-**patch** release may not, exactly as SemVer defines for `0.y.z`. The four
-crates are versioned in lockstep and released together.
+**patch** release may not, exactly as SemVer defines for `0.y.z`. They are
+versioned in lockstep and released together.
 
 A change is breaking when `cargo-semver-checks` says so, or when it changes
 observable wire behaviour that a conforming peer could notice. Concretely,
