@@ -204,7 +204,7 @@ jobs:
           FAILED=0
 
           echo "::group::Version consistency"
-          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
+          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-net/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
             CARGO_VER=$(grep '^version' "$toml" | head -1 | sed 's/.*"\(.*\)".*/\1/')
             if [[ "$CARGO_VER" != "$TAG_VER" ]]; then
               echo "::error file=$toml::$toml version ($CARGO_VER) != tag ($TAG_VER)."
@@ -345,12 +345,18 @@ jobs:
             command: cargo test --workspace --all-features
           - name: "clippy"
             os: ubuntu-latest
-            toolchain: stable
+            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
+            # by the step below: a lint verdict is the verdict of the clippy
+            # that gives it, so the release lints with the one CI linted with.
+            toolchain: pin
             components: clippy
             command: cargo clippy --workspace --all-targets --all-features -- -D warnings
           - name: "fmt"
             os: ubuntu-latest
-            toolchain: stable
+            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
+            # by the step below: a lint verdict is the verdict of the clippy
+            # that gives it, so the release lints with the one CI linted with.
+            toolchain: pin
             components: rustfmt
             command: cargo fmt --all -- --check
           - name: "doc"
@@ -363,9 +369,14 @@ jobs:
             command: cargo check --workspace
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        # Bash on every runner: this matrix runs on windows-latest too.
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: ${{ matrix.toolchain }}
+          toolchain: ${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
           components: ${{ matrix.components || '' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # protoc is bundled via the `protoc-bin-vendored` crate.
@@ -489,7 +500,7 @@ jobs:
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
           # cargo-cyclonedx writes <crate>.cdx.json next to each Cargo.toml.
-          for crate in a2a-protocol-types a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
             src="crates/$crate/$crate.cdx.json"
             # Fail loudly rather than release with an incomplete SBOM set —
             # each crate is attested against its own SBOM below.
@@ -512,6 +523,11 @@ jobs:
         with:
           subject-path: target/package/a2a-protocol-types-*.crate
           sbom-path: target/package/sbom/a2a-protocol-types.cdx.json
+      - name: Attest SBOM — a2a-protocol-net
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: target/package/a2a-protocol-net-*.crate
+          sbom-path: target/package/sbom/a2a-protocol-net.cdx.json
       - name: Attest SBOM — a2a-protocol-client
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -722,7 +738,7 @@ jobs:
 # ── Job 6b: The `a2a` CLI as release binaries (opt-in) ────────────────────────
 # Off until the maintainer sets the repository variable
 # PUBLISH_CLI_BINARIES=true: a new kind of public artifact is theirs to
-# decide on (handoff, "Decisions the maintainer made"). When on, each target
+# decide on (docs/decisions.md, "Decisions the maintainer made"). When on, each target
 # is built natively, archived with its SHA-256, given SLSA build provenance,
 # and attached to the GitHub release the job above created.
   cli-binaries:
@@ -1022,7 +1038,10 @@ jobs:
           # Dependency graph:
           #   types  ──►  server  ──►  client (dev-dep on server)  ──►  sdk
           #          └────────────────────┘ (runtime dep on types)  ────┘
+          #   net    ──►  server and client (runtime dep of both; depends on
+          #               no a2a crate), so it goes before either.
           publish_crate a2a-protocol-types
+          publish_crate a2a-protocol-net
           publish_crate a2a-protocol-server
           publish_crate a2a-protocol-client
           publish_crate a2a-protocol-sdk
@@ -1036,6 +1055,7 @@ jobs:
             echo "| Crate | Link |"
             echo "|-------|------|"
             echo "| a2a-protocol-types  | [crates.io](https://crates.io/crates/a2a-protocol-types/${VERSION}) |"
+            echo "| a2a-protocol-net    | [crates.io](https://crates.io/crates/a2a-protocol-net/${VERSION}) |"
             echo "| a2a-protocol-client | [crates.io](https://crates.io/crates/a2a-protocol-client/${VERSION}) |"
             echo "| a2a-protocol-server | [crates.io](https://crates.io/crates/a2a-protocol-server/${VERSION}) |"
             echo "| a2a-protocol-sdk    | [crates.io](https://crates.io/crates/a2a-protocol-sdk/${VERSION}) |"

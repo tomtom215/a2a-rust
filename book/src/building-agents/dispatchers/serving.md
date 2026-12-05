@@ -56,17 +56,22 @@ dispatchers take the same `ServeConfig` through `with_serve_config` and have a
 The free `serve` and `serve_with_addr`, and the gRPC and WebSocket
 dispatchers' `serve`, `serve_with_addr` and `serve_with_listener`, are
 deprecated since 0.16.0 and removed no earlier than 0.17.0: none of them can
-be stopped. In a test that wants a server on a free port for the rest of the
-test, bind first and keep the task:
+be stopped. To serve on a free port in the background, bind first and keep
+the task: a server that refuses to start (a production configuration it
+cannot meet) says so only in the `ServeReport` the task returns, so read it
+when the task ends:
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
 # async fn f(handler: std::sync::Arc<RequestHandler>) -> std::io::Result<()> {
 let server = Server::bind("127.0.0.1:0").await?;
 let addr = server.local_addr()?;
-tokio::spawn(server.serve_with_shutdown(RestDispatcher::new(handler), std::future::pending()));
+let serving =
+    tokio::spawn(server.serve_with_shutdown(RestDispatcher::new(handler), std::future::pending()));
 println!("Listening on {addr}");
-# Ok(())
+// ... the work the server is for ...
+// The task ends only if the server stopped: say why.
+serving.await.map_err(std::io::Error::other)?.into_result()
 # }
 ```
 

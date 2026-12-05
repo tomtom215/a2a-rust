@@ -47,6 +47,8 @@ use super::tenant_idempotency as idem;
 #[derive(Debug, Clone)]
 pub struct TenantAwarePostgresTaskStore {
     pool: PgPool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](TenantAwarePostgresTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -174,6 +176,9 @@ impl TenantAwarePostgresTaskStore {
                 // when a sweep removed its task, letting that send run a second
                 // time.
                 idem::PG_CREATE_TABLE,
+                // What each key's send asked for (X4-13), on a table an
+                // earlier release made too.
+                idem::PG_ADD_FINGERPRINT,
                 // Keyed `(tenant_id, task_id, seq)` for the same reason, and with
                 // a sharper consequence: an unscoped log would hand one tenant's
                 // resuming subscriber another tenant's messages. Unlike the key
@@ -200,8 +205,10 @@ impl TenantAwarePostgresTaskStore {
         )
         .await?;
 
+        let claim_authority = crate::store::claim::authority::pg_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
@@ -267,6 +274,32 @@ impl TenantAwarePostgresTaskStore {
     }
 }
 
+/// `TaskStore::parked_tasks`: every partition's.
+async fn parked(
+    store: &TenantAwarePostgresTaskStore,
+    after: Option<&crate::store::ParkedTask>,
+    limit: usize,
+) -> A2aResult<Option<Vec<crate::store::ParkedTask>>> {
+    crate::store::task_store::parked::postgres(&store.pool, &*store.metrics, true, after, limit)
+        .await
+        .map(Some)
+        .map_err(|e| to_a2a_error(&e))
+}
+
+/// `TaskStore::count`: the tasks of the current partition.
+async fn count(store: &TenantAwarePostgresTaskStore) -> A2aResult<u64> {
+    let tenant = TenantContext::partition();
+    let row: (i64,) = crate::store::pg_retry::retry(&*store.metrics, || {
+        sqlx::query_as("SELECT COUNT(*) FROM tenant_tasks WHERE tenant_id = $1")
+            .bind(&tenant)
+            .fetch_one(&store.pool)
+    })
+    .await
+    .map_err(|e| to_a2a_error(&e))?;
+    #[allow(clippy::cast_sign_loss)]
+    Ok(row.0 as u64)
+}
+
 fn to_a2a_error(e: &sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Postgres, "postgres error", e)
 }
@@ -298,6 +331,31 @@ mod list;
 mod log_bounds;
 mod store_impl;
 
+impl TenantAwarePostgresTaskStore {
+    /// The claim behind both of the trait's claims, in the caller's tenant
+    /// (`crate::store::key_claim`).
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &a2a_protocol_types::message::MessageId,
+        task_id: &a2a_protocol_types::task::TaskId,
+        fingerprint: Option<&crate::store::RequestFingerprint>,
+    ) -> a2a_protocol_types::error::A2aResult<crate::store::task_store::IdempotencyClaim> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        let tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+        let claim = crate::store::key_claim::Claim {
+            scope: Some(&tenant),
+            key,
+            message_id,
+            task_id,
+            fingerprint,
+        };
+        crate::store::key_claim::postgres::claim(tx, &idem::PG_KEYS, claim).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +368,7 @@ mod tests {
         use crate::store::TaskStore as _;
         let store = TenantAwarePostgresTaskStore {
             pool: PgPool::connect_lazy("postgres://u:p@db.internal:6543/a2a").unwrap(),
+            claim_authority: "unread".into(),
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,

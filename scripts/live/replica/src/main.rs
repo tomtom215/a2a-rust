@@ -185,6 +185,9 @@ impl PushOutbox for Killing {
     fn supports_reservations(&self) -> bool {
         true
     }
+    fn quota(&self) -> Option<a2a_protocol_server::push::OutboxQuota> {
+        self.inner.quota()
+    }
     fn reserve<'a>(
         &'a self,
         reservation: &'a str,

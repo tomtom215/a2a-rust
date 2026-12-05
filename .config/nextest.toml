@@ -78,9 +78,9 @@
 #   Ceiling — cargo-mutants must not kill nextest first, or the outcome is a
 #     TIMEOUT again. Its budget is 5.0x the baseline with no cap: `Auto-set test
 #     timeout to 328s` and `334s` on the two runs above. Note that this is the
-#     tool's *default*, not what `mutants.toml` says — that file is never read,
-#     which is the other finding this investigation turned up and which the
-#     file's own header now documents. 60s fires first with wide margin, and
+#     tool's *default*: the root `mutants.toml` that said otherwise was never
+#     read, the other finding of this investigation (retired 2026-11-28; the
+#     workflow passes `--no-config`). 60s fires first with wide margin, and
 #     would still fire if a shard's baseline came in several times faster.
 #
 # If a legitimate test ever trips this, raise the period rather than removing
@@ -103,10 +103,49 @@ slow-timeout = { period = "20s", terminate-after = 3 }
 #
 # No retries: a test that passes on its second try is a flaky test, and a
 # retry would turn it green.
+# Every run writes a JUnit report (`target/nextest/<profile>/junit.xml`):
+# what preflight counts a run's tests from (`scripts/lib/nextest_counts.py`),
+# not its terminal output.
+[profile.default.junit]
+path = "junit.xml"
+
+# ── Mutation testing ────────────────────────────────────────────────────────
+#
+# The tests a mutant is run against: every test except the harnesses that
+# measure rather than check (soak, scale, readiness bar), the live-model
+# suites, one cost measurement, and the one client test that needs a live
+# Python a2a-sdk peer (third_party_peer: without the peer the unmutated
+# baseline failed and no client mutant was graded, register X2-25; it runs
+# with its peer in tck.yml's `third-party-peer` job). Each exclusion is
+# accounted for in `EXCLUDED` (scripts/lib/required_coverage.py), as run by a
+# job that names it or as a non-gate with its reason; `check_backlog.py`
+# fails on one that is not, or on a stale account (R-016). The one copy of that
+# filter (FND-08):
+# `.github/workflows/mutants.yml` runs `cargo mutants ... -- --profile
+# mutation --run-ignored all`, and CONTRIBUTING.md cites this profile. Until
+# 2026-11-28 five hand-synced copies of the `-E` expression lived in the
+# workflow and in CONTRIBUTING.md. Inherits the default profile's per-test
+# kill.
+[profile.mutation]
+default-filter = "not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append) or (binary(delegation_journal) and test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)))"
+
 [profile.ci]
 slow-timeout = { period = "30s", terminate-after = 4 }
 fail-fast = false
 failure-output = "immediate-final"
 
 [profile.ci.junit]
+path = "junit.xml"
+
+# ── Obligations ─────────────────────────────────────────────────────────────
+#
+# The soak job (soak.yml) runs for as long as it is asked to, up to 1800 s
+# nightly, so nothing here ends a slow test; the job's own timeout bounds it.
+# Its JUnit report is the record of what ran, which
+# scripts/check_obligations.py verifies for an exact head (X4-16).
+[profile.obligation]
+slow-timeout = { period = "60s" }
+fail-fast = false
+
+[profile.obligation.junit]
 path = "junit.xml"

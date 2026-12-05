@@ -112,8 +112,12 @@ Option 2.
     keeps the whole reservation as spent, the conservative direction: a
     lost stream, a cancel answered by `CancelTask` (whose `Canceled` update
     carries no report), an unreachable child, a detached or dropped handle.
-    A failed start returns the reservation only when the agent's answer
-    shows it refused the send; after a transport error a child may run.
+    A failed start returns the reservation only when the error proves the
+    send was not accepted; after a transport error a child may run.
+    *Revised 2026-11-28 (decision D-1, register X2-19):* "the agent's
+    answer shows it refused" had included every A2A error and every `4xx`,
+    which a gateway or a peer may answer after the child exists; the proof
+    is now `ClientError::proves_not_accepted`.
 - **Reporting spend.** On every status update of the turn, the server
   writes `{"remainingMs", "meters", "spent"}` under `a2a-rust.com/budget`
   in the update's `metadata`. A streaming caller, a push receiver or a
@@ -171,8 +175,11 @@ time, so each continuation gave the child its whole grant again. The client now
 computes a continuation's budget from the live grant
 (`a2a-protocol-client` `delegation::child_budget`): the grant's time less the
 time since it was made, and each granted meter less what the handed-back turns
-reported spending. A meter a turn did not report cannot be known; it is carried
-as granted, and the settlement keeps its whole reservation. Every turn ends by
+reported spending. A meter a turn did not report cannot be known; the turn may
+have spent all of it, so it is carried as exhausted (0), and the settlement keeps
+its whole reservation. (Until 2026-12-02 it was carried as granted, so a child
+that spent its grant and lost its report was granted it again; R-007,
+`an_unreported_turn_is_not_granted_its_meter_again`.) Every turn ends by
 the grant's one deadline, and no continuation is sent once that deadline has
 passed. Each turn reports its own spend, so the settlement charges the sum over
 the turns.

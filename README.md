@@ -128,7 +128,7 @@ says what each panel shows.
 
 | | |
 |---|---|
-| **Mutation-tested** | `cargo-mutants` runs on every pull request, on the lines it changes (`--in-diff`), and fails the build if any mutant goes undetected by the test suite; mutants that time out are reported separately in the job summary rather than failing the build. A full sweep runs weekly and on demand |
+| **Mutation-tested** | `cargo-mutants` runs on a pull request labelled `mutation-test`, on the lines it changes (`--in-diff`), and fails the gate if any mutant goes undetected by the test suite or times out; an unlabelled pull request's gate fails, saying it has not run (a skipped required check would pass). A full sweep runs weekly and on demand |
 | **No `unsafe`** | `#![forbid(unsafe_code)]` at the root of all four published library crates, the benches harness crate, and the TCK runner; zero `unsafe` in `crates/*/src`, `tck/src`, or `benches/src`. The attribute is an inner one, so it reaches neither build scripts nor bench targets, and two kinds of file outside its reach do use `unsafe`: five `build.rs` files — the three published crates' that compile protobuf, the TCK runner's and the ITK's — each wrap `std::env::set_var("PROTOC", …)` in it, and `benches/benches/memory_overhead.rs` carries an `unsafe impl GlobalAlloc` for its allocation counter. The out-of-workspace `a2a-protocol-slimrpc` binding does not carry the attribute either, though it contains no `unsafe` |
 | **Regression-gated benchmarks** | Pull requests run `transport_throughput` and `protocol_overhead` twice (base branch vs PR) and fail when the 95 %-CI lower bound of a benchmark's median regression exceeds 50 % (default; `from_str/16384` is excluded from the gate outright, with the measurements that justified it in `benchmarks.yml`, because a 75 % override was tried and was not enough) — only statistically confident, substantial regressions trip the gate. See [`book/src/reference/regression-gate.md`](book/src/reference/regression-gate.md) for the threshold's derivation and the runner-noise limitations behind it |
 | **Conformance-gated** | The in-repo conformance runner grades all four bindings — JSON-RPC, REST, WebSocket, and gRPC — plus cross-binding equivalence, on every push to `main` and every pull request. Measurement against the A2A project's *official* TCK is reported separately under [Project Status](#project-status), including what that suite does not cover |
@@ -207,7 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_streaming(true);
     let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
     let server = Server::bind("127.0.0.1:3000").await?;
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal()));
+    let serving = tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal()));
 
     // A client for it.
     let client = ClientBuilder::new(url).build()?;
@@ -229,6 +229,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // `StreamResponse` is `#[non_exhaustive]`: keep a catch-all.
             _ => {}
         }
+    }
+    // A server that refused to start returned at once, saying why.
+    if serving.is_finished() {
+        serving.await?.into_result()?;
     }
     Ok(())
 }

@@ -30,7 +30,13 @@ impl TenantAwareSqlitePushConfigStore {
         &self,
         map: impl Fn(&str) -> Option<String>,
     ) -> A2aResult<CallerKeyMigration> {
-        let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
+        // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
+        // write fails at once beside another writer (`SQLITE_BUSY`).
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
         let partitions: Vec<(String,)> =
             sqlx::query_as("SELECT DISTINCT tenant_id FROM tenant_push_configs")
                 .fetch_all(&mut *tx)
@@ -87,7 +93,13 @@ impl TenantAwareSqlitePushConfigStore {
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> A2aResult<CallerErasure> {
-        let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
+        // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
+        // write fails at once beside another writer (`SQLITE_BUSY`).
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
         let partitions: Vec<(String,)> =
             sqlx::query_as("SELECT DISTINCT tenant_id FROM tenant_push_configs")
                 .fetch_all(&mut *tx)

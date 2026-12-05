@@ -227,7 +227,7 @@ jobs:
         include:
           - sdk: python
             setup: |
-              pip install -r itk/agents/python/requirements.txt
+              scripts/ci/retry.sh 3 -- pip install -r itk/agents/python/requirements.txt
               python itk/agents/python/agent.py &
               sleep 3
             port: 9100
@@ -239,7 +239,7 @@ jobs:
               # starts leaves the agent unstarted → spurious "failed to start".
               # Matches the python-sdk / java-sdk legs.
               cd itk/agents/js-agent
-              npm install
+              ../../../scripts/ci/retry.sh 3 -- npm install
               node index.js &
               sleep 3
             port: 9101
@@ -249,14 +249,21 @@ jobs:
               # the `javascript` leg does for npm: a backgrounded `go run`
               # still compiling when the readiness poll ends left the agent
               # unstarted (go-sdk leg, CI run 39287001899).
-              cd itk/agents/go-agent && go mod tidy && go build -o agent .
+              # Resolution is retried (a registry's 429 or a reset is transient
+              # and a second download harmless); the build and the run are not.
+              cd itk/agents/go-agent && ../../../scripts/ci/retry.sh 3 -- go mod download
+              go mod tidy && go build -o agent .
               ./agent &
               sleep 3
             port: 9102
           - sdk: java
             setup: |
               # Compile in the foreground, run in the background (see `go`).
-              cd itk/agents/java-agent && mvn -q compile
+              # Dependencies first, retried: Maven Central's 429 failed this
+              # suite on main (N26-09). The compile and the run are not.
+              cd itk/agents/java-agent
+              ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins
+              mvn -q -B compile
               mvn -q exec:java &
               sleep 5
             port: 9103
@@ -264,7 +271,7 @@ jobs:
           # cross-SDK interop rather than agreement with our own stubs. ──
           - sdk: python-sdk
             setup: |
-              pip install 'a2a-sdk[http-server]' uvicorn httpx
+              scripts/ci/retry.sh 3 -- pip install 'a2a-sdk[http-server]' uvicorn httpx
               PORT=9110 python itk/agents/python-sdk/agent.py &
               sleep 3
             port: 9110
@@ -274,7 +281,7 @@ jobs:
               # the readiness-poll window; background only the server (see the
               # `javascript` leg above). Matches the python-sdk / java-sdk legs.
               cd itk/agents/js-sdk
-              npm install
+              ../../../scripts/ci/retry.sh 3 -- npm install
               PORT=9111 node index.js &
               sleep 3
             port: 9111
@@ -300,7 +307,8 @@ jobs:
           - sdk: go-sdk
             setup: |
               # Build in the foreground, run in the background (see `go`).
-              cd itk/agents/go-sdk && go mod tidy && go build -o agent .
+              cd itk/agents/go-sdk && ../../../scripts/ci/retry.sh 3 -- go mod download
+              go mod tidy && go build -o agent .
               PORT=9112 ./agent &
               sleep 5
             port: 9112
@@ -309,7 +317,9 @@ jobs:
               # Build in a subshell so the `java -jar` below runs from the
               # repo root with the repo-root-relative jar path (a plain `cd`
               # would double the prefix and fail with "Unable to access jarfile").
-              ( cd itk/agents/java-sdk && mvn -q package -DskipTests )
+              ( cd itk/agents/java-sdk \
+                && ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins \
+                && mvn -q -B package -DskipTests )
               PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
               sleep 5
             port: 9113
@@ -343,6 +353,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.10'
+          cache-dependency-path: itk/agents/${{ matrix.sdk == 'go' && 'go-agent' || 'go-sdk' }}/go.sum
 
       - name: Setup Java
         if: matrix.sdk == 'java' || matrix.sdk == 'java-sdk'
@@ -350,6 +361,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: maven
+          cache-dependency-path: itk/agents/${{ matrix.sdk == 'java' && 'java-agent' || 'java-sdk' }}/pom.xml
 
       - name: Build TCK
         run: cargo build --release -p a2a-tck
@@ -380,6 +393,63 @@ jobs:
           ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
           --binding rest
           ${{ matrix.skip_rest && format('--skip {0}', matrix.skip_rest) || '' }}
+
+  # The client's delegation against a third-party peer that stores a task and
+  # then refuses (itk/agents/python-sdk/refuses_after_accept.py, the official
+  # a2a-sdk): the grant stays reserved and the record open (decision D-1). The
+  # test needs the peer, so the mutation profile leaves it out (register
+  # X2-25) and it runs here, with the peer, pinned by hash.
+  third-party-peer:
+    name: Client delegation vs a refusing a2a-sdk peer
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install cargo-nextest
+        run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
+      - name: Install the peer's SDK
+        run: scripts/ci/retry.sh 3 -- pip install --require-hashes -r .github/requirements/a2a-sdk-peer.txt
+      - name: Start the refusing peer
+        run: |
+          cd itk/agents/python-sdk
+          PORT=9311 python refuses_after_accept.py > "$RUNNER_TEMP/peer.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9311/.well-known/agent-card.json > /dev/null; then
+              echo "peer ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "the peer did not start"; cat "$RUNNER_TEMP/peer.log"; exit 1
+      - name: The delegation keeps its grant against the peer
+        id: peer
+        env:
+          A2A_TEST_PYTHON_REFUSING_PEER_URL: http://127.0.0.1:9311
+        run: >
+          cargo nextest run --profile ci -p a2a-protocol-client --test delegation_journal
+          --run-ignored only -E 'test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)'
+      # What ran, at which commit, against which peer, whatever the outcome:
+      # the obligation check reads this, not this job's name
+      # (scripts/check_obligations.py, X4-16). The peer's version is read from
+      # the Python that ran it.
+      - name: Record the third-party peer obligation
+        if: always()
+        env:
+          OUTCOME: ${{ steps.peer.outcome }}
+        run: python3 scripts/ci/record_obligation.py --obligation third-party-peer --outcome "$OUTCOME" --out "$RUNNER_TEMP/obligation" --junit target/nextest/ci/junit.xml --peer-package a2a-sdk --peer-requirements .github/requirements/a2a-sdk-peer.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: obligation-third-party-peer
+          path: ${{ runner.temp }}/obligation/
+          retention-days: 90
 
   official-client-vs-rust-server:
     name: Official Python SDK client vs our server

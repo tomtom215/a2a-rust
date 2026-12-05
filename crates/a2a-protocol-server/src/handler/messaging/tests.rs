@@ -13,6 +13,7 @@ use super::decisions::{
     token_still_evictable,
 };
 use super::*;
+use crate::store::task_store::MAX_TASK_HISTORY_MESSAGES;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::events::TaskStatusUpdateEvent;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
@@ -206,7 +207,7 @@ async fn sweep_evicts_cancelled_tokens_once_the_map_is_at_capacity() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_handler_limits(
-            crate::handler::limits::HandlerLimits::default().with_max_cancellation_tokens(2),
+            crate::limits::HandlerLimits::default().with_max_cancellation_tokens(2),
         )
         .build()
         .expect("build should succeed");
@@ -243,9 +244,7 @@ async fn sweep_evicts_cancelled_tokens_once_the_map_is_at_capacity() {
 async fn context_locks_are_not_pruned_below_the_limit() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_handler_limits(
-            crate::handler::limits::HandlerLimits::default().with_max_context_locks(5),
-        )
+        .with_handler_limits(crate::limits::HandlerLimits::default().with_max_context_locks(5))
         .build()
         .expect("build should succeed");
 
@@ -280,9 +279,7 @@ async fn context_locks_are_not_pruned_below_the_limit() {
 async fn context_lock_pruning_spares_locks_still_in_use() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_handler_limits(
-            crate::handler::limits::HandlerLimits::default().with_max_context_locks(2),
-        )
+        .with_handler_limits(crate::limits::HandlerLimits::default().with_max_context_locks(2))
         .build()
         .expect("build should succeed");
 
@@ -326,9 +323,7 @@ async fn context_lock_pruning_spares_locks_still_in_use() {
 fn handler_with_metadata_limit(max: usize) -> RequestHandler {
     RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_handler_limits(
-            crate::handler::limits::HandlerLimits::default().with_max_metadata_size(max),
-        )
+        .with_handler_limits(crate::limits::HandlerLimits::default().with_max_metadata_size(max))
         .build()
         .expect("build with custom limits should succeed")
 }
@@ -830,7 +825,7 @@ async fn whitespace_only_context_id_returns_invalid_params() {
 #[tokio::test]
 async fn too_long_context_id_returns_invalid_params() {
     // Covers line 98-99: context_id exceeding max_id_length.
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
 
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
@@ -850,7 +845,7 @@ async fn too_long_context_id_returns_invalid_params() {
 #[tokio::test]
 async fn too_long_task_id_returns_invalid_params() {
     // Covers lines 108-109: task_id exceeding max_id_length.
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
     use a2a_protocol_types::task::TaskId;
 
     let handler = RequestHandlerBuilder::new(DummyExecutor)
@@ -1257,7 +1252,7 @@ async fn history_is_capped_at_max_messages() {
 /// byte bound, kept the newest messages, and dropped from the oldest end.
 #[tokio::test]
 async fn history_is_capped_in_bytes() {
-    use super::decisions::MAX_TASK_HISTORY_BYTES;
+    use crate::store::task_store::MAX_TASK_HISTORY_BYTES;
     let handler = make_handler();
     let mib = "x".repeat(1024 * 1024);
     let big: Vec<Message> = (0..20)
@@ -1764,7 +1759,7 @@ async fn executor_failure_writes_failed_event() {
 async fn cancellation_token_sweep_runs_when_map_is_full() {
     // Covers lines 194-199: the cancellation token sweep when the map
     // exceeds max_cancellation_tokens.
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
 
     // Use a slow executor so tokens accumulate before being cleaned up.
     struct SlowExec;
@@ -1808,7 +1803,7 @@ async fn cancellation_token_sweep_runs_when_map_is_full() {
 #[tokio::test]
 async fn stale_cancellation_tokens_cleaned_up() {
     // Covers lines 224-228: stale cancellation tokens are removed during sweep.
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
     use std::time::Duration;
 
     // Use a slow executor so tokens accumulate and become stale.
@@ -2136,7 +2131,7 @@ fn handler_with_token_cap(max: usize) -> RequestHandler {
     RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_handler_limits(
-            crate::handler::limits::HandlerLimits::default()
+            crate::limits::HandlerLimits::default()
                 .with_max_cancellation_tokens(max)
                 .with_max_token_age(std::time::Duration::from_secs(1)),
         )

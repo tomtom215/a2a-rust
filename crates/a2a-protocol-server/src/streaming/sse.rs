@@ -21,6 +21,9 @@ use a2a_protocol_types::jsonrpc::{
     JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcSuccessResponse, JsonRpcVersion,
 };
 
+#[cfg(test)]
+use crate::error::details::STRUCT_DETAIL_TYPE;
+use crate::error::details::{bad_request_detail, error_details, rest_error_details};
 use crate::rpc_span::{StreamOutcome, in_child_span, spanning_stream};
 use crate::streaming::event_queue::{EventQueueReader, InMemoryQueueReader};
 
@@ -249,15 +252,6 @@ pub(crate) fn jsonrpc_error_from(err: &a2a_protocol_types::error::A2aError) -> J
     jsonrpc_error
 }
 
-/// A `google.rpc.BadRequest` detail with one field violation (§9.5, §11.6).
-/// `field` is the path of the offending field, `""` for the request itself.
-pub(crate) fn bad_request_detail(field: &str, description: &str) -> serde_json::Value {
-    serde_json::json!({
-        "@type": "type.googleapis.com/google.rpc.BadRequest",
-        "fieldViolations": [{ "field": field, "description": description }]
-    })
-}
-
 /// The field a deserialization error is about, from the path
 /// `serde_path_to_error` gives (`message.parts[0].text`, `.` at the top
 /// level) and the error's text.
@@ -305,9 +299,6 @@ pub(crate) fn invalid_params_for<T: serde::de::DeserializeOwned>(
     ))
 }
 
-/// `@type` of a `google.protobuf.Struct` error detail.
-const STRUCT_DETAIL_TYPE: &str = "type.googleapis.com/google.protobuf.Struct";
-
 /// A REST stream's error frame: `{"error":{"code","status","message","details"}}`.
 ///
 /// §11.6 represents every REST error as a `google.rpc.Status` (AIP-193), and
@@ -324,7 +315,7 @@ const STRUCT_DETAIL_TYPE: &str = "type.googleapis.com/google.protobuf.Struct";
 /// `streamLagged` marker lives — becomes a `google.protobuf.Struct` detail
 /// (see [`error_details`]).
 fn rest_stream_error(err: &a2a_protocol_types::error::A2aError) -> serde_json::Value {
-    let details = crate::dispatch::rest::rest_error_details(err);
+    let details = rest_error_details(err);
     let mut status = serde_json::json!({
         "code": err.code.http_status(),
         "status": err.code.grpc_status(),
@@ -335,37 +326,6 @@ fn rest_stream_error(err: &a2a_protocol_types::error::A2aError) -> serde_json::V
         status["details"] = serde_json::Value::Array(details);
     }
     serde_json::json!({ "error": status })
-}
-
-/// An error's typed details, shared by every binding's error body and stream
-/// frame: the `ErrorInfo` an A2A error carries (and `RetryInfo` for a rate
-/// limit), then `A2aError::data`. A `data` object that already names its
-/// `@type` (a `google.rpc.BadRequest`, say) is a typed detail and goes as it
-/// is; any other value is a `google.protobuf.Struct`, in the `ProtoJSON` form
-/// of an `Any` holding one: `{"@type": …, "value": {…}}`, as §3.3.2 asks
-/// ("using `ProtoJSON` `Any` representation"). `Struct` is one of `ProtoJSON`'s
-/// special-cased well-known types, whose `Any` carries its JSON under
-/// `value`. A non-object value is the `Struct` `{"value": …}`, the same
-/// detail the gRPC binding sends (`dispatch::grpc::details`). Until
-/// 2026-10-14 the fields were written beside `@type`, the form a2a-go writes
-/// (audit register R19); the SDK's clients read both.
-pub(crate) fn error_details(err: &a2a_protocol_types::error::A2aError) -> Vec<serde_json::Value> {
-    let mut details = match err.error_info_data(None) {
-        serde_json::Value::Array(items) => items,
-        _ => Vec::new(),
-    };
-    if let Some(data) = &err.data {
-        if data.get("@type").is_some_and(serde_json::Value::is_string) {
-            details.push(data.clone());
-            return details;
-        }
-        let fields = match data {
-            serde_json::Value::Object(_) => data.clone(),
-            other => serde_json::json!({ "value": other }),
-        };
-        details.push(serde_json::json!({ "@type": STRUCT_DETAIL_TYPE, "value": fields }));
-    }
-    details
 }
 
 // ── build_sse_response ───────────────────────────────────────────────────────

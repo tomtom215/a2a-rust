@@ -17,7 +17,7 @@ fn handler_over_memory() -> RequestHandler {
 #[tokio::test]
 async fn no_key_and_a_free_key_name_no_replay() {
     let handler = handler_over_memory();
-    let unkeyed = keyed_params("m1", None).message;
+    let unkeyed = keyed_params("m1", None);
     assert!(
         handler
             .replay_of_held_key(&unkeyed)
@@ -26,7 +26,7 @@ async fn no_key_and_a_free_key_name_no_replay() {
             .is_none(),
         "a message with no key replays nothing"
     );
-    let keyed = keyed_params("m1", Some(KEY)).message;
+    let keyed = keyed_params("m1", Some(KEY));
     assert!(
         handler
             .replay_of_held_key(&keyed)
@@ -58,14 +58,14 @@ async fn a_key_this_message_holds_names_the_task_it_holds() {
         .expect("claims");
 
     let replay = handler
-        .replay_of_held_key(&keyed_params("m1", Some(KEY)).message)
+        .replay_of_held_key(&keyed_params("m1", Some(KEY)))
         .await
         .expect("reads")
         .expect("the key is held by this message");
     assert_eq!(replay.id, TaskId::new("t-held"));
 
     let reused = handler
-        .replay_of_held_key(&keyed_params("m2", Some(KEY)).message)
+        .replay_of_held_key(&keyed_params("m2", Some(KEY)))
         .await
         .expect_err("held by another message");
     assert!(
@@ -74,13 +74,102 @@ async fn a_key_this_message_holds_names_the_task_it_holds() {
     );
 }
 
+/// A key this message id holds for another request is not read as its
+/// retry: the read compares what the send asks for, as the claim does
+/// (X4-13), and the request the key was claimed for still is a retry.
+#[tokio::test]
+async fn a_key_this_message_id_holds_for_another_request_is_refused() {
+    let handler = handler_over_memory();
+    let task = Task::new(
+        TaskId::new("t-held"),
+        ContextId::new("ctx"),
+        TaskStatus::new(TaskState::Working),
+    );
+    handler.task_store.save(&task).await.expect("saves");
+    let first = keyed_params("m1", Some(KEY));
+    let fingerprint =
+        super::super::super::fingerprint::of_send("", &first.message, first.configuration.as_ref());
+    handler
+        .task_store
+        .claim_idempotency_key_for(
+            KEY,
+            &MessageId::new("m1"),
+            &TaskId::new("t-held"),
+            &fingerprint,
+        )
+        .await
+        .expect("claims");
+
+    let mut changed = keyed_params("m1", Some(KEY));
+    changed.message.parts = vec![a2a_protocol_types::message::Part::text("another body")];
+    let refused = handler
+        .replay_of_held_key(&changed)
+        .await
+        .expect_err("held by this message id for another request");
+    assert!(
+        matches!(&refused, ServerError::InvalidParams(m)
+            if m.contains("different request") && m.contains("t-held")),
+        "{refused:?}"
+    );
+    let replay = handler
+        .replay_of_held_key(&first)
+        .await
+        .expect("reads")
+        .expect("the request the key was claimed for");
+    assert_eq!(replay.id, TaskId::new("t-held"));
+}
+
+/// Over a store with one key space, a key held in one authorization scope is
+/// not another scope's retry: the same key and message id from another caller
+/// is refused, not answered with the first caller's task (X4-13).
+#[tokio::test]
+async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
+    use crate::store::tenant::TenantContext;
+    let handler = handler_over_memory();
+    let task = Task::new(
+        TaskId::new("t-held"),
+        ContextId::new("ctx"),
+        TaskStatus::new(TaskState::Working),
+    );
+    handler.task_store.save(&task).await.expect("saves");
+    let send = keyed_params("m1", Some(KEY));
+    let fingerprint = super::super::super::fingerprint::of_send(
+        "alice",
+        &send.message,
+        send.configuration.as_ref(),
+    );
+    handler
+        .task_store
+        .claim_idempotency_key_for(
+            KEY,
+            &MessageId::new("m1"),
+            &TaskId::new("t-held"),
+            &fingerprint,
+        )
+        .await
+        .expect("claims");
+
+    let refused = TenantContext::scope("bob", handler.replay_of_held_key(&send))
+        .await
+        .expect_err("another scope's key");
+    assert!(
+        matches!(&refused, ServerError::InvalidParams(m) if m.contains("different request")),
+        "{refused:?}"
+    );
+    let replay = TenantContext::scope("alice", handler.replay_of_held_key(&send))
+        .await
+        .expect("reads")
+        .expect("its own scope's retry");
+    assert_eq!(replay.id, TaskId::new("t-held"));
+}
+
 /// A key the send could never claim is refused before anything is read: the
 /// same refusals, in the same order, as the claim gives.
 #[tokio::test]
 async fn a_key_that_could_never_be_claimed_is_refused_before_it_is_read() {
     let handler = handler_over_memory();
-    let mut malformed = keyed_params("m1", None).message;
-    malformed.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
+    let mut malformed = keyed_params("m1", None);
+    malformed.message.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
     let refused = handler
         .replay_of_held_key(&malformed)
         .await
@@ -96,7 +185,7 @@ async fn a_key_that_could_never_be_claimed_is_refused_before_it_is_read() {
         .build()
         .expect("the handler builds");
     let refused = handler
-        .replay_of_held_key(&keyed_params("m1", Some(KEY)).message)
+        .replay_of_held_key(&keyed_params("m1", Some(KEY)))
         .await
         .expect_err("the store cannot honour keys");
     assert!(
@@ -144,7 +233,7 @@ async fn a_failed_read_of_the_key_is_reported_as_a_failed_claim_is() {
             .build()
             .expect("the handler builds");
         let refused = handler
-            .replay_of_held_key(&keyed_params("m1", Some(KEY)).message)
+            .replay_of_held_key(&keyed_params("m1", Some(KEY)))
             .await
             .expect_err("the read fails");
         assert_eq!(
@@ -192,7 +281,7 @@ async fn only_a_message_with_a_key_reads_the_store() {
         .build()
         .expect("the handler builds");
 
-    let unkeyed = keyed_params("m1", None).message;
+    let unkeyed = keyed_params("m1", None);
     assert!(
         handler
             .replay_of_held_key(&unkeyed)
@@ -202,7 +291,7 @@ async fn only_a_message_with_a_key_reads_the_store() {
     );
     assert_eq!(reads.load(Ordering::SeqCst), 0, "no key, no read");
 
-    let keyed = keyed_params("m1", Some(KEY)).message;
+    let keyed = keyed_params("m1", Some(KEY));
     assert!(
         handler
             .replay_of_held_key(&keyed)

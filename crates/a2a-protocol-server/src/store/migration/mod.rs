@@ -29,6 +29,7 @@
 //! | 7 | Add `task_events` — the per-task log of what the agent emitted |
 //! | 8 | Add `applied_seq` to `tasks` and `task_artifact_appends` — the log position each write stores |
 //! | 9 | Add `a2a_task_claims` — which process runs each task's current turn |
+//! | 10 | Add `fingerprint` to `idempotency_keys` — what the send that claimed a key asked for |
 //!
 //! This table listed 1 to 3 while seven existed — the failure mode of a list
 //! maintained by hand beside one maintained by the compiler. The test below
@@ -161,6 +162,14 @@ ALTER TABLE task_artifact_appends ADD COLUMN applied_seq INTEGER;",
         // this table, so a store without it fails every write a turn makes
         // (`crate::store::claim`).
         sql: super::claim::sqlite::MIGRATION_SQL,
+    },
+    Migration {
+        version: 10,
+        description: "Add fingerprint: what the send that claimed each idempotency key asked for",
+        // `from_pool` adds the same column, checking for it first
+        // (`key_claim::sqlite::add_fingerprint`). A `NULL` is a key claimed
+        // by an earlier release, answered by message identity alone (X4-13).
+        sql: "ALTER TABLE idempotency_keys ADD COLUMN fingerprint BLOB;",
     },
 ];
 

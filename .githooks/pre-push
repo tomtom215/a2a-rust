@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Blocks a push whose tree would fail CI's cheapest gate.
+# Blocks a push whose tree would fail CI's build-free gates.
 #
 # Enable once per clone:
 #     git config core.hooksPath .githooks
 #
-# Runs the formatting tier by default — roughly a second, and it is the gate
-# that has actually reached this repository's CI red. Opt into more:
+# Runs the quick tier by default (FND-04): formatting, both ledgers, the
+# compliance map, file lengths, panic paths, doc versions, feature tables and
+# lockfiles, the gates that fail on a file other than the one edited. Seconds,
+# and nothing compiles. Narrow or widen it:
 #
-#     PREFLIGHT_TIER=default git push     # + clippy and the all-features tests
+#     PREFLIGHT_TIER=fmt     git push     # formatting alone
+#     PREFLIGHT_TIER=default git push     # fmt, clippy and the all-features tests
 #     PREFLIGHT_TIER=full    git push     # every gate ci.yml runs
+#
+# The tree checked must be the commit pushed: every ref pushed must be HEAD,
+# and the working tree clean (see below).
 #
 # Escape hatch for a genuine emergency, used knowingly:
 #     SKIP_PREFLIGHT=1 git push
@@ -26,23 +32,62 @@ fi
 REPO_ROOT=$(git rev-parse --show-toplevel)
 PREFLIGHT="$REPO_ROOT/scripts/preflight.sh"
 
+# The gates check the working tree, so the tree must be the commit pushed:
+# every ref pushed (git writes `<local ref> <local sha> <remote ref> <remote
+# sha>` a line each on stdin) must be HEAD, and the tree must be clean,
+# untracked files included. A deletion (local sha all zeros) pushes no tree.
+# Otherwise the push is refused rather than another tree certified.
+ZERO=0000000000000000000000000000000000000000
+HEAD_SHA=$(git rev-parse HEAD)
+PUSHED=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+    [ -z "${local_sha:-}" ] && continue
+    case "$local_sha" in
+        "$ZERO") continue ;;
+    esac
+    PUSHED=1
+    if [ "$local_sha" != "$HEAD_SHA" ]; then
+        printf 'pre-push: %s is pushed, but HEAD is %s: the gates would check a tree
+' "$local_sha" "$HEAD_SHA" >&2
+        printf '  other than the one pushed. Check out the commit to push, or SKIP_PREFLIGHT=1.
+' >&2
+        exit 1
+    fi
+done
+if [ "$PUSHED" = "0" ]; then
+    exit 0
+fi
+if [ -n "$(git status --porcelain)" ]; then
+    printf 'pre-push: the working tree differs from %s (git status --porcelain):
+' "$HEAD_SHA" >&2
+    printf '  the gates would check it, not the commit pushed. Commit, stash or clean it.
+' >&2
+    exit 1
+fi
+
 if [ ! -x "$PREFLIGHT" ]; then
     printf 'pre-push: %s missing or not executable — skipping gates.\n' "$PREFLIGHT" >&2
     exit 0
 fi
 
-case "${PREFLIGHT_TIER:-fmt}" in
+case "${PREFLIGHT_TIER:-quick}" in
+    quick)   ARGS=(--quick) ;;
     fmt)     ARGS=(--fmt) ;;
     default) ARGS=() ;;
     full)    ARGS=(--full) ;;
     *)
-        printf 'pre-push: unknown PREFLIGHT_TIER=%s (fmt|default|full)\n' \
+        printf 'pre-push: unknown PREFLIGHT_TIER=%s (quick|fmt|default|full)\n' \
             "${PREFLIGHT_TIER}" >&2
         exit 2
         ;;
 esac
 
-if ! "$PREFLIGHT" "${ARGS[@]}"; then
+# Its own verdict file, as the pre-commit hook's: the push's quick tier must
+# not delete the latest verdict a longer run left (on 2026-12-03 it deleted a
+# default-tier PASS). Every run's sealed record is kept under
+# target/preflight/runs/ either way.
+if ! PREFLIGHT_VERDICT="${PREFLIGHT_VERDICT:-$REPO_ROOT/target/preflight/pre-push-${HEAD_SHA:0:12}-$$.json}" \
+    "$PREFLIGHT" "${ARGS[@]}"; then
     cat >&2 <<'EOF'
 
 pre-push: a CI gate fails on this tree. Push blocked.
@@ -52,3 +97,5 @@ pre-push: a CI gate fails on this tree. Push blocked.
 EOF
     exit 1
 fi
+
+printf 'pre-push: %s passed the %s tier.\n' "$HEAD_SHA" "${PREFLIGHT_TIER:-quick}" >&2

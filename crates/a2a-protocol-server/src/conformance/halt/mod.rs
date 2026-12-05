@@ -80,6 +80,14 @@ const BOUND: Duration = Duration::from_secs(10);
 pub(super) struct Shared(pub(super) Arc<dyn HaltStore>);
 
 impl HaltStore for Shared {
+    fn is_process_local(&self) -> bool {
+        self.0.is_process_local()
+    }
+
+    fn durability(&self) -> crate::store::Durability {
+        self.0.durability()
+    }
+
     fn load(&self) -> Pin<Box<dyn Future<Output = A2aResult<Vec<StoredHalt>>> + Send + '_>> {
         self.0.load()
     }

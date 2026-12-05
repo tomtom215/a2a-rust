@@ -28,13 +28,16 @@
 # so. "Can this gate fail?" and "is this gate pointed at everything it claims to
 # cover?" are different questions, and only the second one catches a pathspec.
 #
-# The pathspec is READ FROM the workflow rather than restated here, for the
-# reason scripts/preflight.sh reads its gate list from ci.yml: a copy in this
-# file could drift from the real one, and then this check would be verifying a
-# string nothing runs.
+# Since R-035 (2026-12-03) the gate computes no pathspec diff: the plan
+# classifies every changed path (scripts/mutants/impact.py) and its product
+# and test-module rules decide what a change to a library source reaches. So
+# what is checked is that rule, READ FROM the code that applies it rather
+# than restated here, for the reason scripts/preflight.sh reads its gate list
+# from ci.yml: a copy in this file could drift from the real one, and then
+# this check would be verifying a rule nothing runs.
 #
-# Exit codes: 0 the pathspec reaches exactly the intended set, 1 it does not,
-# 2 the pathspec could not be located (the step was renamed or restructured).
+# Exit codes: 0 the scope rule reaches exactly the intended set, 1 it does
+# not, 2 the rule could not be located (the plan was renamed or restructured).
 
 set -Eeuo pipefail
 
@@ -42,60 +45,30 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 WORKFLOW=.github/workflows/mutants.yml
-
-# The scoping line, verbatim from the workflow:
-#     git diff -M "${BASE}...HEAD" -- '<pathspec>' > pr-src.diff
-PATHSPEC=$(sed -n "s/^[[:space:]]*git diff -M .* -- '\(.*\)' > pr-src\.diff[[:space:]]*$/\1/p" "$WORKFLOW")
-
-if [ -z "$PATHSPEC" ]; then
+IMPACT=scripts/mutants/impact.py
+if [ ! -f "$IMPACT" ] || ! grep -q "scripts/mutants/manifest.py impact" "$WORKFLOW"; then
     cat >&2 <<EOF
-check_mutation_scope: could not find the mutation scoping pathspec.
+check_mutation_scope: could not find the mutation scope rule.
 
-  Expected a line in $WORKFLOW of the form:
-      git diff -M "\${BASE}...HEAD" -- '<pathspec>' > pr-src.diff
+  Expected $IMPACT, and the mutants-incremental-plan job of $WORKFLOW
+  running \`scripts/mutants/manifest.py impact\`, which applies it.
 
-  The step was renamed or restructured. Point this check at the new line
-  rather than deleting it — refusing to run is better than reporting that a
+  The plan was renamed or restructured. Point this check at the new rule
+  rather than deleting it: refusing to run is better than reporting that a
   scope nothing reads is correct.
 EOF
     exit 2
 fi
 
-if [ "$(printf '%s\n' "$PATHSPEC" | wc -l)" -ne 1 ]; then
-    printf 'check_mutation_scope: expected exactly one scoping pathspec, found %s\n' \
-        "$(printf '%s\n' "$PATHSPEC" | wc -l)" >&2
-    exit 2
-fi
-
 # What the gate is *meant* to cover: every tracked Rust source under any
-# crate's src/. Spelled with an explicit anchored regex rather than another
-# pathspec, so this side of the comparison cannot inherit the same bug.
+# crate's src/. Spelled with an explicit anchored regex rather than the rule
+# under test, so this side of the comparison cannot inherit its bug.
 INTENDED=$(git ls-files -- crates | grep -E '^crates/[^/]+/src/.+\.rs$' | sort)
 
-# What it actually covers. Since the job was split by crate (2026-10-18) the
-# pathspec names `${{ matrix.crate }}`, and git would read that literally and
-# match nothing; the shards between them cover the pathspec once for each
-# `crate:` in the job's matrix, so that union is what is compared.
-CRATE_EXPR='${{ matrix.crate }}'
-case $PATHSPEC in
-*"$CRATE_EXPR"*)
-    CRATES=$(awk '/^  mutants-incremental-shard:$/ {in_job = 1; next}
-                  in_job && /^  [A-Za-z0-9_-]+:$/ {exit}
-                  in_job && match($0, /crate: [A-Za-z0-9_-]+/) {
-                      print substr($0, RSTART + 7, RLENGTH - 7)
-                  }' "$WORKFLOW" | sort -u)
-    if [ -z "$CRATES" ]; then
-        printf 'check_mutation_scope: the pathspec names %s but no `crate:` entry was found\n' \
-            "$CRATE_EXPR" >&2
-        printf '  in the mutants-incremental-shard matrix of %s.\n' "$WORKFLOW" >&2
-        exit 2
-    fi
-    ACTUAL=$(for c in $CRATES; do git ls-files -- "${PATHSPEC//"$CRATE_EXPR"/$c}"; done | sort -u)
-    ;;
-*)
-    ACTUAL=$(git ls-files -- "$PATHSPEC" | sort)
-    ;;
-esac
+# What it actually covers: the paths the rule classifies as a mutated crate's
+# product source or test module, given every tracked path.
+ACTUAL=$(git ls-files | python3 "$IMPACT" reach | sort -u)
+PATHSPEC="the product and test-module rules of $IMPACT"
 
 MISSING=$(comm -23 <(printf '%s\n' "$INTENDED") <(printf '%s\n' "$ACTUAL"))
 EXTRA=$(comm -13 <(printf '%s\n' "$INTENDED") <(printf '%s\n' "$ACTUAL"))
@@ -111,7 +84,7 @@ if [ "$n_missing" -gt 0 ]; then
     cat >&2 <<EOF
 check_mutation_scope: MUTATION SCOPE GAP — the per-PR gate cannot see $n_missing file(s).
 
-  pathspec in $WORKFLOW:
+  rule:
       $PATHSPEC
 
   It matches $n_actual of $n_intended tracked sources under crates/*/src/.
@@ -120,16 +93,16 @@ check_mutation_scope: MUTATION SCOPE GAP — the per-PR gate cannot see $n_missi
 
 $(printf '%s\n' "$MISSING" | sed 's/^/      /')
 
-  If the pathspec uses \`**\`, it almost certainly needs the \`:(glob)\` prefix —
-  without it git matches with fnmatch and \`*\` crosses \`/\`. See the header of
-  this script for the 2026-08-12 occurrence.
+  A crate missing from MUTATED_CRATES in $IMPACT, or a rule that fails to
+  match a file directly in a crate's src/, is the shape of the 2026-08-12
+  occurrence described in the header of this script.
 EOF
     status=1
 fi
 
 if [ "$n_extra" -gt 0 ]; then
     cat >&2 <<EOF
-check_mutation_scope: the pathspec reaches $n_extra file(s) outside crates/*/src/.
+check_mutation_scope: the rule reaches $n_extra file(s) outside crates/*/src/.
 
   Over-matching is a defect too: it pulls unrelated files into --in-diff and
   can balloon a PR run past its timeout, which fails the job for a reason that

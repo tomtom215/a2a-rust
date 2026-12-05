@@ -102,11 +102,9 @@ async fn serve(
     name: &str,
     telemetry: Option<&Telemetry>,
 ) -> AgentCard {
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = probe.local_addr().expect("addr");
-    drop(probe);
+    // Bound first and served from, so the port in the card is the one served.
+    let bound = Server::bind("127.0.0.1:0").await.expect("bind");
+    let addr = bound.local_addr().expect("addr");
     let card = AgentCard::new(
         name,
         "1.0.0",
@@ -128,12 +126,9 @@ async fn serve(
         builder = builder.with_metrics(telemetry.otel_metrics());
     }
     let handler = Arc::new(builder.build().expect("handler config is static"));
-    {
-        let bound = Server::bind(addr).await.expect("serve");
-        tokio::spawn(
-            bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
-        );
-    }
+    tokio::spawn(
+        bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
+    );
     card
 }
 

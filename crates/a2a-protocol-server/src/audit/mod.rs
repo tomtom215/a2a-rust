@@ -242,7 +242,7 @@ pub(crate) async fn record_halt(
     chain: &str,
     by: &str,
     action: &str,
-    scope: &crate::handler::HaltScope,
+    scope: &crate::store::halt::HaltScope,
     reason: Option<&str>,
     stopped: Option<&[String]>,
 ) {
@@ -253,12 +253,12 @@ pub(crate) async fn record_halt(
     ));
     r.detail.insert("action".to_owned(), action.into());
     let kind = match scope {
-        crate::handler::HaltScope::All => "all",
-        crate::handler::HaltScope::Root { root, .. } => {
+        crate::store::halt::HaltScope::All => "all",
+        crate::store::halt::HaltScope::Root { root, .. } => {
             r.detail.insert("root".to_owned(), root.as_str().into());
             "root"
         }
-        crate::handler::HaltScope::Tenant(_) => "tenant",
+        crate::store::halt::HaltScope::Tenant(_) => "tenant",
     };
     r.detail.insert("scope".to_owned(), kind.into());
     if let Some(reason) = reason {
@@ -268,16 +268,4 @@ pub(crate) async fn record_halt(
         r.detail.insert("stopped".to_owned(), stopped.into());
     }
     let _ = interceptor::append_or_report(log, metrics, r).await;
-}
-
-impl crate::handler::RequestHandler {
-    /// The audit log and the metrics its failures go to, cloned for a task
-    /// spawned off this handler; `None` when the handler records nothing.
-    pub(crate) fn audit_hook(
-        &self,
-    ) -> Option<(std::sync::Arc<AuditLog>, std::sync::Arc<dyn Metrics>)> {
-        self.audit
-            .clone()
-            .map(|log| (log, std::sync::Arc::clone(&self.metrics)))
-    }
 }

@@ -14,8 +14,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 
-use super::{RpcSystem, ServerSpan};
-use crate::RequestHandler;
+use super::{RpcSystem, Served, ServerSpan};
 use crate::error::{ServerError, ServerResult};
 
 /// How a binding outside this crate names itself on its spans and in
@@ -120,19 +119,16 @@ impl std::fmt::Debug for CustomBinding {
 pub struct BindingSpan(ServerSpan);
 
 impl BindingSpan {
-    /// Opens the span for one call of `method` — the A2A method as the gRPC
-    /// service spells it (`"GetTask"`); one this crate does not know is
-    /// recorded as `_OTHER`, so a peer's string never becomes a span name or
-    /// a metric attribute.
-    #[must_use]
-    pub fn open(
-        handler: &RequestHandler,
+    /// The span [`open`](Self::open) opens, for whatever serves the call.
+    /// `open` itself is beside the handler, which this module does not name.
+    pub(crate) fn served(
+        served: &dyn Served,
         binding: CustomBinding,
         method: &str,
         headers: Option<&HashMap<String, String>>,
     ) -> Self {
         Self(ServerSpan::open(
-            handler,
+            served,
             RpcSystem::Custom(binding),
             method,
             headers,
@@ -174,7 +170,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::{Metrics, RpcCall};
+    use crate::{Metrics, RequestHandler, RpcCall};
 
     /// System, method, status code and error type of each call.
     type Calls = Arc<Mutex<Vec<[Option<String>; 4]>>>;

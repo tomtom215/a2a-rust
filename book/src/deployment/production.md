@@ -45,15 +45,24 @@ configuration that does not fit it. Profiles combine; none changes a default.
 | Deployment | Profiles | What `build()` then refuses |
 |---|---|---|
 | A developer's machine, a test, a demo | `LocalDevelopment` | Nothing, except being combined with `Production` or `DurableProduction` |
-| One service whose state must survive a restart | `DurableProduction` | No authenticator; no task store, or one that keeps its tasks in this process; with push declared, a push-config store or push outbox in this process (or none); a halt, lease or audit store in this process |
+| One service whose state must survive a restart | `DurableProduction` | No authenticator; no task store, or one that keeps its tasks in this process; with push declared, a push-config store or push outbox in this process (or none); a halt, lease or audit store in this process; no turn claims, or claims kept in this process or blind to the task store's tasks (`TurnClaimStore::durability`, `serves_the_reaper`): another process logs a dead one's unfinished ending from its claim |
 | Several replicas, tenants kept apart | `DurableProduction` + `Production` + `MultiTenant` | All of the above, and [below](#the-production-profile), and [multi-tenancy](./multi-tenancy.md)'s |
 | Personal or otherwise regulated data | `RegulatedData`, usually with `DurableProduction` | No authenticator; an audit log that is missing, not required, or without privacy; task content not sealed (`EncryptedTaskStore`) and not declared encrypted at rest; private file URLs accepted; a push sender that allows private addresses or plain HTTP; a missing declaration of trusted proxies, key custody, backups or retention |
 
-"In this process" means a store whose `is_process_local()` answers `true`: the
-in-memory stores, and the SQLite stores over `sqlite::memory:`. The SQLite
-stores over a file and the PostgreSQL stores answer `false`, and so does a
-store of your own unless you override it. A SQLite database named with
-`?mode=memory` is not recognised as in memory.
+"In this process" means a store whose `durability()` is not
+`Durability::Persistent`. The in-memory stores, and the SQLite stores over any
+in-memory database (`sqlite::memory:`, or one named with `?mode=memory`, with
+`cache=shared` or not), answer `Volatile`; the SQLite stores over a file and
+the PostgreSQL stores answer `Persistent`, whether they opened their pool or
+were handed one. A store of your own that keeps the trait's default answers
+`Unknown` and is refused: answer `Persistent` from `durability()` for a store
+whose writes outlive the process, and, for a task store, `true` from
+`health_verified()` when its `health()` fails while its backend cannot take
+reads or writes. Both are declarations, and `profile_report()` lists them as
+not verified. `Persistent` says nothing about the host: the SQLite pools this
+crate opens use WAL with `synchronous=NORMAL`, so the last transactions before
+a power loss can be rolled back, and a SQLite file on a network filesystem is
+not supported.
 
 `RequestHandler::profile_report()` says what the handler was built to
 promise: what `build()` checked, each escape hatch it was given and what that
@@ -117,8 +126,10 @@ or a tool sends out, and any legal duty such as a lawful basis.
 Two presets turn the startup warnings and the safety settings a delegated
 deployment needs into refusals (ADR 0025). Neither changes a default.
 `Profile::Production` makes `build()` refuse a handler with no
-authenticating interceptor, no halt store, no lease store, or no content
-signer (ADR 0027, feature `signing`).
+authenticating interceptor, no halt store, no lease store, no turn claims (the
+SQL task stores provide them; without them no reaper runs to end a parked
+task whose lease lapsed), or no content signer (ADR 0027, feature
+`signing`).
 `ServeConfig::production()` makes the server return at once, accepting
 nothing, when it would serve plaintext beyond loopback or a binding the agent
 card does not declare; `ServeReport::refused` says why.
@@ -128,7 +139,7 @@ use std::sync::Arc;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::profile::Profile;
 use a2a_protocol_server::serve::{ServeConfig, Server, shutdown_signal};
-use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryLeaseStore};
+use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::provenance::ContentSigner;
@@ -140,31 +151,28 @@ async fn run(signing_key_pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>>
     let card = AgentCard::new("agent", "1.0.0", AgentInterface::jsonrpc("https://agent.example/a2a"))
         .with_description("an agent other agents delegate to")
         .with_skill(AgentSkill::new("s", "S", "d").with_tags(["t"]))
-        // Spec §13.3: the scheme the bearer interceptor checks.
-        .with_security_schemes(std::collections::HashMap::from([(
-            "bearer".to_owned(),
-            a2a_protocol_types::security::SecurityScheme::Http(
-                a2a_protocol_types::security::HttpAuthSecurityScheme::new("Bearer".to_owned()),
-            ),
-        )]));
+        // Spec §13.3: the scheme the bearer interceptor checks, required of
+        // every call.
+        .with_bearer_auth("bearer");
     let handler = RequestHandlerBuilder::new(Agent)
         .with_agent_card(card)
         .with_profile(Profile::Production)
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([("token", "caller")]))
         .with_halt_store(InMemoryHaltStore::new())
         .with_lease_store(InMemoryLeaseStore::new())
+        // One process serves every request for a task here; the SQL task
+        // stores provide turn claims across replicas.
+        .with_turn_claims(InMemoryTurnClaims::new())
         .with_content_signer(ContentSigner::ed25519("agent-2026-10", signing_key_pkcs8)?)
         .build()?; // refuses, naming what is missing
     // TLS ends at the ingress in front of this pod.
     let config = ServeConfig::production().with_tls_terminated_in_front();
-    let report = Server::bind("0.0.0.0:3000")
+    Server::bind("0.0.0.0:3000")
         .await?
         .with_config(config)
         .serve_with_shutdown(JsonRpcDispatcher::new(Arc::new(handler)), shutdown_signal())
-        .await;
-    if let Some(why) = report.refused {
-        return Err(why.into());
-    }
+        .await
+        .into_result()?;
     Ok(())
 }
 ```
@@ -176,8 +184,30 @@ refuses an in-memory halt, lease, push-config (when the card declares push) or
 audit store, naming the store and the one to use. A deployment that routes
 every request for a task to one replica calls `allow_process_local_stores()`
 (ADR 0025, amended 2026-11-01).
-`SqliteHaltStore` keeps a halt across a restart of one process, but a SQLite
-file is not shared between pods, and there is no SQLite lease store. In 0.15
+Leases moved from the tenant's key to the task's partition (the tenant, and
+the caller when callers are isolated) after 0.16.0. A `PostgresLeaseStore`
+table from 0.16.0 is migrated in place when the new release opens it, and its
+old rows still count as granted under the tenant alone. On a handler that
+isolates callers (the default with an authenticator) `readiness()` answers
+`pre_partition_leases`, and `/ready` refuses traffic, while any such row
+remains, because no request asks for it by that key. So drain leased
+delegations before the upgrade: let them finish or cancel them, and check that
+`SELECT count(*) FROM a2a_leases WHERE key_version IS NULL` is zero once the
+new release has migrated the table. A rolling upgrade under caller isolation
+while leases are live is not supported (ADR 0020, amendment of 2026-11-27):
+stop every 0.16.0 replica before starting the new ones, since a 0.16.0
+replica that still runs keeps granting such rows, and each one makes the new
+replicas unready again. A request that reaches a new replica directly,
+bypassing `/ready`, is still served, but a renewal that asks for the lease
+alone and renews nothing (no live lease of the task under the caller's
+partition) is refused rather than answered as renewed, so the parent retries
+it instead of believing its child is protected. The reaper keeps and reports
+such a row rather than cancel its task. Rolling back to 0.16.0 after the new
+release has granted leases is not tested.
+`SqliteHaltStore` and `SqliteLeaseStore` (feature `sqlite`) keep halts and
+leases across a restart, and serve the processes of one host that open the same
+file (a lease's deadlines are read from that host's clock), but a SQLite file is
+not shared between pods. In 0.15
 several replicas are supported only when every turn of a task is routed to one
 replica; see [Running More Than One Replica](./horizontal-scaling.md). The
 gRPC dispatcher serves on its own listener, which `ServeConfig` does not

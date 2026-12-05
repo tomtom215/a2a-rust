@@ -118,7 +118,7 @@ pub const DEFAULT_MAX_EVENT_SIZE: usize = 16 * 1024 * 1024;
 /// that will not be stored, and failing the task says so where silently
 /// discarding it would leave the store disagreeing with what the agent did.
 ///
-/// [`HandlerLimits::push_delivery_timeout`]: crate::handler::HandlerLimits::push_delivery_timeout
+/// [`HandlerLimits::push_delivery_timeout`]: crate::limits::HandlerLimits::push_delivery_timeout
 pub const DEFAULT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 // ── StreamEvent ──────────────────────────────────────────────────────────────

@@ -39,6 +39,15 @@ pub enum SseParseError {
         /// The approximate size that was reached.
         actual: usize,
     },
+    /// Input was fed faster than frames were taken, past what the parser
+    /// holds unparsed (the event size limit), and `discarded` bytes of it
+    /// were not kept. Frames before the loss were delivered before this;
+    /// parsing resumes at the next event. A caller that keeps the last
+    /// event id can resume the stream from it.
+    Overflow {
+        /// Bytes dropped.
+        discarded: usize,
+    },
 }
 
 impl std::fmt::Display for SseParseError {
@@ -50,6 +59,10 @@ impl std::fmt::Display for SseParseError {
                     "SSE event too large: {actual} bytes exceeds {limit} byte limit"
                 )
             }
+            Self::Overflow { discarded } => write!(
+                f,
+                "SSE input fed faster than frames were taken: {discarded} bytes discarded"
+            ),
         }
     }
 }

@@ -124,50 +124,7 @@ pub(super) fn not_found_response() -> hyper::Response<BoxBody<Bytes, Infallible>
     error_json_response(404, "not found")
 }
 
-/// The `google.rpc.ErrorInfo` reason of a JSON-RPC-standard error on this
-/// binding: the reasons a2a-go (v2.7.0 `a2a/errors.go`) and a2a-python
-/// (`a2a-sdk` 1.2.3 `a2a/utils/errors.py`) send and map by, in the
-/// `a2a-protocol.org` domain. v1.0.1 §11.6 requires an `ErrorInfo` only for the
-/// A2A-specific errors (§3.3.2), and names no reason for these; without one,
-/// a2a-go read a `400 INVALID_ARGUMENT` as an internal error and a2a-python
-/// as a bare HTTP 400 (ADR 0049). a2a-python reads no `PARSE_ERROR`; a2a-go
-/// does.
-const fn standard_reason(code: a2a_protocol_types::ErrorCode) -> Option<&'static str> {
-    use a2a_protocol_types::ErrorCode;
-    match code {
-        ErrorCode::ParseError => Some("PARSE_ERROR"),
-        ErrorCode::InvalidRequest => Some("INVALID_REQUEST"),
-        ErrorCode::MethodNotFound => Some("METHOD_NOT_FOUND"),
-        ErrorCode::InvalidParams => Some("INVALID_PARAMS"),
-        ErrorCode::InternalError => Some("INTERNAL_ERROR"),
-        _ => None,
-    }
-}
-
-/// An HTTP+JSON error's details: [`error_details`](crate::streaming::sse::error_details),
-/// led by the `ErrorInfo` of a JSON-RPC-standard error ([`standard_reason`]).
-/// First, because a2a-python reads only the first `ErrorInfo` in `details`:
-/// a halt's `HALTED` and a validation error's `BadRequest` follow it. A
-/// credential refusal gets none: it answers `401`/`403` whatever its code
-/// (`InvalidRequest`), and both SDKs would read a reason over that status.
-/// The JSON-RPC and gRPC bindings are unchanged.
-pub fn rest_error_details(err: &a2a_protocol_types::A2aError) -> Vec<serde_json::Value> {
-    let mut details = crate::streaming::sse::error_details(err);
-    if err.auth_rejection().is_some() {
-        return details;
-    }
-    if let Some(reason) = standard_reason(err.code) {
-        details.insert(
-            0,
-            serde_json::json!({
-                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                "reason": reason,
-                "domain": a2a_protocol_types::error::A2A_ERROR_DOMAIN,
-            }),
-        );
-    }
-    details
-}
+use crate::error::details::rest_error_details;
 
 /// Converts a [`ServerError`] to an AIP-193 error response with proper status codes.
 ///

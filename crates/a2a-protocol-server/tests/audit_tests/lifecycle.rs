@@ -154,10 +154,7 @@ async fn full_handler_lifecycle_failing_executor() {
                 "failing executor should produce Failed task"
             );
         }
-        Err(_) => {
-            // Acceptable -- error may propagate directly.
-        }
-        _ => panic!("expected failed task or error"),
+        other => panic!("expected the task, Failed, from a failing executor; got {other:?}"),
     }
 
     // Streaming: should produce a Failed status event.

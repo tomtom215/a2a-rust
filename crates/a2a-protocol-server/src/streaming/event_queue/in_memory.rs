@@ -39,7 +39,7 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState};
 
-use crate::handler::TerminalConfirmation;
+use crate::limits::TerminalConfirmation;
 use tokio::sync::{broadcast, mpsc};
 
 use super::{EventQueueReader, EventQueueWriter, StreamEvent};
@@ -1000,7 +1000,7 @@ pub struct InMemoryQueueReader {
     hold: Option<crate::store::EventHold>,
     /// Counts this stream against the handler's subscriber bounds until it
     /// is dropped (`handler::subscribers`).
-    subscriber: Option<crate::handler::subscribers::SubscriberSlot>,
+    subscriber: Option<crate::streaming::subscribers::SubscriberSlot>,
 }
 
 // Hand-written because `ReattachFn` is a boxed closure, which cannot derive
@@ -1304,7 +1304,7 @@ impl InMemoryQueueReader {
     /// Counts this stream as an open subscription until it is dropped.
     pub(crate) fn with_subscriber(
         mut self,
-        slot: crate::handler::subscribers::SubscriberSlot,
+        slot: crate::streaming::subscribers::SubscriberSlot,
     ) -> Self {
         self.subscriber = Some(slot);
         self

@@ -16,7 +16,7 @@ use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::{ContextId, TaskState};
 
 use super::*;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
 use crate::store::{InMemoryTaskStore, TaskStore};
 use crate::streaming::event_queue::applied::AppliedMark;

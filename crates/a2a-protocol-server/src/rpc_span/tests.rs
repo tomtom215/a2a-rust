@@ -4,6 +4,7 @@
 //! Tests for [`ServerSpan`](super::ServerSpan) and its helpers.
 
 use super::*;
+use crate::RequestHandler;
 use crate::error::ServerError;
 use a2a_protocol_types::error::A2aError;
 

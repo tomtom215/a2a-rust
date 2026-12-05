@@ -209,7 +209,7 @@ mod tests;
 /// or no parts (`Message.parts`, REQUIRED; spec §5.7, a required array
 /// "MUST contain at least one element"). Until 2026-10-18 the client sent
 /// either and spent a round trip learning the answer.
-fn require_well_formed(params: &MessageSendParams) -> ClientResult<()> {
+pub(crate) fn require_well_formed(params: &MessageSendParams) -> ClientResult<()> {
     let refuse = |why: &str| {
         Err(ClientError::Protocol(
             a2a_protocol_types::error::A2aError::invalid_params(why),

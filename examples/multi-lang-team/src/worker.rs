@@ -97,21 +97,17 @@ pub fn make_worker_card(url: &str) -> AgentCard {
 ///
 /// The address cannot be bound, or the handler refuses its configuration.
 pub async fn start(addr: &str) -> Result<SocketAddr, Box<dyn std::error::Error>> {
-    let probe = tokio::net::TcpListener::bind(addr).await?;
-    let addr = probe.local_addr()?;
-    drop(probe);
+    // Bound first and served from, so the port in the card is the one served.
+    let bound = Server::bind(addr).await?;
+    let addr = bound.local_addr()?;
 
     let handler: Arc<RequestHandler> = Arc::new(
         RequestHandlerBuilder::new(RustWorker)
             .with_agent_card(make_worker_card(&format!("http://{addr}")))
             .build()?,
     );
-    Ok({
-        let bound = Server::bind(addr).await?;
-        let addr = bound.local_addr()?;
-        tokio::spawn(
-            bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
-        );
-        addr
-    })
+    tokio::spawn(
+        bound.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
+    );
+    Ok(addr)
 }

@@ -164,14 +164,16 @@ async fn ws_send_message_returns_task() {
     let resp: JsonRpcSuccessResponse<serde_json::Value> = serde_json::from_str(&text)
         .unwrap_or_else(|_| panic!("should be success response, got: {text}"));
     assert_eq!(resp.id, Some(serde_json::json!("req-1")));
-    // The result should be a Task or a Message response with a valid structure.
-    let result_str = serde_json::to_string(&resp.result).unwrap();
-    assert!(
-        result_str.contains("completed")
-            || result_str.contains("working")
-            || result_str.contains("id"),
-        "unexpected result: {result_str}"
-    );
+    // A blocking SendMessage answers the task in its final state, and
+    // SimpleExecutor completes it.
+    let result: a2a_protocol_types::responses::SendMessageResponse =
+        serde_json::from_value(resp.result).unwrap_or_else(|e| panic!("{e}: {text}"));
+    match result {
+        a2a_protocol_types::responses::SendMessageResponse::Task(task) => {
+            assert_eq!(task.status.state, TaskState::Completed, "got: {text}");
+        }
+        other => panic!("expected a task, got {other:?}"),
+    }
 }
 
 // The deprecated `serve`'s own test, its only caller in the workspace;

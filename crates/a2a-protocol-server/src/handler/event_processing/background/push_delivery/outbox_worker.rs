@@ -25,8 +25,9 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::Recorded;
-use super::lanes::{Lanes, ends_turn};
+use super::lanes::Lanes;
 use crate::metrics::push_outcome;
+use crate::push::ends_turn;
 use crate::push::outbox::{self, ClaimedDelivery, NewDelivery, PushOutbox};
 use crate::store::tenant::TenantContext;
 
@@ -88,7 +89,7 @@ pub const fn lease(push_delivery_timeout: Duration) -> Duration {
 /// a fold can take, however long the task store makes it retry (the log
 /// write, then the save, each for up to `store_write_retry`), so that a hold
 /// that runs out belonged to a replica that stopped.
-pub const fn hold(limits: &crate::handler::limits::HandlerLimits) -> Duration {
+pub const fn hold(limits: &crate::limits::HandlerLimits) -> Duration {
     limits
         .store_write_retry
         .saturating_mul(3)
@@ -104,7 +105,46 @@ pub async fn record(
     task_id: &TaskId,
     events: &[StreamResponse],
 ) -> Recorded {
-    record_with_ids(lanes, outboxed, task_id, events, &[]).await
+    let keep = lanes
+        .keep_unrecorded
+        .load(std::sync::atomic::Ordering::Acquire);
+    let mut wait = super::from_memory::RECORD_AGAIN_FIRST;
+    loop {
+        let recorded = record_with_ids(lanes, outboxed, task_id, events, Ids::Fresh, keep).await;
+        // Under `keep_unrecorded` configs that could not be read are read
+        // again: the task may have webhooks, and they are owed (R-005).
+        if !keep || !matches!(recorded, Recorded::ConfigsUnread) {
+            return recorded;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = lanes.shutdown.cancelled() => return recorded,
+        }
+        wait = (wait * 2).min(super::from_memory::RECORD_AGAIN_MAX);
+    }
+}
+
+/// Records `event`, a task's ending that no queued event carried, under
+/// delivery ids derived from the ending itself (its tenant, caller, task,
+/// config and bytes), so that recording the same ending again keeps one row,
+/// or is delivered again under the same id: a replica that recorded it and
+/// stopped before logging it leaves the ending for the reaper to announce
+/// again, and the webhook sees a retry, not a second ending (X2-26).
+pub async fn record_ending(
+    lanes: &Lanes,
+    outboxed: &Outboxed,
+    task_id: &TaskId,
+    event: &StreamResponse,
+) -> Recorded {
+    record_with_ids(
+        lanes,
+        outboxed,
+        task_id,
+        std::slice::from_ref(event),
+        Ids::Derived,
+        false,
+    )
+    .await
 }
 
 /// Records `event` again under the delivery ids its rows had: the reservation
@@ -117,16 +157,38 @@ pub async fn record_again(
     event: &StreamResponse,
     ids: &[(String, String)],
 ) -> Recorded {
-    record_with_ids(lanes, outboxed, task_id, std::slice::from_ref(event), ids).await
+    record_with_ids(
+        lanes,
+        outboxed,
+        task_id,
+        std::slice::from_ref(event),
+        Ids::Kept(ids),
+        false,
+    )
+    .await
 }
 
-/// [`record`], with the delivery id of each `(config id, delivery id)` in `ids`.
+/// What a recorded row's delivery id is.
+#[derive(Clone, Copy)]
+enum Ids<'a> {
+    /// A new one each.
+    Fresh,
+    /// The one each `(config id, delivery id)` names; a new one otherwise.
+    Kept(&'a [(String, String)]),
+    /// Derived from the row itself: see [`record_ending`].
+    Derived,
+}
+
+/// [`record`], each row's delivery id as `ids` says; with `keep`, rows the
+/// outbox refused are recorded again until it takes them
+/// (`PushLanes::keep_unrecorded`).
 async fn record_with_ids(
     lanes: &Lanes,
     outboxed: &Outboxed,
     task_id: &TaskId,
     events: &[StreamResponse],
-    ids: &[(String, String)],
+    ids: Ids<'_>,
+    keep: bool,
 ) -> Recorded {
     let Some(configs) =
         super::list_configs(task_id, &*lanes.store, &lanes.limits, &*lanes.metrics).await
@@ -137,11 +199,9 @@ async fn record_with_ids(
     if rows.is_empty() {
         return Recorded::NoSubscribers;
     }
-    match outboxed
-        .outbox
-        .record(rows, lanes.limits.push_queue_capacity)
-        .await
-    {
+    // Kept for a delivery from memory, which carries each row's id.
+    let unrecorded = rows.clone();
+    match outboxed.outbox.record(rows, lanes.per_webhook()).await {
         Ok(dropped) => {
             for _ in 0..dropped {
                 lanes.metrics.on_push_delivery(push_outcome::DROPPED);
@@ -149,23 +209,21 @@ async fn record_with_ids(
             outboxed.wake.notify_one();
             Recorded::Durable
         }
-        Err(_err) => {
+        Err(err) => {
             trace_warn!(
                 task_id = %task_id,
-                error = %_err,
+                error = %err,
                 "the push outbox did not take these deliveries; delivering them from memory"
             );
-            let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
-            for event in events {
-                super::deliver_to_every_config(
-                    task_id,
-                    &*lanes.sender,
-                    &configs,
-                    event,
-                    lanes.limits.push_delivery_timeout,
-                    configs.len(),
-                    &*lanes.metrics,
-                    timeout_label,
+            super::from_memory::deliver(lanes, task_id, &configs, &unrecorded).await;
+            // No room will be made for them (X4-4): not recorded again.
+            if crate::push::is_outbox_oversized(&err) {
+                lanes.metrics.on_push_delivery(push_outcome::OVERSIZED);
+                return Recorded::FromMemory;
+            }
+            if keep {
+                return super::from_memory::record_until_taken(
+                    lanes, outboxed, task_id, unrecorded,
                 )
                 .await;
             }
@@ -180,25 +238,48 @@ pub(super) fn rows(
     configs: &[a2a_protocol_types::push::TaskPushNotificationConfig],
     events: &[StreamResponse],
 ) -> Vec<NewDelivery> {
-    rows_with_ids(task_id, configs, events, &[])
+    rows_with_ids(task_id, configs, events, Ids::Fresh)
 }
 
-/// [`rows`], a config in `ids` keeping the delivery id it names. For one event.
+/// [`rows`], each row's delivery id as `ids` says.
 fn rows_with_ids(
     task_id: &TaskId,
     configs: &[a2a_protocol_types::push::TaskPushNotificationConfig],
     events: &[StreamResponse],
-    ids: &[(String, String)],
+    ids: Ids<'_>,
 ) -> Vec<NewDelivery> {
     let (tenant, caller) = (TenantContext::current(), TenantContext::caller());
     let mut rows = Vec::with_capacity(events.len() * configs.len());
     for event in events {
         // Every store gives a config an id when it is set.
         for config_id in configs.iter().filter_map(|c| c.id.clone()) {
-            let delivery_id = ids
-                .iter()
-                .find(|(config, _)| *config == config_id)
-                .map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id)| id.clone());
+            let delivery_id = match ids {
+                Ids::Derived => super::delivery_ids::derived(
+                    &tenant,
+                    caller.as_deref(),
+                    task_id,
+                    &config_id,
+                    event,
+                ),
+                Ids::Kept(ids) => ids
+                    .iter()
+                    .find(|(config, _)| *config == config_id)
+                    .map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id)| id.clone()),
+                // An ending has one identity however it is recorded (a
+                // turn's reservation, a lane, `record_now`): rows the reaper
+                // arms and the ending it records again are one delivery id
+                // (D10, 2026-11-29). Other events keep a new one each.
+                Ids::Fresh if super::delivery_ids::is_ending(event) => {
+                    super::delivery_ids::derived(
+                        &tenant,
+                        caller.as_deref(),
+                        task_id,
+                        &config_id,
+                        event,
+                    )
+                }
+                Ids::Fresh => uuid::Uuid::new_v4().to_string(),
+            };
             rows.push(NewDelivery {
                 delivery_id,
                 tenant: tenant.clone(),

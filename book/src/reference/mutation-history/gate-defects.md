@@ -330,3 +330,23 @@ Not fixed here, deliberately: activating the config changes what the sweep
 measures, in both scope and budget, and that belongs on a sweep of its own
 rather than at the tail of a release. `ROADMAP.md` carries the plan and the
 numbers it would move.
+
+Measured 2026-08-19, cargo-mutants 27.1.0, `-p a2a-protocol-types
+--all-features --list`:
+
+| Configuration | Listed | Of them `src/proto/` |
+|---|---:|---:|
+| no `.cargo/mutants.toml` | 731 | 155 |
+| `mutants.toml` copied to `.cargo/` verbatim | tool refuses to start: ``unknown field `cap_timeout` `` | — |
+| the same file without `cap_timeout` and `jobs` | 576 | 0 |
+
+**Retired 2026-11-28 (FND-08).** The root `mutants.toml` and
+`scripts/check_mutants_config.py`, the gate that held its banner true, are
+deleted. The sweep was never governed by them, so nothing it measures changed:
+the test filter is the nextest profile `mutation` in `.config/nextest.toml`,
+and every `cargo mutants` invocation in `mutants.yml` passes `--no-config`, so
+the command line is the whole configuration by construction and a
+`.cargo/mutants.toml` added later cannot change a sweep without a change to the
+workflow. The checks that retirement rests on, with their output, are in the
+commit that made it. Activating a config file, and so excluding the generated
+protobuf code, remains a measured change of its own.

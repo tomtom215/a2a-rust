@@ -11,7 +11,7 @@
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::persistence_operation;
 use crate::store::{ArtifactDelta, TaskStore, TerminalStateConflict};
 
@@ -76,9 +76,10 @@ fn refusal(e: &a2a_protocol_types::error::A2aError) -> Option<Outcome> {
 }
 
 /// An event moved the task where `can_transition_to` forbids: mark the task
-/// failed, as the sync collector refuses the same event, so the state is
-/// consistent whichever path processed it (FIX(#6)). Shared by status updates
-/// and task snapshots.
+/// failed, as the sync collector does too (`SyncCollector::fail_invalid`,
+/// since 2026-11-29; it stored nothing before), so the state is consistent
+/// whichever path processed it (FIX(#6)). Shared by status updates and task
+/// snapshots.
 async fn fail_invalid_transition(
     task_store: &dyn crate::store::TaskStore,
     metrics: &dyn crate::metrics::Metrics,
@@ -97,7 +98,11 @@ async fn fail_invalid_transition(
         to = %next,
         "invalid state transition rejected (background); marking task as failed"
     );
-    last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+    last_task.status = crate::handler::event_processing::end_status::failed_status(
+        &crate::handler::event_processing::end_status::FailReason::Unexplained,
+        &last_task.id,
+        &last_task.context_id,
+    );
     if let Err(e) = crate::handler::event_processing::persisting(
         retry,
         metrics,
@@ -468,7 +473,11 @@ pub(super) async fn process_event_with(
         Ok(_) => Outcome::NotPersisted,
         Err(_e) => {
             let prev_status = last_task.status.clone();
-            last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+            last_task.status = crate::handler::event_processing::end_status::failed_status(
+                &crate::handler::event_processing::end_status::FailReason::Unexplained,
+                &last_task.id,
+                &last_task.context_id,
+            );
             if let Err(save_err) = crate::handler::event_processing::persisting(
                 retry,
                 metrics,
@@ -515,7 +524,7 @@ async fn append_message(
     history.push(msg);
     // The same limit, by count and by bytes, as the send path. What
     // it dropped is kept so a failed save can undo exactly the append.
-    let dropped = crate::handler::messaging::TASK_HISTORY_LIMIT.trim_returning(history);
+    let dropped = crate::store::task_store::TASK_HISTORY_LIMIT.trim_returning(history);
     if let Err(e) = crate::handler::event_processing::persisting(
         retry,
         metrics,
@@ -652,7 +661,7 @@ mod tests {
     use a2a_protocol_types::message::Part;
     use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
-    use crate::handler::limits::HandlerLimits;
+    use crate::limits::HandlerLimits;
     use crate::push::InMemoryPushConfigStore;
     use crate::store::InMemoryTaskStore;
 
@@ -1373,7 +1382,7 @@ mod tests {
             .save(&make_task("t-cap-revert", TaskState::Working))
             .await
             .unwrap();
-        let full: Vec<Message> = (0..crate::handler::messaging::MAX_TASK_HISTORY_MESSAGES)
+        let full: Vec<Message> = (0..crate::store::task_store::MAX_TASK_HISTORY_MESSAGES)
             .map(|i| Message::user_text(format!("m{i}"), "recorded"))
             .collect();
         let mut last_task = make_task("t-cap-revert", TaskState::Working);

@@ -80,10 +80,23 @@ impl RequestHandler {
     /// [`metric_label`](a2a_protocol_types::error::A2aError::metric_label)
     /// rather than the message, which may name a host or a connection string.
     ///
+    /// A store whose [`health_verified`](crate::store::TaskStore::health_verified)
+    /// is `false` is still probed, as before, and the log says once that the
+    /// answer may not reach its backend.
+    ///
     /// Records no span: a probe is not a call, and every one would otherwise
     /// be a trace of its own (a readiness probe every 5 s per replica, seen
     /// in Tempo, 2026-10-28). The store's duration metric is still recorded.
     pub async fn task_store_health(&self) -> a2a_protocol_types::error::A2aResult<()> {
+        static UNVERIFIED_REPORTED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !self.task_store.health_verified() && first_time(&UNVERIFIED_REPORTED) {
+            trace_warn!(
+                "the task store does not say that its health probe reaches its backend \
+                 (TaskStore::health_verified is false): readiness may answer ready while the \
+                 store is down (ENG-02)"
+            );
+        }
         crate::rpc_span::quietly(self.task_store.health()).await
     }
 
@@ -104,7 +117,12 @@ impl RequestHandler {
     ///
     /// A bounded reason: `"draining"`, `"saturated"`, `"timeout"` when the store has not
     /// answered within [`READINESS_TIMEOUT`](crate::handler::READINESS_TIMEOUT),
-    /// `"halt_store"` when the halt store cannot be read, or the store error's
+    /// `"halt_store"` when the halt store cannot be read,
+    /// `"pre_partition_leases"` while the lease store holds leases granted
+    /// before they were keyed by partition on a handler that isolates
+    /// callers, `"pre_partition_leases_unknown"` under a strict profile when
+    /// it cannot say whether it does, `"lease_store"` when the lease store
+    /// cannot be read, or the store error's
     /// [`metric_label`](a2a_protocol_types::error::A2aError::metric_label),
     /// never its message, which may name a host or a connection string.
     pub async fn readiness(&self) -> Result<(), &'static str> {
@@ -114,12 +132,58 @@ impl RequestHandler {
         if self.saturated() {
             return Err("saturated");
         }
+        // The probe is the first thing a load balancer sends a new replica,
+        // so the reaper runs on one that has had no other request yet.
+        self.start_reaper();
         tokio::time::timeout(crate::handler::READINESS_TIMEOUT, async {
             self.sync_halts().await.map_err(|_| "halt_store")?;
+            self.pre_partition_leases().await?;
             self.task_store_health().await.map_err(|e| e.metric_label())
         })
         .await
         .unwrap_or(Err("timeout"))
+    }
+
+    /// Refuses traffic while the lease store holds leases granted before
+    /// leases were kept under the task's partition, on a handler that
+    /// isolates callers: no request of this handler asks for them by their
+    /// key, and their task's partition cannot be read from them, so a parent
+    /// renewing one through this replica would not renew it (ADR 0020's
+    /// amendment of 2026-11-27: drain them before the upgrade). A handler
+    /// that shares tasks across callers keys them as it always did.
+    async fn pre_partition_leases(&self) -> Result<(), &'static str> {
+        static UNKNOWN_REPORTED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        if !self.caller_isolation.isolates() {
+            return Ok(());
+        }
+        match leases.store.pre_partition_leases().await {
+            Ok(Some(0)) => Ok(()),
+            Ok(Some(_n)) => {
+                trace_warn!(
+                    leases = _n,
+                    "the lease store holds leases granted before leases were kept under the \
+                     caller's partition; this replica is not ready until they are drained (ADR 0020)"
+                );
+                Err("pre_partition_leases")
+            }
+            // A strict profile promises the drain: not ready while it cannot
+            // be checked (X2-27, 2026-11-29 review).
+            Ok(None) if leases.strict => Err("pre_partition_leases_unknown"),
+            Ok(None) => {
+                if first_time(&UNKNOWN_REPORTED) {
+                    trace_warn!(
+                        "the lease store cannot say whether it holds leases granted before leases \
+                         were kept under the caller's partition; drain them before the upgrade (ADR 0020)"
+                    );
+                }
+                Ok(())
+            }
+            Err(_) => Err("lease_store"),
+        }
     }
 
     /// Marks this replica as leaving: [`readiness`](Self::readiness) answers
@@ -137,4 +201,18 @@ impl RequestHandler {
     pub fn is_draining(&self) -> bool {
         self.draining.load(std::sync::atomic::Ordering::Acquire)
     }
+}
+
+/// Whether this is the first time `flag` is asked: it is set from now on.
+fn first_time(flag: &std::sync::atomic::AtomicBool) -> bool {
+    !flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+#[test]
+fn first_time_is_true_once() {
+    let flag = std::sync::atomic::AtomicBool::new(false);
+    assert!(first_time(&flag));
+    assert!(!first_time(&flag));
+    assert!(!first_time(&flag));
 }

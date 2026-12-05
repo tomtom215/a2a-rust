@@ -180,6 +180,14 @@ impl EncryptedTaskStore {
 }
 
 impl TaskStore for EncryptedTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.inner.adopt_metrics(metrics);
+    }
+
+    fn durability(&self) -> crate::store::Durability {
+        self.inner.durability()
+    }
+
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         Box::pin(async move {
             let sealed = self.sealer().seal_task(task).await?;
@@ -237,6 +245,22 @@ impl TaskStore for EncryptedTaskStore {
         self.inner.health()
     }
 
+    fn health_verified(&self) -> bool {
+        self.inner.health_verified()
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        self.inner.lists_parked_tasks()
+    }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Fut<'a, Option<Vec<crate::store::ParkedTask>>> {
+        self.inner.parked_tasks(after, limit)
+    }
+
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }
@@ -268,6 +292,21 @@ impl TaskStore for EncryptedTaskStore {
         task_id: &'a TaskId,
     ) -> Fut<'a, IdempotencyClaim> {
         self.inner.claim_idempotency_key(key, message_id, task_id)
+    }
+
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        self.inner
+            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+    }
+
+    fn binds_request_content(&self) -> bool {
+        self.inner.binds_request_content()
     }
 
     fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {

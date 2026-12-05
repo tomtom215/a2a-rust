@@ -319,6 +319,10 @@ async fn a_send_after_shutdown_began_is_refused_to_be_sent_again() {
         let wire = err.to_a2a_error();
         assert!(wire.is_unavailable(), "{wire:?}");
         assert_eq!(wire.retry_after(), Some(Duration::from_secs(1)), "{wire:?}");
+        assert!(
+            a2a_protocol_types::acceptance::is_not_accepted(&wire),
+            "not marked as refused before work: {wire:?}"
+        );
     }
     assert_eq!(hook_calls.load(Ordering::SeqCst), 0, "nothing ran");
     let listed = handler

@@ -63,7 +63,11 @@ impl ExportHttpClient {
         rules: Arc<Matcher>,
         cause: Arc<Cause>,
     ) -> Self {
-        let connector = ProxyConnector::new(tls, Arc::clone(&rules));
+        let connector = ProxyConnector::new(
+            tls.clone(),
+            Arc::clone(&rules),
+            crate::net::resolver::system_tcp(),
+        );
         let client = Client::builder(TokioExecutor::new()).build(connector);
         Self {
             handle,

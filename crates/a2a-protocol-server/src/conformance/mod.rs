@@ -60,9 +60,11 @@ use crate::call_context::CallContext;
 use crate::executor::AgentExecutor;
 
 pub mod halt;
+mod loopback;
 mod report;
 mod run;
 
+pub use loopback::{LoopbackAgent, serve_on_loopback};
 pub use report::{CheckResult, Outcome, Report};
 use run::{Run, cancel_succeeds};
 

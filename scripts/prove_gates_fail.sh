@@ -169,11 +169,6 @@ revert_all() {
     rm -f crates/a2a-protocol-types/src/gate_probe_model.gguf
     git rm -q --cached --ignore-unmatch crates/a2a-protocol-types/src/gate_probe_model.gguf \
         2>/dev/null || true
-    # The `mutants_config` injection's copy, and the directory it needed.
-    # `rmdir` and not `rm -rf`: if `.cargo/` ever holds a real config.toml,
-    # removing it would be the injection doing damage rather than undoing it.
-    rm -f .cargo/mutants.toml
-    rmdir .cargo 2>/dev/null || true
     if [ -n "$PACKAGE_CLONE" ]; then
         rm -rf "$PACKAGE_CLONE"
         PACKAGE_CLONE=""
@@ -326,6 +321,11 @@ injection_for() {
     local cmd="$1" prefix="${2-}"
     # The test matrix runs under nextest; its rows are the `cargo test` rows
     # they replaced, run by another harness, so they take the same injections.
+    # A test leg runs through scripts/ci/leg.sh NAME, which runs the command
+    # after the name unchanged: it takes that command's injection.
+    case "$cmd" in
+        "scripts/ci/leg.sh "*) cmd=${cmd#scripts/ci/leg.sh }; cmd=${cmd#* } ;;
+    esac
     case "$cmd" in
         "cargo nextest run --profile ci "*) cmd="cargo test ${cmd#cargo nextest run --profile ci }" ;;
     esac
@@ -370,8 +370,6 @@ injection_for() {
             echo "mutation_scope" ;;
         "./scripts/check_gate_inventory.sh")
             echo "gate_inventory" ;;
-        *"check_mutants_config.py"*)
-            echo "mutants_config" ;;
         "./scripts/check_benchmark_prose.sh")
             echo "benchmark_prose" ;;
         "./scripts/check_book_code.sh")
@@ -396,12 +394,20 @@ injection_for() {
             echo "tck_untested_map" ;;
         *"check_package_excludes.py"*)
             echo "package_excludes" ;;
+        *"check_release_ci_env.py"*)
+            echo "release_ci_env" ;;
         *"check_no_model_artifacts.py"*)
             echo "no_model_artifacts" ;;
-        *"check_net_copies.py"*)
-            echo "net_copies" ;;
+        *"check_string_joins.py"*)
+            echo "string_joins" ;;
+        *"check_backlog.py"*)
+            echo "backlog" ;;
+        *"check_dropped_serve.py"*)
+            echo "dropped_serve" ;;
         *"check_workflow_downloads.py"*)
             echo "workflow_downloads" ;;
+        *"check_leg_reports.py"*)
+            echo "leg_reports" ;;
         *"hand_mutate.py"*)
             echo "hand_mutate" ;;
         *"check_example_servers.py"*)
@@ -606,11 +612,13 @@ expected_marker() {
         rfc_ledger)       echo "no \`fn alg_none_is_rejected\`" ;;
         tck_untested_map) echo "no \`fn card_sign_002_signatures_are_not_part_of_the_signed_payload\`" ;;
         package_excludes) echo "not excluded" ;;
+        release_ci_env)   echo "CARGO_PROFILE_DEV_DEBUG: ci.yml sets '0', release.yml does not set it" ;;
         no_model_artifacts) echo "a model-format file (.gguf)" ;;
-        # The function's name and the verb, not the label that opens the line:
-        # the label is the pair of paths, which any drift in that pair shares.
-        net_copies)       echo "\`truthy\` differs between the client's and the server's copy" ;;
+        string_joins)     echo "a string joined without its continuation" ;;
+        backlog)          echo "the id is not unique" ;;
+        dropped_serve)    echo "a spawned serve_with_shutdown whose report is dropped" ;;
         workflow_downloads) echo "D1 download without the verified helper" ;;
+        leg_reports)      echo "a report of commit '0000000000000000000000000000000000000000'" ;;
         # The self-test's own line for the mutant it must skip. It reads
         # MISSED only if the ambiguous pattern was applied and the command,
         # which cannot fail on it, ran: a self-test that died for any other
@@ -643,10 +651,6 @@ expected_marker() {
         # inventory drift — a job somebody added in the same branch, say — is
         # INCONCLUSIVE rather than counted as proof of this one.
         gate_inventory)   echo "Gate probe (unregistered action)" ;;
-        # The effective-config half specifically, not the headline. A run that
-        # went red because the banner had been edited would prove a different
-        # claim than the one this injection makes.
-        mutants_config)   echo ".cargo/mutants.toml is in effect and carries key(s) cargo-mutants rejects" ;;
         timeout_nesting)  echo "push_delivery_timeout / HttpPushSender" ;;
         pg_retry_unwrapped) echo "outside pg_retry::retry or checked" ;;
         doctest)          echo "gate probe: injected doctest failure" ;;
@@ -744,24 +748,40 @@ PY
         no_model_artifacts)
             printf 'gate probe\n' >crates/a2a-protocol-types/src/gate_probe_model.gguf
             git add -N crates/a2a-protocol-types/src/gate_probe_model.gguf >/dev/null 2>&1 || true ;;
-        # One function changed in the server's copy and left alone in the
-        # client's: the drift the pair exists to refuse (audit N-B-1). `truthy`
-        # reads the `A2A_PROXY_LOOPBACK` switch, and dropping `on` from its
-        # accepted spellings is a behaviour change, not a whitespace one, which
-        # the comparison ignores. The edit is anchored on the exact accepted
-        # list so a reworded function aborts here instead of passing as
-        # "no drift injected".
-        net_copies)
-            local server_proxy=crates/a2a-protocol-server/src/net/proxy.rs
-            note_touched "$server_proxy"
-            python3 - "$server_proxy" <<'PY'
+        # Two rows under one id, the collision E06 §4 counted ten series of.
+        backlog)
+            local f=docs/backlog/register.json
+            note_touched "$f"
+            python3 - "$f" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+rows = json.loads(p.read_text(encoding="utf-8"))
+if len(rows) < 2 or rows[0]["id"] == rows[1]["id"]:
+    sys.exit("backlog: expected two rows with different ids")
+rows[1]["id"] = rows[0]["id"]
+p.write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+PY
+            ;;
+        # The README's quick start as it was until 2026-11-29 (DVX-01): the
+        # server spawned and its `ServeReport` dropped with the handle.
+        dropped_serve)
+            local f=README.md
+            note_touched "$f"
+            printf '\n```rust,ignore\ntokio::spawn(server.serve_with_shutdown(listener, shutdown));\n```\n' >> "$f"
+            ;;
+        # One of the five strings found on 2026-11-29, rejoined as it was:
+        # anchored on its continuation so a reworded message aborts here.
+        string_joins)
+            local f=crates/a2a-protocol-server/src/builder.rs
+            note_touched "$f"
+            python3 - "$f" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 s = p.read_text(encoding="utf-8")
-old = '"1" | "true" | "yes" | "on"'
+old = "provides its own turn claims and \\\n                     fences"
 if s.count(old) != 1:
-    sys.exit(f"net_copies: expected exactly one `{old}` in {p}; found {s.count(old)}")
-p.write_text(s.replace(old, '"1" | "true" | "yes"'), encoding="utf-8")
+    sys.exit(f"string_joins: expected exactly one continuation in {p}; found {s.count(old)}")
+p.write_text(s.replace(old, "provides its own turn claims and                      fences"), encoding="utf-8")
 PY
             ;;
         # The line that failed on 2026-11-09, verbatim: docs.yml installing
@@ -785,6 +805,18 @@ if s.count(old) != 1:
     sys.exit(f"workflow_downloads: expected exactly one `{old.strip()}` in {p}; found {s.count(old)}")
 p.write_text(s.replace(old, new), encoding="utf-8")
 PY
+            ;;
+        # One test leg's report recorded for another commit: what a cached or
+        # re-uploaded report from an earlier run looks like. The healthy set
+        # was written by prepare_baseline into the gate's own RUNNER_TEMP,
+        # which revert_all removes.
+        leg_reports)
+            local meta="${GATE_RUNNER_TEMP:?leg_reports: no directory prepared}/a2a-legs/default/meta"
+            if ! grep -q '^sha=' "$meta"; then
+                printf 'leg_reports: %s has no sha line to replace\n' "$meta" >&2
+                return 1
+            fi
+            sed -i 's/^sha=.*/sha=0000000000000000000000000000000000000000/' "$meta"
             ;;
         # The self-test proves the tool's own rules refuse what they must, so
         # the defect is one of those rules gone: a mutant whose pattern occurs
@@ -1151,28 +1183,6 @@ if s.count(old) != 1:
 p.write_text(s.replace(old, "  pull_request:"))
 PY
             ;;
-        mutants_config)
-            # Make the root config effective without touching it: copy it to
-            # the location cargo-mutants actually reads. That is the defect
-            # verbatim — the file becomes live, `cap_timeout` and `jobs` come
-            # with it, and every mutation shard would abort on `unknown field`
-            # while the banner in the root file still says nothing here is in
-            # effect.
-            #
-            # A copy rather than a move, and no edit to mutants.toml, because
-            # the gate must object to the *situation* and not to a defect
-            # written into the text it reads. `revert_all` removes the copy and
-            # the directory; neither is tracked, so `git checkout HEAD --`
-            # could not.
-            if [ -e .cargo/mutants.toml ]; then
-                printf 'mutants_config: .cargo/mutants.toml already exists — refusing to\n' >&2
-                printf 'overwrite it. The repository has grown a real cargo-mutants config;\n' >&2
-                printf 'this injection needs rewriting against whatever it now contains.\n' >&2
-                return 1
-            fi
-            mkdir -p .cargo
-            cp mutants.toml .cargo/mutants.toml
-            ;;
         gate_inventory)
             # A blocking `uses:` step nothing has registered — the exact hole
             # this gate exists for, and the state the binding's own cargo-deny
@@ -1418,6 +1428,12 @@ edit(
 )
 PY
             ;;
+        release_ci_env)
+            # The v0.16.0 defect verbatim: release.yml without ci.yml's
+            # `CARGO_PROFILE_DEV_DEBUG: 0` (its first two runs ran out of disk).
+            note_touched ".github/workflows/release.yml"
+            sed -i '/^  CARGO_PROFILE_DEV_DEBUG: 0$/d' .github/workflows/release.yml
+            ;;
         package_excludes)
             # Drop one `publish = false` member from ci.yml's exclude list.
             # This is the defect verbatim: `hello-agent`, `deploy-agent` and
@@ -1483,23 +1499,26 @@ PAGE.write_text(s, encoding="utf-8")
 PY
             ;;
         mutation_scope)
-            # The defect is the historical one, restored verbatim: drop the
-            # `:(glob)` prefix from the mutation gate's scoping pathspec and it
-            # silently stops matching every file directly under a crate's src/.
+            # The defect is the historical one in its present home: until
+            # R-035 (2026-12-03) the scope was a pathspec in mutants.yml, and
+            # without `:(glob)` it silently stopped matching every file
+            # directly under a crate's src/. The scope is now the source rule
+            # of scripts/mutants/impact.py, so the same shape is restored
+            # there: a rule that needs a subdirectory below src/.
             #
             # An injection that added a source file instead would prove nothing
-            # — the fixed pathspec matches new files fine, and the bug was never
+            # — the fixed rule matches new files fine, and the bug was never
             # about which files exist. It was about which files the pattern can
             # reach, so the pattern is what has to be broken.
-            note_touched ".github/workflows/mutants.yml"
+            note_touched "scripts/mutants/impact.py"
             python3 - <<'PY'
 import pathlib, sys
-p = pathlib.Path(".github/workflows/mutants.yml")
+p = pathlib.Path("scripts/mutants/impact.py")
 s = p.read_text()
-old = "-- ':(glob)crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff"
-new = "-- 'crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff"
+old = 'SRC = re.compile(r"^crates/([^/]+)/src/(.+)$")'
+new = 'SRC = re.compile(r"^crates/([^/]+)/src/[^/]+/(.+)$")'
 if s.count(old) != 1:
-    sys.exit(f"expected exactly one mutation scoping pathspec; found {s.count(old)}")
+    sys.exit(f"expected exactly one mutation scope source rule; found {s.count(old)}")
 p.write_text(s.replace(old, new))
 PY
             ;;
@@ -1786,6 +1805,13 @@ prepare_baseline() {
     case "${1%%:*}" in
         promtool_pin)
             GATE_RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/a2a-promprobe.XXXXXX") ;;
+        # The legs' reports the gate reads, complete and passing for this
+        # commit, in a RUNNER_TEMP of its own: the baseline reads them, the
+        # injection makes one of them another commit's.
+        leg_reports)
+            GATE_RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/a2a-legprobe.XXXXXX")
+            python3 "$REPO_ROOT/scripts/ci/check_leg_reports.py" \
+                --healthy-fixture "$GATE_RUNNER_TEMP/a2a-legs" ;;
     esac
 }
 

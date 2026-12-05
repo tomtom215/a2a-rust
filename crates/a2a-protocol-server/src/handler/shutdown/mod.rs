@@ -16,6 +16,7 @@ mod in_flight;
 
 pub use in_flight::InFlight;
 pub use in_flight::InFlightReport;
+pub use in_flight::{SHUT_DOWN_AFTER_ACCEPTANCE, SHUTTING_DOWN};
 
 /// What a shutdown actually managed to do.
 ///

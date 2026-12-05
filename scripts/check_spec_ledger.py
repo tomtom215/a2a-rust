@@ -35,7 +35,12 @@ the vendored proto:
    citations sat on comments, blank lines and braces, and any edit above a
    cited line moved it silently (2026-10-20: one had pointed past the end of
    a 444-line file for six days). `--fix-lines` moves line numbers whose
-   target is found exactly once and lists the rest.
+   target is found exactly once and lists the rest. Since FND-07
+   (2026-11-28) a citation names its target with no line (`path Symbol`,
+   `path Symbol in impl Header` for one of several definitions, `path name`,
+   `path "fragment"`), found when the check runs, so an edit elsewhere in a
+   cited file moves nothing; `--to-symbols` converted the ledgers, and
+   converts any citation still written with a line.
 4. `status` and `severity` use the ledger's vocabulary, an open status has a
    severity, and a closed one does not.
 5. Entries under `after_release` (requirements upstream added after the
@@ -239,6 +244,8 @@ def main() -> int:
     group.add_argument("--write", action="store_true", help="regenerate spec-ledger.md")
     group.add_argument("--fix-lines", action="store_true",
                        help="move citation line numbers to their unique target; list the rest")
+    group.add_argument("--to-symbols", action="store_true",
+                       help="drop the line of each citation whose target is found once (FND-07)")
     group.add_argument("--self-test", action="store_true", help="prove the citation rules, offline")
     parser.add_argument("--ledger", type=Path, default=LEDGER,
                         help="check this copy of the ledger instead (spec-ledger.md is not compared)")
@@ -271,6 +278,15 @@ def main() -> int:
         for p in left:
             print(f"  {p}")
         return 1 if left else 0
+
+    if args.to_symbols:
+        converted, kept = citations.to_symbols(ROOT, entries + ledger.get("after_release", {}).get("entries", []))
+        args.ledger.write_text(json.dumps(ledger, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"check_spec_ledger --to-symbols: {converted} citation(s) now name their target alone; "
+              f"{len(kept)} keep a line")
+        for p in kept:
+            print(f"  {p}")
+        return 0
 
     # 0. The text the line numbers refer to.
     digest = hashlib.sha256("\n".join(spec).encode("utf-8")).hexdigest()

@@ -18,13 +18,12 @@ mod span;
 
 // The axum adapter answers errors through these, so the two HTTP+JSON
 // dispatchers send one error shape (audit N37).
-pub(crate) use error_response::{
-    error_json_response, rest_error_details, server_error_to_response,
-};
+pub(crate) use error_response::{error_json_response, server_error_to_response};
 #[cfg(feature = "axum")]
 pub(crate) use error_response::{params_from_slice, params_from_value};
 #[cfg(feature = "axum")]
 pub(crate) use params::Unreadable;
+pub(super) use response::probe;
 #[cfg(feature = "axum")]
 pub(crate) use response::ready_body;
 pub(crate) use response::{extended_card_response, json_ok_response};
@@ -47,7 +46,7 @@ use query::{
     contains_path_traversal, list_push_configs_params, parse_list_tasks_query, parse_query_param,
     parse_query_param_u32, percent_decode_path, strip_tenant_prefix_for,
 };
-use response::{health_response, load_response, ready_response};
+use response::health_response;
 use span::HttpRoute;
 
 use crate::rpc_span::{RpcSystem, record_if_refused, refused};
@@ -112,7 +111,7 @@ impl RestDispatcher {
         let media = media_type::ResponseMediaType::from_headers(req.headers());
         let negotiable = media_type::is_negotiable_path(req.uri().path());
         let mut resp = self.dispatch_unlabelled(req).await;
-        record_if_refused(&self.handler, RpcSystem::HttpJson, started, &mut resp);
+        record_if_refused(&*self.handler, RpcSystem::HttpJson, started, &mut resp);
         if negotiable {
             media.apply(resp.headers_mut());
         }
@@ -158,19 +157,7 @@ impl RestDispatcher {
         // 2026-10-29 `/ready` was the constant too on this dispatcher (and so
         // on `CombinedDispatcher`), though it was documented as probing the
         // task store: a replica whose database was gone stayed in rotation.
-        if matches!(method.as_str(), "GET" | "HEAD")
-            && (path == "/health"
-                || path == "/ready"
-                || path == "/load" && self.handler.reports_load())
-        {
-            let mut resp = if path == "/ready" {
-                let readiness = self.handler.readiness().await;
-                ready_response(readiness, self.handler.is_halted_everywhere())
-            } else if path == "/load" {
-                load_response(&self.handler.load())
-            } else {
-                health_response()
-            };
+        if let Some(mut resp) = probe(&self.handler, &method, &path).await {
             if let Some(ref cors) = self.cors {
                 cors.apply_headers(&mut resp);
             }

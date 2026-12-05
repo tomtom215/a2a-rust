@@ -230,3 +230,111 @@ async fn an_answer_does_not_reach_the_turn_that_took_the_key_since() {
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert_eq!(state(&tasks, &id).await, TaskState::Working);
 }
+
+/// Whether `task` still has a lease row.
+async fn has_lease(store: &Arc<dyn LeaseStore>, task: &str) -> bool {
+    store.deadline("", task).await.unwrap().is_some()
+}
+
+/// A turn that no longer owns its task (`lose`) ends after a control turn
+/// that does, on another key; once the control's lease is released, the
+/// release tasks have run (the runtime has one thread and polls them in the
+/// order they were woken), and the first turn's lease is still there.
+async fn a_turn_that_lost_its_task_releases_nothing(
+    lose: impl FnOnce(&super::super::ExecutorTurn),
+) {
+    let store: Arc<dyn LeaseStore> = Arc::new(InMemoryLeaseStore::new());
+    let watch = Arc::new(super::watch::LeaseWatch::default());
+    let mut turns = Vec::new();
+    for task in ["lost", "control"] {
+        store.grant("", task, 60_000, i64::MAX).await.unwrap();
+        let turn = Arc::new(super::super::ExecutorTurn::default());
+        watch.watch(
+            &store,
+            String::new(),
+            task.to_owned(),
+            Duration::from_secs(60),
+            None,
+            Arc::clone(&turn),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        turns.push(turn);
+    }
+    lose(&turns[0]);
+    for turn in &turns {
+        turn.finished.cancel();
+    }
+    while has_lease(&store, "control").await {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        has_lease(&store, "lost").await,
+        "a turn that lost its task released the key, which may hold another replica's grant"
+    );
+}
+
+/// ENG07-D8 (ENG-07's lifecycle trace, 2026-11-29): a turn whose claim
+/// lapsed may have been taken over, and the continuation on another replica
+/// granted the key its own lease; releasing by key deleted that grant.
+#[tokio::test]
+async fn a_turn_whose_claim_lapsed_releases_nothing() {
+    a_turn_that_lost_its_task_releases_nothing(super::super::ExecutorTurn::lapse).await;
+}
+
+/// The same for a claim another replica took over.
+#[tokio::test]
+async fn a_turn_whose_claim_was_taken_over_releases_nothing() {
+    a_turn_that_lost_its_task_releases_nothing(super::super::ExecutorTurn::lose_claim).await;
+}
+
+/// The takeover the turn has not noticed (ENG07-D8): its claim is still its
+/// own as far as it knows, and another replica's turn has been granted the
+/// key since. The store's generation decides: the old turn's release, after
+/// the new grant, deletes nothing. The ownership flag cannot catch this.
+#[tokio::test]
+async fn a_turn_ending_after_an_unnoticed_takeover_releases_nothing() {
+    let store: Arc<dyn LeaseStore> = Arc::new(InMemoryLeaseStore::new());
+    let watch = Arc::new(super::watch::LeaseWatch::default());
+    let mine = store.grant_fenced("", "t", 60_000, i64::MAX).await.unwrap();
+    let turn = Arc::new(super::super::ExecutorTurn::default());
+    watch.watch(
+        &store,
+        String::new(),
+        "t".to_owned(),
+        Duration::from_secs(60),
+        mine,
+        Arc::clone(&turn),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    // The new owner's grant, on another replica.
+    let theirs = store.grant_fenced("", "t", 60_000, i64::MAX).await.unwrap();
+    assert!(turn.owns_task(), "the old turn has not noticed");
+    turn.finished.cancel();
+    // The release task has run once the control key's lease is gone.
+    store.grant("", "control", 60_000, i64::MAX).await.unwrap();
+    let control = Arc::new(super::super::ExecutorTurn::default());
+    watch.watch(
+        &store,
+        String::new(),
+        "control".to_owned(),
+        Duration::from_secs(60),
+        None,
+        Arc::clone(&control),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    control.finished.cancel();
+    while has_lease(&store, "control").await {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        has_lease(&store, "t").await,
+        "the new owner's grant was released"
+    );
+    assert!(
+        store
+            .release_fenced("", "t", theirs.unwrap())
+            .await
+            .unwrap(),
+        "and it is still theirs"
+    );
+}

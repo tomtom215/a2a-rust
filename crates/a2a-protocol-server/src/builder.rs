@@ -72,6 +72,8 @@ pub const DEFAULT_MAX_CONCURRENT_STREAMS: usize = 1024;
 pub const DEFAULT_EXECUTOR_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// Whether a tenant the stores cannot isolate is refused or served.
+pub(crate) use crate::handler::CallerIsolation;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TenantIsolation {
     /// Refused unless both stores partition by tenant. The default.
@@ -81,27 +83,8 @@ enum TenantIsolation {
     SharedAccepted,
 }
 
-/// Whether callers in one tenant share its tasks or each get their own.
-///
-/// Unset on the builder means [`IdentifiedCallers`](Self::IdentifiedCallers)
-/// when an interceptor authenticates and [`Shared`](Self::Shared) otherwise;
-/// [`RequestHandlerBuilder::build`] resolves it to one of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CallerIsolation {
-    /// One set of records per tenant:
-    /// [`RequestHandlerBuilder::share_tasks_across_callers`], or no
-    /// authenticating interceptor.
-    Shared,
-    /// A partition per identified caller; a request no interceptor identified
-    /// (an unlabelled bearer token or API key) stays in the tenant's shared
-    /// records, as it would with no isolation, and a JWT without `sub` is
-    /// refused. The default with an authenticating interceptor.
-    IdentifiedCallers,
-    /// A partition per caller, and a request no interceptor identified is
-    /// refused: [`RequestHandlerBuilder::isolate_tasks_by_caller`].
-    EveryCaller,
-}
-
+#[cfg(test)]
+mod claim_timing_tests;
 #[cfg(test)]
 mod dead_webhook_tests;
 mod durable;
@@ -115,6 +98,7 @@ mod regulated;
 mod regulated_tests;
 mod shared_stores;
 mod steering;
+mod validate;
 
 /// What the builder was told about the agent card.
 enum CardSetting {
@@ -431,7 +415,7 @@ impl RequestHandlerBuilder {
     /// process stops is delivered after it, by this replica or any other that
     /// shares the outbox, with the same `A2A-Delivery-Id`, and a webhook that
     /// is down is retried with backoff for up to
-    /// [`push_outbox_max_age`](crate::handler::HandlerLimits::push_outbox_max_age).
+    /// [`push_outbox_max_age`](crate::limits::HandlerLimits::push_outbox_max_age).
     /// Delivery is then at least once. Needs a push sender; without one there
     /// is nothing to deliver with and the outbox is not used.
     ///
@@ -579,7 +563,8 @@ impl RequestHandlerBuilder {
     /// any handler sharing the store; a task whose deadline passes is
     /// stopped as a [`halt`](RequestHandler::halt) stops it. Use
     /// [`InMemoryLeaseStore`](crate::store::InMemoryLeaseStore) for one
-    /// process and `PostgresLeaseStore` (the `postgres` feature) across
+    /// process, `SqliteLeaseStore` (the `sqlite` feature) for the processes
+    /// of one host, and `PostgresLeaseStore` (the `postgres` feature) across
     /// replicas.
     #[must_use]
     pub fn with_lease_store(mut self, store: impl crate::store::LeaseStore) -> Self {
@@ -1264,175 +1249,13 @@ impl RequestHandlerBuilder {
     #[allow(clippy::too_many_lines)]
     pub fn build(self) -> ServerResult<RequestHandler> {
         self.check_steering()?;
-        if self.lease_store.is_some() && self.max_lease_ttl < crate::handler::MIN_LEASE_TTL {
-            return Err(crate::error::ServerError::Config(format!(
-                "the longest lease must be at least {} ms",
-                crate::handler::MIN_LEASE_TTL.as_millis()
-            )));
-        }
-        if !matches!(self.turn_claims, TurnClaimsChoice::Off)
-            && (self.turn_claim_ttl < crate::handler::MIN_TURN_CLAIM_TTL
-                || self.turn_claim_renewal.is_zero()
-                || self.turn_claim_renewal * 3 > self.turn_claim_ttl)
-        {
-            return Err(crate::error::ServerError::Config(format!(
-                "a turn claim's time to live must be at least {} ms, and its renewal \
-                 interval more than zero and at most a third of it",
-                crate::handler::MIN_TURN_CLAIM_TTL.as_millis()
-            )));
-        }
-        if self.event_queue_capacity == Some(0) {
-            return Err(crate::error::ServerError::Config(
-                "the event queue capacity must be at least 1: a queue of 0 cannot hold \
-                 the event an executor writes"
-                    .to_owned(),
-            ));
-        }
-        if self.halt_store.is_some() && self.halt_poll_interval.is_zero() {
-            return Err(crate::error::ServerError::Config(
-                "the halt poll interval must be greater than zero".to_owned(),
-            ));
-        }
-        // A card this server would publish must be valid: a name, and every
-        // repeated field the proto marks REQUIRED non-empty (spec §5.7).
-        // Until 2026-10-11 only the interface list was checked, so a card
-        // with no skills or modes was served as it was; until 2026-10-12 a
-        // security scheme's REQUIRED strings were not checked at all.
-        // The extended card is checked the same way: a client that fetches it
-        // reads its capabilities from then on (§3.1.11).
-        let public_card = match &self.agent_card {
-            CardSetting::Card(card) => Some(("agent card", card.as_ref())),
-            CardSetting::Unset | CardSetting::Without => None,
-        };
-        let extended_card = self
-            .extended_agent_card
-            .as_deref()
-            .map(|card| ("extended agent card", card));
-        for (which, card) in public_card.into_iter().chain(extended_card) {
-            if let Err(why) = card
-                .validate()
-                .and_then(|()| card.validate_security_schemes())
-            {
-                return Err(crate::error::ServerError::Config(format!(
-                    "the {which} is not valid: {why}"
-                )));
-            }
-            // Spec §3.3.4: a card that declares push notifications promises the
-            // four push-config operations, and without a sender each of them
-            // answers PushNotificationNotSupported. Until 2026-10-13 such a card
-            // was served as it was.
-            if card.capabilities.push_notifications == Some(true) && self.push_sender.is_none() {
-                return Err(crate::error::ServerError::Config(format!(
-                    "the {which} declares capabilities.pushNotifications, but no push \
-                     sender is wired, so every push-config operation would answer \
-                     PushNotificationNotSupported (spec §3.3.4): call with_push_sender(sender), \
-                     or declare pushNotifications false"
-                )));
-            }
-        }
-        // Spec §3.3.2, §7.4, §13.3: the authentication the cards declare is
-        // the authentication the chain enforces.
-        crate::auth::declared::check(
-            public_card.map(|(_, card)| card),
-            extended_card.map(|(_, card)| card),
-            &self.interceptors,
-            self.auth_waivers.upstream,
-        )
-        .map_err(crate::error::ServerError::Config)?;
-        let cards: Vec<&AgentCard> = public_card
-            .into_iter()
-            .chain(extended_card)
-            .map(|(_, card)| card)
-            .collect();
-        // Spec §14, §13.3: a credential in a published card is disclosed.
-        for (which, card) in public_card.into_iter().chain(extended_card) {
-            let leaked = crate::agent_card::card_credentials(card);
-            if !leaked.is_empty() {
-                return Err(crate::error::ServerError::Config(format!(
-                    "the {which} carries a credential in a URL ({}): a card is served to \
-                     whoever asks, so it would be disclosed (spec §14: the card SHOULD NOT \
-                     include sensitive credentials); move it out of the card",
-                    leaked.join(", ")
-                )));
-            }
-        }
-        // Legal, but likely wrong: reported, not refused (`agent_card::lint`).
-        for card in &cards {
-            for _warning in crate::agent_card::card_warnings(card) {
-                trace_warn!(warning = %_warning, "agent card");
-            }
-        }
-        if self.extended_card_provider.is_some() && extended_card.is_none() {
-            return Err(crate::error::ServerError::Config(
-                "an extended card provider is set, but no extended card: the provider \
-                 chooses each caller's card from the one set with with_extended_agent_card, \
-                 so set that card too"
-                    .to_owned(),
-            ));
-        }
-        if let (Some((_, public)), Some(_)) = (public_card, extended_card)
-            && public.capabilities.extended_agent_card != Some(true)
-        {
-            return Err(crate::error::ServerError::Config(
-                "an extended agent card is set, but the agent card does not declare \
-                 capabilities.extendedAgentCard, so GetExtendedAgentCard answers \
-                 UnsupportedOperation and the extended card is never served \
-                 (spec §3.1.11): declare extendedAgentCard true, or drop the extended card"
-                    .to_owned(),
-            ));
-        }
-
-        // Two profiles that contradict each other are named before either one's
-        // requirements.
-        self.check_local_and_durable()?;
-        self.check_declarations_and_regulated()?;
-        #[cfg(feature = "audit")]
-        if self
-            .profiles
-            .contains(&crate::profile::ProfileKind::Auditable)
-        {
-            self.check_auditable()?;
-        }
-        if self
-            .profiles
-            .contains(&crate::profile::ProfileKind::Production)
-        {
-            self.check_production()?;
-        }
-        if self
-            .profiles
-            .contains(&crate::profile::ProfileKind::MultiTenant)
-        {
-            self.check_multi_tenant()?;
-        }
+        self.check_settings()?;
+        self.check_cards()?;
+        self.check_profiles()?;
         // Read before any field is moved out below.
         let profile_report = self.profile_report();
+        self.check_limits()?;
 
-        // Validate executor timeout is not zero.
-        if let Some(timeout) = self.executor_timeout
-            && timeout.is_zero()
-        {
-            return Err(crate::error::ServerError::Config(
-                "executor timeout must be greater than zero".into(),
-            ));
-        }
-
-        // Validate handler limits are sensible (zero values cause all requests to fail).
-        if self.handler_limits.max_id_length == 0 {
-            return Err(crate::error::ServerError::Config(
-                "max_id_length must be greater than zero".into(),
-            ));
-        }
-        if self.handler_limits.max_metadata_size == 0 {
-            return Err(crate::error::ServerError::Config(
-                "max_metadata_size must be greater than zero".into(),
-            ));
-        }
-        if self.handler_limits.push_delivery_timeout.is_zero() {
-            return Err(crate::error::ServerError::Config(
-                "push_delivery_timeout must be greater than zero".into(),
-            ));
-        }
         // Spec §13.1: with an authenticating interceptor, each caller it
         // identifies gets a partition of its own, unless the builder said
         // otherwise.
@@ -1455,8 +1278,13 @@ impl RequestHandlerBuilder {
         // handler's metrics. Left at its default it reported to nothing, and
         // those counts, the only sign an event was lost, never left the
         // process (independent audit, 2026-10-24). A store the caller
-        // supplies keeps the metrics the caller gave it.
+        // supplies keeps the metrics the caller gave it, and adopts the
+        // handler's when it was given none (plan DVX-10, P2-8; until
+        // 2026-11-29 such a store reported to nothing).
         let store_metrics = crate::metrics::MetricsHandle::from_arc(Arc::clone(&self.metrics));
+        if let Some(store) = &self.task_store {
+            store.adopt_metrics(&store_metrics);
+        }
         let task_store = self.task_store.unwrap_or_else(|| {
             if isolate_callers {
                 Arc::new(
@@ -1727,7 +1555,9 @@ impl RequestHandlerBuilder {
             // that fence, and every turn's first write would be refused.
             TurnClaimsChoice::Given(_) if task_store.turn_claims().is_some() => {
                 return Err(crate::error::ServerError::Config(
-                    "with_turn_claims: this task store provides its own turn claims and                      fences its writes against them, so claims kept elsewhere would refuse                      every write; drop with_turn_claims to use the store's own"
+                    "with_turn_claims: this task store provides its own turn claims and \
+                     fences its writes against them, so claims kept elsewhere would refuse \
+                     every write; drop with_turn_claims to use the store's own"
                         .to_owned(),
                 ));
             }
@@ -1775,6 +1605,14 @@ impl RequestHandlerBuilder {
             // Settles the reservations a replica that stopped leaves (H14).
             Some(Arc::clone(&task_store)),
         );
+        // The deliveries owed are kept, not left to one attempt from memory
+        // when the outbox refuses them (X3-9).
+        if self
+            .profiles
+            .contains(&crate::profile::ProfileKind::DurableProduction)
+        {
+            push_lanes.keep_unrecorded();
+        }
         if let Some((unready_at, ready_at)) = self.handler_limits.saturation_readiness
             && ready_at >= unready_at
         {
@@ -1876,6 +1714,7 @@ impl RequestHandlerBuilder {
                 store,
                 max_ttl: self.max_lease_ttl,
                 watch: Arc::default(),
+                strict: crate::handler::lease::strict_drain(&self.profiles),
             }),
             halt_sync: self.halt_store.map(|store| {
                 Arc::new(crate::handler::halt::sync::HaltSync::new(
@@ -1885,6 +1724,11 @@ impl RequestHandlerBuilder {
             }),
             approval_gate: self.approval_gate,
             turn_claims,
+            unrecorded_ending: if crate::handler::lease::strict_drain(&self.profiles) {
+                crate::handler::claims::UnrecordedEnding::Refuse
+            } else {
+                crate::handler::claims::UnrecordedEnding::Proceed
+            },
             steering: self.steering,
             #[cfg(feature = "audit")]
             audit: self.audit,
@@ -1935,6 +1779,10 @@ impl RequestHandlerBuilder {
             );
         }
         self.check_stores_are_shared()?;
+        self.check_keys_bind_requests("production")?;
+        self.check_lease_store_serves_the_reaper()?;
+        self.check_lease_grants_follow_the_claims()?;
+        self.check_parked_tasks_are_ended()?;
         if !self.outbound.signs() {
             return refuse(if cfg!(feature = "signing") {
                 "the production profile needs a content signer (with_content_signer): \

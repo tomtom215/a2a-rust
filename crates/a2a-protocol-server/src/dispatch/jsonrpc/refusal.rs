@@ -115,7 +115,7 @@ impl JsonRpcDispatcher {
 
     pub(super) fn record_unrouted(&self, started: std::time::Instant, code: ErrorCode) {
         crate::rpc_span::record_unrouted(
-            &self.handler,
+            &*self.handler,
             crate::rpc_span::RpcSystem::JsonRpc,
             started,
             &code.as_i32().to_string(),

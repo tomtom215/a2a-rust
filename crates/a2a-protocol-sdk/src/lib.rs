@@ -5,8 +5,11 @@
 
 //! A2A protocol v1.0 — umbrella SDK crate.
 //!
-//! Re-exports all three constituent crates so users who want everything can
-//! depend on `a2a-protocol-sdk` alone.
+//! Re-exports three of the workspace's four library crates (the types, the
+//! client and the server) so users who want those can depend on
+//! `a2a-protocol-sdk` alone. The fourth, `a2a-protocol-discovery` (agents
+//! announced and found on the local network with mDNS), is not re-exported:
+//! depend on it directly.
 //!
 //! # Quick start
 //!

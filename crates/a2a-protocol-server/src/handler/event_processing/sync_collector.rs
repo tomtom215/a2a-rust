@@ -18,6 +18,7 @@ use crate::error::{ServerError, ServerResult};
 pub type CollectedEvents = crate::streaming::event_queue::PersistenceRx;
 
 use super::super::RequestHandler;
+use super::end_status;
 
 // ── &self methods (sync mode) ───────────────────────────────────────────────
 
@@ -66,6 +67,13 @@ struct CollectState {
     /// so a task superseded by another writer can stop its executor even if
     /// the handler's map has already let go of it.
     cancel: Option<tokio_util::sync::CancellationToken>,
+    /// The log position of the terminal event being folded, set until the
+    /// store rules on it: a terminal event is logged after the ruling, and a
+    /// refused one is replaced there by the stored verdict (ENG-07, D2).
+    pending_terminal: Option<u64>,
+    /// The highest log position of an event this run folded: an ending it
+    /// writes itself goes past it (`append_ending_after`, X-10).
+    seen: u64,
 }
 
 impl CollectState {
@@ -79,6 +87,15 @@ impl CollectState {
             self.push_events.push(event.clone());
         }
     }
+}
+
+/// Whether `folded` failed because the store did not take a write: an error
+/// that is neither another writer's ending nor a lost claim (those are
+/// [`SyncCollector::unless_superseded`]'s).
+fn store_failed(folded: &ServerResult<()>) -> bool {
+    matches!(folded, Err(ServerError::Protocol(e))
+        if crate::store::TerminalStateConflict::from_error(e).is_none()
+            && crate::store::ClaimLost::from_error(e).is_none())
 }
 
 /// Restores an artifact to its pre-append state after a failed save.
@@ -166,8 +183,9 @@ impl RequestHandler {
         task_id: TaskId,
         executor_handle: tokio::task::JoinHandle<()>,
     ) -> ServerResult<Collected> {
-        let mut executor =
-            crate::handler::messaging::WatchedExecutor::Spawned(Some(executor_handle));
+        let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(
+            Some(executor_handle),
+        );
         self.sync_collector()
             .collect_events(events, task_id, &mut executor)
             .await
@@ -185,7 +203,7 @@ impl RequestHandler {
 /// 2026-11-13 a blocking send then waited out the executor timeout, an hour
 /// by default (`messaging::inline_executor_tests`).
 async fn polling<F: std::future::Future>(
-    executor: &mut crate::handler::messaging::WatchedExecutor,
+    executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     work: F,
 ) -> (F::Output, Option<bool>) {
     let mut work = std::pin::pin!(work);
@@ -205,7 +223,7 @@ async fn polling<F: std::future::Future>(
 /// nothing left to run.
 async fn polling_unless<F: std::future::Future<Output = ()>>(
     done: bool,
-    executor: &mut crate::handler::messaging::WatchedExecutor,
+    executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     work: F,
 ) {
     if done {
@@ -238,7 +256,7 @@ impl SyncCollector {
         &self,
         mut events: CollectedEvents,
         task_id: TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
     ) -> ServerResult<Collected> {
         let mut state = self.collect_state(&task_id, None).await?;
         let mut executor_done = false;
@@ -278,7 +296,7 @@ impl SyncCollector {
         mut events: CollectedEvents,
         task_id: TaskId,
         stored: Option<Task>,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         answer: tokio::sync::oneshot::Sender<ServerResult<Collected>>,
     ) {
         let mut state = match self.collect_state(&task_id, stored).await {
@@ -301,6 +319,10 @@ impl SyncCollector {
             .await
         {
             let _ = answer.send(Err(e));
+            // What the request stored before it failed, its ending included,
+            // is still announced (D11: until 2026-11-29 the buffer was
+            // dropped with the error).
+            self.spawn_push_delivery(task_id, std::mem::take(&mut state.push_events));
             return;
         }
         let interrupted = state.task.status.state.is_interrupted();
@@ -356,6 +378,8 @@ impl SyncCollector {
             saw_task_shaped_event: false,
             push_events: Vec::new(),
             cancel: self.executor_token(task_id).await,
+            pending_terminal: None,
+            seen: 0,
         })
     }
 
@@ -365,7 +389,7 @@ impl SyncCollector {
         &self,
         events: &mut CollectedEvents,
         task_id: &TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         state: &mut CollectState,
         executor_done: &mut bool,
         stop_at_interrupted: bool,
@@ -382,7 +406,11 @@ impl SyncCollector {
                     .await
                     .map(|e| e.map(crate::streaming::event_queue::unshare))
                 {
-                    Ok(Some(event)) => self.fold(event, task_id, state).await?,
+                    // Boxed as the fold below is: inline, its state pushed
+                    // every future that awaits this loop past clippy's
+                    // `large_futures` bound once a workspace build unified
+                    // the features of its dependencies.
+                    Ok(Some(event)) => Box::pin(self.fold(event, task_id, state)).await?,
                     Ok(None) => break,
                     Err(_elapsed) => {
                         self.on_drain_timeout(task_id);
@@ -466,6 +494,35 @@ impl SyncCollector {
             .map(|entry| entry.token.clone())
     }
 
+    /// The answer to a send whose event's reservation, under
+    /// `DurableProduction`, leaves the event not stored, if it does.
+    ///
+    /// Shut down before the outbox took the event's rows (R-005): the send was
+    /// accepted (its task exists), so a failure after acceptance, not the
+    /// refusal before work that tells a caller to send again. Rows the outbox
+    /// will never take (X4-4): the run stops, the task is failed, and the
+    /// caller is answered with the outbox's refusal.
+    async fn not_stored(
+        &self,
+        reservation: Option<&super::background::Reservation>,
+        task_id: &TaskId,
+        state: &mut CollectState,
+    ) -> Option<ServerError> {
+        if reservation.is_some_and(super::background::Reservation::refused) {
+            return Some(ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::internal(
+                    crate::handler::shutdown::SHUT_DOWN_AFTER_ACCEPTANCE,
+                ),
+            ));
+        }
+        let refusal = reservation
+            .and_then(super::background::Reservation::oversized)?
+            .clone();
+        self.stop_unstored(task_id, state, &end_status::FailReason::PushOversized)
+            .await;
+        Some(ServerError::Protocol(refusal))
+    }
+
     /// [`process_event`](Self::process_event), with a store refusal handled
     /// as [`unless_superseded`](Self::unless_superseded) describes.
     async fn fold(
@@ -476,7 +533,14 @@ impl SyncCollector {
     ) -> ServerResult<()> {
         // Its push notifications go out after the collection, so the event
         // is stored once this returns.
+        // Whether the event ends the task: a store failure on it leaves the
+        // ending owed, where one on an update stops the run (X-10).
+        let ends = event
+            .as_ref()
+            .is_ok_and(|e| crate::streaming::event_queue::carries_terminal_state(&e.event));
+        let update = event.is_ok();
         let seq = event.as_ref().ok().and_then(|e| e.seq);
+        state.seen = state.seen.max(seq.unwrap_or(0));
         let _applying = seq
             .zip(self.applied.as_deref())
             .map(|(seq, mark)| mark.applying(seq));
@@ -489,10 +553,14 @@ impl SyncCollector {
             (Ok(queued), Some(_)) => self.push_lanes.reserve(task_id, seq, &queued.event).await,
             _ => None,
         };
+        if let Some(refused) = self.not_stored(reservation.as_ref(), task_id, state).await {
+            return Err(refused);
+        }
         // The store records `seq` with each write, as the background
         // processor's do (`TaskStore::get_with_position`, audit register R69).
         let fold = self.process_event(event, task_id, state);
         let folded = crate::store::applied::scope_if(seq, fold);
+        let mut stored = false;
         let folded = match reservation {
             // Boxed, as in the background processor: the scope would hold the
             // whole fold inline.
@@ -516,12 +584,66 @@ impl SyncCollector {
                     }
                     _ => super::background::Fate::ByFold,
                 };
+                stored = matches!(fate, super::background::Fate::Stored);
                 let _ = reservation.settle(fate).await;
                 folded
             }
             None => folded.await,
         };
+        if update && !stored && store_failed(&folded) {
+            if ends {
+                // The ending is not known stored: the claim stays for the reaper.
+                super::note_ending_owed();
+            } else {
+                self.stop_unstored(task_id, state, &end_status::FailReason::NotStored)
+                    .await;
+            }
+        }
         self.unless_superseded(folded, task_id, state).await
+    }
+
+    /// The store did not take an update of the task, nor can it say it holds
+    /// it, after the whole `store_write_retry` (register X-10). The run stops:
+    /// what the executor emits next would build on a task the store does not
+    /// have. The executor is cancelled, and the task failed, stored, logged
+    /// and announced; when that write is not known stored either, its ending is
+    /// owed and the turn's claim kept for the reaper. The caller is still
+    /// answered with the store's error. Until 2026-12-03 nothing more of the
+    /// executor's events was stored and the task stayed in the state it was
+    /// in, its executor running on.
+    ///
+    /// The same stop, with [`FailReason::PushOversized`](end_status::FailReason::PushOversized),
+    /// when under `DurableProduction` the push outbox refused one of the
+    /// task's events for good and it was not stored (X4-4).
+    async fn stop_unstored(
+        &self,
+        task_id: &TaskId,
+        state: &mut CollectState,
+        reason: &end_status::FailReason<'_>,
+    ) {
+        trace_error!(
+            task_id = %task_id,
+            "sync collector: an update of the task was not stored; \
+             its run is stopped and the task failed"
+        );
+        if let Some(cancel) = &state.cancel {
+            cancel.cancel();
+        }
+        let ending = crate::handler::event_processing::failure_event(&mut state.task, reason);
+        let saved = super::persisting(
+            self.limits.store_write_retry,
+            &*self.metrics,
+            crate::metrics::persistence_operation::FAILED_STATE,
+            || self.task_store.save_status_delta(&state.task),
+        )
+        .await;
+        match super::ending::ending_written(&*self.task_store, &state.task, saved).await {
+            super::ending::Written::Stored => {
+                state.saw_task_shaped_event = true;
+                self.end_here(task_id, &ending, None, state).await;
+            }
+            _ => super::note_ending_owed(),
+        }
     }
 
     /// Passes `folded` through, except a store refusal: the task was already
@@ -538,6 +660,9 @@ impl SyncCollector {
         task_id: &TaskId,
         state: &mut CollectState,
     ) -> ServerResult<()> {
+        // Taken on every path: a position left here would name a later
+        // event's place.
+        let pending_terminal = state.pending_terminal.take();
         let conflict = match &folded {
             Err(ServerError::Protocol(e)) => crate::store::TerminalStateConflict::from_error(e),
             _ => None,
@@ -563,6 +688,18 @@ impl SyncCollector {
             _ => state.task.status = TaskStatus::new(conflict.stored),
         }
         state.saw_task_shaped_event = true;
+        // The stored ending is this replica's to log and announce: the
+        // writer that stored it (a CancelTask taken elsewhere) leaves that to
+        // the task's own replica. In the refused terminal event's place when
+        // there was one, as `Processor::supersede` logs it; after the log's
+        // end otherwise (ENG-07, D2).
+        let verdict = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            task_id.clone(),
+            state.task.context_id.clone(),
+            state.task.status.clone(),
+        ));
+        self.end_here(task_id, &verdict, pending_terminal, state)
+            .await;
         Ok(())
     }
 
@@ -592,10 +729,127 @@ impl SyncCollector {
         &self,
         task_id: &TaskId,
         state: &mut CollectState,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         done: bool,
     ) {
         polling_unless(done, executor, self.close_out(task_id, state)).await;
+    }
+
+    /// An event moved the task where `can_transition_to` forbids (a status
+    /// update or a snapshot): the task is failed, stored, logged and
+    /// announced, as the streaming path's `fail_invalid_transition` fails it,
+    /// and the request answers the refusal (ENG-07's trace, D1: until
+    /// 2026-11-29 the blocking path stored nothing and the task stayed in the
+    /// state it was in).
+    async fn fail_invalid(
+        &self,
+        task_id: &TaskId,
+        state: &mut CollectState,
+        current: TaskState,
+        next: TaskState,
+    ) -> ServerResult<()> {
+        let refused = ServerError::InvalidStateTransition {
+            task_id: task_id.clone(),
+            from: current,
+            to: next,
+        };
+        // An ended task is not failed again: the event is refused, as before.
+        if current.is_terminal() {
+            trace_warn!(task_id = %task_id, from = %current, to = %next, "invalid state transition rejected");
+            return Err(refused);
+        }
+        trace_warn!(
+            task_id = %task_id,
+            from = %current,
+            to = %next,
+            "invalid state transition rejected; marking the task failed"
+        );
+        state.task.status = crate::handler::event_processing::end_status::failed_status(
+            &crate::handler::event_processing::end_status::FailReason::Unexplained,
+            &state.task.id,
+            &state.task.context_id,
+        );
+        super::persisting(
+            self.limits.store_write_retry,
+            &*self.metrics,
+            crate::metrics::persistence_operation::FAILED_STATE,
+            || self.task_store.save_status_delta(&state.task),
+        )
+        .await?;
+        state.saw_task_shaped_event = true;
+        let ending = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            task_id.clone(),
+            state.task.context_id.clone(),
+            state.task.status.clone(),
+        ));
+        self.end_here(task_id, &ending, None, state).await;
+        Err(refused)
+    }
+
+    /// Records `ending`, a stored ending no event of this request carried
+    /// to its webhooks, for the task's webhooks and then in its log: at
+    /// position `at` (the refused terminal event's) or after the log's end.
+    ///
+    /// The order every other path keeps (`announce_ending`,
+    /// `Processor::announce`): in the outbox first, when there is one, so a
+    /// replica that stops between the two leaves a log without the ending,
+    /// which the reaper finishes, not one that has it and webhooks never told
+    /// (N06; ENG-07's trace, D3: until 2026-11-29 the blocking path logged
+    /// first and recorded the row later, in the request's lane). What the
+    /// outbox does not durably hold is buffered with the request's other
+    /// deliveries, as before.
+    async fn end_here(
+        &self,
+        task_id: &TaskId,
+        ending: &StreamResponse,
+        at: Option<u64>,
+        state: &mut CollectState,
+    ) {
+        let recorded = if self.push_sender.is_some() {
+            self.push_lanes.record_now(task_id, ending).await
+        } else {
+            None
+        };
+        // An outbox that did not durably take the ending's deliveries: the
+        // ending stays out of the log, which is what the reaper looks for, and
+        // the turn's claim is kept for it, as `Processor::announce` does (N06;
+        // until 2026-12-03 this path logged it, and the claim was released
+        // over webhooks nothing durably owed).
+        if recorded.as_ref().is_some_and(|r| !r.is_durable()) {
+            super::note_ending_owed();
+            state.record_for_push(self.push_sender.is_some(), ending);
+            return;
+        }
+        match at {
+            Some(seq) => {
+                let positioned = crate::streaming::StreamEvent::at(seq, ending.clone());
+                super::background::record_event(
+                    &*self.task_store,
+                    task_id,
+                    &Ok(positioned),
+                    &*self.metrics,
+                    self.limits.store_write_retry,
+                )
+                .await;
+            }
+            None => {
+                super::append_ending_after(
+                    &*self.task_store,
+                    task_id,
+                    ending,
+                    &*self.metrics,
+                    self.limits.store_write_retry,
+                    state.seen,
+                )
+                .await;
+            }
+        }
+        // Not durably queued (no outbox, its configs unread, or it refused
+        // the rows, when one attempt was made from memory): buffered with the
+        // request's deliveries. At least once, so the last may be sent twice.
+        if recorded.is_none_or(|r| !r.is_durable()) {
+            state.record_for_push(self.push_sender.is_some(), ending);
+        }
     }
 
     /// The collection is over and no terminal event reached it. A task that
@@ -623,15 +877,7 @@ impl SyncCollector {
         ));
         state.task = stored;
         state.saw_task_shaped_event = true;
-        super::append_ending(
-            &*self.task_store,
-            task_id,
-            &ending,
-            &*self.metrics,
-            self.limits.store_write_retry,
-        )
-        .await;
-        state.record_for_push(self.push_sender.is_some(), &ending);
+        self.end_here(task_id, &ending, None, state).await;
     }
 
     /// The queue closed before the executor was seen to end: learns how it
@@ -646,7 +892,7 @@ impl SyncCollector {
     async fn on_queue_closed(
         &self,
         task_id: &TaskId,
-        executor: &mut crate::handler::messaging::WatchedExecutor,
+        executor: &mut crate::handler::event_processing::watched::WatchedExecutor,
         state: &mut CollectState,
         executor_done: &mut bool,
     ) -> ServerResult<()> {
@@ -689,15 +935,7 @@ impl SyncCollector {
                 .await?;
                 // Saved, so the webhooks hear it too and the log records it
                 // (audit D-03).
-                super::append_ending(
-                    &*self.task_store,
-                    task_id,
-                    &failed,
-                    &*self.metrics,
-                    self.limits.store_write_retry,
-                )
-                .await;
-                state.record_for_push(self.push_sender.is_some(), &failed);
+                self.end_here(task_id, &failed, None, state).await;
             }
         }
         Ok(())
@@ -716,15 +954,59 @@ impl SyncCollector {
         // before the state derived from it is. The blocking send folds here
         // rather than in the background processor, and a log covering only
         // streaming sends would be a history whose completeness depended on
-        // which method the caller happened to use.
-        super::background::record_event(
-            &*self.task_store,
-            task_id,
-            &event,
-            &*self.metrics,
-            self.limits.store_write_retry,
-        )
-        .await;
+        // which method the caller happened to use. Except a terminal event:
+        // logged once the store has ruled on it, as the background processor
+        // logs one, so a refused ending never enters the log or the audit
+        // chain; `unless_superseded` logs the stored verdict in its place
+        // (ENG-07's trace, D2, 2026-11-29: the refused `completed` was logged
+        // and the stored `canceled` never was).
+        let terminal = match &event {
+            Ok(queued) if crate::streaming::event_queue::carries_terminal_state(&queued.event) => {
+                Some(queued.clone())
+            }
+            _ => None,
+        };
+        if terminal.is_none() {
+            super::background::record_event(
+                &*self.task_store,
+                task_id,
+                &event,
+                &*self.metrics,
+                self.limits.store_write_retry,
+            )
+            .await;
+        }
+        state.pending_terminal = terminal.as_ref().and_then(|queued| queued.seq);
+        let folded = self.fold_event(event, task_id, state).await;
+        if folded.is_ok()
+            && let Some(queued) = terminal
+        {
+            super::background::record_event(
+                &*self.task_store,
+                task_id,
+                &Ok(queued),
+                &*self.metrics,
+                self.limits.store_write_retry,
+            )
+            .await;
+        }
+        // Kept on a refusal: `unless_superseded` logs the verdict there.
+        if folded.is_ok() {
+            state.pending_terminal = None;
+        }
+        folded
+    }
+
+    /// Folds one event into the collected task and stores it: the body of
+    /// [`process_event`](Self::process_event), which decides when it is
+    /// logged.
+    #[allow(clippy::too_many_lines)]
+    async fn fold_event(
+        &self,
+        event: a2a_protocol_types::error::A2aResult<crate::streaming::StreamEvent>,
+        task_id: &TaskId,
+        state: &mut CollectState,
+    ) -> ServerResult<()> {
         if let Ok(crate::streaming::StreamEvent {
             folded_message: true,
             event: StreamResponse::StatusUpdate(ref update),
@@ -739,17 +1021,7 @@ impl SyncCollector {
                 let current = last_task.status.state;
                 let next = update.status.state;
                 if !current.can_transition_to(next) {
-                    trace_warn!(
-                        task_id = %task_id,
-                        from = %current,
-                        to = %next,
-                        "invalid state transition rejected"
-                    );
-                    return Err(ServerError::InvalidStateTransition {
-                        task_id: task_id.clone(),
-                        from: current,
-                        to: next,
-                    });
+                    return self.fail_invalid(task_id, state, current, next).await;
                 }
                 last_task.status = {
                     let mut built = TaskStatus::new(next);
@@ -882,12 +1154,25 @@ impl SyncCollector {
                     );
                 } else {
                     artifacts.push(update.artifact.clone());
-                    let delta = crate::store::ArtifactDelta::Pushed {
-                        index: artifacts.len() - 1,
-                    };
-                    self.task_store
-                        .save_artifact_delta(last_task, delta)
-                        .await?;
+                    let index = artifacts.len() - 1;
+                    let delta = crate::store::ArtifactDelta::Pushed { index };
+                    // Written again while the store is unavailable, and taken
+                    // back out of memory if it is not stored, as the background
+                    // processor's push is (until 2026-12-03 written once, and
+                    // kept in memory when it failed: X-10).
+                    if let Err(e) = super::persisting(
+                        self.limits.store_write_retry,
+                        &*self.metrics,
+                        crate::metrics::persistence_operation::ARTIFACT_PUSH,
+                        || self.task_store.save_artifact_delta(last_task, delta),
+                    )
+                    .await
+                    {
+                        if let Some(artifacts) = last_task.artifacts.as_mut() {
+                            artifacts.truncate(index);
+                        }
+                        return Err(ServerError::from(e));
+                    }
                     state.saw_task_shaped_event = true;
                     state.record_for_push(self.push_sender.is_some(), stream_resp);
                 }
@@ -898,17 +1183,7 @@ impl SyncCollector {
                 // until 2026-10-14 it was stored as written.
                 let (current, next) = (last_task.status.state, task.status.state);
                 if current != next && !current.can_transition_to(next) {
-                    trace_warn!(
-                        task_id = %task_id,
-                        from = %current,
-                        to = %next,
-                        "invalid state transition in a task snapshot rejected"
-                    );
-                    return Err(ServerError::InvalidStateTransition {
-                        task_id: task_id.clone(),
-                        from: current,
-                        to: next,
-                    });
+                    return self.fail_invalid(task_id, state, current, next).await;
                 }
                 *last_task = task;
                 super::persisting(
@@ -931,7 +1206,7 @@ impl SyncCollector {
                 let history = last_task.history.get_or_insert_with(Vec::new);
                 history.push(msg);
                 // The same limit, by count and by bytes, as the send path.
-                crate::handler::messaging::TASK_HISTORY_LIMIT.trim(history);
+                crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
                 super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
@@ -944,7 +1219,11 @@ impl SyncCollector {
                 // Future stream response variants — continue.
             }
             Err(e) => {
-                last_task.status = TaskStatus::with_timestamp(TaskState::Failed);
+                last_task.status = crate::handler::event_processing::end_status::failed_status(
+                    &crate::handler::event_processing::end_status::FailReason::Unexplained,
+                    &last_task.id,
+                    &last_task.context_id,
+                );
                 super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
@@ -953,6 +1232,14 @@ impl SyncCollector {
                 )
                 .await?;
                 state.saw_task_shaped_event = true;
+                // Stored, so logged and announced as an ending like any other
+                // (ENG-07's trace, D11: until 2026-11-29 neither).
+                let ending = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+                    task_id.clone(),
+                    state.task.context_id.clone(),
+                    state.task.status.clone(),
+                ));
+                self.end_here(task_id, &ending, None, state).await;
                 return Err(ServerError::Protocol(e));
             }
         }
@@ -984,7 +1271,7 @@ impl SyncCollector {
         }
         let history = last_task.history.get_or_insert_with(Vec::new);
         history.push(message);
-        crate::handler::messaging::TASK_HISTORY_LIMIT.trim(history);
+        crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
         super::persisting(
             self.limits.store_write_retry,
             &*self.metrics,
@@ -1058,7 +1345,7 @@ impl SyncCollector {
         // request's tenant and span across to its worker, which shutdown
         // waits for. Until 2026-10-30 each request spawned its own job,
         // unbounded and unordered against the next turn's (audit D-06).
-        let ends_turn = job.events.iter().any(super::background::ends_turn);
+        let ends_turn = job.events.iter().any(crate::push::ends_turn);
         let task_id = job.task_id.clone();
         // Recorded in the push outbox instead, when the handler has one
         // (ADR 0037).
@@ -1291,8 +1578,9 @@ mod tests {
             .unwrap();
         drop(writer);
 
-        let mut executor =
-            crate::handler::messaging::WatchedExecutor::Spawned(Some(tokio::spawn(async {})));
+        let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(
+            Some(tokio::spawn(async {})),
+        );
         handler
             .sync_collector()
             .with_applied(Some(Arc::clone(&mark)))
@@ -2648,7 +2936,7 @@ mod tests {
     #[tokio::test]
     async fn collect_events_artifact_limit_enforced() {
         // Covers lines 119-124: artifact limit reached, excess dropped.
-        use crate::handler::limits::HandlerLimits;
+        use crate::limits::HandlerLimits;
         use a2a_protocol_types::artifact::{Artifact, ArtifactId};
         use a2a_protocol_types::events::TaskArtifactUpdateEvent;
         use a2a_protocol_types::message::Part;
@@ -2984,5 +3272,11 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "sync_collector_ending_tests.rs"]
+mod ending_tests;
+#[cfg(test)]
 #[path = "sync_collector_reserve_tests.rs"]
 mod reserve_tests;
+#[cfg(test)]
+#[path = "sync_collector_store_failure_tests.rs"]
+mod store_failure_tests;

@@ -69,9 +69,11 @@ impl InterceptedCall<'_> {
     /// an `after` error in place of a success.
     pub async fn finish<T>(mut self, result: ServerResult<T>) -> ServerResult<T> {
         let result = match result {
+            // The call succeeded, so whatever an `after` hook refuses with
+            // follows work: it carries no proof of a refusal before it (R-012).
             Ok(out) => match self.chain.run_after(self.ctx).await {
                 Ok(()) => Ok(out),
-                Err(e) => Err(e.into()),
+                Err(e) => Err(crate::error::ServerError::from(e).after_acceptance()),
             },
             Err(e) => Err(e),
         };

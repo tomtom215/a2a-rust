@@ -24,10 +24,16 @@ from gate_reachability.shell import normalise
 # Findings accepted on purpose, keyed exactly as the finding prints its key
 # (`unreachable:dco.yml`, `filter-gap:ci.yml:fmt:step[6]`,
 # `bypassed:benchmarks.yml:bench:step[22]:(commit history)`) -> reason.
-# Empty by design. An accepted finding is printed as ALLOWED on every run with
+# Empty by design but for the one diagnostic below. An accepted finding is printed as ALLOWED on every run with
 # its reason, so nothing it accepts is silent. Add one only with a reason a
 # reviewer can check against the workflow it names.
-ALLOWED: dict[str, str] = {}
+ALLOWED: dict[str, str] = {
+    "unreachable:ci-debug.yml": (
+        "a manual diagnostic (FND-13 item 3): it re-runs one ci.yml step, read "
+        "from ci.yml, on a chosen platform and toolchain; ci.yml runs that step on "
+        "every push to main, and this workflow is no merge check"
+    ),
+}
 
 
 # ── Reachability ─────────────────────────────────────────────────────────────

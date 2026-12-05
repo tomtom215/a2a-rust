@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# Refuses a commit unless what it commits passes preflight's quick tier
+# (formatting, both ledgers, file lengths, every tier's drift check: the
+# build-free gates). Enable once per clone, with the pre-push hook:
+#     git config core.hooksPath .githooks
+# scripts/commit.sh runs this hook itself when it is not enabled.
+#
+# Why a hook and not a reminder: on 2026-11-28 a commit followed a failed
+# length check twice, chained with `;` instead of `&&`. The hook makes the
+# check the commit's own precondition, whatever the shell around it says.
+#
+# The tree checked must be the commit made, and the working tree is not
+# touched: the index is written as a temporary commit and checked out into a
+# detached worktree under .git/, where the gates run. Unstaged changes and
+# untracked files stay where they are, for anyone else working in the tree.
+# Until 2026-11-29 they were moved aside and put back, and a hook killed in
+# between left them moved.
+
+# Escape hatch for a genuine emergency, used knowingly:
+#     SKIP_PREFLIGHT=1 git commit
+
+set -Eeuo pipefail
+
+if [ "${SKIP_PREFLIGHT:-}" = 1 ]; then
+    echo "pre-commit: SKIP_PREFLIGHT=1; the commit is not checked" >&2
+    exit 0
+fi
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+gitdir=$(git rev-parse --absolute-git-dir)
+# The tree to check is the index `git commit` gives this hook: with paths
+# named, a temporary one, by a GIT_INDEX_FILE that may be relative to here.
+# Written, and committed as a detached snapshot (under a fixed identity, so a
+# committer configured only by `-c` is not needed), first; then every
+# repository-local variable git exports to a hook (`git rev-parse
+# --local-env-vars`: the index, the git dir, `-c` options, ...) is dropped, or
+# the snapshot's own git (and preflight's) would read that index from inside
+# the worktree, where `.git` is a file ("index file open failed: Not a
+# directory", 2026-11-29: the first commit through the hook). Until
+# 2026-12-02 (R-029) five were named by hand.
+tree=$(git write-tree)
+commit=$(git -c user.name=pre-commit -c user.email=pre-commit@snapshot.invalid commit-tree "$tree" \
+    $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m "pre-commit snapshot")
+# shellcheck disable=SC2046 # one name per word, by design
+unset $(git rev-parse --local-env-vars) "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+# A snapshot a killed run left behind (its process gone) is cleared first.
+for stale in "$gitdir"/pre-commit-snapshot-*; do
+    [ -d "$stale" ] || continue
+    kill -0 "${stale##*-}" 2>/dev/null && continue
+    git worktree remove --force "$stale" >/dev/null 2>&1 || rm -rf "$stale"
+done
+git worktree prune
+snapshot="$gitdir/pre-commit-snapshot-$$"
+cleanup() {
+    git -C "$root" worktree remove --force "$snapshot" >/dev/null 2>&1 || rm -rf "$snapshot"
+    git -C "$root" worktree prune
+}
+trap cleanup EXIT
+git worktree add --detach -q "$snapshot" "$commit"
+cd "$snapshot"
+# The toolchain is preflight's to select, from the pin in the snapshot it
+# checks (R-029): until 2026-12-02 this set RUSTUP_TOOLCHAIN from the working
+# tree's `.github/ci-stable.txt`, which a staged change to the pin
+# contradicts. A RUSTUP_TOOLCHAIN the caller set passes through, and preflight
+# refuses it if it is not the pin. The verdict is this invocation's own file,
+# named by the snapshot and the hook's pid, so two hooks never overwrite each
+# other's.
+PREFLIGHT_VERDICT="$root/target/preflight/pre-commit-${commit:0:12}-$$.json" \
+    "$snapshot/scripts/preflight.sh" --quick

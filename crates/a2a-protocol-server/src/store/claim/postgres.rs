@@ -6,6 +6,9 @@
 //! [`TurnClaimStore`] in PostgreSQL, in the task store's own database: the
 //! fence in each task write reads this table.
 
+#[path = "postgres_release.rs"]
+mod release;
+
 use std::time::Duration;
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -143,6 +146,8 @@ pub struct PostgresTurnClaims {
             std::sync::Arc<steering::Listener>,
         )>,
     >,
+    /// The database's identity (`super::authority`).
+    authority: std::sync::Arc<str>,
 }
 
 impl PostgresTurnClaims {
@@ -167,6 +172,9 @@ impl PostgresTurnClaims {
         )
         .await
         .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
+        let authority = super::authority::pg_establish(&pool)
+            .await
+            .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         Ok(Self {
             renewals: renewal_pool(&pool),
             pool,
@@ -174,15 +182,18 @@ impl PostgresTurnClaims {
             metrics: crate::metrics::MetricsHandle::default(),
             steering_ready: std::sync::Arc::default(),
             steering_signals: std::sync::Arc::default(),
+            authority,
         })
     }
 
-    /// Over a pool whose schema the caller has already applied, beside the
-    /// task table `tasks`.
+    /// Over a pool whose schema the caller has already applied, and whose
+    /// identity it read (`super::authority::pg_establish`), beside the task
+    /// table `tasks`.
     pub(crate) fn over(
         pool: PgPool,
         metrics: crate::metrics::MetricsHandle,
         tasks: super::ClaimedTasks,
+        authority: std::sync::Arc<str>,
     ) -> Self {
         Self {
             renewals: renewal_pool(&pool),
@@ -191,6 +202,7 @@ impl PostgresTurnClaims {
             metrics,
             steering_ready: std::sync::Arc::default(),
             steering_signals: std::sync::Arc::default(),
+            authority,
         }
     }
 
@@ -242,6 +254,18 @@ pub async fn holds(pool: &PgPool, token: &str, task_id: &str) -> Result<bool, sq
 }
 
 impl TurnClaimStore for PostgresTurnClaims {
+    fn authority(&self) -> Option<std::sync::Arc<str>> {
+        Some(std::sync::Arc::clone(&self.authority))
+    }
+
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
+    fn serves_the_reaper(&self) -> bool {
+        self.tasks.is_some()
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,
@@ -286,6 +310,10 @@ impl TurnClaimStore for PostgresTurnClaims {
             }
             Ok(())
         })
+    }
+
+    fn release_unless_ended<'a>(&'a self, token: &'a str) -> Fut<'a, super::ClaimRelease> {
+        Box::pin(release::unless_ended(self, token))
     }
 
     fn renew<'a>(

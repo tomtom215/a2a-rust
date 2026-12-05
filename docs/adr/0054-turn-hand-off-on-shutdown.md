@@ -108,6 +108,12 @@ follows the new stream as before.
   the child is cancelled with `Outcome::Lost`. A task nobody runs is ended
   `failed`/`transient` by the reaper after the window.
 * `HandOffPolicy::never()` opts out.
+* Amended 2026-12-03 (R-013): a continuation that failed is sent again (as
+  the same request, X2-1) only when the failure proves it was not accepted,
+  or when it is keyed and the client knows the agent honours keys, the retry
+  layer's rule. Otherwise the first send may be running the turn, and the
+  mark is treated as a lost stream at once. A continuation sent again carries
+  the time left when it is sent and the same meters: no new time or grant.
 * Safe as a default: the mark is only ever written by a server whose executor
   opted in, on a store with claims; against any other server nothing changes.
 

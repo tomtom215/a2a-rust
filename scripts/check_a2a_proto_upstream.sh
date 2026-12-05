@@ -78,10 +78,14 @@ elif [ "$tag_commit" != "$COMMIT" ]; then
 fi
 
 # One shallow fetch per ref, into a bare scratch repository: no history, no
-# checkout, a few hundred KiB each.
+# checkout, a few hundred KiB each. No auto-maintenance: `git fetch` starts
+# `git maintenance run --auto` in the scratch repository, and when it runs
+# detached it was still writing there when the EXIT trap removed it (CI,
+# dc076abd: "rm: cannot remove '.../up': Directory not empty", exit 1).
 git init --quiet --bare "$tmp/up"
 fetch_file() { # <ref> <out>
-    git -C "$tmp/up" fetch --quiet --depth 1 "$REPOSITORY" "$1" 2>"$tmp/err" || {
+    git -C "$tmp/up" -c maintenance.auto=false -c gc.auto=0 \
+        fetch --quiet --depth 1 "$REPOSITORY" "$1" 2>"$tmp/err" || {
         printf 'check_a2a_proto_upstream: could not fetch %s\n' "$1" >&2
         sed 's/^/  /' "$tmp/err" >&2
         exit 3

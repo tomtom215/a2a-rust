@@ -77,5 +77,7 @@ SENDER_RS = "crates/a2a-protocol-server/src/push/sender.rs"
 # finding rather than skipping, and that is how this was caught. Kept as one
 # literal path rather than a search: failing loudly on a move is the
 # behaviour worth having, and a fallback that quietly found the file at
-# either spelling would have let the stale path sit here unnoticed.
-LIMITS_RS = "crates/a2a-protocol-server/src/handler/limits/mod.rs"
+# either spelling would have let the stale path sit here unnoticed. Moved again
+# on 2026-12-04, from `handler/limits/` to the crate root's `limits/` (ENG-07
+# step 6): the handler is no longer in a cycle with the modules that read it.
+LIMITS_RS = "crates/a2a-protocol-server/src/limits/mod.rs"

@@ -18,6 +18,18 @@
 //! that activates the extension renews the lease of the task it reads, on
 //! whichever replica it lands.
 //!
+//! A lease is kept under the task's partition
+//! ([`TenantContext::partition`]): the tenant, and the caller when callers
+//! are isolated, which is also the scope of the task's turn claim. So the
+//! claim reaper, which ends a parked task whose lease lapsed (COR-08), can
+//! take the claim and read the task the lease names. Until 2026-11-26 it was
+//! the tenant alone, which named no claim scope once callers were isolated.
+//! A lease granted under the tenant alone, before the change, is not looked
+//! for under it: nothing in it says which caller's partition its task is in.
+//! On a handler that isolates callers, readiness refuses traffic while the
+//! store holds such leases, so they are drained before the upgrade (ADR
+//! 0020's amendment of 2026-11-27).
+//!
 //! A store that cannot be read counts as a live parent: an outage is not
 //! evidence that the parent died, and stopping every leased child for one
 //! would turn a database blip into lost work. The child then runs until the
@@ -44,6 +56,16 @@ pub const MIN_LEASE_TTL: Duration = Duration::from_secs(1);
 /// The default longest lease a send may ask for.
 pub const DEFAULT_MAX_LEASE_TTL: Duration = Duration::from_secs(3600);
 
+/// What a send asking for a lease is told while leases granted before they
+/// were kept under the partition remain ([`RequestHandler::refuse_grant_before_the_drain`]).
+/// What a send asking for a lease is told, under a strict profile, when the
+/// lease store cannot say whether such leases remain.
+pub const DRAIN_UNCHECKED: &str = "this server grants no lease while it cannot read whether leases \
+     granted before leases were kept under the caller's partition remain (ADR 0020); try again later";
+
+pub const DRAIN_UNFINISHED: &str = "this server grants no lease until the leases granted before \
+     leases were kept under the caller's partition are drained (ADR 0020); try again later";
+
 /// The longest gap between two checks of a lease's deadline.
 const MAX_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -54,6 +76,22 @@ pub struct Leases {
     /// Every lease this handler's turns hold, checked in one read per
     /// interval (`watch`, audit H5).
     pub watch: Arc<watch::LeaseWatch>,
+    /// Whether the drain check fails closed: a strict profile applies
+    /// ([`strict_drain`]).
+    pub strict: bool,
+}
+
+/// Whether `profiles` make the check of leases granted before the partition
+/// keying fail closed: [`Profile::Production`](crate::profile::Profile::Production)
+/// and [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction).
+pub fn strict_drain(profiles: &[crate::profile::ProfileKind]) -> bool {
+    profiles.iter().any(|p| {
+        matches!(
+            p,
+            crate::profile::ProfileKind::Production
+                | crate::profile::ProfileKind::DurableProduction
+        )
+    })
 }
 
 impl RequestHandler {
@@ -83,13 +121,52 @@ impl RequestHandler {
         Ok(Some(lease))
     }
 
-    /// Stores `lease` for `task` in the current tenant and starts watching
+    /// Refuses a send that asks for a lease, before any work, while the lease
+    /// store holds leases granted before leases were kept under the task's
+    /// partition, on a handler that isolates callers (X2-27). Readiness
+    /// refuses traffic for as long (`readiness`), but a request can reach a
+    /// replica directly; such rows mean the drain ADR 0020 requires has not
+    /// finished, and a replica of the earlier release may still be granting
+    /// them, which reads no lease this replica grants. Marked as refused
+    /// before work, so the parent may refund and send again. A store that
+    /// cannot count them, or cannot be read, refuses the send under a strict
+    /// profile ([`Leases::strict`]) and is left to the grant itself otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`ServerError::Overloaded`], the send path's refusal before any work:
+    /// a retry hint and the `NOT_ACCEPTED` mark on every binding (an
+    /// `unavailable` raised inside a send loses the mark, since there it may
+    /// follow work: `ServerError::not_retry_safe`).
+    pub(crate) async fn refuse_grant_before_the_drain(&self) -> ServerResult<()> {
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        if !self.caller_isolation.isolates() {
+            return Ok(());
+        }
+        match leases.store.pre_partition_leases().await {
+            Ok(Some(0)) => Ok(()),
+            Ok(Some(_)) => Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned())),
+            // Unknown, or unreadable: refused under a strict profile, which
+            // promises the drain; served otherwise, as documented (X2-27,
+            // 2026-11-29 review).
+            Ok(None) | Err(_) if leases.strict => {
+                Err(ServerError::Overloaded(DRAIN_UNCHECKED.to_owned()))
+            }
+            Ok(None) | Err(_) => Ok(()),
+        }
+    }
+
+    /// Stores `lease` for `task` in the current partition and starts watching
     /// it for `turn`.
     ///
     /// # Errors
     ///
-    /// [`ServerError::Internal`] when the store cannot be written: the send
-    /// is refused rather than run with a lease nobody could renew.
+    /// [`ServerError::Internal`] when the store cannot be written, or refused
+    /// the grant because the send's claim on the task was taken over since
+    /// the send read it (FUP-05): the send is refused rather than run with a
+    /// lease nobody could renew, or one that replaced the newer turn's.
     pub(crate) async fn start_lease(
         &self,
         task: &str,
@@ -100,11 +177,11 @@ impl RequestHandler {
         let Some(leases) = &self.leases else {
             return Ok(());
         };
-        let tenant = TenantContext::current();
+        let tenant = TenantContext::partition();
         let ttl_ms = i64::try_from(lease.ttl_ms).unwrap_or(i64::MAX);
-        leases
+        let generation = leases
             .store
-            .grant(&tenant, task, ttl_ms, now_unix_ms().saturating_add(ttl_ms))
+            .grant_fenced(&tenant, task, ttl_ms, now_unix_ms().saturating_add(ttl_ms))
             .await
             .map_err(|e| ServerError::Internal(format!("the lease could not be stored: {e}")))?;
         let _ = leases.watch.metrics.set(Arc::clone(&self.metrics));
@@ -113,35 +190,66 @@ impl RequestHandler {
             tenant,
             task.to_owned(),
             lease.ttl(),
+            generation,
             Arc::clone(turn),
             token.clone(),
         );
         Ok(())
     }
 
-    /// Renews the lease of `task` in the current tenant when `call` activates
-    /// the lease extension. A failed renewal is logged, not returned: the
-    /// read it rode on succeeded.
+    /// Renews the lease of `task` in the current partition when `call` activates
+    /// the lease extension; `terminal` is whether the task read has ended.
     ///
     /// Whether the call is a renewal that asked for the lease alone
     /// ([`LEASE_RENEWAL_ONLY_URI`] beside the lease extension, on a handler
     /// that grants leases), to be answered with [`renewal_only`].
-    pub(crate) async fn renew_lease_if_asked(&self, call: &CallContext, task: &str) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// A renewal that asked for the lease alone, of a task that has not
+    /// ended, which renewed nothing: the store holds no live lease of the
+    /// task in this partition (never granted, expired at the reaper's commit
+    /// point, or granted before leases were kept under the partition, ADR
+    /// 0020), or could not be written. The call's only purpose failed, and
+    /// answering it with the task would tell the parent its child is still
+    /// protected. A read that asked for more is answered as before: the
+    /// read succeeded, and the miss is logged. Until 2026-11-28 both were
+    /// answered as renewed (R5).
+    pub(crate) async fn renew_lease_if_asked(
+        &self,
+        call: &CallContext,
+        task: &str,
+        terminal: bool,
+    ) -> ServerResult<bool> {
         let Some(leases) = &self.leases else {
-            return false;
+            return Ok(false);
         };
         let asked = |uri: &str| call.extensions().iter().any(|u| u == uri);
         if !asked(LEASE_EXTENSION_URI) {
-            return false;
+            return Ok(false);
         }
-        if let Err(_e) = leases
+        let only = asked(LEASE_RENEWAL_ONLY_URI);
+        let renewed = leases
             .store
-            .renew(&TenantContext::current(), task, now_unix_ms())
-            .await
-        {
-            trace_warn!(task, error = %_e, "lease renewal not stored");
+            .renew(&TenantContext::partition(), task, now_unix_ms())
+            .await;
+        let missed = match &renewed {
+            Ok(true) => return Ok(only),
+            // An ended task's lease was released with its ending.
+            Ok(false) if terminal => return Ok(only),
+            Ok(false) => "no live lease of the task is held in this partition",
+            Err(_e) => {
+                trace_warn!(task, error = %_e, "lease renewal not stored");
+                "the lease store could not be written"
+            }
+        };
+        trace_warn!(task, why = missed, "a lease renewal renewed nothing");
+        if only {
+            return Err(ServerError::UnsupportedOperation(format!(
+                "the lease was not renewed: {missed}"
+            )));
         }
-        asked(LEASE_RENEWAL_ONLY_URI)
+        Ok(false)
     }
 }
 
@@ -167,8 +275,15 @@ mod watch;
 #[cfg(test)]
 mod cost_tests;
 #[cfg(test)]
+mod parked_tests;
+#[cfg(test)]
 mod renewal_only_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "postgres")]
+#[cfg(test)]
+mod upgrade_postgres_tests;
+#[cfg(test)]
+mod upgrade_tests;
 #[cfg(test)]
 mod watch_tests;

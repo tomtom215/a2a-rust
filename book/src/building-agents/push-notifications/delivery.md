@@ -116,6 +116,15 @@ notifications and nothing else, not the task's state, its event log, its
 streams, or a continuation sent to another replica. Shutdown waits for the
 lanes as it waits for executors, within the same grace period.
 
+An ending no queued event carries (a `CancelTask` of a task no turn runs, a
+task the claim reaper ends) goes through the same lane, behind the task's
+earlier deliveries. So **`CancelTask` answers before the webhook is told**:
+the cancel is stored and logged, the answer is sent, and the lane delivers
+the `canceled` status in its turn. Until 2026-11-29 such an ending was
+delivered at once, outside the lane, and the cancel waited for it (up to
+`push_delivery_timeout`), and it could overtake an update still waiting in
+the lane (register `ENG07-D6`).
+
 A lane holds up to `HandlerLimits::push_queue_capacity` deliveries waiting
 behind the one under way (1,024). When it is full, the oldest waiting
 delivery that does not end a turn is dropped and counted as `dropped`, so a
@@ -175,10 +184,18 @@ keeps them in a store instead (ADR 0037): open one, for example
 - **If the outbox is down** when an event is reserved, that event is recorded
   in order once the task stores it, and nothing is durable until the outbox
   returns: a process that stops in that time loses what it held in memory.
+  When the outbox refuses a lane's rows, each delivery is attempted once from
+  memory, under the delivery id its row was given. Under
+  `Profile::DurableProduction` the lane then records the same rows again,
+  backing off up to 5 s, until the outbox takes them or the handler shuts
+  down; the task's later deliveries wait behind them, and the webhook can be
+  sent one twice under one id. An ending the outbox refused is not waited on:
+  the task's claim is kept, and the reaper records it again, under the same
+  derived id (register `X3-9`).
 - **Not covered.** Without turn claims there is no reaper, so a stopped
   replica's last event reaches the webhook after the hold. A custom outbox
   that wraps another must forward `reserve`, `arm`, `release`, `held`,
-  `held_for_task`, `supports_renewal` and `renew` as well as the original
+  `held_for_task`, `supports_renewal`, `renew` and `quota` as well as the original
   methods, or the handler falls back to the defaults for the ones it misses.
 - **Who delivers.** A worker per handler claims rows that are due, under a
   lease, from whichever replica: PostgreSQL's claim is `FOR UPDATE SKIP LOCKED`,
@@ -196,6 +213,36 @@ keeps them in a store instead (ADR 0037): open one, for example
   and `429`). A row older than `push_outbox_max_age` (24 h) when it is next
   due is dropped and counted `expired`. At most `push_queue_capacity` rows
   wait per webhook of a task, dropping as the lanes drop.
+- **Quota.** The outbox's rows, waiting, claimed or reserved, are bounded by
+  its `OutboxQuota`, per tenant and in total across every tenant. By default a
+  tenant may hold 100 000 rows and 256 MiB of stored event bodies, and every
+  tenant together 1 000 000 rows and 2 GiB (`with_total`). Each bound has
+  headroom that only a delivery ending a turn may use: 10 000 rows and 32 MiB
+  per tenant, 100 000 rows and 256 MiB in total (`with_total_ending_headroom`),
+  so a backlog of ordinary deliveries cannot keep tasks from ending. These
+  sizes bound a runaway tenant and the store; they were not measured against a
+  workload. A store reads what is held from counts its triggers keep in the
+  transaction that changes a row (an in-memory outbox counts its rows), under
+  SQLite's write lock or one advisory lock in PostgreSQL that every tenant's
+  recorders take, so two replicas cannot both take the last place.
+  A recording that does not fit is refused whole, nothing of it written, and
+  is never dropped:
+  - When it would fit once rows are delivered or expire, the error is one
+    `push::is_outbox_full` recognizes. Under `Profile::DurableProduction` the
+    event is not stored but waits, backing off up to 5 s, until there is room,
+    which holds the task's later events behind it.
+  - When its own rows could not fit even into an empty outbox, the error is one
+    `push::is_outbox_oversized` recognizes (reason `PUSH_OUTBOX_OVERSIZED`),
+    and waiting cannot help. Under `Profile::DurableProduction` the event is
+    not stored, the run stops and the task is failed (`PUSH_OVERSIZED`, class
+    budget exhausted); a blocking send is answered with the refusal. Under
+    other profiles its deliveries are sent once, from memory. Either way it
+    is counted `oversized`.
+
+  The profile refuses an outbox that keeps no quota (`without_quota`).
+  Replicas of an earlier release do not check the quota, so it holds once
+  every replica runs this one; the counts include the rows they write, and a
+  row such a replica wrote counts its body's length (register `X4-4`).
 - **At least once.** A delivery whose answer was lost, or whose process
   stopped after sending it, is sent again, from any replica, with the same
   `A2A-Delivery-Id`: deduplicate on it. The id is the row's: it is the same
@@ -205,7 +252,11 @@ keeps them in a store instead (ADR 0037): open one, for example
 - **Stores.** `PostgresPushOutbox` for a fleet, `SqlitePushOutbox` for one
   process with a file, `InMemoryPushOutbox` where nothing survives a restart
   anyway (its retries still outlast one delivery). `PushOutbox::pending`
-  counts what waits, for a gauge.
+  counts what waits, for a gauge. The quota's bytes are event bodies, not
+  the memory a row takes: measured on 2026-12-04 (register `X4-4`), an
+  in-memory row of a 93-byte status event held about 1.36 KiB resident, and
+  a recording took about 1 ms with 10 000 rows held and 3 ms with 30 000.
+  Size an in-memory outbox's quota by rows, well below the defaults.
 
 ## Outcomes
 

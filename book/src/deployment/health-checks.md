@@ -13,8 +13,7 @@ depends on the dispatcher.
 | Dispatcher | `GET /health` | `GET /ready` | `GET /load` |
 |---|---|---|---|
 | `RestRouter` (Axum, feature `axum`) | `200 {"status":"ok"}`, a constant | `200 {"status":"ready"}`, or `503 {"status":"not_ready","reason":…}` from `RequestHandler::readiness()` | with `with_load_reporting()`: `200` and the load as JSON |
-| `RestDispatcher`, `CombinedDispatcher` | `200 {"status":"ok"}`, a constant | the same as `RestRouter` | the same as `RestRouter` |
-| `JsonRpcDispatcher` | not served | not served | not served |
+| `RestDispatcher`, `CombinedDispatcher`, `JsonRpcDispatcher` | `200 {"status":"ok"}`, a constant | the same as `RestRouter` | the same as `RestRouter` |
 | gRPC and WebSocket listeners | not served | not served | not served |
 
 `GET /health` is liveness, a constant. `GET /ready` asks
@@ -22,28 +21,10 @@ depends on the dispatcher.
 (`draining`, `saturated`, `timeout`, `halt_store`, or the store error's metric
 label). Either body carries `"halted":true` while a halt of every tenant is
 held: a halted replica stays ready, because it still serves reads and cancels.
-The JSON-RPC dispatcher answers none of the three; route the path yourself in
-front of it, answering with the dispatcher's own body type:
-
-```rust
-use std::convert::Infallible;
-use std::sync::Arc;
-
-use a2a_protocol_sdk::server::JsonRpcDispatcher;
-use http_body_util::{BodyExt, Full, combinators::BoxBody};
-use hyper::body::{Bytes, Incoming};
-
-async fn route(
-    dispatcher: Arc<JsonRpcDispatcher>,
-    req: hyper::Request<Incoming>,
-) -> hyper::Response<BoxBody<Bytes, Infallible>> {
-    if req.uri().path() == "/health" {
-        hyper::Response::new(Full::new(Bytes::from("ok")).boxed())
-    } else {
-        dispatcher.dispatch(req).await
-    }
-}
-```
+`JsonRpcDispatcher` answers the three as the HTTP+JSON dispatcher does. Until
+2026-11-29 it answered none of them, and a `GET` was given a JSON-RPC error.
+JSON-RPC calls are `POST` on the base path, so the paths do not collide with
+them.
 
 ## What readiness checks
 

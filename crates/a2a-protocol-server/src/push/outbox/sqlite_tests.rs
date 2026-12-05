@@ -274,18 +274,79 @@ async fn a_table_without_the_reservation_columns_is_upgraded() {
     .unwrap();
 
     let outbox = SqlitePushOutbox::from_pool(pool).await.unwrap();
-    // Opening it again changes nothing.
+    // Opening it again changes nothing: the counts are made once.
     SqlitePushOutbox::from_pool(outbox.pool.clone())
         .await
         .unwrap();
+    // The counts were made from the rows there: the old row fills a quota of
+    // one for its tenant, and for the total.
+    let one = outbox
+        .clone()
+        .with_quota(crate::push::OutboxQuota::new(1, 1 << 20).with_total(2, 1 << 20));
+    let full = one
+        .record(vec![delivery("t", "b", TaskState::Working)], usize::MAX)
+        .await;
+    assert!(
+        full.as_ref().is_err_and(crate::push::is_outbox_full),
+        "{full:?}"
+    );
+    one.record(vec![delivery("u", "b", TaskState::Working)], usize::MAX)
+        .await
+        .expect("another tenant, under the total");
+    let total = one
+        .record(vec![delivery("v", "b", TaskState::Working)], usize::MAX)
+        .await;
+    assert!(
+        total.as_ref().is_err_and(crate::push::is_outbox_full),
+        "{total:?}"
+    );
     let claimed = outbox
         .claim("me", 10, Duration::from_secs(60))
         .await
         .unwrap();
     assert_eq!(
         claimed.len(),
-        1,
-        "the row from before the columns existed is armed"
+        2,
+        "the row from before the columns existed is armed, beside the new one"
     );
     assert!(outbox.held(10).await.unwrap().is_empty());
+}
+
+/// A record made while another connection holds the database's write lock
+/// waits for it and lands. Before 2026-11-29 the record's transaction was
+/// deferred and read before it wrote, so the other connection's commit made
+/// its snapshot stale and the write failed at once with
+/// `SQLITE_BUSY_SNAPSHOT` (517), which no busy timeout waits out: the
+/// outbox refused a delivery it could have taken. Found as 2 of 3 refusals,
+/// the third plain `SQLITE_BUSY` (5), in 160 runs of the killed-replica
+/// outbox test under load; here the interleaving is set by hand.
+#[tokio::test]
+async fn a_record_waits_for_another_writer_instead_of_failing_on_a_stale_snapshot() {
+    let db = TempDb::new("busy");
+    let outbox = Arc::new(SqlitePushOutbox::new(&db.url()).await.unwrap());
+    // A row first, so the record's read of the table has something to see.
+    outbox
+        .record(vec![delivery("t", "a", TaskState::Working)], 10)
+        .await
+        .unwrap();
+    let other = crate::sqlite_pool::sqlite_pool(&db.url()).await.unwrap();
+    let mut writer = other.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE a2a_push_outbox SET attempts = attempts")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let recording = tokio::spawn({
+        let outbox = Arc::clone(&outbox);
+        async move {
+            outbox
+                .record(vec![delivery("t", "b", TaskState::Completed)], 10)
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    writer.commit().await.unwrap();
+    let recorded = recording.await.unwrap();
+    assert!(recorded.is_ok(), "{recorded:?}");
+    assert_eq!(outbox.pending().await.unwrap(), 2);
+    other.close().await;
 }

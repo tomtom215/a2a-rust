@@ -177,9 +177,15 @@ loop {
 # }
 ```
 
-`EventStream::last_event_id()` exposes the same id at any point. gRPC and
-WebSocket streams carry no ids, so there it is always `None` and a resubscribe
-starts from the `Task` snapshot.
+`EventStream::last_event_id()` exposes the same id at any point: the `id:` of
+the last event the stream accepted. A frame `next()` returns as an error does
+not move it, so a resume from it replays that frame. Two errors report one
+event and leave the stream going, `ClientError::Serialization` (the event is
+not JSON or does not decode) and `ClientError::UnrecognizedValue` (it holds a
+value this client does not know): stop and resume from the id to have the
+event again, or call `next()` again to skip it, and the id moves past it with
+the next event. gRPC and WebSocket streams carry no ids, so there it is always
+`None` and a resubscribe starts from the `Task` snapshot.
 
 A reader that falls too far behind is cut off: over SSE when it lags the
 server's broadcast queue further than the task's event log can make up, and

@@ -13,9 +13,10 @@ use a2a_protocol_types::trace_context::baggage::{BaggagePolicy, Propagators};
 use opentelemetry::baggage::BaggageExt as _;
 use opentelemetry::trace::TraceContextExt as _;
 
+use super::InboundTracePolicy;
 use super::otel::inbound_parent;
 use super::*;
-use crate::handler::InboundTracePolicy;
+use crate::RequestHandler;
 
 const PARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 

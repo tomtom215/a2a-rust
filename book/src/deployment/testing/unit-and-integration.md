@@ -82,13 +82,15 @@ use std::sync::Arc;
 #[tokio::test]
 async fn test_end_to_end() {
     // Build handler and server. Port 0 lets the OS pick a free port, and
-    // `local_addr` says which; the server runs until the test ends.
+    // `local_addr` says which; the server runs until the test ends. Keep its
+    // task: a server that refused to start says why only in its report.
     let handler = Arc::new(
         RequestHandlerBuilder::new(CalcExecutor).with_agent_card(card()).build().unwrap()
     );
     let server = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
+    let serving =
+        tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
 
     // Build client
     let client = ClientBuilder::new(format!("http://{addr}"))
@@ -110,9 +112,48 @@ async fn test_end_to_end() {
     } else {
         panic!("expected task response");
     }
+    // The server is still serving: had it refused to start, this says why.
+    assert!(!serving.is_finished(), "the server stopped: {:?}", serving.await);
 }
 # fn main() {}
 ```
+
+With the server crate's `conformance` feature (a dev-dependency),
+`serve_on_loopback` does the binding, the card and the spawn: it binds
+`127.0.0.1:0`, builds the card from the address bound, serves JSON-RPC and
+HTTP+JSON, and stops the server when its guard is dropped. The client stays
+yours:
+
+```rust,no_run
+# use a2a_protocol_sdk::prelude::*;
+# struct CalcExecutor;
+# agent_executor!(CalcExecutor, |_ctx, _queue| async { Ok(()) });
+use a2a_protocol_server::conformance::serve_on_loopback;
+use a2a_protocol_sdk::client::ClientBuilder;
+use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
+
+#[tokio::test]
+async fn test_end_to_end_on_loopback() {
+    let agent = serve_on_loopback(CalcExecutor, |url| {
+        AgentCard::new("calc", "1.0.0", AgentInterface::jsonrpc(url))
+            .with_description("Adds numbers")
+            .with_skill(AgentSkill::new("add", "Add", "Adds").with_tags(["math"]))
+    })
+    .await
+    .unwrap();
+    let client = ClientBuilder::new(agent.url()).build().unwrap();
+    let response = client
+        .send_message(MessageSendParams::new(Message::user_text("m", "10 + 20")))
+        .await
+        .unwrap();
+    assert!(matches!(response, SendMessageResponse::Task(_)));
+}
+# fn main() {}
+```
+
+Learning a free port by binding a probe listener, dropping it and binding
+again leaves a gap in which another process can take the port: bind once,
+as both blocks above do.
 
 ## Testing both transports
 
@@ -169,7 +210,8 @@ async fn test_streaming() {
     );
     let server = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
-    tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
+    let serving =
+        tokio::spawn(server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()));
     let client = ClientBuilder::new(format!("http://{addr}")).build().unwrap();
     let params = MessageSendParams::new(Message::user_text("m1", "10 + 20"));
 
@@ -183,6 +225,7 @@ async fn test_streaming() {
     // Verify event sequence: at least the initial Task snapshot, the
     // artifact and the terminal status
     assert!(events.len() >= 3);
+    assert!(!serving.is_finished(), "the server stopped: {:?}", serving.await);
 }
 # fn main() {}
 ```

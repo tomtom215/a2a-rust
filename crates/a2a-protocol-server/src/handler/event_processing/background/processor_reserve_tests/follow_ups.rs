@@ -226,19 +226,10 @@ async fn an_executor_panic_announces_failed_once_and_at_once() {
 /// today; it is set up by hand.
 #[tokio::test(start_paused = true)]
 async fn an_ending_reserved_after_the_terminal_was_pushed_is_released_not_armed() {
-    use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-    use a2a_protocol_types::task::{ContextId, TaskStatus};
+    use crate::handler::event_processing::ending::Ending;
 
     let mut rig = Rig::new(TaskState::Working).await;
     let id = TaskId::new("t");
-    let failed = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-        id.clone(),
-        ContextId::new("c"),
-        TaskStatus::new(TaskState::Failed),
-    ));
-    let reservation = rig.a.reserve_ending(&id, &failed).await.expect("reserved");
-    assert_eq!(rig.rows().await, 1);
-
     let mut run = Processor::new(
         &id,
         BackgroundDeps {
@@ -252,9 +243,12 @@ async fn an_ending_reserved_after_the_terminal_was_pushed_is_released_not_armed(
         None,
         None,
     );
+    let ending = Ending::reserve(run.ending_sinks(), &task(TaskState::Failed))
+        .await
+        .expect("reserved");
+    assert_eq!(rig.rows().await, 1);
     run.pushed_terminal = true;
-    run.announce(TaskStatus::new(TaskState::Failed), Some(reservation))
-        .await;
+    run.announce(ending).await;
 
     assert_eq!(rig.rows().await, 0, "released");
     rig.wait(hold(&rig) + Duration::from_secs(30)).await;
@@ -266,7 +260,8 @@ async fn an_ending_reserved_after_the_terminal_was_pushed_is_released_not_armed(
 /// not recorded in the outbox again, so its webhooks are not told twice.
 #[tokio::test(start_paused = true)]
 async fn an_ending_already_pushed_is_not_recorded_again() {
-    use a2a_protocol_types::task::TaskStatus;
+    use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
+    use a2a_protocol_types::task::{ContextId, TaskStatus};
 
     let mut rig = Rig::new(TaskState::Working).await;
     let id = TaskId::new("t");
@@ -284,10 +279,57 @@ async fn an_ending_already_pushed_is_not_recorded_again() {
         None,
     );
     run.pushed_terminal = true;
-    run.announce(TaskStatus::new(TaskState::Failed), None).await;
+    let ending = crate::handler::event_processing::ending::Ending::unreserved(
+        run.ending_sinks(),
+        id.clone(),
+        StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            id.clone(),
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Failed),
+        )),
+    );
+    run.announce(ending).await;
 
     assert_eq!(rig.rows().await, 0, "nothing recorded");
     rig.wait(hold(&rig) + Duration::from_secs(30)).await;
     assert!(rig.a_seen.try_recv().is_err(), "nobody is told twice");
     assert!(rig.b_seen.try_recv().is_err());
+}
+
+/// A panic's `failed` ending, reserved in the outbox, is logged past every
+/// position the run has seen, not at the log's next position: a position
+/// whose append gave up may be one a subscriber saw another event at, and an
+/// ending written there is one a subscriber resuming past it never reads
+/// (X-10). Set up by hand: the run has seen position 5, the log holds none.
+#[tokio::test(start_paused = true)]
+async fn a_reserved_panic_ending_is_logged_past_what_the_run_has_seen() {
+    let rig = Rig::new(TaskState::Working).await;
+    let id = TaskId::new("t");
+    let mut run = Processor::new(
+        &id,
+        BackgroundDeps {
+            task_store: &*rig.store,
+            push: &rig.a,
+            limits: &rig.limits,
+            metrics: &crate::metrics::NoopMetrics,
+        },
+        task(TaskState::Working),
+        CancellationToken::new(),
+        None,
+        None,
+    );
+    run.seen = 5;
+    run.executor_panicked().await;
+
+    let logged: Vec<u64> = rig
+        .store
+        .inner
+        .read_events(&id, 0, 10)
+        .await
+        .expect("log")
+        .into_iter()
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(logged, vec![6], "past the run's position 5");
+    assert_eq!(rig.rows().await, 1, "and its delivery reserved, then armed");
 }

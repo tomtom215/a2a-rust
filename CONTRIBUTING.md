@@ -120,6 +120,19 @@ list may only shrink:
 Until 2026-08-10 this rule had no gate at all, and the count quoted below had
 drifted from `46 of 139` to `77 of 310` with nothing to notice.
 
+**What crossing 500 asks for** (reassessed 2026-11-28, at the maintainer's
+request). The gate is a prompt to look, not a target. Split a file when it
+holds responsibilities that can be named apart (a trait and its unrelated
+helpers, two independent test groups, a parser and a renderer); say in the
+commit which. A file that is one cohesive unit and a few lines over is recorded
+with `--update` and the reason in the commit message, not cut in two to pass:
+a split that scatters one concern across files makes the next change harder,
+which is what the rule exists to prevent. The improvement worth making is
+structural (less coupling, a smaller interface, one owner for an invariant),
+and when it shrinks a recorded file below 500 the gate asks for the entry to go,
+so the list records only what is still long. No line count is a measure of
+quality, and none is added as one.
+
 ### Thin `mod.rs` files
 
 `mod.rs` files should primarily contain `mod` declarations and `pub use`
@@ -402,7 +415,7 @@ prevent.
 | TCK conformance | `crates/a2a-protocol-types/tests/tck_wire_format.rs` | `cargo test -p a2a-protocol-types --test tck_wire_format` |
 | Property-based tests | `crates/a2a-protocol-types/tests/proptest_types.rs` | `cargo test -p a2a-protocol-types --test proptest_types` |
 | Corpus-based JSON tests | `crates/a2a-protocol-types/tests/corpus_json.rs` | `cargo test -p a2a-protocol-types --test corpus_json` |
-| Mutation tests | `.github/workflows/mutants.yml` + `.config/nextest.toml` (the root `mutants.toml` is **not** read — see below) | `cargo mutants -p <crate> --test-tool=nextest --all-features` |
+| Mutation tests | `.github/workflows/mutants.yml` + `.config/nextest.toml` (no cargo-mutants config file — see below) | `cargo mutants -p <crate> --test-tool=nextest --all-features` |
 | End-to-end examples | `examples/echo-agent`, `examples/agent-team`, `examples/multi-lang-team`, `examples/rig-agent`, `examples/genai-agent`, `examples/incident-response` | `cargo run -p echo-agent` |
 | Benchmarks | `crates/*/benches/` | `cargo bench` |
 
@@ -456,11 +469,11 @@ scripts/install_cargo_mutants.sh
 export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres
 
 # What CI runs, per crate. Match it before drawing conclusions —
-# a narrower invocation measures a smaller feature set. The filter's source
-# is .github/workflows/mutants.yml; this copy was matched to it on 2026-11-25.
+# a narrower invocation measures a smaller feature set. Which tests a mutant
+# is run against is the nextest profile `mutation` in .config/nextest.toml,
+# its one copy (FND-08); `--profile=mutants` is cargo-mutants' build profile.
 cargo mutants -p a2a-protocol-server --test-tool=nextest --profile=mutants \
-  --all-features -- --run-ignored all \
-     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'
+  --all-features -- --profile mutation --run-ignored all
 
 # Run on a specific file
 cargo mutants --file crates/a2a-protocol-types/src/task.rs \
@@ -481,25 +494,42 @@ apply, and that file kills any single test at 45 seconds — without it a mutant
 that makes a test *hang* rather than fail is reported `TIMEOUT`, which the
 score counts in neither the numerator nor the denominator.
 
-**Configuration is not where it looks like it is.** There is a `mutants.toml` at
-the workspace root and cargo-mutants 27.1.0 does not read it — it discovers
-`.cargo/mutants.toml`. Its `examine_globs`, `exclude_globs` and timeout settings
-have never applied to a run; generated protobuf code is mutated like any other
-source, and the per-mutant timeout is the tool's default 5x baseline with no
-cap. The file's own header carries the two proofs, `ROADMAP.md` carries the plan
-for activating it, and what actually configures a sweep is the command line in
-`.github/workflows/mutants.yml` plus `.config/nextest.toml`.
+**What configures a sweep** is the command line in
+`.github/workflows/mutants.yml`, which passes `--no-config` so no
+`.cargo/mutants.toml` can change it, plus `.config/nextest.toml` (the per-test
+kill and the `mutation` profile's test filter). There is no cargo-mutants config
+file: generated protobuf code is mutated like any other source, and the
+per-mutant timeout is the tool's default 5x baseline with no cap. The root
+`mutants.toml` that was never read was retired 2026-11-28; its history is in
+`book/src/reference/mutation-history/gate-defects.md`.
 
 **Zero surviving mutants is the standard**, enforced at two different
 scopes. Know which one applies to you:
 
 | Gate | Scope | When | Blocking? |
 |---|---|---|---|
-| `Mutation Testing (incremental)` | mutants in the lines your PR changed (`--in-diff`) | every pull request; the mutants run only once it carries the `mutation-test` label, and the check fails until then | **yes** |
+| `Mutation Testing (incremental)` | mutants in the lines your PR changed (`--in-diff`) | every pull request; the `mutation-test` label plans the run and quotes its runner cost, and the mutants run only from a dispatch, on the pull request's branch at its head, naming that plan's token (`scripts/mutants/allowance.py`: at most 4 jobs at once and 16 runner-hours). A plan over that runs in the parts the plan prints, one dispatch and token each, each later one naming the earlier parts' runs (`earlier_runs`); `scripts/mutants/resume.py` puts their reports together by the plan's digest, and the check fails until every planned mutant is graded | **yes**, by intent: the repository's settings do not enforce it (below) |
 | `Mutants Summary` | the whole workspace | weekly, and on `workflow_dispatch` | no — it reports |
 
 **What a contributor is accountable for is the first row.** Your PR must add no
-surviving mutants to the code it touches. That check is required and it works.
+surviving mutants to the code it touches. That check is the gate, but no branch
+rule requires it: read through the REST API on 2026-12-04, `main` is not protected
+and its one ruleset, `protect-main`, is disabled and has no status-check rule.
+Requiring `Mutation Testing (incremental)` is the maintainer's settings decision
+(register `X4-14`).
+
+"The lines your PR changed" includes what a change can weaken without adding a
+line (R-035, `scripts/mutants/impact.py`): a hunk that only deletes, or that
+touches an inline test or an assertion, re-examines its whole file; a changed
+test module, its module under test; a fixture, a `[features]` entry or a
+dependency, the files that use it. A change no rule maps (a build script, the
+toolchain, `.cargo/`, `.config/nextest.toml`, the mutation gate itself, a
+dependency nothing names) fails the plan, and the job summary names it and
+prints the plan's scope digest. If those paths truly need no mutants, the
+maintainer dispatches the plan with that digest as `scope_authorize`; the plan
+records it as the justification. The digest covers the head, the base, the diff
+and the unexamined paths, so it authorizes no later push (X4-35). No label
+authorizes a scope exception.
 
 The workspace sweep is a different matter, and honesty about it belongs here
 rather than in a footnote. **It is currently red: 55 surviving mutants,
@@ -611,10 +641,23 @@ Run with `cargo bench -p a2a-protocol-types`, `cargo bench -p a2a-protocol-clien
 Run them with one command rather than by hand:
 
 ```bash
-scripts/preflight.sh          # fmt + clippy (default and all-features) + all-features tests
+scripts/preflight.sh          # fmt + clippy (default and all-features) + tests (all and no default features)
 scripts/preflight.sh --full   # every gate ci.yml runs
 scripts/preflight.sh --list   # the gate inventory, and what each tier covers
 ```
+
+Every tier runs under the toolchain CI lints with, which
+[`.github/ci-stable.txt`](.github/ci-stable.txt) names (`ci.yml`'s rustfmt and
+clippy jobs install that version, not the day's `stable`). With
+`RUSTUP_TOOLCHAIN` unset, the script selects that toolchain through rustup, read
+from the tree it checks (the pre-commit hook's snapshot of the index, not the
+working tree). It installs nothing: when the toolchain or a component the tier
+runs is missing, it stops and prints the command that installs it (`rustup
+toolchain install $(cat .github/ci-stable.txt) --profile minimal -c clippy -c
+rustfmt`). A `RUSTUP_TOOLCHAIN` set to another version is refused, naming both,
+unless `PREFLIGHT_ANY_TOOLCHAIN=1`. That run's verdict records it as off the pin
+(`"toolchain": {"pinned": false}`), because a lint verdict may then differ from
+CI's. Moving the pin is a change to that file, in its own pull request.
 
 `--full` means it: it includes the gates with external prerequisites, and those
 fail without them rather than being quietly skipped. A live PostgreSQL at
@@ -672,10 +715,14 @@ Have git run it for you, once per clone:
 git config core.hooksPath .githooks
 ```
 
-`pre-push` then blocks a push whose tree fails the formatting gate — about a
-second, and it is the gate that has actually reached this repository's CI red.
-`PREFLIGHT_TIER=default` or `=full` widens it; `SKIP_PREFLIGHT=1 git push` is
-the escape hatch when you need one.
+`pre-push` then blocks a push whose tree fails a gate of the quick tier
+(`scripts/preflight.sh --quick`): formatting, both ledger checkers, the
+compliance map, file lengths, panic paths, doc versions, feature tables and
+lockfiles, the gates that fail on a file other than the one edited. None
+compiles Rust; it takes seconds and makes no `target/`. Run it yourself before
+each commit, after the last `CHANGELOG.md` edit. `PREFLIGHT_TIER=fmt` narrows
+the hook to formatting, `=default` or `=full` widens it; `SKIP_PREFLIGHT=1 git
+push` is the escape hatch when you need one.
 
 ### Mutation testing
 

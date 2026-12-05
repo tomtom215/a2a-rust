@@ -19,6 +19,255 @@ that need a maintainer decision before any work starts.
 
 ## After 0.16.0
 
+**Status lives in [`docs/backlog/register.json`](docs/backlog/register.json)** (since 2026-11-29, FND-05),
+checked by `scripts/check_backlog.py` in CI. What is not done, from it:
+
+<!-- backlog-register:begin -->
+
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 340 rows: 79 open, 105 partial, 20 decision, 10 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 220 not done, by area:
+
+- **adopter-audit-2026-09-22**
+  - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
+  - `AA22-C17` (partial): CachingCardResolver: no TTL, stampede, no stale-on-error, new client per fetch, etc.
+  - `AA22-C18` (partial): A2aClient not Clone; EventStream not a Stream; cancel_task rejects TaskId; no per-call headers
+  - `AA22-C21` (open): Default accepted_output_modes injected; HttpClient(String) drops the error chain
+  - `AA22-C7` (partial): Blocking send_message limited by 30 s request_timeout; retry off by default
+  - `AA22-K2` (partial): Prelude lacks what a server or coordinator needs
+  - `AA22-K3` (partial): SDK README feature table; conformance and proto not forwarded; no root example
+  - `AA22-K4` (partial): slimrpc docs contradict the README and name A2aClientBuilder
+  - `AA22-O12` (partial): OTLP setup covers only part of OTEL_* configuration
+  - `AA22-O14` (partial): Health endpoints inconsistent across bindings
+  - `AA22-O16` (partial): INFO logging: two lines per request, method name and endpoint URLs
+  - `AA22-O6` (partial): Streaming latency measures only stream setup; no stream metrics
+  - `AA22-O7` (partial): Metrics built before the global MeterProvider are silently no-op
+  - `AA22-O8` (partial): Client has no spans, metrics hook or retry counter; after() skipped on error
+  - `AA22-S10` (partial): EventEmitter::status cannot carry a message; context_id is a String
+  - `AA22-S11` (decision): README one-line serve() is unhardened; no top-level task cap
+  - `AA22-S14` (partial): -32009 refusal has id null; no v0.3 compatibility layer
+  - `AA22-S5` (partial): No delegation helpers
+  - `AA22-T11` (partial): Core structs not #[non_exhaustive]; TaskState::ALL exposes the count
+  - `AA22-T12` (partial): Part::data(Null) rejected by Go; Part::file empty gives raw(""); no message id generator
+  - `AA22-T4` (partial): ES formatter ties; crit unchecked; bad signature is -32603
+  - `AA22-T6` (partial): JSON-accepted values not convertible to proto give INTERNAL; has_valid_timestamp too lax
+  - `AA22-T7` (partial): JSON requires contextId on Task; large numbers rounded; 1e400 rejects the message
+- **devex**
+  - `A15` (partial): Pool size is now settable (DATABASE_POOL_SIZE, `new_with_pool_size`) and the push pool is a fixed 2, so a replica opens size+2 rather than 20. Readiness still checks only
+  - `A26` (partial): On a many-core node the pod runs one tokio worker per node CPU and jemalloc sizes its arenas from the node's CPUs (and would even under a CPU limit), against a 256 Mi mem
+  - `AA22-N2` (open): An OAuth2 token endpoint's 429 or 5xx is classed permanent
+  - `B-15` (partial): The CLI still has no TLS or proxy flags, but it now picks up SSL_CERT_FILE/SSL_CERT_DIR and the proxy variables, which covers private-CA and self-signed agents on JSON-RP
+  - `BL-011` (open): Remove the names deprecated in 0.15.0 and 0.16.0 that STABILITY.md section 3 now allows removing
+  - `BL-025` (open): File-length debt: .file-length-baseline holds 82 files over 500 lines (shrink-only ratchet)
+  - `BL-050` (partial): Small, left as found: five identical examples/*/src/card_url.rs with no sync check; process metrics count their own fd (+1) and assume USER_HZ is 100
+  - `BL-054` (open): ADR 0031 discovery beyond one link: Proposed, nothing built
+  - `G-06` (partial): Both directions still hold: the SDK's defaults compile the OTLP exporter and tonic for hello-agent (deliberately), and the server crate alone cannot reach any https:// we
+  - `G-07` (partial): All three sub-claims hold: new() yields a card build() refuses, validate() names no index, and streaming is opt-in, so the flagship example cannot stream; AgentCard's rus
+  - `G-09` (open): ServeConfig (idle_timeout, header_read_timeout, allowed_hosts) is not applied to a gRPC or a WebSocket listener
+  - `G/D-10` (partial): The example is ~106 lines (52 of code) above its tests, a third of main() is telemetry the README does not mention, and it relies on the SDK's default `otlp` feature, so
+  - `G/D-11` (partial): Both the prelude rustdoc and the SDK README's 'Prelude Contents' list a subset of what the prelude exports, and `ServeConfig` is not in the prelude although `Server` is.
+  - `NEW-a-l-1` (partial): deploy-agent never purges terminal tasks. With DATABASE_URL set, retention silently changes from the in-memory default (10,000 tasks, 1 h TTL) to forever: `tasks`, `task_
+  - `NEW-g-api-4` (partial): STABILITY.md section 1 says the crates are at 0.15.0, 'the newest release' (0.15.1 shipped 2026-10-26), and promises that sign_agent_card 'is removed in 0.16.0'. It is st
+  - `NEW-g-docs-1` (open): `without_tls()` is documented as 'plain HTTP only', but only `build()` honours it. `build_grpc()` ignores `config.tls`: an `https://` endpoint gets TLS from transport/grp
+  - `NEW-g-docs-5` (partial): The shrink-only ratchet on ignored book blocks matches only fences at column 0. An indented fence (inside a list item, which rustdoc still treats as a code block) escapes
+  - `WT-D-10` (open): CLI: a 401 or 429 prints status and body only (no WWW-Authenticate, Retry-After or --header-env hint)
+  - `WT-D-11` (open): CLI: a message is one argument (128 KiB at most); `a2a send URL -` sends the text "-"
+  - `WT-D-12` (open): CLI: no flag bounds a stream that has started (library's 300 s)
+  - `WT-D-13` (open): CLI: after a stream idle timeout the "card named another URL" hint is wrong
+  - `WT-D-17` (open): REST dispatcher: OPTIONS with no CORS configured is 200 {"status":"ok"}; JSON-RPC answers 204
+  - `WT-D-18` (open): genai-agent logs three WARNs about its own card at startup
+  - `WT-D-9` (open): CLI: a URL without a scheme exits 1 though the table puts unparseable values under exit 2
+- **docs-book**
+  - `BL-012` (open): One book page that lists the Known Limitations by id, linked from the changelog
+  - `BL-013` (open): Three documents repeat a sentence the code has outgrown: ADR 0057, ADR 0035, the doc comment of dispatch/websocket/serve_config.rs
+  - `BL-021` (open): docs/readiness-bar.md says "F1 is measured" in one section and lists F1 as not measured in two others: make them agree
+  - `BL-022` (open): Antipattern classes to remove: present-tense moments, underived counts in prose, multi-id status rows, registers with no status field, limitation restated in three places
+  - `BL-026` (open): Book ignore debt: .book-ignore-baseline holds 1 entry (book/src/bindings/slimrpc.md, 4 ignored blocks)
+  - `DOC-02` (partial): docs/lf-readiness-review.md section 4 item 1 says there is no dependency-update automation
+  - `DOC-05` (partial): docs/swarm-scale-findings.md Finding 8 ("the single-writer refusal does not cross replicas") is superseded by turn claims
+  - `DOC-06` (partial): docs/handoff.md is behind HEAD: "Now" describes #220 and #222 as open branches; "Next, in order" 6 and line 796 say the benchmark harness pins =0.14.1
+  - `G/C-01` (decision): The CHANGELOG is 806 KB and growing; [Unreleased] alone is 74 KB with ~100-word bullets, internal notes and lab measurements, and no release has a one-screen summary.
+  - `G/C-02` (decision): Nothing stops a breaking behaviour change in a patch: semver-checks sees only API, and the release gate keys on the words '### Breaking Changes', which 0.15.1 avoided by
+  - `G/C-03` (partial): Book coverage is near-total, but 14 rustdoc examples (EventEmitter's among them), the slimrpc README's five blocks and three example-README blocks are compiled by nothing
+  - `G/D-07` (partial): The hidden card on the Axum, REST, gRPC and WebSocket dispatcher pages advertises only JSON-RPC while the page serves another binding; a reader who expands and copies it
+  - `NEW-g-docs-6` (partial): 'TLS verification is the library's, against its bundled roots, with no way to turn it off here.' Since 57f034e the library's default (crates/a2a-protocol-client/src/tls.r
+  - `NEW-g-docs-7` (partial): When a release section exceeds 120,000 characters the GitHub release body keeps only '### (Known Limitations|Breaking Changes|Deprecated|Security)' and drops the preamble
+  - `WT-D-16` (open): Dead anchors and links in design records (plan.md 11, spec/slimrpc_v1 1, vendored spec 10)
+  - `WT-D-6` (open): Server and SDK crate READMEs: hidden "# " lines show on crates.io; SDK Quick Start has no dependency line or fn main
+- **eng07-lifecycle**
+  - `ENG07-D13` (partial): Under DurableProduction an event whose push rows the outbox refused at reservation, or whose configs could not be read, was stored anyway: its deliveries were left to one attempt from memory or given up, and a stopped replica left a stored event no row owed
+  - `ENG07-D16` (partial): A lease grant was not fenced by the granting send's turn claim: a send that stalled past its claim's time to live after reading its task replaced the lease of the send that took the claim over
+  - `ENG07-D17` (partial): Under DurableProduction the push bound dropped deliveries owed: at push_queue_capacity a lane dropped a recording job of a stored event and the outbox dropped a waiting row (or the new one) and answered Ok(dropped), which the lanes counted durable
+- **fleet-correctness**
+  - `B-10` (partial): Quiet WebSocket and gRPC streams still carry no traffic by default on either side, so an L7 load balancer's idle timeout (often 60 s) closes them. Turning keepalive on by
+  - `B-12` (partial): The direct WebSocket dial is still tokio's sequential connect with no happy eyeballs and no TCP keepalive.
+  - `BL-028` (open): SLIMRPC known limits: federation by manual bundle exchange, rotation covers JWT-SVIDs only, single-machine tests, static-token identity untested; agent cannot see a client abandon a stream
+  - `BL-047` (open): Cross-replica: a cancel reaches another replica's executor at the owner's next renewal (1 s) unless a halt store pushes it; subscribe on a non-owning replica polls the event log
+  - `BL-055` (open): ADR 0033 group delegation (fan-out): Proposed, nothing built
+  - `D-09` (partial): The connect timeout and protocol-level handshake failures are still non-retryable Transport errors and a 503 handshake's Retry-After is dropped; TLS failures are not affe
+  - `D-11` (partial): Plain EventStream and follow_task still never resume a cut stream and retries are still off by default; only the Delegation API resumes now.
+  - `D-18` (open): Parked-task expiry: the stream that ends without a terminal state; the continuation that races the sweep
+  - `D-21` (partial): A rolling deploy no longer cancels tasks; it fails every turn still running after 5 s as transient and refuses new sends retryably, but the work is still lost and has to
+  - `E-F12` (partial): max_concurrent_tasks is enforced per process, so a fleet of N admits N times the limit, and the docs do not say so.
+  - `G-20` (partial): The blocking-send half is fixed for JSON-RPC, HTTP+JSON and WebSocket with tests; other timeouts still say only 'timed out', and the gRPC blocking send is still capped at
+  - `KL-01` (open): Steering: a message handed to a replica that just died is accepted and unread until the claim expires; no gRPC/WebSocket tests; two-process proof not in CI
+  - `KL-13` (open): Load and admission across a fleet: ORCA over gRPC trailers, queue-cap gauge, priority, preemption, fleet-wide admission and limits (H7, H9, H17)
+  - `R3` (partial): Push outbox: a writer whose process dies mid-write is settled only after the hold; rest of R3 and the ADR 0037 not-covered cases
+  - `S3` (open): Fleet-wide inference quota and cost reservation with a declared overshoot bound
+  - `SEC-14` (partial): Outbound webhook concurrency is now bounded per destination and overall, in front of any sender. There is still no per-caller quota, no per-destination rate, no URL verif
+  - `W2-hostile-3` (partial): A finished task whose owner died is completed only after about three claim lifetimes
+- **governance**
+  - `BL-004` (decision): Decide: is a field a specification revision adds a minor or a patch addition
+  - `BL-032` (maintainer-action): Register a2a-rust.dev so conduct@ and security@ addresses can be restored
+  - `BL-051` (decision): Decide ADR 0028: whether Tokio stays mandatory on wasm32-unknown-unknown (qualify ADR 0003 so a runtime seam can land as phase 1)
+  - `BL-052` (decision): ADR 0029 local network discovery: built and tested, crate not published; whether and under what name is undecided
+  - `BL-053` (open): ADR 0030 delegation resume and journal: still "Proposed" though built (resume, reattach, in-memory, PostgreSQL and SQLite journals)
+  - `BL-059` (maintainer-action): Delete two redundant remote branches (claude/inspiring-mccarthy-rgpntj-304-merge, -standards-ledger)
+  - `BL-064` (decision): Handoff "First, next" 2: Phase 2 target sheet (scale, failure detection and recovery, latency, memory, cold start, telemetry cardinality) and a plan, for approval before building
+  - `BL-065` (open): STABILITY section 7: 1.0 needs two consecutive minors with no break; 0.13-0.16 each broke, so the count is zero
+  - `E6` (maintainer-action): Three Scorecard alerts remain: Code-Review #126, Branch-Protection #93 (need G1), Vulnerabilities #125 (RUSTSEC-2026-0459 waiver)
+  - `G1` (maintainer-action): main is unprotected; the protect-main ruleset is disabled
+  - `X-13` (decision): MSRV 1.94 against 1.85 (a2a-rs)
+- **observability**
+  - `BL-010` (open): Remove init_otlp_pipeline and init_otlp_pipeline_with_endpoint (deprecated 0.16.0, removable no earlier than 0.17.0)
+  - `BL-041` (open): OpenTelemetry wiring audit, still open: H3 (SLIMRPC multicast span), M6 (WebSocket upgrade refusals not metered), M7, M8, M10 (client retries invisible), M11 (no DB span on push-config, audit, halt, lease, retention stores), M12, M15 (axum A2aRouter, SLIMRPC), L1, L3-L12; SQLSTATE in error.type
+  - `C-05` (waiting-upstream): The SDK cannot emit exemplars (upstream opentelemetry_sdk 0.33.1 hard-codes none and ignores OTEL_METRICS_EXEMPLAR_FILTER), and the shipped stack neither stores exemplars
+  - `NEW-c-5` (open): OTEL_SDK_DISABLED accepts only case-insensitive 'true'; '1', 'yes' or 'on' are silently false. The spec's boolean rule says any value other than true, false or empty SHOU
+  - `S4` (open): Independent visibility of a failed telemetry export; collector-outage and cardinality qualification
+- **performance**
+  - `E-F18` (partial): One optimistic append point per tenant chain for the whole fleet: each append is at least 2 round trips and every success invalidates the other replicas' reads. Back of t
+  - `H13` (partial): All four sub-claims hold: count-bounded queues with no byte budget, base64 payloads inside the task row, SQL sends still O(history) twice, and an event log that grows wit
+  - `H5` (partial): Unchanged since the audit: per-child renewal tasks doing a full GetTask every ttl/3, a per-turn watcher reading the lease store every second, and unbounded, unthrottled 2
+  - `X-14` (open): Throughput gap to 0.14.1 and to a2a-rs: cheaper header-read bound, the timeout around the watch receiver in streaming
+- **release-eng**
+  - `BL-014` (decision): ci_evidence.py refuses a release when any ci.yml job failed, and Nightly (informational) is continue-on-error on a floating toolchain
+  - `BL-015` (open): spec-ledger.json cites CHANGELOG.md by line number, so every release preparation breaks check_spec_ledger.py: cite the heading
+  - `BL-016` (open): check_provenance_manifest.py gave a wrong answer once (pass/nosignoff off by one): find the cause
+  - `BL-017` (decision): Decide: an absolute coverage floor in codecov.yml
+  - `BL-018` (decision): Decide: pin the toolchain a session and CI lint with (session image 1.97.0 vs CI 1.100.0; their clippy disagreed)
+  - `BL-019` (open): release.yml's ci job is a reduced copy of ci.yml and nothing compares the two
+  - `BL-033` (maintainer-action): A v* tag ruleset in the repository settings is unset
+  - `S6` (partial): Release evidence manifest runs no test suite and is not signed on its own
+  - `X-16` (decision): Publish the SLIMRPC binding (first publish) and build it on its declared MSRV
+  - `X-17` (decision): Whether and how to distribute the a2a CLI (crates.io, release binaries, Homebrew, winget)
+- **security-compliance**
+  - `A3` (partial): Required audit: the spool of refused records is in memory; no result record after a tool ran
+  - `B-18` (partial): A strict PEM constructor exists and is tested, but the old DER helper still drops a bad CA silently, and an SSL_CERT_FILE that holds no usable certificate is invisible at
+  - `B-20` (partial): Trust still differs by path and has got wider: SSL_CERT_FILE reaches every HTTP path and WebSocket but not the gRPC client or OTLP, and gRPC needs its own tonic config ty
+  - `B-23` (partial): Unchanged and now shared by every outbound path: NO_PROXY host:port and *.domain entries never match, upper case wins, loopback is not exempt, and SOCKS/HTTPS proxies are
+  - `B-27` (partial): All four IPv6 edge cases are unchanged.
+  - `B-28` (partial): Unchanged: no DNS caching or bound on client transports, an unpooled client per card fetch, and no ndots guidance.
+  - `B-29` (partial): Unchanged: ring only on default paths, TLS 1.2+ AEAD suites, no FIPS, CRL or OCSP, and no insecure mode. A custom ClientConfig is the escape hatch everywhere except the t
+  - `BL-007` (waiting-upstream): Remove the RUSTSEC-2026-0459 waiver when sqlx allows libsqlite3-sys >= 0.39
+  - `BL-008` (waiting-upstream): Waivers RUSTSEC-2026-0543 (chrono) and -0555 (chrono-tz): remove each when its path drops the crate
+  - `BL-031` (maintainer-action): PGP key for security reports: none published
+  - `BL-035` (open): RFC ledger: 4 high-severity RFC 8725 rows implemented and untested (3.1 alg used, 3.3 all crypto validated, 3.8 keys belong to issuer, 3.9 audience)
+  - `BL-036` (open): RFC ledger GAP: RFC 7515 5.2 and 7.2.1, the card verifier does not refuse a header name present in both protected and unprotected headers
+  - `BL-037` (open): RFC ledger GAP: RFC 8725 3.2, ES256 card signing is hedged with a random nonce, not RFC 6979 deterministic
+  - `BL-038` (partial): RFC ledger PARTIAL (8 rows): RFC 7519 4.1.4, 4.1.5, 7.2; RFC 8725 3.1, 3.2, 3.5 (two rows, one medium: HS256 runtime checks length only), 3.8
+  - `BL-039` (open): The card verifier does not read a JWK's key_ops (RFC 7517 4.3): a sign-only public key is still used to verify
+  - `BL-040` (open): Standards ledgers not started: RFC 7518, 7517, 8785, then 6750, 9068, 6749; a ledger for RFC 9111 and 5861 (the card cache)
+  - `BL-045` (open): AES-GCM nonce budget is per process: R replicas can seal R x 2^32 under one key; proposed HKDF-derived per-value key is a format change with a two-step rollout
+  - `BL-046` (open): Privacy residue: erased persons' audit records stay linkable; erase_caller leaves a tenant's shared partition; EncryptedTaskStore leaves ids, states, timestamps, metadata in the clear
+  - `BL-057` (maintainer-action): File GHSA-hr9h-6jvf-wvg6 with RustSec (draft ready; three decisions left to the maintainer)
+  - `BL-060` (maintainer-action): Code-scanning alerts on main: OSV alerts 183-186 (golang.org/x/net in ITK Go peers) and the six alerts of 2026-10-25
+  - `BL-063` (open): RUSTSEC-2026-0592 (url <= 2.5.8): whether sqlx calls Url::origin() on untrusted input was not checked, so 0.16.0 users' exposure is not known
+  - `E1` (decision): Profile::RegulatedData does not check the tool loop step journal; declared controls reported as declared, not verified
+  - `H2` (partial): On main a private CA and mTLS work on JSON-RPC and HTTP+JSON (ClientBuilder::with_tls_config), WebSocket (WebSocketTransportConfig::with_tls_config), gRPC (with_grpc_tls_
+  - `KL-16` (open): Network: Host check for non-loopback listeners, Origin check on HTTP, DNS cache, fips feature, CRL and OCSP (B-25, B-28, B-29)
+  - `NEW-f-4` (partial): The deny-list approach cannot see an operator's own address plan. Multi-label names resolved through Kubernetes search domains (ndots:5: kubernetes.default, redis.prod, s
+  - `S2` (open): Skill content pinning: manifests over bodies and resources, deployment pins, hashes in audit evidence, revocation
+  - `SEC-13` (decision): Unchanged: https webhooks are validated by one lookup and connected by another, so a rebinding name still gets a TCP connection and ClientHello to an internal address:por
+  - `SEC-17` (decision): A custom PushSender (e.g. reqwest, which follows redirects and re-resolves) still gets only the creation-time static check; the requirement is in the book but not on the
+  - `W2-LIVE-11` (open): A trusted project skill can take an operator skill's name with a look-alike character
+  - `X-07` (open): SSRF corpus never run against both SDKs
+  - `X-18` (open): The CLI does not say whether it sends usage telemetry or that it redacts credentials
+  - `X-19` (open): Regulated use: crash-time audit consistency, cross-replica erasure, metadata encryption, onward propagation
+- **spec-conformance**
+  - `AA22-OW1` (open): a2a-go cannot read this SDK's securityRequirements (T1, write side)
+  - `BL-001` (decision): Spec ledger: the 4 PARTIAL rows (3.5.2, 5.7, 7.6.1, 12.4): a test for each, or the reason it stays partial
+  - `BL-002` (open): The 7 MUSTs the official TCK marks manual and the 16 it marks not tested: cite a test of this repository for each, or say there is none
+  - `BL-003` (open): A conformance run for the WebSocket binding, which is outside both external suites
+  - `BL-005` (decision): Decide: A2A v1.1 (v1.1.0-rc tagged upstream 2026-10-29): diff it against the spec ledger now, or wait for a release
+  - `BL-042` (open): ADR 0025 plaintext refusal and warning were not checked on CombinedDispatcher and SLIMRPC
+  - `BL-043` (open): Spec ledger: MAY entries relabelled SUPPORTED are not started
+  - `BL-048` (open): Interop: card_signature_interop.py checks Python only
+  - `X-22` (decision): Decide whether itk.yml pins A2A_ITK_REVISION as acts.yml does; record this repository's own ACTS counts per binding
+- **testing-verification**
+  - `AA22-OW11` (open): The coordinator end-to-end test against a2a-go that phase 1 promised and did not build
+  - `BL-006` (open): Qualify what the qualification matrix lists as not covered: multi-host network, SQLite under faults, disk full, OOM kills, clock skew, slow database, 60 replicas, a provider other than llama.cpp
+  - `BL-020` (open): statement_count.rs counts 0 statements when PostgreSQL has SSL on: refuse a server that accepts the SSLRequest
+  - `BL-023` (open): mutants.toml is not read by cargo-mutants (it looks for .cargo/mutants.toml): generated proto code is mutated and the full sweep has no timeout cap
+  - `BL-024` (open): Raise coverage on the weak files: handler/event_processing/background/mod.rs (54.2%), serve.rs (67.5%), background/push_delivery.rs (72.8%)
+  - `BL-027` (partial): Soak: sustained traffic over hours (rotation under load, RSS and queue growth, store eviction at steady state)
+  - `BL-029` (open): examples/resilient-agent is not run in CI with a database (example-surface runs the older examples only)
+  - `BL-030` (open): prove_gates_fail.sh: no complete sweep has been run against the current gate set
+  - `BL-044` (open): Mutation testing: read the next scheduled full sweep's logs; whether the incremental run at b1c4a84d was clean was not known
+  - `BL-049` (open): Gates: a mutation shard that starts after its PR merges grades nothing; the Windows stress-test connect failure has no known cause; tck-self-test's a2a-inspector step exits 1 under continue-on-error, not investigated
+  - `CI1` (open): Two macOS mDNS discovery tests failed on main once; not reproduced, not root-caused
+  - `CI2` (open): blocking_over_stream_e2e a_send_carried_over_a_stream_crosses_the_same_proxy tolerates only a 500 ms machine pause
+  - `E-F26` (partial): SQLite claims use the host wall clock, so a forward step past the TTL (NTP step, VM resume) makes live claims look expired until the next renewal, during which a continua
+  - `N14` (partial): Migration rehearsal incomplete: PostgreSQL 0.15->0.16 for audit and push-config stores, PostgreSQL rollback, rolling two-version deployment
+  - `S5` (partial): Measure the unmeasured readiness-bar rows (R5-R7, F1-F5, L2, L5), a second replica, PostgreSQL/SQLite, other bindings
+  - `X-15` (open): the production-readiness measurement matrix is incomplete
+- **tool-loop**
+  - `BL-009` (open): Run the live tool-loop files against a provider other than llama.cpp with Qwen3-1.7B
+  - `KL-08` (open): Agent Skills: no hot reload; not run on Windows or macOS; hard-link and FIFO cases
+  - `S1` (partial): Durable step journal: nothing begins an orphaned task again, no compensation, no two-replica test
+  - `W2-LIVE-12` (open): finish_reason content_filter with partial text completes the task unmarked (only length is marked)
+  - `W2-LIVE-13` (open): A tool call cut at max_tokens surfaces as the provider's HTTP 500 and fails the task internal
+  - `W2-LIVE-8` (open): A provider error body reaches the invoke_agent span events and the log, where the book says spans carry no content: redact it or correct the book
+- **upstream**
+  - `AA22-OW13` (waiting-upstream): a2a-go's client loses JSON-RPC streaming pre-stream errors (S2)
+  - `BL-034` (waiting-upstream): Listing on the ITK dashboard waits on upstream changes (draft not sent)
+  - `BL-058` (maintainer-action): Upstream drafts not sent (13) and held (3): see docs/upstream/README.md
+  - `BL-061` (waiting-upstream): Private advisory to a2a-python is open: file nothing public about it
+  - `BL-062` (open): In flight outside this repository: adk-rust patch needs porting from 0.12 to 0.15+; rig #391 comment drafted, not posted; AutoAgents #52 unanswered; a2a-rig-held crate unpublished
+  - `H19` (decision): Trace context crosses non-Rust hops by standard headers; lease, budget, idempotency, failure class and approval are ignored by non-Rust peers; halts never cross a process
+- **x2-review-2026-11**
+  - `X2-2` (open): A continuation's save can overwrite an event another replica's still-running turn folded; only a compare-and-set write would refuse the stale save
+  - `X2-3` (open): rpc.client.call.duration's error.type and rpc.status_code take a code the peer chose (JSON-RPC's as_i32), so a hostile peer can grow the series count
+- **x4-review-2026-12-03**
+  - `X4-1` (open): Unverified integration and release-candidate provenance
+  - `X4-11` (partial): Cancel token is signaled before application cancellation hook can reject
+  - `X4-12` (partial): Non-acceptance is a trusted peer assertion, not a universal proof
+  - `X4-13` (partial): Idempotency key and message ID do not establish immutable request equivalence
+  - `X4-14` (partial): Scheduled mutation workflow consumes extreme runner capacity and fails
+  - `X4-15` (partial): Repeated CI feature-matrix execution has measurable residual cost
+  - `X4-16` (partial): Self-referential test selection verifies execution, not required coverage
+  - `X4-17` (partial): Tests encode faulty contracts and test-count optimization is misleading
+  - `X4-18` (partial): Assurance/governance complexity is a maintenance and context cost
+  - `X4-19` (partial): SSE frame-count limit is not a practical byte cap; zero capacity cannot progress
+  - `X4-2` (partial): SSE event-size accounting fails on empty data lines
+  - `X4-20` (partial): Preflight source fingerprint hashes untracked names, not contents
+  - `X4-21` (partial): Local nextest verifier can accept 0 of 0 selected tests
+  - `X4-22` (partial): Leg report validation ignores recorded OS and toolchain
+  - `X4-23` (partial): Mutation evidence accepts generic cargo errors and collapses duplicate planned identities
+  - `X4-24` (partial): Mutation disk monitor watches output filesystem and kills only parent PID
+  - `X4-25` (partial): Local preflight repeats listing work already performed by leg.sh
+  - `X4-26` (partial): 18 duplicated network functions are held together by a brittle text-copy gate
+  - `X4-27` (partial): Exact duplicate example tests and helper implementations
+  - `X4-28` (partial): Dropped-ServeReport gate accepts explicit discard and does not prove observation
+  - `X4-3` (partial): SSE backlog draining copies the full remaining suffix per frame
+  - `X4-30` (partial): Stream public documentation contradicts actual error and buffering behavior
+  - `X4-31` (partial): Transitive advisory-floor check combines independent consumers and can miss allowed vulnerable versions
+  - `X4-32` (partial): Lease generation fencing is incomplete for expiry and stale reaper cleanup
+  - `X4-33` (partial): PostgreSQL coverage discovery can succeed with an empty plan or only one case per module
+  - `X4-34` (partial): Mutation shards repeatedly compile nextest despite pinned archive installer
+  - `X4-35` (partial): Incremental mutation scope ignores deletions/test-only and configuration-only changes
+  - `X4-36` (partial): Register and plan carry stale duplicate status/evidence
+  - `X4-37` (partial): Complexity hotspots remain across lifecycle and transport despite local length ratchets
+  - `X4-38` (maintainer-action): CodeQL rust/unsafe-deserialization #237 and #238 on params_from_slice (open on main; reported in PR 241 because the file changed)
+  - `X4-4` (partial): Push-lane and outbox capacity is a soft bound with unbounded terminal exception
+  - `X4-5` (partial): DurableProduction can lose queued or refused delivery obligations
+  - `X4-6` (partial): Typed streaming events round-trip through synthetic JSON-RPC/SSE
+  - `X4-7` (partial): Unknown delegated spending restores the original grant
+  - `X4-8` (partial): Cancellation debt acquisition conflates contention, failure and ambiguous commit
+  - `X4-9` (partial): Local mutation source-fingerprint mismatch still reaches a passing aggregation
+
+<!-- backlog-register:end -->
+
+**Frozen on 2026-11-29: everything below in this section is the list as written on 2026-11-18; status now
+lives in the register under the same ids.**
+
 **Since 2026-11-25 the plan for this work is [`docs/program/README.md`](docs/program/README.md)**, approved
 by the maintainer that day with the decisions it needed (`docs/handoff.md`, *Decisions the maintainer
 made*). It carries every item below that is still open as a work package with its evidence and acceptance
@@ -203,10 +452,11 @@ The qualification matrix's "Not covered" list is item 4.
    changelog links to, so a limitation is corrected in one place. On
    2026-11-18 five of the 19 entries carried a stale claim and one named a
    ROADMAP row.
-2. `[0.16.x]` Three documents repeat a sentence the code has outgrown: ADR
-   0057 (the reaper writes no event), ADR 0035 ("not run" against a live
-   model), and the doc comment of `dispatch/websocket/serve_config.rs` on the
-   `Origin` check and DNS rebinding.
+2. Done 2026-11-29 (`59c553fe`): ADR 0057's "the reaper writes no event" is
+   corrected by an amendment, and the stale sentence about the `Origin` check
+   was `dispatch/websocket/origin.rs`'s "default: any", now corrected.
+   `serve_config.rs`'s comment and ADR 0035's "not run" against a live model
+   were checked and still hold.
 3. `[0.16.x]` The dispatcher pages' hidden cards and return types (G/D-06,
    G/D-07), and doctest coverage (G/C-03).
 4. `[decision]` The size of a release's changelog section (G/C-01): 0.16.0's
@@ -222,7 +472,9 @@ The qualification matrix's "Not covered" list is item 4.
    `continue-on-error`, or the nightly job stops being able to fail.
 2. `[0.16.x]` `docs/compliance/spec-ledger.json` cites `CHANGELOG.md` by line
    number, so every release preparation breaks `check_spec_ledger.py`. Cite
-   the heading.
+   the heading. (Done 2026-11-26, FND-02: a Markdown citation may name a
+   fragment with no line, `CHANGELOG.md "## [0.5.0] - 2026-04-02"`, resolved
+   when the check runs and refused when absent or on more than one line.)
 3. `[0.16.x]` `scripts/check_provenance_manifest.py`, which `release.yml`
    runs once per tag, gave a wrong answer once on 2026-11-18: of 17
    measurements of one commit (`df6852d7`), one counted 2130 passing commits
@@ -233,7 +485,11 @@ The qualification matrix's "Not covered" list is item 4.
    `pipefail`, so a `git log` cut off by the closed pipe reads as no
    sign-off. Find the cause. Until then, a failure at the tag that is off by
    one in `pass` and `nosignoff` is this, and re-running the job is the
-   remedy.
+   remedy. (Done 2026-11-26, FND-09 step 5: that was the cause. `0b9f710e`'s
+   message is written in two parts with its sign-off inside the first, so a
+   `grep -q` that matched and exited first made `git` die of SIGPIPE, read as
+   no sign-off. `scripts/check_dco.sh` had the same pipe. Both read the
+   message whole now; the self-test reproduces the race.)
 4. `[0.16.x]` `blocking_over_stream_e2e`'s
    `a_send_carried_over_a_stream_crosses_the_same_proxy` failed on `main` at
    `7ac5b74e` (`ci.yml` run 44190122806, `Test (stable, ubuntu-latest)`, step
@@ -244,6 +500,10 @@ The qualification matrix's "Not covered" list is item 4.
    tolerates a pause of 500 ms. Make the test independent of a pause of the
    machine, without widening the window or retrying it (`CI2` in
    `docs/audits/0.16.0-release/findings.json`).
+   (Done 2026-11-26, FND-09 step 4: the test and its "cut" twin run on
+   tokio's paused clock, which a stopped process does not advance; 200 of
+   200 runs passed with a 1 s SIGSTOP landing in 190 of them, where 40 of 40
+   failed before.)
 5. `[0.16.x]` The first publish of `a2a-protocol-slimrpc`, and a build of it
    on its declared MSRV (`RELEASING.md`).
 6. `[decision]` An absolute coverage floor in `codecov.yml`
@@ -252,7 +512,10 @@ The qualification matrix's "Not covered" list is item 4.
    its own (S6).
 8. `[decision]` Pin the toolchain a session and CI lint with. On 2026-11-18
    the session image's `stable` was 1.97.0 and CI's 1.100.0, and their clippy
-   disagreed.
+   disagreed. (Done 2026-11-26, FND-06: `.github/ci-stable.txt` names it;
+   `ci.yml`'s three lint jobs install it and `scripts/preflight.sh` refuses
+   another `rustc` unless `PREFLIGHT_ANY_TOOLCHAIN=1`. The tests still run on
+   `stable`.)
 9. **Taken in 2026-11-22** (branch `claude/admiring-sagan-2yed5v-deps`):
    Dependabot pull requests #213, #216 and #217, with #216's Alertmanager pin
    moved in `install_tools.sh` as well.
@@ -264,12 +527,17 @@ The qualification matrix's "Not covered" list is item 4.
     the build environment of the two files agrees, or have the release call
     `ci.yml`'s test job. The jobs after `ci` (package, publish dry run,
     GitHub release, CLI binaries, the image) run only on a tag, so a tag is
-    where a defect in them is first seen.
+    where a defect in them is first seen. (The environment half done
+    2026-11-26, FND-09 step 2: `scripts/check_release_ci_env.py`, in
+    `static-checks`, fails when the two files' `RUSTFLAGS`, `RUSTDOCFLAGS` or
+    `CARGO_*` differ. The jobs after `ci` are still first run at a tag.)
 11. `[0.16.x]` `crates/a2a-protocol-server/tests/statement_count.rs` counts
     0 statements when the server has SSL on (sqlx's `sslmode=prefer`
     encrypts what its counting proxy reads), and its message then says to
     lower the constants. Refuse a server that accepts the SSLRequest. Found
     2026-11-22 on a local PostgreSQL 16 with `ssl = on` (`docs/handoff.md`).
+    (Done 2026-11-26, FND-09 step 3: the proxy reads the server's answer to
+    the SSLRequest, and an `S` fails the test saying to turn TLS off.)
 12. **Done 2026-11-25.** `docs/readiness-bar.md` said "F1 is measured" in its
     2026-11-11 section, while its 2026-11-12 section and its
     machine-readable block list F1 as not measured. The 2026-11-11 section
@@ -348,6 +616,7 @@ as the comment. ADR 0006 records the review.
 | `provenance.rs` — `Inbound::check` without `signing` → `Ok(Default::default())` (2026-10-22) | The body is `Ok(ContentCheck::NotChecked)`, and `NotChecked` is `ContentCheck`'s `#[default]`. The gate also builds with every feature, where this function is compiled out. |
 | `store/halt/mod.rs` — the default `HaltStore::publish_cancel` → `Box::pin(async move { Ok(()) })` (2026-10-23) | The default body is an empty future answering `Ok(())`, and so is the mutant. |
 | `store/task_store/mod.rs` — the default `TaskStore::idempotency_holder` → `Box::pin(async move { Ok(None) })` (2026-11-04) | The default body is a future that is ready with `Ok(None)` after discarding a `&str`, and so is the mutant. Found by the first labelled mutation run of the second server batch, which graded this one mutant missed and the other seven of its shard caught or unviable. Every store this crate ships overrides the method. |
+| `store/lease/mod.rs` — the default `LeaseStore::lapsed_leases` → `Box::pin(async move { Ok(Default::default()) })` (2026-11-27) | The default body is a future that is ready with `Ok(Vec::new())`, and `Default::default()` for a `Vec` is `Vec::new()`: the mutant is the same future. Found by a local mutation run over COR-09 and COR-08's diff, which graded it the one survivor of 38 (35 caught, 2 unviable). Every store this crate ships overrides the method. |
 | `rpc_span/tool.rs` — `AgentRun::start` without `otel` → `Default::default()` (2026-10-24) | Not an equivalence the tests could see either way: the stub is `#[cfg(not(feature = "otel"))]` and the gate builds `--all-features`, so it is not compiled, and every mutant of it builds and passes unchanged. `AgentRun` there is a unit struct with nothing to record. |
 | `auth/jwt.rs` — `build_jwks_client` → `Default::default()` | Not an equivalence: the mutated variant is `#[cfg(not(feature = "tls-rustls"))]` and the sweep builds `--all-features`, so it is not compiled at all. See below. |
 
@@ -988,44 +1257,16 @@ This is the category most worth clearing before any external review.
   which is indistinguishable from a clean file. `scripts/preflight.sh` runs the
   CI gates locally; a live Postgres and `--run-ignored all` are required or
   every Postgres mutant survives for want of a database.
-* **`mutants.toml` is not read by cargo-mutants, and never has been.** Found
-  2026-08-14 while chasing the `destroy` timeout above. cargo-mutants 27.1.0
-  discovers `.cargo/mutants.toml`; this repository's file is at the root.
-  Individual keys were already documented as "silently ignored" — `test_tool`,
-  `profile`, `exclude_re` each carry a note saying so — but the cause was never
-  per-key. Two independent proofs, both in the file's own banner: `cargo mutants
-  -p a2a-protocol-types --all-features --list` lists 155 mutants under
-  `src/proto/`, the exact path `exclude_globs` claims to exclude, and the count
-  is identical under `--no-config`; and `cargo mutants --config mutants.toml`
-  aborts with `unknown field 'cap_timeout'`, so a discovered file would fail
-  every sweep rather than configure it.
-
-  What that means in practice, all measured the same day: the per-mutant budget
-  is cargo-mutants' default **5.0x baseline with no cap** (`baseline 65s test` →
-  `Auto-set test timeout to 328s`; 328 > the 300 `cap_timeout` claims, which
-  settles it independently of the multiplier), and **generated protobuf code is
-  mutated**, its mutants inside every score this project has published. Only the
-  `mutants-incremental` job passes `--timeout 300` on the command line, so the
-  PR gate is capped and the full sweep is not.
-
-  **Deliberately not fixed for 0.8.** Activating it changes what the sweep
-  measures — 155 fewer mutants in `a2a-protocol-types`, the only crate with a
-  `src/proto/`, and a budget cut from ~328s to 195s that is close to the ~120s
-  which previously reported trivial mutants as TIMEOUT. That needs a sweep to
-  land on, not a
-  tail-of-release edit, and it would make the number non-comparable with every
-  row of the mutation history until re-measured. The one thing `cap_timeout`
-  existed to prevent — a hung mutant burning the job timeout — is now handled
-  better a layer down, by the 45s per-test kill in `.config/nextest.toml`, which
-  bounds the hang *and* names the test.
-
-  When it is done: move the file to `.cargo/mutants.toml`, delete `cap_timeout`
-  first or nothing runs, re-measure with `--list` before and after so the scope
-  change is a number rather than an assumption, and record the new baseline as
-  its own row. Worth pairing with a check that the config is actually loaded —
-  the repository already treats "is this gate pointed at what it claims to
-  cover?" as a separate question from "can this gate fail?"
-  (`scripts/check_mutation_scope.sh`), and this is the same question again.
+* **~~`mutants.toml` is not read by cargo-mutants, and never has been.~~
+  Retired 2026-11-28 (FND-08).** The root file and its checker are deleted;
+  every `cargo mutants` invocation passes `--no-config`, so the workflow's
+  command line is the whole configuration. The findings (generated protobuf
+  code is mutated; the full sweep's per-mutant budget is the default 5.0x
+  baseline, uncapped) and the measurements are in
+  `book/src/reference/mutation-history/gate-defects.md`. Still open, as its own
+  measured change: whether to exclude `src/proto/` (155 mutants in
+  `a2a-protocol-types`), re-measured with `--list` before and after and recorded
+  as a new baseline row.
 * **~~The blocking send path's post-executor drain has no bound.~~ Done
   2026-09-10** — bounded by `HandlerLimits::executor_drain_timeout` (default
   5 s). The answer when it elapses is the task as collected so far — exactly

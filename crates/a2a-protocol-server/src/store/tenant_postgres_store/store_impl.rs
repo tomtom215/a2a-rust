@@ -5,18 +5,15 @@
 
 //! The [`TaskStore`] implementation for [`TenantAwarePostgresTaskStore`].
 //!
-//! Split out when the event-log methods took [`super`] past the 500-line
-//! ratchet, on the same seam and for the same reason as
-//! `postgres_store::store_impl`: `mod.rs` is the type, its constructors and
-//! its sweeps; this file is what it does for the store trait.
+//! Split out when the event-log methods took [`super`] past the 500-line ratchet, on the same seam
+//! and for the same reason as `postgres_store::store_impl`: `mod.rs` is the type, its constructors
+//! and its sweeps; this file is what it does for the store trait.
 //!
-//! Every method here reads [`TenantContext::current`] and binds it as the
-//! first parameter. That is the isolation — not a wrapper, not a filter
-//! applied afterwards — so a statement added here without the `tenant_id`
-//! predicate is a cross-tenant read.
+//! Every method here reads [`TenantContext::current`] and binds it as the first parameter. That is
+//! the isolation — not a wrapper, not a filter applied afterwards — so a statement added here
+//! without the `tenant_id` predicate is a cross-tenant read.
 
-use std::future::Future;
-use std::pin::Pin;
+use std::{future::Future, pin::Pin};
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::params::ListTasksParams;
@@ -24,16 +21,27 @@ use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{SAVE_SQL, TenantAwarePostgresTaskStore, to_a2a_error};
+use crate::store::ParkedTask;
 use crate::store::event_log_sql::{
     decode_json_row, encode_json, limit_to_i64, report_no_op_append, seq_from_i64, seq_to_i64,
 };
 use crate::store::log_notify;
+use crate::store::task_store::parked::ParkedPage;
 use crate::store::task_store::{RecordedEvent, TaskStore};
 use crate::store::tenant::TenantContext;
 use crate::store::tenant_event_log as evlog;
 use crate::store::tenant_idempotency as idem;
 
 impl TaskStore for TenantAwarePostgresTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn isolates_tenants(&self) -> bool {
         true
     }
@@ -52,6 +60,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
                 self.pool.clone(),
                 self.metrics.clone(),
                 crate::store::claim::ClaimedTasks::Tenant,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }
@@ -64,54 +73,23 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<
         Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
     > {
-        use crate::store::task_store::IdempotencyClaim;
-        use sqlx::Row as _;
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
 
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            // One transaction, and `FOR UPDATE` on the read: without both, a
-            // release landing between the losing insert and the read would
-            // leave the claim seeing no holder, and a claim that neither
-            // inserted nor found a holder must never pass for a successful one.
-            let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin())
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a a2a_protocol_types::message::MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
+    > {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
 
-            let inserted = sqlx::query(idem::PG_CLAIM)
-                .bind(&tenant)
-                .bind(key)
-                .bind(message_id.0.as_str())
-                .bind(task_id.0.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?
-                .rows_affected();
-
-            if inserted == 1 {
-                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-                return Ok(IdempotencyClaim::Claimed);
-            }
-
-            let holder = sqlx::query(idem::PG_HOLDER)
-                .bind(&tenant)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-
-            let Some(row) = holder else {
-                return Err(A2aError::internal(
-                    "idempotency key was neither claimed nor held; the row vanished \
-                     inside the claiming transaction",
-                ));
-            };
-
-            let held_by: String = row.try_get("message_id").map_err(|e| to_a2a_error(&e))?;
-            let held_task: String = row.try_get("task_id").map_err(|e| to_a2a_error(&e))?;
-
-            Ok(idem::outcome(held_by, held_task, message_id))
-        })
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -145,8 +123,10 @@ impl TaskStore for TenantAwarePostgresTaskStore {
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;
-            row.map(|row| idem::pg_holder(&row).map_err(|e| to_a2a_error(&e)))
-                .transpose()
+            row.map(|row| {
+                crate::store::key_claim::postgres::holder(&row).map_err(|e| to_a2a_error(&e))
+            })
+            .transpose()
         })
     }
 
@@ -467,33 +447,25 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     }
 
     fn count<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            let row: (i64,) = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as("SELECT COUNT(*) FROM tenant_tasks WHERE tenant_id = $1")
-                    .bind(&tenant)
-                    .fetch_one(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            #[allow(clippy::cast_sign_loss)]
-            Ok(row.0 as u64)
-        })
+        Box::pin(super::count(self))
     }
 
     fn health<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async move {
-            let (standby,): (bool,) = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as("SELECT pg_is_in_recovery()").fetch_one(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            if standby {
-                return Err(A2aError::unavailable(
-                    "the task store's database is a standby (pg_is_in_recovery), which takes no writes",
-                ));
-            }
-            Ok(())
-        })
+        Box::pin(crate::store::postgres_store::writable(
+            &self.pool,
+            &*self.metrics,
+        ))
+    }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
+    fn parked_tasks<'a>(&'a self, after: Option<&'a ParkedTask>, limit: usize) -> ParkedPage<'a> {
+        Box::pin(super::parked(self, after, limit))
     }
 }

@@ -92,12 +92,21 @@ agent_executor!(Worker, |ctx, queue| async {
 });
 
 pub async fn serve() -> SocketAddr {
+    serve_built(|b| b).await
+}
+
+/// [`serve`], with `configure` applied to the handler's builder first.
+pub async fn serve_built(
+    configure: impl FnOnce(RequestHandlerBuilder) -> RequestHandlerBuilder,
+) -> SocketAddr {
     let handler = Arc::new(
-        RequestHandlerBuilder::new(Worker)
-            .without_agent_card()
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
-            .build()
-            .expect("handler"),
+        configure(
+            RequestHandlerBuilder::new(Worker)
+                .without_agent_card()
+                .with_task_store(TenantAwareInMemoryTaskStore::new()),
+        )
+        .build()
+        .expect("handler"),
     );
     let dispatcher: Arc<dyn Dispatcher> = Arc::new(JsonRpcDispatcher::new(handler));
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

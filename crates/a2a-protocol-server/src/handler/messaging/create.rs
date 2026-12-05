@@ -12,9 +12,9 @@ use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::super::RequestHandler;
-use super::decisions::TASK_HISTORY_LIMIT;
 use crate::error::ServerResult;
 use crate::request_context::RequestContext;
+use crate::store::task_store::TASK_HISTORY_LIMIT;
 
 /// The task as it is first saved: `Submitted`, with the incoming message
 /// appended to the (capped) history.
@@ -251,6 +251,10 @@ impl RequestHandler {
                     "push config rejected the send, and rolling the task row back failed"
                 );
             }
+            // The row, the lease and the audit record were written: not a
+            // refusal before any work, whatever the refusal says (R-012). A
+            // continuation's config is refused before its save, and keeps it.
+            return Err(refused.after_acceptance());
         }
         Err(refused)
     }
@@ -335,7 +339,7 @@ impl RequestHandler {
 
     /// Releases the queue and cancellation token admitted for a task whose
     /// commit failed part-way.
-    async fn release_admission(&self, task_id: &TaskId) {
+    pub(super) async fn release_admission(&self, task_id: &TaskId) {
         self.event_queue_manager.destroy(task_id).await;
         self.cancellation_tokens.write().await.remove(task_id);
     }

@@ -66,6 +66,7 @@ INPUTS = [
 ]
 CRATES = [
     "crates/a2a-protocol-types",
+    "crates/a2a-protocol-net",
     "crates/a2a-protocol-client",
     "crates/a2a-protocol-discovery",
     "crates/a2a-protocol-server",

@@ -8,7 +8,7 @@ This document describes the release process for the `a2a-rust` workspace.
 ## Prerequisites
 
 - Commit access to `main`
-- **crates.io Trusted Publishing** configured for each of the four crates
+- **crates.io Trusted Publishing** configured for each of the five crates
   (one-time, per crate, by a crate owner): on crates.io open the crate →
   *Settings* → *Trusted Publishing* → *Add a new GitHub publisher* with
   repository owner `tomtom215`, repository `a2a-rust`, workflow filename
@@ -31,11 +31,23 @@ including dev-dependencies, because `cargo publish` keeps versioned
 them against the registry:
 
 1. `a2a-protocol-types` — no workspace dependencies
-2. `a2a-protocol-server` — depends on `a2a-protocol-types`
-3. `a2a-protocol-client` — depends on `a2a-protocol-types`; **dev-depends on
-   `a2a-protocol-server`** (integration tests), so server must already be on
-   crates.io
-4. `a2a-protocol-sdk` — depends on all three
+2. `a2a-protocol-net` — no workspace dependencies (the outbound-HTTP
+   primitives client and server share; added after 0.16.0 was published,
+   X4-26). It has never been published, so the first release that carries it needs its crate
+   name claimed and its Trusted Publishing configured before step 3
+3. `a2a-protocol-server` — depends on `a2a-protocol-types` and
+   `a2a-protocol-net`
+4. `a2a-protocol-client` — depends on `a2a-protocol-types` and
+   `a2a-protocol-net`; **dev-depends on `a2a-protocol-server`** (integration
+   tests), so server must already be on crates.io
+5. `a2a-protocol-sdk` — depends on types, server and client
+
+The edges are `cargo metadata`'s, every kind included. Re-derive them before a
+release that adds or moves a workspace dependency:
+
+```sh
+cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); p={x["name"]: x for x in m["packages"] if x["name"].startswith("a2a-protocol") and x.get("publish") is None}; [print(n, sorted({(d["name"], d["kind"] or "normal") for d in p[n]["dependencies"] if d["name"] in p})) for n in sorted(p)]'
+```
 
 This matches the order used by `.github/workflows/release.yml`. Publishing
 client before server fails: the client's versioned dev-dependency on the
@@ -383,8 +395,16 @@ So **every SDK minor release requires a follow-up release of the binding**:
    that exists for it — **not** plain `cargo package`:
 
    ```sh
-   python3 scripts/package_binding.py
+   python3 scripts/package_binding.py --for-publish
    ```
+
+   `--for-publish` also refuses while the binding's `osv-scanner.toml`
+   waives a vulnerability (an advisory whose reason does not say "not a
+   vulnerability") that `bindings/a2a-protocol-slimrpc/accepted-advisories.toml`
+   does not accept, with `accepted_by`, `date` and an `evidence` file that
+   exists. On 2026-11-29 it refuses for RUSTSEC-2026-0459 (`libsqlite3-sys`
+   0.35 through SLIM's dependencies): remediate it, or record an
+   evidence-based acceptance, before publishing (DOC-03).
 
    It packages with a config-level `[patch]` supplying the SDK crates from
    the tree, so the tarball is *built*, not merely listed, and it refuses a

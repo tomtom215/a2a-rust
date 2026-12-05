@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+//! What a stream does with what this client does not recognise (AA22-T5,
+//! approved 2026-11-29; SPC-04). Four cases, kept apart:
+//!
+//! - an unknown **event kind** (a `StreamResponse` member a newer peer
+//!   added): skipped, counted, and the stream goes on;
+//! - an unknown **field**: ignored, as spec §5.7 says a reader SHOULD;
+//! - an unknown **enum value** in a known payload (a `TaskState` or a
+//!   `MessageRole` this client lacks): its own error,
+//!   [`ClientError::UnrecognizedValue`], never mapped to a known value, and
+//!   the stream goes on;
+//! - a **malformed** known payload, a frame setting two members, or one
+//!   that is not JSON: an error, as before.
+//!
+//! Each case on the REST framing (a bare `StreamResponse`) and the JSON-RPC
+//! framing (an envelope), which is also what the WebSocket and gRPC
+//! transports hand the stream.
+
+use a2a_protocol_types::{StreamResponse, TaskState};
+use hyper::body::Bytes;
+use tokio::sync::mpsc;
+
+use super::EventStream;
+use crate::error::{ClientError, ClientResult};
+
+fn status(state: &str) -> String {
+    format!(
+        r#"{{"statusUpdate":{{"taskId":"t1","contextId":"c1","status":{{"state":"{state}"}}}}}}"#
+    )
+}
+
+/// Every item of a stream over `events`, framed for REST or JSON-RPC, and
+/// the frames it skipped.
+async fn items(events: &[String], envelope: bool) -> (Vec<ClientResult<StreamResponse>>, u64) {
+    let (tx, rx) = mpsc::channel(16);
+    for event in events {
+        let body = if envelope {
+            format!(r#"{{"jsonrpc":"2.0","id":null,"result":{event}}}"#)
+        } else {
+            event.clone()
+        };
+        tx.send(Ok(Bytes::from(format!("data: {body}\n\n"))))
+            .await
+            .unwrap();
+    }
+    drop(tx);
+    let mut stream = EventStream::new(rx).with_jsonrpc_envelope(envelope);
+    let mut out = Vec::new();
+    while let Some(item) = stream.next().await {
+        out.push(item);
+    }
+    (out, stream.skipped_frames())
+}
+
+fn is_completed(item: &ClientResult<StreamResponse>) -> bool {
+    matches!(item, Ok(StreamResponse::StatusUpdate(u)) if u.status.state == TaskState::Completed)
+}
+
+#[tokio::test]
+async fn an_unknown_event_kind_is_skipped_and_the_stream_goes_on() {
+    for envelope in [false, true] {
+        let events = [
+            r#"{"futureUpdate":{"taskId":"t1"}}"#.to_owned(),
+            status("TASK_STATE_COMPLETED"),
+        ];
+        let (got, skipped) = items(&events, envelope).await;
+        assert_eq!(got.len(), 1, "envelope {envelope}: {got:?}");
+        assert!(is_completed(&got[0]), "envelope {envelope}: {got:?}");
+        assert_eq!(skipped, 1, "envelope {envelope}");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_enum_value_is_its_own_error_and_is_not_mapped() {
+    let role = r#"{"message":{"messageId":"m1","role":"ROLE_FUTURE","parts":[{"text":"hi"}]}}"#;
+    for envelope in [false, true] {
+        for unknown in [status("TASK_STATE_FUTURE"), role.to_owned()] {
+            let events = [unknown.clone(), status("TASK_STATE_COMPLETED")];
+            let (got, skipped) = items(&events, envelope).await;
+            match &got[0] {
+                Err(ClientError::UnrecognizedValue(what)) => {
+                    assert!(what.contains("FUTURE"), "names the value: {what}");
+                }
+                other => panic!("envelope {envelope}, {unknown}: {other:?}"),
+            }
+            assert!(is_completed(&got[1]), "the stream goes on: {got:?}");
+            assert_eq!(skipped, 0, "an unknown value is not skipped in silence");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_field_is_ignored() {
+    for envelope in [false, true] {
+        let event = r#"{"statusUpdate":{"taskId":"t1","contextId":"c1","futureField":7,"status":{"state":"TASK_STATE_COMPLETED"}}}"#;
+        let (got, _) = items(&[event.to_owned()], envelope).await;
+        assert!(is_completed(&got[0]), "envelope {envelope}: {got:?}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_payloads_two_members_and_non_json_are_still_errors() {
+    let two = r#"{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}},"message":{"messageId":"m","role":"ROLE_AGENT","parts":[]}}"#;
+    let malformed =
+        r#"{"statusUpdate":{"contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}"#;
+    for envelope in [false, true] {
+        let error_frame = r#"{"error":"a string, not an object"}"#;
+        for bad in [two, malformed, "not json", error_frame] {
+            let (got, skipped) = items(&[bad.to_owned()], envelope).await;
+            assert!(
+                matches!(got.first(), Some(Err(ClientError::Serialization(_)))),
+                "envelope {envelope}, {bad}: {got:?}"
+            );
+            assert_eq!(skipped, 0);
+        }
+    }
+}

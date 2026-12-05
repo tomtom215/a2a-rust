@@ -26,20 +26,42 @@ pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS idempotency_keys 
 
 /// Takes the key if it is free. `ON CONFLICT DO NOTHING` makes the attempt
 /// atomic: exactly one concurrent claim reports a row inserted.
-pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id) VALUES ($1, $2, $3) \
-     ON CONFLICT (key) DO NOTHING";
+/// With the fingerprint of what the send asked for (X4-13; the column is
+/// added by pg migration 10 and by `from_pool`, [`ADD_FINGERPRINT_SQL`]).
+pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint) \
+     VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING";
+
+/// Adds the `fingerprint` column to a table an earlier release created. A
+/// `NULL` is a key that release claimed, answered by message identity alone.
+///
+/// Not `ADD COLUMN IF NOT EXISTS`, for the reasons
+/// `pg_schema::ADD_APPLIED_SEQ_TO_TASKS` gives: that takes an `ACCESS EXCLUSIVE` lock even when the column exists,
+/// and needs the table's owner, so a role with only data privileges could not
+/// start a store its owner made.
+pub const ADD_FINGERPRINT_SQL: &str = "DO $$ BEGIN \
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
+        WHERE table_schema = current_schema() AND table_name = 'idempotency_keys' \
+        AND column_name = 'fingerprint') \
+    THEN ALTER TABLE idempotency_keys ADD COLUMN fingerprint BYTEA; END IF; END $$";
 
 /// Reads the holder of a key the claim did not win.
 ///
 /// `FOR UPDATE` so the row cannot be released between the losing insert and
 /// this read: the losing claim must see the winner, never an empty table.
 pub(super) const HOLDER_SQL: &str =
-    "SELECT message_id, task_id FROM idempotency_keys WHERE key = $1 FOR UPDATE";
+    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = $1 FOR UPDATE";
+
+/// The statements `crate::store::key_claim` runs for this table.
+pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
+    claim: CLAIM_SQL,
+    holder: HOLDER_SQL,
+};
 
 /// Reads the holder of a key without claiming it, and without a lock: the
 /// caller treats the answer as a hint and the claim stays the arbiter (see
 /// `TaskStore::idempotency_holder`).
-pub(super) const PEEK_SQL: &str = "SELECT message_id, task_id FROM idempotency_keys WHERE key = $1";
+pub(super) const PEEK_SQL: &str =
+    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = $1";
 
 /// Releases a key, so a send that failed after claiming does not keep it.
 pub(super) const RELEASE_SQL: &str = "DELETE FROM idempotency_keys WHERE key = $1";

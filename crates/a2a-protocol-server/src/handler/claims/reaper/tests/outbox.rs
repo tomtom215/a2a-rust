@@ -59,6 +59,8 @@ type F<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 struct ParksAppend {
     inner: Arc<SqliteTaskStore>,
     park: std::sync::atomic::AtomicBool,
+    /// The next status write lands and is never answered (`reserved`).
+    park_write: std::sync::atomic::AtomicBool,
     parked: tokio::sync::Notify,
 }
 
@@ -67,6 +69,17 @@ impl TaskStore for ParksAppend {
         self.inner.save(t)
     }
     fn save_status_delta<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> F<'a, ()> {
+        if self
+            .park_write
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Box::pin(async move {
+                self.inner.save_status_delta(t).await?;
+                self.parked.notify_one();
+                std::future::pending::<()>().await;
+                Ok(())
+            });
+        }
         self.inner.save_status_delta(t)
     }
     fn try_save_status_delta<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> F<'a, bool> {
@@ -148,7 +161,7 @@ async fn lanes(
 ) -> (
     Arc<InMemoryPushConfigStore>,
     Arc<Ids>,
-    crate::handler::limits::HandlerLimits,
+    crate::limits::HandlerLimits,
     crate::handler::PushLanes,
 ) {
     let configs = Arc::new(InMemoryPushConfigStore::new());
@@ -157,7 +170,7 @@ async fn lanes(
         .await
         .unwrap();
     let sender = Arc::new(Ids::default());
-    let limits = crate::handler::limits::HandlerLimits::default();
+    let limits = crate::limits::HandlerLimits::default();
     let lanes = crate::handler::PushLanes::with_reservations(
         Arc::clone(&configs) as Arc<dyn PushConfigStore>,
         Some(Arc::clone(&sender) as Arc<dyn PushSender>),
@@ -181,6 +194,17 @@ async fn rig(state: TaskState) -> Rig {
 }
 
 /// [`rig`], the orphaned task stored at log position `position`.
+/// The reaper's claim time to live, and how long to wait before it looks: a
+/// finished task's claim has to be older than the time to live.
+fn claim_timing(state: TaskState) -> (Duration, Duration) {
+    if state.is_terminal() {
+        let ttl = Duration::from_secs(1);
+        (ttl, ttl + Duration::from_millis(300))
+    } else {
+        (Duration::from_secs(600), Duration::from_millis(20))
+    }
+}
+
 async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
     let (url, path) = sqlite_url();
     let sqlite = Arc::new(SqliteTaskStore::new(&url).await.unwrap());
@@ -189,6 +213,7 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
     let store = Arc::new(ParksAppend {
         inner: sqlite,
         park: std::sync::atomic::AtomicBool::new(false),
+        park_write: std::sync::atomic::AtomicBool::new(false),
         parked: tokio::sync::Notify::new(),
     });
     let id = format!("orphan-{}", uuid::Uuid::new_v4());
@@ -204,18 +229,8 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
             .await
             .unwrap()
     );
-    // A finished task's claim has to be older than the reaper's time to live.
-    let ttl = if state.is_terminal() {
-        Duration::from_secs(1)
-    } else {
-        Duration::from_secs(600)
-    };
-    tokio::time::sleep(if state.is_terminal() {
-        ttl + Duration::from_millis(300)
-    } else {
-        Duration::from_millis(20)
-    })
-    .await;
+    let (ttl, wait) = claim_timing(state);
+    tokio::time::sleep(wait).await;
 
     let (configs, sender, limits, lanes) = lanes(&id, &store).await;
     let claims = Arc::new(super::super::super::TurnClaims::new(
@@ -231,6 +246,11 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
         push_sender: Some(Arc::clone(&sender) as Arc<dyn PushSender>),
         push_lanes: lanes.clone(),
         leases: None,
+        executor: super::idle(),
+        queues: crate::streaming::EventQueueManager::new(),
+        lapsed_cursor: super::super::LapsedCursor::default(),
+        halted: super::super::HaltedPass::default(),
+        callers_isolated: false,
         limits,
         metrics: Arc::new(crate::metrics::NoopMetrics),
     });
@@ -244,6 +264,9 @@ async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
         path,
     }
 }
+
+#[path = "outbox/reserved.rs"]
+mod reserved;
 
 async fn delivered(sender: &Ids) -> Vec<(StreamResponse, Option<String>)> {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -407,4 +430,57 @@ async fn the_abandoned_phase_settles_a_dead_replicas_reservations_before_its_end
 #[tokio::test]
 async fn the_finish_phase_settles_a_dead_replicas_reservations_before_its_ending() {
     the_reaper_settles_before_its_ending(TaskState::Canceled, TaskState::Canceled).await;
+}
+
+/// ENG-07's trace, D10: the dead replica reserved its terminal event's rows
+/// and stored it, and died before logging it. The reaper arms those rows (the
+/// event is stored) and then records the ending again, the log lacking it:
+/// one ending, so one delivery id, however often it is delivered. Until
+/// 2026-11-29 the reserved rows had a fresh id and the reaper's a derived one,
+/// so the webhook received the ending twice under two ids (X2-26 covered two
+/// `record_ending` calls only).
+#[tokio::test]
+async fn an_armed_ending_and_the_reapers_are_one_delivery_id() {
+    let rig = rig_with(TaskState::Canceled, Some(1)).await;
+    let stored = rig
+        .store
+        .get(&TaskId::new(&*rig.id))
+        .await
+        .unwrap()
+        .expect("stored");
+    let ending =
+        StreamResponse::StatusUpdate(a2a_protocol_types::events::TaskStatusUpdateEvent::new(
+            TaskId::new(&*rig.id),
+            stored.context_id.clone(),
+            stored.status.clone(),
+        ));
+    let reserved = rig
+        .lanes
+        .reserve(&TaskId::new(&*rig.id), Some(1), &ending)
+        .await
+        .expect("reserved");
+    drop(reserved);
+
+    let _ = rig.reaper.look().await;
+    let sent = delivered(&rig.sender).await;
+    // Give a second delivery, if one is coming, the time to arrive.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let sent = {
+        let later = rig.sender.0.lock().unwrap().clone();
+        if later.len() > sent.len() {
+            later
+        } else {
+            sent
+        }
+    };
+    assert!(
+        sent.iter().all(|(event, _)| matches!(
+            event,
+            StreamResponse::StatusUpdate(e) if e.status.state == TaskState::Canceled
+        )),
+        "{sent:?}"
+    );
+    let ids: std::collections::BTreeSet<_> = sent.iter().map(|(_, id)| id.clone()).collect();
+    assert_eq!(ids.len(), 1, "one ending, one delivery id: {sent:?}");
+    remove_sqlite(&rig.path);
 }

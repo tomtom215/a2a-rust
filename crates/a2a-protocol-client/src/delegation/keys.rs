@@ -13,6 +13,9 @@
 //! claimed or run; a key the start added itself is then taken off and the
 //! message sent once more, so that agent is no worse off than before. A key
 //! the caller set is never taken off: the caller asked for deduplication.
+//! Nor is any key under [`RefusalTrust::LocalOnly`](crate::RefusalTrust):
+//! the refusal is the agent's word, and a second, unkeyed send could start
+//! a second child if it was wrong (R-012).
 //!
 //! The retry rule is unchanged: a client retries a keyed send only against an
 //! agent known to honour keys (`retry::carries_idempotency_key`).
@@ -47,7 +50,11 @@ impl Delegation {
     ) -> ClientResult<Self> {
         let stream = match client.stream_message(params.clone()).await {
             Ok(stream) => stream,
-            Err(ClientError::Protocol(e)) if added && idempotency::refuses_keys(&e) => {
+            Err(ClientError::Protocol(e))
+                if added
+                    && client.refusal_trust() == crate::RefusalTrust::PeerMarked
+                    && idempotency::refuses_keys(&e) =>
+            {
                 trace_debug!("delegation: the agent cannot honour keys; sending without one");
                 idempotency::remove_key(&mut params.message);
                 client.stream_message(params.clone()).await?

@@ -42,7 +42,7 @@ default = ["tracing", "otel", "tls-rustls"]
 signing = ["a2a-protocol-types/signing"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
-tracing = ["dep:tracing"]
+tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
 ## Enable HTTPS delivery for the bundled push-notification sender via rustls
 ## (no OpenSSL system dependency). Without this feature the bundled
 ## `HttpPushSender` speaks plaintext HTTP only and fails fast on `https://`.
@@ -50,7 +50,7 @@ tracing = ["dep:tracing"]
 ## (`Server::with_tls`, `Server::with_tls_pem`; spec §14), and
 ## `auth::MutualTlsAuthInterceptor`, which names a caller from its client
 ## certificate (`ring`, already in the graph through rustls).
-tls-rustls = ["dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:webpki-roots", "dep:ring", "dep:rustls-webpki"]
+tls-rustls = ["a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:ring", "dep:rustls-webpki"]
 ## Enable SQLite-backed task and push config stores via `sqlx`.
 sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys", "dep:url"]
 ## Enable PostgreSQL-backed task and push config stores via `sqlx` with PostgreSQL driver.
@@ -60,7 +60,7 @@ sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys",
 ## or `verify-full`, which hosted PostgreSQL documents, refused to start, and
 ## the default `prefer` connected in plaintext with no warning (found live,
 ## 2026-10-29).
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url", "dep:rustls", "dep:ring", "dep:webpki-roots"]
 ## Enable WebSocket transport via `tokio-tungstenite`.
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
@@ -94,8 +94,8 @@ otlp = [
     "dep:opentelemetry_sdk", "dep:opentelemetry-otlp",
     "dep:opentelemetry-http", "dep:opentelemetry-appender-tracing", "dep:tracing-subscriber", "dep:async-trait",
     "dep:tonic",
-    "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots",
-    "dep:anyhow", "dep:rand", "dep:rustls-webpki",
+    "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types",
+    "dep:anyhow", "dep:rand", "dep:rustls-webpki", "dep:ring",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` in the
 ## Prometheus text format, for a Prometheus that scrapes and no collector in
@@ -152,6 +152,11 @@ audit = ["a2a-protocol-types/audit"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.16.0", path = "../a2a-protocol-types" }
+# The proxy rules (every build), and with `tls-rustls` or `otlp` the proxy
+# connector and the root store: one implementation shared with the client
+# crate (until 0.16.0 each held a copy). The connector is generic over its
+# resolver, so this crate's pinning resolver stays this crate's.
+a2a-protocol-net        = { version = "0.16.0", path = "../a2a-protocol-net", default-features = false }
 serde           = { workspace = true }
 # `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006,
 # "Equivalent mutants"). Attribute-only, zero transitive dependencies, MIT,

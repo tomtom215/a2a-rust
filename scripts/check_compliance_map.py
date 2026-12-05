@@ -84,7 +84,8 @@ _LICENCE = [
     ("LICENSE", "Apache License Version 2.0, January 2004"),
     ("Cargo.toml", 'license = "Apache-2.0"'),
 ] + [(f"crates/{c}/Cargo.toml", "license.workspace = true") for c in (
-    "a2a-protocol-types", "a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk")]
+    "a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-server",
+    "a2a-protocol-sdk")]
 _CHANNELS = [
     (_SEC, "1. **GitHub Security Advisories (preferred):** Open a draft advisory"),
     (_SEC, "2. **Email:** Send a detailed report to **tomf@tomtomtech.net**"),

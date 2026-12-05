@@ -40,3 +40,23 @@ pub(super) async fn task_store_pool(url: &str, size: u32) -> Result<PgPool, sqlx
 pub(in crate::store) fn to_a2a_error(e: sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Postgres, "postgres error", &e)
 }
+
+/// [`TaskStore::health`](crate::store::TaskStore::health) for both PostgreSQL
+/// task stores: one statement whose cost does not grow with the tasks held,
+/// and a standby (`pg_is_in_recovery`), which takes no writes, is unhealthy.
+pub(in crate::store) async fn writable(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+) -> a2a_protocol_types::error::A2aResult<()> {
+    let (standby,): (bool,) = crate::store::pg_retry::retry(metrics, || {
+        sqlx::query_as("SELECT pg_is_in_recovery()").fetch_one(pool)
+    })
+    .await
+    .map_err(to_a2a_error)?;
+    if standby {
+        return Err(A2aError::unavailable(
+            "the task store's database is a standby (pg_is_in_recovery), which takes no writes",
+        ));
+    }
+    Ok(())
+}

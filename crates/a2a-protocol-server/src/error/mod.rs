@@ -260,10 +260,41 @@ impl ServerError {
     #[must_use]
     pub(crate) fn not_retry_safe(self) -> Self {
         match self {
-            Self::Protocol(e) if e.is_unavailable() => Self::Protocol(match e.data {
-                Some(data) => A2aError::with_data(e.code, e.message, data),
-                None => A2aError::new(e.code, e.message),
-            }),
+            // The mark of a refusal before any work goes too: this error
+            // may follow work.
+            Self::Protocol(e) if e.is_unavailable() => {
+                let e = a2a_protocol_types::acceptance::without_mark(e);
+                Self::Protocol(match e.data {
+                    Some(data) => A2aError::with_data(e.code, e.message, data),
+                    None => A2aError::new(e.code, e.message),
+                })
+            }
+            other => other,
+        }
+    }
+
+    /// This error for a request that was accepted (R-012): it no longer says
+    /// what this request did, so it carries nothing a client reads as proof
+    /// that the request was not accepted. An overload keeps its code and its
+    /// delay without the mark [`to_a2a_error`](Self::to_a2a_error) gives it,
+    /// a halt its code and text without its detail, and an A2A error loses
+    /// those details and the refusal of idempotency keys
+    /// ([`a2a_protocol_types::acceptance::without_refusal_signals`]); every
+    /// other detail stays.
+    ///
+    /// Applied where an error can follow acceptance: an interceptor's
+    /// `after` hook, the response phase of a send, a new task's inline push
+    /// config refused after its row was saved, and an executor's cancel
+    /// hook. An executor's own failure never reaches the caller as an error.
+    #[must_use]
+    pub(crate) fn after_acceptance(self) -> Self {
+        use a2a_protocol_types::acceptance::without_refusal_signals;
+        match self {
+            Self::Protocol(e) => Self::Protocol(without_refusal_signals(e)),
+            Self::Overloaded(msg) => {
+                Self::Protocol(A2aError::rate_limited(msg, OVERLOAD_RETRY_AFTER))
+            }
+            Self::Halted(msg) => Self::Protocol(A2aError::internal(format!("halted: {msg}"))),
             other => other,
         }
     }
@@ -318,7 +349,7 @@ impl ServerError {
             Self::InvalidField { field, message } => A2aError::with_data(
                 ErrorCode::InvalidParams,
                 message.clone(),
-                crate::streaming::sse::bad_request_detail(field, message),
+                details::bad_request_detail(field, message),
             ),
             Self::Serialization(e) => A2aError::parse_error(e.to_string()),
             Self::MethodNotFound(m) => {
@@ -349,7 +380,12 @@ impl ServerError {
             // treated a full server as a permanent failure (audit H1). The
             // gRPC dispatcher maps it to RESOURCE_EXHAUSTED, HTTP+JSON to 503
             // with `Retry-After`.
-            Self::Overloaded(msg) => A2aError::rate_limited(msg.clone(), OVERLOAD_RETRY_AFTER),
+            // Every `Overloaded` is raised before the request stored or ran
+            // anything (each site says why), so it is marked as such: the one
+            // refusal a client may read as proof the work was not accepted.
+            Self::Overloaded(msg) => a2a_protocol_types::acceptance::refused_before_work(
+                A2aError::rate_limited(msg.clone(), OVERLOAD_RETRY_AFTER),
+            ),
             // No A2A code means "stopped by an operator" either; the message
             // says so, the HTTP and gRPC bindings answer 503/UNAVAILABLE, and
             // an `ErrorInfo` detail with reason `HALTED` says it on every
@@ -407,8 +443,12 @@ impl From<hyper::Error> for ServerError {
 /// Convenience type alias: `Result<T, ServerError>`.
 pub type ServerResult<T> = Result<T, ServerError>;
 
+pub(crate) mod details;
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
+mod after_acceptance_tests;
 #[cfg(test)]
 mod label_tests;
 #[cfg(test)]

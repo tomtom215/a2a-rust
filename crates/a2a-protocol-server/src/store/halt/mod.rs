@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use a2a_protocol_types::error::A2aResult;
 
-use crate::handler::HaltScope;
+mod scope;
+pub use scope::HaltScope;
 
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -138,14 +139,29 @@ pub trait HaltStore: Send + Sync + 'static {
 
     /// Whether this store keeps its state in this process alone.
     ///
-    /// The default is `false`: a store this crate cannot see into (yours, over
-    /// Redis, say) is taken to be shared. The in-memory ones answer `true`.
-    /// [`Profile::Production`](crate::profile::Profile::Production) reads it:
-    /// on a task store that is shared between processes, a store that only this
-    /// process can see makes the fleet behave as if it had no store
-    /// (audit E-F13).
+    /// The default is `false`, which says only that the store does not know
+    /// itself to be process-local, not that its state is shared (ENG-02). The
+    /// in-memory ones answer `true`.
+    /// [`Profile::Production`](crate::profile::Profile::Production) reads
+    /// [`durability`](Self::durability), which a store whose state every
+    /// replica reads answers `Persistent`: on a task store that is shared
+    /// between processes, a store that only this process can see makes the
+    /// fleet behave as if it had no store (audit E-F13).
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// A subscription to this store's pushed signals, or `None` (the

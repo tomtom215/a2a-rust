@@ -12,7 +12,7 @@
 //! the task's lane once the event is stored, claimed by a worker on whichever
 //! replica gets to it first, retried with backoff until the webhook answers
 //! or the row is older than
-//! [`push_outbox_max_age`](crate::handler::HandlerLimits::push_outbox_max_age),
+//! [`push_outbox_max_age`](crate::limits::HandlerLimits::push_outbox_max_age),
 //! and removed when it is done.
 //!
 //! # What a receiver sees
@@ -20,9 +20,12 @@
 //! At least once: a delivery whose answer was lost, or whose replica stopped
 //! after sending it, is sent again, from any replica, with the same
 //! `A2A-Delivery-Id` ([`webhook::DELIVERY_ID_HEADER`](super::webhook::DELIVERY_ID_HEADER)),
-//! which is the row's. A webhook sees a task's events in the order they were
-//! stored: a row is claimed only when no earlier row of the same webhook and
-//! task is unfinished.
+//! which is the row's. A task's ending that no queued event carried (the
+//! reaper's, a panic's, a cancel's from another replica) has an id derived
+//! from the ending itself, so one recorded again after its replica stopped
+//! is still one delivery id (X2-26). A webhook sees a task's events in the
+//! order they were stored: a row is claimed only when no earlier row of the
+//! same webhook and task is unfinished.
 //!
 //! # Stores
 //!
@@ -41,6 +44,11 @@ use a2a_protocol_types::events::StreamResponse;
 
 mod memory;
 pub use memory::InMemoryPushOutbox;
+mod quota;
+pub use quota::{
+    OUTBOX_FULL_REASON, OUTBOX_OVERSIZED_REASON, OutboxQuota, is_outbox_full, is_outbox_oversized,
+    outbox_full, outbox_oversized,
+};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod body;
@@ -126,13 +134,28 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// Whether this outbox keeps its rows in this process alone, so that a
     /// delivery owed when the process stops is never made.
     ///
-    /// The default is `false`, as for the store traits: an outbox this crate
-    /// cannot see into is taken to be durable. [`InMemoryPushOutbox`] answers
-    /// `true`, and so does a `SqlitePushOutbox` over `sqlite::memory:`.
+    /// The default is `false`, as for the store traits, which says only that
+    /// the outbox does not know itself to be process-local, not that it is
+    /// durable (ENG-02). [`InMemoryPushOutbox`] answers `true`, and so does a
+    /// `SqlitePushOutbox` over `sqlite::memory:`.
     /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-    /// refuses an outbox that answers `true`.
+    /// reads [`durability`](Self::durability), and refuses an outbox that
+    /// does not answer `Persistent`.
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// Records `deliveries`, in order. A delivery whose `delivery_id` is already
@@ -144,7 +167,19 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// that is not claimed and does not end a turn, or, when there is none,
     /// the new one unless it ends a turn (kept past the bound). Returns how
     /// many were dropped.
+    ///
+    /// An outbox with a [`quota`](Self::quota) refuses a recording that does
+    /// not fit it whole, writing nothing, with [`outbox_full`]'s error.
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize>;
+
+    /// The per-tenant bound this outbox keeps on what it holds (X4-4), if it
+    /// keeps one: past it [`record`](Self::record) and
+    /// [`reserve`](Self::reserve) refuse with [`outbox_full`]'s error.
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuses an outbox that keeps none. The default is `None`.
+    fn quota(&self) -> Option<OutboxQuota> {
+        None
+    }
 
     /// Claims up to `max` rows that are due, not under another owner's lease,
     /// and have no earlier unfinished row of the same tenant, caller, task and
@@ -366,6 +401,8 @@ pub fn jitter() -> u32 {
 mod contract;
 #[cfg(test)]
 mod postgres_tests;
+#[cfg(test)]
+mod sqlite_quota_tests;
 #[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]

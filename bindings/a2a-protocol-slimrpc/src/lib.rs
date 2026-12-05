@@ -198,6 +198,11 @@ pub mod server;
 #[cfg(test)]
 mod test_tracing;
 
+// The build script's RUSTSEC-2026-0620 decision, compiled here so its tests run.
+#[cfg(test)]
+#[path = "../build/rustsec_2026_0620.rs"]
+mod rustsec_2026_0620;
+
 pub use binding::{
     A2A_SERVICE_NAME, SLIMRPC_PROTOCOL_BINDING, SlimName, SlimNameError, slimrpc_address,
     slimrpc_interface,

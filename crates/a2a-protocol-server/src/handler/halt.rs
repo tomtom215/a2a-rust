@@ -25,8 +25,13 @@
 //! state. Writing it from here would also race a send still being admitted,
 //! whose terminal write waits for a processor that does not exist yet.
 //!
-//! A task parked at `input-required` or `auth-required` is not running and
-//! is not cancelled; a send that would continue it is refused like any other.
+//! A task parked at `input-required` or `auth-required` is not running, so
+//! no token reaches it. A send that would continue it is refused like any
+//! other, and on a handler with turn claims the reaper ends it `canceled`,
+//! with the cause `halted`, through the executor's `cancel` hook, as it ends
+//! a parked task whose lease lapsed (`claims::reaper::halted`, X2-7). A
+//! handler without turn claims runs no reaper, and its parked tasks stay
+//! parked, refused, until they are cancelled.
 //!
 //! The race with a send being admitted at the moment of the halt is closed
 //! on both sides. Admission refuses a halted send before it registers the
@@ -51,58 +56,7 @@ use crate::store::StoredHalt;
 pub mod sync;
 pub use sync::DEFAULT_HALT_POLL_INTERVAL;
 
-/// What a halt applies to.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum HaltScope {
-    /// Every tenant, and a server that has none.
-    All,
-    /// One tenant; `""` is a server without tenants.
-    Tenant(String),
-    /// One job of one tenant: the tasks whose lineage root is `root`
-    /// ([`a2a_protocol_types::lineage`], ADR 0034). A task sent without a
-    /// lineage is the root of its own job, named by its `contextId`.
-    ///
-    /// Give one only once every replica sharing the halt store runs 0.16 or
-    /// later: an older one cannot read the row (ADR 0034, amendment 8).
-    Root {
-        /// The job's tenant; `""` is a server without tenants.
-        tenant: String,
-        /// The job's lineage root.
-        root: String,
-    },
-}
-
-impl HaltScope {
-    /// A halt of the job `root` in `tenant`.
-    #[must_use]
-    pub fn root(tenant: impl Into<String>, root: impl Into<String>) -> Self {
-        Self::Root {
-            tenant: tenant.into(),
-            root: root.into(),
-        }
-    }
-
-    /// Whether a halt of this scope stops the tasks of the job `root` in
-    /// `tenant`.
-    fn covers(&self, tenant: &str, root: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Tenant(t) => t == tenant,
-            Self::Root { tenant: t, root: r } => t == tenant && r == root,
-        }
-    }
-
-    /// The audit chain a halt of this scope is recorded in: the tenant's,
-    /// and `""` for [`HaltScope::All`].
-    #[cfg(feature = "audit")]
-    fn chain(&self) -> &str {
-        match self {
-            Self::All => "",
-            Self::Tenant(t) | Self::Root { tenant: t, .. } => t,
-        }
-    }
-}
+pub use crate::store::halt::HaltScope;
 
 /// What [`RequestHandler::halt`] did to the tasks that were running.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,8 +87,21 @@ impl Halts {
             .or_else(|| self.tenants.get(tenant).map(String::as_str))
     }
 
+    /// Whether no halt is in force.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.all.is_none() && self.tenants.is_empty() && self.roots.is_empty()
+    }
+
+    /// Whether a halt in force may cover a task of `tenant`: one of every
+    /// tenant, of `tenant`, or of a job of `tenant`.
+    pub(crate) fn may_cover(&self, tenant: &str) -> bool {
+        self.all.is_some()
+            || self.tenants.contains_key(tenant)
+            || self.roots.keys().any(|(t, _)| t == tenant)
+    }
+
     /// Why a send of the job `root` in `tenant` is refused, if it is.
-    fn reason_for_root(&self, tenant: &str, root: &str) -> Option<&str> {
+    pub(crate) fn reason_for_root(&self, tenant: &str, root: &str) -> Option<&str> {
         self.reason_for(tenant).or_else(|| {
             self.roots
                 .get(&(tenant.to_owned(), root.to_owned()))
@@ -142,7 +109,7 @@ impl Halts {
         })
     }
 
-    fn set(&mut self, scope: &HaltScope, reason: String) {
+    pub(crate) fn set(&mut self, scope: &HaltScope, reason: String) {
         match scope {
             HaltScope::All => self.all = Some(reason),
             HaltScope::Tenant(t) => {
@@ -154,7 +121,7 @@ impl Halts {
         }
     }
 
-    fn clear(&mut self, scope: &HaltScope) -> bool {
+    pub(crate) fn clear(&mut self, scope: &HaltScope) -> bool {
         match scope {
             HaltScope::All => self.all.take().is_some(),
             HaltScope::Tenant(t) => self.tenants.remove(t).is_some(),

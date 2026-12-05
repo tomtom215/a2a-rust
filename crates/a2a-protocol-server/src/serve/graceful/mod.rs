@@ -171,6 +171,34 @@ pub struct ServeReport {
     pub refused: Option<String>,
 }
 
+impl ServeReport {
+    /// `Err` when the server refused to start, its message naming why
+    /// ([`refused`](Self::refused)); `Ok` when it served. A refused start
+    /// then cannot be dropped by a caller that only uses `?`. A caller that
+    /// also wants the drain's counts reads them from the report first.
+    ///
+    /// ```no_run
+    /// # use a2a_protocol_server::dispatch::JsonRpcDispatcher;
+    /// # use a2a_protocol_server::serve::{Server, shutdown_signal};
+    /// # async fn run(server: Server, d: JsonRpcDispatcher) -> std::io::Result<()> {
+    /// server.serve_with_shutdown(d, shutdown_signal()).await.into_result()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// An error of kind [`Other`](std::io::ErrorKind::Other) when
+    /// [`refused`](Self::refused) is set.
+    pub fn into_result(self) -> std::io::Result<()> {
+        self.refused.map_or(Ok(()), |why| {
+            Err(std::io::Error::other(format!(
+                "the server refused to start: {why}"
+            )))
+        })
+    }
+}
+
 /// A bound listener that has not started accepting yet.
 ///
 /// Binding is separated from serving so the caller can learn the address —
@@ -465,3 +493,7 @@ async fn drain(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "report_tests.rs"]
+mod report_tests;

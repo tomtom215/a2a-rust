@@ -31,12 +31,20 @@ pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS idempotency_keys 
 
 /// Takes the key if it is free. `ON CONFLICT DO NOTHING` makes the attempt
 /// atomic: exactly one concurrent claim reports a row inserted.
-pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id) VALUES (?1, ?2, ?3) \
-     ON CONFLICT(key) DO NOTHING";
+/// With the fingerprint of what the send asked for (X4-13; the column is
+/// added by migration 10 and by `from_pool`).
+pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint) \
+     VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING";
 
 /// Reads the holder of a key the claim did not win.
 pub(super) const HOLDER_SQL: &str =
-    "SELECT message_id, task_id FROM idempotency_keys WHERE key = ?1";
+    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = ?1";
+
+/// The statements `crate::store::key_claim` runs for this table.
+pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
+    claim: CLAIM_SQL,
+    holder: HOLDER_SQL,
+};
 
 /// Releases a key, so a send that failed after claiming does not keep it.
 pub(super) const RELEASE_SQL: &str = "DELETE FROM idempotency_keys WHERE key = ?1";

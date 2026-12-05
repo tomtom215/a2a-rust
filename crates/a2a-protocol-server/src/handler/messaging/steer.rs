@@ -96,7 +96,7 @@ impl RequestHandler {
         }
         self.check_size(message, &config)?;
 
-        let key = match self.claim_send_key(message, task_id).await? {
+        let key = match self.claim_send_key(params, task_id).await? {
             SendKey::Absent => None,
             SendKey::Claimed(key) => Some(key),
             SendKey::Replay(earlier) => return self.replayed(*earlier, task_id),

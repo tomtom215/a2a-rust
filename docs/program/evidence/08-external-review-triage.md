@@ -147,14 +147,17 @@ These belong to FND-03.
 
 ## 8. Decisions this triage needs
 
-- **D-1 (503 for a non-idempotent send).** *Decided 2026-11-26: option (b); built in COR-05.* COR-05's Accept keeps any 503 retry-safe; the review and the
+- **D-1 (503 for a non-idempotent send).** *Decided 2026-11-26: option (b); built in COR-05. Revised 2026-11-28 by the maintainer: a definitive refusal must prove the work was not accepted, and no A2A error code or bare 4xx does (`ClientError::proves_not_accepted`, register X2-19). Narrowed the same day
+  on the outside review's question (register X2-23): a `429`, a `503` with `Retry-After` and a `RetryInfo` are
+  retry hints, not proof; only this SDK's typed `NOT_ACCEPTED` mark (`a2a_protocol_types::acceptance`) and its
+  halt and keys refusals prove it. The maintainer may reverse this; the handoff's decision log says so.* COR-05's Accept keeps any 503 retry-safe; the review and the
   gRPC client's own reasoning say a 503 without a typed refusal may follow execution. Options: (a) keep;
   (b) align HTTP with gRPC: a 503 is retry-safe for a non-idempotent send only with `Retry-After` (this
   server's overload refusal carries one, `error/mod.rs` `OVERLOAD_RETRY_AFTER`; its halt does not), else
   ambiguous; (c) only a typed `ErrorInfo`/`RetryInfo` refusal is retry-safe. Recommended: (b), amending
   COR-05's Accept to "a 503 with `Retry-After` and no halt reason is still retried". Sends that carry an
   idempotency key a peer honours stay retryable either way.
-- **D-2 (custom store durability default).** Options: (a) keep "durable unless it says otherwise", add a
+- **D-2 (custom store durability default).** *Decided 2026-11-28 as neither option: ENG-02b/02c, a `durability()` whose default is `Unknown`, which the strict profiles refuse (register X2-17); no custom store stops compiling.* Options: (a) keep "durable unless it says otherwise", add a
   store contract-test kit and report the store's durability as declared in `profile_report`; (b) flip the
   default to process-local (breaking for every custom store; 0.17). Recommended: (a).
 - **D-3 (scope).** EXT-05's durable distributed budget, EXT-16 entirely, EXT-15's DAG/compensation/queues,
@@ -167,4 +170,51 @@ These belong to FND-03.
   the stale save), N-3 (transitive advisory floors), R-ADV-01 (continuation identity; fixed 2026-11-26
   without a package, register X2-1), the parked/recovered-task halt (EXT-06), and EXT-09, -10, -11, -12.
 - **Already open, needed by EXT-02 and EXT-13:** E06 §6 row 12, the nightly evidence gate.
+
+### 8a. D-3 to D-6 in full (2026-11-28)
+
+> **Decided 2026-11-29, each as (a)** (`docs/decisions.md`, *Decisions the maintainer made*): D-3 keeps the
+> exclusions; D-4 keeps measurement first; D-5 adds no second gate taxonomy; D-6 adds N-2 and N-3 only.
+
+Stated because the outside review of 2026-11-28 asked for each one's content, alternatives and
+implications; none is decided, and the work they would gate is not started. Each line says what a
+choice changes in the plan, not how long it takes.
+
+- **D-3, scope.** *What it decides:* whether five clause groups of the 24 EXT packages enter the plan:
+  EXT-05's durable budget account shared by replicas, all of EXT-16 (fleet-wide admission and an
+  inference quota), EXT-15's DAG, compensation and work-queue clauses, EXT-17's multi-region clauses,
+  and EXT-22's policy-filtered peer selection. Each crosses `docs/program/README.md` §7 ("what this plan
+  deliberately leaves out") or §3.3 (the library does not choose peers by policy). *Options:* (a) keep
+  the exclusions and adopt only the clauses that do not cross them (recommended); (b) admit one or more
+  groups, each as a new package, which reverses a §7 line and, for EXT-05 and EXT-16, needs S3 (the
+  cross-replica budget account) decided first; (c) admit all. *Implications:* (a) changes nothing built
+  and leaves S3 open; (b) or (c) makes the SDK own fleet-wide state it does not own today (a shared
+  budget ledger, an admission service), with a new store contract and its failure modes, and moves the
+  crate toward the runtime §3 principle 3 rules out.
+- **D-4, EXT-18's "meet approved target sheet".** *What it decides:* whether the performance package must
+  meet the target sheet's thresholds, or only measure against them. *Options:* (a) drop the clause:
+  DEC-03 stands, every threshold stays PROPOSED until first measured (recommended); (b) adopt it: each
+  threshold becomes an acceptance condition. *Implications:* (b) makes a PRF package fail on a number no
+  one has measured yet, and conflicts with DEC-03 as decided 2026-11-25; (a) keeps measurement first.
+- **D-5, the review's G0 to G5 gates.** *What it decides:* whether a second release-gate taxonomy is added
+  beside each package's `release` field and `docs/readiness-bar.md`. *Options:* (a) do not add it, and
+  carry EXT-02's blocking rules (a skipped mandatory job blocks, waivers expire with an owner) into FND-09
+  and the readiness bar (recommended); (b) adopt G0 to G5 and map every package to a gate. *Implications:*
+  (b) gives two sources for "what blocks a release", the duplication ENG-05 and ENG-06 remove; (a) needs
+  E06 §6 row 12 (the nightly evidence gate) for EXT-02's blocking half.
+- **D-6, packages for items no package holds.** *What it decides:* whether to add packages for N-2
+  (compare-and-set on the stale save), N-3 (transitive advisory floors), R-ADV-01 (continuation
+  identity), the halt of parked and recovered tasks (EXT-06), and EXT-09 to EXT-12. *State since this
+  triage:* R-ADV-01 was fixed without a package (register X2-1, 2026-11-26), and the parked-task half of
+  EXT-06 was built as X2-7 (2026-11-28: a halt ends the parked tasks it covers, through the reaper;
+  whether it reaches a task recovered from a dead replica is not verified). Left:
+  N-2, N-3, EXT-06's actor, tenant, policy and expiry binding of an approval, and EXT-09 (sandboxed
+  execution, which crosses §3 principle 3), EXT-10, EXT-11 (erasure workflow over the existing
+  primitives) and EXT-12 (a durable audit spool, out of COR-01's scope). *Options:* (a) add packages for
+  N-2 and N-3 only, the two that are correctness and supply-chain defects; (b) also add EXT-10 to EXT-12;
+  (c) add all, EXT-09 included. *Implications:* N-2 touches every `TaskStore` implementation (a new
+  conditional write); N-3 changes `scripts/check_advisory_floors.py` and may raise dependency floors,
+  which is a compatibility decision for downstream resolution; EXT-09 would need its own principle-3
+  decision first. No recommendation was recorded for D-6; this triage's reading is (a).
+
 - **The maintainer's acts:** enabling the `protect-main` ruleset and a `v*` tag ruleset (GOV-01).

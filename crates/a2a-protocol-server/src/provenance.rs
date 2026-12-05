@@ -133,28 +133,6 @@ impl Outbound {
         }
     }
 
-    /// Signs what `SendMessage` returns: a stream frame by frame as it is
-    /// read, a blocking answer now.
-    ///
-    /// # Errors
-    ///
-    /// As [`sign_event`](Self::sign_event).
-    pub fn sign_sent(
-        &self,
-        sent: crate::handler::SendMessageResult,
-    ) -> crate::error::ServerResult<crate::handler::SendMessageResult> {
-        use crate::handler::SendMessageResult;
-        Ok(match sent {
-            SendMessageResult::Stream(reader) => {
-                SendMessageResult::Stream(reader.with_outbound(self.clone()))
-            }
-            SendMessageResult::Response(mut response) => {
-                self.sign_response(&mut response)?;
-                SendMessageResult::Response(response)
-            }
-        })
-    }
-
     #[cfg(feature = "signing")]
     fn sign<C: a2a_protocol_types::provenance::Content>(&self, content: &mut C) -> A2aResult<()> {
         use a2a_protocol_types::provenance::{provenance_of, sign_content};

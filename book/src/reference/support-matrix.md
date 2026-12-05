@@ -13,7 +13,7 @@ so it can be checked again. Where something is outside the guarantee, this page 
 | Product | Version | Status | Source |
 |---|---|---|---|
 | `a2a-protocol-types`, `a2a-protocol-client`, `a2a-protocol-server`, `a2a-protocol-sdk` | 0.16.0 | Supported, under `STABILITY.md`'s guarantee | each crate's `Cargo.toml` |
-| `a2a-protocol-discovery` (mDNS discovery) | 0.16.0 | **Not published** (`publish = false`); two of its macOS tests failed on `main` on 2026-11-13 and the cause was not found (register row `CI1`, open) | `crates/a2a-protocol-discovery/Cargo.toml` |
+| `a2a-protocol-discovery` (mDNS discovery) | 0.16.0 | **Not published** (`publish = false`); two of its macOS tests failed on `main` on 2026-11-13; the row was closed on 2026-11-26 because they did not recur, and the cause was not found (register row `CI1`, COR-12) | `crates/a2a-protocol-discovery/Cargo.toml` |
 | `a2a-protocol-slimrpc` (SLIMRPC binding) | 0.7.0 | **Preview.** Versioned on its own and outside the stability guarantee; publishable, never yet published | `bindings/a2a-protocol-slimrpc/Cargo.toml`, `STABILITY.md` §6 |
 | `a2a` CLI (`tools/a2a-cli`) | 0.16.0 | **Preview.** Not a published crate; release binaries are built only when the maintainer sets `PUBLISH_CLI_BINARIES` | `tools/a2a-cli/Cargo.toml`, `packaging/README.md` |
 | Examples, benchmarks, `tck/`, `itk/`, `book-tests/` | — | Not products | `STABILITY.md` §6 |
@@ -34,7 +34,7 @@ so it can be checked again. Where something is outside the guarantee, this page 
 | | Value | Source |
 |---|---|---|
 | Minimum supported Rust version | 1.94 | workspace `Cargo.toml` (`rust-version`) |
-| CI test matrix | `stable` and `1.94`, each on Linux, macOS and Windows | `.github/workflows/ci.yml`, job `test` |
+| CI test matrix | `stable` on Linux, macOS and Windows; `1.94` on Linux | `.github/workflows/ci.yml`, job `test` (its matrix excludes `1.94` on macOS and Windows) |
 | Edition | 2024 | workspace `Cargo.toml` |
 
 The minimum supported Rust version is raised only in a minor release, for a reason the release notes give

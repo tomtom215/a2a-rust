@@ -291,9 +291,11 @@ impl Matrix {
 #[cfg(test)]
 mod tests;
 
+pub mod card_url;
 pub mod counter;
 pub mod endpoints;
 pub mod sweep;
+pub mod telemetry;
 
 pub use counter::CounterOutcome;
 pub use endpoints::{Endpoints, interfaces};

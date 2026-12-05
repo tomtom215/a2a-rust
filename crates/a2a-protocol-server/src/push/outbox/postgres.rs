@@ -29,42 +29,10 @@ use crate::store::pg_retry;
 
 mod record;
 use record::Reserve;
-
-const SCHEMA: [&str; 9] = [
-    "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
-        seq         BIGSERIAL   PRIMARY KEY,
-        delivery_id TEXT        NOT NULL UNIQUE,
-        tenant      TEXT        NOT NULL,
-        caller      TEXT,
-        task_id     TEXT        NOT NULL,
-        config_id   TEXT        NOT NULL,
-        event       TEXT        NOT NULL,
-        ends_turn   BOOLEAN     NOT NULL,
-        attempts    INTEGER     NOT NULL DEFAULT 0,
-        recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        due_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-        owner       TEXT,
-        lease_until TIMESTAMPTZ,
-        armed       BOOLEAN     NOT NULL DEFAULT TRUE,
-        reservation TEXT,
-        log_seq     BIGINT,
-        hold_until  TIMESTAMPTZ
-    )",
-    // A table an earlier build created has none of the two-phase columns
-    // (audit H14); rows it holds are armed.
-    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS armed BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS reservation TEXT",
-    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS log_seq BIGINT",
-    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS hold_until TIMESTAMPTZ",
-    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_reservation
-        ON a2a_push_outbox (reservation) WHERE reservation IS NOT NULL",
-    // What `held` looks for, without reading a backlog of armed rows.
-    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_unarmed
-        ON a2a_push_outbox (hold_until) WHERE NOT armed",
-    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
-        ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
-    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_due ON a2a_push_outbox (due_at)",
-];
+#[cfg(test)]
+pub(super) use record::USAGE_READ;
+mod schema;
+use schema::SCHEMA;
 
 /// A [`PushOutbox`] in a PostgreSQL database; see the module documentation.
 #[derive(Clone)]
@@ -72,6 +40,7 @@ pub struct PostgresPushOutbox {
     pub(super) pool: PgPool,
     body: Body,
     metrics: Arc<dyn Metrics>,
+    quota: Option<super::OutboxQuota>,
 }
 
 impl std::fmt::Debug for PostgresPushOutbox {
@@ -105,7 +74,9 @@ impl PostgresPushOutbox {
         Self::from_pool(pool).await
     }
 
-    /// The outbox on `pool`, creating its table. The pool should have the
+    /// The outbox on `pool`, creating its table, keeping
+    /// [`OutboxQuota::default`](super::OutboxQuota) per tenant unless told
+    /// otherwise ([`with_quota`](Self::with_quota)). The pool should have the
     /// task stores' options (`pg_retry::pool_options`), as
     /// [`new`](Self::new)'s does, or a ping before every statement.
     ///
@@ -118,6 +89,7 @@ impl PostgresPushOutbox {
             pool,
             body: Body::default(),
             metrics: Arc::new(NoopMetrics),
+            quota: Some(super::OutboxQuota::default()),
         })
     }
 
@@ -224,20 +196,39 @@ impl PostgresPushOutbox {
             let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
             bodies.push(self.body.encode(&d.event, &ctx).await?);
         }
-        pg_retry::checked(async {
+        let recorded = pg_retry::checked(async {
             let mut tx = self.pool.begin().await?;
-            let dropped =
-                Self::record_in(&mut tx, &deliveries, &bodies, per_webhook, reserve.as_ref())
-                    .await?;
-            tx.commit().await?;
-            Ok::<_, sqlx::Error>(dropped)
+            let recorded = Self::record_in(
+                &mut tx,
+                &deliveries,
+                &bodies,
+                per_webhook,
+                reserve.as_ref(),
+                self.quota,
+            )
+            .await?;
+            // Past the quota `tx` drops, rolled back: nothing is kept.
+            if recorded.is_ok() {
+                tx.commit().await?;
+            }
+            Ok::<_, sqlx::Error>(recorded)
         })
         .await
-        .map_err(|e| to_a2a_error(&e))
+        .map_err(|e| to_a2a_error(&e))?;
+        recorded.map_err(|(tenant, verdict)| super::quota::refusal_for(&tenant, verdict))
     }
 }
 
 impl PushOutbox for PostgresPushOutbox {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
+    fn quota(&self) -> Option<super::OutboxQuota> {
+        self.quota
+    }
+
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
         Box::pin(self.insert(deliveries, per_webhook, None))
     }

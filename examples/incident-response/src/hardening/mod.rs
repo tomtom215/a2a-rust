@@ -154,16 +154,64 @@ async fn bind() -> (tokio::net::TcpListener, String) {
     (listener, format!("http://{addr}"))
 }
 
-/// Serves `handler` over JSON-RPC on `listener` for the life of the process.
-fn serve(listener: tokio::net::TcpListener, handler: Arc<RequestHandler>) {
+/// Serves `handler` over JSON-RPC on `listener` until the [`Served`] it
+/// returns is stopped or dropped.
+fn serve(listener: tokio::net::TcpListener, handler: Arc<RequestHandler>) -> Served {
     let dispatcher = Arc::new(a2a_protocol_server::dispatch::JsonRpcDispatcher::new(
         handler,
     ));
-    tokio::spawn(async move {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
         let _ = a2a_protocol_server::serve::Server::from_listener(listener)
-            .serve_with_shutdown(dispatcher, std::future::pending())
+            .serve_with_shutdown(dispatcher, async {
+                let _ = stopped.await;
+            })
             .await;
     });
+    Served { _stop: stop, task }
+}
+
+/// A check's server, served until this is dropped.
+///
+/// Each check used to serve for ever, so its handler, and the claim reaper
+/// that lives as long as the handler, outlived the check: after the SQLite
+/// checks removed their temporary file, a handler of theirs logged
+/// `claims::reaper ... unable to open database file` every 15 s for as long
+/// as the demo ran. Dropped, this stops the server, the server drops its
+/// handler, and the reaper ends on its next look.
+///
+/// Dropped, the server is told to stop and is not waited for. A check that
+/// needs it gone (a restart, or a database file removed after it) calls
+/// [`stop`](Self::stop), which waits until the server's task has ended and
+/// with it the handler it served.
+#[must_use = "the server stops when this is dropped"]
+struct Served {
+    _stop: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Served {
+    /// How long [`stop`](Self::stop) waits for the server to end.
+    const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// Stops the server and waits until it has ended: an error naming the
+    /// server when it does not end within [`STOP_WITHIN`](Self::STOP_WITHIN).
+    #[cfg_attr(
+        not(any(feature = "sqlite", feature = "postgres")),
+        allow(dead_code, reason = "only the durability checks restart a server")
+    )]
+    async fn stop(self, name: &str) -> Result<(), String> {
+        let Self { _stop, task } = self;
+        drop(_stop);
+        match tokio::time::timeout(Self::STOP_WITHIN, task).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(format!("{name}: the server's task failed: {e}")),
+            Err(_) => Err(format!(
+                "{name}: the server did not stop within {:?}",
+                Self::STOP_WITHIN
+            )),
+        }
+    }
 }
 
 /// `true` when the server refused, rather than the example failing to reach it.

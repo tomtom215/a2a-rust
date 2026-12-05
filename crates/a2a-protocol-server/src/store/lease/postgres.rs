@@ -21,84 +21,26 @@ use sqlx::postgres::PgPool;
 
 use super::{LapsedLeases, LeaseStore};
 
-const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_leases (
-    tenant       TEXT NOT NULL,
-    task_id      TEXT NOT NULL,
-    ttl_ms       BIGINT NOT NULL,
-    deadline_ms  BIGINT NOT NULL,
-    PRIMARY KEY (tenant, task_id)
-)";
+mod sql;
 
-/// The database's clock in whole milliseconds since the Unix epoch.
-macro_rules! now_ms {
-    () => {
-        "floor(extract(epoch from now()) * 1000)::bigint"
-    };
-}
-
-/// The deadline of a lease of `$ttl` milliseconds starting now, on the
-/// database's clock, saturating at `i64::MAX` as the in-process arithmetic
-/// does, so that an absurd time to live is a lease that does not lapse and
-/// not an overflow error.
-macro_rules! deadline_after {
-    ($ttl:expr) => {
-        concat!(
-            now_ms!(),
-            " + LEAST(",
-            $ttl,
-            ", 9223372036854775807 - ",
-            now_ms!(),
-            ")"
-        )
-    };
-}
-
-const GRANT_SQL: &str = concat!(
-    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms)
-    VALUES ($1, $2, $3, ",
-    deadline_after!("$3::bigint"),
-    ")
-    ON CONFLICT (tenant, task_id) DO UPDATE
-    SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms"
-);
-
-const RENEW_SQL: &str = concat!(
-    "UPDATE a2a_leases SET deadline_ms = ",
-    deadline_after!("ttl_ms"),
-    "
-    WHERE tenant = $1 AND task_id = $2"
-);
-
-/// Whether the deadline has passed: it holds through its own millisecond,
-/// as [`deadline_lapsed`](super::deadline_lapsed) does.
-const LAPSED_SQL: &str = concat!(
-    "SELECT ",
-    now_ms!(),
-    " > deadline_ms FROM a2a_leases WHERE tenant = $1 AND task_id = $2"
-);
-
-/// Whether each of a list of leases has lapsed, in one statement
-/// (`LeaseStore::lapsed_many`); a lease that is gone has no row.
-const LAPSED_MANY_SQL: &str = concat!(
-    "SELECT l.tenant, l.task_id, ",
-    now_ms!(),
-    " > l.deadline_ms FROM a2a_leases l
-    JOIN unnest($1::text[], $2::text[]) AS k(tenant, task_id)
-      ON l.tenant = k.tenant AND l.task_id = k.task_id"
-);
-
-/// Leases whose deadline passed more than `$1` milliseconds ago, on the
-/// database's clock (`LeaseStore::sweep`).
-const SWEEP_SQL: &str = concat!(
-    "DELETE FROM a2a_leases WHERE deadline_ms < ",
-    now_ms!(),
-    " - $1"
-);
+use sql::{
+    ADD_EXPIRED_SQL, ADD_GENERATION_SQL, ADD_KEY_VERSION_SQL, CLAIMS_HERE_SQL,
+    CREATE_GENERATION_SEQUENCE_SQL, CREATE_INDEX_SQL, CREATE_PRE_PARTITION_INDEX_SQL,
+    CREATE_TABLE_SQL, EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL, LAPSED_AFTER_SQL,
+    LAPSED_HEAD_SQL, LAPSED_MANY_SQL, LAPSED_SQL, PRE_PARTITION_SQL, RELEASE_FENCED_SQL,
+    RELEASE_LAPSED_SQL, RENEW_SQL, SWEEP_SQL,
+};
 
 /// Leases in a PostgreSQL table, `a2a_leases`, created if absent.
 #[derive(Debug, Clone)]
 pub struct PostgresLeaseStore {
     pool: PgPool,
+    /// Whether the schema keeps turn claims, read once: grants are fenced
+    /// by the turn's claim only where they are.
+    claims_here: std::sync::Arc<tokio::sync::OnceCell<bool>>,
+    /// The identity of the claims this database keeps, read when opened
+    /// (`claim::authority`); `None` where it keeps none.
+    claim_authority: Option<std::sync::Arc<str>>,
 }
 
 impl PostgresLeaseStore {
@@ -109,10 +51,51 @@ impl PostgresLeaseStore {
     ///
     /// [`A2aError::internal`] if the table cannot be created.
     pub async fn from_pool(pool: PgPool) -> A2aResult<Self> {
-        crate::store::pg_schema::apply(&pool, &[CREATE_TABLE_SQL])
+        crate::store::pg_schema::apply(
+            &pool,
+            &[
+                CREATE_TABLE_SQL,
+                ADD_EXPIRED_SQL,
+                ADD_KEY_VERSION_SQL,
+                ADD_GENERATION_SQL,
+                CREATE_GENERATION_SEQUENCE_SQL,
+                CREATE_INDEX_SQL,
+                CREATE_PRE_PARTITION_INDEX_SQL,
+            ],
+        )
+        .await
+        .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
+        let here = crate::store::pg_retry::checked(
+            sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL).fetch_one(&pool),
+        )
+        .await
+        .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
+        let claim_authority = crate::store::claim::authority::pg_read(&pool)
             .await
             .map_err(|e| A2aError::internal(format!("lease store migrate: {e}")))?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            claims_here: std::sync::Arc::new(tokio::sync::OnceCell::new_with(here.then_some(true))),
+            claim_authority,
+        })
+    }
+
+    /// The claim token a grant made now is fenced by: the turn's
+    /// (`claim::current_fence`), when this schema keeps the claims.
+    async fn grant_fence(&self) -> A2aResult<Option<String>> {
+        let Some(token) = crate::store::claim::current_fence() else {
+            return Ok(None);
+        };
+        let here = self
+            .claims_here
+            .get_or_try_init(|| {
+                crate::store::pg_retry::checked(
+                    sqlx::query_scalar::<_, bool>(CLAIMS_HERE_SQL).fetch_one(&self.pool),
+                )
+            })
+            .await
+            .map_err(|e| failed("grant", &e))?;
+        Ok(here.then_some(token))
     }
 }
 
@@ -121,26 +104,102 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 }
 
 impl LeaseStore for PostgresLeaseStore {
+    fn serves_the_reaper(&self) -> bool {
+        true
+    }
+
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
+    fn fences_grants(&self) -> bool {
+        true
+    }
+
+    /// The identity beside the claims in this database, read when opened.
+    fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
+        self.claim_authority.clone()
+    }
+
     fn grant<'a>(
         &'a self,
         tenant: &'a str,
         task: &'a str,
         ttl_ms: i64,
-        _deadline_ms: i64,
+        deadline_ms: i64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.grant_fenced(tenant, task, ttl_ms, deadline_ms).await?;
+            Ok(())
+        })
+    }
+
+    fn grant_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        _deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
         Box::pin(async move {
             // Checked, not retried: a second run after a renewal landed would set
             // the deadline back over it.
-            crate::store::pg_retry::checked(
-                sqlx::query(GRANT_SQL)
+            let granted: Option<i64> = match self.grant_fence().await? {
+                Some(token) => {
+                    crate::store::pg_retry::checked(
+                        sqlx::query_scalar(GRANT_CLAIMED_SQL)
+                            .bind(tenant)
+                            .bind(task)
+                            .bind(ttl_ms)
+                            .bind(token)
+                            .fetch_optional(&self.pool),
+                    )
+                    .await
+                }
+                None => {
+                    crate::store::pg_retry::checked(
+                        sqlx::query_scalar(GRANT_SQL)
+                            .bind(tenant)
+                            .bind(task)
+                            .bind(ttl_ms)
+                            .fetch_optional(&self.pool),
+                    )
+                    .await
+                }
+            }
+            .map_err(|e| failed("grant", &e))?;
+            // No row: the turn's claim was taken over (FUP-05).
+            let Some(generation) = granted else {
+                return Err(crate::store::claim::ClaimLost::new(
+                    a2a_protocol_types::task::TaskId::new(task),
+                )
+                .into());
+            };
+            Ok(Some(u64::try_from(generation).unwrap_or(0)))
+        })
+    }
+
+    fn release_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            // Retried: a second run deletes nothing the first did not. Its
+            // answer can then be `false` for a row the first deleted; the
+            // watcher that calls this does not read it.
+            let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                sqlx::query(RELEASE_FENCED_SQL)
                     .bind(tenant)
                     .bind(task)
-                    .bind(ttl_ms)
-                    .execute(&self.pool),
-            )
+                    .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                    .execute(&self.pool)
+            })
             .await
-            .map_err(|e| failed("grant", &e))?;
-            Ok(())
+            .map_err(|e| failed("release", &e))?;
+            Ok(done.rows_affected() > 0)
         })
     }
 
@@ -264,6 +323,135 @@ impl LeaseStore for PostgresLeaseStore {
             .await
             .map_err(|e| failed("sweep", &e))?;
             Ok(done.rows_affected())
+        })
+    }
+
+    fn expire<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            // Retried: marking the same deadline again changes nothing.
+            let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                sqlx::query(EXPIRE_SQL)
+                    .bind(tenant)
+                    .bind(task)
+                    .bind(deadline_ms)
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(|e| failed("expire", &e))?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn pre_partition_leases(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+        Box::pin(async move {
+            // Retried: a read.
+            let (count,): (i64,) =
+                crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                    sqlx::query_as(PRE_PARTITION_SQL).fetch_one(&self.pool)
+                })
+                .await
+                .map_err(|e| failed("read", &e))?;
+            Ok(Some(u64::try_from(count).unwrap_or(0)))
+        })
+    }
+
+    fn lapsed_leases<'a>(
+        &'a self,
+        now_ms: i64,
+        after: Option<&'a super::LapsedLease>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<super::LapsedLease>>> + Send + 'a>> {
+        let listed = self.lapsed_grants(now_ms, after, limit);
+        Box::pin(async move { Ok(listed.await?.into_iter().map(|(l, _)| l).collect()) })
+    }
+
+    fn lapsed_grants<'a>(
+        &'a self,
+        _now_ms: i64,
+        after: Option<&'a super::LapsedLease>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<super::LapsedGrants>> + Send + 'a>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        Box::pin(async move {
+            // Retried: a read.
+            let read = match after {
+                None => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(LAPSED_HEAD_SQL)
+                            .bind(limit)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+                Some(after) => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(LAPSED_AFTER_SQL)
+                            .bind(after.deadline_ms)
+                            .bind(after.tenant.as_str())
+                            .bind(after.task_id.as_str())
+                            .bind(limit)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+            };
+            let rows: Vec<(String, String, i64, i64)> = read.map_err(|e| failed("read", &e))?;
+            Ok(super::lapsed_rows(rows))
+        })
+    }
+
+    fn expire_grant<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            // Retried: marking the same grant again changes nothing.
+            let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                sqlx::query(EXPIRE_GRANT_SQL)
+                    .bind(tenant)
+                    .bind(task)
+                    .bind(deadline_ms)
+                    .bind(i64::try_from(generation).unwrap_or(i64::MAX))
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(|e| failed("expire", &e))?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn release_lapsed<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        deadline_ms: i64,
+        generation: Option<u64>,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let generation = generation.map(|g| i64::try_from(g).unwrap_or(i64::MAX));
+        Box::pin(async move {
+            // Checked, not retried: a second run could not delete a later
+            // grant, but would answer `false` for a row the first deleted.
+            let done = crate::store::pg_retry::checked(
+                sqlx::query(RELEASE_LAPSED_SQL)
+                    .bind(tenant)
+                    .bind(task)
+                    .bind(deadline_ms)
+                    .bind(generation)
+                    .execute(&self.pool),
+            )
+            .await
+            .map_err(|e| failed("release", &e))?;
+            Ok(done.rows_affected() > 0)
         })
     }
 }

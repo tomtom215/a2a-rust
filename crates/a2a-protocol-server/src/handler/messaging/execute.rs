@@ -17,9 +17,8 @@ use std::time::Duration;
 use super::super::turn_slots::TurnSlots;
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, error_class, set_class};
-use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
-use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
+use a2a_protocol_types::failure::{FailureClass, error_class};
+use a2a_protocol_types::task::{TaskId, TaskStatus};
 use tokio::task::JoinHandle;
 
 use crate::executor::AgentExecutor;
@@ -35,6 +34,8 @@ mod run_timer;
 use run_timer::{RunTimer, run_outcome};
 
 use super::super::claims::TurnClaim;
+use super::super::event_processing::watched::ExecutorRun;
+pub use super::super::event_processing::watched::WatchedExecutor;
 use super::super::{CancellationEntry, ExecutorTurn, RequestHandler};
 
 /// The handler's cancellation-token map, as the spawned task holds it.
@@ -103,9 +104,6 @@ pub struct DeferredExecutor {
     tracker: tokio_util::task::TaskTracker,
 }
 
-/// The executor's whole run, as [`RequestHandler::executor_future`] builds it.
-type ExecutorRun = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
-
 impl DeferredExecutor {
     /// Spawns the executor on the handler's tracker, as
     /// [`RequestHandler::spawn_executor`] does.
@@ -130,88 +128,6 @@ impl Drop for DeferredExecutor {
             if let Some(handle) = super::drop_spawn::runtime() {
                 drop(self.tracker.spawn_on(run, &handle));
             }
-        }
-    }
-}
-
-/// An executor as the sync collector watches it: resolves once the executor
-/// has ended, to `true` when it returned and `false` when it panicked or was
-/// aborted.
-pub enum WatchedExecutor {
-    /// Polled from the watcher's own task; `None` once it has ended.
-    Inline(Option<ExecutorRun>),
-    /// Running on a task of its own; `None` once it has ended.
-    Spawned(Option<JoinHandle<()>>),
-}
-
-impl std::future::Future for WatchedExecutor {
-    type Output = bool;
-
-    fn poll(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<bool> {
-        use std::task::Poll;
-        match &mut *self {
-            Self::Inline(slot) => {
-                let Some(run) = slot.as_mut() else {
-                    return Poll::Ready(true);
-                };
-                // `AssertUnwindSafe`: after a panic the future is never polled
-                // again — it is dropped right here, which is what tokio does
-                // with a panicked task, and what releases the executor's
-                // `CleanupGuard`. Nothing observes its state in between.
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run.as_mut().poll(cx)
-                })) {
-                    Ok(Poll::Pending) => Poll::Pending,
-                    Ok(Poll::Ready(())) => {
-                        *slot = None;
-                        Poll::Ready(true)
-                    }
-                    Err(_panic) => {
-                        *slot = None;
-                        Poll::Ready(false)
-                    }
-                }
-            }
-            Self::Spawned(slot) => {
-                let Some(handle) = slot.as_mut() else {
-                    return Poll::Ready(true);
-                };
-                match std::pin::Pin::new(handle).poll(cx) {
-                    Poll::Pending => Poll::Pending,
-                    Poll::Ready(joined) => {
-                        *slot = None;
-                        Poll::Ready(joined.is_ok())
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl WatchedExecutor {
-    /// Waits up to `wait` for the executor to end: `Some(true)` when it
-    /// returned, `Some(false)` when it panicked or was aborted, `None` when it
-    /// is still running.
-    ///
-    /// For a reader whose queue has closed. The queue closes inside the
-    /// executor's own cleanup, which runs before its task ends — and when the
-    /// executor panics, as the unwind drops its future. A reader that stops
-    /// on the closed queue has therefore not yet been told how the executor
-    /// ended, and for a panic nothing else will tell it (audit NEW-d-1).
-    pub async fn ended_within(&mut self, wait: std::time::Duration) -> Option<bool> {
-        tokio::time::timeout(wait, self).await.ok()
-    }
-
-    /// Runs an inline executor to its end. A blocking send answers as soon
-    /// as the task is terminal or interrupted, which can be before the
-    /// executor returns; its cleanup still has to run. A spawned executor
-    /// ends on its own task.
-    pub async fn finish(self) {
-        if let Self::Inline(Some(run)) = self {
-            run.await;
         }
     }
 }
@@ -459,21 +375,13 @@ pub(super) fn failure_status(
     error: &A2aError,
     class: FailureClass,
 ) -> TaskStatus {
-    let mut status = TaskStatus::with_timestamp(TaskState::Failed);
-    let mut note = Message::new(
-        MessageId::new(uuid::Uuid::new_v4().to_string()),
-        MessageRole::Agent,
-        vec![Part::text(error.to_string())],
+    // An executor that classified for itself emits its own terminal status
+    // and never reaches here.
+    crate::handler::event_processing::end_status::failed_status(
+        &crate::handler::event_processing::end_status::FailReason::Executor { error, class },
+        &ctx.task_id,
+        &ctx.context_id,
     )
-    .with_task_id(ctx.task_id.clone())
-    .with_context_id(ctx.context_id.clone());
-    // The class rides the status message beside the prose, so a caller can
-    // branch on a value instead of matching English. An executor that
-    // classified for itself emits its own terminal status and never reaches
-    // here.
-    set_class(&mut note, class);
-    status.message = Some(note);
-    status
 }
 
 #[cfg(test)]

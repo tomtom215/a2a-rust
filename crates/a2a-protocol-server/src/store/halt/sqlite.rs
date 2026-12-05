@@ -12,8 +12,8 @@ use std::pin::Pin;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;
 
+use super::HaltScope;
 use super::{HaltStore, StoredHalt, from_row, scope_key};
-use crate::handler::HaltScope;
 
 const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_halts (
     scope      TEXT PRIMARY KEY,
@@ -67,6 +67,15 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 }
 
 impl HaltStore for SqliteHaltStore {
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }

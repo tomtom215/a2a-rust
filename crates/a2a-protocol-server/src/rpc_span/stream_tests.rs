@@ -6,6 +6,8 @@
 //! the end time `tracing-opentelemetry` exports — is then too.
 
 use std::sync::Mutex;
+
+use crate::RequestHandler;
 use std::time::Instant;
 
 use a2a_protocol_types::error::A2aError;

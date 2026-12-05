@@ -16,8 +16,8 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::{PgListener, PgPool};
 use tokio::sync::broadcast;
 
+use super::HaltScope;
 use super::{HaltSignal, HaltStore, SIGNAL_CAPACITY, StoredHalt, from_row, scope_key};
-use crate::handler::HaltScope;
 
 /// The channel a halt write or removal is announced on.
 const HALTS_CHANNEL: &str = "a2a_halts";
@@ -234,6 +234,11 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 }
 
 impl HaltStore for PostgresHaltStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn load(&self) -> Pin<Box<dyn Future<Output = A2aResult<Vec<StoredHalt>>> + Send + '_>> {
         Box::pin(async move {
             let rows: Vec<(String, String, String, i64)> =

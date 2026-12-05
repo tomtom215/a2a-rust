@@ -341,7 +341,17 @@ let child = Delegation::start_leased(worker, params, Duration::from_secs(30)).aw
 # }
 ```
 
-The agent side, sharing one store across replicas:
+The agent side, sharing one store across replicas. Open the lease store on
+the task store's database (here its pool), after the task store: a grant made
+during a turn then checks, in the statement that grants it, that the turn
+still holds its claim on the task, so a send that lost its task to another
+replica cannot replace that replica's lease. Each database that keeps turn
+claims has an identity, written once when a task store first opens it;
+`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
+store unless it names the same identity as the handler's claims
+(`LeaseStore::claim_authority`, `TurnClaimStore::authority`). A claims table in
+the lease store's own database is not enough: two databases set up apart each
+have one.
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
@@ -366,6 +376,21 @@ grant. One that does refuses a time to live under 1 second, or over its
 `with_max_lease_ttl` (an hour by default), with `InvalidParams`, and starts no
 child. `detach()` stops the renewals too: a detached leased child stops
 once its lease lapses.
+
+A child parked at `input-required` or `auth-required` has no running turn
+to stop. On an agent with turn claims (the SQL task stores' own, or
+`with_turn_claims`), the claim reaper cancels it once its lease has lapsed,
+at its next look (one claim time to live, 15 seconds by default), with the
+cause `lease-lapsed`, through the executor's `cancel` hook. A renewal that
+reaches the agent before the reaper commits to the cancel keeps the child; one
+that arrives after is refused, so `renew_lease` does not report a lease the
+child no longer has. The SDK does not promise the hook runs once: if the
+replica ending the child dies, or loses the task's claim, while the hook runs,
+another replica runs it again, so make it idempotent, as a repeated
+`CancelTask` already requires. Without turn claims a parked child waits for
+its parent, a `CancelTask`, or a retention policy's `parked_max_age`
+([ADR 0020](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0020-delegation-lease.md),
+amendments of 2026-11-26 and 2026-11-27).
 
 Whose clock decides: `PostgresLeaseStore` takes a lease's deadline from the
 database's `now()` for the grant and for every renewal, and asks the database
@@ -412,10 +437,20 @@ left and spent, under `a2a-rust.com/budget` in its `metadata`. When the
 update that settles the child reports its spend, the parent is charged that
 in place of the reservation. Any other ending (a lost stream, a cancel, a
 detached or dropped handle) refunds nothing. If `start_budgeted` itself fails,
-the reservation goes back to the parent only when the error shows the agent
-refused the send (an A2A error, an HTTP error status, an authentication
-challenge or an unusable endpoint); after a transport error or a timeout a
-child may be running, and the reservation is kept as spent. Pass `Some(ttl)` as
+the reservation goes back to the parent only when the error proves the send
+was not accepted (`ClientError::proves_not_accepted`): the client refused it
+before sending (an unusable endpoint, an open circuit, a message with no
+parts), or the answer says on the wire that it was refused before any work
+(this SDK's `NOT_ACCEPTED` mark, its typed halt or keys refusal). A retry
+hint alone (`429`, a `503` naming a delay, a `RetryInfo` delay) is not
+proof. Those wire refusals are the peer's word; a client built with
+`ClientBuilder::with_refusal_trust(RefusalTrust::LocalOnly)` trusts only its
+own, and keeps the reservation after any refusal from a peer. After any
+other error a child may be running, and the reservation
+is kept as spent: a gateway can answer `400` or `403` after forwarding the
+send, and a peer can answer with any A2A error code after it stored the task
+(the official Python `a2a-sdk` returns whatever its executor raised, under
+its code). A journal record is settled `not_started` on the same proof only. Pass `Some(ttl)` as
 the last argument to grant a lease as well.
 
 The SDK's tool loop charges each model reply's reported token usage to the

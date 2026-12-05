@@ -161,7 +161,7 @@ pub use client::A2aClient;
 pub use config::{ClientConfig, GrpcBareAddressScheme};
 pub use credential_preflight::CredentialPreflight;
 pub use discovery::resolve_agent_card;
-pub use error::{ClientError, ClientResult};
+pub use error::{ClientError, ClientResult, RefusalTrust};
 pub use interceptor::{CallInterceptor, ClientRequest, ClientResponse, InterceptorChain};
 pub use message_id::new_message_id;
 pub use origin::OriginSnapshot;

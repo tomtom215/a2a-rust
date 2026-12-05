@@ -1,0 +1,582 @@
+{
+ "sha": "c9e078986466178bbde8bbe2e4b0edf023b462fe",
+ "since": "2026-01-01",
+ "max_files_for_pairs": 12,
+ "commits": 2780,
+ "fix_linked_commits": 276,
+ "excluded_from_pairs": {
+  "mass_change": 447,
+  "bot": 68
+ },
+ "files": {
+  "rust_production": [
+   {
+    "path": "crates/a2a-protocol-server/src/builder.rs",
+    "commits": 88,
+    "fix_linked": 25
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/dispatch/websocket.rs",
+    "commits": 72,
+    "fix_linked": 9
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/messaging/mod.rs",
+    "commits": 61,
+    "fix_linked": 8
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/lib.rs",
+    "commits": 61,
+    "fix_linked": 9
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/mod.rs",
+    "commits": 60,
+    "fix_linked": 13
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/sync_collector.rs",
+    "commits": 57,
+    "fix_linked": 9
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/dispatch/axum_adapter.rs",
+    "commits": 56,
+    "fix_linked": 10
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs",
+    "commits": 55,
+    "fix_linked": 5
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/task_store/mod.rs",
+    "commits": 47,
+    "fix_linked": 13
+   },
+   {
+    "path": "crates/a2a-protocol-client/src/transport/websocket.rs",
+    "commits": 47,
+    "fix_linked": 4
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/task_store/in_memory/mod.rs",
+    "commits": 46,
+    "fix_linked": 13
+   },
+   {
+    "path": "crates/a2a-protocol-types/src/lib.rs",
+    "commits": 46,
+    "fix_linked": 10
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/mod.rs",
+    "commits": 44,
+    "fix_linked": 12
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/push_config.rs",
+    "commits": 43,
+    "fix_linked": 3
+   },
+   {
+    "path": "crates/a2a-protocol-client/src/builder/mod.rs",
+    "commits": 42,
+    "fix_linked": 10
+   }
+  ],
+  "rust_test": [
+   {
+    "path": "crates/a2a-protocol-server/src/handler/messaging/tests.rs",
+    "commits": 37,
+    "fix_linked": 5
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/postgres_store_tests.rs",
+    "commits": 37,
+    "fix_linked": 8
+   },
+   {
+    "path": "examples/echo-agent/src/main.rs",
+    "commits": 37,
+    "fix_linked": 2
+   },
+   {
+    "path": "examples/agent-team/src/main.rs",
+    "commits": 35,
+    "fix_linked": 1
+   },
+   {
+    "path": "examples/genai-agent/src/main.rs",
+    "commits": 34,
+    "fix_linked": 4
+   },
+   {
+    "path": "book-tests/src/lib.rs",
+    "commits": 33,
+    "fix_linked": 2
+   },
+   {
+    "path": "examples/rig-agent/src/main.rs",
+    "commits": 29,
+    "fix_linked": 5
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/push_sender_tests.rs",
+    "commits": 23,
+    "fix_linked": 3
+   },
+   {
+    "path": "examples/multi-lang-team/src/main.rs",
+    "commits": 20,
+    "fix_linked": 6
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/event_processing/background/processor_reserve_tests.rs",
+    "commits": 19,
+    "fix_linked": 1
+   },
+   {
+    "path": "examples/incident-response/src/main.rs",
+    "commits": 18,
+    "fix_linked": 3
+   },
+   {
+    "path": "tck/sut/src/main.rs",
+    "commits": 17,
+    "fix_linked": 3
+   },
+   {
+    "path": "crates/a2a-protocol-server/tests/jsonrpc_dispatch_coverage_tests.rs",
+    "commits": 17,
+    "fix_linked": 4
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/handler/claims/reaper/tests.rs",
+    "commits": 16,
+    "fix_linked": 8
+   },
+   {
+    "path": "bindings/a2a-protocol-slimrpc/src/server/methods/mod.rs",
+    "commits": 16,
+    "fix_linked": 2
+   }
+  ],
+  "docs": [
+   {
+    "path": "CHANGELOG.md",
+    "commits": 758,
+    "fix_linked": 117
+   },
+   {
+    "path": "docs/handoff.md",
+    "commits": 509,
+    "fix_linked": 59
+   },
+   {
+    "path": "README.md",
+    "commits": 156,
+    "fix_linked": 14
+   },
+   {
+    "path": "book/src/reference/configuration.md",
+    "commits": 107,
+    "fix_linked": 29
+   },
+   {
+    "path": "book/src/reference/api-reference.md",
+    "commits": 101,
+    "fix_linked": 18
+   },
+   {
+    "path": "ROADMAP.md",
+    "commits": 99,
+    "fix_linked": 16
+   },
+   {
+    "path": "docs/compliance/spec-ledger.md",
+    "commits": 85,
+    "fix_linked": 2
+   },
+   {
+    "path": "book/src/reference/benchmarks.md",
+    "commits": 73,
+    "fix_linked": 0
+   },
+   {
+    "path": "CONTRIBUTING.md",
+    "commits": 71,
+    "fix_linked": 9
+   },
+   {
+    "path": "RELEASING.md",
+    "commits": 63,
+    "fix_linked": 4
+   },
+   {
+    "path": "docs/v0.9.0-post-release-review.md",
+    "commits": 63,
+    "fix_linked": 1
+   },
+   {
+    "path": "book/src/deployment/production.md",
+    "commits": 61,
+    "fix_linked": 13
+   },
+   {
+    "path": "book/src/reference/upgrading.md",
+    "commits": 59,
+    "fix_linked": 4
+   },
+   {
+    "path": "book/src/deployment/observability.md",
+    "commits": 56,
+    "fix_linked": 3
+   },
+   {
+    "path": "book/src/getting-started/installation.md",
+    "commits": 54,
+    "fix_linked": 3
+   }
+  ],
+  "ci_and_config": [
+   {
+    "path": "Cargo.lock",
+    "commits": 145,
+    "fix_linked": 7
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "commits": 138,
+    "fix_linked": 16
+   },
+   {
+    "path": "crates/a2a-protocol-server/Cargo.toml",
+    "commits": 73,
+    "fix_linked": 7
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "commits": 57,
+    "fix_linked": 6
+   },
+   {
+    "path": "bindings/a2a-protocol-slimrpc/Cargo.lock",
+    "commits": 56,
+    "fix_linked": 4
+   },
+   {
+    "path": ".github/workflows/mutants.yml",
+    "commits": 56,
+    "fix_linked": 5
+   },
+   {
+    "path": "crates/a2a-protocol-client/Cargo.toml",
+    "commits": 52,
+    "fix_linked": 4
+   },
+   {
+    "path": "Cargo.toml",
+    "commits": 43,
+    "fix_linked": 1
+   },
+   {
+    "path": "crates/a2a-protocol-sdk/Cargo.toml",
+    "commits": 40,
+    "fix_linked": 2
+   },
+   {
+    "path": "itk/Cargo.lock",
+    "commits": 38,
+    "fix_linked": 3
+   },
+   {
+    "path": "fuzz/Cargo.lock",
+    "commits": 36,
+    "fix_linked": 5
+   },
+   {
+    "path": ".github/workflows/tck.yml",
+    "commits": 35,
+    "fix_linked": 1
+   },
+   {
+    "path": "docs/compliance/controls.toml",
+    "commits": 34,
+    "fix_linked": 0
+   },
+   {
+    "path": "crates/a2a-server/Cargo.toml",
+    "commits": 34,
+    "fix_linked": 1
+   },
+   {
+    "path": ".github/workflows/benchmarks.yml",
+    "commits": 32,
+    "fix_linked": 1
+   }
+  ],
+  "scripts": [
+   {
+    "path": "scripts/prove_gates_fail.sh",
+    "commits": 74,
+    "fix_linked": 3
+   },
+   {
+    "path": "scripts/prove_workflow_gates_fail.py",
+    "commits": 38,
+    "fix_linked": 4
+   },
+   {
+    "path": "scripts/preflight.sh",
+    "commits": 27,
+    "fix_linked": 3
+   },
+   {
+    "path": "scripts/inert_bounds_allowlist.txt",
+    "commits": 26,
+    "fix_linked": 7
+   },
+   {
+    "path": "scripts/lib/preflight_prechecks.sh",
+    "commits": 11,
+    "fix_linked": 2
+   },
+   {
+    "path": "scripts/lib/ci_gates.sh",
+    "commits": 11,
+    "fix_linked": 1
+   },
+   {
+    "path": "scripts/check_slimrpc_spec.sh",
+    "commits": 10,
+    "fix_linked": 0
+   },
+   {
+    "path": "scripts/lib/gate_reachability/inputs.py",
+    "commits": 9,
+    "fix_linked": 0
+   },
+   {
+    "path": "scripts/check_otel_wiring.py",
+    "commits": 7,
+    "fix_linked": 0
+   },
+   {
+    "path": "scripts/panic_paths_baseline.txt",
+    "commits": 7,
+    "fix_linked": 1
+   },
+   {
+    "path": "scripts/check_compliance_map.py",
+    "commits": 7,
+    "fix_linked": 0
+   },
+   {
+    "path": "scripts/check_spec_ledger.py",
+    "commits": 6,
+    "fix_linked": 1
+   },
+   {
+    "path": "scripts/check_doc_versions.py",
+    "commits": 6,
+    "fix_linked": 1
+   },
+   {
+    "path": "scripts/lib/workflow_inventory.py",
+    "commits": 5,
+    "fix_linked": 1
+   },
+   {
+    "path": "scripts/lib/spec_ledger/citations.py",
+    "commits": 4,
+    "fix_linked": 2
+   }
+  ],
+  "other": [
+   {
+    "path": "docs/compliance/spec-ledger.json",
+    "commits": 366,
+    "fix_linked": 56
+   },
+   {
+    "path": "book/src/reference/benchmark-dashboard.html",
+    "commits": 62,
+    "fix_linked": 0
+   },
+   {
+    "path": "book/static/sitemap.xml",
+    "commits": 32,
+    "fix_linked": 2
+   },
+   {
+    "path": "CITATION.cff",
+    "commits": 24,
+    "fix_linked": 1
+   },
+   {
+    "path": "docs/audits/0.16.0-release/findings.json",
+    "commits": 22,
+    "fix_linked": 19
+   },
+   {
+    "path": ".gitignore",
+    "commits": 20,
+    "fix_linked": 1
+   },
+   {
+    "path": "benches/scripts/generate_book_page.sh",
+    "commits": 17,
+    "fix_linked": 0
+   },
+   {
+    "path": "docs/program/status.json",
+    "commits": 15,
+    "fix_linked": 12
+   },
+   {
+    "path": ".file-length-baseline",
+    "commits": 15,
+    "fix_linked": 1
+   },
+   {
+    "path": "tck/conformance-baseline.json",
+    "commits": 13,
+    "fix_linked": 0
+   },
+   {
+    "path": "docs/compliance/rfc-ledger.json",
+    "commits": 12,
+    "fix_linked": 2
+   },
+   {
+    "path": "examples/deploy-agent/Dockerfile",
+    "commits": 10,
+    "fix_linked": 2
+   },
+   {
+    "path": "book/theme/custom.css",
+    "commits": 9,
+    "fix_linked": 1
+   },
+   {
+    "path": "itk/agents/go-sdk/go.mod",
+    "commits": 8,
+    "fix_linked": 0
+   },
+   {
+    "path": "itk/agents/go-sdk/go.sum",
+    "commits": 8,
+    "fix_linked": 0
+   }
+  ]
+ },
+ "co_changes": [
+  {
+   "a": "CHANGELOG.md",
+   "b": "docs/handoff.md",
+   "together": 161,
+   "b_given_a": 0.212,
+   "a_given_b": 0.316
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "docs/compliance/spec-ledger.json",
+   "together": 159,
+   "b_given_a": 0.21,
+   "a_given_b": 0.434
+  },
+  {
+   "a": "docs/compliance/spec-ledger.json",
+   "b": "docs/handoff.md",
+   "together": 111,
+   "b_given_a": 0.303,
+   "a_given_b": 0.218
+  },
+  {
+   "a": "docs/compliance/spec-ledger.json",
+   "b": "docs/compliance/spec-ledger.md",
+   "together": 43,
+   "b_given_a": 0.117,
+   "a_given_b": 0.506
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "docs/compliance/spec-ledger.md",
+   "together": 31,
+   "b_given_a": 0.041,
+   "a_given_b": 0.365
+  },
+  {
+   "a": "docs/compliance/spec-ledger.md",
+   "b": "docs/handoff.md",
+   "together": 26,
+   "b_given_a": 0.306,
+   "a_given_b": 0.051
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "docs/adopter-audit-2026-09-22.md",
+   "together": 26,
+   "b_given_a": 0.034,
+   "a_given_b": 0.565
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "book/src/deployment/observability.md",
+   "together": 25,
+   "b_given_a": 0.033,
+   "a_given_b": 0.446
+  },
+  {
+   "a": ".github/workflows/ci.yml",
+   "b": "scripts/prove_gates_fail.sh",
+   "together": 24,
+   "b_given_a": 0.174,
+   "a_given_b": 0.324
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "book/src/reference/changelog.md",
+   "together": 23,
+   "b_given_a": 0.03,
+   "a_given_b": 0.46
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "docs/v0.9.0-post-release-review.md",
+   "together": 21,
+   "b_given_a": 0.028,
+   "a_given_b": 0.333
+  },
+  {
+   "a": "docs/compliance/control-map.md",
+   "b": "docs/compliance/controls.toml",
+   "together": 20,
+   "b_given_a": 0.588,
+   "a_given_b": 0.588
+  },
+  {
+   "a": ".github/workflows/ci.yml",
+   "b": "CHANGELOG.md",
+   "together": 19,
+   "b_given_a": 0.138,
+   "a_given_b": 0.025
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "ROADMAP.md",
+   "together": 18,
+   "b_given_a": 0.024,
+   "a_given_b": 0.182
+  },
+  {
+   "a": "CHANGELOG.md",
+   "b": "crates/a2a-protocol-server/src/dispatch/websocket.rs",
+   "together": 18,
+   "b_given_a": 0.024,
+   "a_given_b": 0.25
+  }
+ ]
+}

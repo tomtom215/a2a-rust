@@ -33,7 +33,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -50,8 +50,8 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -68,13 +68,13 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519",
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "Agent-card signatures use the JWS JSON signature-object shape (protected, header, signature) with the payload detached (the card itself, spec 8.4). Every signer writes a protected header; none writes an unprotected one. card_sign_003 decodes the protected header of all four signers. A signature object without protected fails to deserialize (AgentCardSignature.protected is not optional)."
@@ -90,10 +90,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "header is optional on the card signature object (Option, omitted on write; card_sign_003 asserts the signers leave it None) and the payload is detached (absent by design). protected and signature are always written and are required on read, so a signature object carrying only an unprotected header is refused at parse."
@@ -109,10 +109,10 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -129,20 +129,20 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-types/src/signing/keys.rs:61 VerifyingKey::from_bytes",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs:140 verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs:268 verify_checkpoint"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:158 a_critical_member_is_refused_whatever_it_holds",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs:171 a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs:53 a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
+      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [],
      "notes": "alg is understood by every verifier: the JWT validator (hand mutants j4 and j5 of the line 818 entry), the card verifier, verify_content and verify_checkpoint, which refuse an alg they do not know. crit is refused by all four (the line 738 entry, TESTED). The row stays IMPLEMENTED_UNTESTED because the alg half of the sentence has no recorded mutant for the three verifiers other than the JWT validator."
@@ -158,12 +158,12 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "jwk, x5u, x5c, x5t, x5t#S256 and cty are never read by any verifier. jku is decoded by signature_header (so the caller can see it) but never fetched. kid selects among keys the caller or configuration supplied; typ is ignored unless the JWT validator was told to require one. So an attacker-supplied embedded key or key URL is never used. The only test is the typ one (a non-string typ is ignored when none is required); no test presents a token or card signature carrying an attacker's jwk, jku, x5u or x5c and asserts it is refused."
@@ -179,8 +179,8 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -197,16 +197,16 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-types/src/signing/keys.rs:61 VerifyingKey::from_bytes",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1124 signature_header_rejects_malformed_input",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:1149 verify_rejects_non_es256_algorithm",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected"
+      "crates/a2a-protocol-types/src/signing.rs signature_header_rejects_malformed_input",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_non_es256_algorithm",
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected"
      ],
      "mutant_evidence": [],
      "notes": "Card path: a header without alg is an error in signature_header (t_hdr_malformed asserts it); an alg other than ES256 or EdDSA is refused by VerifyingKey::from_bytes (RS256 asserted). JWT path: alg is a required String in JwtHeader, so a missing alg fails the parse (no test of a missing alg); anything but HS256, RS256 or ES256 is Rejected (alg none asserted). Provenance and checkpoint verifiers turn a missing alg into '' or an unknown name, which finds no key or no SigningAlg (not tested). The tests assert refusal but nothing has been mutated to prove them."
@@ -222,11 +222,11 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-client/src/jwks.rs:63 fetch_jwks",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:165 Jwks::from_json"
+      "crates/a2a-protocol-client/src/jwks.rs fetch_jwks",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::from_json"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:143 a_key_server_cannot_answer_with_anything_else"
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_cannot_answer_with_anything_else"
      ],
      "mutant_evidence": [],
      "notes": "No verifier dereferences a jku (the client's jwks.rs and CardFetchOptions::with_signature_keys say why: the card cannot vouch for its own keys). The nearest equivalents, a caller-chosen key-set URL (client fetch_jwks) and the server's configured JWKS URL, both parse a JWK Set and refuse any other body (HTML asserted)."
@@ -244,18 +244,18 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-client/src/jwks.rs:63 fetch_jwks",
-      "crates/a2a-protocol-client/src/jwks.rs:129 is_trustworthy_url",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1565 trustworthy_url",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1367 RemoteJwks::fetch",
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-client/src/jwks.rs fetch_jwks",
+      "crates/a2a-protocol-client/src/jwks.rs is_trustworthy_url",
+      "crates/a2a-protocol-server/src/auth/jwt.rs trustworthy_url",
+      "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::fetch",
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-client/src/jwks.rs:154 only_https_or_loopback_http_is_fetched",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:164 a_set_is_never_fetched_in_the_clear_from_a_remote_host",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1948 keys_are_fetched_over_https_or_from_loopback_only",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1977 a_plaintext_jwks_url_is_refused_at_fetch",
-      "crates/a2a-protocol-types/tests/signing_jku.rs:85 a_jku_that_is_not_https_is_refused"
+      "crates/a2a-protocol-client/src/jwks.rs only_https_or_loopback_http_is_fetched",
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
+      "crates/a2a-protocol-server/src/auth/jwt.rs keys_are_fetched_over_https_or_from_loopback_only",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_plaintext_jwks_url_is_refused_at_fetch",
+      "crates/a2a-protocol-types/tests/signing_jku.rs a_jku_that_is_not_https_is_refused"
      ],
      "mutant_evidence": [],
      "notes": "A jku is never fetched by this SDK, so there is no jku retrieval to protect. The equivalent key-set fetches enforce the same rule: client fetch_jwks and the server's remote JWKS accept only https://, or http:// to a loopback host (plaintext on loopback is allowed), and the TLS handshake verifies the server (see the line 1216 entry). The signer refuses to write a jku that is not https:// (protected_header). Tests cover the URL rule and the signer refusal; TLS identity is the 1216 entry."
@@ -271,12 +271,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:439 sign_card_es256_with_jku",
-      "crates/a2a-protocol-types/src/signing.rs:476 SignatureHeader",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header"
+      "crates/a2a-protocol-types/src/signing.rs sign_card_es256_with_jku",
+      "crates/a2a-protocol-types/src/signing.rs SignatureHeader",
+      "crates/a2a-protocol-types/src/signing.rs signature_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_jku.rs:46 the_jku_is_in_the_signed_header_and_the_card_still_verifies"
+      "crates/a2a-protocol-types/tests/signing_jku.rs the_jku_is_in_the_signed_header_and_the_card_still_verifies"
      ],
      "mutant_evidence": [],
      "notes": "Verification never follows a jku, by design: it is attacker-controlled until a signature verifies (signing.rs and jwks.rs docs). What exists is signer-side only: sign_card_es256_with_jku and its Ed25519 twin write an https jku into the signed protected header, and signature_header exposes it so the caller can compare it with an allow-list. The JWT validator does not read jku at all."
@@ -292,8 +292,8 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -310,14 +310,14 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing/keys.rs:272 Jwks::candidates_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:306 Jwks::candidates",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwks::candidates_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::candidates",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:194 a_jwks_verifies_by_kid_and_alg"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_jwks_verifies_by_kid_and_alg"
      ],
      "mutant_evidence": [],
      "notes": "Signers take the kid as &str, so it is always a JSON string. Matching is exact string equality (Jwks::candidates_at in types, Jwks::candidates in the server). The JWT path refuses a non-string kid at parse (JwtHeader.kid is Option<String>). The card path is lenient: signature_header reads kid with as_str, so a non-string kid is treated as absent and every key of that alg becomes a candidate; the signature must still verify under a key of the trusted set, so nothing is forged. No test covers case-sensitivity or a non-string kid; the listed tests assert the header's kid and an unknown kid being refused."
@@ -333,15 +333,15 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-types/src/signing/keys.rs:272 Jwks::candidates_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:306 Jwks::candidates"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwks::candidates_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::candidates"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:309 sign_and_verify_without_key_id",
-      "crates/a2a-protocol-types/src/signing.rs:1086 signature_header_kid_is_none_for_a_foreign_signature_without_one",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:194 a_jwks_verifies_by_kid_and_alg"
+      "crates/a2a-protocol-types/tests/signing_tests.rs sign_and_verify_without_key_id",
+      "crates/a2a-protocol-types/src/signing.rs signature_header_kid_is_none_for_a_foreign_signature_without_one",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_jwks_verifies_by_kid_and_alg"
      ],
      "mutant_evidence": [],
      "notes": "Every signer here writes kid, and a verifier accepts a signature without one: a kid-less card signature is tried against every key of its alg in the supplied set, and a kid-less JWT against every key of the set; a JWT that names a kid a keyed set lacks gets no candidate. Tests assert the kid-less card signature verifies."
@@ -434,7 +434,7 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing/keys/x5c.rs:36 admits"
+      "crates/a2a-protocol-types/src/signing/keys/x5c.rs admits"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -496,12 +496,12 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:470 JwtValidator::typ_accepted"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::typ_accepted"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Card signers always write typ JOSE (spec 8.4.2 asks for it). The JWT validator reads typ only when told to (JwtValidator::with_required_typ) and otherwise ignores it. Provenance and checkpoint signatures carry no typ."
@@ -517,11 +517,11 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:329 eddsa_protected_header_carries_alg_typ_and_kid"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs eddsa_protected_header_carries_alg_typ_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "The only typ the SDK writes is JOSE, which is the shortened form with no prefix. Both tests assert the whole protected header equals {alg, typ: JOSE, kid}."
@@ -537,11 +537,11 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:470 JwtValidator::typ_accepted",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::typ_accepted",
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Only the JWT validator uses typ, and only if with_required_typ was called: both sides are lower-cased and an 'application/' prefix is dropped, so at+jwt, AT+JWT and application/at+jwt all match. The test asserts those and that application/jwt, id+jwt and a missing or non-string typ are refused, so it would fail if the prefix handling were removed. Deviation: the whole value is lower-cased, so media-type parameter values, which 4.1.9 says are case sensitive, compare case-insensitively (not exploitable for a bare type such as at+jwt). The card verifier does not use typ."
@@ -557,11 +557,11 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:329 eddsa_protected_header_carries_alg_typ_and_kid"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs eddsa_protected_header_carries_alg_typ_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "Same behaviour as the line 679 entry: the SDK writes JOSE for application/jose; the receive-side equivalence is the line 682 entry."
@@ -637,19 +637,19 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-types/src/provenance/sign.rs:140 verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs:268 verify_checkpoint"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:158 a_critical_member_is_refused_whatever_it_holds",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:180 a_header_records_a_critical_member_of_any_shape",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs:171 a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs:53 a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_header_records_a_critical_member_of_any_shape",
+      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: the crit refusal made unreachable -> a_token_that_marks_an_extension_critical_is_refused and a_critical_member_is_refused_whatever_it_holds fail",
@@ -671,10 +671,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "The SDK never writes crit, so it cannot write a bad one; the exact-header assertion in the listed test pins that the card signers' header holds only alg, typ and kid."
@@ -690,10 +690,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid"
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "The SDK never writes crit."
@@ -709,12 +709,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused"
      ],
      "mutant_evidence": [],
      "notes": "The card verifier and the JWT validator refuse any crit, which includes a crit naming a spec-defined header, the empty list and a non-array (tests assert [], a string and a list of extension names). The provenance and checkpoint verifiers refuse it too since 2026-11-06 (see line 738)."
@@ -731,12 +731,12 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused"
      ],
      "mutant_evidence": [],
      "notes": "Producers never write crit. Recipients: signature_header refuses a crit in the protected header and also one in the unprotected header (a_signature_with_crit_is_refused asserts a validly signed card signature with only an unprotected crit is refused); the JWT compact form has only a protected header. Provenance and checkpoint signatures have no unprotected header, so the placement rule cannot be broken there."
@@ -752,12 +752,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused"
      ],
      "mutant_evidence": [],
      "notes": "No signer writes crit; the card verifier and the JWT validator refuse any signature or token that carries one. The provenance and checkpoint verifiers ignore it (see line 738)."
@@ -773,17 +773,17 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs:140 verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs:268 verify_checkpoint"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1024 a_signature_with_crit_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:158 a_critical_member_is_refused_whatever_it_holds",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs:171 a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs:53 a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
+      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: the crit refusal made unreachable -> a_token_that_marks_an_extension_critical_is_refused and a_critical_member_is_refused_whatever_it_holds fail",
@@ -805,18 +805,18 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519",
-      "crates/a2a-protocol-types/src/provenance/sign.rs:113 sign_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs:212 CheckpointSigner::sign"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
+      "crates/a2a-protocol-types/src/provenance/sign.rs sign_content",
+      "crates/a2a-protocol-types/src/audit/checkpoint.rs CheckpointSigner::sign"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:329 eddsa_protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs:40 a_signed_message_verifies_under_either_algorithm",
-      "crates/a2a-protocol-types/src/audit/tests.rs:166 checkpoints_verify_under_es256_and_ed25519"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs eddsa_protected_header_carries_alg_typ_and_kid",
+      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signed_message_verifies_under_either_algorithm",
+      "crates/a2a-protocol-types/src/audit/tests.rs checkpoints_verify_under_es256_and_ed25519"
      ],
      "mutant_evidence": [],
      "notes": "Each signer passes a literal alg that matches the primitive it calls (ES256 with ECDSA P-256, EdDSA with Ed25519). card_sign_003 asserts alg for all four card signers and the two header tests assert the whole header; the roundtrip tests verify each signature under the alg its header names, so a mislabelled alg would fail them. Provenance and checkpoint signers are checked the same way by their verify-under-either-algorithm tests."
@@ -832,20 +832,20 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:700 verify_any",
-      "crates/a2a-protocol-types/src/signing.rs:666 verify_card_with_jwks",
-      "crates/a2a-protocol-types/src/signing.rs:687 verify_card_json_with_jwks",
-      "crates/a2a-protocol-client/src/discovery.rs:1031 verify_card_signatures",
-      "crates/a2a-protocol-client/src/builder/signed.rs:38 ClientBuilder::from_signed_card",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs verify_any",
+      "crates/a2a-protocol-types/src/signing.rs verify_card_with_jwks",
+      "crates/a2a-protocol-types/src/signing.rs verify_card_json_with_jwks",
+      "crates/a2a-protocol-client/src/discovery.rs verify_card_signatures",
+      "crates/a2a-protocol-client/src/builder/signed.rs ClientBuilder::from_signed_card",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:298 a_card_verifies_when_any_of_its_signatures_does",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs:76 a_signed_card_is_verified_when_keys_are_supplied",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs:104 a_card_whose_signatures_were_removed_is_refused_when_keys_are_supplied",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs:213 a_client_built_from_a_signed_card_verifies_it",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_card_verifies_when_any_of_its_signatures_does",
+      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
+      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_card_whose_signatures_were_removed_is_refused_when_keys_are_supplied",
+      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_client_built_from_a_signed_card_verifies_it",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "Card path: verify_any succeeds only if some signature verifies under some candidate key; zero signatures is an error; none verifying is an error. a_card_verifies_when_any_of_its_signatures_does asserts a card whose only signature is by a rotated-out key fails and passes once a good one is added. JWT path: one signature, which must verify. Caveat: the client verifies a fetched card only when CardFetchOptions::with_signature_keys is supplied (discovery.rs, the signature_keys branch before the typed card read); with require_signature(false) a card with no signatures is returned unverified, by the caller's choice. The tests assert tamper, strip and wrong-key refusal; none has been mutation-checked."
@@ -861,7 +861,7 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header"
+      "crates/a2a-protocol-types/src/signing.rs signature_header"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -879,21 +879,21 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-types/src/signing.rs:595 verify_agent_card",
-      "crates/a2a-protocol-types/src/signing.rs:629 verify_canonical_with_jwks",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-types/src/signing.rs verify_agent_card",
+      "crates/a2a-protocol-types/src/signing.rs verify_canonical_with_jwks",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:106 a_key_is_never_tried_under_another_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:1149 verify_rejects_non_es256_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:1124 signature_header_rejects_malformed_input",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1860 algorithm_confusion_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-types/src/audit/tests.rs:205 a_key_is_never_tried_under_another_algorithm"
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_key_is_never_tried_under_another_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_non_es256_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs signature_header_rejects_malformed_input",
+      "crates/a2a-protocol-server/src/auth/jwt.rs algorithm_confusion_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-types/src/audit/tests.rs a_key_is_never_tried_under_another_algorithm"
      ],
      "mutant_evidence": [],
      "notes": "The verifier takes the algorithm from the protected header and only tries keys of that algorithm: VerifyingKey::verify refuses a key under any other alg, candidates are filtered by alg, and the JWT path pairs RS256 and ES256 with RSA and P-256 keys only and HS256 with the configured secret only. alg is mandatory (missing alg is an error). Tests assert a key is never tried under another alg (card, checkpoint), RS256 and none are refused, an HS256 token is refused when only a JWKS is configured. Not mutation-checked."
@@ -909,18 +909,18 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:700 verify_any",
-      "crates/a2a-protocol-types/src/signing.rs:713 verify_with",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs verify_any",
+      "crates/a2a-protocol-types/src/signing.rs verify_with",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:937 verify_rejects_tampered_card",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:421 verify_rejects_wrong_public_key",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:456 verify_rejects_modified_protected_header",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs:76 a_signed_card_is_verified_when_keys_are_supplied",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_tampered_card",
+      "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_wrong_public_key",
+      "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_modified_protected_header",
+      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "Every verifier returns an error when verification fails: ring's verify result is mapped to an error in VerifyingKey::verify and verify_with, and to Rejected in the JWT validator, before any claim is read. Tests assert a tampered card, the wrong public key, a modified protected header, a wrong-secret and a wrong-key token are all refused. Same code and tests as the line 861 entry."
@@ -936,16 +936,16 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing/keys.rs:61 VerifyingKey::from_bytes",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1860 algorithm_confusion_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1740 hs256_without_configured_secret_is_rejected",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:106 a_key_is_never_tried_under_another_algorithm"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs algorithm_confusion_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_without_configured_secret_is_rejected",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_key_is_never_tried_under_another_algorithm"
      ],
      "mutant_evidence": [],
      "notes": "The algorithm allow-lists are fixed in code: card verification accepts ES256 and EdDSA; the JWT validator accepts HS256 (only with a configured 32-byte secret), RS256 and ES256, and refuses none and everything else. There is no per-deployment algorithm policy beyond which keys and secret are configured. Tests assert none, a confused HS256 token, HS256 without a secret and RS256 on the card path are refused."
@@ -961,13 +961,13 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "serde_json decodes escapes before a member name or value is compared, and the comparisons are Rust string equality (alg, kid) or serde's field match, so \"sig\" and \"\\u0073ig\" are equal and case differs. typ is the documented exception (normalise_typ, case-insensitive). No test uses an escaped member name or a differently-cased alg or kid (a header spelled \"ALG\" or alg \"es256\" is refused by the same reading)."
@@ -983,13 +983,13 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-types/src/signing.rs:713 verify_with",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-types/src/signing.rs verify_with",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:456 verify_rejects_modified_protected_header",
-      "crates/a2a-protocol-types/tests/signing_jku.rs:46 the_jku_is_in_the_signed_header_and_the_card_still_verifies"
+      "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_modified_protected_header",
+      "crates/a2a-protocol-types/tests/signing_jku.rs the_jku_is_in_the_signed_header_and_the_card_still_verifies"
      ],
      "mutant_evidence": [],
      "notes": "kid and jku are read from the protected header only (signature_header reads sig.protected; the signing input uses sig.protected verbatim, so the signature covers them); the unprotected header is consulted for crit only. The JWT compact form is wholly protected. Tests assert that changing the protected header (kid, jku) breaks verification. No test sets a different kid or alg in the unprotected header and asserts it is ignored."
@@ -1005,13 +1005,13 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:341 protected_header_carries_alg_typ_and_kid"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "Every card signer takes a kid argument (an &str, not an Option) and writes it, with an optional https jku, into the protected header; card_sign_003 asserts alg and kid for all four. Provenance and checkpoint signers write kid as well (not asserted directly by a header test)."
@@ -1027,7 +1027,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1044,9 +1044,9 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature",
-      "crates/a2a-protocol-types/src/signing.rs:687 verify_card_json_with_jwks",
-      "crates/a2a-protocol-client/src/discovery.rs:1031 verify_card_signatures"
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature",
+      "crates/a2a-protocol-types/src/signing.rs verify_card_json_with_jwks",
+      "crates/a2a-protocol-client/src/discovery.rs verify_card_signatures"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1064,14 +1064,14 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519",
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:295 sign_and_verify_roundtrip"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid",
+      "crates/a2a-protocol-types/tests/signing_tests.rs sign_and_verify_roundtrip"
      ],
      "mutant_evidence": [],
      "notes": "Every signer writes a non-empty protected header, as base64url without padding; the tests decode it for all four signers and assert it is non-empty. There is never an empty protected header, so the 'otherwise absent' arm does not arise. A received signature with no protected member fails to deserialize."
@@ -1088,11 +1088,11 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256"
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "The signers never write an unprotected header: they set header to None, and the field is skipped when None (generated/extensions.rs, skip_serializing_if), so the member is absent on the wire. card_sign_003 asserts header.is_none() on the struct; no test asserts the serialized JSON lacks a header member."
@@ -1108,15 +1108,15 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519",
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature",
-      "crates/a2a-protocol-types/src/agent_card/mod.rs:117 AgentCard::validate"
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature",
+      "crates/a2a-protocol-types/src/agent_card/mod.rs AgentCard::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/signing_tests.rs:295 sign_and_verify_roundtrip",
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:75 card_sign_001_the_signed_payload_is_the_jcs_canonical_card",
-      "crates/a2a-protocol-client/tests/received_validation/cards.rs:75 a_discovered_card_that_breaks_a_publishing_rule_is_refused"
+      "crates/a2a-protocol-types/tests/signing_tests.rs sign_and_verify_roundtrip",
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_001_the_signed_payload_is_the_jcs_canonical_card",
+      "crates/a2a-protocol-client/tests/received_validation/cards.rs a_discovered_card_that_breaks_a_publishing_rule_is_refused"
      ],
      "mutant_evidence": [],
      "notes": "Every signer writes signature as base64url without padding: the roundtrip test asserts it is non-empty and card_sign_001 decodes it with the unpadded engine. On receive, AgentCard::validate refuses a signature object whose signature (or protected) is empty, and the client test asserts a card with an empty signature is refused."
@@ -1132,13 +1132,13 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256",
-      "crates/a2a-protocol-types/src/signing.rs:364 sign_ed25519",
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs sign_es256",
+      "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/tests/tck_card_signing.rs:157 card_sign_003_every_signer_writes_alg_and_kid"
+      "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid"
      ],
      "mutant_evidence": [],
      "notes": "Every signer writes a protected header carrying alg (asserted for ES256 and EdDSA, with and without jku). The verifier needs protected: a header-only signature object does not deserialize and alg is never read from the unprotected header."
@@ -1154,7 +1154,7 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/generated/extensions.rs:31 AgentCardSignature"
+      "crates/a2a-protocol-types/src/generated/extensions.rs AgentCardSignature"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1171,7 +1171,7 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header"
+      "crates/a2a-protocol-types/src/signing.rs signature_header"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1218,14 +1218,14 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/net/roots.rs:63 default_tls_config",
-      "crates/a2a-protocol-server/src/net/roots.rs:43 config_with_roots",
-      "crates/a2a-protocol-client/src/tls.rs:78 default_tls_config",
-      "crates/a2a-protocol-client/src/jwks.rs:63 fetch_jwks",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1367 RemoteJwks::fetch"
+      "crates/a2a-protocol-net/src/roots.rs default_tls_config",
+      "crates/a2a-protocol-net/src/roots.rs config_with_roots",
+      "crates/a2a-protocol-client/src/tls.rs default_tls_config",
+      "crates/a2a-protocol-client/src/jwks.rs fetch_jwks",
+      "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::fetch"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs:175 jwks_fetched_over_real_tls_validates_tokens"
+      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs jwks_fetched_over_real_tls_validates_tokens"
      ],
      "mutant_evidence": [],
      "notes": "Applied by analogy to the SDK's own key-set retrieval, not to a jku. The server's JWKS and OIDC discovery fetches use rustls with the ring provider (rustls offers AEAD suites only) and the client's fetch_jwks uses rustls too (tls-rustls feature, on by default in both crates; without it an https URL cannot be fetched, which fails closed); no cipher suite is configured by this code. The test completes a real TLS handshake and fetches keys over it; it does not assert the negotiated suite."
@@ -1241,15 +1241,15 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/net/roots.rs:63 default_tls_config",
-      "crates/a2a-protocol-server/src/net/roots.rs:43 config_with_roots",
-      "crates/a2a-protocol-client/src/tls.rs:78 default_tls_config",
-      "crates/a2a-protocol-client/src/jwks.rs:63 fetch_jwks",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1367 RemoteJwks::fetch"
+      "crates/a2a-protocol-net/src/roots.rs default_tls_config",
+      "crates/a2a-protocol-net/src/roots.rs config_with_roots",
+      "crates/a2a-protocol-client/src/tls.rs default_tls_config",
+      "crates/a2a-protocol-client/src/jwks.rs fetch_jwks",
+      "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::fetch"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs:201 jwks_from_untrusted_certificate_fails_closed",
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs:225 oidc_discovery_behind_a_private_ca_takes_the_tls_configuration"
+      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs jwks_from_untrusted_certificate_fails_closed",
+      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs oidc_discovery_behind_a_private_ca_takes_the_tls_configuration"
      ],
      "mutant_evidence": [],
      "notes": "Key-set fetches use rustls's standard verifier (ClientConfig built with with_root_certificates: webpki-roots plus SSL_CERT_FILE/SSL_CERT_DIR roots, in both the server's net/roots.rs and the client's tls.rs; a search of crates/ found no dangerous() or custom ServerCertVerifier). Tests assert a certificate from an untrusted CA fails closed and that discovery behind a private CA works only with that CA configured. No test presents a certificate for the wrong host name, so name matching rests on rustls."
@@ -1295,11 +1295,11 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify"
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "The SDK does not rely on an algorithm field inside the signature: RS256 verifies with ring's RSA_PKCS1_2048_8192_SHA256, which recomputes the SHA-256 EMSA-PKCS1-v1_5 encoding and compares the whole encoded message (ring rsa/verification.rs, rsa/padding/pkcs1.rs verify), so a signature built with another hash fails; ES256 uses ECDSA_P256_SHA256_FIXED and EdDSA ED25519. rs256_valid_and_rejections asserts a wrong-key token is refused, but no test supplies an RS256-labelled token whose signature uses a different hash."
@@ -1315,15 +1315,15 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs:140 verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs:268 verify_checkpoint",
-      "crates/a2a-protocol-client/src/discovery.rs:1031 verify_card_signatures"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint",
+      "crates/a2a-protocol-client/src/discovery.rs verify_card_signatures"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1124 signature_header_rejects_malformed_input"
+      "crates/a2a-protocol-types/src/signing.rs signature_header_rejects_malformed_input"
      ],
      "mutant_evidence": [],
      "notes": "Every verifier parses with serde_json (from_slice / from_value), a strict RFC 8259 parser that fails on malformed input; a header that is not valid base64url or not JSON is an error in each. The test asserts not-base64url and not-JSON headers are refused on the card path. Related deviation, no keyword line of its own: JwtHeader is a derived struct and serde_json deserialize_struct also accepts a JSON array, so a header of [\"HS256\"] parses (alg from element 0, the other fields default); RFC 7515 5.2 step 3 wants a JSON object. Only the key holder can sign such a header, so impact is low."
@@ -1355,10 +1355,10 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1377,10 +1377,10 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-types/src/signing.rs protected_header",
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1397,9 +1397,9 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1417,9 +1417,9 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-types/src/signing/keys.rs:272 Jwks::candidates_at"
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwks::candidates_at"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1459,7 +1459,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1476,8 +1476,8 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1494,12 +1494,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:92 a_member_named_twice_is_refused_whatever_it_says_first_or_last"
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_member_named_twice_is_refused_whatever_it_says_first_or_last"
      ],
      "mutant_evidence": [
       "decode_json: the text parsed into a serde_json::Value first, so the last of two equal names wins -> a_member_named_twice_is_refused_whatever_it_says_first_or_last fails"
@@ -1517,10 +1517,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2320 a_delegated_token_names_its_principal_and_its_actors"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_delegated_token_names_its_principal_and_its_actors"
      ],
      "mutant_evidence": [],
      "notes": "JwtClaims has no deny_unknown_fields, so an unknown member is skipped. a_delegated_token_names_its_principal_and_its_actors asserts that a token carrying an extra claim {\"x\":1} is accepted (i.before(&plain).unwrap()) with no actors; the test is about act, so the unknown claim is incidental, but adding deny_unknown_fields would fail it. Only one unknown claim name is exercised. Registered claims the code does read beyond RFC 7519 (scope, act: RFC 8693) are an application requirement, which is the RFC's own carve-out."
@@ -1536,17 +1536,17 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:438 JwtValidator::with_issuer",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:487 JwtValidator::allow_any_issuer",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_issuer",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::allow_any_issuer",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:316 oidc_discovery_binds_the_issuer_to_a_validator_that_names_none",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:123 a_registered_claim_of_the_wrong_type_is_refused"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_binds_the_issuer_to_a_validator_that_names_none",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_registered_claim_of_the_wrong_type_is_refused"
      ],
      "mutant_evidence": [
       "check_claims_at: the issuer arm `Some(iss) if self.issuers.contains(iss)` widened to `Some(_)` -> rs256_valid_and_rejections fails"
@@ -1564,14 +1564,14 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1161 JwtAuthInterceptor::before",
-      "crates/a2a-protocol-server/src/auth/caller_id.rs:52 jwt",
-      "crates/a2a-protocol-server/src/auth/mod.rs:461 AuthenticatedPrincipal"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtAuthInterceptor::before",
+      "crates/a2a-protocol-server/src/auth/caller_id.rs jwt",
+      "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:96 one_sub_from_two_issuers_is_two_callers",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1818 a_validated_token_records_its_subject_as_the_caller",
-      "crates/a2a-protocol-server/src/auth/caller_id.rs:112 an_issuer_with_a_colon_cannot_borrow_part_of_the_subject"
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_validated_token_records_its_subject_as_the_caller",
+      "crates/a2a-protocol-server/src/auth/caller_id.rs an_issuer_with_a_colon_cannot_borrow_part_of_the_subject"
      ],
      "mutant_evidence": [],
      "notes": "The MUST binds the issuer; the consumer-side part is never to use sub on its own. before() records caller_id::jwt(iss, sub) = \"jwt:<iss with % and : escaped>:<sub>\" (audit register R12). one_sub_from_two_issuers_is_two_callers (HS256, two accepted issuers, same sub 'alice') asserts that alice at issuer A cannot read alice at issuer B's task (TaskNotFound). a_validated_token_records_its_subject_as_the_caller asserts the exact identity string \"jwt:https%3A//issuer.test:client-1\" for the RS256 vector. an_issuer_with_a_colon_cannot_borrow_part_of_the_subject asserts the escape is injective for ':' and '%' in iss. They do not assert behaviour for a token with an empty-string iss versus none (both give \"jwt::sub\"). These look directly on point; promote to TESTED only after a hand mutant (for example dropping the issuer from the identity)."
@@ -1587,13 +1587,13 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1161 JwtAuthInterceptor::before",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/mod.rs:461 AuthenticatedPrincipal"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtAuthInterceptor::before",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:117 a_jwt_with_no_sub_is_refused_under_caller_isolation",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:138 a_jwt_with_no_sub_is_served_when_callers_share"
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share"
      ],
      "mutant_evidence": [],
      "notes": "sub is Option<String>: a token without sub authenticates but before() sets no caller identity (only 'if let Some(subject)'). a_jwt_with_no_sub_is_refused_under_caller_isolation asserts the handler then answers PermissionDenied naming sub under the default caller isolation; a_jwt_with_no_sub_is_served_when_callers_share asserts it is served when callers share tasks. A sub of another JSON type makes the whole claims parse fail, so the token is refused (not asserted by any test). sub is compared nowhere else; case sensitivity of sub is not asserted."
@@ -1609,17 +1609,17 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:445 JwtValidator::with_audience",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:495 JwtValidator::allow_any_audience",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:502 JwtValidator::refuses_everything",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:351 JwtValidator"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_audience",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::allow_any_audience",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::refuses_everything",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:60 an_audience_is_a_string_or_an_array_and_must_name_this_application"
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs an_audience_is_a_string_or_an_array_and_must_name_this_application"
      ],
      "mutant_evidence": [
       "check_claims_at: the audience refusal removed -> an_audience_is_a_string_or_an_array_and_must_name_this_application and rs256_valid_and_rejections fail",
@@ -1638,14 +1638,14 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:854 de_aud",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:445 JwtValidator::with_audience"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs de_aud",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_audience"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs:60 an_audience_is_a_string_or_an_array_and_must_name_this_application"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs an_audience_is_a_string_or_an_array_and_must_name_this_application"
      ],
      "mutant_evidence": [
       "check_claims_at: any() over the aud values changed to all() -> an_audience_is_a_string_or_an_array_and_must_name_this_application fails",
@@ -1665,12 +1665,12 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:854 de_aud",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs de_aud",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "de_aud accepts a string (One) or an array of strings (Many) via an untagged enum. Every test vector and helper token uses the single-string form, so the string form is exercised (accepted for 'a2a-agent', refused for 'other-api'). NO test uses an array: a mutant that read only the first element, replaced any() by all() in the audience match, or broke Many survives, because every tested aud has one element."
@@ -1686,13 +1686,13 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:495 JwtValidator::allow_any_audience",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:854 de_aud"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::allow_any_audience",
+      "crates/a2a-protocol-server/src/auth/jwt.rs de_aud"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2375 check_claims_require_exp_boundary",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_require_exp_boundary",
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out"
      ],
      "mutant_evidence": [],
      "notes": "Optional only by explicit opt-out here: with allow_any_audience() a token with no aud is accepted (check_claims_at skips the audience block); otherwise a missing aud is refused. check_claims_require_exp_boundary asserts at check_claims_at level that claims with aud None pass under allow_any_audience; unset_audience_and_issuer_... asserts the opt-out accepts a token that has an aud. Not asserted: a token with no aud through validate() or the interceptor."
@@ -1708,17 +1708,17 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:682 JwtValidator::check_claims",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2437 check_claims_exp_boundary_is_fail_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2375 check_claims_require_exp_boundary",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_exp_boundary_is_fail_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_require_exp_boundary",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http"
      ],
      "mutant_evidence": [
       "check_claims_at: `now >= exp + leeway` changed to `now > exp + leeway` -> check_claims_exp_boundary_is_fail_closed fails",
@@ -1737,16 +1737,16 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:682 JwtValidator::check_claims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2437 check_claims_exp_boundary_is_fail_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2375 check_claims_require_exp_boundary",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_exp_boundary_is_fail_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_require_exp_boundary",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http"
      ],
      "mutant_evidence": [
       "check_claims_at: `now >= exp + leeway` changed to `now > exp + leeway` -> check_claims_exp_boundary_is_fail_closed fails",
@@ -1765,13 +1765,13 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:56 DEFAULT_LEEWAY",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:520 JwtValidator::with_leeway",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs DEFAULT_LEEWAY",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_leeway",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2437 check_claims_exp_boundary_is_fail_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2409 check_claims_nbf_boundary_is_strict"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_exp_boundary_is_fail_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_nbf_boundary_is_strict"
      ],
      "mutant_evidence": [],
      "notes": "On by default: DEFAULT_LEEWAY is 60 s, applied to exp (now >= exp + leeway) and nbf (now + leeway < nbf); with_leeway() sets it with no upper bound (the RFC's 'usually no more than a few minutes' is not a MUST). check_claims_exp_boundary_is_fail_closed asserts the exp edges with a 60 s leeway (accepted at exp + 59, refused at exp + 60) and with zero leeway. check_claims_nbf_boundary_is_strict uses ZERO leeway only, so NO test asserts nbf leeway, and no test asserts that the default is 60 (every default-leeway test uses values hundreds of seconds apart): a mutant flipping the nbf leeway sign, or changing DEFAULT_LEEWAY to a large value, survives. Both leeway additions are saturating_add on u64."
@@ -1787,8 +1787,8 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1805,12 +1805,12 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:527 JwtValidator::allow_missing_exp",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:351 JwtValidator"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::allow_missing_exp",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2375 check_claims_require_exp_boundary"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_require_exp_boundary"
      ],
      "mutant_evidence": [],
      "notes": "Required by default (require_exp is true, check_claims_at returns Err on None); allow_missing_exp() is the opt-out. RFC 9068 (the profile the code follows) makes exp required; RFC 7519 makes it optional. check_claims_require_exp_boundary asserts at check_claims_at level that no exp is refused by default and accepted after allow_missing_exp(); it does not go through validate(), and no token vector lacks exp. A mutant that defaults require_exp to false fails that test."
@@ -1826,11 +1826,11 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2409 check_claims_nbf_boundary_is_strict"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_nbf_boundary_is_strict"
      ],
      "mutant_evidence": [],
      "notes": "check_claims_at rejects when now + leeway < nbf (saturating add). check_claims_nbf_boundary_is_strict (check_claims_at, zero leeway, allow_missing_exp) asserts: nbf 2000 at now 1000 refused; nbf == now accepted; nbf 500 accepted. No token vector carries nbf and no test goes through validate() with one, so a mutant in the wiring (check_claims not reading nbf from the parsed claims) is not caught by an nbf test. "
@@ -1846,10 +1846,10 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2409 check_claims_nbf_boundary_is_strict"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_nbf_boundary_is_strict"
      ],
      "mutant_evidence": [],
      "notes": "The boundary is 'now >= nbf' (accepted exactly at nbf), as the RFC says. check_claims_nbf_boundary_is_strict (check_claims_at, zero leeway, allow_missing_exp) asserts: nbf 2000 at now 1000 refused; nbf == now accepted; nbf 500 accepted. No token vector carries nbf and no test goes through validate() with one, so a mutant in the wiring (check_claims not reading nbf from the parsed claims) is not caught by an nbf test. "
@@ -1865,12 +1865,12 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:56 DEFAULT_LEEWAY",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:520 JwtValidator::with_leeway",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs DEFAULT_LEEWAY",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_leeway",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2409 check_claims_nbf_boundary_is_strict"
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_nbf_boundary_is_strict"
      ],
      "mutant_evidence": [],
      "notes": "The same 60 s default leeway as exp applies to nbf: a token is accepted from nbf - 60 s. The only nbf test, check_claims_nbf_boundary_is_strict, sets leeway to ZERO, so no test asserts any nbf leeway behaviour (a mutant turning the nbf comparison's now + leeway into now - leeway survives)."
@@ -1886,8 +1886,8 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1904,13 +1904,13 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2437 check_claims_exp_boundary_is_fail_closed"
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs check_claims_exp_boundary_is_fail_closed"
      ],
      "mutant_evidence": [],
      "notes": "A token without nbf is accepted (check_claims_at only tests nbf when Some). Every vector and helper token omits nbf and is accepted, so a mutant that required nbf fails immediately. Severity low: the fail-open direction (ignoring a present nbf) is the one at line 518."
@@ -1926,7 +1926,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1943,7 +1943,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1961,7 +1961,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1978,8 +1978,8 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/mod.rs:461 AuthenticatedPrincipal"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -1996,8 +1996,8 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/mod.rs:461 AuthenticatedPrincipal"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2014,10 +2014,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:470 JwtValidator::typ_accepted"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::typ_accepted"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "A recommendation to the issuer. The SDK mints no JWT: nothing under crates/*/src signs a bearer JWT (only test helpers do); agent-card signing in a2a-protocol-types is a detached JWS (RFC 7515), not a JWT. Validator side: without with_required_typ() typ is not looked at (any string, number or absence passes), so a typ of 'JWT' is accepted, which a_required_typ_must_match_and_is_otherwise_not_checked asserts for the open validator. The typ check itself is recorded at line 597."
@@ -2033,7 +2033,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2050,14 +2050,14 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:470 JwtValidator::typ_accepted",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::typ_accepted",
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "typ is optional by default and checked only after with_required_typ() (RFC 8725 section 3.11; for access tokens 'at+jwt', RFC 9068 section 2.1). a_required_typ_must_match_and_is_otherwise_not_checked asserts: with no requirement, tokens with typ JWT, at+jwt, no typ, and a numeric typ are accepted; with at+jwt required, at+jwt, AT+JWT, application/at+jwt and Application/AT+JWT are accepted and JWT, id+jwt, at+jwt2, xat+jwt, application/jwt and the empty string are refused, as are a missing typ and a numeric typ. It does not assert that the refusal happens before the signature is checked, nor typ inside a nested token. Default-off is the weak point: an ID token with typ JWT from the same issuer and audience is accepted unless the operator opts in (RFC 9068 section 4 is, from memory not the vendored text, stricter: SUSPECTED, out of scope here). The test is thorough; promote after a hand mutant (for example typ_accepted returning true)."
@@ -2073,7 +2073,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2091,7 +2091,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2108,7 +2108,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2125,7 +2125,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2157,11 +2157,11 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1740 hs256_without_configured_secret_is_rejected"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_without_configured_secret_is_rejected"
      ],
      "mutant_evidence": [],
      "notes": "Deliberately refused, which is the security-relevant behaviour: validate() accepts only the three algorithms in its match and everything else, 'none' included, falls into the '_ => Rejected' arm (RFC 8725 section 3.2: libraries SHOULD NOT consume none unless the caller asks; this SDK offers no way to ask). alg_none_is_rejected feeds validate() a token with header {\"alg\":\"none\",\"typ\":\"JWT\"}, iss and aud matching, exp year 9999, an empty signature, against an RSA JWKS, and asserts Err(Rejected). Not asserted: spellings None, NONE, nOnE; alg none with a non-empty signature; none when an HS256 secret is configured; a header with no alg (JwtHeader requires alg, so parse failure). MUTANT TARGET: the '_ => return Err(Rejected)' arm of the alg match in validate(); status stays NOT_SUPPORTED because the MAY (creating unsecured JWTs) is not offered, but the refusal is what an attacker would target."
@@ -2177,8 +2177,8 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-client/src/token_provider.rs:647 TokenResponse",
-      "crates/a2a-protocol-client/src/token_provider/exchange.rs:191 ExchangedToken"
+      "crates/a2a-protocol-client/src/token_provider.rs TokenResponse",
+      "crates/a2a-protocol-client/src/token_provider/exchange.rs ExchangedToken"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2195,7 +2195,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-client/src/token_provider.rs:647 TokenResponse"
+      "crates/a2a-protocol-client/src/token_provider.rs TokenResponse"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2212,7 +2212,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-client/src/token_provider.rs:647 TokenResponse"
+      "crates/a2a-protocol-client/src/token_provider.rs TokenResponse"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2229,17 +2229,17 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2221 a_token_that_marks_an_extension_critical_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/tests/jwt_required_scope.rs:99 a_valid_token_without_the_scope_is_refused_403_naming_it",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1838 a_rejected_token_records_no_caller",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/tests/jwt_required_scope.rs a_valid_token_without_the_scope_is_refused_403_naming_it",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_rejected_token_records_no_caller",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "Walk of 7.2 through validate(): step 1 requires exactly three segments (stricter than 'at least one period'); steps 3 and 9 use base64 0.23 URL_SAFE_NO_PAD (padding, whitespace and non-canonical trailing bits refused); step 5: unknown header parameters are ignored, crit is refused whatever its value (a_token_that_marks_an_extension_critical_is_refused asserts [\"exp\"], [\"b64\"], [] and a string are all refused and the same token without crit accepted), a non-string kid is refused; steps 6-7: JWS only; the signature is verified before the claims are parsed (HS256 via ring::hmac::verify, RS256/ES256 via ring), and a_valid_token_without_the_scope_is_refused_403_naming_it asserts a forged token with no scope gets 401 whose challenge never mentions scope, i.e. the signature check precedes the scope check, on both bindings; a_rejected_token_records_no_caller asserts an expired but validly signed token records no identity. Two deviations. (a) Steps 4 and 10 require a JSON object, but JwtHeader and JwtClaims are serde-derived structs and serde_derive generates visit_seq for them, which serde_json's deserialize_struct calls for '[': a header [\"HS256\"] or claims [\"https://issuer.test\",\"s\",\"a2a-agent\",253402300799] (fields in declaration order) parses (serde_derive de/struct_.rs:70-95, serde_json de.rs:1836-1847, read not run: SUSPECTED, never run). Needs a trusted signature, so only an issuer that signs attacker-shaped payloads is exposed. (b) Step 8 is not implemented: cty is never read, so a signed token marked cty JWT whose payload is plain claims is accepted as flat claims instead of being refused or recursed into (CONFIRMED by reading; no test). No test covers either. Client side: token_provider.rs and token_provider/exchange.rs treat a token as an opaque String (TokenResponse.access_token, ExchangedToken.access_token); nothing there base64-decodes or parses a token or reads exp or any other claim (the only base64 is STANDARD for the Basic client-credentials header, and the cache lifetime comes from the OAuth response's expires_in, not from the token)."
@@ -2255,21 +2255,21 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:306 Jwks::candidates",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:552 JwtValidator::with_hs256_secret"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::candidates",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_hs256_secret"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1860 algorithm_confusion_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1740 hs256_without_configured_secret_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:177 none_is_refused_in_every_spelling_and_with_any_signature",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:103 an_hs256_token_signed_with_a_public_key_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:147 an_hs256_token_with_an_empty_key_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:230 an_algorithm_name_must_match_exactly"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs algorithm_confusion_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_without_configured_secret_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs none_is_refused_in_every_spelling_and_with_any_signature",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_hs256_token_signed_with_a_public_key_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_hs256_token_with_an_empty_key_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_algorithm_name_must_match_exactly"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: an arm `\"none\" => true` added to the alg match -> alg_none_is_rejected and none_is_refused_in_every_spelling_and_with_any_signature fail",
@@ -2291,15 +2291,15 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:806 JwtClaims",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:306 Jwks::candidates",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtClaims",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::candidates",
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "Names and values are compared as exact, unnormalised Rust Strings after serde_json has decoded JSON escapes, which is code-point equality: claim and header member names by serde's field match (case-sensitive; 'EXP' is an unknown member and ignored), alg by an exact match on \"HS256\", \"RS256\", \"ES256\", kid by ==, iss and aud by HashSet<String>::contains. typ is the allowed exception (normalise_typ: ASCII-lowercase, optional application/ prefix), and cty is never read. Tests: the typ test asserts the exception's cases; RS256_WRONG_ISS/WRONG_AUD assert only that a different string is refused. NOT asserted: any case variant of an issuer, audience, alg, kid or claim name, a Unicode or percent-escaped variant, a JSON escape spelling ('\\u0069ss'), or a trailing-slash/whitespace variant. A mutant that compared iss or aud case-insensitively survives. Client side: token_provider.rs and token_provider/exchange.rs treat a token as an opaque String (TokenResponse.access_token, ExchangedToken.access_token); nothing there base64-decodes or parses a token or reads exp or any other claim (the only base64 is STANDARD for the Basic client-credentials header, and the cache lifetime comes from the OAuth response's expires_in, not from the token)."
@@ -2315,12 +2315,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:552 JwtValidator::with_hs256_secret"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_hs256_secret"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections"
      ],
      "mutant_evidence": [],
      "notes": "HS256 is implemented (opt-in, secret of at least 32 bytes per RFC 7518 section 3.2; hs256_valid_and_rejections asserts the valid and wrong-secret vectors). 'none' is deliberately NOT implemented, so the code does not do what this sentence says: a bearer credential that needs no key to forge is never acceptable here (RFC 8725 section 3.2), and alg_none_is_rejected asserts the refusal. No caller-side switch enables none. The decision is ADR 0010's.",
@@ -2337,15 +2337,15 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:236 Jwks::with_rsa",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:263 Jwks::with_ec_p256",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:165 Jwks::from_json"
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::with_rsa",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::with_ec_p256",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::from_json"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http"
      ],
      "mutant_evidence": [],
      "notes": "Both are implemented through ring (RSA_PKCS1_2048_8192_SHA256, ECDSA_P256_SHA256_FIXED). rs256_valid_and_rejections and es256_valid_and_expired assert that the independently generated (Python cryptography) RS256_VALID and ES256_VALID vectors verify and are accepted, and the e2e test does so over HTTP; I re-verified both vectors' signatures in pure Python. The security side of signature verification (forgery refused) is recorded at lines 818 and 758, not here."
@@ -2361,11 +2361,11 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2096 jwks_skips_enc_and_unknown_keys"
+      "crates/a2a-protocol-server/src/auth/jwt.rs jwks_skips_enc_and_unknown_keys"
      ],
      "mutant_evidence": [],
      "notes": "Not offered: no HS384/HS512, RS384/RS512, PS*, ES384/ES512, EdDSA, and JWK keys of other curves or types are skipped (jwks_skips_enc_and_unknown_keys asserts a P-384 and an oct key are not loaded). Key sizes: RSA only 2048 to 8192 bits (ring's RSA_PKCS1_2048_8192_SHA256), HS256 secrets at least 32 bytes. The refusal of unlisted algorithms is recorded at line 818."
@@ -2381,7 +2381,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2398,7 +2398,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2415,7 +2415,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2432,7 +2432,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2449,9 +2449,9 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2483,11 +2483,11 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1161 JwtAuthInterceptor::before",
-      "crates/a2a-protocol-server/src/auth/caller_id.rs:52 jwt"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtAuthInterceptor::before",
+      "crates/a2a-protocol-server/src/auth/caller_id.rs jwt"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2154 debug_impls_render_type_and_redact_secrets"
+      "crates/a2a-protocol-server/src/auth/jwt.rs debug_impls_render_type_and_redact_secrets"
      ],
      "mutant_evidence": [],
      "notes": "What a token carries is the issuer's choice and transport confidentiality (TLS, or an encrypted JWT, which is not supported) is the deployer's. What the SDK does with a token: it is read from the Authorization header and never logged (the trace calls in jwt.rs log lengths, URLs and error text, not the token); CallContext's Debug prints header names only; JwtValidator's Debug redacts the HS256 secret (debug_impls_render_type_and_redact_secrets asserts the secret is absent); a rejection is one generic 401 with no reason. The validated iss and sub, which may be personal data (an e-mail as sub), are kept as the caller identity 'jwt:<iss>:<sub>' and can reach rate-limit buckets and task-store caller keys: the deployer must treat those stores accordingly. Client: ExchangedToken and ExchangeRequest redact tokens in Debug."
@@ -2525,12 +2525,12 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Left to the caller: only the application knows which other JWT kinds share its issuer and keys. What the SDK does by default: signature, exp, iss and aud are all checked, and a validator that names no issuer or no audience refuses every token (audit SEC-06; allow_any_issuer / allow_any_audience opt out), so the issuer and audience strategies of 3.12 are on by default once the caller supplies values. Opt-in, NOT default: with_required_typ (typ pin), require_scope, a separate JwtAuthInterceptor and key set per kind of token. With none of the opt-ins, an ID token or any other JWT from the same issuer, with an accepted aud, signed by the same key, is accepted (CONFIRMED: validate() looks at no claim besides exp, nbf, iss, aud, scope, act, sub). See the 3.11 and 3.12 rows. Tests cited assert the default refusal of an unset iss/aud and the typ pin; neither is a cross-JWT-confusion test (no ID-token-as-access-token vector)."
@@ -2547,22 +2547,22 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-types/src/signing/keys.rs:61 VerifyingKey::from_bytes"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1860 algorithm_confusion_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1740 hs256_without_configured_secret_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:1149 verify_rejects_non_es256_algorithm",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:177 none_is_refused_in_every_spelling_and_with_any_signature",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:103 an_hs256_token_signed_with_a_public_key_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:147 an_hs256_token_with_an_empty_key_is_refused",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:230 an_algorithm_name_must_match_exactly"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs algorithm_confusion_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_without_configured_secret_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_non_es256_algorithm",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs none_is_refused_in_every_spelling_and_with_any_signature",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_hs256_token_signed_with_a_public_key_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_hs256_token_with_an_empty_key_is_refused",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs an_algorithm_name_must_match_exactly"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED trace. validate() (jwt.rs:538) matches header.alg (562-594): only the exact strings HS256, RS256, ES256 reach a crypto operation; every other value (none, None, HS384, PS256, EdDSA, ...) hits `_ => return Err(Rejected)` (593) before any signature is computed. HS256 is checked only against the configured secret (565-571), RS256/ES256 only against key material of that type (verify_asymmetric 1393). The 'MUST NOT use any other algorithm' half holds. The 'MUST enable the caller to specify' half is only implicit: the set is hard-coded, there is no with_algorithms API, and the caller narrows it only through which keys it installs (HS256 iff with_hs256_secret, RS256 iff an RSA key is in the Jwks, ES256 iff an EC P-256 key is); a caller holding an RSA key cannot refuse RS256, nor admit PS256/ES384/EdDSA. Card path (JWS, not JWT): ES256 and EdDSA only, selected the same implicit way through the key handed to verify_agent_card / the JWK Set. Tests: alg_none_is_rejected, none_is_refused_in_every_spelling_and_with_any_signature, algorithm_confusion_rejected, an_hs256_token_signed_with_a_public_key_is_refused, an_hs256_token_with_an_empty_key_is_refused and an_algorithm_name_must_match_exactly assert the 'MUST NOT use any other algorithm' half for none, its spellings, an HS256 MAC keyed with a public key, an empty key, and HS384, HS512, RS384, PS256, ES384, EdDSA and lower-case names; es256/rs256 tests assert the listed algorithms verify. algorithm_confusion_rejected was strengthened on 2026-11-06 (it had never built the confusion token; docs/compliance/control-map.md cites it). The 'caller specifies the set' half has no test because it is not met (the set is hard-coded). Card tests assert RS256 is refused (verify_rejects_unsupported_algorithm, verify_rejects_non_es256_algorithm); no card test presents none, HS256 or ES384."
@@ -2578,18 +2578,18 @@
      "severity": "high",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-types/src/signing/keys.rs:272 Jwks::candidates_at",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwks::candidates_at",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:194 a_jwks_verifies_by_kid_and_alg",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:106 a_key_is_never_tried_under_another_algorithm",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:123 a_genuine_signature_is_refused_under_another_algorithms_name"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired",
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_jwks_verifies_by_kid_and_alg",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_key_is_never_tried_under_another_algorithm",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_genuine_signature_is_refused_under_another_algorithms_name"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED trace. validate() reads alg once (jwt.rs:562) and that string selects both the branch and the primitive: HS256 -> ring HMAC-SHA256 (569-571); RS256/ES256 -> verify_asymmetric(alg, key.material, ..) (580-582), whose match pairs (RS256, Rsa) with RSA_PKCS1_2048_8192_SHA256 and (ES256, EcP256) with ECDSA_P256_SHA256_FIXED and returns false for any other pairing (1406-1408). Card path: the key is built for the header alg (VerifyingKey::from_bytes, keys.rs:61), Jwks::candidates_at keeps only keys whose alg equals the header alg (keys.rs:289), and VerifyingKey::verify refuses alg != self.alg() (keys.rs:95). Tests assert correct pairings verify and a wrong key or secret does not. NOT asserted anywhere on the JWT path: a header alg paired with key material of the other type (RS256 header + EC key, ES256 header + RSA key), so the `_ => false` arm of verify_asymmetric is untested. Card path: a_jwks_verifies_by_kid_and_alg refuses an ES256 signature whose kid names an EdDSA key, but two layers (the candidates alg filter and the alg check in VerifyingKey::verify) each cause that refusal alone, so removing the filter leaves it green; the alg check in VerifyingKey::verify is isolated, since 2026-11-06, by a_genuine_signature_is_refused_under_another_algorithms_name (a genuine signature under another algorithm's name; hand mutants: the check disabled, case-insensitive, prefix -> that test fails). a_key_is_never_tried_under_another_algorithm still gives it bogus bytes. Hand mutant to try: make verify_asymmetric's `_ => false` return true and present an RS256 token to an EC-only Jwks."
@@ -2606,20 +2606,20 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:101 VerifyKey::declared_for",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:108 VerifyKey::verifies",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:165 Jwks::from_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-types/src/signing/keys.rs:160 Jwk::verifying_key",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify"
+      "crates/a2a-protocol-server/src/auth/jwt.rs VerifyKey::declared_for",
+      "crates/a2a-protocol-server/src/auth/jwt.rs VerifyKey::verifies",
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::from_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwk::verifying_key",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs:108 a_key_that_names_an_algorithm_verifies_only_tokens_that_name_it",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs:54 a_key_verifies_only_if_use_and_key_ops_allow_it",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs:87 a_key_ops_that_is_not_a_list_of_strings_makes_the_document_invalid",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2096 jwks_skips_enc_and_unknown_keys",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:123 a_genuine_signature_is_refused_under_another_algorithms_name",
-      "crates/a2a-protocol-types/src/signing/keys/tests.rs:258 jwks_entries_that_must_not_be_used_are_skipped_or_refused"
+      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs a_key_that_names_an_algorithm_verifies_only_tokens_that_name_it",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs a_key_verifies_only_if_use_and_key_ops_allow_it",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/keys.rs a_key_ops_that_is_not_a_list_of_strings_makes_the_document_invalid",
+      "crates/a2a-protocol-server/src/auth/jwt.rs jwks_skips_enc_and_unknown_keys",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs a_genuine_signature_is_refused_under_another_algorithms_name",
+      "crates/a2a-protocol-types/src/signing/keys/tests.rs jwks_entries_that_must_not_be_used_are_skipped_or_refused"
      ],
      "mutant_evidence": [
       "VerifyKey::declared_for: the declared algorithm never compared (always true) -> a_key_that_names_an_algorithm_verifies_only_tokens_that_name_it fails; the comparison inverted, made case-insensitive, or the key's alg dropped when the RSA or the EC key is built -> the same test fails",
@@ -2641,14 +2641,14 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-types/src/signing/keys.rs:61 VerifyingKey::from_bytes",
-      "crates/a2a-protocol-types/src/signing/keys.rs:272 Jwks::candidates_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes",
+      "crates/a2a-protocol-types/src/signing/keys.rs Jwks::candidates_at"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-types/src/signing.rs:972 verify_rejects_unsupported_algorithm",
-      "crates/a2a-protocol-types/src/signing.rs:1149 verify_rejects_non_es256_algorithm"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
+      "crates/a2a-protocol-types/src/signing.rs verify_rejects_non_es256_algorithm"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. The acceptable set is hard-coded: HS256/RS256/ES256 for tokens (jwt.rs:563-593), ES256/EdDSA for card signatures (VerifyingKey::from_bytes, keys.rs:61-80; Jwks::candidates_at). Anything else is Rejected before a signature is computed, and each listed algorithm additionally needs a key of its type (HS256: a secret set; RS256/ES256: such a key in the set). Tests: alg_none_is_rejected (JWT, lower-case 'none' only); card path verify_rejects_unsupported_algorithm and verify_rejects_non_es256_algorithm (RS256). Not asserted: any other unlisted alg on the JWT path (HS384, RS512, PS256, EdDSA, 'None') and none/HS256/ES384 on the card path."
@@ -2664,16 +2664,16 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:337 MIN_HS256_SECRET_LEN",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:552 JwtValidator::with_hs256_secret",
-      "crates/a2a-protocol-types/src/signing/keys.rs:94 VerifyingKey::verify"
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-server/src/auth/jwt.rs MIN_HS256_SECRET_LEN",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_hs256_secret",
+      "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::verify"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1769 hs256_secret_shorter_than_32_bytes_fails_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1781 try_with_hs256_secret_refuses_a_short_secret",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1894 es256_valid_and_expired"
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_secret_shorter_than_32_bytes_fails_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs try_with_hs256_secret_refuses_a_short_secret",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs es256_valid_and_expired"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. Accepted: RS256 through ring's RSA_PKCS1_2048_8192_SHA256 (verified in ring-0.17.14 src/rsa/verification.rs:88-94: moduli under 2048 bits are refused), ES256 on P-256, HS256 with a secret of at least 32 bytes (MIN_HS256_SECRET_LEN, a shorter secret fails closed), and for cards ES256 and Ed25519. No SHA-1, MD5, RS1, HS1, 'none'. The set is not caller-selectable (see the 3.1 row), so the application cannot remove an algorithm it no longer trusts. Tests: the HS256 31/32-byte boundary is asserted (hs256_secret_shorter_than_32_bytes_fails_closed); the valid-token tests show the three algorithms verify. NOT asserted: any RSA key under 2048 bits is refused (no test uses one; changing the ring constant to a 1024-bit variant would pass every test)."
@@ -2689,11 +2689,11 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:306 Jwks::candidates",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::candidates",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/remote_jwks.rs:81 remote_jwks_refetches_on_key_rotation"
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/remote_jwks.rs remote_jwks_refetches_on_key_rotation"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. The algorithm set is a constant in the SDK. Within it the application can rotate keys by kid (remote JWKS is refetched on a kid miss, rate limited), mix RS256 and ES256 keys in one JWKS, and swap an HS256 secret. It cannot retire RS256 while keeping an RSA key in the set, nor accept PS256, ES384 or EdDSA tokens (EdDSA exists for agent cards only), without an SDK release. PARTIAL, not APPLICATION, because the SDK narrows what the application can do. The cited test shows key rotation under one algorithm only; nothing exercises changing the algorithm set."
@@ -2709,7 +2709,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2726,11 +2726,11 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1881 alg_none_is_rejected",
-      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs:177 none_is_refused_in_every_spelling_and_with_any_signature"
+      "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
+      "crates/a2a-protocol-server/src/auth/jwt/tests/algorithms.rs none_is_refused_in_every_spelling_and_with_any_signature"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: an arm `\"none\" => true` added to the alg match -> alg_none_is_rejected and none_is_refused_in_every_spelling_and_with_any_signature fail"
@@ -2763,10 +2763,10 @@
      "severity": "low",
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:334 sign_es256"
+      "crates/a2a-protocol-types/src/signing.rs sign_es256"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:887 es256_signatures_of_one_card_differ_and_ed25519_signatures_do_not"
+      "crates/a2a-protocol-types/src/signing.rs es256_signatures_of_one_card_differ_and_ed25519_signatures_do_not"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. The agent-card ES256 signer uses ring's EcdsaKeyPair::sign with a random nonce (ring-0.17.14 src/ec/suite_b/ecdsa/signing.rs:172-192: 'a random nonce generated by rng', hedged by mixing in the digest), not RFC 6979. The test cited asserts the two signatures of one card differ, i.e. it pins the non-determinism; the caching docs recommend Ed25519 or signing once for stable bytes and ETag (audit E-F22), not for nonce quality. This is the card signer, a JWS not a JWT library, and only the signing side: verification is unaffected and the JWT server code signs nothing, so the SHOULD applies by analogy. Mitigations: the nonce comes from the OS CSPRNG via ring::rand::SystemRandom and is hedged; an Ed25519 signer exists. Concrete input: sign_card_es256 twice over one card and key gives two different signatures."
@@ -2783,21 +2783,21 @@
      "severity": "high",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1125 JwtAuthInterceptor::authenticate",
-      "crates/a2a-protocol-types/src/signing.rs:629 verify_canonical_with_jwks",
-      "crates/a2a-protocol-client/src/discovery.rs:1031 verify_card_signatures"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtAuthInterceptor::authenticate",
+      "crates/a2a-protocol-types/src/signing.rs verify_canonical_with_jwks",
+      "crates/a2a-protocol-client/src/discovery.rs verify_card_signatures"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1729 hs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2501 matching_kid_bad_signature_is_rejected_not_keymiss",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2513 no_kid_bad_signature_is_rejected_not_keymiss",
-      "crates/a2a-protocol-server/src/fuzzing.rs:179 forwards_the_token",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:402 verify_rejects_tampered_signature_bytes",
-      "crates/a2a-protocol-types/tests/signing_tests.rs:456 verify_rejects_modified_protected_header",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs:76 a_signed_card_is_verified_when_keys_are_supplied"
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/src/auth/jwt.rs matching_kid_bad_signature_is_rejected_not_keymiss",
+      "crates/a2a-protocol-server/src/auth/jwt.rs no_kid_bad_signature_is_rejected_not_keymiss",
+      "crates/a2a-protocol-server/src/fuzzing.rs forwards_the_token",
+      "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_tampered_signature_bytes",
+      "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_modified_protected_header",
+      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED trace of the one operation a (non-nested) JWT has: validate() (jwt.rs:538-613) decodes the header, applies the crit and typ refusals, decodes the signature (any base64 failure is Rejected), verifies it (HS256 via ring::hmac::verify, constant time; RS256/ES256 via candidates.iter().any(verify_asymmetric)), and only then decodes the claims (598). Every verification failure returns before claims are read, so no claim of an unverified token is ever used. There is no second operation: JWE and nested JWTs are unsupported (see 346). Card path (a JWS, not a JWT): with keys supplied, ONE valid signature among several suffices (verify_any, signing.rs:700; spec 8.4.3 rotation) and invalid siblings are ignored, a deliberate any-of rule that the JWT compact form, which has one signature, never meets; with NO signature keys configured (the default) nothing is verified at all (discovery.rs:989-991). Tests: HS256 wrong secret, RS256 wrong key, matching-kid bad signature, and a signature computed over a different header (no_kid_bad_signature...) are refused; the fuzz harness unit test forwards_the_token asserts a signature with an extra char and a two-part token are refused. NOT asserted: a bad ES256 signature (es256_valid_and_expired has only a valid and an expired token), a valid signature over a tampered payload on the JWT path, a five-part token, an invalid base64 signature, or that claims are not read before the signature (the order). The fuzz target jwt_token.rs asserts no random input is accepted but runs only under cargo fuzz, not in the test suite."
@@ -2813,8 +2813,8 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2831,7 +2831,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:267 Jwks::with_ec_p256_declared"
+      "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::with_ec_p256_declared"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2848,13 +2848,13 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:552 JwtValidator::with_hs256_secret",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:575 JwtValidator::try_with_hs256_secret",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:337 MIN_HS256_SECRET_LEN"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_hs256_secret",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::try_with_hs256_secret",
+      "crates/a2a-protocol-server/src/auth/jwt.rs MIN_HS256_SECRET_LEN"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1769 hs256_secret_shorter_than_32_bytes_fails_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1781 try_with_hs256_secret_refuses_a_short_secret"
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_secret_shorter_than_32_bytes_fails_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs try_with_hs256_secret_refuses_a_short_secret"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. What the SDK enforces is the machine-checkable part: an HS256 secret shorter than 32 bytes is never stored (fails closed, every HS256 token is refused; try_with_hs256_secret errors at startup). Entropy cannot be checked and is not: any 32 bytes pass, including [7u8; 32] (used by tests) (the book's samples used the guessable string '0123456789abcdef0123456789abcdef' until 2026-11-06; they now show a placeholder for bytes from a secret store, and the validator's rustdoc and the authentication page say a key is random bytes, 'openssl rand -base64 32'). The SDK has no HS256 key generator. Random values: the card signer's ECDSA nonce comes from ring SystemRandom. RFC 7518 8.8 (PBES2 passwords) does not apply: no JWE. Tests assert the 31/32-byte boundary only."
@@ -2870,15 +2870,15 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:552 JwtValidator::with_hs256_secret",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:575 JwtValidator::try_with_hs256_secret",
-      "examples/genai-agent/src/auth_card.rs:64 hs256_key"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_hs256_secret",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::try_with_hs256_secret",
+      "examples/genai-agent/src/auth_card.rs hs256_key"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1769 hs256_secret_shorter_than_32_bytes_fails_closed",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1781 try_with_hs256_secret_refuses_a_short_secret",
-      "examples/genai-agent/src/tests.rs:246 the_hs256_variable_is_a_base64_key_used_as_its_bytes",
-      "examples/genai-agent/src/tests.rs:266 a_typed_passphrase_is_not_a_key"
+      "crates/a2a-protocol-server/src/auth/jwt.rs hs256_secret_shorter_than_32_bytes_fails_closed",
+      "crates/a2a-protocol-server/src/auth/jwt.rs try_with_hs256_secret_refuses_a_short_secret",
+      "examples/genai-agent/src/tests.rs the_hs256_variable_is_a_base64_key_used_as_its_bytes",
+      "examples/genai-agent/src/tests.rs a_typed_passphrase_is_not_a_key"
      ],
      "mutant_evidence": [
       "auth_card::hs256_key returning the text's own bytes, not trimming, reading the URL-safe alphabet, or giving an error that does not name the variable or how to make a key -> the_hs256_variable_is_a_base64_key_used_as_its_bytes or a_typed_passphrase_is_not_a_key fails (5 of 5 hand mutants)"
@@ -2896,7 +2896,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -2913,12 +2913,12 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1684 decode_json",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header"
+      "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-types/src/signing.rs signature_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-types/src/signing.rs:1124 signature_header_rejects_malformed_input"
+      "crates/a2a-protocol-types/src/signing.rs signature_header_rejects_malformed_input"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED by reading the code and serde_json 1.0.154 (the locked version): the header and claims are base64url-decoded to bytes and parsed with serde_json::from_slice (jwt.rs:1472-1475), whose SliceRead validates UTF-8 in every string (src/read.rs as_str, 903-913, InvalidUnicodeCodePoint) and does not skip a BOM or UTF-16/32 byte-order or NUL bytes (not JSON whitespace), so such input is a parse error -> Rejected. The card path uses the same call (signing.rs:505, discovery.rs:963-968). A parse error anywhere gives Rejected before any claim is used. NOT tested: no test presents invalid UTF-8, a BOM, or UTF-16/UTF-32 header or claims; signature_header_rejects_malformed_input asserts only an ASCII non-JSON string, bad base64 and a missing alg."
@@ -2934,16 +2934,16 @@
      "severity": "low",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:438 JwtValidator::with_issuer",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1054 JwtAuthInterceptor::from_oidc_issuer",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1503 discover",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1538 bind_discovered"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_issuer",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtAuthInterceptor::from_oidc_issuer",
+      "crates/a2a-protocol-server/src/auth/jwt.rs discover",
+      "crates/a2a-protocol-server/src/auth/jwt.rs bind_discovered"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:316 oidc_discovery_binds_the_issuer_to_a_validator_that_names_none",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:300 oidc_discovery_naming_another_issuer_is_refused",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:96 one_sub_from_two_issuers_is_two_callers"
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_binds_the_issuer_to_a_validator_that_names_none",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_naming_another_issuer_is_refused",
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. One JwtValidator holds one key source (static Jwks, HS256 secret or one JWKS URL) and a SET of accepted issuers (with_issuer may be called repeatedly; `issuers: HashSet`). The signature is checked against the key source, then iss must be in the set (check_claims_at 657-666): there is no issuer-to-key mapping. Single issuer: the binding holds by construction, and from_oidc_issuer strengthens it (discovery document's issuer must equal the configured one, the validator is bound to it, jwks_uri must be https or loopback). Several issuers (jwt_caller_identity.rs builds exactly that: two issuers, one shared secret) or an HS256 secret next to a JWKS: any holder of any key can mint a token claiming any accepted iss; the with_issuer docs do not say so. For static Jwks and from_jwks_url the application asserts the key/issuer binding by what it installs (app-specific, as the RFC allows). Tests assert the single-issuer binding; none shows that keys are bound per issuer, and one_sub_from_two_issuers_is_two_callers shows the shared-key multi-issuer shape."
@@ -2959,15 +2959,15 @@
      "severity": "high",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1605 verify_asymmetric"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
+      "crates/a2a-protocol-server/src/auth/jwt.rs verify_asymmetric"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:316 oidc_discovery_binds_the_issuer_to_a_validator_that_names_none"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http",
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_binds_the_issuer_to_a_validator_that_names_none"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. Refusals: a signature by a key outside the configured set is Rejected/KeyMiss (validate 575-591); an iss outside the accepted set, or a token with no iss while issuers are configured, is Rejected (check_claims_at 662-665); a validator with no issuer and no allow_any_issuer refuses every token (657-660, SEC-06); from_oidc_issuer binds a validator that names none to the discovered issuer (bind_discovered 1338). Tests: rs256_valid_and_rejections and the HTTP e2e assert RS256_WRONG_KEY (right iss, other key) and RS256_WRONG_ISS (right key, other iss) are refused with the same generic message (I checked the vectors with Python cryptography: RS256_WRONG_ISS and RS256_WRONG_AUD carry valid RS256 signatures under the Jwks key, RS256_WRONG_KEY does not, so each refusal is attributable to the claim or the key alone); unset_audience... asserts an unset issuer refuses a valid HS256 token; the OIDC test asserts a token for another issuer sharing the keys is refused. NOT asserted: a token carrying no iss claim at all against a validator that names an issuer (no vector lacks iss; the `_ => Err(())` arm is untested), iss compared case/trailing-slash-sensitively (exact HashSet match, untested), allow_any_issuer being the only way around."
@@ -2983,13 +2983,13 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:96 one_sub_from_two_issuers_is_two_callers",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:117 a_jwt_with_no_sub_is_refused_under_caller_isolation",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:138 a_jwt_with_no_sub_is_served_when_callers_share",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1818 a_validated_token_records_its_subject_as_the_caller"
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_validated_token_records_its_subject_as_the_caller"
      ],
      "mutant_evidence": [],
      "notes": "Left to the caller: JwtValidator has no subject allow-list or hook, and a correctly signed token for an accepted iss and aud authenticates whatever its `sub`. What the SDK does with sub (CONFIRMED, jwt.rs:1060-1065): records the caller identity as jwt:<iss>:<sub>, so one sub from two issuers is two callers and tasks are partitioned per caller; a token with no sub records no identity, which is refused under caller isolation (default) and served only when the application opts into sharing tasks. Deciding whether the subject is valid for the application (account exists, not suspended, issuer-subject pair allowed) is for a custom ServerInterceptor or authorizer reading CallContext::caller_identity. The safe default (isolation) limits what an unknown but validly-signed sub can reach; it does not reject it."
@@ -3005,11 +3005,11 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs:117 a_jwt_with_no_sub_is_refused_under_caller_isolation"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation"
      ],
      "mutant_evidence": [],
      "notes": "The issuer half is enforced by the SDK (an unaccepted or missing iss is Rejected, see the 397 row, which carries that status). The subject and the pair are the application's: the SDK has no notion of an invalid subject, so a token whose sub the application does not know is accepted unless a custom interceptor or per-task authorizer refuses it (see the 408 row). The only subject-based refusal the SDK makes is the one under caller isolation for a token with no sub at all."
@@ -3025,7 +3025,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -3043,16 +3043,16 @@
      "severity": "high",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:854 de_aud",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:445 JwtValidator::with_audience",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:502 JwtValidator::refuses_everything",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:495 JwtValidator::allow_any_audience"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs de_aud",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_audience",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::refuses_everything",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::allow_any_audience"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1799 rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:120 valid_rs256_passes_and_invalid_is_rejected_over_http",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out"
+      "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs valid_rs256_passes_and_invalid_is_rejected_over_http",
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. aud is read as a string or an array of strings (de_aud 784; any other JSON type fails the claims decode -> Rejected) and must contain, by exact string equality, at least one configured audience (672-678). No aud, an empty array, or no overlap -> Rejected. A validator with no audience refuses every token unless allow_any_audience is called (667-671, SEC-06), and the interceptor logs that at construction (refuses_everything 450). Tests: RS256_WRONG_AUD (valid signature, iss, exp; aud 'other-api'; signature independently confirmed valid under the Jwks key) is refused on the unit and HTTP paths with the generic message, so the refusal is the audience check's; unset_audience... asserts an unset audience refuses a valid token and that allow_any_audience alone does not help while the issuer is unset. NOT asserted: a token with no aud claim (no vector lacks aud; the `is_some_and` None arm is untested), aud as an array containing the accepted value plus others, an empty array, or case sensitivity."
@@ -3068,27 +3068,27 @@
      "severity": "medium",
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:768 JwtHeader",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1565 trustworthy_url",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1318 RemoteJwks::refetch",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1538 bind_discovered",
-      "crates/a2a-protocol-types/src/signing.rs:501 signature_header",
-      "crates/a2a-protocol-client/src/jwks.rs:63 fetch_jwks",
-      "crates/a2a-protocol-client/src/jwks.rs:129 is_trustworthy_url",
-      "crates/a2a-protocol-client/src/discovery.rs:219 CardFetchOptions::with_signature_keys",
-      "crates/a2a-protocol-client/src/discovery.rs:254 CardFetchOptions::with_jwks_header"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
+      "crates/a2a-protocol-server/src/auth/jwt.rs trustworthy_url",
+      "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::refetch",
+      "crates/a2a-protocol-server/src/auth/jwt.rs bind_discovered",
+      "crates/a2a-protocol-types/src/signing.rs signature_header",
+      "crates/a2a-protocol-client/src/jwks.rs fetch_jwks",
+      "crates/a2a-protocol-client/src/jwks.rs is_trustworthy_url",
+      "crates/a2a-protocol-client/src/discovery.rs CardFetchOptions::with_signature_keys",
+      "crates/a2a-protocol-client/src/discovery.rs CardFetchOptions::with_jwks_header"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1948 keys_are_fetched_over_https_or_from_loopback_only",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1977 a_plaintext_jwks_url_is_refused_at_fetch",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs:354 oidc_discovery_with_a_plaintext_jwks_uri_is_refused",
-      "crates/a2a-protocol-server/tests/auth_jwt_e2e/remote_jwks.rs:132 forged_key_ids_do_not_each_fetch_the_key_set",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:164 a_set_is_never_fetched_in_the_clear_from_a_remote_host",
-      "crates/a2a-protocol-client/src/jwks.rs:154 only_https_or_loopback_http_is_fetched",
-      "crates/a2a-protocol-types/src/signing.rs:1099 signature_header_reads_jku_from_a_foreign_signer",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:203 a_key_server_is_never_sent_the_headers_set_for_the_card",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:225 a_key_server_is_sent_the_headers_set_for_it",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs:241 jwks_headers_are_kept_apart_from_the_cards_and_never_printed"
+      "crates/a2a-protocol-server/src/auth/jwt.rs keys_are_fetched_over_https_or_from_loopback_only",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_plaintext_jwks_url_is_refused_at_fetch",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_with_a_plaintext_jwks_uri_is_refused",
+      "crates/a2a-protocol-server/tests/auth_jwt_e2e/remote_jwks.rs forged_key_ids_do_not_each_fetch_the_key_set",
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
+      "crates/a2a-protocol-client/src/jwks.rs only_https_or_loopback_http_is_fetched",
+      "crates/a2a-protocol-types/src/signing.rs signature_header_reads_jku_from_a_foreign_signer",
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_is_never_sent_the_headers_set_for_the_card",
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_is_sent_the_headers_set_for_it",
+      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs jwks_headers_are_kept_apart_from_the_cards_and_never_printed"
      ],
      "mutant_evidence": [
       "fetch_jwks: the loop over the card fetch's headers instead of the key fetch's own -> a_key_server_is_never_sent_the_headers_set_for_the_card and a_key_server_is_sent_the_headers_set_for_it fail; sending the card's headers as well as its own -> a_key_server_is_never_sent_the_headers_set_for_the_card fails; sending none -> a_key_server_is_sent_the_headers_set_for_it fails",
@@ -3107,10 +3107,10 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:785 normalise_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs normalise_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Producer-side advice, and the SDK mints no JWTs. Verifier side (CONFIRMED): with_required_typ compares as a media type, ignoring ASCII case and an application/ prefix on either side (normalise_typ 727), as RFC 7515 4.1.9 requires of a recipient; the cited test asserts at+jwt admits AT+JWT, application/at+jwt and Application/AT+JWT and refuses JWT, id+jwt, at+jwt2, xat+jwt, application/jwt and an empty typ."
@@ -3126,7 +3126,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -3143,8 +3143,8 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ",
-      "crates/a2a-protocol-types/src/signing.rs:316 protected_header"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ",
+      "crates/a2a-protocol-types/src/signing.rs protected_header"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -3161,7 +3161,7 @@
      "severity": null,
      "security": false,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:596 JwtValidator::validate"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [],
      "mutant_evidence": [],
@@ -3178,11 +3178,11 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:470 JwtValidator::typ_accepted"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::typ_accepted"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Left to the caller. The SDK provides the check, with_required_typ(\"at+jwt\") (CONFIRMED: media-type comparison, a missing or non-string typ refused, tested on HS256 tokens; the check runs before the alg dispatch so it is the same for RS256/ES256), but it is NOT the default: without the call typ is not looked at, deliberately, because many issuers sign access tokens with typ JWT or none (doc comment, jwt.rs:405-408). So an ID token with an accepted iss and aud passes by default. The SDK makes no new use of JWTs itself."
@@ -3198,13 +3198,13 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:694 JwtValidator::check_claims_at",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:428 JwtValidator::require_scope"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::check_claims_at",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ",
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::require_scope"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:1904 unset_audience_and_issuer_refuse_every_token_unless_opted_out",
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs unset_audience_and_issuer_refuse_every_token_unless_opted_out",
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Left to the caller, who knows which kinds exist. Of the RFC's strategies the SDK offers: typ (opt-in), required scope (require_scope), different aud values and different issuers (required, caller-supplied, on by default as a refusal when unset), different keys (one validator and key source per interceptor). It enforces no mutual exclusivity: a default validator accepts any JWT with the right iss, aud and exp signed by the key, whatever its other claims or typ. Note the agent-card JWS shares nothing with this check (alg ES256/EdDSA, payload is the JCS card, typ JOSE not verified), but a key used to sign both cards and JWTs is the application's to avoid (SUSPECTED low: the card verifier ignores typ)."
@@ -3220,10 +3220,10 @@
      "severity": null,
      "security": true,
      "impl_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:462 JwtValidator::with_required_typ"
+      "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::with_required_typ"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/src/auth/jwt.rs:2245 a_required_typ_must_match_and_is_otherwise_not_checked"
+      "crates/a2a-protocol-server/src/auth/jwt.rs a_required_typ_must_match_and_is_otherwise_not_checked"
      ],
      "mutant_evidence": [],
      "notes": "Same position as the 469 row: with_required_typ exists and works, is opt-in, and the SDK defines no new kind of JWT of its own. See that row for the trace and test."

@@ -95,7 +95,8 @@ A2A project adopts one.
 
 * An agent that does not implement the extension ignores it, and the job is
   halted at that hop's edge by the existing mechanisms.
-* A halt by root does not stop parked tasks, as no halt does.
+* A halt by root does not stop parked tasks, as no halt does. *Superseded
+  2026-11-28 (amendment below).*
 * The registry of running turns grows by a lineage per turn.
 
 ## What would settle it (as proposed on 2026-10-31)
@@ -199,6 +200,7 @@ the choices the section above left open, each with the reason.
   protocol-level `parentTaskId` proposed upstream (outward-facing; the
   maintainer's say-so).
 * Halting parked tasks: a halt by root stops none, as no halt does.
+  *Done 2026-11-28 (amendment below).*
 * A halt that crosses agents which do not share the halt store. Across such
   a hop a halt travels as the cancels of the parent's cascade, one hop at a
   time (ADR 0049 states what a hop in another language must do).
@@ -225,3 +227,25 @@ The checks the section "What would settle it" asked for, as tests:
   that a protobuf-`Struct` SDK writes the depth as `2.0`; `depth` now reads any
   whole JSON number, and the vectors include that case.
 * The swarm example with a killed parent is not run.
+
+## Amendment, 2026-11-28: a halt ends the parked tasks it covers (X2-7)
+
+A halt fires the tokens of running turns; a task parked at
+`input-required` or `auth-required` has none, so a halted job's parked
+children stayed parked, refused, until cancelled or expired. On a handler
+with turn claims the reaper now runs a halted pass while any halt is in
+force (`handler/claims/reaper/halted.rs`): it pages through the store's
+parked tasks in every partition (`TaskStore::parked_tasks`, new, defaulted
+to `None`, listed by every store this crate ships), and ends each task a
+halt covers (by its recorded lineage root, else its `contextId`) the way the
+lapsed-lease pass ends one: read before the claim, the claim held renewed,
+read again under it and still parked and still halted, the `cancel` hook
+within its budget, `canceled` with the cause `halted`, fenced, then logged
+and announced. Two replicas reading the same halt end a task once; the hook
+runs at least once, not exactly once. Not covered: a handler without turn
+claims (no reaper), and a store of your own that keeps the default (said
+once in the log). Listing scans the parked states across every partition:
+the plain tables' `state` index serves it, the tenant tables' leading
+`tenant_id` index does not, and the pass runs only while a halt is in force.
+Tests: `lapsed_tests/halted.rs`, `lapsed_tests/persistent/halted.rs`
+(SQLite and PostgreSQL), `task_store/parked_tests.rs`.

@@ -47,6 +47,20 @@ pub enum IdempotencyClaim {
         /// The message holding the key, named in the error the caller sees.
         held_by: MessageId,
     },
+
+    /// The key is held by this same message id, for a *different* request:
+    /// another body, task or configuration (X4-13; see
+    /// [`RequestFingerprint`](super::RequestFingerprint)).
+    ///
+    /// Not a retry, which resends what it sent. Returning the first task
+    /// would answer a request that was not this one, so it is reported, as
+    /// [`Conflict`](Self::Conflict) is.
+    Changed {
+        /// The message holding the key: this send's own message id.
+        held_by: MessageId,
+        /// The task the key was claimed for.
+        task: TaskId,
+    },
 }
 
 /// Who holds an idempotency key, as [`TaskStore::idempotency_holder`] reads
@@ -61,6 +75,8 @@ pub struct IdempotencyHolder {
     pub message_id: MessageId,
     /// The task the claim named.
     pub task_id: TaskId,
+    /// What the claiming send asked for, when the store keeps it (X4-13).
+    pub fingerprint: Option<super::RequestFingerprint>,
 }
 
 impl IdempotencyHolder {
@@ -70,7 +86,18 @@ impl IdempotencyHolder {
         Self {
             message_id,
             task_id,
+            fingerprint: None,
         }
+    }
+
+    /// This holder, with what its send asked for.
+    #[must_use]
+    pub const fn with_fingerprint(
+        mut self,
+        fingerprint: Option<super::RequestFingerprint>,
+    ) -> Self {
+        self.fingerprint = fingerprint;
+        self
     }
 }
 

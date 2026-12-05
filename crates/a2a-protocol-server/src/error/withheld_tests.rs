@@ -18,6 +18,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::call_context::CallContext;
 use crate::handler::SendMessageResult;
 use crate::interceptor::{CallOutcome, ServerInterceptor};
+use crate::streaming::EventQueueReader as _;
 
 const SECRET: &str = "postgres://app:hunter2@db.internal/a2a";
 
@@ -42,6 +43,35 @@ fn only_an_internal_error_is_withheld() {
     let mut invalid = A2aError::invalid_params("name is required");
     withhold(&mut invalid);
     assert_eq!(invalid.message, "name is required", "the caller's to read");
+}
+
+/// The mark of a refusal before any work survives the withholding, and
+/// nothing else in `data` does; an executor's failure keeps no mark.
+#[test]
+fn the_mark_of_a_refusal_before_work_is_kept_and_nothing_else() {
+    use a2a_protocol_types::acceptance::{is_not_accepted, refused_before_work};
+    let mut refused = refused_before_work(A2aError::with_data(
+        ErrorCode::InternalError,
+        format!("limit for {SECRET}"),
+        serde_json::json!({ "url": SECRET }),
+    ));
+    withhold(&mut refused);
+    assert!(is_not_accepted(&refused), "{refused:?}");
+    let data = refused
+        .data
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert!(!data.contains("hunter2"), "{data}");
+    assert!(!refused.message.contains("hunter2"), "{}", refused.message);
+
+    let mut unmarked = A2aError::internal("x");
+    withhold(&mut unmarked);
+    assert!(unmarked.data.is_none());
+
+    let mut failed = refused_before_work(A2aError::internal("after work"));
+    withhold_for_task(&mut failed, &"t".into(), false);
+    assert!(!is_not_accepted(&failed), "{failed:?}");
 }
 
 #[test]
@@ -199,4 +229,84 @@ fn a_reference_is_twelve_fresh_hex_digits() {
         "{first}"
     );
     assert_ne!(first, super::reference());
+}
+
+/// An executor that refuses with the mark of a refusal before any work, as
+/// one that delegated and returned a peer's marked refusal with `?` would:
+/// the internal form, or a code the withholding leaves alone.
+struct Marked(bool);
+
+impl crate::executor::AgentExecutor for Marked {
+    fn execute<'a>(
+        &'a self,
+        _ctx: &'a crate::request_context::RequestContext,
+        _queue: &'a dyn crate::streaming::EventQueueWriter,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        let internal = self.0;
+        Box::pin(async move {
+            let e = if internal {
+                A2aError::rate_limited("the peer is busy", std::time::Duration::from_secs(1))
+            } else {
+                A2aError::invalid_params("the peer refused")
+            };
+            Err(a2a_protocol_types::acceptance::refused_before_work(e))
+        })
+    }
+}
+
+/// An executor's failure follows work: the task exists and its executor
+/// ran. So no mark of a refusal before any work reaches the caller from it,
+/// whatever its code and whether or not internal errors are exposed (the
+/// maintainer's condition on X2-23). Before, an exposed or non-internal
+/// executor error kept the mark it was given.
+#[tokio::test]
+async fn an_executors_error_never_carries_the_mark_of_a_refusal_before_work() {
+    for (internal, expose) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut builder = RequestHandlerBuilder::new(Marked(internal)).without_agent_card();
+        if expose {
+            builder = builder.expose_internal_errors();
+        }
+        let handler = builder.build().expect("builds");
+        let answer = handler.on_send_message(params(), false, None).await;
+        let wire = match &answer {
+            Ok(SendMessageResult::Response(SendMessageResponse::Task(task))) => {
+                let read = handler
+                    .on_get_task(TaskQueryParams::new(task.id.0.clone()), None)
+                    .await
+                    .expect("read");
+                format!(
+                    "{} {}",
+                    serde_json::to_string(task).unwrap(),
+                    serde_json::to_string(&read).unwrap()
+                )
+            }
+            Ok(_) => panic!("internal {internal}, expose {expose}: not a task"),
+            Err(e) => serde_json::to_string(&e.to_a2a_error()).unwrap(),
+        };
+        assert!(
+            !wire.contains(a2a_protocol_types::acceptance::NOT_ACCEPTED_REASON),
+            "internal {internal}, expose {expose}: {wire}"
+        );
+        // Streaming: every event the stream carries, its final Failed one
+        // included (where the error travels as `metadata.error`, text).
+        let Ok(SendMessageResult::Stream(mut reader)) =
+            handler.on_send_message(params(), true, None).await
+        else {
+            panic!("internal {internal}, expose {expose}: not a stream");
+        };
+        let mut events = String::new();
+        while let Some(event) = reader.read().await {
+            events += &match event {
+                Ok(queued) => serde_json::to_string(&queued.event).unwrap(),
+                Err(e) => serde_json::to_string(&e).unwrap(),
+            };
+        }
+        assert!(!events.is_empty(), "the stream carried something");
+        assert!(
+            !events.contains(a2a_protocol_types::acceptance::NOT_ACCEPTED_REASON),
+            "streaming, internal {internal}, expose {expose}: {events}"
+        );
+    }
 }

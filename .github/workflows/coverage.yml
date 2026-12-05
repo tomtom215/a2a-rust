@@ -81,12 +81,19 @@ jobs:
       # large, and it grows with the workspace. Run 1003 of pull request 197
       # ended twice, about 12 minutes in, in the first instrumented step, with
       # "No space left on device" (the runner's own log, not a test), where the
-      # same workflow had passed on `main` that morning. The same step as
-      # mutants.yml's; it has no `exit`, so no gate probe applies to it.
+      # same workflow had passed on `main` that morning. On pull request 241
+      # (run 47287886211, 2026-12-04) the runner ran out again, in the
+      # multi-replica step, after the two instrumented builds before it: this
+      # step now also removes the preinstalled toolchains no step here uses
+      # (Boost, Swift, PowerShell, global npm packages, the browsers and the
+      # tool cache), more than mutants.yml's copy does. It has no `exit`, so
+      # no gate probe applies to it.
       - name: Free runner disk space
         run: |
           df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/lib/node_modules \
+            /usr/local/share/chromium /opt/google /opt/microsoft
           df -h /
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15

@@ -9,12 +9,14 @@
 //! the sender, which returns before the list is read, and so never ran the
 //! line it was named for.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
 use crate::metrics::{Metrics, persistence_operation, push_outcome};
+use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
+use tokio_util::task::TaskTracker;
 
 /// Fails `list` `failures` times with `error`, then answers from `inner`.
 struct FlakyList {
@@ -233,4 +235,38 @@ async fn a_task_with_no_webhooks_reports_nothing() {
     push_once(&store, &sends, &metrics, Duration::from_secs(30)).await;
     assert_eq!(metrics.outcomes.lock().unwrap().len(), 0);
     assert_eq!(sends.0.load(Ordering::SeqCst), 0);
+}
+
+/// Under `DurableProduction` (`keep_unrecorded`) a lane's record whose
+/// configs cannot be read reads them again until they answer, and the event
+/// is then recorded and delivered from the outbox: the task may have
+/// webhooks, and they are owed (R-005). Until then the record gave up with
+/// nothing recorded, and the webhook was never told.
+#[tokio::test(start_paused = true)]
+async fn a_kept_record_whose_configs_cannot_be_read_reads_them_again() {
+    let (sends, metrics) = (Arc::new(Sends::default()), Arc::new(Seen::default()));
+    // More failures than one read's retries cover.
+    let configs = Arc::new(store(40, unavailable).await);
+    let lanes = PushLanes::with_outbox(
+        configs as Arc<dyn PushConfigStore>,
+        Some(Arc::clone(&sends) as Arc<dyn crate::push::PushSender>),
+        HandlerLimits::default().with_store_write_retry(Duration::from_millis(400)),
+        metrics as Arc<dyn Metrics>,
+        TaskTracker::new(),
+        Some((
+            Arc::new(InMemoryPushOutbox::new()) as Arc<dyn PushOutbox>,
+            tokio_util::sync::CancellationToken::new(),
+        )),
+    );
+    lanes.keep_unrecorded();
+    lanes.push(
+        &TaskId::new("t1"),
+        &make_status_event("t1", TaskState::Working),
+    );
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(
+        sends.0.load(Ordering::SeqCst),
+        1,
+        "the webhook was told once its configs could be read"
+    );
 }

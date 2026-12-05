@@ -174,8 +174,13 @@ a job in three ways.
    it cannot read MUST NOT be taken as empty: refuse sends until the first
    read succeeds, and keep the halts last read after that.
 
-A halt never stops a task parked at `input-required` or `auth-required`;
-the send that would continue it is refused.
+A task parked at `input-required` or `auth-required` has no running turn
+for a halt to stop; the send that would continue it is refused. This SDK
+also ends such a task when a halt covers it, on a handler with turn claims:
+its reaper lists the store's parked tasks while a halt is in force and
+cancels each covered one through the executor's `cancel` hook, with the
+cause `halted` (2026-11-28). A handler without turn claims, or a task store
+that cannot list its parked tasks, leaves them parked and refused.
 
 ## Lease v1
 

@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # (cargo arguments selecting the crate, the crate name for messages)
 PUBLISHED = [
     (["-p", "a2a-protocol-types"], "a2a-protocol-types"),
+    (["-p", "a2a-protocol-net"], "a2a-protocol-net"),
     (["-p", "a2a-protocol-client"], "a2a-protocol-client"),
     (["-p", "a2a-protocol-server"], "a2a-protocol-server"),
     (["-p", "a2a-protocol-sdk"], "a2a-protocol-sdk"),

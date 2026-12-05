@@ -147,9 +147,8 @@ impl RequestHandler {
         // cold branch inlined here enlarges the send future for every send,
         // and all three dispatch futures sit just under clippy's
         // `large_futures` threshold.
-        let message = &params.message;
         let claimed =
-            self.claimed_view(&task_id, stored_task, message, call_ctx, &mut context_lock);
+            self.claimed_view(&task_id, stored_task, &params, call_ctx, &mut context_lock);
         let turn = match Box::pin(claimed).await? {
             Claimed::Turn(turn) => turn,
             Claimed::Waiting(task) => return Ok(Committed::Waiting(task)),
@@ -189,6 +188,9 @@ impl RequestHandler {
             // A lease and a budget are checked before any work; the lease is
             // stored once the turn has its token (`lease`, `budget`).
             let lease = self.requested_lease(&params.message)?;
+            if lease.is_some() {
+                self.refuse_grant_before_the_drain().await?;
+            }
             let budget = super::super::budget::requested(&params.message, call_ctx.received_at())?;
             // Under the still-held per-context lock, so it is atomic with the
             // token insert below.
@@ -266,8 +268,16 @@ impl RequestHandler {
             // now, so stop this turn the way the walk would have (`halt`).
             self.stop_if_halted(&turn, &ctx.cancellation_token, &ctx.lineage.root);
             if let Some(lease) = lease {
-                self.start_lease(&task_id.0, lease, &turn, &ctx.cancellation_token)
-                    .await?;
+                // A refused grant releases the queue and token, as a refused
+                // save does: the guard is disarmed on an error, so it would
+                // not (X2-18).
+                if let Err(e) = self
+                    .start_lease(&task_id.0, lease, &turn, &ctx.cancellation_token)
+                    .await
+                {
+                    self.release_admission(&task_id).await;
+                    return Err(e);
+                }
             }
             // Before the save, so that nothing is awaited between a
             // continuation's save and its executor starting: a drop there

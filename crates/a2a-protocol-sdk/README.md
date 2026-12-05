@@ -11,7 +11,9 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust), an independent
 
 ## Overview
 
-- Re-exports `a2a-protocol-types`, `a2a-protocol-client`, and `a2a-protocol-server`
+- Re-exports `a2a-protocol-types`, `a2a-protocol-client`, and `a2a-protocol-server`,
+  three of the four library crates; `a2a-protocol-discovery` (mDNS / DNS-SD
+  discovery on the local network) is not re-exported, so depend on it directly
 - Provides a `prelude` module with the most commonly used types
 - Single dependency for applications that need the full SDK
 

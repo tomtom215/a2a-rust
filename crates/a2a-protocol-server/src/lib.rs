@@ -112,6 +112,9 @@ struct ReadmeDoctests;
 mod trace;
 
 mod rpc_span;
+// The handler's configured bounds, below the handler and the modules it holds,
+// which read them (ENG-07 step 6). Public as `handler::HandlerLimits`.
+mod limits;
 
 pub mod admission;
 pub mod agent_card;

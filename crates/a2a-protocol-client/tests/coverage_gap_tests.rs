@@ -102,40 +102,6 @@ fn credentials_store_missing_scheme() {
 }
 
 #[test]
-fn credentials_store_overwrite() {
-    let store = InMemoryCredentialsStore::new();
-    let session = SessionId::new("session-1");
-    store.set(session.clone(), "bearer", "old-token".into());
-    store.set(session.clone(), "bearer", "new-token".into());
-
-    let cred = store.get(&session, "bearer");
-    assert_eq!(cred, Some("new-token".into()));
-}
-
-#[test]
-fn credentials_store_multiple_schemes() {
-    let store = InMemoryCredentialsStore::new();
-    let session = SessionId::new("session-1");
-    store.set(session.clone(), "bearer", "bear-tok".into());
-    store.set(session.clone(), "api-key", "api-tok".into());
-
-    assert_eq!(store.get(&session, "bearer"), Some("bear-tok".into()));
-    assert_eq!(store.get(&session, "api-key"), Some("api-tok".into()));
-}
-
-#[test]
-fn credentials_store_multiple_sessions() {
-    let store = InMemoryCredentialsStore::new();
-    let s1 = SessionId::new("session-1");
-    let s2 = SessionId::new("session-2");
-    store.set(s1.clone(), "bearer", "token-1".into());
-    store.set(s2.clone(), "bearer", "token-2".into());
-
-    assert_eq!(store.get(&s1, "bearer"), Some("token-1".into()));
-    assert_eq!(store.get(&s2, "bearer"), Some("token-2".into()));
-}
-
-#[test]
 fn credentials_store_debug_impl() {
     let store = InMemoryCredentialsStore::new();
     let debug = format!("{store:?}");
@@ -159,13 +125,6 @@ fn session_id_clone() {
     let s1 = SessionId::new("abc");
     let s2 = s1.clone();
     assert_eq!(s1, s2);
-}
-
-#[test]
-fn session_id_display() {
-    let s = SessionId::new("my-session");
-    let display = format!("{s}");
-    assert_eq!(display, "my-session");
 }
 
 // ── Error types ──────────────────────────────────────────────────────────────

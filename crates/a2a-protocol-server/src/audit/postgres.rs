@@ -67,6 +67,11 @@ impl PostgresAuditStore {
 }
 
 impl AuditStore for PostgresAuditStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn head<'a>(&'a self, chain: &'a str) -> BoxFuture<'a, A2aResult<Option<(u64, String)>>> {
         Box::pin(async move {
             let row = sqlx::query(

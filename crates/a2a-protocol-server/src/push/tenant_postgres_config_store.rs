@@ -135,6 +135,11 @@ impl TenantAwarePostgresPushConfigStore {
 
 #[allow(clippy::manual_async_fn)]
 impl PushConfigStore for TenantAwarePostgresPushConfigStore {
+    /// The database outlives the process, and every replica reads it.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::Persistent
+    }
+
     fn isolates_tenants(&self) -> bool {
         true
     }

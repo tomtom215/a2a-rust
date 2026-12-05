@@ -21,6 +21,10 @@ documentation          = "https://docs.rs/a2a-protocol-discovery"
 keywords               = ["a2a", "agent2agent", "mdns", "dns-sd", "discovery"]
 categories             = ["network-programming"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 a2a-protocol-client = { version = "0.16.0", path = "../a2a-protocol-client", default-features = false }
 a2a-protocol-types  = { version = "0.16.0", path = "../a2a-protocol-types" }

@@ -136,7 +136,7 @@ fn invalid_params_carry_their_field_violations() {
     let err = ServerError::Protocol(a2a_protocol_types::error::A2aError::with_data(
         a2a_protocol_types::error::ErrorCode::InvalidParams,
         "bad",
-        crate::streaming::sse::bad_request_detail("message.parts", "empty"),
+        crate::error::details::bad_request_detail("message.parts", "empty"),
     ));
     let status = server_error_to_status(&err);
     assert_eq!(status.code(), tonic::Code::InvalidArgument);

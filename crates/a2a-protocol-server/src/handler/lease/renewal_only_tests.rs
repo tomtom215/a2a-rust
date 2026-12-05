@@ -88,3 +88,62 @@ async fn a_renewal_only_read_renews_and_answers_with_the_status_alone() {
         );
     }
 }
+
+/// R5 (2026-11-28): a renewal that asked for the lease alone and renewed
+/// nothing is refused, so the parent does not take its child for protected.
+/// The store holds no live lease of the task in the caller's partition: one
+/// released, one expired at the reaper's commit point, or one granted before
+/// leases were kept under the partition (only its tenant-only key exists),
+/// which a replica refused traffic by readiness still answers when a request
+/// reaches it directly. An ended task's renewal is answered, so the parent
+/// reads that it ended and stops; a plain read is answered whatever the lease.
+/// Before, each was answered as if renewed.
+#[tokio::test]
+async fn a_renewal_only_read_that_renews_nothing_is_refused() {
+    let leases = InMemoryLeaseStore::new();
+    let store = tasks();
+    let h = RequestHandlerBuilder::new(Produces)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store))
+        .with_lease_store(leases.clone())
+        .build()
+        .expect("handler");
+    let id = start(&h, Some(TTL)).await.unwrap();
+    reaches(&h, &id, TaskState::Working, Duration::from_secs(5)).await;
+    let read = |uris: String| {
+        let headers = HashMap::from([("a2a-extensions".to_owned(), uris)]);
+        let h = &h;
+        let id = id.clone();
+        async move {
+            h.on_get_task(TaskQueryParams::new(id), Some(&headers))
+                .await
+        }
+    };
+    let only = || format!("{LEASE_EXTENSION_URI}, {LEASE_RENEWAL_ONLY_URI}");
+    // Granted under another key: what a 0.16.0 replica granted, or another
+    // caller's partition.
+    leases.release("", &id).await.unwrap();
+    leases
+        .grant("someone-else", &id, 60_000, i64::MAX)
+        .await
+        .unwrap();
+    let refused = read(only()).await.expect_err("renewed nothing");
+    assert!(refused.to_string().contains("not renewed"), "{refused}");
+    // Expired at the commit point: no renewal revives it.
+    leases.grant("", &id, 1, 1).await.unwrap();
+    assert!(leases.expire("", &id, 1).await.unwrap());
+    assert!(read(only()).await.is_err(), "an expired lease");
+    // A read that asked for more is still answered.
+    let whole = read(LEASE_EXTENSION_URI.to_owned()).await.expect("a read");
+    assert_eq!(whole.status.state, TaskState::Working);
+    // An ended task's renewal is answered with its ending.
+    h.on_cancel_task(
+        a2a_protocol_types::params::CancelTaskParams::new(id.clone()),
+        None,
+    )
+    .await
+    .expect("cancel");
+    reaches(&h, &id, TaskState::Canceled, Duration::from_secs(5)).await;
+    let ended = read(only()).await.expect("an ended task's renewal");
+    assert_eq!(ended.status.state, TaskState::Canceled);
+}

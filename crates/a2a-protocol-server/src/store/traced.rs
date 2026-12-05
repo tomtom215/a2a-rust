@@ -192,6 +192,14 @@ fn target(db: &StoreDatabase) -> String {
 const DURATION_BUCKETS: [f64; 9] = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0];
 
 impl TaskStore for TracedTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.inner.adopt_metrics(metrics);
+    }
+
+    fn durability(&self) -> crate::store::Durability {
+        self.inner.durability()
+    }
+
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.run("save", self.inner.save(task))
     }
@@ -222,6 +230,22 @@ impl TaskStore for TracedTaskStore {
 
     fn health(&self) -> Fut<'_, ()> {
         self.run("health", self.inner.health())
+    }
+
+    fn health_verified(&self) -> bool {
+        self.inner.health_verified()
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        self.inner.lists_parked_tasks()
+    }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a super::ParkedTask>,
+        limit: usize,
+    ) -> Fut<'a, Option<Vec<super::ParkedTask>>> {
+        self.run("parked_tasks", self.inner.parked_tasks(after, limit))
     }
 
     fn isolates_tenants(&self) -> bool {
@@ -258,6 +282,24 @@ impl TaskStore for TracedTaskStore {
             "claim_idempotency_key",
             self.inner.claim_idempotency_key(key, message_id, task_id),
         )
+    }
+
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        self.run(
+            "claim_idempotency_key",
+            self.inner
+                .claim_idempotency_key_for(key, message_id, task_id, fingerprint),
+        )
+    }
+
+    fn binds_request_content(&self) -> bool {
+        self.inner.binds_request_content()
     }
 
     fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {

@@ -10,9 +10,13 @@
 //! full. A continuation now carries what is left: the grant's time less the
 //! time since it was made, and each meter less what the handed-back turns
 //! reported spending. A turn that reported no spend of a meter leaves that
-//! meter unknown: the continuation carries it as granted (the spend cannot be
-//! known), and the settlement keeps the whole reservation of it, as
-//! [`ChildGrant::settle`] does for a meter the child never reported.
+//! meter unknown: it may have spent the whole grant, so the continuation
+//! carries none of it (0, exhausted), and the settlement keeps the whole
+//! reservation of it, as [`ChildGrant::settle`] does for a meter the child
+//! never reported. Until 2026-12-02 (R-007) an unknown meter was carried as
+//! granted, so a child that spent its grant and lost the report was given the
+//! grant again. An unknown meter stays unknown: a later report is one turn's,
+//! and cannot say what the unreported turn spent.
 //!
 //! Each turn reports its own spend, so the settlement charges the parent the
 //! sum over the turns, not the last turn's alone, which would refund what the
@@ -68,14 +72,17 @@ impl ChildBudget {
         }
     }
 
-    /// The budget a continuation carries: the time left of the grant, and
-    /// each meter less what the earlier turns are known to have spent.
+    /// The budget a continuation carries: the time left of the grant, each
+    /// meter less what the earlier turns are known to have spent, and none
+    /// of a meter some turn did not report.
     pub(super) fn left(&self) -> Budget {
         let mut left = self.grant.budget().clone();
         let elapsed = u64::try_from(self.granted_at.elapsed().as_millis()).unwrap_or(u64::MAX);
         left.remaining_ms = left.remaining_ms.map(|ms| ms.saturating_sub(elapsed));
         for (meter, amount) in &mut left.meters {
-            if !self.unknown.contains(meter) {
+            if self.unknown.contains(meter) {
+                *amount = 0;
+            } else {
                 let spent = self.earlier.get(meter).copied().unwrap_or(0);
                 *amount = amount.saturating_sub(spent);
             }
