@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 340 rows: 79 open, 105 partial, 20 decision, 10 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 220 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 343 rows: 79 open, 105 partial, 20 decision, 11 maintainer-action, 6 waiting-upstream, 3 accepted, 118 fixed, 1 stale. The 221 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -137,6 +137,8 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `H13` (partial): All four sub-claims hold: count-bounded queues with no byte budget, base64 payloads inside the task row, SQL sends still O(history) twice, and an event log that grows wit
   - `H5` (partial): Unchanged since the audit: per-child renewal tasks doing a full GetTask every ttl/3, a per-turn watcher reading the lease store every second, and unbounded, unthrottled 2
   - `X-14` (open): Throughput gap to 0.14.1 and to a2a-rs: cheaper header-read bound, the timeout around the watch receiver in streaming
+- **release-2026-12-05**
+  - `REL-3` (maintainer-action): main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read
 - **release-eng**
   - `BL-014` (decision): ci_evidence.py refuses a release when any ci.yml job failed, and Nightly (informational) is continue-on-error on a floating toolchain
   - `BL-015` (open): spec-ledger.json cites CHANGELOG.md by line number, so every release preparation breaks check_spec_ledger.py: cite the heading

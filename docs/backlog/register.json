@@ -11335,5 +11335,122 @@
   "note": "CodeQL rust/unsafe-deserialization alerts #237 (error_response.rs params_from_slice, serde_json::from_slice::<T>) and #238 (the same function, serde_json::from_slice::<serde_json::Value> on the failure path). Both are open on main, first detected '2 weeks ago' as the alert page read on 2026-12-05; the flagged lines are byte-identical on main (f3d2c420) and at a6891a35. The PR's CodeQL check reports them because bca6f593 (R-037) changed that file (rest_error_details moved to error::details), not because the PR introduced them. Paths, read by the maintainer from the alert pages on 2026-12-05 (the session's token cannot read code-scanning): source the /message:stream route (axum_adapter.rs, Router::new().route), TimedBody in handle_stream_message, handle_send_inner's body: Bytes, &body into params_from_slice, sink line 62 (#237) or line 67 (#238). Each alert names two sources; the second was not pasted. handle_send_inner has two callers, handle_send_message and handle_stream_message, so it is presumably /message:send (not read). Types (read from source): T is always MessageSendParams (params_from_slice has one caller). Reachable: Message (MessageId, ContextId, TaskId newtypes and MessageRole, all derived), Part (hand-written Deserialize: matches field names, refuses duplicates, reads String and serde_json::Value, nothing else), SendMessageConfiguration, TaskPushNotificationConfig and AuthenticationInfo (derived), String, u32, bool, Vec, serde_json::Value. No trait objects or type-tagged polymorphism: Cargo.lock names no typetag, erased-serde or serde_flexitos. No serde_json feature lifts its recursion limit (no unbounded_depth in any Cargo.toml). Bounds (VALIDATED 2026-12-05 by a probe on the real axum router, run and then removed so the reviewed inventory is unchanged): with max_request_body_size 64 KiB, a 71774-byte body on /message:send and /message:stream is answered 413 before the sink; arrays nested 126 to 20000 deep inside metadata (three enclosing levels) are answered 400 'recursion limit exceeded' with no panic; nested 100 deep the body parses and validate_send_params refuses it ('message metadata must be a JSON object'). Default cap 4 MiB (DispatchConfig::default), with body_read_timeout via TimedBody. Validation boundary: the parse runs before admission; an unreadable body is answered through admission (401/403 without a credential: axum_malformed_request_is_refused_401_without_credential), a readable one is validated by validate_send_params inside on_send_message. So an unauthenticated caller can make the server parse up to the cap at depth at most 128 into the typed values above, at most twice per request (#238 re-reads the body as a Value only when the first parse failed on its shape).",
   "remains": "Dispositions, the session's, for the maintainer: #237: not CWE-502 as described (no type chosen by the input, no code run by deserializing); the residual is resource use, bounded by the body cap, the read timeout and serde_json's depth limit 128. #238: the same, plus a second parse of an already-bounded body on the failure path only. No source change is needed for this PR (it introduced neither alert and does not change the flagged lines). Owner, 2026-12-05: keep both open; no query disabling, no suppression annotations, no parsing change for a green check. Dismissing either is the maintainer's. Second source, 2026-12-05, from the source: params_from_slice is crate-private (pub(crate) use in dispatch/rest/mod.rs) with one caller, handle_send_inner (axum_adapter.rs), whose only callers are handle_send_message (POST /message:send) and handle_stream_message (POST /message:stream), both taking the body through TimedBody and both parsing MessageSendParams; the bounds probe above covered both routes. So each alert's second source can only be /message:send, and the analysis above holds for it. That the alert pages name it is not read (code-scanning is 403 to the session's token). Not done: the probe is not a committed test (adding one would change the reviewed 39-entry mutation inventory). Owner, 2026-12-05 (closing PR 241): complete the second-path inspection; if it confirms the analysis, a false-positive dismissal rationale per alert for the owner's approval. Dismissal is the maintainer's act.",
   "verification": "executed"
+ },
+ {
+  "id": "REL-1",
+  "aliases": [
+   "P241-01"
+  ],
+  "title": "RELEASING.md's checklist named four crates and omitted a2a-protocol-net, which release.yml publishes",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (medium)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "RELEASING.md",
+    "anchor": "### 1. Prepare the release"
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "anchor": "Verify all crate versions match tag"
+   }
+  ],
+  "sources": [
+   "RELEASING.md"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": "RELEASING.md",
+    "anchor": "### 1. Prepare the release",
+    "kind": "documentation"
+   }
+  },
+  "last_verified": {
+   "commit": "8b6cfe15",
+   "date": "2026-12-05",
+   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+  },
+  "note": "The order, prerequisites and release.yml (version check, packaging, SBOMs, publish) named five publishable crates; the checklist's version list, its dependency-pin grep, the workflow summary, the post-release check, the versioning section and the troubleshooting text said four and left net out. The scripts behind them already included net (check_release_tree.py PUBLISHED, release_evidence.py CRATES, release.yml's version loop). check_doc_versions.py's CRATES pattern omits net; no document carries an a2a-protocol-net dependency snippet, so it has nothing to miss today.",
+  "remains": "None for the checklist. The first publication of a2a-protocol-net is the maintainer's (RELEASING.md, prerequisites, step 2).",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-2",
+  "aliases": [
+   "P241-02"
+  ],
+  "title": "release.yml's publish step unyanked on 'already uploaded' and reported success without reading what crates.io held",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (high)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/release_publish.py",
+    "anchor": "def publish_one"
+   },
+   {
+    "path": "scripts/release_publish_selftest.py",
+    "anchor": "def self_test"
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "anchor": "Download the attested crates"
+   }
+  ],
+  "sources": [
+   "RELEASING.md"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "Publication passes only the attested bytes",
+    "kind": "check"
+   }
+  },
+  "last_verified": {
+   "commit": "8b6cfe15",
+   "date": "2026-12-05",
+   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+  },
+  "note": "Before: publish_crate ran `cargo publish`; on 'already uploaded' it ran `cargo yank --undo ... || true`, slept 30 s and returned success, and no step compared what crates.io held with the archives the package job attested (SHA256SUMS). After: scripts/release_publish.py reads crates.io before and after each crate and passes it only when the version record's checksum and the bytes crates.io serves equal the attested SHA-256, not yanked; it packages the crate again and uploads nothing whose SHA-256 differs; an upload is retried only after a read shows the version absent; anything else stops the release with the crates after it untouched; it never yanks or unyanks. The package and publish jobs now build with .github/ci-stable.txt's toolchain, so a Rust release between the package job and the publish approval cannot change the archive. Evidence: the self-test's 26 cases pass, and each of nine defects planted by hand (a yanked version accepted, any 404 read as absent, checksum or served bytes not compared, the local archive not compared, a failed upload trusted, an outage read as absent, SHA256SUMS not checked, cargo's exit 0 trusted) fails it. Read-only against crates.io on 2026-12-05: types, server, client and sdk 0.16.0 read as the attested bytes of the v0.16.0 release's SHA256SUMS (record and downloaded archive), a wrong digest and the yanked 0.2.0 are refused, 0.17.0 of types and net read absent. `cargo package -p C --no-verify --locked` was byte-identical to `cargo package --workspace` for types and net under 1.100.0 at 8b6cfe15; server, client and sdk cannot be packaged per crate until net is on crates.io, and for them the evidence is v0.16.0, whose registry bytes equal its attested ones under the old per-crate publish.",
+  "remains": "Not run: a real publication (the maintainer's act). Per-crate packaging of server, client and sdk at the new version against the published net is first exercised by the release itself; if it does not reproduce the attested bytes the script uploads nothing and stops.",
+  "verification": "executed"
+ },
+ {
+  "id": "REL-3",
+  "aliases": [
+   "P241-03"
+  ],
+  "title": "main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (high, conditional)",
+  "status": "maintainer-action",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "docs/decisions.md",
+    "anchor": "A `v*` tag ruleset"
+   }
+  ],
+  "sources": [
+   "docs/decisions.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "8b6cfe15",
+   "date": "2026-12-05",
+   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+  },
+  "note": "Read over REST on 2026-12-05: GET branches/main says protected false; the only ruleset, protect-main (13934282), is disabled, holds only deletion and non_fast_forward, targets ~DEFAULT_BRANCH and refs/heads/v*, has no bypass actors and no tag rule. GET branches/main/protection, environments and code-scanning alerts answered 403 to the session, so the crates-io environment's required reviewers and any organisation-level rule are unknown, not absent. release.yml's validate job requires a signed tag on main, which a tag ruleset would complement (decisions.md, 'A `v*` tag ruleset').",
+  "remains": "The maintainer reads the live settings and either enables proportionate protection (no mandatory mutation check, per the 2026-12-05 decision; github-actions needs a bypass for the benchmark bot's push to main) or records a compensating control. A session cannot read or change them.",
+  "verification": "read-only"
  }
 ]

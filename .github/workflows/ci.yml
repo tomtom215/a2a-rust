@@ -464,6 +464,16 @@ jobs:
       - name: The release builds under the environment CI builds under
         run: python3 scripts/check_release_ci_env.py
 
+      # release.yml's publish job uploads only through scripts/release_publish.py,
+      # which can run nowhere but a release. Its decisions run here on every
+      # change, offline: a fake crates.io and a fake cargo take it through each
+      # registry state the job can meet (absent, the attested bytes, other bytes,
+      # yanked, an answer about another crate or version, an outage, a lost
+      # upload reply) and the self-test fails if any is passed wrongly or if a
+      # command yanks or unyanks (P241-02, 2026-12-05).
+      - name: Publication passes only the attested bytes
+        run: python3 scripts/release_publish.py --self-test
+
       # What the SDK seals at rest, read by another AES-256-GCM, HKDF and
       # HMAC (Python's `cryptography`, over OpenSSL) from the layouts the
       # script states. The other direction, the script's own values opened by

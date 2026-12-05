@@ -1970,7 +1970,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
     for name, why in (
         ("Generate CycloneDX SBOMs", "needs cargo-cyclonedx and a full dependency resolve"),
         ("Extract CHANGELOG section for this version", "runs only after a real tag exists in the release job"),
-        ("Publish crates (dependency order)", "publishes to crates.io; cannot be exercised without a token and is irreversible"),
+        ("Publish crates (dependency order)", "uploads to crates.io, which needs a token and cannot be undone; its every decision (attested bytes, registry state, retries, no yank or unyank) is scripts/release_publish.py's, proved by that script's --self-test in ci.yml"),
     ):
         reg[f"release.yml::{'package' if 'SBOM' in name else 'github-release' if 'CHANGELOG' in name else 'publish'}::{name}"] = Exempt(why)
 

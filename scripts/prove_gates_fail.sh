@@ -396,6 +396,8 @@ injection_for() {
             echo "package_excludes" ;;
         *"check_release_ci_env.py"*)
             echo "release_ci_env" ;;
+        *"release_publish.py"*)
+            echo "release_publish" ;;
         *"check_no_model_artifacts.py"*)
             echo "no_model_artifacts" ;;
         *"check_string_joins.py"*)
@@ -613,6 +615,7 @@ expected_marker() {
         tck_untested_map) echo "no \`fn card_sign_002_signatures_are_not_part_of_the_signed_payload\`" ;;
         package_excludes) echo "not excluded" ;;
         release_ci_env)   echo "CARGO_PROFILE_DEV_DEBUG: ci.yml sets '0', release.yml does not set it" ;;
+        release_publish)  echo "a yanked version is refused, not unyanked" ;;
         no_model_artifacts) echo "a model-format file (.gguf)" ;;
         string_joins)     echo "a string joined without its continuation" ;;
         backlog)          echo "the id is not unique" ;;
@@ -1433,6 +1436,20 @@ PY
             # `CARGO_PROFILE_DEV_DEBUG: 0` (its first two runs ran out of disk).
             note_touched ".github/workflows/release.yml"
             sed -i '/^  CARGO_PROFILE_DEV_DEBUG: 0$/d' .github/workflows/release.yml
+            ;;
+        release_publish)
+            # The registry state the old publish step mishandled: a yanked
+            # version read as published. The yanked check accepts it again.
+            note_touched "scripts/release_publish.py"
+            python3 - <<'PY'
+import pathlib, sys
+p = pathlib.Path("scripts/release_publish.py")
+s = p.read_text(encoding="utf-8")
+old = '    if v.get("yanked") is not False:\n'
+if s.count(old) != 1:
+    sys.exit(f"release_publish: expected exactly one yanked check in {p}; found {s.count(old)}")
+p.write_text(s.replace(old, '    if v.get("yanked") is None:\n'), encoding="utf-8")
+PY
             ;;
         package_excludes)
             # Drop one `publish = false` member from ci.yml's exclude list.

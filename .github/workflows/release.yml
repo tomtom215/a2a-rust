@@ -435,9 +435,18 @@ jobs:
       attestations: write  # write attestation to the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The toolchain ci.yml pins (.github/ci-stable.txt), here and in the
+      # publish job: `cargo publish` packages the crates again, and its archive
+      # must be byte-identical to the one attested here (scripts/release_publish.py
+      # refuses to upload one that is not). On floating `stable`, a Rust release
+      # between this job and the publish job's approval could change the bytes.
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       # No rust-cache here: the attested .crate artifacts are built cold so the
       # release path never restores build state written by routine CI runs.
       # protoc is bundled via the `protoc-bin-vendored` crate.
@@ -893,12 +902,26 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The package job's toolchain, so `cargo publish` packages the bytes that
+      # job attested (see the package job).
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       # No rust-cache here: what `cargo publish` uploads and verifies is built
       # cold rather than on top of cache written by routine CI runs.
       # protoc is bundled via the `protoc-bin-vendored` crate.
+
+      # The archives the package job attested and their SHA256SUMS: what may
+      # be published, byte for byte.
+      - name: Download the attested crates
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: release-artifacts/
 
       # ── Credentials ──────────────────────────────────────────────────────
       #
@@ -938,113 +961,23 @@ jobs:
 
           VERSION="${{ needs.validate.outputs.version }}"
 
-          # Helper: idempotent publish with retry and yank recovery.
-          #
-          # Handles three recovery scenarios:
-          #   1. "already uploaded" — unyank (if yanked) and treat as success.
-          #   2. "yanked" dep resolution failure — a dependency was just unyanked
-          #      but the index hasn't propagated yet; wait and retry.
-          #   3. Transient network errors — retry with backoff.
-          publish_crate() {
-            local crate="$1"
-            local max_attempts=5
-            local attempt=1
-
-            echo "::group::cargo publish — $crate v$VERSION"
-            while (( attempt <= max_attempts )); do
-              echo "Attempt $attempt/$max_attempts: publishing $crate v$VERSION"
-
-              if cargo publish -p "$crate" 2>&1 | tee /tmp/publish-${crate}.log; then
-                echo "::endgroup::"
-                return 0
-              fi
-
-              # Already uploaded — unyank if needed and treat as success
-              if grep -q "already uploaded" /tmp/publish-${crate}.log; then
-                echo "::warning::$crate v$VERSION is already published — unyanking (if yanked) and skipping."
-                cargo yank --undo "$crate@$VERSION" 2>&1 || true
-                # Wait for the index to reflect the unyank before continuing
-                # to the next crate that may depend on this one.
-                echo "Waiting 30s for crates.io index to propagate unyank..."
-                sleep 30
-                echo "::endgroup::"
-                return 0
-              fi
-
-              # Yanked dependency — the index hasn't caught up after a prior
-              # unyank. Wait and retry, and fail once the retries are spent.
-              #
-              # The max-attempts check is the whole point of this branch's
-              # shape. Without it, the branch incremented `attempt` and
-              # `continue`d unconditionally: on the fifth failure `attempt`
-              # became 6, `(( attempt <= max_attempts ))` went false, the loop
-              # ended normally, and the function body ended with no `return`.
-              # A `while` that ends because its condition failed reports the
-              # status of the last command in its body — `continue`, which is
-              # 0 — so `publish_crate` returned success having published
-              # nothing. The step then printed "All crates published
-              # successfully" and wrote a summary of crates.io links for
-              # versions that do not exist. The `exit 1` below was reachable
-              # only from the other failure branch.
-              if grep -q "is yanked" /tmp/publish-${crate}.log; then
-                if (( attempt >= max_attempts )); then
-                  echo "::error::cargo publish -p $crate failed after $max_attempts attempts: a dependency is still yanked in the crates.io index. The index did not propagate an unyank in time; re-run this job once it has."
-                  cat /tmp/publish-${crate}.log
-                  echo "::endgroup::"
-                  exit 1
-                fi
-                local wait=$(( 15 * attempt ))
-                echo "::warning::Dependency appears yanked in index — waiting ${wait}s for propagation (attempt $attempt/$max_attempts)."
-                sleep "$wait"
-                attempt=$(( attempt + 1 ))
-                continue
-              fi
-
-              # Unknown / transient failure — retry with exponential backoff
-              local wait=$(( 2 ** attempt ))
-              if (( attempt < max_attempts )); then
-                echo "::warning::Publish failed — retrying in ${wait}s (attempt $attempt/$max_attempts)."
-                sleep "$wait"
-                attempt=$(( attempt + 1 ))
-              else
-                echo "::error::cargo publish -p $crate failed after $max_attempts attempts"
-                cat /tmp/publish-${crate}.log
-                echo "::endgroup::"
-                exit 1
-              fi
-            done
-
-            # Falling out of the loop means the retries ran out without either
-            # a `return 0` or an `exit 1`. Nothing was published, so nothing
-            # below this function may report success.
-            #
-            # This is deliberately a second guard and not a replacement for the
-            # per-branch checks above: the defect it catches is the *absence*
-            # of one of those checks in some branch added later, and a guard
-            # that only works when every branch already gets it right is not a
-            # guard. The success path returns from inside the loop, so this
-            # line is unreachable on every run that publishes.
-            echo "::error::cargo publish -p $crate exhausted $max_attempts attempts without publishing or failing explicitly — treating as a failure. Nothing was published for $crate v$VERSION."
-            cat /tmp/publish-${crate}.log 2>/dev/null || true
-            echo "::endgroup::"
-            exit 1
-          }
-
-          # Publish in topological order of ALL dependencies (including dev-deps).
-          # `cargo publish` automatically waits for each crate to appear in the
-          # crates.io index before returning, so no manual sleep is needed
-          # (except after unyank — see publish_crate).
-          #
-          # Dependency graph:
+          # One crate at a time, in topological order of ALL dependencies
+          # (dev-dependencies included; RELEASING.md):
           #   types  ──►  server  ──►  client (dev-dep on server)  ──►  sdk
           #          └────────────────────┘ (runtime dep on types)  ────┘
           #   net    ──►  server and client (runtime dep of both; depends on
           #               no a2a crate), so it goes before either.
-          publish_crate a2a-protocol-types
-          publish_crate a2a-protocol-net
-          publish_crate a2a-protocol-server
-          publish_crate a2a-protocol-client
-          publish_crate a2a-protocol-sdk
+          #
+          # The script reads crates.io before and after each upload and passes
+          # a crate only when the registry holds the bytes the package job
+          # attested, not yanked. A version already there with those bytes is
+          # not written again (a resumed release); one with other bytes, or
+          # yanked, or an answer it cannot read stops the release, and the
+          # crates after it are not attempted. It never yanks or unyanks.
+          # Until 2026-12-05 this step treated cargo's "already uploaded" as
+          # success after `cargo yank --undo || true` (P241-02).
+          python3 scripts/release_publish.py publish --version "$VERSION" --artifacts release-artifacts \
+            a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
           echo "::notice::All crates published successfully"
 
