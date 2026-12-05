@@ -444,6 +444,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Shutdown no longer keeps a claim its own turn was releasing** (ENG-07).
+  A turn that has ended releases its claim from a spawned task. Shutdown read
+  the handler's claims before that task ran, took the turn's claim for one
+  that might still owe its task's ending, and kept it behind the ended task
+  (marked it owed, on the in-memory claims). A process exiting after
+  `shutdown()` then left the task claimed until the claim's time to live.
+  Shutdown now waits, within its budget, for those releases to finish before
+  it decides which claims to keep. Seen as an intermittent failure of
+  `sqlite_a_cancel_taken_as_its_replica_shuts_down_still_logs_the_end_and_frees_the_task`.
 - **An ending whose log append fails is still sent to its webhooks when there
   is no push outbox** (ENG-07 step 4). `CancelTask` of a task no turn runs and
   the claim reaper skipped the webhook delivery when the append failed, while

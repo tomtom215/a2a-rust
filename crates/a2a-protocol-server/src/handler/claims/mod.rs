@@ -88,6 +88,9 @@ pub struct TurnClaims {
     steering: Option<SteeringSync>,
     /// Holds one look at the store for steering messages at a time.
     steering_look: tokio::sync::Mutex<()>,
+    /// The releases a dropped [`TurnClaim`] has handed to a spawned task,
+    /// which shutdown waits for before it reads what is still held.
+    releasing: tokio_util::task::TaskTracker,
 }
 
 /// One held claim, as the renewer acts on it.
@@ -132,6 +135,7 @@ impl TurnClaims {
             reaper_started: AtomicBool::new(false),
             steering: None,
             steering_look: tokio::sync::Mutex::new(()),
+            releasing: tokio_util::task::TaskTracker::new(),
         }
     }
 
@@ -231,7 +235,8 @@ impl Drop for TurnClaim {
             return;
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move { release(&claims, &token).await });
+            let releasing = claims.releasing.clone();
+            runtime.spawn(releasing.track_future(async move { release(&claims, &token).await }));
         } else {
             claims.held().remove(&token);
         }

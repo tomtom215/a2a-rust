@@ -32,12 +32,22 @@ impl RequestHandler {
     /// for this replica's turn, whose later terminal write is fenced out.
     /// Such a store is process-local, so a process killed between the two
     /// steps loses the claims with it.
+    ///
+    /// A turn that has ended releases its own claim from a spawned task (its
+    /// [`TurnClaim`](super::TurnClaim) is dropped where nothing can wait), and
+    /// until that task runs the claim is still among the held ones. Those
+    /// releases are waited for first, within `budget`: read before them, a
+    /// claim its turn is letting go was taken for one that may owe its ending
+    /// and kept, and a process exiting after shutdown left its task claimed
+    /// for the time to live.
     pub(crate) async fn release_turn_claims(&self, budget: Duration) {
         let Some(claims) = &self.turn_claims else {
             return;
         };
-        let held: Vec<(String, super::Held)> = claims.held().drain().collect();
         let release = async {
+            claims.releasing.close();
+            claims.releasing.wait().await;
+            let held: Vec<(String, super::Held)> = claims.held().drain().collect();
             for (token, held) in &held {
                 match claims.store.release_unless_ended(token).await {
                     Ok(crate::store::ClaimRelease::Unsupported) => {}
@@ -75,3 +85,7 @@ impl RequestHandler {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shutdown_tests.rs"]
+mod tests;
