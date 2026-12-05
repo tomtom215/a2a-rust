@@ -145,7 +145,9 @@ async fn a_rejected_append_whose_release_failed_is_not_delivered_when_a_later_ev
 }
 
 /// The same with a save that fails (not a rule): the failed event's rows
-/// outlive it, and a later save succeeds.
+/// outlive it. The run stops there (X-10): the later status is not stored and
+/// the task is failed instead, and still `b` is never delivered. Until
+/// 2026-12-03 the later status was stored and delivered as `working`.
 #[tokio::test(start_paused = true)]
 async fn a_failed_save_followed_by_a_successful_save_does_not_deliver_the_failed_event() {
     let mut rig = Rig::new(TaskState::Working).await;
@@ -185,8 +187,8 @@ async fn a_failed_save_followed_by_a_successful_save_does_not_deliver_the_failed
     let seen = deliveries(&mut rig, wait).await;
     assert_eq!(
         states(&seen),
-        vec![Some(TaskState::Working)],
-        "artifact `b` was never stored: {seen:?}"
+        vec![Some(TaskState::Failed)],
+        "artifact `b` was never stored, and the run stopped: {seen:?}"
     );
     let stored = rig
         .store
@@ -196,6 +198,7 @@ async fn a_failed_save_followed_by_a_successful_save_does_not_deliver_the_failed
         .unwrap()
         .unwrap();
     assert!(stored.artifacts.is_none_or(|a| a.is_empty()));
+    assert_eq!(stored.status.state, TaskState::Failed);
 }
 
 /// While a reservation cannot be settled, the processor stores no log

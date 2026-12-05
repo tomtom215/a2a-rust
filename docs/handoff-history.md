@@ -6150,3 +6150,539 @@ verbatim in [`handoff-history.md`](handoff-history.md), last section.
 4. **S2 skill pinning** (manifest over bodies and resources, a deployment pin, the hash in the audit record), **S4** (an observer of exporter failure that does not depend on the exporter), **S5** (the rest: R5 to R7 and F1 to F5, then two replicas; `docs/readiness-bar.md` says what each row needs, and `tests/readiness_bar/` is where the measured ones live), **S8** (`erase_subject` against a hold across replicas).
 5. **S3, fleet quota**, needs a decision before code: reservation and reconciliation against a shared store, and a declared overshoot bound.
 6. The maintainer's open items stay as *Waiting on the maintainer*, G1 among them.
+
+## The handoff's superseded *Now* sections, moved 2026-11-28
+
+Moved verbatim from `docs/handoff.md`, where each had been kept under *Previous state* after the next session
+wrote its own *Now* (ENG-05: the handoff holds the current state only).
+
+### Previous state (2026-11-17)
+
+State on 2026-11-17 (UTC), written at the end of the session that drove pull request #210. Re-run every command named; copy no figure.
+
+- **Pull request #210** (`claude/dazzling-wozniak-xp79ii` into `main`; `main` is `70dc3374`, `git rev-parse origin/main`): 56 commits
+  (`git log --oneline 70dc3374..HEAD | wc -l`), head `b1c4a84d`. Not merged; nothing tagged (`v0.15.0` is the newest tag).
+- **Mutation gate.** The incremental gate (40 server shards, `--jobs 4`, `--timeout 300`) found new survivors on almost every head from 2026-11-14 to
+  2026-11-17; each was closed by a test applied against the mutant by hand (each commit message names the mutant and the assertion that fails), or, for
+  code `--all-features` compiles out, by `#[mutants::skip]` with the proof beside it (`builder/regulated.rs`). The first complete run was at `bd9e6803`
+  (39 of 40 shards passed; shard 36 fixed in `8283c4a0`). At `8283c4a0` every shard passed (388 caught, 0 missed) but one mutant timed out twice,
+  `tool_loop/limits.rs:38` `32 * 1024 * 1024` -> `32 + 1024 * 1024`: a real survivor (no test wrote a checkpoint between 1 MiB and 32 MiB, so no test
+  failed and the suite ran into the 300 s cap), fixed in `b1c4a84d`. **Whether the run at `b1c4a84d` is clean is not yet known: check it first.**
+  Two lessons: reproduce a mutant from the shard's own `diff/` file in the `mutation-report-incremental-shard-*` artifact, never by hand-writing it
+  (this session mis-applied this one and called a real survivor runner noise); and a TIMEOUT whose log shows every test passing is a survivor.
+- **Sign-off.** `git commit -s` signs with the *committer*; with `GIT_COMMITTER_NAME=Claude` it wrote `Signed-off-by: Claude`, which `dco.yml` rejects.
+  Use `--trailer "Signed-off-by: Tom F. <tomf@tomtomtech.net>"`. Three such commits were rewritten and force-pushed on 2026-11-17 with the maintainer's
+  approval.
+- **Other CI at `8283c4a0`:** every test leg passed, both macOS ones included; `Rust lockfiles`, `cargo-deny` and `Regression Gate` passed.
+  RUSTSEC-2026-0543 (`chrono`) and -0555 (`chrono-tz`), unmaintained notices with no fix, are waived with reasons in the `deny.toml` and
+  `osv-scanner.toml` beside each lockfile that records them (`196b59eb`). `Regression Gate` flagged `transport_payload_scaling/jsonrpc_send/64`
+  once on a test-only commit (`2038bf39`); identical library code passed before and after.
+- **CI1** (register row, OPEN): every macOS test leg that completed on pull request #210 from `7acfbe35` on passed (seen: `7acfbe35` stable,
+  `f65239ec` both, `b442b8d8` 1.94, `8283c4a0` both). That is evidence, not a root cause; the row stays OPEN.
+- **Register** `docs/audits/2026-11-13-adversarial-review/findings.json`: 31 rows, 27 FIXED, 3 PARTIAL (N14, E1, E6), 1 OPEN (CI1)
+  (the README's command counts them).
+- **Next:** read the mutation run and CI at the pull request's head; close anything red; then the release-prep commit (`[Unreleased]` ->
+  `[0.16.0] - date`, `SECURITY.md` lists 0.16.x), merge by the maintainer, green `main`, tag.
+
+### Previous state (2026-11-13)
+
+State on 2026-11-13 (UTC). Each figure was read from a command in the session that wrote it, and the command is named so the next session re-runs
+it instead of copying the number. The previous version of this block (pull request #209 and the 2026-11-12 review) is kept verbatim in
+[`handoff-history.md`](handoff-history.md), last section.
+
+- **Where the code is.** `main` is `70dc3374` (`git rev-parse origin/main`), the merge of pull request #209; the workspace reads 0.16.0 and **nothing is
+  tagged** (`git tag --sort=-creatordate | head -1` prints `v0.15.0`). **This session's branch** is `claude/dazzling-wozniak-xp79ii`, ahead of `main`
+  (`git log --oneline 70dc3374..HEAD`), pushed, with a pull request opened on 2026-11-14 when the maintainer asked for this to be the last
+  pull request before tagging 0.16.0 (its number is in the branch's GitHub page; this file is written before it exists). Commits are authored as Tom F. with one `Signed-off-by` and no
+  assistant trailer (`CONTRIBUTING.md`, `dco.yml`).
+- **Why this session.** An independent adversarial review of `70dc337` (a 27-page PDF) added sixteen findings, `N01` to `N16`, reported `main`'s CI red on macOS,
+  and corrected stale claims in this file. Its register is `docs/audits/2026-11-13-adversarial-review/` (`findings.json`, 31 rows: 27 FIXED, 3 PARTIAL (N14, E1, E6),
+  1 OPEN (CI1); the README has the command that counts them). The 2026-11-12 register was updated: S8 fixed, S1 and S6 notes. Read both before acting.
+- **Built, each behaviour defect first reproduced by a test that failed on the code as it stood** (the evidence is in each commit message and register row):
+  `861187ae` N01 (approval identities sealed; one field classification for sealing, reveal and erasure scans), `dd9502ad` N02 (`ToolPolicy::approved`; an approved
+  call is recorded durably before it runs), `aa26b2b0` N03 and S8 (key cleanup and erasure fenced against other replicas in every shipped store),
+  `21d03e00` N04 and N07 (a run's end is a fenced, retained, completed checkpoint; journal entries owned, sealable, sweepable and erasable), `8369649f` N05 and
+  N06 (a claim is kept until a task's ending is durable; `record_now` says how it recorded), `36d894cd` N10 to N12 (client: extended card verified, only `1.0`
+  interfaces selected, opt-in strict tenant), `ac63a18f` N08 and N09 (call ids unique per run; byte limits on results, requests and checkpoints), `a0d6300e`
+  N16 (per-model `Connection: close`), `01d28c48` N15 (the incremental mutation gate fails on a timeout), `3f6be5f7` N13 (a release requires `ci.yml`'s green
+  run of the tagged commit and writes and verifies the evidence manifest), `b04d6992` N14 (`migration-inventory.md`).
+- **Found by the real-model tests and fixed, `1591c8b6` (D1):** on a single-worker runtime a blocking send could hang for the executor timeout (an hour),
+  because the collecting task stopped polling the executor it runs inline while it folded an event; with `AuditedPolicy` the executor held the audit chain lock
+  the fold needed. Present since 2026-10-03 and in 0.15.0. Reproduced by `inline_executor_tests::an_executor_holding_what_a_fold_needs_is_still_polled` (no
+  answer in 10 s before the fix); live: 5 hangs in 11 runs of the file before, 0 in 8 after.
+- **Real models.** llama.cpp `9daa0aa` (`/opt/llama/src/build/bin/llama-server`), Qwen3-1.7B Q4_K_M (`/opt/models/Qwen3-1.7B-Q4_K_M.gguf`, SHA-256 equal to the
+  Hugging Face `lfs.oid`), served with `--host 127.0.0.1 --port 11434 --alias qwen3:1.7b --jinja -c 4096 -np 1 -t 4`. Five live files, all `#[ignore]`d without
+  a server and excluded from the mutation runs: `tool_loop_strict_live`, `terminal_truth_live`, `tool_loop_journal_live` (3 tests each, 9 of 9 passed),
+  `tool_loop_review_live` (2) and `tool_loop_audit_live` (1), run with `--features "tool-loop sqlite audit encryption" -- --ignored --test-threads=1`.
+  Measured: llama-server closes the connection after a streamed answer (3 of 3, N16).
+- **Verified** (re-run each; the tree is this branch's head unless a commit is named):
+  `A2A_TEST_POSTGRES_URL=postgres://tester:tester@localhost:5432/postgres cargo test --workspace --all-features --no-fail-fast` with a live PostgreSQL 16:
+  **8,491 passed, 0 failed, 275 ignored** over 420 result lines (summed from the `test result:` lines), at `b04d6992`; the ignored are the live-model, soak,
+  readiness and PostgreSQL-only tests. The server library with `--include-ignored` (PostgreSQL on): **3,659 passed, 0 failed**, on the tree that became
+  `1591c8b6` before its `closing` refactor; after it, the collector's and inline-executor tests (53) passed. `cargo clippy --workspace --all-targets
+  --all-features -- -D warnings`: exit 0 (Cargo 1.100's two `unused dependency` warnings for `book-tests`, under *Facts*). `scripts/run_workflow_job.py
+  .github/workflows/ci.yml static-checks`: **PASS, 47 steps run, 0 failed, 0 not run** (the book built and its links resolved); the same for `doc`: PASS after
+  this session's fixes of five broken doc links (three from `ac63a18f`, two feature-gated ones from `36d894cd`), which the per-crate default-feature build
+  found and the all-features build did not. **`ci.yml`'s jobs run locally with `scripts/run_workflow_job.py`** at `c47b818b` or its content: `static-checks` PASS (47 steps), `doc` PASS (2), `clippy` on `os=ubuntu-latest` PASS (14 feature sets), `features` PASS (cargo-hack, each feature of the four published crates), `package` PASS, `test-postgres` with `--services-ready` against the local PostgreSQL PASS (6 steps) after `c47b818b` fixed a race it found (D3; `statement_count` also needs `ssl = off` locally, under *Facts*). **Not run locally:** the `test` job's nextest legs per feature set (each a build of its own; this disk allowance holds about one; their compilation is covered by `clippy` and `features`, their runtime only by the all-features run above), and the Windows, macOS and MSRV legs. Live: the five live files as listed above. `scripts/ci_evidence.py --self-test` 13 of 13;
+  `scripts/release_evidence.py --self-test` 15; `scripts/prove_workflow_gates_fail.py` 34 proven, 0 unproven at `3f6be5f7`.
+- **Corrections to this file the review made, each checked here.** *Advisory waivers:* `deny.toml` had one, RUSTSEC-2026-0459 (`libsqlite3-sys`, since
+  2026-11-11; a second, RUSTSEC-2026-0543, since 2026-11-17, below), so "no waivers anywhere" below was stale and is corrected there. *`unsafe`:* the five published crates' library sources carry
+  `#![forbid(unsafe_code)]`; outside them 18 files hold `unsafe` (`git grep -lE '\bunsafe\b *(\{|fn|impl)' -- '*.rs'`, less `fuzz/`): `set_var("PROTOC")` in five
+  build scripts, three counting `GlobalAlloc` impls (two benchmarks, one test) and environment changes in ten test files. Each has a SAFETY note;
+  the two benchmark allocators' were added this session. *Spec ledger:* 510 rows for v1.0.1 = 455 TESTED + 32 APPLICATION + 19 NOT_APPLICABLE + 4 PARTIAL
+  (`python3 scripts/check_spec_ledger.py`). *TCK and ACTS:* the official TCK at its pin `70f6f73` was **run here** (`scripts/run_workflow_job.py .github/workflows/official-tck.yml official-tck`,
+  every step passed): full profile 240 passed, 4 failed (all baselined: CORE-SEND-003 on three bindings, HTTP_JSON-ERR-001), 19 skipped, 87 MUSTs graded
+  (floor 87), MUST classification 85 pass, 2 fail, 5 skipped, 7 manual, 16 not tested; minimal profile 175 passed, 4 failed, 84 skipped, 65 graded (floor 65);
+  required extension 2 passed. ACTS passed on `main` at `70dc337` (run 43394485553); its per-binding counts are the review's, not re-run here. Both are now
+  in `book/src/reference/conformance-statement.md`. *Branch protection:* `main` is unprotected (G1, the maintainer's), as *Waiting on the maintainer* already said.
+- **Not verified / not done:** `ci.yml` on GitHub for this branch until its pull request runs; `CI1`, the one macOS mDNS failure on `main` (not
+  root-caused: 270 targeted macOS runs on 2026-11-14 reproduced nothing; the register row has the probe runs); the N13 and N15 workflow
+  changes beyond `prove_workflow_gates_fail.py` and synthetic inputs; N14 on PostgreSQL; any two-replica run outside the tests that pause one log at the race.
+  Of the review's enterprise asks: the conformance statement is written (`book/src/reference/conformance-statement.md`); named deployment
+  profiles are done but for the step journal (E1, PARTIAL: `a76a5957` `LocalDevelopment`, `DurableProduction` and `profile_report()`; `21ab2e93`
+  `RegulatedData`, which checks audit privacy, egress and sealing at rest and requires declarations of proxies, key custody, backups and
+  retention; a journal is set on the `ToolLoop`, which the builder never sees); a support matrix (E2), operations runbooks (E3) and curated
+  release notes (E4: `### Upgrading` and `### Highlights` lead `[Unreleased]`; the release page keeps both, D5) are written, in `21ab2e93`.
+  Writing them found D4 (a rotated checkpoint key made `AuditLog::verify` report an intact chain broken) and D5, both fixed there.
+  The **qualification matrix** (E5) was run on 2026-11-14 (`book/src/reference/qualification-matrix.md`, evidence in
+  `docs/audits/2026-11-14-qualification/`): every row held but 60 replicas at once, not run for want of connections. It found W2-LIVE-9 still
+  open (fixed, `5250527c`) and two rotted harnesses (D8). All six open Dependabot PRs were taken in (`117709b9`, `73020c78`), two corrected
+  (D6, D7), and every lockfile refreshed; the six Scorecard Pinned-Dependencies alerts are fixed (`224419a4`); E6 is PARTIAL for the three
+  Scorecard alerts that are the maintainer's settings or the documented waiver.
+  At `95244661`: `ci.yml` `clippy` (14 feature sets), `features`, `doc` and `static-checks` (47 steps) PASS locally; at `1cf52ef9`'s tree
+  `test-postgres` PASS and `cargo test --workspace --all-features --no-fail-fast` with PostgreSQL 16: **8,521 passed, 0 failed, 275 ignored**
+  over 415 result lines.
+
+### First, next
+
+Items 1 and 2 of this list (read pull request #210's CI; prepare the release) are done: *Now* has the release steps that are left, and
+`ROADMAP.md`, *After 0.16.0*, has everything below in its groups.
+
+3. **CI1**, if it recurs: the failure message now says late or lost; take it from there. If it never recurs, close it with the count of green
+   macOS runs.
+4. **N14's rest:** a PostgreSQL 0.15 to 0.16 rehearsal of the audit and push-config stores, and a PostgreSQL rollback.
+5. **E1's rest** is a decision first: whether the step journal's durability should be checked, which needs the builder to see the
+   `ToolLoop`'s journal. **E6's rest** is the maintainer's: protect `main` with reviews (Scorecard #93, #126; G1).
+6. **Older register rows still open:** S2 skill pinning, S3 fleet quota (a decision first), S4 telemetry-failure visibility; partial R3, A3, S1, S5.
+7. The maintainer's items stay under *Waiting on the maintainer*, G1 among them.
+
+### Facts this session established
+
+- **Added 2026-11-14.** Docker works here (`docker info`); the qualification runs used `postgres:17` on port 5433 (the local PostgreSQL 16
+  keeps 5432), toxiproxy 2.12.0 with `--network host`, and a `git worktree` of `v0.15.0` at `target/live/v015`; all were removed afterwards
+  to free disk. The harness builds (`target/hostile`, `target/live`, `target/campaign`) take about 2.5 GB, and `target/debug` grows to 19 GB
+  with the workspace's all-feature tests: a full disk shows up as `curl: (23) Failure writing output` in static-checks' promtool step.
+  `c1_chaos.py` and the campaign drivers run with `python3 -I`; the `scripts/live/*.py` ones import `common` from their own directory and
+  need plain `python3`.
+
+- **A container restart stops PostgreSQL and llama-server** (seen 2026-11-14: 80 library tests failed with `PoolTimedOut` and connection
+  refused, and nothing else). Before reading a red PostgreSQL run, `pg_isready -h localhost`; restart with `pg_ctlcluster 16 main start`
+  (`ssl = off` and both roles survive, being on disk), and llama-server with the command under *Now*.
+- **Added 2026-11-13.** `rustup update stable` gave 1.100.0; CI is 1.99.1, so an `#[allow]` of a lint 1.99 does not know fails CI
+  (`unknown_lints`): avoid the lint (as `unused_async_trait_impl` was avoided by returning boxed futures) rather than allowing it. Cargo 1.100 also
+  warns `unused dependency` for `book-tests`' `a2a-protocol-sdk` and `a2a-protocol-discovery`, which only the book's `include_str!` doc-tests use
+  (93 pages and `local-discovery.md`): a false positive, left alone because a `[lints.cargo]` entry naming the lint would itself warn on 1.99.
+- The rustdoc JSON that `cargo-semver-checks` leaves under `target/semver-checks` documents **private items too**: `cargo public-api diff` over those
+  files reported 713 changed lines, most crate-private. For a public diff build the JSON yourself:
+  `RUSTC_BOOTSTRAP=1 cargo rustdoc -p <crate> --all-features --lib -- -Z unstable-options --output-format json` (in a `v0.15.0` worktree for the
+  baseline), then `cargo public-api -sss diff old.json new.json`. `-sss` hides derived impls, so a hand-written `impl Default` that became
+  `#[derive(Default)]` shows as removed: check the source before calling it a break.
+- **A hang that only shows with earlier tests in the same process** (D1) is still a product bug. What found it: a 300 s bound on each send (so a hang
+  fails with a message instead of waiting out the executor's hour), `eprintln!` markers whose heavier version (a backtrace on every lock) hid it, and a
+  backtrace captured **only when a lock is contended** (`try_lock_owned` first), which named both sides. `gdb -p PID -batch -ex "thread apply all bt"`
+  showed the runtime parked in `epoll_wait` with one distant timer: a future nobody polls, not a busy loop.
+- The `v0.15.0` tag is not in a fresh clone: `git fetch origin tag v0.15.0`. A worktree of it builds with its own `Cargo.lock`
+  (`git worktree add DIR v0.15.0`; remove it with `git worktree remove --force DIR`).
+
+- **A fresh container needs, in this order** (all done and timed on 2026-11-11): `rustup update stable` (this image had 1.97.0; its clippy reports 255 errors CI's 1.99.1 does not,
+  and `cargo-semver-checks` would not build on it); `apt-get install -y openssh-client` (`prove_workflow_gates_fail.py`) and `cmake ninja-build`; `scripts/install_cargo_mutants.sh`, then
+  `cargo install --locked cargo-hack --version 0.6.46 cargo-deny cargo-semver-checks` (about 20 minutes with two jobs); `git fetch --unshallow origin` and `git fetch origin tag v0.15.0` (the
+  semver baseline and any bisect); `pg_ctlcluster 16 main start` and the `postgres` password; for `scripts/live/` without Docker, `A2A_LIVE_LOCAL=1 A2A_LIVE_PG=postgres://postgres:postgres@127.0.0.1:5432`
+  (`common.py` then runs the local `psql`). llama.cpp: `git clone --depth 1 https://github.com/ggml-org/llama.cpp /opt/llama/src`, `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DLLAMA_CURL=OFF -DGGML_NATIVE=ON`, `cmake --build build --target llama-server -j3` (about 10 minutes; built at `f3b407ca`); the GGUFs from `huggingface.co/<repo>/resolve/main/<file>`, each checked
+  against the API's `lfs.oid` (`unsloth/Qwen3.5-2B-GGUF` Q4_K_M, `ggml-org/gemma-4-E2B-it-GGUF` Q4_0, 1.3 and 2.8 GB); serve with `--jinja -c 4096 -np 1 -t 4` (one slot, or `llm_e2e.py`'s identical-text check is not a check).
+- `ss` is not installed: find a port's holder with `fuser PORT/tcp` or `lsof -i`. A background job started from this harness's shell **ignores `SIGINT`**: a `valgrind` run or a mutation driver
+  "interrupted" with `kill -INT` carried on (and held a port for ten minutes, so a later callgrind run measured a stale process). Use `SIGTERM`, check `ps`, and verify the mutated source is pristine
+  before the next run.
+- `python3 -I scripts/live/<script>.py` fails on `import common` (isolated mode drops the script's directory): run the live scripts as their README does, without `-I`.
+
+- The incremental mutation gate builds with `--all-features`, so a function compiled out there (gated `not(feature = "tls-rustls")` or
+  `not(target_os = "linux")`) cannot be reached by any test, and every viable mutant of it survives. Two ways out, both used on pull request #197:
+  build it in test builds (`#[cfg(any(test, not(feature = "tls-rustls")))]`, as `net/plain.rs`) and test it; or, where the mutant cannot
+  compile in the one build that has the function, `#[mutants::skip]` with a written compiler proof. The proofs: `http_client` in `discovery.rs`, and `plain` and
+  `plain_with_rules` in `net/client.rs` (E0277: `HttpsClient` has no `Default`), and the non-Linux `process::read` (E0015: a `const fn` cannot call
+  `Default::default()`). Each was proved by building the one build that has the function with the mutant applied by hand, the source restored byte for byte.
+- `cargo nextest run --stress-count N --no-fail-fast -E 'test(~name)'` repeats a test N times, each in its own process, and prints how many iterations
+  passed: how the outbox warning test's 10-of-10 failure and its 80-of-80 pass were measured.
+- On a pull request of this size the server's 20 incremental-mutation shards ran 116.6 to 177.9 minutes and two hit the job limit; `mutants.yml`
+  now has 40 and its comment has the run, the timings and the arithmetic.
+
+- The live proofs of the delegation hand-off are re-runnable: `scripts/live/delegation/README.md` has the
+  build and the commands (PostgreSQL 16 on this image with `ssl = off`; about 13 minutes for `a,c,c2,cx,al` and
+  5 for the gRPC probe, 3 runs each). Run nothing else on the cores while it runs: the timings are the point.
+  `recover-keep` is the book's loop as it reads now, `recover-all` its `?` version (the control of `afail`).
+- A push can move a branch's ref without the pull request object following (the PR still showed the old
+  head); re-asserting the PR's base through the API made GitHub sync it. Not an empty commit, not
+  a close and reopen.
+- A pull request opened before its `mutation-test` label gets a red `Mutation Testing (incremental)` for that
+  head: the opened event carries no label and the job fails in seconds ("the PR has no 'mutation-test' label").
+  A re-run replays the same event and fails the same way (tried once on #196: attempt 2 failed identically). The
+  labelled event starts a second run that does the grading; the merge box showed only `Official TCK` as failing
+  once that run had passed. `create_pull_request` takes no labels, so add the label at once and do not re-run
+  the first run.
+- `scripts/check_slimrpc_spec.sh` reads upstream `main` and fails when `spec/slimrpc_v1/` differs, so
+  `Official TCK` can go red on `main` with nothing changed here (2026-11-04, run 539). The fix is
+  `--update`, the new hash in `spec/slimrpc_v1/README.md`, and the decision recorded there.
+
+- `scripts/preflight_all.py` runs every `ci.yml` gate through `preflight.sh --full` (101 commands: the 105
+  `run:` steps of the 12 gate jobs less the 4 named set-up steps, counted from the YAML), then the jobs of
+  the other workflows that `scripts/lib/workflow_inventory.py` files under `run`, then `cargo deny check`
+  and `cargo semver-checks` as stated local equivalents. The inventory files all 60 jobs of the 19
+  workflows: 12 `preflight`, 10 `run`, 2 `local`, 36 `ci-only` with a reason each. `--list` prints it.
+- `scripts/run_workflow_job.py` runs a job's own `run:` steps and reports `INCOMPLETE`, never a pass, for
+  anything it cannot run (an action, an expression, a service); its self-test has 49 cases and each of 36
+  hand-applied mutants (`scripts/lib/run_workflow_job_mutants.py`) fails it. Run on 2026-11-03 against this
+  tree: `dco`, `itk-traversal-selftest`, `tck-self-test`, `tck-all-bindings`,
+  `official-client-vs-rust-server`, `card-signature-interop`, `grpc-wire-compat`, `loom`,
+  `ignores-applied` and `official-tck` passed.
+  `tck-self-test`'s `a2a-inspector` step exits 1 ("Required field is missing: 'url'") under
+  `continue-on-error`; the CI log of `main`'s run shows the same line, so it is not a local artifact, and
+  it was not investigated.
+- The official TCK (upstream `a2a-tck` at `d4d6fae`, cloned from its `main` on 2026-11-03), run by
+  `preflight_all.py` against this tree: the full suite 237 passed, 10 failed, 18 skipped, and the gate
+  "failures exactly match the baseline; no regressions" with 88 MUST requirements graded (floor 88); the
+  minimal-capability profile 171 passed, 11 failed, 83 skipped, 66 graded (floor 66); the
+  required-extension profile 2 passed, 1 graded. The failures are the baselined ones
+  (`docs/official-tck-findings.md`); none is new. A second local run of this job fails at `git clone`
+  into the first run's `/tmp/a2a-tck`, so `preflight_all.py` clears the scratch paths a job lists in
+  `CLEAN` (`scripts/lib/workflow_inventory.py`) before it starts.
+- `promtool` 3.15.1 (from the Prometheus image, below) passed `check rules` on
+  `deploy/observability/prometheus/rules/` (9 alert rules, 14 recording rules) and `test rules` on
+  `tests/a2a-alerts.test.yml`. Superseded: `observability.yml:promtool` now runs all of it, and the
+  2026-11-08 run is under *Verified*.
+- `scripts/run_postgres_suites.py`'s `statement_count` counts PostgreSQL round trips through a proxy that
+  forwards the TLS request. Against a server with `ssl = on` (the Debian default, as in this image) it
+  reads ciphertext and counts `(0, 0)`, so the test fails on `main` too. CI's service container has TLS
+  off. Here: `psql -h localhost -U postgres -c "ALTER SYSTEM SET ssl = off" -c "SELECT pg_reload_conf()"`
+  (a local setting; nothing in the repository changes).
+- Not run, and not claimed: Kubernetes (on 2026-10-28 `kind` could not start a pod sandbox here, nested
+  `runc`, and Kubernetes 1.35's kubelet refuses this host's cgroup v1; not re-measured), IPv6 on the wire
+  (the kernel has none), the toxiproxy partition run, a live pass of the Squid, private-CA and model
+  probes after the 0.16.0 fixes.
+
+### Environment for live runs, as stood up 2026-11-03
+
+4 vCPU, 15 GB, a disk allowance that `df` overstates (about 29 GB free at the start). Nothing runs at
+session start.
+
+- `rustup update stable` first: this image had 1.97.0 and CI's `stable` is 1.99.1.
+- Tools, about 20 minutes of compiling in all: `scripts/install_cargo_mutants.sh` (the patched
+  cargo-mutants 27.1.0 and cargo-nextest), then `cargo install --locked cargo-hack cargo-deny
+  cargo-semver-checks` and `cargo install --locked mdbook --version 0.4.40`.
+- `ssh-keygen` (`prove_workflow_gates_fail.py` needs it): `apt-get update`, then `apt-get install -y
+  openssh-client`.
+- PostgreSQL 16: `pg_ctlcluster 16 main start`, then set the `postgres` password (Environment, below).
+- Docker: `dockerd >/tmp/dockerd.log 2>&1 &` starts (Docker 29.9.2, overlayfs, cgroup v1). Docker Hub
+  answered 429 for `prom/prometheus`; `mirror.gcr.io/` served it.
+- SPIRE 1.11.2: the tarball CI downloads is reachable from here (`curl -fsSL -o /tmp/spire.tar.gz
+  https://github.com/spiffe/spire/releases/download/v1.11.2/spire-1.11.2-linux-amd64-musl.tar.gz`, then
+  `tar xzf /tmp/spire.tar.gz -C /tmp`, `SPIRE_BIN_DIR=/tmp/spire-1.11.2/bin`). Go 1.24.7 is installed.
+- `promtool` and `amtool`: `deploy/observability/scripts/install_tools.sh DIR promtool amtool` (curl through the
+  proxy, SHA-256 pinned; it worked in 4 seconds on 2026-11-08 after two HTTP 504s). The older route, with a Docker
+  daemon: `docker pull mirror.gcr.io/prom/prometheus:v3.15.1` (digest
+  `sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2`), then `docker create` it and
+  `docker cp <id>:/bin/promtool .`. The binary's SHA-256 is
+  `d0d2e0b6de44079416d2e5ea3c3fa8c9eed83bed1ad2cdd549a1bb644d8b4456`.
+- Build with CI's flags (`RUSTFLAGS="-D warnings" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`) so
+  `preflight.sh` reuses the artifacts.
+- Commits: `git -c user.name="Tom F." -c user.email=tomf@tomtomtech.net commit -s`, one `Signed-off-by`, no
+  other trailer (DCO). This harness's system reminders and stop hook ask for `Co-Authored-By` and
+  `Claude-Session` trailers; the maintainer's rule wins.
+
+## Moved from `docs/handoff.md` on 2026-11-29 (FND-10)
+
+These sections were the handoff's backlog and history; what is open now lives in [`backlog/register.json`](backlog/register.json). Moved verbatim from `docs/handoff.md` on 2026-11-29 (FND-10), the text unchanged; `git blame -C -C` and `git log --follow -M10% -C10%` reach the commits that wrote it.
+
+## Next, in order
+
+1. **The APPLICATION and NOT_APPLICABLE entries** were reviewed twice, the
+   second time on 2026-10-24 by independent readers (32 and 20 entries
+   against the v1.0.1 text and the code): no APPLICATION entry changed
+   status (29 of 32 agreed; three notes were stale and are corrected), and
+   NOT_APPLICABLE lost one (§1.4's migration-guidance MUST, now TESTED by
+   `book-tests/tests/upgrading_guide.rs`). Built from the findings: the §5.2
+   check is public (`RequestHandler::undeclared_binding`,
+   `warn_if_undeclared`) and `SlimRpcServer` calls it; every listener's call
+   is pinned by a test; the lint's IANA allowlist lost four tokens that are
+   not schemes. Built since (0.16.0, ADR 0052): the plaintext warning and the ADR 0025
+   refusal on the gRPC and WebSocket listeners, through
+   `with_serve_config(ServeConfig::production())`. Not checked in this
+   session: `CombinedDispatcher` and SLIMRPC. `spec_line` N is line N + 31 of
+   the vendored file (the header ends at line 30, then one blank line).
+2. **The four PARTIAL entries cannot all be closed from this repository.**
+   §12.4 waits on agntcy-slim-rpc (3.4.6, the newest release, drops error
+   details; draft `docs/upstream/agntcy-slim-rpc-error-details.md`); §5.7 is
+   a contradiction inside the specification (a REQUIRED array that a
+   no-match listing leaves empty; draft
+   `docs/upstream/a2a-required-empty-array-report.md`); §3.5.2 is short by a
+   design limit (a stream lagging past the held-events ceiling ends with
+   `streamLagged`); §7.6.1 is short by a design conflict between the
+   section's two SHOULDs (an executor still waiting for an out-of-band
+   credential cannot also take the next message; closing it means an
+   executor mailbox, an ADR and a decision). The TCK baseline was re-read
+   against a2a-tck `d4d6fae` on 2026-10-24: all seven still fail on a defect
+   of the suite (`official-tck-findings.md` §25), and upstream already
+   tracks CORE-SEND-003 as issue #202. MAY entries relabelled SUPPORTED are
+   not started.
+3. **OpenTelemetry, still open** (2026-11-05: the 0.16.0 observability work changed parts of this
+   list, see the register's section O and `CHANGELOG.md`'s `### Fixed`; what is open below was not re-derived): `error.type` on a store span is the A2A
+   code or `unavailable`, not the database's SQLSTATE, which the
+   conventions prefer; carrying it would need the stores to keep it past
+   the `A2aError` conversion. Done on this branch: store spans and
+   `db.client.operation.duration`, the GenAI and task-store dashboard
+   panels, `server.address`
+   (from `Host`) and `network.peer.*` on server spans, a test that an
+   exported log record carries its span's trace and span ids
+   (`telemetry_export`), push `http.client.request.duration`, gRPC
+   conversion failures recorded as failures, the tool loop's `GenAI` metrics,
+   JSON-RPC client span attributes, the card-fetch and webhook-receiver
+   spans, delegation spawns kept in the parent's trace, and default
+   metrics that follow the global meter provider at each measurement; the
+   task store a handler builds for itself reports to the handler's `Metrics`
+   (`handler/default_store_metrics_tests.rs`), and a tenant refusal is
+   counted as an answered error by all ten methods
+   (`handler/tenant_refusal_metrics_tests.rs`; without it
+   `A2ARequestsUnanswered` fired on refusals).
+   **Open from the 2026-10-24 wiring audit** (a read-only static reading of
+   the tree at `9a14939`; no binary was run, so each is a reading, not a
+   measurement; the report is not in the repository). Fixed since: `live-model`
+   starts `Telemetry` (H1), the SLIMRPC binding and `itk` ask for the
+   client's `otel` (H4, M13; `bindings/a2a-protocol-slimrpc/tests/
+   client_telemetry.rs`), the exemptions (`a2a-tck`, the MCP stdio server,
+   benches, codegen) are recorded with reasons and enforced by
+   `scripts/check_otel_wiring.py` (H2, M14, L2, L13), and the two stale
+   README claims are corrected; `with_additional_metrics` keeps the
+   OpenTelemetry default beside a custom `Metrics` and `agent-team` and
+   `resilient-agent` use it (M1), and `incident-response` puts the global
+   meter provider back after its two OpenTelemetry checks (M2); the client
+   records a call as it ended for the caller: a dropped call and an
+   early-dropped stream are `cancelled`, a refused answer is a failure (M9 a,
+   b, d; `call_span/in_flight.rs`). Still open: the SLIMRPC multicast fan-out has
+   no span or duration (H3); WebSocket upgrade refusals (`Origin`,
+   `A2A-Version`, timeout) and oversize-message closes are logged but not
+   metered (M6, the rest of it; M5 and the binary and busy answers are
+   fixed); SLIMRPC refusals before the span (M7: they need `record_unrouted`
+   and `RpcSystem` public, an API decision) and the refusals tonic itself
+   makes (an oversize message, an unknown method, the connection limit; M8: a
+   tower layer that can tell them from calls the service ran) record
+   nothing; client
+   retries are not visible (M10); refusals before anything is sent
+   (undeclared capability, malformed message, a failing `before` hook such as
+   a token provider) are not recorded by decision, not being RPCs (M9 (c);
+   the token exchange itself is M12); push-config, audit, halt, lease and retention stores have no DB
+   span (M11); card fetch, JWKS and token exchange have no duration metric
+   (M12); the per-operation by binding matrix (M15) is now asserted for all
+   eleven operations on JSON-RPC, HTTP+JSON, gRPC and WebSocket
+   (`tests/operation_matrix`; it found the gRPC `with_custom_transport` gap,
+   fixed), but not for the axum `A2aRouter` or SLIMRPC (SLIMRPC's own
+   `tests/telemetry.rs` reads SendMessage and GetTask only); and the low items L1, L3 to L12 (an
+   `OTEL_*_EXPORTER=prometheus` env that panics every binary, no flush on
+   SIGTERM for four binaries, a stale `RpcCall::duration` doc line, and the
+   rest).
+4. **Mutation testing.** The full sweep deals `a2a-server` across 60 shards
+   and the incremental gate across 20 (`mutants.yml`, measured from runs
+   39193157308 and 39343090044). The three 2026-10-19 survivors were
+   re-verified killed on this branch by hand mutants (2026-10-20). Read the
+   next scheduled sweep's logs.
+5. **Official TCK** after any wire change. **Superseded:** the floors are 87 full and 65 minimal now, and the pinned `70f6f73` was run on 2026-11-13 (*Now* has the
+   figures; `book/src/reference/conformance-statement.md` states them). The run described next is the last one of this file's: 2026-10-20 at `1305674b`, after the auth-ordering,
+   streaming-span and WebSocket trace-context changes, against a2a-tck
+   `5daf014` (the workflow tracks `main`; the seven baselined failures were re-read against `d4d6fae` on 2026-10-24, `official-tck-findings.md` §25): full 88 graded, 81 passed, the
+   9 baselined (requirement, transport) failures and no other; minimal 66
+   graded, 8 of the 9 baselined failing (STREAM-SUB-003 not graded there);
+   required-extension CORE-CAP-004 passed on JSON-RPC and HTTP+JSON. All
+   three gates exit 0. Re-run after any further wire change.
+6. **After 0.15.0:** `benches/sdk-comparison/harness/agent-a2a-rust` is pinned
+   `=0.14.1` and the results under `benches/sdk-comparison/results/` were
+   measured at 0.14.1, so moving the pin means re-measuring *(superseded
+   2026-11-25: since `e089619c`, 2026-11-11, the harness is a path dependency
+   on this tree's `a2a-protocol-sdk`, and this tree's figures in
+   `docs/sdk-comparison-2026-11-11.md` were measured with it, 0.14.1 being
+   run there as a separate control)*
+   (`benches/sdk-comparison/README.md`); decide whether to publish the SLIMRPC
+   binding (it is not on crates.io, and `book/src/bindings/slimrpc.md` shows a
+   path dependency until it is). Then debt, starting with the changelog's size
+   (*Open engineering* below).
+
+## In flight outside this repository
+
+- **adk-rust:** a patch on `claude/adk-rust-0.12-patch` (`6fbdd2f`), built
+  against 0.12; it needs porting to 0.15 and a session with access to that
+  repository. `adk-server` is the only external crate depending on ours.
+- **rig #391:** a comment drafted, not posted. **AutoAgents #52:** a comment
+  posted 2026-09-12, unanswered when last checked (2026-09-13).
+- **`claude/a2a-rig-held`:** a rig integration crate, held unpublished
+  (*Decisions* below); built against 0.12.
+
+## Open engineering, not committed
+
+None of this is in `ROADMAP.md`. Each line names where its evidence is. Entries dated before 2026-11-04 were not re-derived
+against the 0.16.0 work: check `CHANGELOG.md`'s `### Fixed` and the register's section O before acting on one.
+
+- **Cross-replica, after turn claims (2026-10-28):** streaming on a replica
+  not running the task is still fed by polling the event log every
+  `subscribe_reattach_interval` (250 ms); `LISTEN`/`NOTIFY` could push it,
+  unbuilt. A cancel reaches another replica's executor at the owner's next
+  renewal (1 s), not at once, unless a halt store pushes it. Measured through
+  a local proxy adding latency and cutting links (`handoff-history.md`, last section); not measured: a
+  real network. Through PgBouncer 1.26.1 in transaction mode
+  (`max_prepared_statements = 200`), 2026-10-29, the claim, replica and store
+  suites pass (book, *Behind PgBouncer*), the upgrade guard's included; the
+  one failure was `ALTER DATABASE … SET a2a.legacy_claim_ttl` not reaching
+  backends the pooler opened before it, now documented, and the test sets it
+  before anything connects. A send and a read
+  now make 19 round trips (new task) or 25 (continuation), down from 45
+  (CHANGELOG *Fixed*): 8 and 11 statements, the ping sqlx makes as each
+  connection returns to the pool, and a ping before a connection idle a
+  second or more (`store::pg_retry`, whose module docs say why each kind of
+  statement may run twice). `tests/statement_count.rs` (CI, through
+  `run_postgres_suites.py`) fails when the 8 or the 11 changes, counting
+  round trips that run a statement on the wire. `scripts/check_pg_retry.py` (a CI step) fails
+  on a statement on those pools outside `pg_retry::retry` or `checked`, and
+  checks every PostgreSQL module by default: one that runs on a pool of its
+  own with sqlx's ping is listed in its `EXCLUDED` with the reason. It reads
+  the source, not types: a statement reached through a helper that takes the
+  pool as a plain argument is caught only if the helper's own file is in
+  scope, which every file under `store/` with `postgres` or `pg_` in its
+  path is. A turn's event writes are
+  retried while the store is unavailable, up to `store_write_retry`; during
+  an outage sqlx itself waits in `acquire` (30 s by default) before any
+  statement fails, so that retry is what covers statement-level failures (a
+  timeout, a lock, a deadlock) and outages past the acquire timeout. An
+  executor that fills its queue meanwhile waits as long as that retry
+  (`HandlerLimits::store_write_retry` says how long one write can take, about
+  a minute with the defaults). An outage longer than the retry still loses
+  an ordinary event being written; since COR-01 (2026-11-26) a task's ending
+  is kept and written again until the store takes it, and a breaker tries the
+  events behind a spent budget once each, so the queue no longer drains in
+  N times the retry. The
+  live scripts behind these figures (round trips, outages, partitions, the
+  upgrade, the soak matrix) are in `scripts/live/`, with a README saying what
+  each needs; `tests/transient_store_errors` holds the CI-sized outage
+  cases.
+  From the review, left as
+  they are: a send to a task whose executor was cancelled but
+  is still winding down is refused at once rather than waited for (the
+  cancel paths store a terminal state, after which it is refused anyway; not
+  tested); a continuation of a task parked in this process waits about one
+  20 ms retry for the claim's release, which runs on a spawned task.
+- **AES-GCM nonce budget is per process** (encryption verification,
+  2026-10-21, medium, design). The 2^32-seal limit per key is counted per
+  process and resets on restart, so R replicas can seal R × 2^32 under one
+  key: a repeat probability R² times the NIST target (R = 10: 1.2e-8). The
+  proposed fix seals each value under an HKDF-derived key with a random
+  salt, marked by a leading `0x00` byte no current value can start with;
+  it is a format change that needs a two-step rollout (readers first,
+  then writers behind a flag), so it waits. The book tells deployers to
+  give each replica its share of the limit meanwhile.
+- **Tool loop:** spans record no content, because the handler's
+  content-capture setting does not reach an executor (the caller-facing
+  `Failed` message no longer carries the provider's error body, 2026-10-24).
+  `CONTRIBUTING.md` says twenty public traits with every feature and fifteen
+  by default (2026-10-24, from `cargo doc`'s `trait.*.html`; a grep of `pub
+  trait` gives 21, one of them unreachable).
+- **Privacy:** audit protection (`AuditLog::with_privacy`) leaves what its
+  module docs list: an erased person's records stay linkable, keys survive
+  in backups and logs, erasure is not serialised across replicas.
+  `erase_caller` (2026-10-18) removes a caller's partitions but not what a
+  caller left in a tenant's shared partition. `EncryptedTaskStore` leaves
+  ids, states, timestamps, `metadata` and order unprotected, and its seal
+  limit is per process while the true budget is per key across processes.
+- **Measurement:** `docs/readiness-bar.md` records R1 to R4 and C1 to C5 as
+  measured on 2026-11-12 (over HTTP JSON-RPC, under L1, L3 and L4) and the
+  first half of F1 on 2026-11-11; R5 to R7, F2 to F5 and F1's second half are not measured
+  (each unmet, not assumed; corrected 2026-11-25: this said none of R1 to R7,
+  C1 to C5 and F1 to F5 was measured);
+  the 0.9–1.8 µs `ListTasks` gap at 10K tasks is unmeasured. The send
+  slowdown is measured (2026-10-24, pinned core, interleaved rounds, five
+  runs; the section "the CPU cost of a blocking send"): not slower than
+  0.14.1 (102.0 against 106.2 µs), 11.5–16.0% slower than `6ce5dc9a`, which
+  was 13.9% faster than 0.14.1; this branch's share is inside the noise
+  (+1.4%, 12 rounds); default telemetry is 4.6–6.6% of a send. Cause of the
+  rise since `6ce5dc9a`: not isolated.
+- **Interop:** `itk/interop/card_signature_interop.py` checks Python only.
+  `scripts/go_sdk_interop.sh` last passed both directions 2026-10-20 at
+  `4101bb55`, after the auth-ordering change: leg 1 52 checks, leg 1b
+  38, leg 2 33 cells exercised (11 WebSocket cells not applicable), 0
+  failures.
+- **Control map:** 15 supported, 4 documented, 29 partial, 0 gap, 40
+  integrator's duty, of 88 rows (the table at the top of the generated
+  `docs/compliance/control-map.md`, counted from `controls.toml` 2026-10-24;
+  `check_compliance_map.py` prints no counts). This line said 13, 2, 11 and
+  22 until then, which matched no version of the file we could find. The
+  partial rows' remaining gaps are in each row's `gap`. Narrowed on
+  2026-10-24 (no row changed status): task deletions, erasures and legal
+  holds are audit records (GDPR-5-2) and the SQLite stores zero deleted
+  content in the file (CRA-AI-I-2m). Not built, and the reason each: a
+  per-caller export (GDPR-15-20); a bounded cancel deadline (AIA-14-4e);
+  sealing `metadata` in `EncryptedTaskStore` (CRA-AI-I-2e); erased audit
+  records unlinkable from each other, which needs a per-record handle, a
+  format change; erasure serialised across replicas, which needs the
+  compare-and-set writes of 0.16 (decided); attribution of a tenant's shared
+  partition, which has no caller to attribute it to. A reading of each of
+  the 29 partial rows' `gap` (2026-10-24, a judgement, not a check) found
+  none that SDK code alone moves to supported: the gaps are an integrator's
+  or a model provider's (AIA-15-4, AIA-15-5, AIA-50-2, CRA-13-16-18,
+  CRA-AI-I-2b, -2d, -2f, -2h-2i, -2j, -2k, -2l, GDPR-5-1f-32-1b, ASI03,
+  ASI07, ASI08, ASI10), a default settled as off (GDPR-25-2), the
+  protocol's (no method to correct or delete a task: GDPR-5-1d-16,
+  GDPR-5-1e), something only the maintainer can supply (the RustSec entry
+  CRA-AI-I-2a and CRA-AI-II-2-4-8, a release key CRA-AI-II-7), or a feature
+  that would narrow the row without closing it (GDPR-15-20, GDPR-18-21,
+  CRA-AI-I-2e, CRA-AI-I-2m, ASI04, AIA-14-4e, GDPR-5-2).
+- **Release bar, measured 2026-10-24 on the final tree** (after the `InFlight`
+  restructure, the last code change; each line is a run, not a reading):
+  `cargo semver-checks` in CI's form (`--all-features`, four crates) exits 0;
+  with `--release-type patch` (the default skips a 0.14 to 0.15 bump as
+  already major) against the published 0.14.1 it reports 7 major-level lints
+  and 5 minor-level ones, the SDK crate none. The 7 are the six entries of
+  `### Breaking Changes` in `CHANGELOG.md` (`ClientRequest.query_params`,
+  `SseParseError` non-exhaustive, `Server` no longer `UnwindSafe`,
+  `TenantLimits.max_stored_tasks` removed, which is three lints with its two
+  builder methods, `TaskState` discriminants, `ConvertError`
+  non-exhaustive); the 5 are deprecations. This line said 6 major-level
+  differences until the lints were listed rather than counted. Also run:
+  clippy (workspace all features and default, `--each-feature` on four
+  crates), tests (workspace all features: 6089 passed, 0 failed; the client
+  and SDK crates with no, default and all features), docs (both forms), the
+  SLIMRPC binding (fmt, clippy in two forms, 133 tests, the in-process
+  example), `itk` clippy, the four offline examples, `cargo deny` as CI runs it
+  (the workspace and the binding), `cargo package` as CI runs it, `cargo check`
+  of the four crates on Rust 1.94 (all targets, all features),
+  `prove_workflow_gates_fail.py` (30 proven, 0 unproven, 23 exempt of 53),
+  and `scripts/go_sdk_interop.sh` (both directions, 33 cells exercised, 11
+  not applicable, 0 failures). The incremental mutation gate's invocation
+  (`mutants.yml`, `--in-diff` against `origin/main`, with PostgreSQL) was run
+  locally on the whole diff: the client has 39 mutants (12 caught, 27
+  unviable, 0 missed), the server 82 (12 caught, 70 unviable, 0 missed, 0
+  timeouts), the types crate none. Not run locally: the official TCK, ACTS,
+  the Windows and macOS legs, the full mutation sweep, and
+  `prove_gates_fail.sh` in full (the one gate added this cycle was proven when
+  it was added). The CI run of the pull request is the check of those.
+- **Gates:** a mutation shard that starts after its PR merges grades
+  nothing (low); the Windows stress-test connect failure, cause unknown; the
+  benchmark comparison harness pinned `=0.14.1`, the newest release on
+  crates.io (checked 2026-10-20); since 2026-11-11 (`e089619c`) it is a path
+  dependency on this tree (corrected 2026-11-25);
+  `prove_workflow_gates_fail.py` needs `ssh-keygen`: a fresh cloud container
+  has none, and `apt-get install openssh-client` finds no candidate until
+  `apt-get update` has run (it installed 1:9.6p1 after one, 2026-10-24).
+
+## History
+
+[`handoff-history.md`](handoff-history.md) holds the file as it stood on
+2026-10-15, before this rewrite, verbatim: every branch section from
+`claude/relaxed-planck-c4hsn0` to `claude/funny-heisenberg-e6tl83`, the
+observability review, the future ideas (Part B, "What not to chase"), and
+each branch's verification of record. Each branch's merged content is also in
+`CHANGELOG.md` under its release, in its pull request, and in its commits.

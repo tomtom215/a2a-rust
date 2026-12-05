@@ -15,8 +15,9 @@
 //! for a task that completes, fails, and is interrupted.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use a2a_protocol_client::{A2aClient, ClientBuilder};
 use a2a_protocol_server::agent_executor;
@@ -30,9 +31,18 @@ use a2a_protocol_types::{AgentCapabilities, AgentCard, AgentInterface, SendMessa
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+/// The ids of the messages the executor was handed: a send that reached the
+/// server is in here.
+static RECEIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn received(id: &str) -> bool {
+    RECEIVED.lock().unwrap().iter().any(|r| r == id)
+}
+
 /// What the executor does is chosen by the text of the message.
 struct Scripted;
 agent_executor!(Scripted, |ctx, queue| async {
+    RECEIVED.lock().unwrap().push(ctx.message.id.to_string());
     let emit = a2a_protocol_server::EventEmitter::new(ctx, queue);
     let text = ctx.message.text().unwrap_or_default().to_owned();
     emit.status(TaskState::Working).await?;
@@ -74,13 +84,46 @@ async fn serve() -> SocketAddr {
     addr
 }
 
+/// What a proxy did: connections it accepted, connections it cut for
+/// silence, and keep-alive comments it carried to the client.
+#[derive(Default)]
+struct ProxyLog {
+    accepted: AtomicUsize,
+    idle_cuts: AtomicUsize,
+    keep_alives: AtomicUsize,
+}
+
+impl ProxyLog {
+    fn counts(&self) -> [usize; 3] {
+        [&self.accepted, &self.idle_cuts, &self.keep_alives].map(|c| c.load(Ordering::SeqCst))
+    }
+}
+
+/// How often the proxy counts silence, and the most one count may add.
+const TICK: Duration = Duration::from_millis(10);
+const MAX_STEP: Duration = Duration::from_millis(50);
+
 /// A TCP proxy that closes a connection once neither side has sent a byte
 /// for `idle`, as a load balancer with an idle timeout does.
-async fn idle_cutting_proxy(upstream: SocketAddr, idle: Duration) -> SocketAddr {
+///
+/// Silence is counted in time this process ran: a tick every [`TICK`] adds
+/// the time since the last one, but never more than [`MAX_STEP`]. A real load
+/// balancer is another process, which a stop of this one (`SIGSTOP`, a
+/// suspended CI machine) does not pause; counting the stopped time would cut
+/// a healthy stream whose server had no chance to write its keep-alive. Not
+/// tokio's paused clock: it jumps to the next timer whenever the runtime
+/// waits only on real I/O, so a loopback connect still in progress met the
+/// client's 10 s connect deadline at once (CI, macOS, 27d29250: "tcp connect
+/// error: deadline has elapsed" after 0.3 s).
+async fn idle_cutting_proxy(upstream: SocketAddr, idle: Duration) -> (SocketAddr, Arc<ProxyLog>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let log = Arc::new(ProxyLog::default());
+    let proxy_log = Arc::clone(&log);
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
+            proxy_log.accepted.fetch_add(1, Ordering::SeqCst);
+            let log = Arc::clone(&proxy_log);
             tokio::spawn(async move {
                 let Ok(server) = TcpStream::connect(upstream).await else {
                     return;
@@ -88,30 +131,45 @@ async fn idle_cutting_proxy(upstream: SocketAddr, idle: Duration) -> SocketAddr 
                 let (mut client_read, mut client_write) = client.into_split();
                 let (mut server_read, mut server_write) = server.into_split();
                 let (mut up, mut down) = ([0_u8; 8192], [0_u8; 8192]);
-                // The sleep is rebuilt on every pass, so it measures the
-                // silence since the last byte in either direction.
+                let mut tick = tokio::time::interval(TICK);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let (mut silent, mut last) = (Duration::ZERO, Instant::now());
                 loop {
                     tokio::select! {
                         read = client_read.read(&mut up) => match read {
                             Ok(n) if n > 0 => {
                                 if server_write.write_all(&up[..n]).await.is_err() { break; }
+                                silent = Duration::ZERO;
                             }
                             _ => break,
                         },
                         read = server_read.read(&mut down) => match read {
                             Ok(n) if n > 0 => {
                                 if client_write.write_all(&down[..n]).await.is_err() { break; }
+                                let carried = down[..n].windows(KEEP_ALIVE.len()).filter(|w| *w == KEEP_ALIVE).count();
+                                log.keep_alives.fetch_add(carried, Ordering::SeqCst);
+                                silent = Duration::ZERO;
                             }
                             _ => break,
                         },
-                        () = tokio::time::sleep(idle) => break,
+                        _ = tick.tick() => {
+                            silent += last.elapsed().min(MAX_STEP);
+                            if silent >= idle {
+                                log.idle_cuts.fetch_add(1, Ordering::SeqCst);
+                                break;
+                            }
+                        }
                     }
+                    last = Instant::now();
                 }
             });
         }
     });
-    addr
+    (addr, log)
 }
+
+/// The SSE comment the server sends while a stream is otherwise silent.
+const KEEP_ALIVE: &[u8] = b": keep-alive";
 
 fn card(addr: SocketAddr, binding: &str) -> AgentCard {
     let mut capabilities = AgentCapabilities::default();
@@ -194,40 +252,81 @@ fn without_run_specific_values(mut value: serde_json::Value) -> serde_json::Valu
 
 const BINDINGS: [&str; 2] = ["JSONRPC", "HTTP+JSON"];
 
+/// The proxy's idle timeout: shorter than the 2 s turn, longer than the
+/// server's 100 ms keep-alive interval.
+const IDLE: Duration = Duration::from_millis(600);
+
 /// The defect, reproduced: a blocking send is silent until the turn ends, so
-/// a proxy with an idle timeout shorter than the turn cuts it.
+/// a proxy with an idle timeout shorter than the turn cuts it. An error alone
+/// would accept any failure (a refused connection, a bad URL), so each
+/// binding's send must also have reached the server, and the proxy must have
+/// cut a connection it accepted for silence while that send waited.
 #[tokio::test]
 async fn a_plain_blocking_send_is_cut_by_a_proxy_with_a_short_idle_timeout() {
-    let proxied = idle_cutting_proxy(serve().await, Duration::from_millis(600)).await;
+    let (proxied, log) = idle_cutting_proxy(serve().await, IDLE).await;
     for binding in BINDINGS {
+        let id = format!("plain-{binding}");
+        let [accepted, cuts, _] = log.counts();
         let answered = plain(proxied, binding)
-            .send_message(send(&format!("plain-{binding}"), "slow"))
+            .send_message(send(&id, "slow"))
             .await;
         assert!(
             answered.is_err(),
             "{binding}: the proxy cuts a connection silent for 600 ms and the turn takes 2 s: \
              {answered:?}"
         );
+        assert!(
+            received(&id),
+            "{binding}: the send reached the server's executor"
+        );
+        let [accepted_after, cuts_after, _] = log.counts();
+        assert!(
+            accepted_after > accepted,
+            "{binding}: the send went through the proxy"
+        );
+        assert!(
+            cuts_after > cuts,
+            "{binding}: the proxy cut it for silence: {answered:?}"
+        );
     }
 }
 
-/// The fix: the same turn, carried over a stream, crosses the same proxy.
+/// The fix: the same turn, carried over a stream, crosses the same proxy. It
+/// outlasts the idle window, keep-alive comments cross the proxy, and the
+/// proxy cuts nothing: the stream is what keeps the connection alive.
 #[tokio::test]
 async fn a_send_carried_over_a_stream_crosses_the_same_proxy() {
-    let proxied = idle_cutting_proxy(serve().await, Duration::from_millis(600)).await;
+    let (proxied, log) = idle_cutting_proxy(serve().await, IDLE).await;
     for binding in BINDINGS {
+        let [accepted, cuts, keep_alives] = log.counts();
+        let started = Instant::now();
         let task = task_of(
             over_stream(proxied, binding)
                 .send_message(send(&format!("stream-{binding}"), "slow"))
                 .await
                 .unwrap_or_else(|e| panic!("{binding}: {e:?}")),
         );
+        let took = started.elapsed();
         assert_eq!(task.status.state, TaskState::Completed, "{binding}");
         let artifacts = task.artifacts.expect("the stored artifacts");
         assert_eq!(
             artifacts[0].parts[0].text_content(),
             Some("done"),
             "{binding}"
+        );
+        let [accepted_after, cuts_after, keep_alives_after] = log.counts();
+        assert!(
+            accepted_after > accepted,
+            "{binding}: the send went through the proxy"
+        );
+        assert_eq!(cuts_after, cuts, "{binding}: the proxy cut nothing");
+        assert!(
+            took > IDLE,
+            "{binding}: the turn outlasted the idle window: {took:?}"
+        );
+        assert!(
+            keep_alives_after > keep_alives,
+            "{binding}: keep-alive comments crossed the proxy"
         );
     }
 }

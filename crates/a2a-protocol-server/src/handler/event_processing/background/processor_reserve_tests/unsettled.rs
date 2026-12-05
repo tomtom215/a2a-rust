@@ -14,6 +14,11 @@
 
 use std::sync::atomic::Ordering::SeqCst;
 
+use a2a_protocol_types::artifact::{Artifact, ArtifactId};
+use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
+use a2a_protocol_types::message::Part;
+use a2a_protocol_types::task::ContextId;
+
 use super::super::MAX_UNSETTLED;
 use super::*;
 
@@ -36,25 +41,44 @@ macro_rules! processor {
     };
 }
 
-/// An event whose write the store refused and whose fate it cannot say is held
-/// unsettled; the next event settles it first, from what the store then holds.
+/// An artifact update with no parts: dropped by rule (a2a.proto
+/// `Artifact.parts`), so its reservation is released, not armed.
+fn dropped(seq: u64) -> StreamEvent {
+    let mut empty = Artifact::new(ArtifactId::new("empty"), vec![Part::text("x")]);
+    empty.parts.clear();
+    StreamEvent::at(
+        seq,
+        StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent::new(
+            TaskId::new("t"),
+            ContextId::new("c"),
+            empty,
+        )),
+    )
+}
+
+/// An event whose reservation could not be released (the outbox is down) is
+/// held unsettled; the next event settles it first.
+///
+/// Until X-10 (2026-12-03) these tests left reservations unsettled with store
+/// writes that failed and could not be read back. Such a failure now stops the
+/// run (`store_failure_tests`), so at most one is left that way; an event the
+/// fold dropped by rule, whose release fails, is what still accumulates while
+/// the run goes on, and it is what the cap bounds.
 #[tokio::test(start_paused = true)]
 async fn a_later_event_settles_the_reservation_an_earlier_one_left() {
     let rig = Rig::new(TaskState::Working).await;
     let id = TaskId::new("t");
     let mut run = processor!(rig, id, CancellationToken::new());
 
-    rig.store.fail_writes(|_| true, false, None);
-    rig.store.unreadable.store(true, SeqCst);
-    run.handle(Ok(status(1, TaskState::Working))).await;
+    rig.flaky.fail_release.store(true, SeqCst);
+    run.handle(Ok(dropped(1))).await;
     assert_eq!(
         run.unsettled.len(),
         1,
         "its reservation waits to be settled"
     );
 
-    rig.store.heal();
-    rig.store.unreadable.store(false, SeqCst);
+    rig.flaky.fail_release.store(false, SeqCst);
     run.handle(Ok(status(2, TaskState::Working))).await;
     assert_eq!(
         run.unsettled.len(),
@@ -71,17 +95,16 @@ async fn a_processor_holds_no_more_than_the_cap_of_unsettled_reservations() {
     let rig = Rig::new(TaskState::Working).await;
     let id = TaskId::new("t");
     let mut run = processor!(rig, id, CancellationToken::new());
-    rig.store.fail_writes(|_| true, false, None);
-    rig.store.unreadable.store(true, SeqCst);
+    rig.flaky.fail_release.store(true, SeqCst);
 
     let cap = MAX_UNSETTLED as u64;
     for seq in 1..=cap {
-        run.handle(Ok(status(seq, TaskState::Working))).await;
+        run.handle(Ok(dropped(seq))).await;
     }
     assert_eq!(run.unsettled.len(), MAX_UNSETTLED);
     assert_eq!(rig.rows().await, MAX_UNSETTLED, "one row held for each");
 
-    run.handle(Ok(status(cap + 1, TaskState::Working))).await;
+    run.handle(Ok(dropped(cap + 1))).await;
     assert_eq!(
         run.unsettled.len(),
         MAX_UNSETTLED,
@@ -91,6 +114,30 @@ async fn a_processor_holds_no_more_than_the_cap_of_unsettled_reservations() {
         rig.rows().await,
         MAX_UNSETTLED,
         "and no row was reserved for the event past it"
+    );
+}
+
+/// Under `DurableProduction` the cap does not apply (R-005): an event past it
+/// is reserved for as every event is, since stored unreserved it would have no
+/// row while the outbox takes nothing. What is held stays bounded by the
+/// turn's events.
+#[tokio::test(start_paused = true)]
+async fn under_durable_production_an_event_past_the_cap_is_still_reserved_for() {
+    let rig = Rig::new(TaskState::Working).await;
+    rig.a.keep_unrecorded();
+    let id = TaskId::new("t");
+    let mut run = processor!(rig, id, CancellationToken::new());
+    rig.flaky.fail_release.store(true, SeqCst);
+
+    let past = MAX_UNSETTLED as u64 + 1;
+    for seq in 1..=past {
+        run.handle(Ok(dropped(seq))).await;
+    }
+    assert_eq!(run.unsettled.len(), MAX_UNSETTLED + 1, "held past the cap");
+    assert_eq!(
+        rig.rows().await,
+        MAX_UNSETTLED + 1,
+        "a row reserved for the event past it"
     );
 }
 

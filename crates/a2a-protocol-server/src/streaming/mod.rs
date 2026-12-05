@@ -7,6 +7,7 @@
 
 pub mod event_queue;
 pub mod sse;
+pub(crate) mod subscribers;
 
 pub use event_queue::{
     DEFAULT_MAX_EVENT_SIZE, DEFAULT_QUEUE_CAPACITY, EventQueueManager, EventQueueReader,

@@ -69,6 +69,7 @@ gone).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -423,14 +424,121 @@ def sweep_shard_count() -> int:
 
 
 # The aggregator's label test, verbatim, as `substitute` looks it up.
-MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test')"
+MUTATION_LABELLED = "contains(github.event.pull_request.labels.*.name, 'mutation-test') || inputs.pr_head != ''"
 
 
-def incremental_shards(root: Path, n: int, *, missed_in: int = 0) -> None:
-    for i in range(n):
-        d = root / "shards" / f"mutation-report-incremental-shard-a2a-protocol-server-{i}"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "missed.txt").write_text("src/lib.rs:2: replace bar\n" * (missed_in if i == 0 else 0))
+# The plan digest the aggregator's probes declare, and its shard reports carry.
+PLAN_DIGEST = "d" * 64
+
+
+def incremental_plan(root: Path, *, graded: int, missed: int = 0, plan_digest: str = PLAN_DIGEST,
+                     earlier: bool = False, earlier_names: str = "12345") -> None:
+    """A plan of two server mutants, and one shard's outcomes grading the
+    first `graded` of them, `missed` of those surviving, stamped with
+    `plan_digest`; with the planner and the gatherer the step runs, copied
+    in. With `earlier`, an earlier run (12345) holds a second report of the
+    same shard."""
+    for name in ("incremental.py", "allowance.py", "resume.py"):
+        tool = root / "scripts" / "mutants" / name
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
+    tool = root / "scripts" / "mutants" / "incremental.py"
+    mutants = [{"package": "a2a-protocol-server", "file": "src/lib.rs", "function": {"function_name": "f"},
+                "genre": "FnValue", "replacement": "()", "name": f"src/lib.rs:{n}:5: replace f with ()",
+                "span": {"start": {"line": n, "column": 5}}} for n in (1, 2)]
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "list.json").write_text(json.dumps(mutants))
+    subprocess.run([sys.executable, str(tool), "plan", "--listing", f"a2a-protocol-server={plan / 'list.json'}",
+                    "--out", str(plan)], check=True, capture_output=True)
+    outcomes = [{"scenario": "Baseline", "summary": "Success"}] + [
+        {"scenario": {"Mutant": m}, "summary": "MissedMutant" if k < missed else "CaughtMutant"}
+        for k, m in enumerate(mutants[:graded])]
+    for where in ["shards"] + (["earlier/12345"] if earlier else []):
+        shard = root / where / "mutation-report-incremental-shard-a2a-protocol-server-0"
+        shard.mkdir(parents=True, exist_ok=True)
+        (shard / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+        (shard / "IDENTITY.json").write_text(json.dumps({
+            "manifest_sha256": plan_digest, "crate": "a2a-protocol-server", "shard": 0, "of": 1,
+            "head": "h", "base": "b", "run_id": earlier_names if where.startswith("earlier/") else "1"}))
+
+
+def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> dict[str, str]:
+    """A plan directory as the plan job seals it (R-035): a manifest naming
+    the digest of each file in it, in a git repository with the planner the
+    step runs copied in. Returns the digest the plan job would have output,
+    or another one; `tamper` names a file changed after sealing."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    for name in ("manifest.py", "impact.py", "incremental.py", "allowance.py"):
+        (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "expected.json").write_text("{}")
+    digest = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()  # noqa: E731
+    (plan / "manifest.json").write_text(json.dumps({"head": "0" * 40, "selection": {},
+                                                    "files": {"expected.json": digest(plan / "expected.json")}}))
+    sealed = digest(plan / "manifest.json")
+    if tamper:
+        (plan / tamper).write_text('{"tampered": "x"}')
+    return {"__cwd__": str(root),
+            "needs.mutants-incremental-plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else sealed}
+
+
+def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int = -1,
+                  unlisted_survivor: int = -1) -> dict[str, str]:
+    """Every shard of the mutants-crate matrix as the summary job downloads
+    it, each one mutant of its crate's listing, built by the fixture
+    sweep.py's self-test uses (sweep_selftest.write_shard); shard `cancel`
+    without its COMPLETED marker, `drop` absent, `partial` grading none of its
+    one, `unlisted_survivor` a survivor its missed.txt does not list."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    for name in ("sweep.py", "sweep_selftest.py", "incremental.py", "allowance.py"):
+        (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
+    (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (root / ".github" / "workflows" / "mutants.yml").write_text((WORKFLOWS / "mutants.yml").read_text())
+    sys.path.insert(0, str(tools))
+    import sweep  # noqa: PLC0415 - the copy under test, imported for its matrix reader
+    import sweep_selftest  # noqa: PLC0415 - and its fixture
+
+    for i, (name, crate, k, n) in enumerate(sweep.matrix(root / ".github" / "workflows" / "mutants.yml")):
+        if i == drop:
+            continue
+        listing = [sweep_selftest.mutant(j, crate) for j in range(n)]  # one listing per crate
+        kw: dict = {}
+        if i == partial:
+            kw["graded"] = []
+        if i == unlisted_survivor:
+            kw.update(summaries={k: "MissedMutant"}, sidecars={"missed.txt": ""})
+        if i == cancel:
+            kw["marker"] = None
+        sweep_selftest.write_shard(root / "reports" / name, crate=crate, k=k, n=n, listing=listing, **kw)
+    return {"__cwd__": str(root)}
+
+
+def quoted_plan(root: Path, *, wrong_digest: bool = False, other_matrix: bool = False,
+                subset: str = "") -> dict[str, str]:
+    """A sealed plan of two server shards as the allowance step reads it:
+    manifest.json and matrix.json, and the manifest's digest as the plan
+    step's output (or another, `wrong_digest`); `other_matrix` a matrix.json
+    that is not the manifest's shard set."""
+    tools = root / "scripts" / "mutants"
+    tools.mkdir(parents=True, exist_ok=True)
+    (tools / "allowance.py").write_text((REPO / "scripts" / "mutants" / "allowance.py").read_text(encoding="utf-8"))
+    plan = root / "plan"
+    plan.mkdir(parents=True, exist_ok=True)
+    (plan / "manifest.json").write_text(json.dumps({"head": "1" * 40, "base": "2" * 40, "selection": {
+        "a2a-protocol-server": {"of": 2, "shards": {"0": [], "1": []}}}}))
+    shards = 1 if other_matrix else 2
+    (plan / "matrix.json").write_text(json.dumps({"include": [
+        {"crate": "a2a-protocol-server", "shard": k, "of": 2} for k in range(shards)]}))
+    digest = hashlib.sha256((plan / "manifest.json").read_bytes()).hexdigest()
+    return {"__cwd__": str(root), "steps.plan.outputs.manifest_sha256": "f" * 64 if wrong_digest else digest,
+            "inputs.authorize": "", "inputs.shards": subset,
+            "github.event.pull_request.head.sha || inputs.pr_head": "1" * 40,
+            "github.event.pull_request.base.sha || inputs.pr_base": "2" * 40}
 
 
 def git_repo(root: Path, commits: list[tuple]) -> tuple[str, str]:
@@ -779,6 +887,16 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "on a shallow clone rather than reporting a flattering figure"
     )
 
+    # A diagnostic, not a gate on any event (FND-13 item 3): what it can
+    # refuse is a job or step ci.yml does not have, and that refusal is proved
+    # by scripts/ci/gate_command.py --self-test, run in ci.yml static-checks.
+    reg["ci-debug.yml::gate::Look the gate up in ci.yml"] = Exempt(
+        "a manual diagnostic that re-runs one ci.yml step and is no merge check; "
+        "its lookup's refusals (no such job or step, not bash, services, an "
+        "expression it cannot evaluate) are proved by gate_command.py --self-test "
+        "in ci.yml static-checks"
+    )
+
     # ── Downloads and clones (2026-11-11) ────────────────────────────────────
     #
     # A step that fetches a tool or a pinned upstream checkout fails the job
@@ -794,6 +912,9 @@ def build_registry() -> dict[str, Probe | Exempt]:
         "benchmarks.yml::bench::Install mdBook",
         "docs.yml::build::Install mdBook",
         "deploy.yml::manifests::Install kubeconform",
+        # scripts/ci/install_nextest.sh downloads through fetch_verified.sh.
+        "tck.yml::third-party-peer::Install cargo-nextest",
+        "soak.yml::soak::Install cargo-nextest",
     ):
         reg[key] = Exempt(
             "its verdict is scripts/ci/fetch_verified.sh's exit status, proved by "
@@ -802,11 +923,30 @@ def build_registry() -> dict[str, Probe | Exempt]:
     for key in (
         "itk.yml::itk-current-mount::Clone upstream ITK",
         "official-tck.yml::official-tck::Clone the official TCK",
+        # A hash-pinned pip install under the same wrapper: a wrong hash is
+        # pip's own refusal (--require-hashes), not a verdict this step makes.
+        "tck.yml::third-party-peer::Install the peer's SDK",
     ):
         reg[key] = Exempt(
             "a network clone of a pinned upstream under scripts/ci/retry.sh, which "
             "check_workflow_downloads.py requires of every clone; the retry wrapper "
             "is exercised by scripts/ci/test_retry.py in ci.yml"
+        )
+
+    # ── Obligation records (X4-16, 2026-12-04) ───────────────────────────────
+    #
+    # These steps write what their job ran; they decide nothing, and fail only
+    # on a usage error. The verdict over the record is
+    # scripts/check_obligations.py verify, whose rules its self-test proves
+    # on fixtures (run by check_backlog.py --self-test in ci.yml), and whose
+    # static half checks that each such job records and uploads under always().
+    for key in (
+        "soak.yml::soak::Record the soak obligation",
+        "tck.yml::third-party-peer::Record the third-party peer obligation",
+    ):
+        reg[key] = Exempt(
+            "records the job's outcome, reports and identities and decides nothing; the verdict is "
+            "scripts/check_obligations.py verify, proved by its self-test in ci.yml (check_backlog.py --self-test)"
         )
 
     # ── deploy.yml ───────────────────────────────────────────────────────────
@@ -1186,11 +1326,13 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # on a clean install into a scratch root). A probe here would download
     # and compile cargo-mutants and cargo-nextest on every run of this
     # harness, and the healthy path is exercised by every mutation run.
-    for job in ("mutants-crate", "mutants-incremental-shard"):
+    for job in ("mutants-crate", "mutants-incremental-plan", "mutants-incremental-shard"):
         reg[f"mutants.yml::{job}::Install cargo-mutants and nextest"] = Exempt(
-            "installs pinned tools; its three failure modes (checksum, "
-            "patch drift, unpatched binary) were each shown to fail by hand, "
-            "and a probe would compile both tools from source on every run"
+            "installs pinned tools; its failure modes (checksum, patch drift, "
+            "unpatched binary, a nextest archive digest mismatch, a platform "
+            "with no archive) are proved with fake tools by "
+            "scripts/ci/test_install_cargo_mutants.py in ci.yml (R-034), and a "
+            "probe here would build cargo-mutants on every run"
         )
 
     # The same script dco.yml runs, over the commit the job just made; the
@@ -1275,6 +1417,17 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ],
         context={"needs.mutants-crate.result": "success", "inputs.package": ""},
     )
+    reg["mutants.yml::mutants-summary::Account for every shard by its own evidence"] = Probe(
+        healthy=lambda d: sweep_reports(d),
+        defects=[
+            Defect("a shard the runner cancelled", lambda d: sweep_reports(d, cancel=3), "cancelled"),
+            Defect("a shard's artifact missing", lambda d: sweep_reports(d, drop=5), "missing"),
+            Defect("a shard that graded part of its list", lambda d: sweep_reports(d, partial=7), "incomplete"),
+            Defect("a survivor its missed.txt does not list", lambda d: sweep_reports(d, unlisted_survivor=2),
+                   "missed.txt does not list"),
+        ],
+        context={"inputs.package": "", "github.sha": "abc"},
+    )
     reg["mutants.yml::mutants-summary::Aggregate results"] = Probe(
         healthy=lambda d: shard_reports(d, shards),
         defects=[
@@ -1349,23 +1502,198 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ],
         context={"matrix.shard": "0", "matrix.of": "10", "matrix.crate": "a2a-protocol-server"},
     )
+    # The plan's listing runs cargo-mutants against the real diff; what it
+    # decides (the shard count and the list) is scripts/mutants/incremental.py
+    # plan, which its --self-test proves (ci.yml static-checks), and a list
+    # that disagrees with what the shards graded fails the aggregate below
+    # ("graded but not listed", "graded by no shard").
+    reg["mutants.yml::mutants-incremental-plan::List the mutants the diff selects, and plan the shards"] = Exempt(
+        "runs the pinned cargo-mutants on the pull request's diff; scripts/mutants/test_scope.py "
+        "(ci.yml) runs this step's body with a fake cargo and proves it plans mutants for a "
+        "deletion, a test, a fixture, a dependency and a feature, none for docs, and fails closed "
+        "on a change no mutant maps (R-035); a wrong list fails the aggregate step's account, "
+        "which the probe below proves"
+    )
+    # R-035: the shards are bound to the plan. test_scope.py runs these step
+    # bodies from this file, at the checkout the workflow names, after the
+    # base moved: the plan's head and selection pass, another commit and a
+    # tampered plan file fail. One script, one proof.
+    for name in ("Bind this shard to the plan", "Confirm the shard's mutants are the plan's"):
+        reg[f"mutants.yml::mutants-incremental-shard::{name}"] = Exempt(
+            "scripts/mutants/test_scope.py (ci.yml) runs this step's body from this workflow "
+            "and proves it fails closed on a head mismatch and a tampered plan, and passes "
+            "the plan's own head and selection after the base moved"
+        )
+    reg["mutants.yml::mutants-incremental-shard::Run incremental mutation testing"] = Exempt(
+        "runs cargo-mutants and records its exit code; its selection arguments are "
+        "manifest.py args, which test_scope.py proves, and its verdict is rendered by "
+        "the report steps after it, which the probes above prove"
+    )
+    reg["mutants.yml::mutants-incremental-plan::Quote the plan against the hosted allowance"] = Probe(
+        healthy=lambda d: quoted_plan(d),
+        defects=[
+            Defect("a manifest the plan step did not seal", lambda d: quoted_plan(d, wrong_digest=True),
+                   "is not the sealed manifest"),
+            Defect("a matrix that is not the manifest's shard set", lambda d: quoted_plan(d, other_matrix=True),
+                   "are not the manifest's"),
+            Defect("a part naming a shard the plan has not", lambda d: quoted_plan(d, subset="a2a-protocol-server:7"),
+                   "the plan has not"),
+        ],
+    )
+    # A dispatch runs the commit it names; it is refused before that commit
+    # is checked out unless it runs on the pull request's own branch at that
+    # head, outside the default branch's cache scope (CodeQL, 2026-12-04).
+    dispatch_head = "a" * 40
+    on_branch = {"inputs.pr_head": dispatch_head, "github.ref_name": "feature",
+                 "github.event.repository.default_branch": "main"}
+    reg["mutants.yml::mutants-incremental-plan::Refuse a dispatch not on the pull request's branch at its head"] = Probe(
+        healthy=lambda d: {"__env__": {"GITHUB_SHA": dispatch_head}},
+        defects=[
+            Defect("a dispatch on the default branch, at the head it names",
+                   lambda d: {"github.ref_name": "main", "__env__": {"GITHUB_SHA": dispatch_head}},
+                   "never in the default branch's cache scope"),
+            Defect("a dispatch on the branch at another commit",
+                   lambda d: {"__env__": {"GITHUB_SHA": "b" * 40}},
+                   "not the pull request's head"),
+        ],
+        context=on_branch,
+    )
+    # An earlier part's reports are taken only from a run of this workflow,
+    # dispatched in this repository at this run's head, and finished: the
+    # reports' own identity is written by whoever made them (CodeQL review,
+    # 2026-12-04). `gh` answers the runs API as GitHub would.
+    def earlier_run(answer: str, runs: str = "123", plan: str = "success") -> Setup:
+        def setup(d: Path) -> dict:
+            bin_dir = d / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text('#!/usr/bin/env bash\n'
+                          'if [ "$1" = api ] && [[ "$2" == */jobs* ]]; then printf "%s\\n" "$FAKE_PLAN"; exit 0; fi\n'
+                          'if [ "$1" = api ]; then printf "%s\\n" "$FAKE_RUN"; exit 0; fi\n'
+                          'if [ "$1 $2" = "run download" ]; then mkdir -p "${@: -1}"; exit 0; fi\n'
+                          'exit 2\n')
+            gh.chmod(0o755)
+            return {"inputs.earlier_runs": runs, "github.token": "unused", "__cwd__": str(d),
+                    "__env__": {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_RUN": answer, "FAKE_PLAN": plan,
+                                "GITHUB_SHA": "c" * 40, "GITHUB_RUN_ID": "999", "GITHUB_REPOSITORY": "owner/repo"}}
+        return setup
+
+    good_run = f"owner/repo .github/workflows/mutants.yml workflow_dispatch {'c' * 40} completed"
+    reg["mutants.yml::mutants-incremental::Download earlier parts' shard reports"] = Probe(
+        healthy=earlier_run(good_run),
+        defects=[
+            Defect("a run of another workflow file", earlier_run(good_run.replace("mutants.yml", "forged.yml")),
+                   "not this plan's evidence"),
+            Defect("a run at another commit", earlier_run(good_run.replace("c" * 40, "d" * 40)),
+                   "not this plan's evidence"),
+            Defect("a run of another event", earlier_run(good_run.replace("workflow_dispatch", "push")),
+                   "not this plan's evidence"),
+            Defect("a run still in progress", earlier_run(good_run.replace("completed", "in_progress")),
+                   "not this plan's evidence"),
+            Defect("this run named as its own earlier part", earlier_run(good_run, runs="999"),
+                   "names this run"),
+            Defect("a run whose plan job did not authorize its shards", earlier_run(good_run, plan="failure"),
+                   "nothing authorized its shards"),
+        ],
+    )
+    reg["mutants.yml::mutants-incremental::Verify the plan artifact"] = Probe(
+        healthy=lambda d: sealed_plan(d),
+        defects=[
+            Defect("a manifest the plan job did not seal", lambda d: sealed_plan(d, wrong_digest=True),
+                   "not the plan's manifest"),
+            Defect("expected.json changed after sealing", lambda d: sealed_plan(d, tamper="expected.json"),
+                   "the manifest recorded"),
+        ],
+    )
     reg["mutants.yml::mutants-incremental::Aggregate shard results and gate"] = Probe(
-        healthy=lambda d: incremental_shards(d, 4),
+        healthy=lambda d: incremental_plan(d, graded=2),
         defects=[
             Defect(
                 "a survivor slipped through a 'successful' shard",
-                lambda d: incremental_shards(d, 4, missed_in=1),
-                "survived in changed files",
+                lambda d: incremental_plan(d, graded=2, missed=1),
+                "survived:",
             ),
-            # The shards are skipped on an unlabelled PR, and a skipped
-            # required check counts as passing; this step must fail instead.
+            Defect(
+                "a shard's report lost: a listed mutant no shard graded",
+                lambda d: incremental_plan(d, graded=1),
+                "graded by no shard",
+            ),
+            # An unlabelled PR skips this job (opt-in, 2026-12-05;
+            # scripts/mutants/test_policy.py); should the step run without the
+            # label anyway, it fails rather than passes.
             Defect(
                 "a PR without the mutation-test label",
-                lambda d: (incremental_shards(d, 0), {MUTATION_LABELLED: "false"})[1],
+                lambda d: (incremental_plan(d, graded=2), {MUTATION_LABELLED: "false"})[1],
                 "no 'mutation-test' label",
+            ),
+            Defect(
+                "the plan did not complete",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"needs.mutants-incremental-plan.result": "failure"})[1],
+                "the mutation plan did not complete",
+            ),
+            # The label plans; the shards run only under the plan's token. A
+            # planned run with none ran no shard and is not a pass.
+            Defect(
+                "a plan nobody authorized (the label alone)",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"needs.mutants-incremental-plan.outputs.authorized": "false"})[1],
+                "INCOMPLETE",
+            ),
+            # Parts of a plan run in several dispatches (X4-14): a report of
+            # another plan, a shard supplied twice and an earlier run named
+            # wrongly each fail, and so does a dispatch whose check would land
+            # on another commit than the pull request's head.
+            Defect(
+                "a shard report of another plan",
+                lambda d: incremental_plan(d, graded=2, plan_digest="e" * 64),
+                "of plan",
+            ),
+            Defect(
+                "a shard supplied by this run and an earlier one",
+                lambda d: (incremental_plan(d, graded=2, earlier=True), {"inputs.earlier_runs": "12345"})[1],
+                "supplied twice",
+            ),
+            Defect(
+                "an earlier run's report naming another run",
+                lambda d: (incremental_plan(d, graded=2, earlier=True, earlier_names="777"),
+                           {"inputs.earlier_runs": "12345=a2a-protocol-server:0"})[1],
+                "was downloaded from run 12345",
+            ),
+            Defect(
+                "an earlier run named in another form",
+                lambda d: (incremental_plan(d, graded=2), {"inputs.earlier_runs": "run;rm"})[1],
+                "is not RUN_ID",
+            ),
+            Defect(
+                "a dispatch at a commit other than the pull request's head",
+                lambda d: (incremental_plan(d, graded=2),
+                           {"github.event_name": "workflow_dispatch",
+                            "__env__": {"GITHUB_SHA": "f" * 40, "GITHUB_RUN_ID": "1"}})[1],
+                "not the pull request's head",
+            ),
+            # This run's own reports are bound to it as well: one naming
+            # another run is refused (the fixture's reports name run 1).
+            Defect(
+                "this run's report naming another run",
+                lambda d: (incremental_plan(d, graded=2), {"__env__": {"GITHUB_RUN_ID": "2"}})[1],
+                "was downloaded from run 2",
             ),
         ],
         context={
+            # The run the step's own reports were downloaded from, which the
+            # healthy reports name. Pinned: on a hosted runner GITHUB_RUN_ID is
+            # that run's, which no fixture report names.
+            "__env__": {"GITHUB_RUN_ID": "1"},
+            "needs.mutants-incremental-plan.outputs.manifest_sha256": PLAN_DIGEST,
+            "inputs.earlier_runs": "",
+            "github.event_name": "pull_request",
+            "github.event.pull_request.head.sha || inputs.pr_head": "a" * 40,
+            "needs.mutants-incremental-plan.result": "success",
+            "needs.mutants-incremental-plan.outputs.total": "2",
+            "needs.mutants-incremental-plan.outputs.authorized": "true",
+            "needs.mutants-incremental-plan.outputs.token": "a" * 64,
+            "needs.mutants-incremental-plan.outputs.ceiling_minutes": "180",
             "needs.mutants-incremental-shard.result": "success",
             MUTATION_LABELLED: "true",
         },
@@ -1657,6 +1985,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ("tck-all-bindings", "Start the credential-requiring SUT"),
         ("tck-cross-language", "Wait for agent to be ready"),
         ("official-client-vs-rust-server", "Build and start our echo agent"),
+        ("third-party-peer", "Start the refusing peer"),
         # The example-agent matrix, added 2026-09-17. Same shape and same
         # reasoning as its siblings: a poll whose only verdict is "the agent
         # never came up", guarding the a2a-tck run that follows.
@@ -1764,6 +2093,7 @@ RELEASE_FILES = (
     "CITATION.cff",
     "SECURITY.md",
     "crates/a2a-protocol-types/Cargo.toml",
+    "crates/a2a-protocol-net/Cargo.toml",
     "crates/a2a-protocol-client/Cargo.toml",
     "crates/a2a-protocol-server/Cargo.toml",
     "crates/a2a-protocol-sdk/Cargo.toml",

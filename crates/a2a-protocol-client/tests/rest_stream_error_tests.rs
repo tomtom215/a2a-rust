@@ -243,11 +243,13 @@ async fn own_server_event_error_frame_is_a_protocol_error() {
 }
 
 /// A frame that is neither an event nor an error is still a parse failure:
-/// the fallback must not swallow real garbage.
+/// the fallback must not swallow real garbage. (`{"unknown":{}}` was here
+/// until 2026-11-29: an object naming no member this client knows is now an
+/// event of a newer kind, skipped, AA22-T5 and SPC-04; see
+/// `streaming::event_stream::forward_tests`.)
 #[tokio::test]
 async fn a_frame_that_is_neither_event_nor_error_stays_a_parse_failure() {
     for frame in [
-        "data: {\"unknown\":{}}\n\n",
         "data: {\"error\":\"a string, not an object\"}\n\n",
         "event: error\ndata: not json\n\n",
     ] {

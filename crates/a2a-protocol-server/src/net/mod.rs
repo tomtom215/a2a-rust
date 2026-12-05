@@ -16,7 +16,8 @@
 //!   that were checked for the length of a delivery (DNS-rebinding defence for
 //!   `https://` webhooks);
 //! - [`roots`]: what is trusted (Mozilla's roots plus `SSL_CERT_FILE` and
-//!   `SSL_CERT_DIR`) and the `rustls` configuration built from it;
+//!   `SSL_CERT_DIR`) and the `rustls` configuration built from it,
+//!   `a2a-protocol-net`'s, shared with the client crate;
 //! - [`client`]: the pooled client, tuned for the load balancers in front of
 //!   a receiver (a 50 s idle pool, a bounded connect, TCP keepalive).
 //!
@@ -35,5 +36,5 @@ pub mod client;
 pub mod plain;
 pub mod proxy;
 pub mod resolver;
-#[cfg(feature = "tls-rustls")]
-pub mod roots;
+#[cfg(any(feature = "tls-rustls", feature = "otlp"))]
+pub use a2a_protocol_net::roots;

@@ -41,8 +41,9 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::outbox_worker::{self, Outboxed};
+use crate::push::ends_turn;
 
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::PushOutbox;
 use crate::push::{PushConfigStore, PushSender};
@@ -87,13 +88,17 @@ pub(super) struct Lanes {
     /// (see `reservation`); without it nothing is reserved.
     pub(super) tasks: Option<Arc<dyn TaskStore>>,
     /// Fires at shutdown, ending the outbox's worker.
-    shutdown: CancellationToken,
+    pub(super) shutdown: CancellationToken,
     /// The outbox's worker has been started.
     started: AtomicBool,
     /// A key is present exactly while its worker runs: the worker removes it
     /// under this lock when it finds the queue empty, and an enqueue that
     /// finds no key starts a worker.
     queues: Mutex<HashMap<Key, VecDeque<Waiting>>>,
+    /// A lane's deliveries the outbox refused are recorded again until it
+    /// takes them, under the same ids, rather than left to the one attempt
+    /// from memory: what `Profile::DurableProduction` promises (X3-9).
+    pub(super) keep_unrecorded: AtomicBool,
 }
 
 impl PushLanes {
@@ -155,12 +160,39 @@ impl PushLanes {
                 shutdown,
                 started: AtomicBool::new(false),
                 queues: Mutex::default(),
+                keep_unrecorded: AtomicBool::new(false),
             })
         }));
         if tokio::runtime::Handle::try_current().is_ok() {
             lanes.start_worker();
         }
         lanes
+    }
+
+    /// From now on, a lane's deliveries the outbox refuses are recorded again,
+    /// under the same delivery ids, until it takes them or the handler shuts
+    /// down: the lane waits, so the task's later deliveries stay behind them.
+    /// Each is also attempted once from memory at the refusal, so a webhook
+    /// can hear one twice, under one id. Set for
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction),
+    /// which promises the deliveries owed are kept (X3-9). An ending recorded
+    /// with [`record_now`](Self::record_now) is not waited on here: a refused
+    /// one is reported to its caller, which keeps the task's claim so the
+    /// reaper records it again.
+    pub fn keep_unrecorded(&self) {
+        if let Some(lanes) = &self.0 {
+            lanes
+                .keep_unrecorded
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether [`keep_unrecorded`](Self::keep_unrecorded) was set: an event is
+    /// then stored only once its deliveries are reserved (R-005).
+    pub fn keeps_unrecorded(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|l| l.keep_unrecorded.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Starts the outbox's worker, once, if there is an outbox.
@@ -205,8 +237,9 @@ impl PushLanes {
         Some(async move {
             if let Some(outboxed) = lanes.outbox.as_ref() {
                 // Queued work: a record that is not durable was logged and
-                // counted where it failed, and a stored event's later
-                // settling is what retries it.
+                // counted where it failed. Under `keep_unrecorded` the job
+                // records it again until the outbox takes it (X3-9);
+                // otherwise it was attempted once from memory.
                 let _ = outbox_worker::record(&lanes, outboxed, &task_id, &events).await;
             }
         })
@@ -245,7 +278,7 @@ impl PushLanes {
         let lanes = self.0.as_ref()?;
         let outboxed = lanes.outbox.as_ref()?;
         self.start_worker();
-        Some(outbox_worker::record(lanes, outboxed, task_id, std::slice::from_ref(event)).await)
+        Some(outbox_worker::record_ending(lanes, outboxed, task_id, event).await)
     }
 
     /// [`push`](Self::push) for an event that is stored and has no
@@ -280,6 +313,11 @@ impl PushLanes {
     /// Queues `delivery` on `task_id`'s lane, in the caller's tenant and
     /// span, and returns at once. `ends_turn`: it carries a terminal or
     /// interrupted status, so a full lane drops something else.
+    ///
+    /// Under [`keep_unrecorded`](Self::keep_unrecorded) nothing is dropped: a
+    /// lane's jobs there record the deliveries of stored events, each owed,
+    /// and the lane is bounded by how far its task gets ahead of the outbox
+    /// (R-004).
     pub fn enqueue(
         &self,
         task_id: &TaskId,
@@ -300,7 +338,9 @@ impl PushLanes {
         };
         let mut queues = lanes.queues.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(queue) = queues.get_mut(&key) {
-            if queue.len() >= lanes.limits.push_queue_capacity.max(1) {
+            if !lanes.keep_unrecorded.load(Ordering::Acquire)
+                && queue.len() >= lanes.limits.push_queue_capacity.max(1)
+            {
                 match queue.iter().position(|w| !w.ends_turn) {
                     // Make room by dropping the oldest that does not end a turn.
                     Some(oldest) => {
@@ -328,6 +368,12 @@ impl PushLanes {
         lanes.tracker.spawn(worker.run());
     }
 
+    /// Whether these lanes deliver: `false` for inert ones, which have no
+    /// sender.
+    pub const fn delivers(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Whether no lane holds or runs anything.
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
@@ -340,20 +386,28 @@ impl PushLanes {
     }
 }
 
-/// Whether `event` ends a turn: a terminal or interrupted status.
-pub const fn ends_turn(event: &StreamResponse) -> bool {
-    let state = match event {
-        StreamResponse::StatusUpdate(update) => update.status.state,
-        StreamResponse::Task(task) => task.status.state,
-        _ => return false,
-    };
-    state.is_terminal() || state.is_interrupted()
-}
-
 /// Runs one lane's deliveries until it is empty.
 struct Worker {
     lanes: Arc<Lanes>,
     key: Key,
+}
+
+impl Lanes {
+    /// The bound on rows waiting for one webhook of one task that recording
+    /// passes to the outbox: `push_queue_capacity`, past which the outbox
+    /// drops a waiting row that does not end a turn (best effort); none under
+    /// [`keep_unrecorded`](PushLanes::keep_unrecorded), where every row is a
+    /// delivery owed for an event already stored, or about to be, and
+    /// dropping one to make room would answer `Ok` for an obligation
+    /// discarded (R-004). The rows a webhook has waiting are then bounded by
+    /// how far its tasks get ahead of it, not by a quota (ENG07-D13).
+    pub(super) fn per_webhook(&self) -> usize {
+        if self.keep_unrecorded.load(Ordering::Acquire) {
+            usize::MAX
+        } else {
+            self.limits.push_queue_capacity
+        }
+    }
 }
 
 impl Worker {

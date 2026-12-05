@@ -107,6 +107,30 @@ pub fn ready_body(readiness: Result<(), &'static str>, halted: bool) -> (u16, se
     (status, body)
 }
 
+/// The answer to a probe, or `None` for any other request: `GET` or `HEAD`
+/// of `/health` (liveness, a constant), `/ready` (the handler's readiness)
+/// or, with load reporting, `/load`. Shared by the HTTP+JSON and JSON-RPC
+/// dispatchers (DEC-11): JSON-RPC is `POST` on the base path, so the paths
+/// do not collide with its calls.
+pub(in crate::dispatch) async fn probe(
+    handler: &crate::RequestHandler,
+    method: &hyper::Method,
+    path: &str,
+) -> Option<hyper::Response<BoxBody<Bytes, Infallible>>> {
+    if !matches!(method.as_str(), "GET" | "HEAD") {
+        return None;
+    }
+    match path {
+        "/health" => Some(health_response()),
+        "/ready" => Some(ready_response(
+            handler.readiness().await,
+            handler.is_halted_everywhere(),
+        )),
+        "/load" if handler.reports_load() => Some(load_response(&handler.load())),
+        _ => None,
+    }
+}
+
 /// `/load`'s answer (ADR 0046): `200` and the report as JSON.
 pub(super) fn load_response(
     load: &crate::LoadReport,

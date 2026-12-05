@@ -202,6 +202,7 @@ pub(super) async fn the_reaper_completes_the_ending_of_a_finished_task(
         "mine".to_owned(),
         Held {
             task_id: TaskId::new(&*mine),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: tokio::time::Instant::now(),
@@ -216,7 +217,12 @@ pub(super) async fn the_reaper_completes_the_ending_of_a_finished_task(
         push_sender: Some(Arc::clone(&sender) as Arc<dyn PushSender>),
         push_lanes: crate::handler::PushLanes::default(),
         leases: None,
-        limits: crate::handler::limits::HandlerLimits::default(),
+        executor: super::idle(),
+        queues: crate::streaming::EventQueueManager::new(),
+        lapsed_cursor: super::super::LapsedCursor::default(),
+        halted: super::super::HaltedPass::default(),
+        callers_isolated: false,
+        limits: crate::limits::HandlerLimits::default(),
         metrics: Arc::clone(&finished) as Arc<dyn crate::metrics::Metrics>,
     };
 

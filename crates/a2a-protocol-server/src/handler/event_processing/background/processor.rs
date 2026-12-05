@@ -71,9 +71,8 @@ pub(super) struct Processor<'a> {
     gate: Option<&'a TerminalGate>,
     /// Where each event is marked stored, for a subscriber's snapshot.
     applied: Option<&'a AppliedMark>,
-    /// The stored terminal status, once another writer is known to have
-    /// finished the task.
-    superseded: Option<StreamResponse>,
+    /// Why nothing more of the run is written, once it is stopped.
+    stopped: Option<Stopped>,
     /// Whether this processor has delivered a terminal status to push
     /// subscribers, so a superseding status is not pushed on top of it.
     pushed_terminal: bool,
@@ -103,6 +102,9 @@ pub(super) struct Processor<'a> {
     down_limits: Option<&'a crate::handler::HandlerLimits>,
     /// Fired when the handler begins to shut down.
     shutdown: CancellationToken,
+    /// The highest log position of an event this run was given, handled or
+    /// not: an ending it writes itself goes past it (`append_ending_after`).
+    seen: u64,
 }
 
 impl<'a> Processor<'a> {
@@ -121,7 +123,7 @@ impl<'a> Processor<'a> {
             cancel,
             gate,
             applied,
-            superseded: None,
+            stopped: None,
             pushed_terminal: false,
             ended: false,
             unsettled: Vec::new(),
@@ -129,6 +131,7 @@ impl<'a> Processor<'a> {
             store_down: false,
             down_limits: None,
             shutdown: CancellationToken::new(),
+            seen: 0,
         }
     }
 
@@ -141,10 +144,22 @@ impl<'a> Processor<'a> {
     pub(super) async fn close_out(&mut self) {
         self.settle_unsettled().await;
         self.write_pending_ending().await;
+        if !self.ended {
+            use crate::handler::event_processing::end_status::FailReason;
+            match self.stopped {
+                Some(Stopped::Diverged) => self.fail_here(&FailReason::NotStored).await,
+                Some(Stopped::Oversized) => self.fail_here(&FailReason::PushOversized).await,
+                _ => {}
+            }
+        }
         if self.ended {
             return;
         }
-        let status = if let Some(StreamResponse::StatusUpdate(update)) = &self.superseded {
+        let superseded = match &self.stopped {
+            Some(Stopped::Superseded(verdict)) => Some(&**verdict),
+            _ => None,
+        };
+        let status = if let Some(StreamResponse::StatusUpdate(update)) = superseded {
             update.status.clone()
         } else {
             match self.deps.task_store.get(self.task_id).await {
@@ -155,66 +170,34 @@ impl<'a> Processor<'a> {
                 _ => return,
             }
         };
-        self.announce(status, None).await;
+        self.announce_stored(status).await;
     }
 
-    /// The executor panicked: a task it left running is marked `Failed`,
-    /// unless it is already finished — here, or by another writer.
-    pub(super) async fn executor_panicked(&mut self) {
-        if self.superseded.is_some() || self.last_task.status.state.is_terminal() {
-            return;
+    /// Whether the event's reservation, under `DurableProduction`, leaves it
+    /// not stored: shut down before the outbox took its rows, as a stopped
+    /// process would not have stored it (R-005); or rows the outbox will never
+    /// take, which also stops the run (X4-4).
+    fn not_stored(
+        &mut self,
+        reservation: Option<&Reservation>,
+        seq: Option<u64>,
+        terminal: bool,
+    ) -> bool {
+        if reservation.is_some_and(Reservation::refused) {
+            return true;
         }
-        let failed_event = super::super::panic_failure(&mut self.last_task);
-        // The ending's rows are reserved before it is saved, settled by the
-        // state the task is stored in: a stop between the save and the record
-        // leaves rows another replica arms, not a failed task nobody announces.
-        let reservation = self
-            .deps
-            .push
-            .reserve_ending(self.task_id, &failed_event)
-            .await;
-        let task = &self.last_task;
-        let saved = super::super::persisting(
-            self.deps.limits.store_write_retry,
-            self.deps.metrics,
-            crate::metrics::persistence_operation::FAILED_STATE,
-            || self.deps.task_store.save(task),
-        );
-        if let Err(e) = saved.await {
-            if let Some(reservation) = reservation {
-                reservation.release_now().await;
-            }
-            if let Some(conflict) = TerminalStateConflict::from_error(&e) {
-                self.supersede(&conflict, None, false).await;
-                return;
-            }
-            if crate::store::ClaimLost::from_error(&e).is_some() {
-                self.lose_claim(None, false).await;
-                return;
-            }
-            trace_error!(
-                task_id = %self.task_id,
-                error = %e,
-                "background processor: task store save failed after executor panic"
-            );
-            self.deps.metrics.on_persistence_error(
-                crate::metrics::persistence_operation::FAILED_STATE,
-                e.metric_label(),
-            );
-            return;
+        if let Some(refusal) = reservation.and_then(Reservation::oversized) {
+            self.stop_oversized(refusal);
+            self.is_stopped(seq, terminal);
+            return true;
         }
-        // Saved: the webhooks hear what the store now holds, and the log
-        // records it. Not before, and not when the save failed, or they would
-        // be told of a state the task is not in (audit D-03).
-        let StreamResponse::StatusUpdate(failed) = failed_event else {
-            return;
-        };
-        self.announce(failed.status, reservation).await;
+        false
     }
 
     /// Folds one event from the persistence channel.
     pub(super) async fn handle(&mut self, event: A2aResult<StreamEvent>) {
         let seq = event.as_ref().ok().and_then(|e| e.seq);
+        self.seen = self.seen.max(seq.unwrap_or(0));
         // Stored once the save reports it (`on_persisted`), or when this
         // returns: a subscriber's snapshot is read between events.
         let applying = seq.zip(self.applied).map(|(seq, mark)| mark.applying(seq));
@@ -224,10 +207,7 @@ impl<'a> Processor<'a> {
             .filter(|e| carries_terminal_state(&e.event))
             .map(|e| e.event.clone());
 
-        if let Some(verdict) = &self.superseded {
-            if terminal.is_some() {
-                self.answer(seq, verdict.clone());
-            }
+        if self.is_stopped(seq, terminal.is_some()) {
             return;
         }
 
@@ -240,6 +220,9 @@ impl<'a> Processor<'a> {
         // worker settles from the store, rather than a stored event with no
         // delivery (audit H14).
         let reservation = self.reserve(&event, seq).await;
+        if self.not_stored(reservation.as_ref(), seq, terminal.is_some()) {
+            return;
+        }
 
         // A terminal event is recorded *after* the store rules on it, so the
         // log holds the verdict; everything else is recorded first, as it
@@ -290,9 +273,13 @@ impl<'a> Processor<'a> {
             .finish(outcome, seq, terminal, reservation, pushes_terminal)
             .await;
         // Written again only when the store could not be reached: an ending it
-        // refused is not one it will take later.
+        // refused is not one it will take later, and is left owed instead, so
+        // the turn's claim stays for the reaper rather than being released
+        // over a task nothing will end (X-10; until 2026-12-03 it was released).
         if unconfirmed && unavailable {
             self.pending_ending = replay;
+        } else if unconfirmed {
+            crate::handler::event_processing::note_ending_owed();
         }
     }
 
@@ -328,6 +315,12 @@ impl<'a> Processor<'a> {
                     self.unconfirm(seq);
                     return true;
                 }
+                // An update the store does not hold, or cannot say it holds,
+                // after the whole `store_write_retry`: what the executor emits
+                // next would build on a task the store does not have, and the
+                // log may hold the update the task lacks. The run stops
+                // (X-10; until 2026-12-03 it went on without the update).
+                self.diverge();
             }
             Outcome::Persisted | Outcome::NotPersisted => {
                 if outcome == Outcome::Persisted && pushes_terminal {
@@ -346,14 +339,18 @@ impl<'a> Processor<'a> {
     }
 
     /// Reserves `event`'s push rows in the outbox, unless it has no position
-    /// or too many reservations are unsettled already.
+    /// or too many reservations are unsettled already. Under
+    /// `DurableProduction` an event is never left to the lane (R-005), so the
+    /// cap does not apply: what is unsettled is bounded by the turn's events.
     async fn reserve(
         &self,
         event: &A2aResult<StreamEvent>,
         seq: Option<u64>,
     ) -> Option<Reservation> {
         match (event, seq) {
-            (Ok(queued), Some(_)) if self.unsettled.len() < MAX_UNSETTLED => {
+            (Ok(queued), Some(_))
+                if self.unsettled.len() < MAX_UNSETTLED || self.deps.push.keeps_unrecorded() =>
+            {
                 self.deps
                     .push
                     .reserve(self.task_id, seq, &queued.event)
@@ -413,7 +410,7 @@ impl<'a> Processor<'a> {
             }
             self.pushed_terminal = true;
         }
-        self.superseded = Some(verdict);
+        self.stopped = Some(Stopped::Superseded(Box::new(verdict)));
     }
 
     /// Another replica took this turn's claim over (`crate::store::claim`):
@@ -442,7 +439,7 @@ impl<'a> Processor<'a> {
         }
         self.pushed_terminal = true;
         self.ended = true;
-        self.superseded = Some(verdict);
+        self.stopped = Some(Stopped::Superseded(Box::new(verdict)));
     }
 
     /// Tells the writer waiting at `seq`, if one is, that the store did not
@@ -470,6 +467,8 @@ impl<'a> Processor<'a> {
 mod endings;
 mod pending;
 mod reconcile;
+mod stopped;
+use stopped::Stopped;
 
 #[cfg(test)]
 #[path = "processor_tests.rs"]
@@ -486,3 +485,7 @@ mod reserve_tests;
 #[cfg(test)]
 #[path = "outage_tests.rs"]
 mod outage_tests;
+
+#[cfg(test)]
+#[path = "outage_stops_tests.rs"]
+mod outage_stops_tests;

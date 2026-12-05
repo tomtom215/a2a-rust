@@ -41,12 +41,13 @@ on:
   # github.event_name != 'pull_request'`) so incremental runs on PRs and
   # the full sweep runs on schedule / workflow_dispatch.
   #
-  # The incremental shards run only on a PR labelled `mutation-test`. A server
-  # shard takes about two hours and every push to a PR re-mutates the whole PR
-  # diff, so running them on every push spent runner-hours on heads that were
-  # superseded before review. The required aggregator still runs on every PR
-  # event and fails until the label is present, so no PR merges unmutated; add
-  # the label once the code is ready, and remove it to stop further runs.
+  # Incremental mutation testing is opt-in (the maintainer's decision of
+  # 2026-12-05): a pull request without the `mutation-test` label skips the
+  # plan, the shards and the aggregator, and a skipped check is not a
+  # mutation pass. A server shard takes about two hours and every push to a PR
+  # re-mutates the whole PR diff. With the label, the plan and the aggregator
+  # run and fail closed, by name, on anything not graded; the shards run only
+  # from a dispatch carrying the plan's token. Remove the label to stop runs.
   # `labeled`/`unlabeled` are in `types` so adding the label starts a run and
   # removing it cancels one. Any label change re-runs the shards while the
   # label is present; label churn is rare enough here not to filter for.
@@ -63,6 +64,41 @@ on:
     inputs:
       package:
         description: "Specific package to test (blank = all 4 crates in parallel)"
+        required: false
+        type: string
+      # An incremental run of a pull request's plan, within the hosted
+      # allowance (scripts/mutants/allowance.py): the head and base the plan
+      # is made from, and the token a planned run printed for them. With
+      # pr_head set, the full sweep does not run.
+      pr_head:
+        description: "Incremental run: the pull request's head commit (blank = the full sweep)"
+        required: false
+        type: string
+      pr_base:
+        description: "Incremental run: the pull request's base commit"
+        required: false
+        type: string
+      authorize:
+        description: "Incremental run: the token its planned run printed for this head, base and plan"
+        required: false
+        type: string
+      # The maintainer's decision that the changes a plan cannot map need no
+      # mutants: the scope digest the failed plan printed, which names its
+      # head, base, diff and unexamined paths and nothing later (X4-35).
+      scope_authorize:
+        description: "Incremental run: the scope digest a failed plan printed, if its unexamined paths need no mutants"
+        required: false
+        type: string
+      # A plan over the allowance runs in parts, each authorized on its own
+      # (owner, 2026-12-04; scripts/mutants/allowance.py, resume.py): the
+      # part's shards, with the token the plan printed for that part, and the
+      # earlier runs whose parts' reports count toward the same plan.
+      shards:
+        description: "Incremental run: the part to run, as the plan printed it (crate:k,...; blank = the whole plan)"
+        required: false
+        type: string
+      earlier_runs:
+        description: "Incremental run: earlier runs of this plan whose shard reports count (RUN_ID or RUN_ID=crate:k,..., space-separated)"
         required: false
         type: string
 
@@ -117,7 +153,7 @@ jobs:
     # nightly schedule. Pull requests are covered by the incremental job
     # below, which fits inside the per-job timeout by mutating only changed
     # files.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_head == '')
     runs-on: ubuntu-latest
     # 240, raised from 120 on 2026-08-07. Measured from run 31193107921, the
     # first sweep in which every shard completed:
@@ -135,15 +171,11 @@ jobs:
     # GitHub-hosted runners.
     #
     # Raising a timeout is not free — a genuinely stuck job now burns four
-    # hours instead of two. ~~That is bounded in practice: `cap_timeout = 300`
-    # in mutants.toml kills any single mutant after five minutes, so a shard
-    # can be slow but not hung.~~ **False, and measured false on 2026-08-14:**
-    # cargo-mutants never reads that file (it looks for `.cargo/mutants.toml`),
-    # so there is no cap and the per-mutant budget is the tool's default 5x
-    # baseline. What actually bounds a shard is `.config/nextest.toml`, which
-    # nextest does read and which kills any single *test* at 60s (45s until
-    # 2026-10-29). That is a
-    # tighter bound than `cap_timeout` ever described, and it names the test.
+    # hours instead of two. What bounds a shard is `.config/nextest.toml`,
+    # which kills any single *test* at 60s and names it; cargo-mutants' own
+    # per-mutant budget here is its default 5x baseline, uncapped. (The
+    # `cap_timeout` once believed to cap it lived in a file cargo-mutants
+    # never read: book/src/reference/mutation-history/gate-defects.md.)
     #
     # Note what the table shows: runtime tracks *unviable* mutants more than
     # total ones. Shard 2/12 and shard 3/12 both had 180 mutants and differed
@@ -182,14 +214,11 @@ jobs:
     # immediately and the 14th was a genuine boundary gap, now covered. The
     # file is at 14/14.
     #
-    # The alternative was excluding these files in mutants.toml. That would
-    # have recorded 18 real, checkable mutants as permanently out of scope on
-    # the strength of a CI limitation — the same trade that put a blanket
-    # `**/mod.rs` exclusion in this project's config and silently exempted
-    # ~2,800 lines. Measuring them costs one service container. (Post-2026-08-14
-    # footnote: an exclusion there would not have taken effect anyway, since
-    # cargo-mutants never reads that file. The judgement was right for the
-    # wrong reason, which is worth knowing before trusting the next one.)
+    # The alternative was excluding these files. That would have recorded 18
+    # real, checkable mutants as permanently out of scope on the strength of
+    # a CI limitation — the same trade that once put a blanket `**/mod.rs`
+    # exclusion in this project's config and exempted ~2,800 lines.
+    # Measuring them costs one service container.
     services:
       postgres:
         image: postgres:18
@@ -548,6 +577,13 @@ jobs:
             short: a2a-discovery
             name: a2a-discovery
             shard: "0/1"
+          # The proxy rules, connector and root store the client and the
+          # server share (R-026); until 2026-12-03 their copies were mutated in
+          # those crates' shards.
+          - crate: a2a-protocol-net
+            short: a2a-net
+            name: a2a-net
+            shard: "0/1"
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
@@ -584,6 +620,18 @@ jobs:
       # The pinned, patched cargo-mutants and a pinned cargo-nextest (audit
       # N4, N9, N11). The script says why a patched build, and fails unless
       # the installed binary makes the replacements the patch adds.
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      - name: Restore the patched cargo-mutants build
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
         if: steps.check.outputs.skip == 'false'
         run: scripts/install_cargo_mutants.sh
@@ -609,17 +657,12 @@ jobs:
           # what made this gate vacuous; the next step asserts the layout
           # rather than trusting this comment.
           #
-          # ~~Per-mutant timeout is controlled via `cap_timeout` in
-          # mutants.toml (raised from 120 → 300 because the a2a-server
-          # baseline test suite alone takes ~60s on GitHub-hosted runners;
-          # at 3x the auto-computed timeout already exceeds 120, so the
-          # previous cap was masking real CAUGHT results as TIMEOUT).~~
-          # **Measured false 2026-08-14** — mutants.toml is never read, so the
-          # per-mutant budget here is cargo-mutants' default 5x baseline with
-          # no cap (`baseline 65s test` → `Auto-set test timeout to 328s`,
-          # above the 300 that file claims). The reasoning about ~60s baselines
-          # still explains why a tight cap was a bad idea; it just never
-          # applied. `.config/nextest.toml` is what bounds a hang now.
+          # No per-mutant cap: cargo-mutants' default 5x baseline
+          # (`baseline 65s test` → `Auto-set test timeout to 328s`, measured
+          # 2026-08-14); `.config/nextest.toml` bounds a hang per test.
+          # `--no-config`: this command line is the whole configuration. A
+          # `.cargo/mutants.toml`, the one path cargo-mutants reads, would
+          # otherwise change the sweep without a change here (FND-08).
           # `--run-ignored all` so the Postgres suite actually runs against
           # the service container above; without it those tests stay
           # `#[ignore]`d and every Postgres mutant survives for want of a
@@ -627,9 +670,7 @@ jobs:
           # No `--exclude-re`: the sweep now has no exclusions at all. See the
           # note in the `env:` block above for what was here and why deleting
           # the branch beat excluding the mutant. If one is ever needed again it
-          # belongs on the command line, not as `exclude_re` in mutants.toml —
-          # cargo-mutants 27.1.0 silently ignores that config key, exactly as it
-          # ignores `test_tool` and `profile`.
+          # belongs on the command line, where `--no-config` keeps it.
           #
           # `--all-features` is cargo-mutants' own flag, not the test
           # command's. Passed after `--` it reached only the test step, so each
@@ -672,7 +713,11 @@ jobs:
           # each run left a different set unmeasured. The incremental job
           # carries the same filter.
           # `--build-timeout 1800`: see the incremental job's invocation.
-          cargo mutants -p ${{ matrix.crate }} \
+          # The selection and the test arguments, once: the run and the
+          # listing IDENTITY.json binds it to below read the same words.
+          SELECT=(-p "${{ matrix.crate }}" --no-config --all-features)
+          TEST_ARGS=(--profile mutation --run-ignored all)
+          cargo mutants "${SELECT[@]}" \
             --output . \
             --build-timeout 1800 \
             --shard ${{ matrix.shard }} \
@@ -680,9 +725,7 @@ jobs:
             --jobs 4 \
             --test-tool=nextest \
             --profile=mutants \
-            --all-features \
-            -- --run-ignored all \
-               -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))' \
+            -- "${TEST_ARGS[@]}" \
                2>&1 | tee /tmp/mutants-run.log
           MUTANTS_EXIT=$?
           set -e
@@ -708,6 +751,25 @@ jobs:
           # run on cancellation — proven by run 30236603180, where cancelled
           # shards uploaded artifacts.
           mkdir -p mutants.out
+          # What this shard ran, on what, from which plan (sweep.py account
+          # and merge): the crate's whole listing under the same selection,
+          # which this shard's mutants.json must be round-robin slice K of,
+          # and every input that changes a grade. Before the marker, so a
+          # shard stopped here is cancelled, not unidentified.
+          cargo mutants "${SELECT[@]}" --list --json > mutants.out/LISTING.json
+          IDENT_HEAD=$(git rev-parse HEAD) \
+          IDENT_CRATE="${{ matrix.crate }}" IDENT_SHARD="${{ matrix.shard }}" \
+          IDENT_SELECTION="${SELECT[*]}" IDENT_TEST_ARGS="${TEST_ARGS[*]}" \
+          IDENT_MUTANTS="$(cargo mutants --version) stamp $(sha256sum < ~/.cargo/bin/cargo-mutants.a2a-stamp | cut -c1-64)" \
+          IDENT_RUSTC="$(rustc -V)" IDENT_NEXTEST="$(cargo nextest --version | head -1)" \
+          IDENT_RUNNER="${{ runner.os }} ${{ runner.arch }}" \
+          python3 -c 'import hashlib, json, os
+          ids = {k: os.environ["IDENT_" + v] for k, v in [("head", "HEAD"), ("crate", "CRATE"), ("shard", "SHARD"),
+                 ("selection", "SELECTION"), ("test_args", "TEST_ARGS"), ("cargo_mutants", "MUTANTS"),
+                 ("rustc", "RUSTC"), ("nextest", "NEXTEST"), ("runner", "RUNNER")]}
+          ids["sharding"] = "round-robin"
+          ids["listing_sha256"] = hashlib.sha256(open("mutants.out/LISTING.json", "rb").read()).hexdigest()
+          json.dump(ids, open("mutants.out/IDENTITY.json", "w"), indent=1)'
           echo "${MUTANTS_EXIT}" > mutants.out/COMPLETED
 
       # ── THE ZERO-DATA GUARD ──────────────────────────────────────────────
@@ -923,10 +985,12 @@ jobs:
   mutants-summary:
     name: "Mutants Summary"
     needs: mutants-crate
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_head == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Before the download: checkout cleans the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download all per-crate reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -964,13 +1028,19 @@ jobs:
           # Completeness is decided by the per-shard COMPLETED markers below.
           SHARD_RESULT: ${{ needs.mutants-crate.result }}
           # Must equal the number of `include:` entries in mutants-crate:
-          # 60 a2a-server + 4 a2a-types + 4 a2a-client + 1 a2a-sdk. Deliberately
+          # 60 a2a-server + 4 a2a-types + 4 a2a-client + 1 a2a-sdk + 1
+          # a2a-discovery + 1 a2a-net. Deliberately
           # a literal: if the matrix grows and this does not, the sweep fails
           # loudly here rather than quietly measuring less. It went 15 -> 21 on
           # 2026-08-07 when a2a-types and a2a-client were sharded 4 ways, and
           # 21 -> 33 on 2026-10-12 when a2a-server went from 12 shards to 24,
-          # and 33 -> 69 on 2026-10-20 when it went from 24 to 60.
-          EXPECTED_SHARDS: 69
+          # and 33 -> 69 on 2026-10-20 when it went from 24 to 60. 69 -> 70 on
+          # 2026-12-03 (R-014): a2a-discovery's entry had been added without
+          # it, so a complete sweep failed this count, and a sweep missing one
+          # artifact passed it; `scripts/mutants/sweep.py --self-test` (ci.yml)
+          # now fails when this and the matrix disagree. 70 -> 71 the same day
+          # (R-026): a2a-net's entry.
+          EXPECTED_SHARDS: 71
           # A workflow_dispatch scoped to one package skips the other matrix
           # entries by design, so they legitimately upload nothing. Only the
           # unscoped sweep — the one whose score means "the whole workspace" —
@@ -1172,9 +1242,8 @@ jobs:
               echo "# A live database. Without one the baseline itself fails, and"
               echo "# cargo-mutants stops before testing a single mutant."
               echo "export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres"
-              echo "cargo mutants -p <crate-name> --test-tool=nextest --profile=mutants \\"
-              echo "  --all-features -- --run-ignored all \\"
-              echo "     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'"
+              echo "cargo mutants -p <crate-name> --no-config --test-tool=nextest --profile=mutants \\"
+              echo "  --all-features -- --profile mutation --run-ignored all"
               echo '```'
             } >> /tmp/final-summary.md
           fi
@@ -1197,6 +1266,204 @@ jobs:
           echo ""
           echo "All mutants caught across all crates."
 
+      # R-014: every shard of the matrix accounted for by its own evidence,
+      # not by its marker and the report count alone. Run 46344801784 had 61
+      # of 73 jobs cancelled; a shard killed after writing its marker, one
+      # that graded part of its list, a stale or infrastructure outcome each
+      # read as complete to the steps above. A sweep with any shard not
+      # completed is INCOMPLETE (exit 3) and has no score, whatever the
+      # completed shards found; resume.json names the shards to run again.
+      - name: Account for every shard by its own evidence
+        if: always()
+        env:
+          PACKAGE_FILTER: ${{ inputs.package }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set +e
+          python3 scripts/mutants/sweep.py account reports --package "$PACKAGE_FILTER" --head "$HEAD_SHA" > sweep-account.txt
+          code=$?
+          set -e
+          cat sweep-account.txt
+          {
+            echo "### Shard accounting (R-014)"
+            echo ""
+            echo '```'
+            cat sweep-account.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Upload the shards to run again
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-sweep-resume
+          path: resume.json
+          retention-days: 14
+
+  # Lists the mutants the pull request's diff selects, crate by crate, with
+  # the pinned, patched cargo-mutants the shards run, the same diff, all
+  # features and no config, and plans the shard matrix from the counts
+  # (FND-13 item 4; scripts/mutants/incremental.py has the sizing and the
+  # measurements behind it). A diff that selects nothing plans no shards. The
+  # list is uploaded for the gate below, which accounts for every mutant on
+  # it exactly once.
+  #
+  # Since R-035 (2026-12-03) the plan is one immutable manifest
+  # (scripts/mutants/manifest.py): the pull request's head commit, the merge
+  # base with the event's base commit resolved once, the diff, what every
+  # changed path can weaken and the mutants that re-examine it
+  # (scripts/mutants/impact.py), the selection arguments and each shard's
+  # mutants. The shards check out that head and run that selection; none
+  # computes a diff, so a base that moves while the run is queued changes
+  # nothing they mutate. A deletion, a test, a fixture, a feature or a
+  # dependency selects the mutants of the files it can weaken; a change no
+  # rule maps (a build script, the toolchain, the gate itself) fails the plan,
+  # naming it and printing its scope digest, unless a dispatch carries that
+  # digest as scope_authorize: the maintainer's recorded decision that those
+  # paths need no mutants, bound to this head, base, diff and plan (X4-35,
+  # 2026-12-04; it was the `mutation-scope-reviewed` label, which stayed on
+  # the pull request while the head changed). The plan is uploaded even when
+  # it fails, so its summary and impact.json say why.
+  mutants-incremental-plan:
+    name: "Mutants incremental (plan)"
+    # The label asks for a plan, and its quote; it runs no shard. Shards run
+    # from a dispatch naming this head, base and plan's token (allowance
+    # step below), so a label left on the pull request authorizes no later
+    # head (owner decision X4-35, 2026-12-03).
+    if: >-
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test'))
+      || (github.event_name == 'workflow_dispatch' && inputs.pr_head != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.allowance.outputs.subset_matrix }}
+      total: ${{ steps.plan.outputs.total }}
+      head: ${{ steps.plan.outputs.head }}
+      manifest_sha256: ${{ steps.plan.outputs.manifest_sha256 }}
+      authorized: ${{ steps.allowance.outputs.authorized }}
+      token: ${{ steps.allowance.outputs.token }}
+      ceiling_minutes: ${{ steps.allowance.outputs.ceiling_minutes }}
+    steps:
+      # A dispatch runs the code of the commit it names. Run in the default
+      # branch's cache scope, that code could save caches the default
+      # branch's own runs restore (CodeQL, cache poisoning, 2026-12-04). So
+      # a dispatch runs only on the pull request's own branch, at its head,
+      # and is refused here, before anything checks that head out; the
+      # aggregate's same check came after the shards had run it.
+      - name: Refuse a dispatch not on the pull request's branch at its head
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PR_HEAD: ${{ inputs.pr_head }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            echo "::error::dispatched on ${DEFAULT_BRANCH}: a pull request's shards run on its own branch, never in the default branch's cache scope."
+            exit 1
+          fi
+          if [ "$GITHUB_SHA" != "$PR_HEAD" ]; then
+            echo "::error::dispatched at ${GITHUB_SHA}, not the pull request's head ${PR_HEAD}. Dispatch on the pull request's branch at that head."
+            exit 1
+          fi
+      # The pull request's own head, not the merge ref GitHub recomputes when
+      # the base moves. A dispatch's is its own commit, which the step above
+      # made the pull request's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0 # full history for the merge base
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: stable
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      # These jobs run the code of the head they check out, which on a
+      # dispatch is any commit the dispatcher names, in the default branch's
+      # cache scope: a cache they saved there could be restored by the weekly
+      # sweep on main (CodeQL, cache poisoning, 2026-12-04). So they restore,
+      # and save only on a pull request event, whose caches only that pull
+      # request's runs can read.
+      - name: Restore the patched cargo-mutants build
+        id: mutants-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
+      - name: Install cargo-mutants and nextest
+        run: scripts/install_cargo_mutants.sh
+      - name: Save the patched cargo-mutants build (pull request events only)
+        if: github.event_name == 'pull_request' && steps.mutants-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
+      - name: List the mutants the diff selects, and plan the shards
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+          # Empty on a pull request event: no label authorizes a scope exception.
+          SCOPE_AUTHORIZE: ${{ inputs.scope_authorize }}
+        run: |
+          set -euo pipefail
+          mkdir -p plan/listing
+          status=0
+          python3 scripts/mutants/manifest.py impact --base-sha "$BASE_SHA" --out plan \
+            --scope-authorization "${SCOPE_AUTHORIZE:-}" > plan/crates.txt || status=$?
+          cat plan/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::the mutation plan names changes no mutant re-examines (see the summary)."
+            exit "$status"
+          fi
+          while read -r crate; do
+            args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "$crate")
+            mapfile -t sel <<<"$args"
+            cargo mutants "${sel[@]}" --list --json > "plan/listing/${crate}.json"
+          done < plan/crates.txt
+          python3 scripts/mutants/manifest.py seal --out plan >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      # What the plan may consume, and whether this run may: the shard job's
+      # timeout times its shards, against the pilot's 16 runner-hours at 4
+      # concurrent jobs, and the token for exactly this head, base and plan.
+      - name: Quote the plan against the hosted allowance
+        id: allowance
+        env:
+          MANIFEST_SHA256: ${{ steps.plan.outputs.manifest_sha256 }}
+          AUTHORIZE: ${{ inputs.authorize }}
+          SUBSET: ${{ inputs.shards }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
+          PR_BASE: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+        run: |
+          set -euo pipefail
+          python3 scripts/mutants/allowance.py quote --plan plan --manifest-sha256 "$MANIFEST_SHA256" \
+            --authorize "${AUTHORIZE:-}" --subset "${SUBSET:-}" > plan/allowance.txt
+          cat plan/allowance.txt >> "$GITHUB_OUTPUT"
+          token=$(sed -n 's/^token=//p' plan/allowance.txt)
+          {
+            echo "### Hosted allowance"
+            echo '```'
+            grep -v '^subset_matrix=' plan/allowance.txt
+            echo '```'
+            echo "To run these shards, dispatch this workflow on the pull request's branch with pr_head=${PR_HEAD}, pr_base=${PR_BASE}, authorize=${token}${SUBSET:+, shards=${SUBSET}}."
+            echo "Over the allowance, the plan runs in the parts below, one dispatch each; name the earlier parts' runs in earlier_runs on each later one."
+            sed -n 's/^parts=//p' plan/allowance.txt \
+              | python3 -c 'import json,sys; print("\n".join("- shards=%s authorize=%s" % (p["subset"], p["token"]) for p in json.load(sys.stdin)))'
+            echo "Each token is for this head, base, plan and part only."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
+          retention-days: 14
+
   # ── Incremental mutation testing (PR only) ────────────────────────────────
   #
   # A large PR can produce hundreds of in-diff mutants; a single job at 4-way
@@ -1209,7 +1476,8 @@ jobs:
   # and fails if any shard failed.
   mutants-incremental-shard:
     name: "Mutants incremental (${{ matrix.crate }} shard ${{ matrix.shard }}/${{ matrix.of }})"
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test')
+    needs: mutants-incremental-plan
+    if: needs.mutants-incremental-plan.outputs.total != '0' && needs.mutants-incremental-plan.outputs.authorized == 'true'
     runs-on: ubuntu-latest
     # 75, raised from 45 on 2026-08-07. Unlike the full sweep's 240, this one
     # is **not** measured — no recent PR has produced enough in-diff mutants to
@@ -1257,179 +1525,50 @@ jobs:
           - 5432:5432
     strategy:
       fail-fast: false # a survivor in one shard must not cancel the others
-      matrix:
-        # 8-way (the full sweep's a2a-server count when this was written): a
-        # large PR diff generates enough in-diff mutants that a 4-way split
-        # pushed the heaviest shards past the 45-minute timeout. Doubling the
-        # shard count halves each runner's mutant load so every shard finishes
-        # in time.
-        #
-        # Dealt round-robin (`--sharding round-robin` below) since 2026-10-14,
-        # as the full sweep is. The default slicing gives each shard a run of
-        # consecutive files, so on a PR touching several crates one shard can
-        # hold only a2a-types mutants, which run only that crate's tests, and
-        # another only a2a-server ones, which run the server and Postgres
-        # suites. The slowest shard of runs 38447468013, 38481386658 and
-        # 38495126684 held only a2a-server mutants and took 114-120 minutes (in
-        # the first, shard 4 used 7,193 s of its 7,200); in the last, the two
-        # shards holding only a2a-types mutants took 20 and 27. Listed with the
-        # pinned binary at a later head of the same PR, its 1,160 in-diff
-        # mutants sliced put 145 a2a-server mutants in each of four shards and
-        # only a2a-types ones in two; round-robin puts 91-92 a2a-server, 41-42
-        # a2a-types and 11-12 a2a-client mutants in every shard, and the eight
-        # listings partition the 1,160 exactly. Measured on those same 1,160
-        # (the source did not change between the two pushes): sliced, run
-        # 38515154450 lost four shards to the timeout at 7,229-7,237 s;
-        # round-robin, run 38516495025 finished all eight in 4,755-6,571 s and
-        # passed. Its slowest shard took 110 minutes, not the 77 first projected
-        # by dividing run 38495126684's total evenly, which assumed a mutant's
-        # cost does not depend on the one before it; round-robin used 787
-        # runner-minutes against the sliced run's 722, cut short. The likely
-        # cause, not measured, is rebuilds: an a2a-types mutant makes the next
-        # a2a-server one rebuild what depends on it. Ten minutes of headroom is
-        # thin; splitting this job by crate, as the full sweep is, would keep
-        # round-robin within one crate.
-        #
-        # Split by crate since 2026-10-18, as the full sweep is: each job
-        # mutates only its own crate's diff (`-p` and a pathspec scoped to
-        # `crates/<crate>/src`), so no a2a-protocol-types mutant makes the
-        # next a2a-protocol-server one rebuild what depends on it, and a
-        # shard's cost is one crate's per-mutant cost times its count.
-        # a2a-protocol-server keeps the most shards because each of its
-        # mutants runs the server and Postgres suites: on the 1,160-mutant PR
-        # above it held ~733 of them, which 10 shards put at ~73 each against
-        # the 91-92 in the round-robin shard that took 110 minutes. That is a
-        # projection from that run, not a measurement; re-measure from the
-        # first large PR after this change. A crate whose diff is empty skips
-        # at "Build PR source diff", as before.
-        #
-        # 10 was not enough for pull request #173 (run 39343090044, 2026-10-19):
-        # the ten a2a-protocol-server shards' mutation steps took 115-173
-        # minutes (mean 146), shard 3 used 175 of its 180 minutes, and shard 7
-        # finished its mutation step at 161 and was then cancelled at the limit
-        # while its runner hung stopping the Postgres container (its re-run
-        # passed). That is ~1,460 shard-minutes for the server's part of a large
-        # diff. At that run's spread (slowest 1.2 times the mean), 20 shards put
-        # the slowest at ~1,460 / 20 x 1.2 = ~88 minutes, half the timeout;
-        # a shard whose slice is empty skips in a minute or two. Re-measure on
-        # the next large pull request.
-        #
-        # 20 was not enough for pull request #197 (run 42130035411, 2026-11-06,
-        # head e3105ea4, the 0.16.0 release PR: 838 files). Of the twenty
-        # a2a-protocol-server shards, 19 ran their mutation step for 116.6-177.9
-        # minutes (read from the job steps' start and end times), and two of
-        # those, 16/20 and 18/20, were cancelled at the 180-minute job limit
-        # with no verdict; shard 8/20 stopped at 5.2 minutes on a failing
-        # baseline. Those 19 steps add up to 2,895 shard-minutes, a lower bound
-        # because two were cut off. At the slowest-to-mean ratio of 1.17 that run
-        # showed, 40 shards put the mean at about 72 minutes and the slowest at
-        # about 85, under half the timeout, as the 20 above were meant to; 30
-        # would leave the slowest near 113. That is a projection from the run, not a
-        # measurement; re-measure on the next large pull request. The mutant
-        # time is the same at any shard count; each extra shard adds only its
-        # own setup and build, so what more shards buy is headroom.
-        include:
-          - { crate: a2a-protocol-types, shard: 0, of: 2 }
-          - { crate: a2a-protocol-types, shard: 1, of: 2 }
-          - { crate: a2a-protocol-client, shard: 0, of: 2 }
-          - { crate: a2a-protocol-client, shard: 1, of: 2 }
-          - { crate: a2a-protocol-sdk, shard: 0, of: 1 }
-          - { crate: a2a-protocol-discovery, shard: 0, of: 1 }
-          - { crate: a2a-protocol-server, shard: 0, of: 40 }
-          - { crate: a2a-protocol-server, shard: 1, of: 40 }
-          - { crate: a2a-protocol-server, shard: 2, of: 40 }
-          - { crate: a2a-protocol-server, shard: 3, of: 40 }
-          - { crate: a2a-protocol-server, shard: 4, of: 40 }
-          - { crate: a2a-protocol-server, shard: 5, of: 40 }
-          - { crate: a2a-protocol-server, shard: 6, of: 40 }
-          - { crate: a2a-protocol-server, shard: 7, of: 40 }
-          - { crate: a2a-protocol-server, shard: 8, of: 40 }
-          - { crate: a2a-protocol-server, shard: 9, of: 40 }
-          - { crate: a2a-protocol-server, shard: 10, of: 40 }
-          - { crate: a2a-protocol-server, shard: 11, of: 40 }
-          - { crate: a2a-protocol-server, shard: 12, of: 40 }
-          - { crate: a2a-protocol-server, shard: 13, of: 40 }
-          - { crate: a2a-protocol-server, shard: 14, of: 40 }
-          - { crate: a2a-protocol-server, shard: 15, of: 40 }
-          - { crate: a2a-protocol-server, shard: 16, of: 40 }
-          - { crate: a2a-protocol-server, shard: 17, of: 40 }
-          - { crate: a2a-protocol-server, shard: 18, of: 40 }
-          - { crate: a2a-protocol-server, shard: 19, of: 40 }
-          - { crate: a2a-protocol-server, shard: 20, of: 40 }
-          - { crate: a2a-protocol-server, shard: 21, of: 40 }
-          - { crate: a2a-protocol-server, shard: 22, of: 40 }
-          - { crate: a2a-protocol-server, shard: 23, of: 40 }
-          - { crate: a2a-protocol-server, shard: 24, of: 40 }
-          - { crate: a2a-protocol-server, shard: 25, of: 40 }
-          - { crate: a2a-protocol-server, shard: 26, of: 40 }
-          - { crate: a2a-protocol-server, shard: 27, of: 40 }
-          - { crate: a2a-protocol-server, shard: 28, of: 40 }
-          - { crate: a2a-protocol-server, shard: 29, of: 40 }
-          - { crate: a2a-protocol-server, shard: 30, of: 40 }
-          - { crate: a2a-protocol-server, shard: 31, of: 40 }
-          - { crate: a2a-protocol-server, shard: 32, of: 40 }
-          - { crate: a2a-protocol-server, shard: 33, of: 40 }
-          - { crate: a2a-protocol-server, shard: 34, of: 40 }
-          - { crate: a2a-protocol-server, shard: 35, of: 40 }
-          - { crate: a2a-protocol-server, shard: 36, of: 40 }
-          - { crate: a2a-protocol-server, shard: 37, of: 40 }
-          - { crate: a2a-protocol-server, shard: 38, of: 40 }
-          - { crate: a2a-protocol-server, shard: 39, of: 40 }
+      # The pilot's concurrency (scripts/mutants/allowance.py MAX_PARALLEL).
+      max-parallel: 4
+      # Planned from the diff's mutants (mutants-incremental-plan): as many
+      # shards per crate as its count needs, none for a crate with none.
+      # Dealt round-robin (`--sharding round-robin` below) since 2026-10-14,
+      # so every shard of a crate gets the same mix of files. Until
+      # 2026-11-28 a fixed list: 40 server shards and 6 others whatever the
+      # diff selected (FND-13).
+      # Only the dispatched part's shards (allowance.py subset_matrix).
+      matrix: ${{ fromJSON(needs.mutants-incremental-plan.outputs.matrix) }}
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
+      # The plan's head, by SHA: the commit the manifest lists mutants of.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # full history for diff
+          # The plan job's own checkout, which its first step made the pull
+          # request's head on a dispatch; "Bind this shard to the plan" below
+          # refuses any other commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Build PR source diff (rename-aware)
-        id: diff
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
+
+      # Until R-035 (2026-12-03) each shard rebuilt its diff here with
+      # `git diff -M "origin/BASE...HEAD"` on the merge ref, so a base that
+      # moved after the plan gave a shard another diff, and another set of
+      # mutants, than the one planned. The `:(glob)` pathspec history that
+      # step carried (2026-08-12, scripts/check_mutation_scope.sh) now lives
+      # in scripts/mutants/impact.py's source rule, which that check reads.
+      # This fails closed unless the downloaded manifest is the one the plan
+      # job sealed (its SHA-256 is the plan job's output), every file in it
+      # is as sealed, the checkout is its head, and this shard is one it
+      # planned.
+      - name: Bind this shard to the plan
+        id: bind
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
         run: |
-          BASE="origin/${{ github.base_ref }}"
-          # `-M` so a pure file/directory rename carries no content hunks.
-          # Without it, a large rename (e.g. crates/a2a-* -> crates/a2a-protocol-*)
-          # looks like thousands of brand-new lines and balloons the run to the
-          # entire mutant set, blowing the timeout. We scope to library source.
-          #
-          # `:(glob)` is load-bearing, not decoration. Without it a pathspec is
-          # matched by fnmatch WITHOUT FNM_PATHNAME, so `*` crosses `/` and the
-          # `**/` in the middle degenerates into "one or more directories" — the
-          # literal slash after it still has to match something. The effect was
-          # that `crates/*/src/**/*.rs` saw only files in a SUBDIRECTORY of
-          # `src/` and was blind to every file sitting directly in
-          # `crates/<crate>/src/`: 41 of 141 tracked sources at 6ebf821,
-          # including rate_limit.rs, serve.rs, builder.rs, method.rs, signing.rs
-          # and all four lib.rs.
-          #
-          # That is not theoretical. Nine of the last 120 commits changed only
-          # such files, so `ADDED` came out 0, `skip` came out true, this job's
-          # mutation step was skipped by its own `if:`, and the summary below
-          # announced "No Rust source files changed in crates/*/src/" — which
-          # was false. Among them: two behavioural fixes to rate_limit.rs
-          # (a9e1235, a116bc5) and e6aa9e1, a feature commit carrying 376 added
-          # source lines that were never mutated. Measured, not deduced: those
-          # three give ADDED = 0 / 0 / 0 under the old pathspec and 57 / 24 /
-          # 376 under this one.
-          #
-          # With `:(glob)`, `**` means "zero or more directories" as readers
-          # already assume, and the pattern matches all 141. Verified with
-          # `git ls-files -- ':(glob)crates/*/src/**/*.rs' | wc -l` = 141,
-          # against 100 for the unprefixed form, with nothing outside `src/`.
-          # Scoped to this job's crate since the job was split by crate
-          # (2026-10-18); the glob reasoning above is unchanged.
-          git diff -M "${BASE}...HEAD" -- ':(glob)crates/${{ matrix.crate }}/src/**/*.rs' > pr-src.diff
-          ADDED=$(grep -cE '^\+[^+]' pr-src.diff || true)
-
-          if [ "${ADDED:-0}" -eq 0 ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "No added/changed lines in crates/*/src — nothing to mutate (renames carry no content)."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Changed source lines to mutate: ${ADDED}"
-            echo "::group::PR source diff"
-            cat pr-src.diff
-            echo "::endgroup::"
-          fi
+          python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" \
+            --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}" --of "${{ matrix.of }}"
 
       # Server shards have run out of runner disk during full runs ("Free space
       # left: 35-61 MB", then "No space left on device", 15 or 17 of 18 mutants
@@ -1439,44 +1578,98 @@ jobs:
       # verdict and has no `exit`, so scripts/prove_workflow_gates_fail.py needs
       # no probe for it.
       - name: Free runner disk space
-        if: steps.diff.outputs.skip == 'false'
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
 
-      # Setup only once the diff says there is something to mutate: on a
-      # narrow PR most crates' shards have nothing, and installing
-      # cargo-mutants (a source build) cost them 1 to 5 minutes each.
+      # Every shard has mutants to run: the plan schedules none for a crate
+      # with none (until 2026-11-28 a fixed matrix did, and this was skipped).
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        if: steps.diff.outputs.skip == 'false'
         with:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.diff.outputs.skip == 'false'
+        with:
+          # Saved only on a pull request event (see the cargo-mutants cache).
+          save-if: ${{ github.event_name == 'pull_request' }}
 
       # protoc is bundled via the `protoc-bin-vendored` crate.
 
       # Pinned and patched; see the full sweep's install step.
+      # The patched cargo-mutants, built once per installer and patch
+      # (R-034): the installer keeps a cached binary only when its stamp names
+      # this version, crate digest, patch digest and platform, and the binary
+      # passes the patch self-test; nextest comes from its checked archive.
+      # These jobs run the code of the head they check out, which on a
+      # dispatch is any commit the dispatcher names, in the default branch's
+      # cache scope: a cache they saved there could be restored by the weekly
+      # sweep on main (CodeQL, cache poisoning, 2026-12-04). So they restore,
+      # and save only on a pull request event, whose caches only that pull
+      # request's runs can read.
+      - name: Restore the patched cargo-mutants build
+        id: mutants-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
       - name: Install cargo-mutants and nextest
-        if: steps.diff.outputs.skip == 'false'
         run: scripts/install_cargo_mutants.sh
+      - name: Save the patched cargo-mutants build (pull request events only)
+        if: github.event_name == 'pull_request' && steps.mutants-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/bin/cargo-mutants.a2a-stamp
+          key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_cargo_mutants.sh', 'scripts/cargo-mutants/*.patch') }}
+
+      # The shard's own listing of its selection, before any build: it must
+      # be the manifest's list for this shard, mutant by mutant and in order,
+      # or nothing runs (R-035).
+      - name: Confirm the shard's mutants are the plan's
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}")
+          mapfile -t sel <<<"$args"
+          cargo mutants "${sel[@]}" --list --json > shard-listing.json
+          python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" \
+            --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}" --of "${{ matrix.of }}" \
+            --listing shard-listing.json
 
       - name: Run incremental mutation testing
         id: mutants
-        if: steps.diff.outputs.skip == 'false'
+        # Incremental compilation for the mutant builds (X4-14, 2026-12-05).
+        # Swatinem/rust-cache sets CARGO_INCREMENTAL=0 for the job, so each
+        # viable server mutant rebuilt the library and its 236 test binaries
+        # from scratch: in pilot run 47420234598 its builds took 756 s median,
+        # 70% of the shard's job-seconds. Measured locally (4 cores), one
+        # viable server mutant's rebuild with this job's build command: 145.5 s
+        # without, 78.1 s with; an unviable one: 46.5 s and 9.3 s; client 36.1 s
+        # and 17.4 s; types 9.0 s and 3.7 s. Each build directory's target grows
+        # from 8 to 13 GB (server); four fit the runner's ~109 GB free. It
+        # changes how fast a mutant builds, not what is built or tested. Set in
+        # the script, where it overrides the value rust-cache wrote to GITHUB_ENV.
         run: |
+          export CARGO_INCREMENTAL=1
+          # The manifest's selection for this shard (R-035): its selection
+          # diff, `-p`, `--no-config`, `--all-features`, `--shard K/N` and
+          # `--sharding round-robin`, as the step above confirmed.
+          args=$(python3 scripts/mutants/manifest.py args --plan plan --crate "${{ matrix.crate }}" --shard "${{ matrix.shard }}")
+          mapfile -t sel <<<"$args"
           echo "::group::cargo-mutants execution log"
 
           set +e
           set -o pipefail
           # `--in-diff` restricts mutants to functions whose lines were added or
           # changed in this PR's diff, so renames contribute nothing and only
-          # genuinely edited code is mutated. `--timeout 300` was written to
-          # match `cap_timeout` in mutants.toml; since that file is never read
-          # (measured 2026-08-14), this flag is the only per-mutant cap either
-          # job has, and only this job has it. Keep it.
+          # genuinely edited code is mutated. `--timeout 300` is the only
+          # per-mutant cap either job has, and only this job has it. Keep it.
+          # `--no-config`: see the full-sweep job.
           # `--shard K/N` partitions the in-diff mutant set across the matrix
           # so each runner tests roughly 1/N of the mutants and fits the timeout;
           # `--sharding round-robin` deals them out one at a time, so every
@@ -1496,19 +1689,14 @@ jobs:
           # 833s at most (four at once per runner), so 1800s is about twice the
           # longest. A capped build is reported TIMEOUT, which the gate step
           # lists as a warning naming the mutant. Both invocations carry it.
-          cargo mutants --in-diff pr-src.diff \
-            -p ${{ matrix.crate }} \
+          cargo mutants "${sel[@]}" \
             --output . \
             --timeout 300 \
             --build-timeout 1800 \
             --jobs 4 \
-            --shard ${{ matrix.shard }}/${{ matrix.of }} \
-            --sharding round-robin \
             --test-tool=nextest \
             --profile=mutants \
-            --all-features \
-            -- --run-ignored all \
-               -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))' \
+            -- --profile mutation --run-ignored all \
                2>&1 | tee /tmp/mutants-run.log
           MUTANTS_EXIT=$?
           set -e
@@ -1516,20 +1704,13 @@ jobs:
           echo "::endgroup::"
           echo "exit_code=${MUTANTS_EXIT}" >> "$GITHUB_OUTPUT"
 
-      - name: No source changes to mutate
-        if: steps.diff.outputs.skip == 'true'
-        run: |
-          echo "# Mutation Testing — Skipped" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "No Rust source files changed in \`crates/${{ matrix.crate }}/src/\` — nothing to mutate." >> "$GITHUB_STEP_SUMMARY"
-
       # Same guard as the full sweep, with one legitimate exception: when the
       # PR diff selects no mutable code, cargo-mutants logs "No mutants to
       # filter", exits 0 and writes no report at all. That is a real "nothing
       # to do", not a broken run — but it must be recognised explicitly rather
       # than inferred from files that happen to be absent.
       - name: Require a readable mutation report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
         id: report_check
         run: |
           if [ -f mutants.out/caught.txt ] && [ -f mutants.out/missed.txt ]; then
@@ -1600,7 +1781,7 @@ jobs:
           exit 1
 
       - name: Generate mutation report
-        if: always() && steps.diff.outputs.skip == 'false' && steps.report_check.outputs.empty_selection == 'false'
+        if: always() && steps.bind.outcome == 'success' && steps.report_check.outputs.empty_selection == 'false'
         run: |
           # See the full-sweep job: the previous helper emitted "0\n0" for an
           # empty-but-present file, which breaks the arithmetic below.
@@ -1669,9 +1850,8 @@ jobs:
               echo "# A live database. Without one the baseline itself fails, and"
               echo "# cargo-mutants stops before testing a single mutant."
               echo "export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres"
-              echo "cargo mutants --file <path-to-file> --test-tool=nextest --profile=mutants \\"
-              echo "  --all-features -- --run-ignored all \\"
-              echo "     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or binary(readiness_bar) or binary(tool_loop_strict_live) or binary(terminal_truth_live) or binary(tool_loop_journal_live) or binary(tool_loop_review_live) or binary(tool_loop_audit_live) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'"
+              echo "cargo mutants --file <path-to-file> --no-config --test-tool=nextest --profile=mutants \\"
+              echo "  --all-features -- --profile mutation --run-ignored all"
               echo '```'
               echo ""
             fi
@@ -1726,13 +1906,19 @@ jobs:
       # under /tmp) made the artifact root `/`, burying every file under
       # `home/runner/work/...` where nothing looked for it.
       - name: Fold the run log into the report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
         run: |
           mkdir -p mutants.out
           cp /tmp/mutants-run.log mutants.out/mutants-run.log || true
+          # The plan, shard and run this report is of: what resume.py keys a
+          # later part's gathering on (X4-14).
+          python3 -c 'import json,os,sys; m=json.load(open("plan/manifest.json")); json.dump({"manifest_sha256": os.environ["MANIFEST_SHA256"], "crate": sys.argv[1], "shard": int(sys.argv[2]), "of": int(sys.argv[3]), "head": m["head"], "base": m["base"], "run_id": os.environ["GITHUB_RUN_ID"]}, open("mutants.out/IDENTITY.json", "w"))' \
+            "${{ matrix.crate }}" "${{ matrix.shard }}" "${{ matrix.of }}"
 
       - name: Upload mutation report
-        if: always() && steps.diff.outputs.skip == 'false'
+        if: always() && steps.bind.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-report-incremental-shard-${{ matrix.crate }}-${{ matrix.shard }}
@@ -1747,22 +1933,103 @@ jobs:
   # so it still runs — and can fail — when a shard reports survivors.
   mutants-incremental:
     name: "Mutation Testing (incremental)"
-    needs: mutants-incremental-shard
-    if: always() && github.event_name == 'pull_request'
+    needs: [mutants-incremental-plan, mutants-incremental-shard]
+    # Opt-in, as the plan: skipped on a pull request without the label (the
+    # maintainer's decision of 2026-12-05). When it runs, `always()` keeps it
+    # running, and failing, after a failed or skipped shard.
+    if: >-
+      always() && (
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test'))
+      || (github.event_name == 'workflow_dispatch' && inputs.pr_head != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Reads earlier runs' shard reports when a dispatch names them.
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the plan
+        if: needs.mutants-incremental-plan.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-plan-incremental
+          path: plan/
       - name: Download shard reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mutation-report-incremental-shard-*
           path: shards/
-
-      - name: Aggregate shard results and gate
+      # The earlier parts' reports, from the runs the dispatch names; which of
+      # them count is decided by resume.py below, by the plan's digest. A
+      # report's identity is written by the shard that made it, and the
+      # plan's digest is a public output, so a run is taken only when it is
+      # this workflow, dispatched in this repository at this run's own head
+      # (the same workflow definition and code as this run) and finished;
+      # any other is refused before anything of it is downloaded.
+      - name: Download earlier parts' shard reports
+        if: inputs.earlier_runs != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EARLIER: ${{ inputs.earlier_runs }}
+          WORKFLOW_PATH: .github/workflows/mutants.yml
+        # An entry that is not RUN_ID[=crate:k,...] is skipped here and
+        # refused by the gate below.
         run: |
-          # Unlabelled, the shards were skipped, and a skipped required check
-          # counts as passing, so this job must fail rather than skip.
-          if [ "${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') }}" != "true" ]; then
+          set -euo pipefail
+          for spec in $EARLIER; do
+            [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]] || continue
+            run=${spec%%=*}
+            if [ "$run" = "$GITHUB_RUN_ID" ]; then
+              echo "::error::earlier_runs names this run (${run})."
+              exit 1
+            fi
+            got=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" \
+              --jq '[.repository.full_name, .path, .event, .head_sha, .status] | join(" ")')
+            want="${GITHUB_REPOSITORY} ${WORKFLOW_PATH} workflow_dispatch ${GITHUB_SHA} completed"
+            if [ "$got" != "$want" ]; then
+              echo "::error::earlier run ${run} is '${got}', not '${want}': its reports are not this plan's evidence."
+              exit 1
+            fi
+            # Its shards ran only if its plan job authorized them.
+            plan=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "Mutants incremental (plan)") | .conclusion] | join(",")')
+            if [ "$plan" != "success" ]; then
+              echo "::error::earlier run ${run}'s plan job concluded '${plan}', not 'success': nothing authorized its shards."
+              exit 1
+            fi
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" -p 'mutation-report-incremental-shard-*' -D "earlier/$run"
+          done
+
+      # The plan accounted against below is the one the plan job sealed
+      # (R-035): its manifest's SHA-256 is that job's output, and every file
+      # in it, expected.json included, is as sealed.
+      - name: Verify the plan artifact
+        if: needs.mutants-incremental-plan.result == 'success'
+        env:
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+        run: python3 scripts/mutants/manifest.py verify --plan plan --sha256 "$MANIFEST_SHA256" --no-head
+
+      # Passes only when the plan ran and every mutant it listed was graded
+      # by exactly one shard, caught or unviable (scripts/mutants/incremental.py
+      # account): a lost or cancelled shard, a duplicate, a mutant no one
+      # listed, a survivor, a timeout and a failed baseline each fail it, by
+      # name. A diff the plan found no mutants in passes with no shards.
+      - name: Aggregate shard results and gate
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'mutation-test') || inputs.pr_head != '' }}
+          PLAN_RESULT: ${{ needs.mutants-incremental-plan.result }}
+          PLANNED: ${{ needs.mutants-incremental-plan.outputs.total }}
+          AUTHORIZED: ${{ needs.mutants-incremental-plan.outputs.authorized }}
+          TOKEN: ${{ needs.mutants-incremental-plan.outputs.token }}
+          CEILING: ${{ needs.mutants-incremental-plan.outputs.ceiling_minutes }}
+          SHARD_RESULT: ${{ needs.mutants-incremental-shard.result }}
+          MANIFEST_SHA256: ${{ needs.mutants-incremental-plan.outputs.manifest_sha256 }}
+          EARLIER: ${{ inputs.earlier_runs }}
+          EVENT: ${{ github.event_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha || inputs.pr_head }}
+        run: |
+          if [ "$LABELLED" != "true" ]; then
             {
               echo "# Mutation Testing — incremental"
               echo ""
@@ -1771,80 +2038,86 @@ jobs:
             echo "::error::Incremental mutation testing has not run: the PR has no 'mutation-test' label. Add it once the code is ready for review."
             exit 1
           fi
-
-          # See the full-sweep job for why the previous one-liner was unsafe.
-          count() {
-            if [ ! -f "$1" ]; then echo 0; return; fi
-            local n
-            n=$(grep -c . "$1" 2>/dev/null || true)
-            echo "${n:-0}"
-          }
-
-          # Every outcome across every shard's report (if any ran): a
-          # mutant is caught, missed, timed out or unviable. A timeout is not
-          # a kill: it is a mutant the tests did not catch that ran the suite
-          # past its limit, and in this repository's cycles 4 and 5 every
-          # survivor had first appeared as a timeout in a shard that passed
-          # (docs/handoff.md). So timeouts are listed and fail the gate, as
-          # survivors do (adversarial review N15, 2026-11-13).
-          TOTAL_CAUGHT=0; TOTAL_MISSED=0; TOTAL_TIMEOUT=0; TOTAL_UNVIABLE=0; REPORTS=0
-          shopt -s nullglob
-          for d in shards/*/; do
-            if [ -f "${d}caught.txt" ] || [ -f "${d}missed.txt" ]; then REPORTS=$((REPORTS + 1)); fi
-            TOTAL_CAUGHT=$((TOTAL_CAUGHT + $(count "${d}caught.txt")))
-            TOTAL_MISSED=$((TOTAL_MISSED + $(count "${d}missed.txt")))
-            TOTAL_TIMEOUT=$((TOTAL_TIMEOUT + $(count "${d}timeout.txt")))
-            TOTAL_UNVIABLE=$((TOTAL_UNVIABLE + $(count "${d}unviable.txt")))
+          if [ "$PLAN_RESULT" != "success" ] || [ ! -f plan/expected.json ]; then
+            echo "::error::the mutation plan did not complete (${PLAN_RESULT}): nothing says which mutants this diff selects."
+            echo "A plan fails closed when the diff changes something no mutant re-examines; its job summary names it."
+            exit 1
+          fi
+          if [ "$PLANNED" != "0" ] && [ "$AUTHORIZED" != "true" ]; then
+            echo "::error::INCOMPLETE: ${PLANNED} mutant(s) planned, at most ${CEILING} runner-minutes; no shard ran. Not authorized: a dispatch naming token ${TOKEN} runs them, within the hosted allowance (see the plan job's summary)."
+            exit 1
+          fi
+          echo "Planned: ${PLANNED} mutant(s); shard matrix result: ${SHARD_RESULT}"
+          # A dispatch's check is reported on the commit it was dispatched at:
+          # only on the pull request's head does it stand for the plan's.
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$GITHUB_SHA" != "$PR_HEAD" ]; then
+            echo "::error::dispatched at ${GITHUB_SHA}, not the pull request's head ${PR_HEAD}: this check would not be the head's. Dispatch on the pull request's branch at that head."
+            exit 1
+          fi
+          # This run's part and the earlier parts named, gathered by the plan's
+          # digest (scripts/mutants/resume.py), then accounted as one plan.
+          # Each source is bound to the run its reports came from, as the API
+          # names it: a report naming any other run is refused.
+          sources=("shards@${GITHUB_RUN_ID}")
+          for spec in ${EARLIER:-}; do
+            if ! [[ "$spec" =~ ^[0-9]+(=[A-Za-z0-9_:,-]+)?$ ]]; then
+              echo "::error::earlier_runs entry '${spec}' is not RUN_ID or RUN_ID=crate:k,..."
+              exit 1
+            fi
+            run=${spec%%=*}
+            sources+=("earlier/${run}@${run}${spec#"$run"}")
           done
-
+          set +e
+          python3 scripts/mutants/resume.py gather --manifest-sha256 "$MANIFEST_SHA256" --out gathered \
+            "${sources[@]}" > account.txt
+          GATHER=$?
+          python3 scripts/mutants/incremental.py account --expected plan/expected.json gathered >> account.txt
+          ACCOUNT=$?
+          set -e
+          [ "$GATHER" -eq 0 ] || ACCOUNT=1
+          cat account.txt
+          # The summary is bounded: GitHub refuses one over 1024 KiB, and an
+          # unexecuted plan names every mutant as a problem (the pilot at
+          # dc076abd: 3005k and 2967k, both refused). The log above and the
+          # artifact uploaded below keep every line.
+          lines=$(wc -l < account.txt)
           {
             echo "# Mutation Testing — incremental (aggregated)"
             echo ""
-            echo "Sharded across parallel runners; only PR-diff changes were mutated."
+            echo "Only the pull request's diff was mutated; every mutant the plan listed is accounted for by identity."
             echo ""
-            echo "| Shard reports | Caught | Missed | Timed out | Unviable |"
-            echo "|---|---|---|---|---|"
-            echo "| ${REPORTS} | ${TOTAL_CAUGHT} | ${TOTAL_MISSED} | ${TOTAL_TIMEOUT} | ${TOTAL_UNVIABLE} |"
-            echo ""
-            if [ "$TOTAL_MISSED" -gt 0 ]; then
-              echo "## ${TOTAL_MISSED} surviving mutant(s)"
-              echo ""
-              echo '```'
-              cat shards/*/missed.txt 2>/dev/null
-              echo '```'
+            echo '```'
+            if [ "$lines" -le 400 ]; then
+              cat account.txt
+            else
+              # Ungraded mutants last: they are what an unexecuted plan has
+              # thousands of, and survivors and timeouts must not sit behind them.
+              # One awk pass, so no pipe can end early under pipefail.
+              awk -v total="$lines" '
+                /: listed, graded by no shard: / { u++; if (u <= 20) ug[u] = substr($0, 1, 1000); next }
+                { o++; last = $0; if (o <= 200) print substr($0, 1, 1000) }
+                END {
+                  if (o > 200) { print "... " o - 200 " more line(s) not shown; the last:"; print substr(last, 1, 1000) }
+                  for (i = 1; i <= u && i <= 20; i++) print ug[i]
+                  print "... " u + 0 " mutant(s) listed and graded by no shard, at most 20 shown; all " total " lines are in the job log and the artifact mutation-account-incremental"
+                }' account.txt
             fi
-            if [ "$TOTAL_TIMEOUT" -gt 0 ]; then
-              echo "## ${TOTAL_TIMEOUT} mutant(s) timed out: not killed, inconclusive"
-              echo ""
-              echo '```'
-              cat shards/*/timeout.txt 2>/dev/null
-              echo '```'
-            fi
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-          # Gate 1: any shard that failed (survivors OR an error) makes the
-          # matrix result non-success. This is the authoritative gate.
-          SHARD_RESULT="${{ needs.mutants-incremental-shard.result }}"
-          echo "Shard matrix result: ${SHARD_RESULT}"
-          echo "Aggregated: caught ${TOTAL_CAUGHT}, missed ${TOTAL_MISSED}, timed out ${TOTAL_TIMEOUT}, unviable ${TOTAL_UNVIABLE}"
-
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "::error::Incremental mutation testing failed (a shard reported survivors or errored). See the per-shard jobs."
+          if [ "$ACCOUNT" -ne 0 ]; then
+            echo "::error::the incremental mutation gate does not hold: see the problems above."
             exit 1
           fi
-
-          # Gate 2: defence in depth — fail if any survivor slipped through even
-          # though the shard job reported success.
-          if [ "$TOTAL_MISSED" -gt 0 ]; then
-            echo "::error::${TOTAL_MISSED} mutant(s) survived in changed files."
+          if [ "$PLANNED" != "0" ] && [ "$SHARD_RESULT" != "success" ]; then
+            echo "::error::a shard did not succeed (${SHARD_RESULT}). See the per-shard jobs."
             exit 1
           fi
+          echo "Every planned mutant graded once, none survived or timed out."
 
-          # Gate 3: a timeout is inconclusive, not caught. Each needs a test
-          # that kills it inside the limit, or a written reason it cannot.
-          if [ "$TOTAL_TIMEOUT" -gt 0 ]; then
-            echo "::error::${TOTAL_TIMEOUT} mutant(s) timed out in changed files: not killed by any test; see the summary."
-            exit 1
-          fi
-
-          echo "All ${TOTAL_CAUGHT} incremental mutants caught by a test across all shards (${TOTAL_UNVIABLE} unviable)."
+      - name: Upload the full account
+        if: always() && hashFiles('account.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-account-incremental
+          path: account.txt
+          retention-days: 14

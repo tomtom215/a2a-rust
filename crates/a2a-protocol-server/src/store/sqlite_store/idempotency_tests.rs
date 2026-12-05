@@ -178,6 +178,7 @@ async fn concurrent_claims_of_one_key_produce_exactly_one_winner() {
             IdempotencyClaim::Conflict { held_by } => {
                 panic!("one message cannot conflict with itself (held_by {held_by})")
             }
+            other => panic!("one request cannot be answered {other:?}"),
         }
     }
     drop(store);

@@ -116,6 +116,7 @@ pub const A2A_VERSION_HEADER: &str = "A2A-Version";
 /// rides in-band in `Message::extensions` / metadata.
 pub const A2A_EXTENSIONS_HEADER: &str = "A2A-Extensions";
 
+pub mod acceptance;
 pub mod agent_card;
 pub mod approval;
 pub mod artifact;

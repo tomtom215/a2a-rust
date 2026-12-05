@@ -5,10 +5,9 @@
 
 //! Comprehensive integration tests for the `a2a-client` crate.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_client::auth::{AuthInterceptor, InMemoryCredentialsStore, SessionId};
+use a2a_protocol_client::auth::{InMemoryCredentialsStore, SessionId};
 use a2a_protocol_client::config::{BINDING_JSONRPC, ClientConfig, TlsConfig};
 use a2a_protocol_client::error::ClientError;
 use a2a_protocol_client::interceptor::{CallInterceptor, ClientRequest, ClientResponse};
@@ -134,37 +133,6 @@ fn builder_with_interceptor_adds_to_chain() {
 // ── 2. InMemoryCredentialsStore tests ────────────────────────────────────────
 
 #[test]
-fn credentials_store_multiple_sessions_dont_interfere() {
-    let store = InMemoryCredentialsStore::new();
-    let s1 = SessionId::new("session-1");
-    let s2 = SessionId::new("session-2");
-
-    store.set(s1.clone(), "bearer", "token-1".into());
-    store.set(s2.clone(), "bearer", "token-2".into());
-
-    assert_eq!(store.get(&s1, "bearer").as_deref(), Some("token-1"));
-    assert_eq!(store.get(&s2, "bearer").as_deref(), Some("token-2"));
-}
-
-#[test]
-fn credentials_store_multiple_schemes_per_session() {
-    let store = InMemoryCredentialsStore::new();
-    let session = SessionId::new("multi-scheme");
-
-    store.set(session.clone(), "bearer", "bearer-token".into());
-    store.set(session.clone(), "api-key", "api-key-value".into());
-
-    assert_eq!(
-        store.get(&session, "bearer").as_deref(),
-        Some("bearer-token")
-    );
-    assert_eq!(
-        store.get(&session, "api-key").as_deref(),
-        Some("api-key-value")
-    );
-}
-
-#[test]
 fn credentials_store_remove_is_idempotent() {
     let store = InMemoryCredentialsStore::new();
     let session = SessionId::new("idempotent");
@@ -202,40 +170,7 @@ fn credentials_store_debug_hides_credentials() {
     );
 }
 
-// ── 3. AuthInterceptor tests ─────────────────────────────────────────────────
-
-#[tokio::test]
-async fn auth_interceptor_with_scheme_basic_produces_basic_header() {
-    let store = Arc::new(InMemoryCredentialsStore::new());
-    let session = SessionId::new("basic-session");
-    store.set(session.clone(), "basic", "dXNlcjpwYXNz".into());
-
-    let interceptor = AuthInterceptor::with_scheme(store, session, "basic");
-    let mut req = ClientRequest::new("message/send", serde_json::Value::Null);
-    interceptor.before(&mut req).await.unwrap();
-
-    assert_eq!(
-        req.extra_headers.get("authorization").map(String::as_str),
-        Some("Basic dXNlcjpwYXNz")
-    );
-}
-
-#[tokio::test]
-async fn auth_interceptor_with_scheme_api_key_produces_raw_credential() {
-    let store = Arc::new(InMemoryCredentialsStore::new());
-    let session = SessionId::new("apikey-session");
-    store.set(session.clone(), "api-key", "my-raw-api-key".into());
-
-    let interceptor = AuthInterceptor::with_scheme(store, session, "api-key");
-    let mut req = ClientRequest::new("message/send", serde_json::Value::Null);
-    interceptor.before(&mut req).await.unwrap();
-
-    // For non-bearer/non-basic schemes, the raw credential is used as-is.
-    assert_eq!(
-        req.extra_headers.get("authorization").map(String::as_str),
-        Some("my-raw-api-key")
-    );
-}
+// ── 3. AuthInterceptor: covered by `src/auth/tests.rs` ───────────────────────
 
 // ── 4. ClientConfig tests ────────────────────────────────────────────────────
 

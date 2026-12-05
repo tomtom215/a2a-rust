@@ -1163,11 +1163,11 @@
  {
   "id": "CI2",
   "source": "docs/audits/0.16.0-release/README.md (found while this register was written; ci.yml run 44190122806 on main at 7ac5b74e)",
-  "status": "OPEN",
+  "status": "fixed (FND-09 step 4; recorded 2026-11-26)",
   "finding": "main's ci.yml went red on Test (stable, ubuntu-latest): blocking_over_stream_e2e a_send_carried_over_a_stream_crosses_the_same_proxy failed once in the step Test (no default features)",
   "blocker": "no",
-  "basis": "read",
-  "evidence": "First error: crates/a2a-protocol-client/tests/blocking_over_stream_e2e.rs:223:37, JSONRPC: HttpClient(\"client error (SendRequest): connection closed before message completed\"). The job's log shows 3 tests completing in the five seconds 23:46:06 to 23:46:10 UTC, none of them in :06, :07 or :09, where 897 completed in the eight seconds before (8 to 294 a second), and the four tests of this binary, in flight then, ran 1.6 to 5.1 s longer than in the job's other steps, so the runner paused for about six seconds. The test's proxy cuts a connection silent for 600 ms and the server's keep-alive comments come every 100 ms, so a pause over 500 ms fails it. The same test passed in the job's seven other steps and in all eight steps of Test (1.94, ubuntu-latest). A timing-sensitive test and a paused runner, not a defect a user of 0.16.0 hits; no library or test code was changed for it. A risk to the tag: a recurrence on the merge commit turns ci.yml red until the failed job is re-run. Planned: ROADMAP.md, After 0.16.0, Release engineering, item 4. The notes: not named in the 0.16.0 section."
+  "basis": "reproduced",
+  "evidence": "First error: crates/a2a-protocol-client/tests/blocking_over_stream_e2e.rs:223:37, JSONRPC: HttpClient(\"client error (SendRequest): connection closed before message completed\"). The job's log shows 3 tests completing in the five seconds 23:46:06 to 23:46:10 UTC, none of them in :06, :07 or :09, where 897 completed in the eight seconds before (8 to 294 a second), and the four tests of this binary, in flight then, ran 1.6 to 5.1 s longer than in the job's other steps, so the runner paused for about six seconds. The test's proxy cuts a connection silent for 600 ms and the server's keep-alive comments come every 100 ms, so a pause over 500 ms fails it. The same test passed in the job's seven other steps and in all eight steps of Test (1.94, ubuntu-latest). A timing-sensitive test and a paused runner, not a defect a user of 0.16.0 hits; no library or test code was changed for it. A risk to the tag: a recurrence on the merge commit turns ci.yml red until the failed job is re-run. Planned: ROADMAP.md, After 0.16.0, Release engineering, item 4. The notes: not named in the 0.16.0 section. Recurred 2026-11-25 on Test (1.94, macos-latest), job 139198170105 of run 45612152876: Http(hyper::Error(Body, Custom { kind: UnexpectedEof, error: \"unexpected EOF during chunk size line\" })). Reproduced 2026-11-26: a second process sent SIGSTOP to each test process for 1 s at a random moment 0.05 to 1.9 s in; 40 of 40 runs failed with that error. Fixed in the test, the window unchanged (600 ms against 100 ms keep-alives): it and a_plain_blocking_send_is_cut_by_a_proxy_with_a_short_idle_timeout run on tokio's paused clock, so the proxy measures silence in the runtime's time, which a stopped process does not advance. With the keep-alive raised to 10 s the crossing test fails, so the proxy still cuts under that clock. After: --stress-count 200 passed 200 of 200 while each process was stopped for 1 s at 0 to 30 ms in (190 stops landed; 10 processes exited first)."
  },
  {
   "id": "CI3",
@@ -1204,5 +1204,221 @@
   "blocker": "no",
   "basis": "read",
   "evidence": "crates/a2a-protocol-client/src/call_span.rs, Status::failed: (E::Protocol(e), Some(\"jsonrpc\")) => e.code.as_i32().to_string(). Not measured. Belongs in OBS-01's hostile arm beside server.address."
+ },
+ {
+  "id": "X2-4",
+  "source": "external review execution packet of 2026-11-26 (N26-01, N26-04)",
+  "status": "fixed (recorded 2026-11-26)",
+  "finding": "A delegation start that failed with a bare 503, a 500, 502 or 504 returned the budget grant and settled the journal record not_started, though the agent may have made the child",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-client/src/delegation/mod.rs, refused(): every ClientError::UnexpectedStatus counted as a refusal, contradicting D-1, which calls a bare 503 ambiguous. tests/delegation_journal/substituted_503.rs answers the client with a bare 503 after the child ran (RUNS = 1): before the fix the parent's meter read 100 (the 40 granted refunded) where 60 was due. delegation/start_tests.rs a_bare_503_keeps_the_grant_and_leaves_the_record_open and a_500_and_a_gateways_502_and_504_are_ambiguous fail the same way before. Fixed: a 4xx, a 503 with Retry-After, an A2A error, AuthRequired or InvalidEndpoint is a refusal; any other 5xx is ambiguous. Mutation gate on the client diff: 9 mutants, 8 caught, 1 unviable, none missed."
+ },
+ {
+  "id": "X2-5",
+  "source": "external review execution packet of 2026-11-26 (N26-01, N26-04)",
+  "status": "fixed (recorded 2026-11-26)",
+  "finding": "The journal write that settles a refused start not_started had no bound, so a journal that stopped answering held Delegation::start_with for ever",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-client/src/delegation/options.rs, start_with: journal.settle(id, \"not_started\", ..).await with no timeout, where begin and every later write are bounded by journal::WRITE_BOUND (5 s). delegation/start_tests.rs a_settle_that_never_answers_is_given_up_at_the_bound fails before the fix at its one-hour guard (paused clock) and passes after at exactly WRITE_BOUND, returning the refusal with the record left open. Fixed by journal::settle_not_started."
+ },
+ {
+  "id": "X2-6",
+  "source": "external review execution packet of 2026-11-26 (N26-03)",
+  "status": "fixed (recorded 2026-11-26)",
+  "finding": "A hand-off continuation refused by a halted server was sent again, up to the hand-off policy's limit",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-client/src/delegation/continuation.rs, continue_handed_back(): every send error was logged and the loop went on, so a halt (final since COR-05, ClientError::is_halted) was answered with up to HandOffPolicy::continuations more requests. delegation/continuation_tests.rs a_halted_continuation_is_not_sent_again fails before the fix with 4 sends where 2 are due (policy of 3) and passes after; the outcome is Lost with no resume, not a made-up terminal state. A lost response (a transport error) is still sent again as the same request (a_continuation_sent_again_is_the_same_request)."
+ },
+ {
+  "id": "X2-7",
+  "source": "COR-08 (E03 R8), out of scope there, recorded 2026-11-26",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A root halt does not stop a task of its job parked at input-required or auth-required: the parked child stays parked, and only a send that would continue it is refused",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/handler/halt.rs, module documentation: 'A task parked at input-required or auth-required is not running and is not cancelled'. A halt fires the tokens of running turns only, so a parked task of the halted root keeps its state until a caller cancels it, its lease lapses (COR-08: the claim reaper then cancels it), or ADR 0056's expiry deletes it. Not reproduced by a test. 2026-11-28: fixed by the reaper's halted pass (handler/claims/reaper/halted.rs) and TaskStore::parked_tasks. lapsed_tests::halted::a_root_halt_ends_the_parked_tasks_of_its_job_and_no_other fails with the pass reduced to doing nothing, as the handler did before (left InputRequired, right Canceled); a_halt_resumed_before_the_claim_ends_nothing fails with the check under the claim removed (left Canceled, right InputRequired). Real stores: persistent::halted (two replicas, one hook, SQLite and PostgreSQL 16; a caller partition of a tenant-aware SQLite store). Not covered: handlers without turn claims, which run no reaper."
+ },
+ {
+  "id": "X2-8",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "A parked child could lose its lapsed lease before any reaper look read it: a look read the 32 most recently lapsed leases, then swept every row lapsed over an hour, and rows a look cannot act on hid older ones",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/handler/claims/reaper/lapsed.rs, end_lapsed_parked() and mod.rs look() at dd9d8e76: one newest-first page of BATCH, then sweep_leases(). Fixed in d50f7da1: LeaseStore::lapsed_leases pages with `after`, the reaper walks every lapsed lease (LapsedCursor) and deletes a row past the margin only once it has read its task. With the old shape put back, five of the seven lapsed_tests::walk tests fail (named in d50f7da1's message), among them more_than_a_page_of_parked_tasks_lapsed_past_the_margin_are_all_ended and a_parked_task_behind_pages_of_rows_a_look_cannot_act_on_is_reached. Revised 2026-11-28: the parked pass runs on its own loop with CONCURRENCY tasks at a time; LeaseStore::expire is the commit point, and a lease whose ending is not done (ownership lost, a failed write) stays for a later pass (lapsed_tests::walk, ::commit, ::persistent on SQLite and PostgreSQL)."
+ },
+ {
+  "id": "X2-9",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "The reaper's cancel hook for a parked task could outlive the reaper's claim, which was taken for its time to live and not renewed, so a second replica could take the claim and run the hook again",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/reaper/lapsed.rs at dd9d8e76: the claim was taken for its time to live and not renewed. A first fix (d50f7da1) bounded the hook by half the time to live; the 2026-11-28 review called that a timing mitigation, and it is replaced: the reaper's claim is registered with the renewer (TurnClaims::hold_for_reaper), renewed while held, and its loss cancels a token the pass waits on, so the hook is dropped and nothing more is written. With the registration removed, four tests fail: lapsed_tests::claim::a_second_reaper_does_not_run_the_hook_while_the_first_ones_runs and persistent::{sqlite,postgres}::*_one_hook_across_two_replicas (the second replica ran a hook: left 1, right 0) and claim::a_pass_that_loses_the_claim_stops_and_a_later_one_ends_the_task (Canceled stored after the loss). The SDK does not run an external side effect once: a hook may run again after a replica dies or loses the claim (documented, ADR 0020)."
+ },
+ {
+  "id": "X2-10",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "Leases granted before leases moved under the task's partition were silently unprotected on a handler that isolates callers: no request asks for them by their old key",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/lease.rs at dd9d8e76 keyed leases by TenantContext::partition(). A first fix (d50f7da1) renewed the tenant-only key as a fallback; the 2026-11-28 review rejected it (a task id's uniqueness is not an authorization, and only renewal was covered), and it is removed. Nothing in an old row says which partition its task is in, so there is no migration by guesswork: PostgresLeaseStore marks rows it grants (key_version), migrates a 0.16.0 table in place, and LeaseStore::pre_partition_leases counts unmarked rows; readiness() answers pre_partition_leases on a handler that isolates callers while any remain (an enforced drain), and the reaper keeps and reports a tenant-only lapsed lease it cannot place (lease event unresolved). Tests: store/lease/tests/upgrade.rs (a 0.16.0 table and 0.16.0 grants, PostgreSQL), handler/lease/upgrade_tests.rs (readiness), lapsed_tests::commit::an_unplaceable_tenant_only_lease_is_kept_and_reported_when_callers_are_isolated."
+ },
+ {
+  "id": "X2-11",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "A named in-memory SQLite database (?mode=memory under a name) was taken for a file, so Profile::Production accepted a SQLite store that keeps its state in this process",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-server/src/sqlite_pool.rs, is_in_memory() (in 0.16.0) read only sqlx's file name for sqlite::memory:. Fixed in d50f7da1 by reading sqlx's in-memory flag. With the old check, an_in_memory_database_is_told_from_a_file fails on sqlite://?mode=memory and a_lease_store_over_a_sqlite_file_builds_and_one_in_memory_does_not fails 'expected a refusal, got Ok(())'. The 2026-11-28 revision reads sqlx's in-memory flag from the options' Debug output: ConnectOptions::to_url_lossy, tried first, panics on a file: name in sqlx 0.9.1 (\"BUG: generated un-parseable URL: InvalidPort\"). Every SQLite store and wrapper uses the one helper (sqlite_pool::is_in_memory)."
+ },
+ {
+  "id": "X2-12",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "scripts/check_release_ci_env.py ran before CI installed PyYAML, and merged the env of ci.yml's three build jobs, so a variable set in one of them stood for all three",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "ci.yml static-checks at dd9d8e76: the step preceded setup-python and the hash-pinned PyYAML install. Fixed in 5b3ca3ae: the step follows the install, and each job is compared with release.yml's ci on its own. The old compare() reports no problem for a ci.yml whose test job alone sets CARGO_INCREMENTAL beside a release that sets it; the new self-test case requires the mismatch."
+ },
+ {
+  "id": "X2-13",
+  "source": "external pre-PR review of branch claude/keen-volta-gl3nc2 at dd9d8e76, 2026-11-27",
+  "status": "fixed (recorded 2026-11-27)",
+  "finding": "incident-response's durability checks did not restart the handler: the second handler read while the first still served the same database, and the temporary file was removed without waiting for either server to stop",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": "examples/incident-response/src/hardening/durability.rs at dd9d8e76. Fixed in 43097273: Served::stop waits for the server's task to end, and each check stops the first server before the second opens the database. `cargo run -p incident-response -- harden` with PostgreSQL 16: 16 passed, 0 failed."
+ },
+ {
+  "id": "X2-14",
+  "source": "found while closing X2-9, 2026-11-28",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "The turn claims' renewer held the handler's claims across the store call, so a handler dropped during a renewal outlived it by up to a claim time to live",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/renewal.rs renew_loop upgraded its Weak<TurnClaims> before awaiting store.renew and dropped it after. Exposed once the reaper's claim started the renewer: reaper::tests::{,tenant_aware_}postgres_the_reaper_ends_only_what_nobody_runs failed 2 of 6 parallel runs at 'the loop stops with its handler' (left Some(0), right None). The loop now copies the store, owner and tokens, awaits without the claims, and upgrades again after: 10 of 10 runs pass."
+ },
+ {
+  "id": "X2-15",
+  "source": "external pre-PR review of 2026-11-27 (R2)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "FND-06's lint-toolchain pin step used bash syntax with no shell on a job that runs on windows-latest, whose default shell is PowerShell",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": ".github/workflows/ci.yml clippy job, matrix os includes windows-latest; the step 'Read the lint toolchain pin' had no shell: and uses `<` redirection. Fixed in cbfb2b77 (shell: bash on all three pin steps). Not run on a Windows runner: scripts/run_workflow_job.py runs steps on this Linux container."
+ },
+ {
+  "id": "X2-16",
+  "source": "external pre-PR review of 2026-11-27 (R6)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A delegation start whose keyed send was retried after an ambiguous attempt and then refused judged the last error alone: it refunded the budget grant and settled the journal record not_started although the first attempt may have made the child",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "crates/a2a-protocol-client/src/retry.rs returned only the last attempt's error; delegation::refused takes a 4xx as proof that no child exists. Reproduced only with a retry policy configured (the default client does not retry) and a peer that honours keys: tests/delegation_journal/substituted_503.rs a_refused_retry_after_an_ambiguous_attempt_keeps_the_grant_and_the_record (a relay passes the first attempt, answers a bare 503 once the child ran, refuses the retry with a gateway 403) fails before the fix with the final error UnexpectedStatus 403, and with that assertion moved last, at 'the grant stays reserved' (left Some(100), right Some(60)). Fixed by retry::History and ClientError::AfterAmbiguousAttempt; retry::history_tests pins which calls keep the attempt. The broader question the review raised, whether every Protocol error and every 4xx is a definitive refusal from any peer or intermediary, is not settled here and stays with decision D-1."
+ },
+ {
+  "id": "X2-17",
+  "source": "engineering-excellence packet ENG-02b/02c, approved by the maintainer 2026-11-28",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A store of the caller's own that kept the store traits' defaults satisfied Profile::Production and Profile::DurableProduction: is_process_local() defaulted to false, which the profiles read as durable and shared, and TaskStore::health() defaulted to count(), whose default answers Ok(0) without contacting anything",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "A TaskStore over InMemoryTaskStore implementing only the five required methods, under DurableProduction with an authenticator and share_tasks_across_callers(), built at 66b7b7c0 (test durable_tests::eng02_before, run in a worktree at that commit: 'a volatile store keeping the defaults was accepted'). Fixed by store::Durability with a durability() default of Unknown on all six store traits (Volatile when is_process_local() says true), TaskStore::health_verified() defaulting to false, every shipped store and wrapper answering for itself, and both profiles refusing what is not declared. Tests: builder/capability_tests.rs (the defaults refused with the method to answer, a store declaring both accepted, wrappers forwarding both answers either way, every SQLite store opened by URL and from a pool over unnamed, named and shared-named memory and a file, a reopen that finds the task over a file and not over memory) and profile_shared_tests::a_store_that_does_not_declare_its_durability_is_refused. ENG-02a (named in-memory SQLite) is X2-11. A declaration is not a certification: the profiles list declared capabilities as not verifiable."
+ },
+ {
+  "id": "X2-18",
+  "source": "found while settling decision D-1 (an audit of the send path's errors after acceptance), 2026-11-28",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A send whose lease grant the lease store refused kept its event-queue lease and its cancellation token: the commit guard is disarmed on an error, and the grant's error path (handler/lease.rs start_lease, called from handler/messaging/commit.rs) released only the idempotency key",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler::lease::tests::a_grant_the_store_refuses_refuses_the_send, extended to read active_queue_count() and cancellation_token_count() after the refusal, fails before the fix: 'the queue lease is released', left 1, right 0. Fixed by releasing the queue and token (release_admission) when start_lease fails, as persist_initial_task does on a refused save."
+ },
+ {
+  "id": "X2-19",
+  "source": "decision D-1, revised by the maintainer 2026-11-28 (the 2026-11-27 review's R6 question)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A delegation start took every A2A error code and every 4xx as proof that no child existed, refunding the budget grant and settling the journal record not_started, although a gateway may answer after forwarding the send and a peer may answer with any code after it stored the task",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "delegation::refused (client delegation/mod.rs at 1e0ad9e2) returned true for any Protocol error and any 400-499. Reproduced over real HTTP: tests/delegation_journal/refused_after_forwarding.rs, a relay that lets a real server create and run the child and then answers a gateway 403, or a JSON-RPC -32602 envelope; at 1e0ad9e2 both fail 'the grant stays reserved' (left Some(100), right Some(60)). Third-party evidence: the official a2a-sdk 1.2.3 (itk/agents/python-sdk/refuses_after_accept.py) answers SendMessage with -32602 and an a2a-protocol.org ErrorInfo while ListTasks shows the task it stored (curl, 2026-11-28); over the streaming send a delegation follows that task to failed (tests/delegation_journal/third_party_peer.rs, ignored, needs the peer; run 2026-11-28, passed). This crate's server also returns InvalidParams, UnsupportedOperation, TaskNotFound and InternalError after a task row is saved (handler/messaging/create.rs register_inline_push_config for a new task; the blocking collector). Fixed by ClientError::proves_not_accepted, used by the delegation and, as the non-idempotent retry rule, by the retry layer."
+ },
+ {
+  "id": "X2-20",
+  "source": "the maintainer's correctness qualification of 2026-11-28 (a replica killed after the lease-expiry decision)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A replica killed after storing a parked task's canceled status, and before logging and announcing the ending, left an ending no replica completed: another replica's parked pass took over the stale claim, read the task finished, and released the claim, which removed it from the abandoned-ending look",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/reaper/lapsed_tests/persistent/killed.rs: a replica whose task store stops at a chosen point and whose claim is neither renewed nor released (a process that died), killed before the terminal status, after it, and while the ending is appended; another replica must finish with the task canceled and one ending. Before the fix, on SQLite and on PostgreSQL 16, 'AfterTerminal: never finished: Canceled, 0 endings' after ten claim times to live (the first point passed). Fixed in lapsed.rs end_parked (a finished task is read before the claim and not claimed) and lapsed/ending.rs (one found finished under the claim has its ending completed, Reaper::complete_ending). The second branch: finished_between_the_reads, which fails with it removed ((Canceled, 0) for (Canceled, 1)). Not covered: the push outbox's delivery after such a kill (the fixture has no outbox)."
+ },
+ {
+  "id": "X2-21",
+  "source": "R5 enforceability, the maintainer's 2026-11-28 verification request (readiness and direct admission must not contradict each other)",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A lease renewal that renewed nothing was answered as renewed: renew_lease_if_asked ignored the store's Ok(false) without a log, and a store error with one, so a renewal-only GetTask through a replica refused traffic by readiness (a 0.16.0 tenant-only lease under caller isolation), or of an expired or released lease, told the parent its child was protected",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/lease.rs at 1a1c4116. renewal_only_tests::a_renewal_only_read_that_renews_nothing_is_refused fails before the fix ('renewed nothing: Task { ... state: Working ... }'). Fixed: a renewal-only call of a task that has not ended which renewed nothing, or whose renewal the store failed, is refused (UnsupportedOperation); the client's Renewal treats an error as a missed renewal and retries. Also verified, not changed: readiness re-reads pre_partition_leases on every probe (upgrade_tests::a_ready_replica_turns_unready_when_a_pre_partition_lease_appears). ADR 0020's amendment of 2026-11-28 states what the drain enforces and that a mixed 0.16.0 fleet with live leases under caller isolation, and a rollback, are not supported or tested."
+ },
+ {
+  "id": "X2-22",
+  "source": "the maintainer's 2026-11-28 request to reassess the new defaulted LeaseStore methods against custom-store compatibility and production guarantees",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "Profile::Production accepted a lease store of the caller's own that kept the defaults of expire (no commit point), lapsed_leases (lists nothing) and pre_partition_leases (cannot count), so the guarantee the profile requires a lease store for, that a delegated task does not outlive its parent, did not hold for a parked child",
+  "blocker": "no",
+  "basis": "read",
+  "evidence": "store/lease/mod.rs at 67410f24: the three defaults as documented there; builder.rs check_production checked only that a lease store was set. Fixed by LeaseStore::serves_the_reaper (default false; the in-memory, SQLite and PostgreSQL stores true, asserted by the lease contract on each) and check_lease_store_serves_the_reaper. Test: capability_tests::production_refuses_a_lease_store_that_does_not_serve_the_reaper. Reviewed with it: SqliteLeaseStore::lapsed_many binds one JSON array, so SQLite's bound-parameter limit does not apply (1000 and 5000 leases answered; keys that JSON escapes, and duplicates, answered once each: tests/batched.rs); it only reads, so dropping its future mid-statement leaves nothing half-written."
+ },
+ {
+  "id": "X2-23",
+  "source": "the 2026-11-28 outside review (\"retryability is not proof of absence of side effects\")",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "ClientError::proves_not_accepted took any 429, any 503 naming a delay, and any RetryInfo detail as proof that the send was not accepted, so a delegation refunded its grant and settled its record not_started, and the retry layer resent a call that is not idempotent, after a retry hint that a gateway or a peer may send after the work was done",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "tests/delegation_journal/refused_with_a_retry_hint.rs: a relay lets a real server create and run the child, then answers a 429 with Retry-After, a 503 with Retry-After, or a JSON-RPC error with a RetryInfo detail. At 87a77743 each fails 'the grant stays reserved' (left Some(100), right Some(60)), and a retrying client sent one SendMessage three times (left Some(3), right Some(1)). Fixed by a typed mark of a refusal before any work (a2a_protocol_types::acceptance, ErrorInfo NOT_ACCEPTED in a2a-rust.com) that this crate's server attaches to its overload, rate-limit, throttle and shutdown refusals and keeps through SEC-07 withholding, and proves_not_accepted reads instead of the retry hint; the gRPC client keeps the mark (transport/grpc_refusal_tests.rs)."
+ },
+ {
+  "id": "X2-24",
+  "source": "the 2026-11-28 outside review (\"strict production profiles cannot advertise lease expiry or parked-task halt guarantees when the handler lacks turn claims, a functioning reaper or the required task-store enumeration capability\")",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "Profile::Production required a halt store and a lease store, promising that a halt reaches the tasks it covers and that a task delegated here does not outlive its parent, but built a handler with no turn claims (the in-memory task stores hand out none, and without_turn_claims turns them off), which runs no reaper, so neither a lapsed lease nor a halt ends a parked task; and it accepted a task store whose parked_tasks answers None, so a halt cannot find parked tasks",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "profile.rs production_tests::each_missing_piece_is_named and builder/capability_tests.rs production_refuses_a_task_store_that_cannot_list_its_parked_tasks: with the new check removed from check_production both fail (the configuration without turn claims is not refused for them; the store keeping the default is accepted). Fixed by RequestHandlerBuilder::check_parked_tasks_are_ended (builder/shared_stores.rs) and the new defaulted TaskStore::lists_parked_tasks, answered true by the six stores this crate ships and forwarded by the audited, traced and encrypted wrappers; ParkedPage is exported so a store of one's own can name parked_tasks' return type."
+ },
+ {
+  "id": "X2-25",
+  "source": "scripts/mutants/local.py's first real client run, 2026-11-28",
+  "status": "fixed (recorded 2026-11-28; the maintainer approved the fix in principle)",
+  "finding": "Every mutation run of a2a-protocol-client measures nothing: the gate runs tests with --run-ignored all, which selects tests/delegation_journal/third_party_peer.rs (an #[ignore]d test that needs the Python a2a-sdk peer at A2A_TEST_PYTHON_REFUSING_PEER_URL and panics without it), so the unmutated baseline fails and no client mutant is graded, in the incremental shards and the full sweep alike",
+  "blocker": "yes for the first labelled pull request carrying client changes: its client shards fail with zero graded",
+  "basis": "reproduced",
+  "evidence": "python3 scripts/mutants/local.py --diff <client diff of this branch> --crate a2a-protocol-client: Baseline Failure; baseline.log: 1270/1599 run, 1 failed, third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant panicked at third_party_peer.rs:24:10 (the env var); all 13 listed mutants ungraded. The test was added on claude/keen-volta-gl3nc2 (X2-19). Options: (a) exclude it in the `mutation` nextest profile, as the live-model suites are (`or (binary(delegation_journal) and test(/^third_party_peer::/))` in .config/nextest.toml; recommended, the class the profile already excludes); (b) run the peer in the mutation jobs; (c) make the test return early without the peer, which turns a needed peer into a silent pass and is not recommended. Fixed: .config/nextest.toml's `mutation` profile leaves out that one test by its full name (the profile's selection for a2a-protocol-client goes from 1599 to 1598 identities, the one removed being it, nothing added), and tck.yml's new third-party-peer job runs it against the refusing a2a-sdk peer, installed from the hash-pinned .github/requirements/a2a-sdk-peer.txt (here: the peer started, and the test passed against it)."
+ },
+ {
+  "id": "X2-26",
+  "source": "the 2026-11-28 outside review (\"verify durable outbox delivery and audit consistency after a replica dies at critical terminal-persistence boundaries; distinguish actual process-death tests from simulated failures\")",
+  "status": "fixed (recorded 2026-11-28)",
+  "finding": "A replica that recorded a task's ending in the push outbox and died before logging it left the ending for the reaper, which recorded it again under a new delivery id: the webhook received the ending twice under two A2A-Delivery-Id values, so it could not tell a retry from a second ending, against the outbox's promise (a repeat carries the same id). Found by the test the review asked for; the other two kill points delivered once",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "handler/claims/reaper/lapsed_tests/persistent/killed/outbox.rs: killed.rs's three kill points with a persistent outbox, push-config store and (with the audit feature) audited task store over one database, the dying replica's outbox worker claiming nothing, the survivor's delivering to a sink; asserts the ending delivered, every delivery under one id, the outbox empty, and one task.event for the ending in a chain that verifies. killed/process.rs: the same with the dying replica a child process (the test binary re-run as child_replica), killed with SIGKILL at the point it announces. Before the fix, on SQLite and PostgreSQL 16, BeforeLogEnding failed 'every delivery of the one ending under one delivery id' (left 2, right 1), simulated and process death alike; BeforeTerminal and AfterTerminal passed. Fixed in push_delivery/outbox_worker.rs record_ending (an ending recorded by PushLanes::record_now takes a delivery id derived from its tenant, caller, task, config and bytes, so the outbox keeps one row or redelivers under the same id); tests/outbox/ids.rs pins the derivation and a double recording. With the fix reverted 5 of the new tests fail. Not covered: a replica killed after its worker claimed the row and before completing it (the outbox's lease, push_delivery/tests/outbox/lease.rs)."
+ },
+ {
+  "id": "X2-27",
+  "source": "the 2026-11-28 outside review (R5: \"complete operational upgrade enforcement, including direct requests bypassing readiness, old replicas introducing new legacy leases, interrupted upgrades and explicitly supported recovery procedures\")",
+  "status": "fixed (recorded 2026-11-29); the direct-admission refusal is a decision taken under the review's R5 directive, for the maintainer to confirm",
+  "finding": "The 0.16.0-to-current lease upgrade is enforced only through readiness (a replica is unready while pre_partition_leases() counts a row, re-read on every probe, tested), so: a request that reaches a new replica directly is served under the new keying while legacy leases are live; an upgrade interrupted with both versions running has no test; a parked task whose tenant-only lease lapses on a caller-isolating handler is kept and reported UNRESOLVED with no documented procedure that resolves it; a rollback to 0.16.0 after the new release granted leases is unsupported and untested (ADR 0020, amendment of 2026-11-28)",
+  "blocker": "no",
+  "basis": "reproduced",
+  "evidence": "docs/adr/0020-delegation-lease.md, amendments of 2026-11-28 and 2026-11-29. Direct admission: handler/lease.rs RequestHandler::refuse_grant_before_the_drain, called in the send path beside the halt refusal (messaging/commit.rs), refuses a leased send before any work while pre_partition_leases() counts a row on a caller-isolating handler (ServerError::Overloaded: a retry hint and the NOT_ACCEPTED mark; an unavailable raised inside a send loses the mark by design, ServerError::not_retry_safe). Interrupted upgrade: handler/lease/upgrade_postgres_tests.rs on PostgreSQL 16, a 0.16.0 replica's grant written as 0.16.0 writes it after the replica was ready: readiness pre_partition_leases, the leased send refused and marked with nothing stored, an unleased send served, ready and granting once drained. With the refusal removed it fails: 'refused while 0.16.0 leases remain: Response(Task(...InputRequired...))'. Operator procedure for UNRESOLVED rows, with its queries: the 2026-11-29 amendment. Still unsupported and untested: a rollback to 0.16.0 after this release granted leases. Not covered: a fleet whose 0.16.0 replicas grant nothing while running (nothing in the table shows them)."
  }
 ]

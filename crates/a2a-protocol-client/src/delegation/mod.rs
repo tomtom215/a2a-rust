@@ -442,18 +442,6 @@ impl Delegation {
     }
 }
 
-/// Whether `e` shows the agent answered and refused, so that no child was
-/// created. Anything else may have reached the agent.
-const fn refused(e: &ClientError) -> bool {
-    matches!(
-        e,
-        ClientError::Protocol(_)
-            | ClientError::UnexpectedStatus { .. }
-            | ClientError::AuthRequired { .. }
-            | ClientError::InvalidEndpoint(_)
-    )
-}
-
 /// The task id an event names, if it names one.
 fn task_id_of(ev: &StreamResponse) -> Option<&str> {
     match ev {

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, PushOutbox};
+use super::quota::{Admit, InUse, Usage};
+use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, OutboxQuota, PushOutbox};
 
 /// The webhook of a task a row is for: its rows are delivered in order.
 type Webhook = (String, Option<String>, String, String);
@@ -33,6 +34,8 @@ struct Row {
     lease: Option<(String, Instant)>,
     /// Reserved before its event was stored; armed once it was.
     reservation: Option<Reserved>,
+    /// The event's length as JSON: what it counts against its tenant's quota.
+    bytes: u64,
 }
 
 /// What a row remembers of its reservation.
@@ -62,10 +65,21 @@ struct State {
     rows: BTreeMap<i64, Row>,
 }
 
-/// An in-memory [`PushOutbox`].
-#[derive(Default)]
+/// An in-memory [`PushOutbox`]. It keeps [`OutboxQuota::default`] per
+/// tenant unless told otherwise, counting each row as its event's length as
+/// JSON.
 pub struct InMemoryPushOutbox {
     state: Mutex<State>,
+    quota: Option<OutboxQuota>,
+}
+
+impl Default for InMemoryPushOutbox {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            quota: Some(OutboxQuota::default()),
+        }
+    }
 }
 
 impl std::fmt::Debug for InMemoryPushOutbox {
@@ -83,21 +97,53 @@ impl InMemoryPushOutbox {
         Self::default()
     }
 
+    /// Bounds each tenant's rows by `quota` (X4-4).
+    #[must_use]
+    pub const fn with_quota(mut self, quota: OutboxQuota) -> Self {
+        self.quota = Some(quota);
+        self
+    }
+
+    /// Bounds no tenant's rows: [`PushOutbox::quota`] answers `None`.
+    #[must_use]
+    pub const fn without_quota(mut self) -> Self {
+        self.quota = None;
+        self
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl State {
+    /// What `tenant`'s rows and every tenant's rows hold, with `mine` and
+    /// `mine_total`, what a recording added before its next row.
+    fn in_use(&self, tenant: &str, mine: Usage, mine_total: Usage) -> InUse {
+        let held = InUse {
+            mine,
+            mine_total,
+            ..InUse::default()
+        };
+        self.rows.values().fold(held, |mut held, row| {
+            held.total = held.total.plus(row.bytes);
+            if row.delivery.tenant == tenant {
+                held.tenant = held.tenant.plus(row.bytes);
+            }
+            held
+        })
+    }
+
     /// Makes room for one more row of `key` under `per_webhook`; whether the
-    /// new row, which ends a turn when `ends_turn`, is to be kept.
+    /// new row, which ends a turn when `ends_turn`, is to be kept, and the row
+    /// dropped for it, if one was.
     fn make_room(
         &mut self,
         key: &Webhook,
         ends_turn: bool,
         per_webhook: usize,
         now: Instant,
-    ) -> (bool, usize) {
+    ) -> (bool, Option<(i64, Row)>) {
         let waiting: Vec<i64> = self
             .rows
             .iter()
@@ -105,7 +151,7 @@ impl State {
             .map(|(seq, _)| *seq)
             .collect();
         if waiting.len() < per_webhook.max(1) {
-            return (true, 0);
+            return (true, None);
         }
         let oldest = waiting.into_iter().find(|seq| {
             self.rows
@@ -113,27 +159,44 @@ impl State {
                 .is_some_and(|row| !row.delivery.ends_turn && !row.leased(now) && !row.unarmed())
         });
         match oldest {
-            Some(seq) => {
-                self.rows.remove(&seq);
-                (true, 1)
-            }
-            None if !ends_turn => (false, 1),
-            None => (true, 0),
+            Some(seq) => (true, self.rows.remove(&seq).map(|row| (seq, row))),
+            None => (ends_turn, None),
         }
     }
 }
 
 impl InMemoryPushOutbox {
+    /// The quota's verdict on one more row of `bytes` for `tenant`, `mine`
+    /// and `mine_total` being what this recording added before it.
+    fn admit(
+        &self,
+        state: &State,
+        tenant: &str,
+        mine: Usage,
+        mine_total: Usage,
+        bytes: u64,
+        ends_turn: bool,
+    ) -> Admit {
+        self.quota.map_or(Admit::Fits, |quota| {
+            quota.admit(state.in_use(tenant, mine, mine_total), bytes, ends_turn)
+        })
+    }
+
     /// Inserts `deliveries` in order, each `reserved` as given; how many
-    /// were dropped for the bound.
+    /// were dropped for the bound. All or none: a row past the quota refuses
+    /// the whole recording, and nothing of it is kept.
     fn insert(
         &self,
         deliveries: Vec<NewDelivery>,
         per_webhook: usize,
         reserved: impl Fn() -> Option<Reserved>,
-    ) -> usize {
+    ) -> a2a_protocol_types::error::A2aResult<usize> {
         let now = Instant::now();
         let mut state = self.lock();
+        // What this recording changed, undone if a row of it does not fit.
+        let (next, mut inserted, mut removed) = (state.next, Vec::new(), Vec::new());
+        let mut added: BTreeMap<String, Usage> = BTreeMap::new();
+        let mut mine_total = Usage::default();
         let mut dropped = 0;
         for delivery in deliveries {
             // Recorded already (an id is a row's identity): left as it is.
@@ -146,10 +209,28 @@ impl InMemoryPushOutbox {
             }
             let (keep, made_room) =
                 state.make_room(&webhook(&delivery), delivery.ends_turn, per_webhook, now);
-            dropped += made_room;
+            dropped += usize::from(made_room.is_some() || !keep);
+            removed.extend(made_room);
             if keep {
+                let bytes = serde_json::to_vec(&delivery.event)
+                    .map_or(0, |b| u64::try_from(b.len()).unwrap_or(u64::MAX));
+                let tenant = delivery.tenant.clone();
+                let mine = added.get(&tenant).copied().unwrap_or_default();
+                let verdict =
+                    self.admit(&state, &tenant, mine, mine_total, bytes, delivery.ends_turn);
+                if verdict != Admit::Fits {
+                    for seq in inserted {
+                        state.rows.remove(&seq);
+                    }
+                    state.rows.extend(removed);
+                    state.next = next;
+                    return Err(super::quota::refusal_for(&tenant, verdict));
+                }
+                added.insert(tenant, mine.plus(bytes));
+                mine_total = mine_total.plus(bytes);
                 state.next += 1;
                 let seq = state.next;
+                inserted.push(seq);
                 state.rows.insert(
                     seq,
                     Row {
@@ -159,12 +240,13 @@ impl InMemoryPushOutbox {
                         attempts: 0,
                         lease: None,
                         reservation: reserved(),
+                        bytes,
                     },
                 );
             }
         }
         drop(state);
-        dropped
+        Ok(dropped)
     }
 }
 
@@ -174,7 +256,11 @@ impl PushOutbox for InMemoryPushOutbox {
     }
 
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
-        Box::pin(async move { Ok(self.insert(deliveries, per_webhook, || None)) })
+        Box::pin(async move { self.insert(deliveries, per_webhook, || None) })
+    }
+
+    fn quota(&self) -> Option<OutboxQuota> {
+        self.quota
     }
 
     fn supports_reservations(&self) -> bool {
@@ -192,14 +278,14 @@ impl PushOutbox for InMemoryPushOutbox {
         Box::pin(async move {
             let now = Instant::now();
             let hold_until = now.checked_add(hold).unwrap_or(now);
-            Ok(self.insert(deliveries, per_webhook, || {
+            self.insert(deliveries, per_webhook, || {
                 Some(Reserved {
                     id: reservation.to_owned(),
                     log_seq,
                     hold_until,
                     armed: false,
                 })
-            }))
+            })
         })
     }
 

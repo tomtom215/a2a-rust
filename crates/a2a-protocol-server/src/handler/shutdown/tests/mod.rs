@@ -64,16 +64,26 @@ fn make_handler() -> RequestHandler {
 #[tokio::test]
 async fn shutdown_completes_without_panic() {
     let handler = make_handler();
-    // shutdown on a fresh handler with no in-flight tasks should complete cleanly.
-    let _ = handler.shutdown().await;
+    // shutdown on a fresh handler with no in-flight tasks completes cleanly:
+    // no queue was cut off and the cleanup hook returned.
+    let report = handler.shutdown().await;
+    assert_eq!(report.queues_force_destroyed, 0, "{report:?}");
+    assert!(report.executor_cleanup_completed, "{report:?}");
+    assert!(report.is_graceful(), "{report:?}");
 }
 
 #[tokio::test]
 async fn shutdown_is_idempotent() {
     let handler = make_handler();
-    let _ = handler.shutdown().await;
-    // Calling shutdown a second time should not panic or deadlock.
-    let _ = handler.shutdown().await;
+    let first = handler.shutdown().await;
+    // Calling shutdown a second time neither panics nor deadlocks, and
+    // reports the same clean result: nothing was left to cut.
+    let second = handler.shutdown().await;
+    for report in [first, second] {
+        assert_eq!(report.queues_force_destroyed, 0, "{report:?}");
+        assert!(report.executor_cleanup_completed, "{report:?}");
+        assert!(report.is_graceful(), "{report:?}");
+    }
 }
 
 #[tokio::test]

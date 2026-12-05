@@ -214,12 +214,21 @@ async fn a_parked_task_cancelled_is_told_to_its_webhooks() {
 
     cancel(&h).await;
 
-    assert_eq!(
-        *sent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        vec![TaskState::Canceled]
-    );
+    // Delivered in the task's lane, so after the answer, not before it
+    // (ENG07-D6, 2026-11-29): waited for, then checked whole.
+    let told = || {
+        sent.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while told().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the webhook was told");
+    assert_eq!(told(), vec![TaskState::Canceled]);
 }
 
 /// An ending durably told raises no warning: the warning is for one that was
@@ -242,4 +251,70 @@ fn an_ending_told_raises_no_warning() {
         !warnings.iter().any(|w| w.contains("was not durably told")),
         "a told ending was warned about: {warnings:?}"
     );
+}
+
+/// Delivers after `delay`, recording the state.
+struct Slow(Arc<std::sync::Mutex<Vec<TaskState>>>, Duration);
+
+impl crate::push::PushSender for Slow {
+    fn send<'a>(
+        &'a self,
+        _url: &'a str,
+        event: &'a StreamResponse,
+        _config: &'a a2a_protocol_types::push::TaskPushNotificationConfig,
+    ) -> Fut<'a, ()> {
+        Box::pin(async move {
+            tokio::time::sleep(self.1).await;
+            if let StreamResponse::StatusUpdate(e) = event {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(e.status.state);
+            }
+            Ok(())
+        })
+    }
+}
+
+/// ENG07-D6: `CancelTask` answers before a slow webhook is told, and a
+/// shutdown with grace (`cancel_in_flight`) waits for the ending queued in
+/// the task's lane, so it is delivered before the process stops.
+#[tokio::test]
+async fn a_cancels_queued_ending_is_delivered_within_the_shutdown_grace() {
+    let store = Arc::new(InMemoryTaskStore::new());
+    store
+        .save(&Task::new(
+            TaskId::new("t"),
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::InputRequired),
+        ))
+        .await
+        .expect("seed");
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let h = RequestHandlerBuilder::new(Cancelable)
+        .without_agent_card()
+        .with_task_store_arc(store)
+        .with_push_sender(Slow(Arc::clone(&sent), Duration::from_millis(500)))
+        .build()
+        .expect("builds");
+    h.push_config_store
+        .set(
+            a2a_protocol_types::push::TaskPushNotificationConfig::new(
+                "t",
+                "https://example.com/hook",
+            )
+            .with_id("cfg"),
+        )
+        .await
+        .expect("config");
+    let started = std::time::Instant::now();
+    cancel(&h).await;
+    assert!(
+        started.elapsed() < Duration::from_millis(400),
+        "the cancel waited for the webhook"
+    );
+    assert!(sent.lock().unwrap().is_empty());
+    let report = h.cancel_in_flight(Duration::from_secs(5)).await;
+    assert!(report.finished, "{report:?}");
+    assert_eq!(*sent.lock().unwrap(), vec![TaskState::Canceled]);
 }

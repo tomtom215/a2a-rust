@@ -85,6 +85,7 @@ async fn the_refusal_tells_the_client_it_may_send_again() {
             .await
             .expect_err("a server shutting down takes no sends");
         assert!(err.is_retryable(), "{binding}: {err:?}");
+        assert!(err.proves_not_accepted(), "{binding}: {err:?}");
         assert_eq!(
             err.retry_after(),
             Some(Duration::from_secs(1)),

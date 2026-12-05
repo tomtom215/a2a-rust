@@ -29,6 +29,7 @@ fn hold_fresh(
         token.to_owned(),
         Held {
             task_id: TaskId::new(format!("task-{token}")),
+            partition: String::new(),
             cancel: Some(cancel.clone()),
             turn: Some(Arc::clone(&turn)),
             fresh_at,
@@ -48,7 +49,7 @@ const SECOND: Duration = Duration::from_secs(1);
 #[test]
 fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
     let claims = claims();
-    let asked = hold(&claims, "a");
+    let (asked, asked_turn) = hold_fresh(&claims, "a", Instant::now());
     let quiet = hold(&claims, "b");
     act_on(
         &claims,
@@ -69,17 +70,24 @@ fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
         "the asked-for cancel reaches the token"
     );
     assert!(
+        asked_turn.is_cancel_requested(),
+        "the cause reaches the turn"
+    );
+    assert!(
         !quiet.is_cancelled(),
         "a claim with no request is left running"
     );
     assert_eq!(claims.held().len(), 2, "both claims are still held");
 }
 
+/// A claim taken over also marks its turn as no longer owning the task, so
+/// that the turn's end does not release a lease the new owner may hold
+/// (ENG07-D8).
 #[test]
 fn a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor() {
     let claims = claims();
-    let lost = hold(&claims, "a");
-    let kept = hold(&claims, "b");
+    let (lost, lost_turn) = hold_fresh(&claims, "a", Instant::now());
+    let (kept, kept_turn) = hold_fresh(&claims, "b", Instant::now());
     act_on(
         &claims,
         &["a".to_owned(), "b".to_owned()],
@@ -90,6 +98,8 @@ fn a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor() {
     );
     assert!(lost.is_cancelled(), "a lost claim cancels its executor");
     assert!(!kept.is_cancelled());
+    assert!(!lost_turn.owns_task(), "the turn of a claim taken over");
+    assert!(kept_turn.owns_task());
     assert!(
         !claims.held().contains_key("a"),
         "a lost claim is no longer renewed"
@@ -348,7 +358,7 @@ async fn a_send_waiting_on_another_replica_backs_off() {
     let refused = handler
         .claim_turn(
             &TaskId::new("held-elsewhere"),
-            &a2a_protocol_types::message::Message::user_text("m", "x"),
+            &MessageSendParams::new(a2a_protocol_types::message::Message::user_text("m", "x")),
         )
         .await;
     assert!(
@@ -469,6 +479,7 @@ fn a_lapse_before_the_executor_has_a_token_stops_it_when_it_gets_one() {
         "a".to_owned(),
         Held {
             task_id: TaskId::new("task-a"),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: t0,

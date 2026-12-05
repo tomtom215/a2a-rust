@@ -183,12 +183,17 @@ async fn ws_transport_send_request_returns_task() {
         .await
         .expect("send_request should succeed");
 
-    // The result should be a Task with a completed or working status.
-    let result_str = serde_json::to_string(&result).unwrap();
-    assert!(
-        result_str.contains("completed") || result_str.contains("id"),
-        "unexpected result: {result_str}"
-    );
+    // A blocking SendMessage answers the task in its final state, and
+    // SimpleExecutor completes it.
+    let text = result.to_string();
+    let result: a2a_protocol_types::responses::SendMessageResponse =
+        serde_json::from_value(result).unwrap_or_else(|e| panic!("{e}: {text}"));
+    match result {
+        a2a_protocol_types::responses::SendMessageResponse::Task(task) => {
+            assert_eq!(task.status.state, TaskState::Completed, "got: {text}");
+        }
+        other => panic!("expected a task, got {other:?}"),
+    }
 }
 
 #[tokio::test]

@@ -433,8 +433,8 @@ async fn client_retry_inner() -> Result<String, String> {
     }
     let (send_drop_faulted, send_drop_forwarded) = (drops.faulted(), drops.forwarded());
 
-    // (d) Same policy, 503 with Retry-After, SendMessage: refused up front,
-    // so safe to retry.
+    // (d) Same policy, 503 with Retry-After from a proxy, SendMessage: a
+    // retry hint, not proof the work was not done, so not re-sent.
     let (status_url, statuses) = faulting_proxy(
         agent_url.clone(),
         PROXY_FAULTS,
@@ -445,24 +445,46 @@ async fn client_retry_inner() -> Result<String, String> {
         .with_retry_policy(policy())
         .build()
         .map_err(|e| format!("building the retrying client: {e}"))?;
+    if retrying.send_message(send_params("a hint")).await.is_ok() {
+        return Err(
+            "SendMessage after an unmarked 503 was retried to success — a gateway's 503 may \
+             follow work, and a re-send can run it twice"
+                .to_owned(),
+        );
+    }
+    let (send_503_faulted, send_503_forwarded) = (statuses.faulted(), statuses.forwarded());
+
+    // (e) The 503 this SDK's server sends when it refused before any work:
+    // marked, so re-sent and ridden out.
+    let (marked_url, marked) = faulting_proxy(
+        agent_url.clone(),
+        PROXY_FAULTS,
+        Fault::MarkedStatus(StatusCode::SERVICE_UNAVAILABLE),
+    )
+    .await;
+    let retrying = ClientBuilder::new(&marked_url)
+        .with_retry_policy(policy())
+        .build()
+        .map_err(|e| format!("building the retrying client: {e}"))?;
     expect_task(
         retrying
             .send_message(send_params("refused up front"))
             .await
             .map_err(|e| {
-                format!("SendMessage through {PROXY_FAULTS} x 503 was not ridden out: {e}")
+                format!("SendMessage through {PROXY_FAULTS} marked 503s was not ridden out: {e}")
             })?,
     )?;
-    let (send_503_faulted, send_503_forwarded) = (statuses.faulted(), statuses.forwarded());
+    let (marked_faulted, marked_forwarded) = (marked.faulted(), marked.forwarded());
 
     // The executor ran once per task the agent actually received — the seed,
-    // and the 503 case. If a dropped-connection SendMessage had been re-sent
-    // behind the caller's back, this would be higher.
+    // and the marked case. If a dropped-connection or unmarked-503
+    // SendMessage had been re-sent behind the caller's back, this would be
+    // higher.
     let invocations = tally.invocations();
     if invocations != 2 {
         return Err(format!(
-            "the agent ran its executor {invocations} times; expected 2 (the seed and the 503 \
-             case) — a dropped-connection SendMessage reached it"
+            "the agent ran its executor {invocations} times; expected 2 (the seed and the marked \
+             503 case) — a dropped-connection or unmarked-503 SendMessage reached it"
         ));
     }
 
@@ -470,7 +492,9 @@ async fn client_retry_inner() -> Result<String, String> {
         "K={PROXY_FAULTS}: GetTask over dropped connections -> ok (proxy faulted {get_faulted}, \
          forwarded {get_forwarded}); SendMessage over dropped connections -> error to caller \
          (faulted {send_drop_faulted}, forwarded {send_drop_forwarded}: not retried, ambiguous); \
-         SendMessage over 503s -> ok (faulted {send_503_faulted}, forwarded {send_503_forwarded}); \
+         SendMessage over an unmarked 503 -> error to caller (faulted {send_503_faulted}, \
+         forwarded {send_503_forwarded}: a hint, not proof); SendMessage over marked 503s -> ok \
+         (faulted {marked_faulted}, forwarded {marked_forwarded}); \
          executor ran {invocations}x"
     ))
 }

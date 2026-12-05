@@ -141,11 +141,18 @@ fn the_wrapper_reports_the_wrapped_stores_capabilities() {
     assert!(!bare.isolates_tenants());
     assert!(!bare.supports_idempotency());
     assert!(!bare.supports_event_log());
-    // A store this crate cannot see into is taken to be shared, so a durable
-    // profile accepts it: the default, and the wrapper, answer `false`.
+    // A store this crate cannot see into is not known to be process-local
+    // (`false`, the old default), and neither durable nor health-checked
+    // (ENG-02): the wrapper answers as the store it wraps, for each.
     assert!(!Bare(InMemoryTaskStore::new()).is_process_local());
     assert!(!bare.is_process_local());
+    assert_eq!(bare.durability(), crate::store::Durability::Unknown);
+    assert!(!bare.health_verified());
+    assert!(!bare.lists_parked_tasks());
     let plain = wrap(Arc::new(InMemoryTaskStore::new()));
+    assert_eq!(plain.durability(), crate::store::Durability::Volatile);
+    assert!(plain.health_verified());
+    assert!(plain.lists_parked_tasks());
     assert!(!plain.isolates_tenants());
     assert!(plain.supports_idempotency());
     assert!(plain.supports_event_log());

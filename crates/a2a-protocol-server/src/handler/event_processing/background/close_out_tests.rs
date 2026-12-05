@@ -133,6 +133,22 @@ async fn a_panics_failed_is_logged() {
     assert_eq!(f.logged().await.len(), 1, "not twice");
 }
 
+/// An executor that panicked after queuing more: the events drained after
+/// its `failed` ending tell its webhooks nothing more. The ending marks the
+/// terminal as pushed, so a later event the store refuses over the stored
+/// `failed` (`supersede`) does not push that verdict again.
+#[tokio::test]
+async fn events_drained_after_a_panics_ending_push_nothing_more() {
+    let f = Fixture::new(TaskState::Working).await;
+    let id = TaskId::new("t");
+    let mut run = f.processor(&id);
+    run.executor_panicked().await;
+    run.handle(Ok(artifact(1))).await;
+    run.handle(Ok(status(2, TaskState::Completed))).await;
+    run.close_out().await;
+    assert_eq!(f.pushed().await, vec![TaskState::Failed], "told once");
+}
+
 /// A turn whose claim another replica took over leaves the ending, whatever
 /// it is, to that replica: this one tells no one and records nothing.
 #[tokio::test]
@@ -147,9 +163,9 @@ async fn a_lost_claim_leaves_the_ending_to_the_new_owner() {
 }
 
 /// A push-config store that cannot be read while `down` is set.
-struct Unreadable(
-    crate::push::InMemoryPushConfigStore,
-    std::sync::atomic::AtomicBool,
+pub(super) struct Unreadable(
+    pub(super) crate::push::InMemoryPushConfigStore,
+    pub(super) std::sync::atomic::AtomicBool,
 );
 
 impl crate::push::PushConfigStore for Unreadable {
@@ -252,6 +268,33 @@ async fn an_ending_durably_queued_is_logged_and_nothing_is_owed() {
     let ((), owed) = crate::handler::event_processing::owing_ending(run.close_out()).await;
     assert!(!owed);
     assert_eq!(f.logged().await, vec![(1, Some(TaskState::Canceled))]);
+}
+
+/// `supersede`, outside `Ending` (ADR 0037 decision 12), keeps its recovery
+/// rule: a turn's terminal event the store refuses over another writer's
+/// ending adopts that ending, and when its recording is not durable (the
+/// configs unread) the ending is left owed and out of the log, for the
+/// reaper, as `Ending::tell` leaves one.
+#[tokio::test]
+async fn a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed() {
+    let configs = std::sync::Arc::new(Unreadable(
+        crate::push::InMemoryPushConfigStore::new(),
+        std::sync::atomic::AtomicBool::new(true),
+    ));
+    let f = super::tests::Fixture::with_outbox(TaskState::Canceled, configs).await;
+    let id = TaskId::new("t");
+    let mut run = f.processor(&id);
+    let ((), owed) = Box::pin(crate::handler::event_processing::owing_ending(async {
+        run.handle(Ok(status(1, TaskState::Completed))).await;
+        run.close_out().await;
+    }))
+    .await;
+    assert!(owed, "the adopted ending was not durably queued");
+    assert_eq!(
+        f.logged().await,
+        vec![],
+        "nor logged with its webhooks not told"
+    );
 }
 
 /// An ending the log refused is owed too, whoever appended it.

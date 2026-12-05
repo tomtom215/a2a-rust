@@ -26,8 +26,8 @@ use pin_project_lite::pin_project;
 use tokio::net::TcpStream;
 use tower_service::Service;
 
-use super::proxy::{intercept, unsupported};
 use super::resolver::Tcp;
+use a2a_protocol_net::proxy::{intercept, unsupported};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 

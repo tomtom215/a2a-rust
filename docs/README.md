@@ -18,6 +18,7 @@ is on docs.rs.
 |---|---|
 | [compliance/spec-ledger.md](compliance/spec-ledger.md) | Every keyword requirement of A2A v1.0.1, its status and the evidence for it; `scripts/check_spec_ledger.py` keeps it complete. The live record of spec compliance |
 | [compliance/rfc-ledger.md](compliance/rfc-ledger.md) | Every MUST, SHOULD and MAY of RFC 7515 (JWS), RFC 7519 (JWT) and RFC 8725 (JWT best practice), what the code does about it and which test says so; `scripts/check_rfc_ledger.py` keeps it complete. The open and decided rows are listed there; the full table is `rfc-ledger.json` |
+| [backlog/register.json](backlog/register.json) | What is open, one row per id, with its status, evidence and what closed it; checked by `scripts/check_backlog.py`, and ROADMAP's *After 0.16.0* block is generated from it (FND-05) |
 | [compliance/audit-register.md](compliance/audit-register.md) | Each audit finding against the spec or the code, the recommendation, and its status |
 | [official-tck-findings.md](official-tck-findings.md) | Results against the A2A project's own conformance suite, requirement by requirement, with each dated measurement and every baselined failure's evidence |
 | [compliance/control-map.md](compliance/control-map.md) | EU AI Act, Cyber Resilience Act, GDPR, OWASP agentic Top 10 and ISO/IEC 42001 provisions: what the SDK provides toward each, the test that proves it, and what is left to you |
@@ -32,7 +33,7 @@ The complete index, one line per record, is [`book/src/reference/adrs.md`](../bo
 
 ## Audits, measurements and design notes
 
-- [adopter-audit-2026-09-22.md](adopter-audit-2026-09-22.md) — using this SDK as a coordinator: seventy findings across every crate, which are fixed, and what is still open
+- [adopter-audit-2026-09-22.md](adopter-audit-2026-09-22.md) — using this SDK as a coordinator: seventy findings across every crate (frozen 2026-11-29; its open rows' status is in the register)
 - [swarm-scale-findings.md](swarm-scale-findings.md) — measured behaviour at a thousand agents sharing one task, and why the shard key has to be the context
 - [swarm-orchestration.md](swarm-orchestration.md) — what a swarm needs from this layer, what `examples/swarm` measured (cancellation does not cascade), and the order to close the gaps
 - [upstream/](upstream/) — reports and drafts for projects this one depends on or interoperates with; its README gives each one's status

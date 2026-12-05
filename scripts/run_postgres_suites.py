@@ -9,7 +9,15 @@ its suites by hand, and on 2026-10-28 ten test binaries and four library
 modules with PostgreSQL cases were in no workflow at all, among them the
 regression test for the transient-write retry. This finds them instead: every
 test target and library module that reads `A2A_TEST_POSTGRES_URL`, run with
-`--ignored`, each required to run at least one test.
+`--ignored`.
+
+What must run is listed before the run, by the test binaries themselves
+(`--ignored --list`): every test identity each target and module holds. After
+the run each listed identity must have passed. Until 2026-12-02 (R-033) the
+runner required only one test per target or module, so a target that lost all
+but one of its cases still passed; and an empty plan ran nothing and exited 0.
+Now an empty plan, a target or module that lists no test, and a listed test
+that did not run are each a failure.
 
 Suites a CI step runs by name with flags of their own (a thread limit, a
 count it asserts, a feature) are in `NAMED_ELSEWHERE`, which says where;
@@ -18,9 +26,10 @@ so the list cannot quietly go stale.
 
 Usage
 -----
-    python3 scripts/run_postgres_suites.py           # run (needs the URL)
-    python3 scripts/run_postgres_suites.py --plan    # print what would run
-    python3 scripts/run_postgres_suites.py --check   # NAMED_ELSEWHERE is current
+    python3 scripts/run_postgres_suites.py             # run (needs the URL)
+    python3 scripts/run_postgres_suites.py --plan      # print what would run
+    python3 scripts/run_postgres_suites.py --check     # NAMED_ELSEWHERE is current
+    python3 scripts/run_postgres_suites.py --self-test # the rules, on fixtures
 
 Exit codes: 0 clean, 1 a suite failed or ran no test (or a stale entry), 2
 the environment is not set up.
@@ -62,8 +71,11 @@ NOT_IN_CI = {
 }
 
 
+CRATE_DIR = ROOT / "crates" / CRATE
+
+
 def crate_dir() -> pathlib.Path:
-    return ROOT / "crates" / CRATE
+    return CRATE_DIR
 
 
 def test_targets() -> list[str]:
@@ -78,17 +90,47 @@ def test_targets() -> list[str]:
     return sorted(found)
 
 
+PATH_MOD = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
+
+
+def module_of(src: pathlib.Path, path: pathlib.Path) -> list[str]:
+    """The module path a file's own place in the tree gives it."""
+    parts = list(path.relative_to(src).with_suffix("").parts)
+    if parts[-1] == "mod":
+        parts.pop()
+    return parts
+
+
 def lib_modules() -> list[str]:
-    """Library module paths (`a::b::c`) whose file reads the URL."""
+    """Library module paths (`a::b::c`) whose file reads the URL. A file
+    included with `#[path = "file.rs"] mod name;` is the module `name` of
+    the file that includes it, not the module its file name says: the
+    filter for `store::task_store::parked_tests` matched nothing, the test
+    module being `store::task_store::parked::tests` (2026-11-29)."""
     src = crate_dir() / "src"
+    # Which file includes each file, under which name. The includer's own
+    # module is resolved the same way, so a file included from a file that
+    # was itself included is under the includer's module, not the one its
+    # file name says: `durable_stores.rs`, included by
+    # `processor_reserve_tests.rs`, itself `processor::reserve_tests`, read as
+    # `processor_reserve_tests::durable_stores` and matched nothing (CI on
+    # 6982f4f6, 2026-12-04).
+    parent: dict[pathlib.Path, tuple[pathlib.Path, str]] = {}
+    for path in src.rglob("*.rs"):
+        for target, name in PATH_MOD.findall(path.read_text(encoding="utf-8")):
+            parent[(path.parent / target).resolve()] = (path.resolve(), name)
+
+    def module(path: pathlib.Path, seen: frozenset = frozenset()) -> list[str]:
+        if path in parent and path not in seen:
+            includer, name = parent[path]
+            return module(includer, seen | {path}) + [name]
+        return module_of(src, path)
+
     found = set()
     for path in src.rglob("*.rs"):
         if URL_ENV not in path.read_text(encoding="utf-8"):
             continue
-        parts = list(path.relative_to(src).with_suffix("").parts)
-        if parts[-1] == "mod":
-            parts.pop()
-        found.add("::".join(parts))
+        found.add("::".join(module(path.resolve())))
     return sorted(found)
 
 
@@ -133,56 +175,217 @@ def run_cargo(args: list[str]) -> tuple[int, str]:
     return done.returncode, out
 
 
-def per_binary_counts(out: str) -> dict[str, int]:
-    """Tests run per `--test` target, from cargo's `Running tests/x.rs` lines."""
-    counts, current = {}, None
+RUNNING = re.compile(r"\s*Running (?:unittests )?(?:tests/([^/\s]+?)(?:\.rs|/main\.rs)|(src/lib\.rs)) \(")
+
+
+def per_binary(out: str, pattern: re.Pattern) -> dict[str, dict[str, str]]:
+    """`{binary: {test: what}}` from one cargo stream: cargo names each binary
+    (`Running tests/x.rs (...)`, `Running src/lib.rs (...)`, the library is
+    `lib`) and libtest reports under it."""
+    found: dict[str, dict[str, str]] = {}
+    current = None
     for line in out.splitlines():
-        m = re.match(r"\s*Running tests/([^/\s]+?)(?:\.rs|/main\.rs) \(", line)
+        m = RUNNING.match(line)
         if m:
-            current = m.group(1)
+            current = m.group(1) or "lib"
+            found.setdefault(current, {})
             continue
-        m = re.match(r"test result: \w+\. (\d+) passed; (\d+) failed", line)
+        m = pattern.match(line)
         if m and current:
-            counts[current] = counts.get(current, 0) + int(m.group(1)) + int(m.group(2))
-            current = None
-    return counts
+            found[current][m.group(1)] = m.group(2)
+    return found
+
+
+LISTED = re.compile(r"^(\S+): (test)$")
+EXECUTED = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\b")
+
+
+def required(listing: str, tests: list[str], libs: list[str]) -> dict[str, set[str]]:
+    """Each target's and module's listed test identities: what must run."""
+    listed = {b: set(names) for b, names in per_binary(listing, LISTED).items()}
+    out = {f"test:{t}": listed.get(t, set()) for t in tests}
+    for m in libs:
+        out[f"lib:{m}"] = {n for n in listed.get("lib", set()) if n.startswith(m + "::")}
+    return out
+
+
+def verify(need: dict[str, set[str]], run_out: str) -> list[str]:
+    """Problems: an empty plan, a target or module listing no test, a listed
+    test that did not pass."""
+    if not need:
+        return ["the plan is empty: no test target or library module reads "
+                f"{URL_ENV}, so nothing would run against the database"]
+    done = per_binary(run_out, EXECUTED)
+    problems = []
+    for key, names in sorted(need.items()):
+        if not names:
+            problems.append(f"{key} lists no ignored test: its cases are no longer #[ignore]d "
+                            "behind the URL, or it was renamed")
+            continue
+        got = done.get(key.split(":", 1)[1] if key.startswith("test:") else "lib", {})
+        missing = sorted(n for n in names if got.get(n) != "ok")
+        print(f"  {key}: {len(names) - len(missing)} of {len(names)} listed test(s) passed")
+        for n in missing:
+            problems.append(f"{key}: {n} {'did not run' if n not in got else got[n]}")
+    return problems
 
 
 def run() -> int:
     if not os.environ.get(URL_ENV):
         print(f"{URL_ENV} is not set: there is no database to run against")
         return 2
+    # A server that offers TLS is refused by a test's own connection
+    # (`statement_count`), and CI's service offers none: plain, unless the
+    # caller chose otherwise.
+    os.environ.setdefault("PGSSLMODE", "disable")
     tests, libs = plan()
-    failed = []
-    if tests:
-        args = [a for t in tests for a in ("--test", t)]
-        code, out = run_cargo([*args, "--", "--ignored"])
-        if code != 0:
-            failed.append("a test target failed (output above)")
-        counts = per_binary_counts(out)
-        for t in tests:
-            n = counts.get(t, 0)
-            print(f"  {t}: {n} test(s)")
-            if n == 0:
-                failed.append(f"test target {t} ran no test: its cases are no longer "
-                              "#[ignore]d behind the URL, or the target was renamed")
-    if libs:
-        code, out = run_cargo(["--lib", "--", "--ignored", *libs])
-        if code != 0:
-            failed.append("a library module failed (output above)")
-        for m in libs:
-            n = len(re.findall(rf"^test {re.escape(m)}::\S+ \.\.\. ", out, re.M))
-            print(f"  {m}: {n} test(s)")
-            if n == 0:
-                failed.append(f"library module {m} ran no test")
-    if failed:
-        print("\n".join(failed))
+    if not tests and not libs:
+        print("\n".join(verify({}, "")))
         return 1
-    print(f"run_postgres_suites: {len(tests)} test target(s), {len(libs)} library module(s)")
+    # One build serves the listing and both runs: the same targets, flags
+    # and features each time. The library runs on its own because its module
+    # filters would filter the test targets too.
+    test_args = [a for t in tests for a in ("--test", t)]
+    targets = test_args + (["--lib"] if libs else [])
+    code, listing = run_cargo([*targets, "--", "--ignored", "--list", "--format", "terse"])
+    if code != 0:
+        print("listing the tests failed (output above)")
+        return 1
+    need = required(listing, tests, libs)
+    out, failed = "", False
+    for args in ([*test_args, "--", "--ignored"] if tests else None,
+                 ["--lib", "--", "--ignored", *libs] if libs else None):
+        if args:
+            code, text = run_cargo(args)
+            out, failed = out + text, failed or code != 0
+    problems = verify(need, out)
+    if failed:
+        problems.insert(0, "a test failed (output above)")
+    if problems:
+        print("\n".join(problems))
+        return 1
+    # A nested module's tests are also its parent's: count each once.
+    distinct = {(k if k.startswith("test:") else "lib", n) for k, names in need.items() for n in names}
+    print(f"run_postgres_suites: {len(tests)} test target(s), {len(libs)} library module(s), "
+          f"{len(distinct)} distinct listed test(s), each passed")
     return 0
 
 
+LISTING = """\
+   Running tests/retried_statements.rs (target/debug/deps/retried_statements-1)
+a: test
+b: test
+   Running tests/statement_count/main.rs (target/debug/deps/statement_count-2)
+   Running unittests src/lib.rs (target/debug/deps/a2a_protocol_server-3)
+store::pg_retry::tests::x: test
+store::pg_retry::tests::y: test
+store::other::tests::z: test
+"""
+
+
+def ran(*rows: tuple[str, str, str]) -> str:
+    out, last = [], None
+    for binary, name, what in rows:
+        if binary != last:
+            out.append("   Running unittests src/lib.rs (x)" if binary == "lib" else f"   Running tests/{binary}.rs (x)")
+            last = binary
+        out.append(f"test {name} ... {what}")
+    return "\n".join(out)
+
+
+ALL_OK = [("retried_statements", "a", "ok"), ("retried_statements", "b", "ok"),
+          ("lib", "store::pg_retry::tests::x", "ok"), ("lib", "store::pg_retry::tests::y", "ok")]
+
+
+def self_test() -> int:
+    import contextlib
+    import io
+    import tempfile
+    global ROOT, CRATE_DIR, NAMED_ELSEWHERE, NOT_IN_CI, plan, run_cargo
+    failures = []
+
+    def problems(need, out):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return verify(need, out)
+
+    need = required(LISTING, ["retried_statements", "statement_count"], ["store::pg_retry::tests"])
+    if need != {"test:retried_statements": {"a", "b"}, "test:statement_count": set(),
+                "lib:store::pg_retry::tests": {"store::pg_retry::tests::x", "store::pg_retry::tests::y"}}:
+        failures.append(f"the listing read as {need}")
+    one = {"test:retried_statements": {"a", "b"}, "lib:store::pg_retry::tests":
+           {"store::pg_retry::tests::x", "store::pg_retry::tests::y"}}
+    cases = [
+        ("every listed test passed", one, ran(*ALL_OK), []),
+        ("the empty plan", {}, "", ["the plan is empty"]),
+        ("one of two listed tests did not run", one, ran(*ALL_OK[:1], *ALL_OK[2:]),
+         ["test:retried_statements: b did not run"]),
+        ("a listed test failed", one, ran(ALL_OK[0], ("retried_statements", "b", "FAILED"), *ALL_OK[2:]),
+         ["test:retried_statements: b FAILED"]),
+        ("a listed test reported ignored", one, ran(*ALL_OK[:3], ("lib", "store::pg_retry::tests::y", "ignored")),
+         ["lib:store::pg_retry::tests: store::pg_retry::tests::y ignored"]),
+        ("a target or helper module that lists no test", {"test:statement_count": set(), **one},
+         ran(*ALL_OK), ["test:statement_count lists no ignored test"]),
+        ("a passing name under another binary does not count", {"test:retried_statements": {"a"}},
+         ran(("lib", "a", "ok")), ["test:retried_statements: a did not run"]),
+    ]
+    for label, need, out, want in cases:
+        got = problems(need, out)
+        if len(got) != len(want) or not all(g.startswith(w) for g, w in zip(got, want)):
+            failures.append(f"{label}: {got}")
+    saved = (ROOT, CRATE_DIR, dict(NAMED_ELSEWHERE), dict(NOT_IN_CI), plan, run_cargo, os.environ.get(URL_ENV))
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            ROOT = pathlib.Path(t)
+            CRATE_DIR = ROOT / "crates" / CRATE
+            (CRATE_DIR / "src" / "store").mkdir(parents=True)
+            (CRATE_DIR / "tests" / "suite").mkdir(parents=True)
+            (CRATE_DIR / "src" / "store" / "mod.rs").write_text('#[cfg(test)]\n#[path = "parked_tests.rs"]\nmod tests;\n')
+            (CRATE_DIR / "src" / "store" / "parked_tests.rs").write_text(f'std::env::var("{URL_ENV}");\n')
+            (CRATE_DIR / "src" / "helper.rs").write_text(f'// opens {URL_ENV}\n')
+            # A file included from a file that is itself included.
+            (CRATE_DIR / "src" / "run.rs").write_text('#[path = "run_tests.rs"]\nmod tests;\n')
+            (CRATE_DIR / "src" / "run_tests").mkdir()
+            (CRATE_DIR / "src" / "run_tests.rs").write_text('#[path = "run_tests/stores.rs"]\nmod stores;\n')
+            (CRATE_DIR / "src" / "run_tests" / "stores.rs").write_text(f'// {URL_ENV}\n')
+            (CRATE_DIR / "tests" / "suite" / "main.rs").write_text(f'// {URL_ENV}\n')
+            (CRATE_DIR / "tests" / "flat.rs").write_text(f'// {URL_ENV}\n')
+            (ROOT / ".github" / "workflows").mkdir(parents=True)
+            (ROOT / ".github" / "workflows" / "ci.yml").write_text("run: cargo test --test flat\n")
+            NAMED_ELSEWHERE, NOT_IN_CI = {"test:flat": ".github/workflows/ci.yml"}, {}
+            if (test_targets(), lib_modules()) != (["flat", "suite"], ["helper", "run::tests::stores", "store::tests"]):
+                failures.append(f"nested #[path] and directory targets: {test_targets()}, {lib_modules()}")
+            with contextlib.redirect_stdout(io.StringIO()):
+                if check() != 0:
+                    failures.append("a current NAMED_ELSEWHERE entry failed --check")
+                (ROOT / ".github" / "workflows" / "ci.yml").write_text("run: cargo test --test other\n")
+                if check() != 1:
+                    failures.append("a NAMED_ELSEWHERE entry its workflow no longer names passed --check")
+
+            def never(*_a, **_k):
+                raise AssertionError("ran cargo")
+            plan, run_cargo = (lambda: ([], [])), never
+            for url, want in (("", 2), ("postgres://fixture.invalid/x", 1)):
+                os.environ[URL_ENV] = url
+                with contextlib.redirect_stdout(io.StringIO()):
+                    got = run()
+                if got != want:
+                    failures.append(f"an empty plan with URL {url!r} exited {got}, want {want} (R-033)")
+    finally:
+        ROOT, CRATE_DIR, NAMED_ELSEWHERE, NOT_IN_CI, plan, run_cargo, url = saved
+        if url is None:
+            os.environ.pop(URL_ENV, None)
+        else:
+            os.environ[URL_ENV] = url
+    for f in failures:
+        print(f"run_postgres_suites self-test FAIL: {f}")
+    total = 1 + len(cases) + 3 + 2
+    print(f"run_postgres_suites self-test: {total - len(failures)} of {total} passed")
+    return 1 if failures else 0
+
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv[1:]:
+        sys.exit(self_test())
     if "--check" in sys.argv[1:]:
         sys.exit(check())
     if "--plan" in sys.argv[1:]:

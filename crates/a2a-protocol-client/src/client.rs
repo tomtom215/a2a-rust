@@ -166,6 +166,13 @@ impl A2aClient {
         self
     }
 
+    /// Which refusals this client takes as proof that a request was not
+    /// accepted ([`ClientConfig::refusal_trust`]).
+    #[must_use]
+    pub const fn refusal_trust(&self) -> crate::RefusalTrust {
+        self.config.refusal_trust
+    }
+
     /// Whether the agent is known to honour an idempotency key
     /// (`a2a_protocol_types::idempotency`): its card advertised the
     /// extension ([`ClientBuilder::from_card`]), or the builder was told so

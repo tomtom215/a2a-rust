@@ -191,8 +191,8 @@ impl TerminalTracking {
     }
 
     /// Runs `executor`'s `cancel` hook through this writer, then writes the
-    /// `Canceled` status itself when the hook returned without a terminal
-    /// state.
+    /// `Canceled` status itself when no terminal state was written, after a
+    /// failed hook too: the token has fired ([`AgentExecutor::cancel`], R-011).
     ///
     /// The default hook writes it. One overridden to release what the task
     /// holds, as the trait invites, may write nothing, and the task's open
@@ -200,17 +200,17 @@ impl TerminalTracking {
     ///
     /// # Errors
     ///
-    /// The hook's own error; nothing is written after it.
+    /// The hook's own error, once `Canceled` is written.
     pub async fn cancel_with(
         &self,
         executor: &dyn AgentExecutor,
         ctx: &RequestContext,
     ) -> A2aResult<()> {
-        executor.cancel(ctx, self).await?;
+        let hooked = executor.cancel(ctx, self).await;
         if !self.terminal_written() {
             crate::executor::write_canceled(ctx, self).await;
         }
-        Ok(())
+        hooked
     }
 }
 

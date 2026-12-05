@@ -19,14 +19,29 @@ use tokio::sync::RwLock;
 pub trait PushConfigStore: Send + Sync + 'static {
     /// Whether this store keeps its state in this process alone.
     ///
-    /// The default is `false`: a store this crate cannot see into (yours, over
-    /// Redis, say) is taken to be shared. The in-memory ones answer `true`.
-    /// [`Profile::Production`](crate::profile::Profile::Production) reads it:
-    /// on a task store that is shared between processes, a store that only this
-    /// process can see makes the fleet behave as if it had no store
-    /// (audit E-F13).
+    /// The default is `false`, which says only that the store does not know
+    /// itself to be process-local, not that its state is shared (ENG-02). The
+    /// in-memory ones answer `true`.
+    /// [`Profile::Production`](crate::profile::Profile::Production) reads
+    /// [`durability`](Self::durability), which a store whose state every
+    /// replica reads answers `Persistent`: on a task store that is shared
+    /// between processes, a store that only this process can see makes the
+    /// fleet behave as if it had no store (audit E-F13).
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// Stores (creates or updates) a push notification config.
@@ -556,6 +571,19 @@ mod tests {
             result.is_ok(),
             "overwriting an existing config should not count toward the limit"
         );
+        // The overwrite replaced the value; it did not add a second config.
+        let stored = store.get("task-1", "c1").await.unwrap().expect("c1 kept");
+        assert_eq!(stored.url, "https://b.com");
+        assert_eq!(store.list("task-1").await.unwrap().len(), 1);
+        // The limit still holds for a new id.
+        let err = store
+            .set(make_config("task-1", Some("c2"), "https://c.com"))
+            .await
+            .expect_err("a new id is still refused at the per-task limit");
+        assert!(
+            format!("{err}").contains("push config limit exceeded"),
+            "got: {err}"
+        );
     }
 
     #[tokio::test]
@@ -598,6 +626,19 @@ mod tests {
         assert!(
             result.is_ok(),
             "overwriting should not count toward global limit"
+        );
+        // The overwrite replaced the value; it did not add a second config.
+        let stored = store.get("t1", "c1").await.unwrap().expect("c1 kept");
+        assert_eq!(stored.url, "https://b.com");
+        assert_eq!(store.count().await.unwrap(), Some(1));
+        // The limit still holds for a new id, on any task.
+        let err = store
+            .set(make_config("t2", Some("c2"), "https://c.com"))
+            .await
+            .expect_err("a new id is still refused at the global limit");
+        assert!(
+            format!("{err}").contains("global push config limit exceeded"),
+            "got: {err}"
         );
     }
 

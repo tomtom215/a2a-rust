@@ -103,15 +103,7 @@ async fn executor_timeout() {
                 "should be failed due to timeout"
             );
         }
-        Err(e) => {
-            // Also acceptable — verify it's a failure-related error
-            assert!(
-                format!("{e:?}").contains("timeout")
-                    || format!("{e:?}").contains("Timeout")
-                    || format!("{e:?}").contains("Internal"),
-                "expected timeout-related error, got: {e:?}"
-            );
-        }
-        _ => panic!("unexpected result"),
+        // The blocking caller gets the task back Failed, not an error.
+        other => panic!("expected the task, Failed, from a timeout; got {other:?}"),
     }
 }

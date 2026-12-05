@@ -466,5 +466,7 @@ impl AgentCard {
     }
 }
 
+mod bearer;
+
 #[cfg(test)]
 mod tests;

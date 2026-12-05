@@ -23,9 +23,10 @@ fn utf8_bom_at_start_is_handled() {
     let mut input = vec![0xEF, 0xBB, 0xBF];
     input.extend_from_slice(b"data: hello\n\n");
     let frames = parse_all(&input);
-    // The BOM may appear in the data or be stripped; either way, parser
-    // should not crash or produce garbage.
+    // WHATWG HTML §9.2.6: one leading U+FEFF at the start of the stream is
+    // stripped, so the first line is the `data` field, not "\u{feff}data".
     assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].data, "hello");
 }
 
 #[test]
@@ -35,9 +36,8 @@ fn data_with_embedded_json_newlines() {
                    data: \"value\"}\n\n";
     let frames = parse_all(input);
     assert_eq!(frames.len(), 1);
-    // Multi-line data should be joined with \n
-    assert!(frames[0].data.contains("key"));
-    assert!(frames[0].data.contains("value"));
+    // Multi-line data is joined with exactly one \n, no trailing newline.
+    assert_eq!(frames[0].data, "{\"key\":\n\"value\"}");
 }
 
 #[test]
@@ -68,8 +68,13 @@ fn empty_data_field() {
 fn data_with_no_space_after_colon() {
     let frames = parse_all(b"data:nospace\n\n");
     assert_eq!(frames.len(), 1);
-    // Per SSE spec, first space after colon is optional
-    assert!(frames[0].data == "nospace" || frames[0].data == " nospace");
+    // Per SSE spec, the value starts right after the colon; with no space
+    // there is nothing to strip.
+    assert_eq!(frames[0].data, "nospace");
+    // Only one leading space is stripped: a second one is data.
+    let frames = parse_all(b"data:  two\n\n");
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].data, " two");
 }
 
 #[test]
@@ -135,8 +140,9 @@ fn field_name_only_no_colon() {
     let frames = parse_all(b"data\ndata: real\n\n");
     assert_eq!(frames.len(), 1);
     // "data" with no colon should be treated as data field with empty value.
-    // Combined with the second line, we expect two data lines joined by \n.
-    assert!(frames[0].data.contains("real"));
+    // Combined with the second line, we expect two data lines joined by \n:
+    // an empty one, then "real".
+    assert_eq!(frames[0].data, "\nreal");
 }
 
 #[test]
@@ -322,16 +328,18 @@ fn connection_drop_mid_frame_no_panic() {
 }
 
 #[test]
-fn id_with_null_byte_clears_last_id() {
+fn id_with_null_byte_is_ignored() {
     let mut p = SseParser::new();
     p.feed(b"id: abc\ndata: first\n\n");
     let f1 = p.next_frame().unwrap().unwrap();
     assert_eq!(f1.id.as_deref(), Some("abc"));
 
-    // id with null byte should clear the id per spec
+    // WHATWG HTML §9.2.6: an `id` whose value holds a NUL is ignored, and the
+    // last event ID stays. Until 2026-11-29 this asserted it was cleared;
+    // the maintainer approved the spec's behaviour (AA22-C20).
     p.feed(b"id: \0\ndata: second\n\n");
     let f2 = p.next_frame().unwrap().unwrap();
-    assert!(f2.id.is_none(), "id with null byte should clear last id");
+    assert_eq!(f2.id.as_deref(), Some("abc"), "id with a NUL is ignored");
 }
 
 #[test]

@@ -27,6 +27,9 @@ pub struct ExecutorTurn {
     /// cancelled, so an executor that returns on the token sees it, and its
     /// task is ended `Failed`, failure class `transient`, never `Canceled`.
     pub(crate) lapsed: std::sync::atomic::AtomicBool,
+    /// Another replica took the turn's claim over (`claims::renewal`): the
+    /// task is that replica's now.
+    claim_lost: std::sync::atomic::AtomicBool,
     /// The turn's lease was not renewed in time (`handler::lease`). Set with
     /// [`halted`](Self::halted), which stops the turn; this says why.
     lease_lapsed: std::sync::atomic::AtomicBool,
@@ -127,6 +130,20 @@ impl ExecutorTurn {
     /// Whether this replica gave up the turn's claim.
     pub(crate) fn is_lapsed(&self) -> bool {
         self.lapsed.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Marks the turn's claim as taken over by another replica; the caller
+    /// cancels its token next.
+    pub(crate) fn lose_claim(&self) {
+        self.claim_lost
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether this turn still owns its task: its claim neither lapsed nor
+    /// was taken over. A turn that does not may share its task's keys (its
+    /// lease) with the turn that took the task over (ENG07-D8).
+    pub(crate) fn owns_task(&self) -> bool {
+        !self.is_lapsed() && !self.claim_lost.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

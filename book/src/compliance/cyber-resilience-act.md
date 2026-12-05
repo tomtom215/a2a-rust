@@ -80,7 +80,7 @@ lists them.
 
 | Property | Map status | What the SDK carries, and what is left |
 |---|---|---|
-| (a) No known exploitable vulnerabilities | Partial | `cargo-deny` and OSV-Scanner, so no published manifest admits a dependency version with a RustSec advisory, other than the waived RUSTSEC-2026-0459 (`libsqlite3-sys`, through the server's `sqlite` feature). The one advisory in the crates themselves is not in RustSec or OSV (below) |
+| (a) No known exploitable vulnerabilities | Partial | `cargo-deny` and OSV-Scanner, so no published manifest admits a dependency version with a RustSec advisory, other than RUSTSEC-2026-0459 (`libsqlite3-sys` 0.35), waived in the SLIMRPC binding alone, which has never been published and whose publishing step refuses it until it is fixed or an evidence-based acceptance is recorded (the server's `sqlite` feature requires 0.39 or later, outside it). The one advisory in the crates themselves is not in RustSec or OSV (below) |
 | (b) Secure by default | Partial | TLS through rustls is on by default in the client; the server refuses a card whose security requirements no interceptor checks, caps bodies at 4 MiB and streams at 1,024, and refuses a tenant its stores cannot isolate. An agent whose card declares no security requirement serves every caller, and the server's own TLS is off until enabled |
 | (c) Security updates | Yours | A fix ships as a patch release of the current minor line. A library has no update channel of its own |
 | (d) Access control | Partial | API key (constant-time), bearer, JWT (fixed algorithm list; `alg: none` and algorithm confusion refused; HS256 secrets of at least 32 bytes) or client certificate; a per-task authorizer. None applies until you install it |

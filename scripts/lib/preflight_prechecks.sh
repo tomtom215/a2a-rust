@@ -45,9 +45,88 @@
 ADVISE_GB_full=24
 ADVISE_GB_default=10
 ADVISE_GB_fmt=0
+ADVISE_GB_quick=0
 FLOOR_GB_full=8
 FLOOR_GB_default=4
 FLOOR_GB_fmt=0
+FLOOR_GB_quick=0
+
+# The toolchain CI lints with is the one `.github/ci-stable.txt` names
+# (FND-06, DEC-05). A lint's verdict is its version's: this container's
+# `stable` was 1.97.0 while CI's was 1.100.0, and their clippy disagreed (the
+# handoff's *Environment facts*, 2026-11).
+#
+# The pin is read from the tree being checked ($REPO_ROOT: the pre-commit
+# hook's snapshot of the index, not the working tree), and the run selects
+# it: with RUSTUP_TOOLCHAIN unset, rustup's toolchain of that name, if it is
+# installed with the components this tier runs (rustfmt; clippy too past the
+# quick tier). Nothing is installed: a missing toolchain or component is
+# refused with the command that installs it. Until 2026-12-02 (R-029) the run
+# refused whatever `rustc` the shell had, and the hook set RUSTUP_TOOLCHAIN
+# from the working tree's pin, which a staged change to the pin contradicts.
+#
+# A RUSTUP_TOOLCHAIN the caller set to another toolchain (the MSRV, a
+# nightly) is refused too, unless PREFLIGHT_ANY_TOOLCHAIN=1 says to run
+# anyway; then the verdict records the run as off the pin
+# (PREFLIGHT_TOOLCHAIN_PINNED=0), not canonical evidence.
+toolchain_components() {
+    case "$TIER" in
+        fmt|quick) echo rustfmt ;;
+        *) echo rustfmt clippy ;;
+    esac
+}
+
+check_toolchain() {
+    local pin_file="$REPO_ROOT/.github/ci-stable.txt" pin have missing c installed
+    pin=$(tr -d '[:space:]' <"$pin_file" 2>/dev/null || true)
+    if [ -z "$pin" ]; then
+        printf 'preflight: %s is missing or empty; it names the toolchain CI lints with\n' \
+            "${pin_file#"$REPO_ROOT"/}" >&2
+        exit 2
+    fi
+    PREFLIGHT_TOOLCHAIN_PIN=$pin
+    if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && command -v rustup >/dev/null 2>&1; then
+        if ! rustup toolchain list 2>/dev/null | awk '{print $1}' | grep -qxE "${pin//./\\.}(-.*)?"; then
+            printf 'preflight: CI lints with %s (.github/ci-stable.txt), which rustup does not have.\n' "$pin" >&2
+            printf '  Install it: rustup toolchain install %s --profile minimal -c %s\n' \
+                "$pin" "$(toolchain_components | sed 's/ / -c /g')" >&2
+            exit 2
+        fi
+        installed=$(rustup component list --toolchain "$pin" --installed 2>/dev/null || true)
+        missing=""
+        for c in $(toolchain_components); do
+            grep -q "^$c" <<<"$installed" || missing="$missing $c"
+        done
+        if [ -n "$missing" ]; then
+            printf 'preflight: toolchain %s lacks%s, which the %s tier runs.\n' "$pin" "$missing" "$TIER" >&2
+            printf '  Install: rustup component add --toolchain %s%s\n' "$pin" "$missing" >&2
+            exit 2
+        fi
+        export RUSTUP_TOOLCHAIN=$pin
+    fi
+    have=$(rustc -V 2>/dev/null | awk '{print $2}')
+    PREFLIGHT_TOOLCHAIN_RUSTC=${have:-not found}
+    if [ "$have" = "$pin" ]; then
+        PREFLIGHT_TOOLCHAIN_PINNED=1
+        return 0
+    fi
+    PREFLIGHT_TOOLCHAIN_PINNED=0
+    if [ "${PREFLIGHT_ANY_TOOLCHAIN:-0}" = 1 ]; then
+        printf '\033[33mpreflight: rustc is %s and CI lints with %s; running anyway, off the pin (PREFLIGHT_ANY_TOOLCHAIN=1):\n' \
+            "${have:-not found}" "$pin" >&2
+        printf '           a lint that passes here may fail in CI, and the reverse; the verdict says so.\033[0m\n' >&2
+        return 0
+    fi
+    printf 'preflight: rustc is %s, and CI lints with %s (.github/ci-stable.txt).\n' "${have:-not found}" "$pin" >&2
+    if [ -n "${RUSTUP_TOOLCHAIN:-}" ]; then
+        printf '  RUSTUP_TOOLCHAIN=%s chose it; unset it and preflight selects %s.\n' "$RUSTUP_TOOLCHAIN" "$pin" >&2
+    else
+        printf '  Install rustup and run: rustup toolchain install %s --profile minimal -c %s\n' \
+            "$pin" "$(toolchain_components | sed 's/ / -c /g')" >&2
+    fi
+    printf '  or set PREFLIGHT_ANY_TOOLCHAIN=1 to run under %s anyway, off the pin.\n' "${have:-this toolchain}" >&2
+    exit 2
+}
 
 check_free_disk() {
     [ "$FORCE" -eq 1 ] && return 0
@@ -250,4 +329,26 @@ report_dirty_worktree() {
         "$(printf '%s\n' "$dirty" | grep -c .)" "$offenders" >&2
     printf '           refuse a dirty tree. Commit first, or expect that failure to be\n' >&2
     printf '           the working tree rather than the diff.\n' >&2
+}
+
+# Before a gate that builds: when free space has fallen below
+# PREFLIGHT_RECLAIM_BELOW_GB (15 by default), delete target/debug, so the
+# gate rebuilds rather than fails with "No space left on device". Each
+# feature set and toolchain the full tier builds adds its own artifacts; a
+# full run filled a 55 GB allowance twice on 2026-11-28 and its last gates
+# failed on the disk, not the code. Printed, so a slow gate says why.
+reclaim_before_gate() {
+    local cmd=$1 where avail_kb floor=${PREFLIGHT_RECLAIM_BELOW_GB:-15}
+    case "$cmd" in
+        cargo\ *) ;;
+        *) return 0 ;;
+    esac
+    where=${CARGO_TARGET_DIR:-$REPO_ROOT/target}
+    [ -d "$where/debug" ] || return 0
+    avail_kb=$(df -Pk "$where" 2>/dev/null | awk 'NR==2 {print $4}')
+    [ -n "$avail_kb" ] || return 0
+    [ $((avail_kb / 1024 / 1024)) -ge "$floor" ] && return 0
+    printf '  reclaiming: %s GB free, under %s GB; deleting %s/debug before this gate\n' \
+        "$((avail_kb / 1024 / 1024))" "$floor" "${where#"$REPO_ROOT"/}"
+    rm -rf "$where/debug"
 }

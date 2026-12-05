@@ -11,7 +11,7 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md). Each of these was a defect
 
 Write-up: [Bug 37](../../deployment/dogfooding-bugs/passes-7-10.md#bug-37-sse-parser-unbounded-error-queue-oom-risk).
 
-A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix caps the queue at 4096 frames (configurable via `with_max_queued_frames`), dropping the oldest when full.
+A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix bounds the queue in frames (`with_max_queued_frames`, at least one) and in the bytes of text its frames hold (`with_max_queued_bytes`). Since AA22-C20 a full queue drops nothing: parsing pauses, the input waits, and only input fed past what may wait while nothing is taken is discarded, reported as `SseParseError::Overflow`. (Until then the oldest frame was dropped when the queue was full.)
 
 ### Retry backoff can overflow to infinity (fixed)
 
@@ -56,6 +56,10 @@ The error body truncation helper sliced at a fixed byte offset (`body[..512]`). 
 Write-up: [Bug 45](../../deployment/dogfooding-bugs/passes-12-16.md#bug-45-sse-parser-line_buf-grows-without-bound).
 
 The SSE parser's internal line buffer grew without limit for lines without newlines. A malicious server sending a single very long line could cause OOM. It was first capped at 2× `max_event_size`, past which bytes were dropped silently; a line that outgrows `max_event_size` is now refused as soon as it does, with `SseParseError::EventTooLarge`, and none of the rest of it is buffered.
+
+### A stream's resume cursor passes an event it did not deliver (fixed)
+
+`EventStream::last_event_id` moved to a frame's `id:` before the frame was decoded, so a frame that failed to decode left the cursor on itself, and a resume from it never replayed that event. The cursor now moves only with an event delivered, or one of an unknown kind skipped; a frame returned as an error leaves it where it was (R-010). After a terminal event or an error frame, frames buffered behind it are no longer returned.
 
 ### REST path parameters are not percent-encoded (fixed)
 

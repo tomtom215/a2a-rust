@@ -51,7 +51,7 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
-use crate::handler::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::PushSender;
 use crate::store::tenant::TenantContext;

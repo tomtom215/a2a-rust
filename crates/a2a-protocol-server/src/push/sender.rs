@@ -150,7 +150,7 @@ pub trait PushSender: Send + Sync + 'static {
     /// Default: `None`, meaning "I cannot say". A `None` sender is never
     /// reported as truncated, because nothing is known to have been cut short.
     ///
-    /// [`HandlerLimits::push_delivery_timeout`]: crate::handler::HandlerLimits::push_delivery_timeout
+    /// [`HandlerLimits::push_delivery_timeout`]: crate::limits::HandlerLimits::push_delivery_timeout
     fn max_delivery_duration(&self) -> Option<std::time::Duration> {
         None
     }
@@ -162,7 +162,7 @@ pub trait PushSender: Send + Sync + 'static {
 /// [`HandlerLimits::push_delivery_timeout`]). It was 30 seconds until
 /// 2026-10-12, which left room for one attempt in three.
 ///
-/// [`HandlerLimits::push_delivery_timeout`]: crate::handler::HandlerLimits::push_delivery_timeout
+/// [`HandlerLimits::push_delivery_timeout`]: crate::limits::HandlerLimits::push_delivery_timeout
 const DEFAULT_PUSH_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Default bound on the SSRF pre-flight's DNS lookup. See
@@ -1109,7 +1109,7 @@ mod tests {
     /// real socket, the bound firing at 5.001s).
     #[test]
     fn the_default_schedule_starts_every_attempt_inside_the_default_bound() {
-        use crate::handler::HandlerLimits;
+        use crate::limits::HandlerLimits;
         use std::time::Duration;
 
         let ten = Duration::from_secs(10);

@@ -22,6 +22,18 @@
 //! cancelled — and every executor and background event processor is spawned
 //! on a tracker, so shutdown can *wait* for them rather than hope.
 
+/// What a send arriving after shutdown began is told.
+pub const SHUTTING_DOWN: &str =
+    "this server is shutting down and takes no new sends; send again (another replica answers)";
+
+/// What a blocking send is told when shutdown stops it after it was accepted,
+/// before its task's latest event was stored. Not [`SHUTTING_DOWN`]: the task
+/// exists, so this is a failure after acceptance, not a refusal before work,
+/// and sending again unread would start the work a second time.
+pub const SHUT_DOWN_AFTER_ACCEPTANCE: &str = "this server shut down after this send was \
+    accepted and before its task's latest event was stored: the task exists and did not \
+    complete here. Read the task before sending again; do not assume nothing was done";
+
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;

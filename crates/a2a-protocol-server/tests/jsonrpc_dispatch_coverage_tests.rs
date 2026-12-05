@@ -366,13 +366,18 @@ async fn invalid_json_body_returns_parse_error() {
 }
 
 #[tokio::test]
-async fn valid_json_but_invalid_rpc_returns_parse_error() {
+async fn valid_json_but_invalid_rpc_returns_invalid_request() {
     let addr = start_server(make_plain_dispatcher()).await;
-    // A valid JSON value but missing required JSON-RPC fields.
+    // A valid JSON value but missing required JSON-RPC fields: JSON-RPC 2.0
+    // answers Invalid Request (-32600), not Parse error (-32700), which is
+    // for a body that is not JSON at all.
     let (status, body, _) = post_jsonrpc(addr, r#"{"foo": "bar"}"#).await;
 
     assert_eq!(status, 200);
-    assert!(body.contains("Parse error") || body.contains("error"));
+    let v: serde_json::Value = serde_json::from_str(&body).expect("JSON-RPC error body");
+    assert_eq!(v["error"]["code"], -32600, "body: {body}");
+    assert!(v["id"].is_null(), "no id can be read back: {body}");
+    assert!(v.get("result").is_none(), "body: {body}");
 }
 
 // ── SendMessage dispatch (lines 253-258) ─────────────────────────────────────
@@ -396,13 +401,23 @@ async fn send_message_returns_completed_task() {
 
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
-    // The EchoExecutor writes events to the queue, which means on_send_message
-    // returns a Stream result. In non-streaming mode this hits the "unexpected
-    // stream response" error path (line 394), which is exactly what we want to cover.
-    assert!(
-        v.get("result").is_some() || v.get("error").is_some(),
-        "SendMessage should return a result or error"
-    );
+    // Non-streaming SendMessage waits for the executor and answers the task
+    // in its final state: the EchoExecutor completes it.
+    assert!(v.get("error").is_none(), "unexpected error: {resp}");
+    assert_eq!(v["id"], "send-1", "body: {resp}");
+    assert_completed_task(&v["result"], &resp);
+}
+
+/// Asserts that a SendMessage `result` is a task in the Completed state.
+fn assert_completed_task(result: &serde_json::Value, body: &str) {
+    let parsed: a2a_protocol_types::responses::SendMessageResponse =
+        serde_json::from_value(result.clone()).unwrap_or_else(|e| panic!("{e}: {body}"));
+    match parsed {
+        a2a_protocol_types::responses::SendMessageResponse::Task(task) => {
+            assert_eq!(task.status.state, TaskState::Completed, "body: {body}");
+        }
+        other => panic!("expected a task, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -445,7 +460,7 @@ async fn send_message_invalid_params_returns_error() {
 // ── SendMessage in batch (lines 253-258, error path) ─────────────────────────
 
 #[tokio::test]
-async fn send_message_in_batch_returns_result() {
+async fn send_message_in_batch_returns_completed_task() {
     let addr = start_server(make_plain_dispatcher()).await;
     let body = serde_json::json!([{
         "jsonrpc": "2.0",
@@ -465,11 +480,11 @@ async fn send_message_in_batch_returns_result() {
     let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
     let arr = v.as_array().unwrap();
     assert_eq!(arr.len(), 1);
-    // Should have a result (SendMessage in batch goes through dispatch_single_request).
-    assert!(
-        arr[0].get("result").is_some() || arr[0].get("error").is_some(),
-        "batch SendMessage should return result or error"
-    );
+    // SendMessage in a batch goes through dispatch_single_request and answers
+    // the same completed task as a single call.
+    assert!(arr[0].get("error").is_none(), "unexpected error: {resp}");
+    assert_eq!(arr[0]["id"], "batch-send", "body: {resp}");
+    assert_completed_task(&arr[0]["result"], &resp);
 }
 
 // ── GetTask dispatch (line 276) ──────────────────────────────────────────────
@@ -866,22 +881,20 @@ async fn subscribe_to_task_nonexistent_returns_error() {
     let (status, resp, headers) = post_jsonrpc(addr, &body.to_string()).await;
 
     assert_eq!(status, 200);
-    // Should return either an error JSON or an SSE stream with an error event.
+    // A task that does not exist cannot be subscribed to: the answer is a
+    // JSON error, TaskNotFound (-32001), not an SSE stream.
     let ct = headers
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if ct.contains("text/event-stream") {
-        // SSE response -- acceptable if handler returns a stream.
-        assert!(!resp.is_empty());
-    } else {
-        // JSON error response.
-        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
-        assert!(
-            v.get("error").is_some(),
-            "SubscribeToTask for nonexistent task should error"
-        );
-    }
+    assert!(ct.starts_with("application/json"), "content-type: {ct}");
+    let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(v["error"]["code"], -32001, "body: {resp}");
+    assert_eq!(v["id"], "sub-nonexist", "body: {resp}");
+    assert_eq!(
+        v["error"]["data"][0]["reason"], "TASK_NOT_FOUND",
+        "body: {resp}"
+    );
 }
 
 // ── Batch with multiple method types ─────────────────────────────────────────

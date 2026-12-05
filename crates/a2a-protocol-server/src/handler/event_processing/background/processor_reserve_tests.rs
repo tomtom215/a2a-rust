@@ -21,7 +21,7 @@ use tokio_util::task::TaskTracker;
 
 use super::tests::{artifact, status, task};
 use super::*;
-use crate::handler::limits::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
@@ -56,23 +56,33 @@ impl Rig {
 
     /// The rig over a task as stored, under `limits`.
     async fn with(stored: Task, limits: HandlerLimits) -> Self {
-        let store = Stopping::new();
-        store.inner.save(&stored).await.expect("seed");
         let configs = Arc::new(InMemoryPushConfigStore::new());
         configs
             .set(TaskPushNotificationConfig::new("t", "https://example.com/hook").with_id("cfg"))
             .await
             .expect("config");
+        Self::with_configs(stored, limits, configs).await
+    }
+
+    /// [`with`](Self::with), the webhooks' configs kept in `configs`, which
+    /// holds the task's one config.
+    async fn with_configs(
+        stored: Task,
+        limits: HandlerLimits,
+        configs: Arc<dyn PushConfigStore>,
+    ) -> Self {
+        let store = Stopping::new();
+        store.inner.save(&stored).await.expect("seed");
         let outbox = Arc::new(InMemoryPushOutbox::new());
         let metrics = Arc::new(Outcomes::default());
-        let flaky = Arc::new(Flaky::new(Arc::clone(&outbox)));
+        let flaky = Arc::new(Flaky::new(Arc::clone(&outbox) as Arc<dyn PushOutbox>));
         let mut senders = Vec::new();
         let mut lanes = |replica: &'static str, stops: CancellationToken| {
             let (seen, rx) = mpsc::unbounded_channel();
             let sender = Arc::new(Sender::new(replica, seen));
             senders.push(Arc::clone(&sender));
             let lanes = crate::handler::PushLanes::with_reservations(
-                Arc::clone(&configs) as Arc<dyn PushConfigStore>,
+                Arc::clone(&configs),
                 Some(sender as Arc<dyn PushSender>),
                 limits.clone(),
                 Arc::clone(&metrics) as Arc<dyn Metrics>,
@@ -445,6 +455,10 @@ async fn without_a_task_store_the_lane_records_after_the_event_is_stored() {
 
 #[path = "processor_reserve_tests/declines.rs"]
 mod declines;
+#[path = "processor_reserve_tests/durable.rs"]
+mod durable;
+#[path = "processor_reserve_tests/durable_stores.rs"]
+mod durable_stores;
 #[path = "processor_reserve_tests/endings.rs"]
 mod endings;
 #[path = "processor_reserve_tests/follow_ups.rs"]

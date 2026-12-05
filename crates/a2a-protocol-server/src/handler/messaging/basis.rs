@@ -111,7 +111,7 @@ pub(super) fn based_on(
             }
             let mut history = read.task.history.unwrap_or_default();
             history.extend(task.history.take().unwrap_or_default());
-            super::decisions::TASK_HISTORY_LIMIT.trim(&mut history);
+            crate::store::task_store::TASK_HISTORY_LIMIT.trim(&mut history);
             task.history = Some(history);
             (task, Some(read.position), true)
         }
@@ -200,7 +200,7 @@ mod tests {
         };
         let mut stored = task("t", "read");
         stored.history = Some(
-            (0..super::super::decisions::MAX_TASK_HISTORY_MESSAGES + 3)
+            (0..crate::store::task_store::MAX_TASK_HISTORY_MESSAGES + 3)
                 .map(|i| message(&format!("old-{i}")))
                 .collect(),
         );
@@ -213,7 +213,7 @@ mod tests {
             .save_appending_history(
                 &based_on(sent.clone(), None, true, true).0,
                 &[message("new")],
-                super::super::decisions::TASK_HISTORY_LIMIT,
+                crate::store::task_store::TASK_HISTORY_LIMIT,
             )
             .await
             .unwrap();

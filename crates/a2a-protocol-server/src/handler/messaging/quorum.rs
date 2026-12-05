@@ -11,10 +11,10 @@ use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::Task;
 
 use super::super::RequestHandler;
-use super::decisions::TASK_HISTORY_LIMIT;
 use crate::approval::{Tally, VerifiedApproval};
 use crate::call_context::CallContext;
 use crate::error::{ServerError, ServerResult};
+use crate::store::task_store::TASK_HISTORY_LIMIT;
 
 /// What the gate made of a send.
 ///

@@ -172,6 +172,27 @@ def _path_module_files(parent: Path, src: str) -> list[Path]:
     return hits
 
 
+# Any module declaration with a `#[path = "..."]` attribute, gated or not.
+ANY_PATH_MOD = re.compile(
+    r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;'
+)
+
+
+def _children(f: Path, src: str) -> list[Path]:
+    """The files of the modules `f` declares, by name or by `#[path]`.
+
+    Inside a file already test-only, a `#[path = "x_tests.rs"] mod x;` needs
+    no `#[cfg(test)]` of its own, and following names alone looked for
+    `x.rs`, missed it, and counted `x_tests.rs` as runtime code (2026-12-04,
+    `sync_collector_oversized_tests.rs`, declared from
+    `sync_collector_reserve_tests.rs`).
+    """
+    kids = [c for name in ANY_MOD.findall(src) if (c := _module_file(f, name)) is not None]
+    kids += [(f.parent / rel).resolve() for rel in ANY_PATH_MOD.findall(src)
+             if (f.parent / rel).exists()]
+    return kids
+
+
 def test_gated_files() -> set[Path]:
     """Files reachable only under `#[cfg(test)]`, following the tree transitively.
 
@@ -199,9 +220,8 @@ def test_gated_files() -> set[Path]:
         if f in gated or not f.exists():
             continue
         gated.add(f)
-        for name in ANY_MOD.findall(f.read_text(encoding="utf-8", errors="replace")):
-            if (child := _module_file(f, name)) is not None and child not in gated:
-                pending.append(child)
+        pending += [c for c in _children(f, f.read_text(encoding="utf-8", errors="replace"))
+                    if c not in gated]
     return gated
 
 
@@ -289,6 +309,17 @@ def self_test() -> int:
         if found != {"processor_tests.rs", "other_tests.rs"}:
             print("check_panic_paths --self-test: FAILED\n\n  #[path] cfg(test) modules "
                   f"resolved to {sorted(found)}, expected both", file=sys.stderr)
+            return 1
+    # A `#[path]` module declared, with no cfg(test) of its own, inside a test
+    # file is followed.
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "outer_tests.rs").write_text('#[path = "inner_tests.rs"]\nmod inner;\n')
+        (d / "inner_tests.rs").write_text("fn t() { x.unwrap(); }\n")
+        kids = {k.name for k in _children(d / "outer_tests.rs", (d / "outer_tests.rs").read_text())}
+        if kids != {"inner_tests.rs"}:
+            print("check_panic_paths --self-test: FAILED\n\n  a #[path] module inside a test "
+                  f"file resolved to {sorted(kids)}, expected inner_tests.rs", file=sys.stderr)
             return 1
     # A restricted visibility on a cfg(test) module declaration.
     for decl in ("#[cfg(test)]\npub(super) mod tests;\n",

@@ -2,7 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 use super::*;
+use a2a_protocol_types::error::A2aError;
+use a2a_protocol_types::task::TaskId;
 
+mod release_unless_ended;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod steering_sql;
 

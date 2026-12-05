@@ -16,6 +16,11 @@ async fn the_in_memory_outbox_keeps_the_contract() {
     contract::run_all(|| async { InMemoryPushOutbox::new() }).await;
 }
 
+#[tokio::test]
+async fn the_in_memory_outbox_keeps_the_quota_contract() {
+    contract::quota::run_all(|q| async move { InMemoryPushOutbox::new().with_quota(q) }).await;
+}
+
 /// A lease runs for exactly its length: claimed again at 10 s, not before.
 #[tokio::test(start_paused = true)]
 async fn a_lease_runs_for_exactly_its_length() {
@@ -165,9 +170,10 @@ async fn a_plain_outbox_keeps_no_reservations_and_does_not_renew() {
     let outbox = Plain(InMemoryPushOutbox::new());
     assert!(!outbox.supports_reservations());
     assert!(!outbox.supports_renewal());
-    // An outbox this crate cannot see into is taken to be durable, so a
-    // durable profile accepts it.
+    // An outbox this crate cannot see into is not known to be process-local,
+    // nor known to be durable: a durable profile refuses it (ENG-02).
     assert!(!outbox.is_process_local());
+    assert_eq!(outbox.durability(), crate::store::Durability::Unknown);
     let unsupported = |what: &str, refused: bool| assert!(refused, "{what} is refused");
     unsupported(
         "reserve",

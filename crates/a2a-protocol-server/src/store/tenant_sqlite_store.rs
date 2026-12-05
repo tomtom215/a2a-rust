@@ -72,6 +72,8 @@ use crate::metrics::MetricsHandle;
 #[derive(Debug, Clone)]
 pub struct TenantAwareSqliteTaskStore {
     pool: SqlitePool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](TenantAwareSqliteTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -149,6 +151,9 @@ impl TenantAwareSqliteTaskStore {
         sqlx::query(idem::SQLITE_CREATE_TABLE)
             .execute(&pool)
             .await?;
+        // What each key's send asked for (X4-13), on a table an earlier
+        // release made too.
+        crate::store::key_claim::sqlite::add_fingerprint(&pool, "tenant_idempotency_keys").await?;
 
         // Keyed `(tenant_id, task_id, seq)` for the same reason, and with a
         // sharper consequence: an unscoped log would hand one tenant's
@@ -197,8 +202,10 @@ impl TenantAwareSqliteTaskStore {
             .execute(&pool)
             .await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -267,7 +274,42 @@ fn to_a2a_error(e: &sqlx::Error) -> A2aError {
 }
 
 #[allow(clippy::manual_async_fn)]
+impl TenantAwareSqliteTaskStore {
+    /// The claim behind both of the trait's claims, in the caller's tenant
+    /// (`crate::store::key_claim`).
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &a2a_protocol_types::message::MessageId,
+        task_id: &TaskId,
+        fingerprint: Option<&crate::store::RequestFingerprint>,
+    ) -> A2aResult<crate::store::task_store::IdempotencyClaim> {
+        let tenant = TenantContext::partition();
+        let claim = crate::store::key_claim::Claim {
+            scope: Some(&tenant),
+            key,
+            message_id,
+            task_id,
+            fingerprint,
+        };
+        crate::store::key_claim::sqlite::claim(&self.pool, &idem::SQLITE_KEYS, claim).await
+    }
+}
+
 impl TaskStore for TenantAwareSqliteTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }
@@ -289,6 +331,7 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             crate::store::claim::SqliteTurnClaims::over(
                 self.pool.clone(),
                 crate::store::claim::ClaimedTasks::Tenant,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }
@@ -301,51 +344,23 @@ impl TaskStore for TenantAwareSqliteTaskStore {
     ) -> Pin<
         Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
     > {
-        use crate::store::task_store::IdempotencyClaim;
-        use sqlx::Row as _;
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
 
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            // One transaction: the INSERT takes SQLite's write lock, so the
-            // read that follows cannot straddle a release by another
-            // connection, and a losing claim always sees the winner.
-            let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a a2a_protocol_types::message::MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
+    > {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
 
-            let inserted = sqlx::query(idem::SQLITE_CLAIM)
-                .bind(&tenant)
-                .bind(key)
-                .bind(message_id.0.as_str())
-                .bind(task_id.0.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?
-                .rows_affected();
-
-            if inserted == 1 {
-                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-                return Ok(IdempotencyClaim::Claimed);
-            }
-
-            let holder = sqlx::query(idem::SQLITE_HOLDER)
-                .bind(&tenant)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
-
-            let Some(row) = holder else {
-                return Err(A2aError::internal(
-                    "idempotency key was neither claimed nor held; the row vanished \
-                     inside the claiming transaction",
-                ));
-            };
-
-            let held_by: String = row.try_get("message_id").map_err(|e| to_a2a_error(&e))?;
-            let held_task: String = row.try_get("task_id").map_err(|e| to_a2a_error(&e))?;
-
-            Ok(idem::outcome(held_by, held_task, message_id))
-        })
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -373,8 +388,10 @@ impl TaskStore for TenantAwareSqliteTaskStore {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
-            row.map(|row| idem::sqlite_holder(&row).map_err(|e| to_a2a_error(&e)))
-                .transpose()
+            row.map(|row| {
+                crate::store::key_claim::sqlite::holder(&row).map_err(|e| to_a2a_error(&e))
+            })
+            .transpose()
         })
     }
 
@@ -820,6 +837,28 @@ impl TaskStore for TenantAwareSqliteTaskStore {
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
             Ok(())
+        })
+    }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            crate::store::task_store::parked::sqlite(&self.pool, true, after, limit)
+                .await
+                .map(Some)
+                .map_err(|e| to_a2a_error(&e))
         })
     }
 }

@@ -97,9 +97,6 @@ pub(super) fn server_error_to_status(err: &ServerError) -> Status {
 /// [`server_error_to_status`] before the challenge is added.
 fn status_without_challenge(err: &ServerError) -> Status {
     use tonic_types::StatusExt as _;
-    if let ServerError::Overloaded(msg) = err {
-        return Status::new(tonic::Code::ResourceExhausted, msg.clone());
-    }
     let a2a_err = err.to_a2a_error();
     let code = grpc_code(err, a2a_err.code);
     let reason = a2a_err.code.a2a_reason();

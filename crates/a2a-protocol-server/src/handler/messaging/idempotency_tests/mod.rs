@@ -15,6 +15,7 @@ use a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
 
 use super::*;
 
+mod changed;
 mod claim_errors;
 mod fixtures;
 mod replay_wait;
@@ -284,9 +285,12 @@ async fn a_streaming_retry_of_a_running_send_trims_its_first_event() {
         .expect("the first send");
     drop(first);
 
+    // The retry's own `historyLength`, and nothing else changed: the first
+    // send asked for no output modes (`SendMessageConfiguration::new()`
+    // asks for `text/plain`, which is another request, X4-13).
     let mut retry = keyed_params("msg-1", Some(KEY));
     retry.configuration =
-        Some(a2a_protocol_types::params::SendMessageConfiguration::new().with_history_length(0));
+        Some(serde_json::from_str(r#"{"historyLength": 0}"#).expect("a configuration"));
     let SendMessageResult::Stream(mut reader) = handler
         .on_send_message(retry, true, None)
         .await

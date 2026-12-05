@@ -63,6 +63,8 @@ use crate::store::terminal::{refusal, sql_write_allowed};
 #[derive(Debug, Clone)]
 pub struct SqliteTaskStore {
     pool: SqlitePool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](SqliteTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -124,8 +126,10 @@ impl SqliteTaskStore {
         let runner = super::migration::MigrationRunner::new(pool.clone());
         runner.run_pending().await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -166,6 +170,8 @@ impl SqliteTaskStore {
         sqlx::query(idempotency::CREATE_TABLE_SQL)
             .execute(&pool)
             .await?;
+        // The other half of migration 10 (X4-13).
+        crate::store::key_claim::sqlite::add_fingerprint(&pool, "idempotency_keys").await?;
 
         // The other half of migration 7. After `tasks`, like the journal,
         // because it carries the same foreign key.
@@ -211,8 +217,10 @@ impl SqliteTaskStore {
         .execute(&pool)
         .await?;
 
+        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
         })
@@ -362,6 +370,26 @@ use crate::sqlite_pool::sqlite_pool;
 
 pub(super) mod event_log;
 pub(super) mod idempotency;
+
+impl SqliteTaskStore {
+    /// The claim behind both of the trait's claims (`crate::store::key_claim`).
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &a2a_protocol_types::message::MessageId,
+        task_id: &TaskId,
+        fingerprint: Option<&super::task_store::RequestFingerprint>,
+    ) -> A2aResult<super::task_store::IdempotencyClaim> {
+        let claim = crate::store::key_claim::Claim {
+            scope: None,
+            key,
+            message_id,
+            task_id,
+            fingerprint,
+        };
+        crate::store::key_claim::sqlite::claim(&self.pool, &idempotency::KEY_SQL, claim).await
+    }
+}
 pub(super) mod journal;
 
 /// Converts a `sqlx::Error` to an `A2aError`.
@@ -607,6 +635,19 @@ const SAVE_SQL: &str = concat!(
 );
 
 impl TaskStore for SqliteTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }
@@ -624,6 +665,7 @@ impl TaskStore for SqliteTaskStore {
             crate::store::claim::SqliteTurnClaims::over(
                 self.pool.clone(),
                 crate::store::claim::ClaimedTasks::Plain,
+                std::sync::Arc::clone(&self.claim_authority),
             ),
         ))
     }
@@ -635,59 +677,22 @@ impl TaskStore for SqliteTaskStore {
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<super::task_store::IdempotencyClaim>> + Send + 'a>>
     {
-        use super::task_store::IdempotencyClaim;
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
 
-        Box::pin(async move {
-            // One transaction around the insert and the read that follows it.
-            // The INSERT escalates SQLite to a write lock, so from that point
-            // no other connection can delete the row this then reads — which
-            // is what makes a losing claim see the winner rather than an empty
-            // table.
-            let mut tx = self.pool.begin().await.map_err(to_a2a_error)?;
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a a2a_protocol_types::message::MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a super::task_store::RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<super::task_store::IdempotencyClaim>> + Send + 'a>>
+    {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
 
-            let inserted = sqlx::query(idempotency::CLAIM_SQL)
-                .bind(key)
-                .bind(message_id.0.as_str())
-                .bind(task_id.0.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(to_a2a_error)?
-                .rows_affected();
-
-            if inserted == 1 {
-                tx.commit().await.map_err(to_a2a_error)?;
-                return Ok(IdempotencyClaim::Claimed);
-            }
-
-            let holder = sqlx::query(idempotency::HOLDER_SQL)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(to_a2a_error)?;
-            tx.commit().await.map_err(to_a2a_error)?;
-
-            let Some(row) = holder else {
-                // Unreachable while the transaction above holds its write
-                // lock, and reported rather than assumed away: a claim that
-                // neither inserted nor found a holder must never look like a
-                // successful one, or the send it guards runs twice.
-                return Err(A2aError::internal(
-                    "idempotency key was neither claimed nor held; the row vanished \
-                     inside the claiming transaction",
-                ));
-            };
-
-            let held_by: String = row.try_get("message_id").map_err(to_a2a_error)?;
-            let held_task: String = row.try_get("task_id").map_err(to_a2a_error)?;
-
-            if held_by == message_id.0 {
-                Ok(IdempotencyClaim::Replay(TaskId::new(held_task)))
-            } else {
-                Ok(IdempotencyClaim::Conflict {
-                    held_by: a2a_protocol_types::message::MessageId::new(held_by),
-                })
-            }
-        })
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -720,15 +725,8 @@ impl TaskStore for SqliteTaskStore {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(to_a2a_error)?;
-            row.map(|row| {
-                let message: String = row.try_get("message_id").map_err(to_a2a_error)?;
-                let task: String = row.try_get("task_id").map_err(to_a2a_error)?;
-                Ok(super::task_store::IdempotencyHolder::new(
-                    a2a_protocol_types::message::MessageId::new(message),
-                    TaskId::new(task),
-                ))
-            })
-            .transpose()
+            row.map(|row| crate::store::key_claim::sqlite::holder(&row).map_err(to_a2a_error))
+                .transpose()
         })
     }
 
@@ -1430,6 +1428,28 @@ impl TaskStore for SqliteTaskStore {
                 .await
                 .map_err(to_a2a_error)?;
             Ok(())
+        })
+    }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            crate::store::task_store::parked::sqlite(&self.pool, false, after, limit)
+                .await
+                .map(Some)
+                .map_err(to_a2a_error)
         })
     }
 }

@@ -49,9 +49,10 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use tokio::time::Instant;
 
+use super::ends_turn;
 use super::gate::admission::Admission;
 use super::{PushConfigStore, PushSender};
-use crate::handler::{HandlerLimits, ends_turn};
+use crate::limits::HandlerLimits;
 use crate::metrics::push_outcome;
 use crate::store::tenant::TenantContext;
 

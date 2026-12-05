@@ -1,0 +1,24 @@
+# check_dropped_serve.py baseline: count path. Lower only; see the script.
+1 book/src/examples/tool-loop-agent.md
+3 examples/agent-team/src/infrastructure.rs
+2 examples/agent-team/src/surface.rs
+2 examples/agent-team/src/tests/transport.rs
+1 examples/deploy-agent/src/tests.rs
+5 examples/echo-agent/src/serve.rs
+3 examples/genai-agent/src/main.rs
+4 examples/genai-agent/src/surface.rs
+1 examples/hello-agent/src/main.rs
+4 examples/incident-response/src/serving.rs
+1 examples/langfuse-agent/src/main.rs
+6 examples/live-model/src/agents.rs
+1 examples/mcp-agent/src/main.rs
+1 examples/mcp-bridge/src/bin/demo.rs
+1 examples/mcp-bridge/src/tests.rs
+1 examples/multi-lang-team/src/main.rs
+4 examples/multi-lang-team/src/surface.rs
+1 examples/multi-lang-team/src/worker.rs
+1 examples/resilient-agent/src/support/mod.rs
+1 examples/rig-agent/src/main.rs
+4 examples/rig-agent/src/surface.rs
+1 examples/swarm/src/topology.rs
+1 examples/tool-loop-agent/src/main.rs

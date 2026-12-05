@@ -133,24 +133,27 @@ impl Target {
     }
 
     /// The rustls configuration for OTLP/HTTP and for OTLP/gRPC over TLS:
-    /// Mozilla's roots, plus the
-    /// extra CAs, and the client certificate when there is one, with `ring` chosen explicitly so a process that links a
-    /// second provider does not make rustls panic choosing one (the client
-    /// crate's `tls.rs` records the same trap).
+    /// the roots every other outbound client trusts (Mozilla's, plus those
+    /// `SSL_CERT_FILE` and `SSL_CERT_DIR` name), plus the extra CAs, and the
+    /// client certificate when there is one, with `ring` chosen explicitly so a
+    /// process that links a second provider does not make rustls panic
+    /// choosing one.
+    ///
+    /// Until 0.16.0 this trusted Mozilla's roots and the extra CAs alone, so a
+    /// collector behind the private CA a container's `SSL_CERT_FILE` names was
+    /// refused while push delivery, JWKS and the client crate reached theirs.
     fn rustls_config(&self) -> Result<rustls::ClientConfig, TelemetryError> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let mut roots = crate::net::roots::root_cert_store();
         for cert in self.extra_cas()? {
             roots
                 .add(cert)
                 .map_err(|e| TelemetryError::Tls(format!("extra CA certificate refused: {e}")))?;
         }
-        let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| TelemetryError::Tls(e.to_string()))?
-        .with_root_certificates(roots);
+        let builder =
+            rustls::ClientConfig::builder_with_provider(crate::net::roots::ring_provider())
+                .with_safe_default_protocol_versions()
+                .map_err(|e| TelemetryError::Tls(e.to_string()))?
+                .with_root_certificates(roots);
         match &self.client_identity {
             None => Ok(builder.with_no_client_auth()),
             Some(identity) => {

@@ -24,7 +24,9 @@ documentation said was instrumented:
 
 1. Every tracked Rust file that defines `fn main` (a `build.rs` excepted)
    starts `Telemetry`: it calls `Telemetry::builder(`, or calls
-   `telemetry::init(` with a `telemetry.rs` beside it that does. A `main`
+   `telemetry::init(` with a `telemetry.rs` beside it that does, or calls
+   `a2a_example_harness::telemetry::init(` and the examples' shared
+   `examples/harness/src/telemetry.rs` does (R-027). A `main`
    that deliberately does not is listed in `MAIN_EXEMPT` with the reason.
 2. Every Cargo manifest that depends on `a2a-protocol-client`,
    `a2a-protocol-server` or `a2a-protocol-sdk` with `default-features =
@@ -151,9 +153,19 @@ SDK_CRATES = ("a2a-protocol-client", "a2a-protocol-server", "a2a-protocol-sdk")
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
-def starts_telemetry(path: Path) -> bool:
+HARNESS_TELEMETRY = "examples/harness/src/telemetry.rs"
+
+
+def starts_telemetry(path: Path, root: Path) -> bool:
     text = path.read_text(encoding="utf-8")
     if "Telemetry::builder(" in text:
+        return True
+    shared = root / HARNESS_TELEMETRY
+    if (
+        "a2a_example_harness::telemetry::init(" in text
+        and shared.is_file()
+        and "Telemetry::builder(" in shared.read_text(encoding="utf-8")
+    ):
         return True
     sibling = path.parent / "telemetry.rs"
     return (
@@ -184,7 +196,7 @@ def unwired_mains(root: Path) -> tuple[list[str], list[str]]:
         if re.search(r"^(pub )?(async )?fn main\b", (root / rel).read_text("utf-8"), re.M):
             mains.append(rel)
     for rel in mains:
-        wired = starts_telemetry(root / rel)
+        wired = starts_telemetry(root / rel, root)
         if rel in MAIN_EXEMPT:
             if wired:
                 stale.append(f"{rel}: starts Telemetry but is listed in MAIN_EXEMPT")
@@ -266,6 +278,21 @@ def self_test() -> int:
             run("add", "-A")
             assert len(check(root)) == 1, check(root)
             (root / "bin/telemetry.rs").write_text("fn init() { Telemetry::builder(); }\n")
+            assert check(root) == [], check(root)
+            # Through the examples' shared harness: wired only while the
+            # harness's telemetry module builds one.
+            (root / "bin/telemetry.rs").unlink()
+            (root / "bin/main.rs").write_text(
+                "fn main() { let _t = a2a_example_harness::telemetry::init(\"x\"); }\n"
+            )
+            run("add", "-A")
+            assert len(check(root)) == 1, check(root)
+            shared = root / HARNESS_TELEMETRY
+            shared.parent.mkdir(parents=True)
+            shared.write_text("pub fn init(_: &str) {}\n")
+            run("add", "-A")
+            assert len(check(root)) == 1, check(root)
+            shared.write_text("pub fn init(_: &str) { Telemetry::builder(); }\n")
             assert check(root) == [], check(root)
             # An exemption that nothing needs is stale.
             MAIN_EXEMPT = {"bin/main.rs": "x"}

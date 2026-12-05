@@ -47,7 +47,7 @@ pub mod persistence_operation {
     /// broadcast, on a resubscribe that asked to resume.
     ///
     /// Reported when the wait bounded by
-    /// [`HandlerLimits::subscribe_replay_catchup`](crate::handler::HandlerLimits::subscribe_replay_catchup)
+    /// [`HandlerLimits::subscribe_replay_catchup`](crate::limits::HandlerLimits::subscribe_replay_catchup)
     /// expired with the log still short of the writer's position. The replay
     /// was served with what the log held, so the subscriber is missing the
     /// shortfall — this is the only signal that it happened.
@@ -197,8 +197,16 @@ pub mod control {
     /// Task lease events, as
     /// [`Metrics::on_lease`](crate::metrics::Metrics::on_lease) reports them.
     pub mod lease {
-        /// A lease ran out with its task running; the task was stopped.
+        /// A lease ran out with its task running or parked; the task was
+        /// stopped.
         pub const LAPSED: &str = "lapsed";
+        /// A lapsed lease the reaper cannot place was kept.
+        ///
+        /// Keyed by the tenant alone, on a handler that isolates callers, it
+        /// names no task the reaper can find: it may have been granted before
+        /// leases were kept under the caller's partition, and it is kept for an
+        /// operator to drain (ADR 0020).
+        pub const UNRESOLVED: &str = "unresolved";
     }
 
     /// What a halt covers.

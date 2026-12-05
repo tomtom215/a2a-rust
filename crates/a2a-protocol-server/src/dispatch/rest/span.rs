@@ -43,7 +43,7 @@ impl RestDispatcher {
             route
         };
         crate::rpc_span::ServerSpan::open(
-            &self.handler,
+            &*self.handler,
             crate::rpc_span::RpcSystem::HttpJson,
             method,
             Some(headers),

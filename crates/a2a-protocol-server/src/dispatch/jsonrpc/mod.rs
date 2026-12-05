@@ -9,6 +9,7 @@
 //! them to the appropriate [`RequestHandler`] method, and serializes the
 //! response (or streams SSE for streaming methods).
 
+mod front;
 mod notification;
 mod params;
 mod refusal;
@@ -103,31 +104,7 @@ impl JsonRpcDispatcher {
         mut req: hyper::Request<Incoming>,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
         super::strip_base_path(&mut req, self.config.base_path.as_deref());
-        // Handle CORS preflight requests.
-        if req.method() == "OPTIONS" {
-            if let Some(ref cors) = self.cors {
-                return cors.preflight_response();
-            }
-            return json_response(204, Vec::new());
-        }
-
-        // Serve the agent card at the well-known discovery path (spec §8.2).
-        // This must be handled before JSON-RPC body parsing: every method on
-        // this path is the card's to answer (`405` for all but GET and HEAD).
-        if req.uri().path() == "/.well-known/agent-card.json" {
-            let call = crate::rpc_span::CardCall::start(
-                self.handler.inbound_trace_policy,
-                &req,
-                super::card_connection(req.extensions()),
-            );
-            let mut resp = self.card_handler.as_ref().map_or_else(
-                || json_response(404, br#"{"error":"agent card not configured"}"#.to_vec()),
-                |h| h.handle(&req).map(http_body_util::BodyExt::boxed),
-            );
-            if let Some(ref cors) = self.cors {
-                cors.apply_headers(&mut resp);
-            }
-            call.finish(&resp);
+        if let Some(resp) = self.before_rpc(&req).await {
             return resp;
         }
 
@@ -298,7 +275,7 @@ impl JsonRpcDispatcher {
         rpc_req: &JsonRpcRequest,
         headers: &HashMap<String, String>,
     ) -> crate::rpc_span::ServerSpan {
-        crate::rpc_span::ServerSpan::open_jsonrpc(&self.handler, rpc_req, Some(headers))
+        crate::rpc_span::ServerSpan::open_jsonrpc(&*self.handler, rpc_req, Some(headers))
     }
 
     /// Dispatches a single JSON-RPC request and returns an HTTP response.

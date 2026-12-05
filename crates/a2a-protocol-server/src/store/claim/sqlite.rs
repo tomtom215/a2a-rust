@@ -92,6 +92,21 @@ const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_ta
       AND c.expires_at_ms < ?1
     ORDER BY c.expires_at_ms LIMIT ?2";
 
+/// The claim `?1` names, deleted unless its task is stored ended: one
+/// statement, and `SQLite` runs one writer at a time, so no terminal write
+/// lands between the check and the delete (`TurnClaimStore::release_unless_ended`).
+const RELEASE_UNLESS_ENDED_PLAIN_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
+    AND NOT EXISTS (SELECT 1 FROM tasks t
+        WHERE a2a_task_claims.scope = '' AND t.id = a2a_task_claims.task_id
+          AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
+                          'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
+
+const RELEASE_UNLESS_ENDED_TENANT_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
+    AND NOT EXISTS (SELECT 1 FROM tenant_tasks t
+        WHERE t.tenant_id = a2a_task_claims.scope AND t.id = a2a_task_claims.task_id
+          AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
+                          'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
+
 /// Turn claims in a SQLite table, `a2a_task_claims`.
 #[derive(Debug, Clone)]
 pub struct SqliteTurnClaims {
@@ -101,6 +116,8 @@ pub struct SqliteTurnClaims {
     /// Set once the steering table exists (`sqlite_steering`); a store that
     /// never takes steering never creates it.
     steering_ready: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    /// The database's identity (`super::authority`).
+    authority: std::sync::Arc<str>,
 }
 
 impl SqliteTurnClaims {
@@ -117,19 +134,29 @@ impl SqliteTurnClaims {
                 .await
                 .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         }
+        let authority = super::authority::sqlite_establish(&pool)
+            .await
+            .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         Ok(Self {
             pool,
             tasks: None,
             steering_ready: std::sync::Arc::default(),
+            authority,
         })
     }
 
-    /// Over a pool whose schema the caller has already applied.
-    pub(crate) fn over(pool: SqlitePool, tasks: super::ClaimedTasks) -> Self {
+    /// Over a pool whose schema the caller has already applied, and whose
+    /// identity it read (`super::authority::sqlite_establish`).
+    pub(crate) fn over(
+        pool: SqlitePool,
+        tasks: super::ClaimedTasks,
+        authority: std::sync::Arc<str>,
+    ) -> Self {
         Self {
             pool,
             tasks: Some(tasks),
             steering_ready: std::sync::Arc::default(),
+            authority,
         }
     }
 }
@@ -186,6 +213,22 @@ pub async fn lost_in(
 }
 
 impl TurnClaimStore for SqliteTurnClaims {
+    fn authority(&self) -> Option<std::sync::Arc<str>> {
+        Some(std::sync::Arc::clone(&self.authority))
+    }
+
+    fn durability(&self) -> crate::store::Durability {
+        if crate::sqlite_pool::is_in_memory(&self.pool) {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
+    fn serves_the_reaper(&self) -> bool {
+        self.tasks.is_some()
+    }
+
     fn claim<'a>(
         &'a self,
         scope: &'a str,
@@ -222,6 +265,42 @@ impl TurnClaimStore for SqliteTurnClaims {
                 steering::forget(&self.pool, token).await?;
             }
             Ok(())
+        })
+    }
+
+    fn release_unless_ended<'a>(&'a self, token: &'a str) -> Fut<'a, super::ClaimRelease> {
+        Box::pin(async move {
+            let Some(tasks) = self.tasks else {
+                return Ok(super::ClaimRelease::Unsupported);
+            };
+            let sql = match tasks {
+                super::ClaimedTasks::Plain => RELEASE_UNLESS_ENDED_PLAIN_SQL,
+                super::ClaimedTasks::Tenant => RELEASE_UNLESS_ENDED_TENANT_SQL,
+            };
+            let deleted = sqlx::query(sql)
+                .bind(token)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| failed("release", &e))?
+                .rows_affected();
+            if deleted > 0 {
+                if self.steering_ready.initialized() {
+                    steering::forget(&self.pool, token).await?;
+                }
+                return Ok(super::ClaimRelease::Released);
+            }
+            // Nothing deleted: the claim was kept, or there was none.
+            let held: Option<(i64,)> =
+                sqlx::query_as("SELECT 1 FROM a2a_task_claims WHERE token = ?1")
+                    .bind(token)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| failed("release", &e))?;
+            Ok(if held.is_some() {
+                super::ClaimRelease::KeptEnded
+            } else {
+                super::ClaimRelease::Released
+            })
         })
     }
 

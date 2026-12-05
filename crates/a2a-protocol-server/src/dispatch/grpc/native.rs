@@ -183,7 +183,7 @@ impl A2aServiceImpl {
         headers: &std::collections::HashMap<String, String>,
     ) -> crate::rpc_span::ServerSpan {
         crate::rpc_span::ServerSpan::open(
-            &self.handler,
+            &*self.handler,
             crate::rpc_span::RpcSystem::Grpc,
             method,
             Some(headers),

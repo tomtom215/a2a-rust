@@ -21,7 +21,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   write of the failure); E05 §5 S-C.
 - **Gates.** none. **Depends.** none. **Release.** `[0.16.x]`; removes a Known Limitation.
 - **Read first.** `S/handler/event_processing/background/state_machine.rs` (the status update is reverted
-  in memory and logged after `persisting` gives up), `S/handler/limits/mod.rs` (`store_write_retry`),
+  in memory and logged after `persisting` gives up), `S/limits/mod.rs` (`store_write_retry`),
   `crates/a2a-protocol-server/tests/transient_store_errors` (the CI-sized outage cases),
   `scripts/live/README.md`.
 - **Do.**
@@ -39,7 +39,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
      `Metrics::on_persistence_error`.
   4. State cancellation safety for whatever holds a lock or a partial write across an await.
 - **Touch.** `S/handler/event_processing/background/` (the state machine and its neighbours),
-  `S/handler/limits/mod.rs` if a bound is added, the tests, `CHANGELOG.md` (*Fixed*, and remove the Known
+  `S/limits/mod.rs` if a bound is added, the tests, `CHANGELOG.md` (*Fixed*, and remove the Known
   Limitation), `docs/audits/0.16.0-release/findings.json` (X-10).
 - **Accept.** The new test fails before and passes after (both outputs in the commit message). A second
   test: N queued events during an outage drain in a time bounded by one retry budget plus N writes, not N
@@ -54,7 +54,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   a new artifact was the one fold write not retried. Accept: the tests in `S/handler/event_processing/background/outage_tests.rs`
   fail with the fix taken out and pass with it (outputs in the commit message); the mutation gate on
   the diff, 61 mutants in three shards, left none missed or timed out. Correction to this Accept,
-  measured: `restart_live.py`'s 4 s outage, and a 40 s one, never reach X-10. sqlx waits in `acquire`
+  measured: `scripts/live/restart_live.py`'s 4 s outage, and a 40 s one, never reach X-10. sqlx waits in `acquire`
   (30 s) through the short one, and the executor itself failed in the long one, so the run passes before
   the fix as after (both builds run, a local variant stopping PostgreSQL with `pg_ctlcluster`, since
   the script needs a Docker daemon). The unit tests are the reproduction.
@@ -68,7 +68,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
 - **Gates.** none. **Depends.** none. **Release.** `[0.16.x]`.
 - **Read first.** `S/handler/lifecycle/cancel_task.rs`, ADR 0057,
   `crates/a2a-protocol-server/tests/log_wake_e2e.rs`.
-- **Do.** Reproduce in `log_wake_e2e.rs`: two handlers on one store, a parked task, a subscriber on the
+- **Do.** Reproduce in `crates/a2a-protocol-server/tests/log_wake_e2e.rs`: two handlers on one store, a parked task, a subscriber on the
   second, a cancel on the first; assert the subscriber's stream ends with `canceled` within one second with
   the log wake on. Then append the status event to the log in the same write as the status.
 - **Touch.** `S/handler/lifecycle/cancel_task.rs`, the test, ADR 0057 (the sentence ROADMAP *The book's
@@ -79,7 +79,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
 - **Out of scope.** Parked-task expiry (ADR 0056).
 - **Done (2026-11-26).** The cancel announces the ending through the claim reaper's sequence
   (`S/handler/event_processing/ending.rs`) when no turn runs the task: no live claim, or, without a
-  claim store, the task interrupted when the cancel came. Accept: `log_wake_e2e.rs`
+  claim store, the task interrupted when the cancel came. Accept: `crates/a2a-protocol-server/tests/log_wake_e2e.rs`
   `a_cancel_of_a_parked_task_ends_a_long_wait_on_the_other_replica` fails without the change and ends
   the stream 253 ms after the cancel with it (8 s ceiling, PostgreSQL 16); `statement_count` passes
   with its constants unchanged (2 of 2, run directly); the audit record of a cancel is unchanged
@@ -98,7 +98,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   `C/delegation/options.rs`, `C/delegation/continuation.rs`,
   `crates/a2a-protocol-client/tests/delegation_budget_tests.rs`.
 - **Do.**
-  1. Reproduce in `delegation_budget_tests.rs`: a budgeted delegation whose child hands off once; assert
+  1. Reproduce in `crates/a2a-protocol-client/tests/delegation_budget_tests.rs`: a budgeted delegation whose child hands off once; assert
      the continuation's `remainingMs` is no greater than the grant minus the time already spent, and that
      the meters the first turn reported are charged.
   2. Recompute the budget on the continuation from the live `ChildGrant` (what was reserved, less what the
@@ -113,7 +113,8 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   turn reported; a continuation carries the grant's time less the time since it was made and each meter
   less the reported spend, no continuation is sent once that time is gone, and the settlement charges the
   sum over the turns (it charged the last turn's alone, refunding the rest). A meter a turn did not report
-  is carried as granted and keeps its whole reservation. The tests are in the unit harness
+  keeps its whole reservation, and is carried as exhausted (0): corrected 2026-12-02 (R-007), when it was
+  carried as granted, so a lost report earned the child its grant again. The tests are in the unit harness
   (`C/delegation/continuation_tests.rs`, `C/delegation/child_budget_tests.rs`), not `tests/delegation_budget_tests.rs`
   as *Do* said: its scripted transport and paused clock drive a hand-off, which the integration file's
   peers do not. Accept: `a_continuation_carries_what_is_left_and_every_turn_is_charged` fails before the
@@ -184,7 +185,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
 - **Accept.** The per-binding tests fail before, pass after. A 503 with `Retry-After` and no halt reason
   is still retried (a test); a bare 503 is not, for a non-idempotent call (decision D-1, 2026-11-26: it
   read "a plain 503 with no halt reason is still retried"). The incremental mutation gate has no survivor
-  in `retry.rs` and `origin.rs`.
+  in `C/retry.rs` and `C/origin.rs`.
 - **Out of scope.** Middleware for other SDKs (ECO-04).
 - **Done (2026-11-26).** The trace, per binding, of what a halt produced before the change (read, then
   confirmed by the test): JSON-RPC and WebSocket, `Protocol(InternalError)` with the `HALTED` detail in
@@ -245,7 +246,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
   0030: the owner column exists "but does not enforce". ADR 0030, "not run under concurrent replicas".
 - **Gates.** none. **Depends.** none. **Release.** `[0.17]` (new defaulted trait methods and a schema
   change in both SQL journals).
-- **Read first.** ADR 0030; `S/store/delegation_journal/postgres.rs` and `sqlite.rs`; the turn-claim design
+- **Read first.** ADR 0030; `S/store/delegation_journal/postgres.rs` and `S/store/delegation_journal/sqlite.rs`; the turn-claim design
   it should copy rather than reinvent (`S/store/claim/`, a time-to-live claim with a fencing token); E07
   §B5 (the two schema paths and the next migration version).
 - **Do.**
@@ -280,23 +281,41 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
 - **Accept.** The test fails before, passes after, on the in-memory and PostgreSQL lease stores. The
   statement count of an idle replica per sweep is stated before and after.
 - **Out of scope.** Root halts reaching parked tasks (record as a register row with the same shape).
+- **Done (2026-11-26).** `S/handler/claims/reaper/lapsed.rs`: each look lists the lapsed leases
+  (`LeaseStore::lapsed_leases`, new and defaulted, in all three stores, the most recently lapsed first),
+  takes the claim of a task no turn on the replica runs, and cancels it if it is still parked behind a lapsed
+  lease, as `CancelTask` cancels a task no turn runs (the executor's hook, bounded by the claim's time to
+  live; `canceled` with the cause `lease-lapsed`; the ending logged and sent). *Touch* was short by
+  `S/store/lease/` (the trait method and its three implementations) and by the lease key: a lease is now
+  kept under the task's partition, the scope of its claim, where it was the tenant alone (which named no
+  claim once callers are isolated). Accept: `S/handler/lease/parked_tests.rs` fails before (with the
+  reaper's call removed: "never reached Canceled within 9s" on the in-memory, SQLite and PostgreSQL lease
+  stores) and passes after; statement count of an idle replica per look: the lease store is asked once
+  before (the sweep) and twice after (`an_idle_look_asks_the_lease_store_twice`), one statement each on the
+  SQL stores. Root halts: register X2-7.
 
 ## COR-09: A SQLite lease store
 
 - **Goal.** A one-host fleet on SQLite can lease; today the lease store is memory or PostgreSQL only.
 - **Evidence.** E03 summary and §1 (halt: three stores; lease: two; journal: three).
-  `ls crates/a2a-protocol-server/src/store/lease` shows `mod.rs`, `postgres.rs`, `tests.rs`.
+  `ls crates/a2a-protocol-server/src/store/lease` shows `S/store/lease/mod.rs`, `S/store/lease/postgres.rs`, `S/store/lease/tests.rs`.
 - **Gates.** none. **Depends.** none. **Release.** `[0.17]`, additive behind `sqlite`.
 - **Read first.** `S/store/lease/postgres.rs`, the halt store's SQLite implementation as the model, the
   store conformance suite under `S/conformance/`, E07 §B10.
 - **Do.** Implement against the same contract tests the PostgreSQL store passes; deadlines from one clock
   source, stated. Add it to `Profile` checks that today accept a process-local lease store.
-- **Touch.** `S/store/lease/` (a new `sqlite.rs`), `S/store/mod.rs`, the contract tests,
+- **Touch.** `S/store/lease/` (a new `S/store/lease/sqlite.rs`), `S/store/mod.rs`, the contract tests,
   `book/src/deployment/horizontal-scaling/`, `scripts/check_sql_driver_isolation.sh` if it lists modules,
   `CHANGELOG.md`.
 - **Accept.** The lease contract tests pass on all three stores. `scripts/check_sql_driver_isolation.sh`
   exits 0. `python3 scripts/check_feature_tables.py` exits 0.
 - **Out of scope.** Lease groups (ADR 0044; needs SCL-06's measurement first).
+- **Done (2026-11-26).** `S/store/lease/sqlite.rs`, `SqliteLeaseStore`. Clock: the callers', which on one
+  host is one clock; a renewal saturates as the in-memory store's does (SQLite turns an overflowing sum into
+  a float). Accept: the lease tests pass on all three stores (12 with PostgreSQL 16, among them
+  `sqlite_keeps_the_contract` and `postgres_keeps_the_contract_on_the_database_clock`);
+  `scripts/check_sql_driver_isolation.sh` and `scripts/check_feature_tables.py` exit 0. The durable and
+  shared-store profiles accept it over a file and refuse it in memory (`S/builder/durable_sqlite_tests.rs`).
 
 ## COR-10: The 0.17 fleet rows the register already holds
 
@@ -350,3 +369,7 @@ Abbreviations: `S/` is `crates/a2a-protocol-server/src/`, `C/` is `crates/a2a-pr
 - **Accept.** The row's status is `FIXED` with a cause and a test, or closed with the count and the query
   that produced it.
 - **Out of scope.** Rewriting the discovery tests.
+- **Done (2026-11-26).** Closed without a cause: CI1 did not recur. 12 `.github/workflows/ci.yml` push runs on `main` since
+  `7ac5b74e` (the first holding `7acfbe35`); their macOS test legs ran 22 times, 21 green; the red one failed
+  the CI2 test, not a discovery test. The query and the run ids are in the row
+  (`docs/audits/2026-11-13-adversarial-review/findings.json`, `CI1`, status `CLOSED`).

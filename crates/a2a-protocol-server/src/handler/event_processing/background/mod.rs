@@ -18,12 +18,12 @@ mod processor;
 mod push_delivery;
 #[cfg(test)]
 pub(in crate::handler::event_processing) mod reserve_testing;
+pub use push_delivery::PushLanes;
 pub use push_delivery::deliver_push_bg;
 #[cfg(test)]
 pub(in crate::handler::event_processing) use push_delivery::reservation_hold;
 pub use push_delivery::timeout_outcome;
 pub(in crate::handler::event_processing) use push_delivery::{Fate, Reservation, push_requested};
-pub use push_delivery::{PushLanes, ends_turn};
 pub use push_delivery::{deliver_to_every_config, delivery_concurrency, list_configs};
 mod state_machine;
 
@@ -189,7 +189,7 @@ impl RequestHandler {
                 .watching(shutdown, &down_limits);
                 let mut executor_done = false;
                 let mut handle_fuse =
-                    crate::handler::messaging::WatchedExecutor::Spawned(Some(executor_handle));
+                    crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(executor_handle));
 
                 loop {
                     if executor_done {

@@ -67,11 +67,9 @@ fn card(url: &str) -> AgentCard {
 /// Serves `model` behind a `ToolLoopExecutor` on an ephemeral loopback port
 /// and returns its URL.
 pub async fn serve_agent(model: impl ToolModel) -> Result<String, Box<dyn std::error::Error>> {
-    // The card names the port, so it is learned first.
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let addr = probe.local_addr()?;
-    drop(probe);
-    let url = format!("http://{addr}");
+    // The card names the port, so the listener is bound first and served from.
+    let server = Server::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", server.local_addr()?);
     let tool_loop = ToolLoop::new(model, tools::catalogue()?).with_preamble(PREAMBLE);
     let handler = Arc::new(
         RequestHandlerBuilder::new(ToolLoopExecutor::new(tool_loop))
@@ -79,7 +77,6 @@ pub async fn serve_agent(model: impl ToolModel) -> Result<String, Box<dyn std::e
             .build()?,
     );
     // Served for the life of the process.
-    let server = Server::bind(addr).await?;
     tokio::spawn(
         server.serve_with_shutdown(JsonRpcDispatcher::new(handler), std::future::pending()),
     );

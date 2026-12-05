@@ -130,15 +130,6 @@ async fn send_message_executor_failure_results_in_failed_task() {
                 "executor failure must produce a Failed task"
             );
         }
-        Err(e) => {
-            // Also acceptable -- verify it's a failure-related error
-            assert!(
-                format!("{e:?}").contains("fail")
-                    || format!("{e:?}").contains("Fail")
-                    || format!("{e:?}").contains("Internal"),
-                "expected failure-related error, got: {e:?}"
-            );
-        }
-        _ => panic!("expected failed task or error, got unexpected variant"),
+        other => panic!("expected the task, Failed, from a failing executor; got {other:?}"),
     }
 }

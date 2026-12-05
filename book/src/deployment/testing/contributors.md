@@ -78,14 +78,15 @@ export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgre
 # anything about a survivor — a narrower invocation measures a smaller
 # feature set and reports survivors that a full one kills.
 #
-# The -E filter is part of "exactly". Both invocations in mutants.yml carry
-# it, because --run-ignored all otherwise picks up the soak and swarm-scale
-# binaries, whose tests run for 30 to 140 seconds EACH, once per mutant, and
-# the audit cost measurement, which asserts nothing and, at the then 45s test kill,
-# scored mutants as caught without the suite having run.
+# The nextest profile `mutation` is part of "exactly": its default-filter
+# (.config/nextest.toml, the filter's one copy since 2026-11-28) keeps out the
+# soak, scale and readiness-bar harnesses, whose tests run for 30 to 140
+# seconds EACH, once per mutant, the live-model suites, and the audit cost
+# measurement, which asserts nothing and, at the then 45s test kill, scored
+# mutants as caught without the suite having run. Until then this page held
+# its own copy of the filter, which had fallen behind the workflow's.
 cargo mutants -p a2a-protocol-server --test-tool=nextest --profile=mutants --all-features \
-  -- --run-ignored all \
-     -E 'not (binary(soak) or binary(soak_multi_replica) or binary(swarm_scale) or test(=audit::privacy::tests::cost::what_protection_costs_an_append))'
+  -- --profile mutation --run-ignored all
 
 # Test a specific file
 cargo mutants --file crates/a2a-protocol-types/src/task.rs \
@@ -97,14 +98,13 @@ cargo mutants --list --workspace
 
 ### Configuration
 
-**There is a `mutants.toml` at the workspace root and cargo-mutants does not
-read it.** Measured 2026-08-14 against cargo-mutants 27.1.0, which discovers
-`.cargo/mutants.toml` rather than a root-level file. Nothing in it — the
-`examine_globs`, the `exclude_globs`, the timeout multiplier and cap — has ever
-applied to a run. Two proofs and the consequences are recorded in
-[Mutation Testing History](../../reference/mutation-history.md); the file's own
-header carries them too, and `ROADMAP.md` carries the plan for activating it
-(which changes both the scope and the timeout, so it needs a sweep of its own).
+**There is no cargo-mutants config file.** Every invocation in
+`.github/workflows/mutants.yml` passes `--no-config`, so the command line is the
+whole configuration. A root-level `mutants.toml` that cargo-mutants never read
+(it discovers `.cargo/mutants.toml`) was retired on 2026-11-28; its history is
+in [Mutation Testing History](../../reference/mutation-history.md). Activating a
+config, which would change both the scope and the timeout, needs a sweep of its
+own.
 
 Read that as: **generated protobuf code under `crates/*/src/proto/` is mutated
 like any other source**, and, in the full sweep, the per-mutant timeout is

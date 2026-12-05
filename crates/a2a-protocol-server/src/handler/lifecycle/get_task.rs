@@ -54,7 +54,11 @@ impl RequestHandler {
                     self.ensure_review_sees_a_waiting_task(&call_ctx, &task)?;
                     // A read that activates the lease extension renews the
                     // task's lease (`lease`, ADR 0020).
-                    if self.renew_lease_if_asked(&call_ctx, &task_id.0).await {
+                    let terminal = task.status.state.is_terminal();
+                    if self
+                        .renew_lease_if_asked(&call_ctx, &task_id.0, terminal)
+                        .await?
+                    {
                         // A renewal that asks for the lease alone is answered
                         // with the status alone, before anything is signed
                         // (ADR 0044): its caller reads only whether the task
@@ -155,9 +159,13 @@ mod tests {
 
     #[tokio::test]
     async fn get_task_error_path_records_metrics() {
-        // Exercises the Err metrics path (line 74) via TaskNotFound.
+        // The Err metrics path via TaskNotFound: one request, then one error
+        // under the method's label, and no response.
+        let metrics = RecordingMetrics::default();
+        let calls = std::sync::Arc::clone(&metrics.0);
         let handler = RequestHandlerBuilder::new(DummyExecutor)
             .without_agent_card()
+            .with_metrics(metrics)
             .build()
             .unwrap();
         let params = TaskQueryParams::new("nonexistent-metrics".to_owned());
@@ -166,6 +174,29 @@ mod tests {
             matches!(result, Err(ServerError::TaskNotFound(_))),
             "expected TaskNotFound for error metrics path, got: {result:?}"
         );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["request GetTask", "error GetTask task_not_found"],
+        );
+    }
+
+    /// Records every request/response/error callback, in order.
+    #[derive(Default)]
+    struct RecordingMetrics(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl crate::metrics::Metrics for RecordingMetrics {
+        fn on_request(&self, method: &str) {
+            self.0.lock().unwrap().push(format!("request {method}"));
+        }
+        fn on_response(&self, method: &str) {
+            self.0.lock().unwrap().push(format!("response {method}"));
+        }
+        fn on_error(&self, method: &str, error_kind: &str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("error {method} {error_kind}"));
+        }
     }
 
     // ── historyLength tests ──────────────────────────────────────────────

@@ -87,27 +87,40 @@ async fn sqlite_pool_with_size(
 /// Whether `pool` is an in-memory database, which only this process can see
 /// and which is gone when the pool is.
 ///
-/// sqlx names the database of a `sqlite::memory:` URL `file:sqlx-in-memory-N`,
-/// and that is what this reads: `connect_options().get_filename()` is public,
-/// the flag sqlx keeps beside it is not. A named database opened with
-/// `?mode=memory` keeps its own name, so it is **not** recognised here and is
-/// taken for a file.
+/// Read from the options sqlx opened it with: `sqlite::memory:`, and a named
+/// database opened with `?mode=memory` (shared with `cache=shared` or not),
+/// both set sqlx's in-memory flag. The flag has no public getter, and
+/// `ConnectOptions::to_url_lossy`, which writes it back as `mode=memory`,
+/// panics on a `file:` name (sqlx 0.9.1 parses `sqlite://file:...` as a host
+/// and port), so this reads the options' derived `Debug` output, where the
+/// field prints as `in_memory: true`. The test below pins that: a sqlx that
+/// renames the field fails it rather than passing every pool as a file. A
+/// file whose path itself contains that text is taken for memory, which
+/// refuses it as process-local: the cautious side. Until 2026-11-27 this read
+/// only the file name sqlx gives `sqlite::memory:`, `file:sqlx-in-memory-N`,
+/// so a named in-memory database was taken for a file and passed a check that
+/// refuses process-local stores.
 pub fn is_in_memory(pool: &SqlitePool) -> bool {
-    pool.connect_options()
-        .get_filename()
-        .to_str()
-        .is_some_and(|name| name.starts_with("file:sqlx-in-memory-"))
+    format!("{:?}", pool.connect_options()).contains("in_memory: true")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `sqlite::memory:` is recognised, and a database in a file is not.
+    /// `sqlite::memory:` and a named in-memory database, shared or not, are
+    /// recognised, and a database in a file is not.
     #[tokio::test]
     async fn an_in_memory_database_is_told_from_a_file() {
-        let memory = sqlite_pool("sqlite::memory:").await.unwrap();
-        assert!(is_in_memory(&memory));
+        for url in [
+            "sqlite::memory:",
+            "sqlite://?mode=memory",
+            "sqlite:file:a2a-named?mode=memory",
+            "sqlite:file:a2a-shared?mode=memory&cache=shared",
+        ] {
+            let memory = sqlite_pool(url).await.unwrap();
+            assert!(is_in_memory(&memory), "{url}");
+        }
         let path = std::env::temp_dir().join(format!("a2a-in-memory-{}.db", std::process::id()));
         let file = sqlite_pool(&format!("sqlite://{}?mode=rwc", path.display()))
             .await

@@ -46,25 +46,45 @@
 //! the task's ending, appends the ending and sends it to the webhooks, once;
 //! when the log already ends the task it only releases the claim, because
 //! then the owner got at least that far and nothing provable is missing.
+//!
+//! # A parked task whose lease lapsed
+//!
+//! A task parked at `input-required` has no turn, so no watcher reads its
+//! lease. Each look also cancels such a task once its lease has lapsed, with
+//! the cause `lease-lapsed`, through the executor's `cancel` hook (`lapsed`,
+//! COR-08).
 
 use std::sync::{Arc, Weak};
 
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, set_class};
-use a2a_protocol_types::message::{Message, Part};
-use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
+
+use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::TurnClaims;
-use crate::handler::limits::HandlerLimits;
+use crate::executor::AgentExecutor;
+use crate::limits::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
 use crate::store::tenant::TenantContext;
 use crate::store::{LeaseStore, TaskStore};
+use crate::streaming::EventQueueManager;
 
 /// The tasks one look ends at most; the next look takes the rest.
 const BATCH: usize = 32;
 
-/// How long a lease stays lapsed before a look deletes it. A turn's watcher
+/// The parked tasks one pass ends at once (`lapsed`): a hook that hangs
+/// holds up its own task, not the others of its page.
+const CONCURRENCY: usize = 8;
+
+/// How many claim times to live a parked task's `cancel` hook may take
+/// (`lapsed`). The claim is renewed while the hook runs, so this bounds the
+/// pass, not the claim: one hook that hangs delays its own task by this much
+/// and, with [`CONCURRENCY`], a page of them by at most
+/// `BATCH / CONCURRENCY` times this.
+const HOOK_BUDGET: u32 = 2;
+
+/// How long a lease stays lapsed before a look that reads it, and finds its
+/// task finished or gone, deletes it (`lapsed`). A turn's watcher
 /// checks its lease at least every second and stops the turn on a lapse, so
 /// an hour leaves every watcher, and every operator reading the table after
 /// an incident, a lapsed lease to see, while a fleet with churn no longer
@@ -93,28 +113,36 @@ pub struct Reaper {
     /// The handler's lease store, when it grants leases: a task ended here
     /// had a lease its dead replica's watcher would have released.
     pub leases: Option<Arc<dyn LeaseStore>>,
+    /// The handler's executor and queues: a parked task whose lease lapsed
+    /// is canceled through the executor's `cancel` hook (`lapsed`).
+    pub executor: Arc<dyn AgentExecutor>,
+    pub queues: EventQueueManager,
+    /// Whether the handler keeps a partition per caller: a lease keyed by
+    /// the tenant alone whose task cannot be found is then not taken for
+    /// one of a deleted task (`lapsed`, *What is kept*).
+    pub callers_isolated: bool,
+    /// Where the next look's second page of lapsed leases starts (`lapsed`).
+    pub lapsed_cursor: LapsedCursor,
+    /// The halts the halted pass ends parked tasks for (`halted`, X2-7).
+    pub halted: halted::HaltedPass,
     pub limits: HandlerLimits,
     pub metrics: Arc<dyn Metrics>,
 }
 
 impl Reaper {
-    /// Looks every claim time to live, until the handler is dropped.
+    /// Looks every claim time to live, until the handler is dropped: the
+    /// abandoned-task pass ([`look`](Self::look)) and the parked pass
+    /// ([`look_parked`](Self::look_parked)) on loops of their own, so a hook
+    /// the parked pass waits on does not delay the other.
     pub async fn run(self) {
         let Some(every) = self.claims.upgrade().map(|c| c.ttl) else {
             return;
         };
-        let mut tick = tokio::time::interval(every);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // The first tick is immediate; a replica that just started should
-        // not end what a replica that just stopped left a moment ago, before
-        // a send could take it over.
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            if self.look().await.is_none() {
-                return;
-            }
-        }
+        tokio::join!(
+            every_tick(every, || async { self.look().await.map(|_| ()) }),
+            every_tick(every, || self.look_parked()),
+            every_tick(every, || self.look_halted()),
+        );
     }
 
     /// One look: ends what it finds. `None` once the handler is gone.
@@ -150,7 +178,6 @@ impl Reaper {
             }
         }
         self.finish_ended(&claims).await;
-        self.sweep_leases().await;
         Some(ended)
     }
 
@@ -271,19 +298,20 @@ impl Reaper {
     /// told. So a recording that is not durable (the configs unread, the
     /// outbox refusing) is not followed by the log's append (N06).
     async fn announce(&self, id: &TaskId, event: &StreamResponse) -> bool {
-        crate::handler::event_processing::ending::announce_ending(
-            crate::handler::event_processing::ending::EndingSinks {
-                task_store: &*self.task_store,
-                push_config_store: &*self.push_config_store,
-                push_sender: self.push_sender.as_deref(),
-                push_lanes: &self.push_lanes,
-                limits: &self.limits,
-                metrics: &*self.metrics,
-            },
-            id,
-            event,
-        )
-        .await
+        crate::handler::event_processing::ending::announce_ending(self.ending_sinks(), id, event)
+            .await
+    }
+
+    /// Where the reaper's endings are told.
+    fn ending_sinks(&self) -> crate::handler::event_processing::ending::EndingSinks<'_> {
+        crate::handler::event_processing::ending::EndingSinks {
+            task_store: &*self.task_store,
+            push_config_store: Some(&*self.push_config_store),
+            push_sender: self.push_sender.as_deref(),
+            push_lanes: &self.push_lanes,
+            limits: &self.limits,
+            metrics: &*self.metrics,
+        }
     }
 
     /// Whether the task's log ends with a status update to `state`; `None`
@@ -313,121 +341,60 @@ impl Reaper {
     async fn settle_reservations(&self, task_id: &str) {
         self.push_lanes.settle_task(&TaskId::new(task_id)).await;
     }
-
-    /// Ends one task under a claim of its own. Whether it ended it.
-    async fn end(&self, claims: &TurnClaims, scope: &str, task_id: &str) -> bool {
-        let token = uuid::Uuid::new_v4().to_string();
-        match claims
-            .store
-            .claim(scope, task_id, &claims.owner, &token, claims.ttl)
-            .await
-        {
-            Ok(true) => {}
-            // Someone holds it: a send took it over, or another replica's
-            // reaper got there first.
-            Ok(false) => return false,
-            Err(_e) => {
-                trace_warn!(task_id, error = %_e, "abandoned task not claimed");
-                return false;
-            }
-        }
-        let (ended, owed) = TenantContext::scope_partition(scope, &token, async {
-            self.settle_reservations(task_id).await;
-            self.fail(task_id).await
-        })
-        .await;
-        // Ended, and its ending not durable: the claim stays, and the next
-        // look completes the ending of the now finished task (N05).
-        if owed {
-            return ended;
-        }
-        if let Err(_e) = claims.store.release(&token).await {
-            trace_warn!(task_id, error = %_e, "reaper's claim not released; it expires");
-        }
-        ended
-    }
-
-    /// Ends the task `failed`, if it is still running, and sends its
-    /// webhooks the event: whether it ended it, and whether its ending is
-    /// still owed (not durably logged and queued).
-    async fn fail(&self, task_id: &str) -> (bool, bool) {
-        let id = TaskId::new(task_id);
-        let mut task = match self.task_store.get(&id).await {
-            Ok(Some(task)) => task,
-            Ok(None) => return (false, false),
-            Err(_e) => {
-                trace_warn!(task_id, error = %_e, "abandoned task not read");
-                return (false, false);
-            }
-        };
-        if !matches!(task.status.state, TaskState::Submitted | TaskState::Working) {
-            return (false, false);
-        }
-        let mut note = Message::agent(uuid::Uuid::new_v4().to_string(), vec![Part::text(REASON)]);
-        note.task_id = Some(id.clone());
-        note.context_id = Some(task.context_id.clone());
-        set_class(&mut note, FailureClass::Transient);
-        let mut status = TaskStatus::with_timestamp(TaskState::Failed);
-        status.message = Some(note);
-        task.status = status.clone();
-        // The terminal-state rule refuses it if the task finished meanwhile,
-        // and the fence if a send took the claim over since.
-        if let Err(_e) = self.task_store.save_status_delta(&task).await {
-            trace_warn!(task_id, error = %_e, "abandoned task not ended");
-            return (false, false);
-        }
-        trace_warn!(
-            task_id,
-            "ended a task its replica left running: failed, failure class transient"
-        );
-        self.metrics
-            .on_claim(crate::metrics::control::claim::REAPED);
-        self.release_lease(task_id).await;
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-            id.clone(),
-            task.context_id.clone(),
-            status,
-        ));
-        (true, !self.announce(&id, &event).await)
-    }
 }
 
 impl Reaper {
-    /// Deletes the ended task's lease row. The only other caller of
-    /// [`LeaseStore::release`] is the watcher task of the process that ran
-    /// the turn (`handler::lease`), which is the process that died: without
-    /// this the row stayed for good, and a `GetTask` carrying the lease
-    /// extension went on renewing it (audit H3, part b).
+    /// Deletes the ended task's lease row. The watcher task of the process
+    /// that ran the turn (`handler::lease`) releases it too, and that is the
+    /// process that died: without this the row stayed until it was past the
+    /// margin, and a `GetTask` carrying the lease extension went on renewing
+    /// it meanwhile (audit H3, part b).
+    ///
+    /// By key, not fenced by grant: safe because both callers (`fail` and the
+    /// parked pass) call it only once `ending_written` says the terminal
+    /// status is stored, and no lease can be granted after that. A lease is
+    /// granted only by a send, in `commit`'s `start_lease`, under the send's
+    /// claim and after `read_under_claim` refused a terminal task, and the SQL
+    /// lease stores refuse the grant itself unless that claim still holds
+    /// (FUP-05); a terminal status is never left. So the row deleted here is this task's last
+    /// lease or nothing (FUP-05). The lapsed pass, which releases a lease that
+    /// may be renewed under it, is fenced by grant (`release_lapsed`, R-032).
     async fn release_lease(&self, task_id: &str) {
         let Some(leases) = &self.leases else { return };
-        if let Err(_e) = leases.release(&TenantContext::current(), task_id).await {
+        if let Err(_e) = leases.release(&TenantContext::partition(), task_id).await {
             trace_warn!(task_id, error = %_e, "the ended task's lease was not released");
-        }
-    }
-
-    /// Deletes the lease rows nobody will release: lapsed for longer than
-    /// [`LEASE_SWEEP_MARGIN`] (audit NEW-h-s0-6). A replica that died after
-    /// its task's terminal write, before its watcher released the lease,
-    /// leaves a row this look does not reach through a task, and so does a
-    /// child parked at `input-required` that is never continued.
-    async fn sweep_leases(&self) {
-        let Some(leases) = &self.leases else { return };
-        let margin = i64::try_from(LEASE_SWEEP_MARGIN.as_millis()).unwrap_or(i64::MAX);
-        match leases
-            .sweep(crate::store::lease::now_unix_ms(), margin)
-            .await
-        {
-            Ok(0) => {}
-            Ok(_swept) => {
-                trace_info!(swept = _swept, "swept lapsed leases");
-            }
-            Err(_e) => {
-                trace_warn!(error = %_e, "lapsed leases not swept; retrying next look");
-            }
         }
     }
 }
 
+/// Runs `pass` every `every`, until it answers `None`. The first tick is
+/// skipped: a replica that just started should not end what a replica that
+/// just stopped left a moment ago, before a send could take it over.
+async fn every_tick<F, Fut>(every: std::time::Duration, pass: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<()>>,
+{
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        if pass().await.is_none() {
+            return;
+        }
+    }
+}
+
+mod abandoned;
+mod halted;
+mod lapsed;
+
+pub use halted::HaltedPass;
+pub use lapsed::LapsedCursor;
+
+#[cfg(test)]
+mod lapsed_tests;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]

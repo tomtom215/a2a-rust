@@ -66,12 +66,14 @@ impl LeaseWatch {
 
     /// Watches `task`'s lease for `turn` until the turn finishes or the lease
     /// lapses, starting the checker on first use.
+    #[allow(clippy::too_many_arguments)]
     pub fn watch(
         self: &Arc<Self>,
         store: &Arc<dyn LeaseStore>,
         tenant: String,
         task: String,
         ttl: Duration,
+        generation: Option<u64>,
         turn: Arc<ExecutorTurn>,
         token: CancellationToken,
     ) {
@@ -102,9 +104,20 @@ impl LeaseWatch {
             }
             // A turn that ended parked keeps its lease for the turn that
             // continues it, whose grant replaces it; any other end is
-            // terminal.
-            if !turn.is_parked() && !gone.load(Ordering::Acquire) {
-                let _ = store.release(&key.0, &key.1).await;
+            // terminal. The turn releases its own grant, by its generation,
+            // in one statement the store decides: a replica that took the
+            // task over has granted the key a new generation, which this
+            // leaves, whether or not this turn noticed the takeover
+            // (ENG07-D8). A turn that knows it lost its claim does not ask.
+            // A store without generations is released by key, as before.
+            if !turn.is_parked() && !gone.load(Ordering::Acquire) && turn.owns_task() {
+                let _ = match generation {
+                    Some(generation) => store
+                        .release_fenced(&key.0, &key.1, generation)
+                        .await
+                        .map(|_| ()),
+                    None => store.release(&key.0, &key.1).await,
+                };
             }
         });
     }

@@ -65,13 +65,29 @@ pub enum Profile {
     /// * a content signer is set (`with_content_signer`, feature `signing`):
     ///   otherwise nothing the agent sends says it made it, and an
     ///   intermediary can alter it unseen (ADR 0027). Without the feature
-    ///   the profile cannot be met, and `build()` says to enable it.
+    ///   the profile cannot be met, and `build()` says to enable it;
+    /// * the lease store says it serves the claim reaper
+    ///   ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
+    ///   otherwise a parked child whose parent stopped is never ended;
+    /// * the handler has turn claims, from its task store or
+    ///   [`with_turn_claims`](crate::RequestHandlerBuilder::with_turn_claims):
+    ///   otherwise it runs no reaper, and neither a lapsed lease nor a halt
+    ///   ends a parked task;
+    /// * a task store that is set says it lists its parked tasks
+    ///   ([`TaskStore::lists_parked_tasks`](crate::store::TaskStore::lists_parked_tasks)):
+    ///   otherwise a halt cannot find them;
+    /// * a task store that is set says its `health` reaches its backend
+    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified)):
+    ///   otherwise readiness can answer ready over a backend that is down.
     ///
     /// Over a task store several processes share (one that hands out turn
-    /// claims, as the SQL stores do), `build()` also refuses a halt, lease,
-    /// push-config (when the card declares push notifications) or audit store
-    /// that keeps its state in this process, naming the store to use: a halt
-    /// given to one replica would not reach the tasks another runs.
+    /// claims, as the SQL stores do, and is not known to be process-local),
+    /// `build()` also refuses a halt, lease, push-config (when the card
+    /// declares push notifications) or audit store whose
+    /// [`durability`](crate::store::Durability) is not `Persistent`, naming
+    /// the store to use: a halt given to one replica would not reach the tasks
+    /// another runs. A store of your own that keeps the trait's defaults is
+    /// `Unknown`, and refused (ENG-02).
     /// [`allow_process_local_stores`](crate::RequestHandlerBuilder::allow_process_local_stores)
     /// accepts them for a deployment that routes every request for a task to
     /// one replica (ADR 0025, amended 2026-11-01).
@@ -142,17 +158,29 @@ pub enum Profile {
     /// * an interceptor that authenticates is installed;
     /// * a task store is set
     ///   ([`with_task_store`](crate::RequestHandlerBuilder::with_task_store))
-    ///   and it does not keep its tasks in this process alone
-    ///   ([`TaskStore::is_process_local`](crate::store::TaskStore::is_process_local));
+    ///   whose state outlives this process
+    ///   ([`TaskStore::durability`](crate::store::TaskStore::durability) is
+    ///   `Persistent`), and whose `health` reaches its backend
+    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified));
     /// * when the agent card declares push notifications, a push-config store
-    ///   and a push outbox are set and neither is process-local: otherwise a
+    ///   and a push outbox are set and both are `Persistent`: otherwise a
     ///   webhook registered, or a delivery owed, is lost with the process;
-    /// * a halt, lease or audit store, when one is set, is not process-local.
+    /// * a halt, lease or audit store, when one is set, is `Persistent`;
+    /// * the handler takes turn claims that are `Persistent`
+    ///   ([`TurnClaimStore::durability`](crate::store::TurnClaimStore::durability))
+    ///   and find the task store's tasks
+    ///   ([`TurnClaimStore::serves_the_reaper`](crate::store::TurnClaimStore::serves_the_reaper)):
+    ///   an ending whose writer dies between its status write and its log
+    ///   append is completed by another process's reaper from the claim it
+    ///   left, and nothing else completes it (X4-37). The SQL task stores
+    ///   over a file or a server provide such claims.
     ///
     /// The bundled in-memory stores, and the SQLite stores over
     /// `sqlite::memory:`, are process-local; the SQLite stores over a file and
-    /// the PostgreSQL stores are not. A store of your own is taken to be
-    /// durable unless it says otherwise.
+    /// the PostgreSQL stores are not. A store of your own is refused unless its
+    /// `durability()` answers `Persistent`, and a task store unless its
+    /// `health_verified()` answers `true` (ENG-02): the trait defaults establish
+    /// neither.
     ///
     /// For several replicas, combine it with [`Production`](Self::Production),
     /// which also refuses a store only one replica can see, and with
@@ -223,7 +251,7 @@ pub use report::{ExternalControl, ProfileReport};
 #[cfg(test)]
 mod production_tests {
     use super::Profile;
-    use crate::store::{InMemoryHaltStore, InMemoryLeaseStore};
+    use crate::store::{InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims};
     use crate::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 
     struct Idle;
@@ -252,6 +280,7 @@ mod production_tests {
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new())
             .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(InMemoryTurnClaims::new())
     }
 
     #[cfg(feature = "signing")]
@@ -291,6 +320,16 @@ mod production_tests {
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new());
         assert!(refusal(unleased).contains("with_lease_store"));
+
+        // No turn claims: no reaper ends a parked task (2026-11-28 review).
+        // The in-memory task store hands out none; nor does one turned off.
+        let unreaped = base()
+            .with_interceptor(authenticated())
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(InMemoryLeaseStore::new());
+        assert!(refusal(unreaped).contains("needs turn claims"));
+        let off = unsigned().without_turn_claims();
+        assert!(refusal(off).contains("needs turn claims"));
 
         let why = refusal(unsigned());
         assert!(why.contains("content signer"), "{why}");

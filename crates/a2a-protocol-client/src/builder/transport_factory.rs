@@ -103,7 +103,8 @@ impl ClientBuilder {
             return transport;
         };
         let retry = RetryTransport::new(transport, policy)
-            .with_peer_honouring_idempotency(self.peer_honours_idempotency);
+            .with_peer_honouring_idempotency(self.peer_honours_idempotency)
+            .with_refusal_trust(self.config.refusal_trust);
         Box::new(match self.shared_budget() {
             Some(origin) => retry.with_shared_budget(origin),
             None => retry,
@@ -440,7 +441,8 @@ impl ClientBuilder {
         let transport: Box<dyn Transport> = if let Some(policy) = self.retry_policy {
             Box::new(
                 RetryTransport::new(transport, policy)
-                    .with_peer_honouring_idempotency(self.peer_honours_idempotency),
+                    .with_peer_honouring_idempotency(self.peer_honours_idempotency)
+                    .with_refusal_trust(self.config.refusal_trust),
             )
         } else {
             transport

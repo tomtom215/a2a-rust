@@ -28,6 +28,16 @@ pub fn stamp(event: &mut StreamResponse, cause: Option<CancelCause>) {
     }
 }
 
+/// A `Canceled` status, timestamped now, saying `cause`: what a cancel the
+/// server writes itself puts on the task (a `CancelTask` no turn runs, and the
+/// reaper's ending of a lapsed or halted task). One constructor, so the two
+/// cannot disagree on what a canceled task says (R-037).
+pub fn canceled_status(task_id: &TaskId, context_id: &ContextId, cause: CancelCause) -> TaskStatus {
+    let mut status = TaskStatus::with_timestamp(TaskState::Canceled);
+    stamp_status(&mut status, task_id, context_id, Some(cause));
+    status
+}
+
 /// Writes `cause` on `status` when it is `Canceled`.
 pub fn stamp_status(
     status: &mut TaskStatus,

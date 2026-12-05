@@ -613,6 +613,9 @@ impl GrpcTransport {
         if a2a_protocol_types::halt::is_halted(&halted) {
             return ClientError::Protocol(halted);
         }
+        if let Some(refused) = marked_refusal(status) {
+            return refused;
+        }
         status
             .get_details_retry_info()
             .and_then(|i| i.retry_delay)
@@ -691,6 +694,9 @@ impl GrpcTransport {
             // asked. Clamped to the hour `parse_retry_after` allows.
             tonic::Code::ResourceExhausted => {
                 use tonic_types::StatusExt as _;
+                if let Some(refused) = marked_refusal(status) {
+                    return refused;
+                }
                 ClientError::UnexpectedStatus {
                     status: 429,
                     body: status.message().to_owned(),
@@ -956,7 +962,7 @@ impl GrpcTransport {
         })??;
 
         let cap = self.inner.config.stream_channel_capacity;
-        let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(cap);
+        let (tx, rx) = mpsc::channel(cap);
 
         let task_handle = tokio::spawn(async move {
             grpc_stream_reader_task(stream, tx).await;
@@ -971,7 +977,7 @@ impl GrpcTransport {
         // first event is not cut off at the open bound. `A2aClient` replaces
         // this with `ClientConfig`'s value.
         Ok(
-            EventStream::with_status(rx, task_handle.abort_handle(), 200)
+            EventStream::from_typed(rx, Some(task_handle.abort_handle()), 200)
                 .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
         )
     }
@@ -1013,15 +1019,15 @@ impl Transport for GrpcTransport {
 // ── Background stream reader ────────────────────────────────────────────────
 
 /// Reads canonical `StreamResponse` messages, converts them to the domain
-/// representation, and feeds them to the `EventStream` channel as
-/// SSE-formatted data lines. This reuses the existing SSE parser in
-/// `EventStream`, matching the WebSocket transport approach.
+/// representation, and feeds them to the `EventStream` as they are. Until
+/// R-006 each was serialised to JSON and re-framed as JSON-RPC SSE for the
+/// stream's parser to decode again.
 ///
 /// Generic over the concrete stream type so tests can substitute an in-memory
 /// `futures::stream::iter(...)` without a live gRPC connection.
 async fn grpc_stream_reader_task<S>(
     mut stream: S,
-    tx: mpsc::Sender<crate::streaming::event_stream::BodyChunk>,
+    tx: mpsc::Sender<ClientResult<a2a_protocol_types::events::StreamResponse>>,
 ) where
     S: tonic::codegen::tokio_stream::Stream<Item = Result<apb::StreamResponse, tonic::Status>>
         + Unpin,
@@ -1030,6 +1036,15 @@ async fn grpc_stream_reader_task<S>(
 
     loop {
         match stream.next().await {
+            // No payload: what prost decodes from a member this client does
+            // not know, a newer peer's event kind. Skipped, as the HTTP
+            // bindings skip one (AA22-T5, SPC-04); it ended the stream until
+            // 2026-11-29.
+            Some(Ok(pb_event)) if pb_event.payload.is_none() => {
+                trace_debug!(
+                    "skipped a gRPC stream event of a kind this client does not recognise"
+                );
+            }
             Some(Ok(pb_event)) => {
                 let event: a2a_protocol_types::events::StreamResponse = match pb_event
                     .try_into()
@@ -1041,22 +1056,7 @@ async fn grpc_stream_reader_task<S>(
                         break;
                     }
                 };
-                let json_str = match serde_json::to_string(&event) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let _ = tx.send(Err(ClientError::Serialization(e))).await;
-                        break;
-                    }
-                };
-                // Wrap in a JSON-RPC envelope inside an SSE frame so the
-                // existing EventStream SSE parser can decode it.
-                let envelope =
-                    format!("data: {{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{json_str}}}\n\n");
-                if tx
-                    .send(Ok(hyper::body::Bytes::from(envelope)))
-                    .await
-                    .is_err()
-                {
+                if tx.send(Ok(event)).await.is_err() {
                     break;
                 }
             }
@@ -1081,6 +1081,45 @@ async fn grpc_stream_reader_task<S>(
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/// A `RESOURCE_EXHAUSTED` (`429`) or `UNAVAILABLE` (`503`) that carries this
+/// SDK's mark of a refusal before any work ([`a2a_protocol_types::acceptance`]):
+/// the same HTTP-equivalent status an unmarked one gets, so a caller matching
+/// on it is unaffected, with the mark in `body` as the HTTP+JSON binding
+/// carries it (an AIP-193 error), where `proves_not_accepted` reads it; `None`
+/// for one without the mark.
+fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
+    use tonic_types::StatusExt as _;
+    let err = with_detail_data(
+        a2a_protocol_types::A2aError::new(
+            a2a_protocol_types::ErrorCode::InternalError,
+            status.message(),
+        ),
+        status,
+    );
+    if !a2a_protocol_types::acceptance::is_not_accepted(&err) {
+        return None;
+    }
+    let delay = status
+        .get_details_retry_info()
+        .and_then(|i| i.retry_delay)
+        .map(|d| d.min(std::time::Duration::from_secs(3600)));
+    let code = if status.code() == tonic::Code::ResourceExhausted {
+        429
+    } else {
+        503
+    };
+    let body = serde_json::json!({ "error": {
+        "code": code,
+        "message": status.message(),
+        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+    } });
+    Some(ClientError::UnexpectedStatus {
+        status: code,
+        body: body.to_string(),
+        retry_after: delay,
+    })
+}
 
 /// `@type` of a `google.protobuf.Struct`, the detail an error's data
 /// travels in.
@@ -1171,6 +1210,10 @@ const fn grpc_code_to_error_code(code: tonic::Code) -> a2a_protocol_types::Error
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "grpc_refusal_tests.rs"]
+mod refusal_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1753,33 +1796,27 @@ mod tests {
         }
     }
 
+    type Typed = ClientResult<a2a_protocol_types::events::StreamResponse>;
+
+    /// The event delivered as the domain type, decoded from the canonical
+    /// message once and not re-framed: until R-006 it went out as a
+    /// JSON-RPC SSE frame for the stream's parser to decode again.
     #[tokio::test]
-    async fn grpc_stream_reader_task_forwards_typed_event_as_sse() {
+    async fn grpc_stream_reader_task_forwards_the_typed_event() {
         let payloads = vec![Ok(status_update_event())];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let first = rx.recv().await.expect("expected one chunk");
-        let bytes = first.expect("expected Ok chunk");
-        let text = std::str::from_utf8(&bytes).expect("utf8");
-        assert!(
-            text.starts_with("data: "),
-            "chunk must be SSE-framed: {text}"
-        );
-        assert!(
-            text.contains("\"jsonrpc\":\"2.0\""),
-            "chunk must be JSON-RPC envelope: {text}"
-        );
-        assert!(
-            text.contains("\"statusUpdate\""),
-            "typed event must serialize as the domain union: {text}"
-        );
-        assert!(
-            text.contains("TASK_STATE_WORKING"),
-            "state must use canonical wire encoding: {text}"
-        );
+        let first = rx.recv().await.expect("expected one event");
+        match first.expect("expected Ok") {
+            a2a_protocol_types::events::StreamResponse::StatusUpdate(ev) => {
+                assert_eq!(ev.task_id, a2a_protocol_types::TaskId::new("t-1"));
+                assert_eq!(ev.status.state, a2a_protocol_types::TaskState::Working);
+            }
+            other => panic!("expected a status update, got {other:?}"),
+        }
         // Stream ended → task exits → channel closes.
         assert!(rx.recv().await.is_none());
     }
@@ -1792,7 +1829,7 @@ mod tests {
             Ok(status_update_event()),
         ];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
@@ -1809,11 +1846,11 @@ mod tests {
         let payloads: Vec<Result<apb::StreamResponse, tonic::Status>> =
             vec![Err(tonic::Status::not_found("missing"))];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let chunk = rx.recv().await.expect("expected an error chunk");
+        let chunk = rx.recv().await.expect("expected an error");
         match chunk {
             Err(ClientError::Protocol(a2a)) => {
                 assert_eq!(a2a.code, a2a_protocol_types::ErrorCode::TaskNotFound);
@@ -1823,29 +1860,34 @@ mod tests {
         }
     }
 
+    /// A `StreamResponse` with no payload is what prost decodes from a
+    /// member this client does not know (a newer peer's event kind): it is
+    /// skipped, and the events after it are delivered (AA22-T5, SPC-04).
+    /// Until 2026-11-29 it ended the stream with `InvalidAgentResponse`.
     #[tokio::test]
-    async fn grpc_stream_reader_task_rejects_empty_payload() {
-        // A StreamResponse with no payload cannot convert to the domain
-        // union; the reader must surface a non-retryable error and stop.
-        // The agent's fault, so `InvalidAgentResponse` since 2026-10-23 (it
-        // was `Transport`, as a request's own conversion failure still is).
-        let payloads = vec![Ok(apb::StreamResponse { payload: None })];
+    async fn grpc_stream_reader_task_skips_an_event_of_an_unknown_kind() {
+        let payloads = vec![
+            Ok(apb::StreamResponse { payload: None }),
+            Ok(status_update_event()),
+        ];
         let stream = tonic::codegen::tokio_stream::iter(payloads);
-        let (tx, mut rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(8);
+        let (tx, mut rx) = mpsc::channel::<Typed>(8);
 
         grpc_stream_reader_task(stream, tx).await;
 
-        let chunk = rx.recv().await.expect("expected an error chunk");
-        match chunk {
-            Err(e @ ClientError::InvalidAgentResponse(_)) => {
-                assert!(!e.is_retryable());
-                assert!(
-                    e.to_string().contains("streamResponse.payload"),
-                    "msg should name the field: {e}"
-                );
-            }
-            other => panic!("expected InvalidAgentResponse, got {other:?}"),
-        }
+        let first = rx
+            .recv()
+            .await
+            .expect("the event after it")
+            .expect("an Ok event");
+        assert!(
+            matches!(
+                first,
+                a2a_protocol_types::events::StreamResponse::StatusUpdate(_)
+            ),
+            "{first:?}"
+        );
+        assert!(rx.recv().await.is_none(), "nothing else was sent");
     }
 
     // ── GrpcTransport::endpoint test via lazy channel ─────────────────────

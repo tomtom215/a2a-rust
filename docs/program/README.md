@@ -149,7 +149,7 @@ carried across languages.
 ## 4. Decisions
 
 **All fourteen were decided by the maintainer on 2026-11-25, each as recommended.** They are recorded in
-`docs/handoff.md`, *Decisions the maintainer made*, and in `status.json` under `decisions`. No package is
+`docs/decisions.md`, *Decisions the maintainer made*, and in `status.json` under `decisions`. No package is
 waiting on any of them: do not ask again. The third column is what was decided and why.
 
 A package still names its gates in `status.json`, so that a future decision can be added the same way: a
@@ -160,8 +160,8 @@ package whose gate is not recorded as decided is not started.
 | DEC-01 | **Scope of a first-class swarm layer.** The request of 2026-11-25 asks for swarms as the differentiator; "What not to chase" forbids a runtime. | Three client-side layers over what exists (a turn-scoped delegate, ADR 0033's group, a recovery driver), in the existing crates, with no wire change and no registry, scheduler or DSL. Accept ADR 0033. Layer C reverses ADR 0030's "not built: a recovery driver"; the live proof found three defects in the loop adopters were told to write (E03 §6.2). | SWM-02, SWM-04, SWM-05, SWM-07 |
 | DEC-02 | **A2A 1.1: track it now or wait** (ROADMAP conformance item 8). | Track it. The three forward-compatible changes and a delta ledger carry no risk; types go behind an off-by-default unstable feature; live messaging, `timeline_length`, timestamps and list re-ordering wait for a non-rc tag (E01 §6). | every SPC package but SPC-01, SPC-04, SPC-12 and SPC-13; ECO-05 |
 | DEC-03 | **The target sheet** ([`target-sheet.md`](target-sheet.md)). | Approve the quantities and procedures; leave each threshold PROPOSED until its first measurement. | SCL-01 to SCL-06, SCL-08, SWM-10, PRF-01 |
-| DEC-04 | **Who a session commits as.** Recorded 2026-10-08: commits are authored as Tom F. with one sign-off; `dco.yml` rejects an assistant author. A session's harness asks for other trailers. | Reaffirm, in a `CLAUDE.md` at the repository root, so a session reads the rule instead of finding it in a 1,519-line handoff. FND-01 writes the file; only the maintainer can decide what it says. | FND-01, FND-11 |
-| DEC-05 | **Pin the toolchain a session and CI lint with** (ROADMAP release item 8). | Pin in a file CI writes and `preflight.sh` reads (E07 §A4.3 S12). | FND-06 |
+| DEC-04 | **Who a session commits as.** Recorded 2026-10-08: commits are authored as Tom F. with one sign-off; `.github/workflows/dco.yml` rejects an assistant author. A session's harness asks for other trailers. | Reaffirm, in a `CLAUDE.md` at the repository root, so a session reads the rule instead of finding it in a 1,519-line handoff. FND-01 writes the file; only the maintainer can decide what it says. | FND-01, FND-11 |
+| DEC-05 | **Pin the toolchain a session and CI lint with** (ROADMAP release item 8). | Pin in a file CI writes and `scripts/preflight.sh` reads (E07 §A4.3 S12). | FND-06 |
 | DEC-06 | **Send the upstream drafts** (ROADMAP conformance item 7), lineage and halt, and deadline and budget, first. | Send those two. 1.1 added neither, and an extension under an upstream namespace is what makes the swarm controls reach other SDKs. | ECO-02 |
 | DEC-07 | **Split `CHANGELOG.md` by release** (ROADMAP book item 4). | Split, keeping `[Unreleased]`, the newest release and an index (E07 §A4.3 S5). | FND-10 |
 | DEC-08 | **Idempotency by default for a delegation** when the peer is not known to honour keys (R5). | Send the key always; a peer that ignores it is no worse off, and a peer that honours it makes an ambiguous start recoverable. Needs a look at ADR 0026 first. | COR-06 |
@@ -284,7 +284,9 @@ the whole pull request changed, and one run then covers them all.
 8. Use the co-update set for your kind of change (E07 §A4.2): a bug fix, a new public API, a wire change, a
    new ADR and a new feature flag each oblige a different list of files.
 9. Stay inside the package's "Out of scope". If you find another defect, add a row to
-   `docs/audits/0.16.0-release/findings.json` (or the register FND-05 creates) and leave it.
+   `docs/backlog/register.json`, its id namespaced, and leave it; `python3 scripts/check_backlog.py --write`
+   then regenerates ROADMAP's block. An audit finding keeps its evidence in
+   `docs/audits/0.16.0-release/findings.json` as well.
 
 ### Before pushing
 
@@ -296,14 +298,15 @@ the whole pull request changed, and one run then covers them all.
 11. Run the package's **Accept** checks and paste each command's output into the pull-request description.
     A check you could not run is reported as not run, with the reason. It is never reported as passed.
 12. Open the pull request against `main`, add the `mutation-test` label at once, and do not re-run the
-    first, unlabelled mutation run.
+    first, unlabelled mutation run. The label plans and quotes; the shards run from a dispatch naming the
+    planned run's token (`scripts/mutants/allowance.py`).
 
 ### Closing a package
 
 13. In the same pull request: set the package's `status` in `status.json` (`done`, with the pull request
     number in `landed`), run `python3 docs/program/tools/plan_check.py .` (after `--write` if you changed a
     package's dependencies, gates or title), add the `CHANGELOG.md` entry under `[Unreleased]` if it is user-visible, update the
-    register row it closes, and rewrite `docs/handoff.md` *Now* and *First, next*.
+    row it closes in `docs/backlog/register.json` (status, `closed_by` with its test, `last_verified`), and rewrite `docs/handoff.md` *Now* and *First, next*.
 14. If the package ends without meeting an Accept check, the status is `partial` and the section gains a
     dated "What is left" paragraph. A package is `done` only when every Accept check ran and passed.
 

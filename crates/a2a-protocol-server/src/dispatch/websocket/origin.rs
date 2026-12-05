@@ -5,8 +5,11 @@
 // Do no harm. Respect others. Be honest. Be evidence-driven and fact-based. Never guess — test
 // and verify. Security hardening and best practices are non-negotiable. — Tom F.
 
-//! Which `Origin`s may open a WebSocket connection (an opt-in allowlist,
-//! decided by the maintainer on 2026-10-18; default: any).
+//! Which `Origin`s may open a WebSocket connection: an allowlist, decided by
+//! the maintainer on 2026-10-18. The default is [`Origins::NONE_LISTED`]
+//! (audit SEC-03): no browser origin, and a client that sends none accepted.
+//! Until 2026-11-29 this said the default was any, which it was before
+//! SEC-03.
 
 use std::sync::Arc;
 

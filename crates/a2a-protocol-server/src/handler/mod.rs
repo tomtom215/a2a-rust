@@ -26,7 +26,7 @@ pub(crate) mod claims;
 mod concurrency;
 mod event_processing;
 mod turn_slots;
-pub(crate) use event_processing::{PushLanes, ends_turn};
+pub(crate) use event_processing::PushLanes;
 pub(crate) mod halt;
 pub(crate) mod helpers;
 mod ids;
@@ -34,7 +34,7 @@ pub(crate) mod input_modes;
 mod introspection;
 pub(crate) mod lease;
 mod lifecycle;
-mod limits;
+
 pub(crate) mod lineage;
 mod load;
 /// Per-key locks shared by the messaging and push-config paths.
@@ -46,6 +46,7 @@ mod push_config_page;
 mod push_config_race_tests;
 mod renamed;
 mod review;
+mod served;
 mod shutdown;
 pub(crate) mod subscribers;
 mod tenant_resolution;
@@ -55,10 +56,11 @@ mod unreadable;
 #[cfg(feature = "websocket")]
 pub(crate) mod upgrade;
 
+pub use crate::rpc_span::InboundTracePolicy;
 pub use claims::{DEFAULT_TURN_CLAIM_RENEWAL, DEFAULT_TURN_CLAIM_TTL, MIN_TURN_CLAIM_TTL};
 pub use halt::{DEFAULT_HALT_POLL_INTERVAL, HaltReport, HaltScope};
-pub use helpers::InboundTracePolicy;
 pub use lease::{DEFAULT_MAX_LEASE_TTL, MIN_LEASE_TTL};
+pub(crate) use tenant_resolution::CallerIsolation;
 
 /// How long [`RequestHandler::readiness`] waits for the task store before it
 /// answers `"timeout"`.
@@ -95,7 +97,7 @@ use crate::streaming::{EventQueueManager, InMemoryQueueReader};
 use crate::tenant_config::PerTenantConfig;
 use crate::tenant_resolver::TenantResolver;
 
-pub use limits::{HandlerLimits, MIN_MESSAGE_ID_LENGTH, TerminalConfirmation};
+pub use crate::limits::{HandlerLimits, MIN_MESSAGE_ID_LENGTH, TerminalConfirmation};
 pub(crate) use load::LoadReporting;
 pub use load::{LOAD_HEADER, LoadReport};
 pub use tenant_resolution::MAX_TENANT_LEN;
@@ -139,7 +141,7 @@ pub struct RequestHandler {
     pub(crate) metrics: Arc<dyn Metrics>,
     pub(crate) limits: HandlerLimits,
     /// The open `SubscribeToTask` streams, against `limits`' two bounds.
-    pub(crate) subscribers: Arc<subscribers::Subscribers>,
+    pub(crate) subscribers: Arc<crate::streaming::subscribers::Subscribers>,
     /// Whether a message's file references must point outside private
     /// networks; see
     /// [`refuse_private_file_urls`](crate::builder::RequestHandlerBuilder::refuse_private_file_urls).
@@ -162,7 +164,7 @@ pub struct RequestHandler {
     /// the tenant (spec §13.1), as `build()` resolved it: per identified
     /// caller by default with an authenticating interceptor. See
     /// [`isolate_tasks_by_caller`](crate::RequestHandlerBuilder::isolate_tasks_by_caller).
-    pub(crate) caller_isolation: crate::builder::CallerIsolation,
+    pub(crate) caller_isolation: CallerIsolation,
 
     /// What to do with a `traceparent` an as-yet-unauthenticated peer sent.
     ///
@@ -227,6 +229,11 @@ pub struct RequestHandler {
     /// The turn claims of a store several replicas share, if any; see
     /// [`claims`].
     pub(crate) turn_claims: Option<Arc<claims::TurnClaims>>,
+    /// What an unattended `CancelTask` does when the record that its ending
+    /// is owed cannot be taken: refused before anything is changed under a
+    /// strict profile ([`strict_drain`](lease::strict_drain)), not accepted
+    /// with nothing to recover its ending by (R-008).
+    pub(crate) unrecorded_ending: claims::UnrecordedEnding,
     /// Whether this handler takes steering messages, and its bounds
     /// (ADR 0036); see [`crate::steering`].
     pub(crate) steering: Option<crate::steering::SteeringConfig>,
@@ -281,6 +288,20 @@ impl RequestHandler {
     #[must_use]
     pub fn tenant_resolver(&self) -> Option<&dyn TenantResolver> {
         self.tenant_resolver.as_deref()
+    }
+
+    /// The audit log and the metrics its failures go to, cloned for a task
+    /// spawned off this handler; `None` when the handler records nothing.
+    #[cfg(feature = "audit")]
+    pub(crate) fn audit_hook(
+        &self,
+    ) -> Option<(
+        Arc<crate::audit::AuditLog>,
+        Arc<dyn crate::metrics::Metrics>,
+    )> {
+        self.audit
+            .clone()
+            .map(|log| (log, Arc::clone(&self.metrics)))
     }
 
     /// Returns the per-tenant limits this handler enforces, if any were set.
@@ -370,8 +391,7 @@ impl RequestHandler {
         &self,
         call_ctx: &crate::call_context::CallContext,
     ) -> ServerResult<()> {
-        use crate::builder::CallerIsolation;
-        if self.caller_isolation == CallerIsolation::Shared {
+        if !self.caller_isolation.isolates() {
             return Ok(());
         }
         let Some(caller) = call_ctx.caller_identity() else {

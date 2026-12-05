@@ -28,142 +28,41 @@
 //! inside, TLS included ([`tunnelled_tcp`], [`grpc_tunnel`]). A `ws://` or
 //! `wss://` URL is matched as the `http://` or `https://` one with the same
 //! host and port.
+//!
+//! The rules and the connector are `a2a-protocol-net`'s, shared with the server
+//! crate (until 0.16.0 each crate held a copy); the client's connector dials
+//! through its own resolver (`transport::resolver`), which bounds each lookup
+//! by the connect timeout and can pin an endpoint (ADR 0050). The WebSocket and
+//! gRPC tunnels below are the client's own.
 
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll};
-
+#[cfg(feature = "websocket")]
 use hyper::http;
-use hyper::rt::{Read, ReadBufCursor, Write};
+#[cfg(feature = "grpc")]
 use hyper_util::client::legacy::connect::proxy::Tunnel;
-use hyper_util::client::legacy::connect::{Connected, Connection};
-use hyper_util::client::proxy::matcher::{Intercept, Matcher};
-
-use crate::transport::resolver::Tcp;
+#[cfg(feature = "websocket")]
 use hyper_util::rt::TokioIo;
-use pin_project_lite::pin_project;
+#[cfg(feature = "websocket")]
 use tokio::net::TcpStream;
 
 #[cfg(feature = "grpc")]
 use crate::transport::connector::TcpConnector;
 
+#[cfg(any(feature = "websocket", feature = "grpc"))]
+use a2a_protocol_net::connector::tunnel;
+#[cfg(all(test, feature = "websocket"))]
+use a2a_protocol_net::proxy::matcher_from;
+#[cfg(any(feature = "websocket", feature = "grpc"))]
+use a2a_protocol_net::proxy::unsupported;
+pub use a2a_protocol_net::proxy::{intercept, matcher_from_env};
+
+#[cfg(feature = "websocket")]
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// The first of `names` the environment sets, non-empty.
-fn first(env: &dyn Fn(&str) -> Option<String>, names: &[&str]) -> String {
-    names
-        .iter()
-        .find_map(|n| env(n).filter(|v| !v.is_empty()))
-        .unwrap_or_default()
-}
-
-/// `NO_PROXY` with each bracketed IPv6 entry unbracketed (`[::1]` as `::1`):
-/// `hyper-util` matches an IPv6 destination only against the bare address.
-fn unbracketed(no_proxy: &str) -> String {
-    no_proxy
-        .split(',')
-        .map(|entry| {
-            let entry = entry.trim();
-            match entry.strip_prefix('[').and_then(|e| e.split_once(']')) {
-                Some((address, rest)) => format!("{address}{rest}"),
-                None => entry.to_owned(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-/// The destinations that never go through a proxy unless the environment asks
-/// for it: this machine. A blanket `HTTP_PROXY` is the normal state of a
-/// corporate laptop, and the SDK allows plaintext only to loopback, so a
-/// loopback token endpoint's client secret, or a credentialed local agent's
-/// bearer token, would otherwise be handed to the proxy in the clear
-/// (audit NEW-b-2, B-23; Go's `net/http` exempts the same names).
-const LOOPBACK: &str = "localhost,127.0.0.0/8,::1";
-
-/// Whether `value` (of `A2A_PROXY_LOOPBACK`) turns the loopback exemption off.
-fn truthy(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on"
-    )
-}
-
-/// `NO_PROXY` as `hyper-util` reads it, from the entries as Go's `net/http`
-/// reads them, with loopback added unless `loopback_to_proxy`.
-///
-/// `*.example.com` is `.example.com` (the matcher takes the second form and
-/// not the first, so the first exempted nothing), and an entry with a port,
-/// `example.com:8080`, which the matcher cannot honour and would never match,
-/// is said so once rather than ignored in silence.
-fn no_proxy_rules(no_proxy: &str, loopback_to_proxy: bool) -> String {
-    let loopback = if loopback_to_proxy { "" } else { LOOPBACK };
-    let entries: Vec<String> = loopback
-        .split(',')
-        .chain(no_proxy.split(','))
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            entry
-                .strip_prefix("*.")
-                .map_or_else(|| entry.to_owned(), |rest| format!(".{rest}"))
-        })
-        .collect();
-    let mut kept = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if names_a_port(&entry) {
-            trace_warn!(
-                entry = %entry,
-                "NO_PROXY: an entry with a port is ignored (hosts only); it exempts nothing"
-            );
-        } else {
-            kept.push(entry);
-        }
-    }
-    unbracketed(&kept.join(","))
-}
-
-/// Whether a `NO_PROXY` entry ends in `:port`: `host:8080` or `[::1]:8080`,
-/// and not a bare IPv6 address, whose colons are part of it.
-fn names_a_port(entry: &str) -> bool {
-    entry
-        .rsplit_once(':')
-        .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
-        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// The proxy rules `env` gives (the process environment in production).
-pub fn matcher_from(env: &dyn Fn(&str) -> Option<String>) -> Matcher {
-    // CGI: a request header can set `HTTP_PROXY` there (httpoxy), so, like
-    // curl and hyper-util's own `from_env`, no proxy is used.
-    if env("REQUEST_METHOD").is_some() {
-        return Matcher::builder().build();
-    }
-    Matcher::builder()
-        .all(first(env, &["ALL_PROXY", "all_proxy"]))
-        .http(first(env, &["HTTP_PROXY", "http_proxy"]))
-        .https(first(env, &["HTTPS_PROXY", "https_proxy"]))
-        .no(no_proxy_rules(
-            &first(env, &["NO_PROXY", "no_proxy"]),
-            env("A2A_PROXY_LOOPBACK").is_some_and(|v| truthy(&v)),
-        ))
-        .build()
-}
-
-/// The rules the process environment gives.
-pub fn matcher_from_env() -> Matcher {
-    matcher_from(&|name| std::env::var(name).ok())
-}
-
-/// The proxy that carries a request to `dst`, if one applies and is an
-/// `http://` proxy, the only kind this module speaks.
-pub fn intercept(rules: &Matcher, dst: &http::Uri) -> Option<Intercept> {
-    rules
-        .intercept(dst)
-        .filter(|i| i.uri().scheme_str() == Some("http"))
-}
+/// A connector that sends each destination straight or through the proxy
+/// the rules name for it, dialling with the client's TCP connector.
+pub type ProxyConnector = a2a_protocol_net::connector::ProxyConnector<
+    crate::transport::dns::BoundedResolver<crate::transport::resolver::Resolver>,
+>;
 
 /// `dst` with `ws`/`wss` as `http`/`https`, which is how proxy rules name
 /// the WebSocket destinations they carry; any other URI as it is.
@@ -217,7 +116,7 @@ pub async fn tunnelled_tcp(dst: &http::Uri) -> Option<Result<TcpStream, BoxError
 /// names for `dst`, with `tcp`'s settings toward the proxy; `None` when no
 /// supported proxy applies. Tonic layers its own TLS over what this returns.
 #[cfg(feature = "grpc")]
-pub fn grpc_tunnel(dst: &http::Uri, mut tcp: TcpConnector) -> Option<Tunnel<TcpConnector>> {
+pub fn grpc_tunnel(dst: &hyper::http::Uri, mut tcp: TcpConnector) -> Option<Tunnel<TcpConnector>> {
     let rules = matcher_from_env();
     let proxy = intercept(&rules, dst);
     if proxy.is_none()
@@ -231,188 +130,6 @@ pub fn grpc_tunnel(dst: &http::Uri, mut tcp: TcpConnector) -> Option<Tunnel<TcpC
     tcp.enforce_http(false);
     proxy.map(|p| tunnel(&p, tcp))
 }
-
-/// Whether a proxy applies to `dst` but is of a kind not supported.
-fn unsupported(rules: &Matcher, dst: &http::Uri) -> Option<String> {
-    let found = rules.intercept(dst)?;
-    (found.uri().scheme_str() != Some("http"))
-        .then(|| found.uri().scheme_str().unwrap_or("").to_owned())
-}
-
-pin_project! {
-    /// A connection the client uses: straight to the agent or
-    /// through a CONNECT tunnel (`Stream`, TLS where the scheme says so), or
-    /// plain HTTP to a forward proxy (`Forwarded`).
-    #[project = ConnProj]
-    pub enum Conn {
-        Stream { #[pin] inner: hyper_rustls::MaybeHttpsStream<TokioIo<TcpStream>> },
-        Forwarded { #[pin] inner: TokioIo<TcpStream> },
-    }
-}
-
-impl Connection for Conn {
-    fn connected(&self) -> Connected {
-        match self {
-            Self::Stream { inner } => inner.connected(),
-            // The client must send the absolute URI to a forward proxy.
-            Self::Forwarded { inner } => inner.connected().proxy(true),
-        }
-    }
-}
-
-impl Read for Conn {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: ReadBufCursor<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        match self.project() {
-            ConnProj::Stream { inner } => inner.poll_read(cx, buf),
-            ConnProj::Forwarded { inner } => inner.poll_read(cx, buf),
-        }
-    }
-}
-
-impl Write for Conn {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.project() {
-            ConnProj::Stream { inner } => inner.poll_write(cx, buf),
-            ConnProj::Forwarded { inner } => inner.poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.project() {
-            ConnProj::Stream { inner } => inner.poll_flush(cx),
-            ConnProj::Forwarded { inner } => inner.poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.project() {
-            ConnProj::Stream { inner } => inner.poll_shutdown(cx),
-            ConnProj::Forwarded { inner } => inner.poll_shutdown(cx),
-        }
-    }
-}
-
-/// A connector that sends each destination straight
-/// or through the proxy the rules name for it.
-#[derive(Clone)]
-pub struct ProxyConnector {
-    tls: rustls::ClientConfig,
-    direct: hyper_rustls::HttpsConnector<Tcp>,
-    tcp: Tcp,
-    rules: Arc<Matcher>,
-    said_unsupported: Arc<AtomicBool>,
-}
-
-impl ProxyConnector {
-    pub fn new(tls: rustls::ClientConfig, rules: Arc<Matcher>, mut tcp: Tcp) -> Self {
-        tcp.enforce_http(false);
-        let direct = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_tls_config(tls.clone())
-            .https_or_http()
-            .enable_http1()
-            .enable_http2()
-            .wrap_connector(tcp.clone());
-        Self {
-            tls,
-            direct,
-            tcp,
-            rules,
-            said_unsupported: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    /// TLS to the destination over a `CONNECT` tunnel through `proxy`.
-    fn tunnelled_tls(&self, proxy: &Intercept) -> hyper_rustls::HttpsConnector<Tunnel<Tcp>> {
-        hyper_rustls::HttpsConnectorBuilder::new()
-            .with_tls_config(self.tls.clone())
-            .https_only()
-            .enable_http1()
-            .enable_http2()
-            .wrap_connector(tunnel(proxy, self.tcp.clone()))
-    }
-}
-
-/// A `CONNECT` tunnel through `proxy`, authenticated when its URL carried a
-/// user.
-pub fn tunnel<C>(proxy: &Intercept, tcp: C) -> Tunnel<C> {
-    let tunnel = Tunnel::new(proxy.uri().clone(), tcp);
-    match proxy.basic_auth() {
-        Some(auth) => tunnel.with_auth(auth.clone()),
-        None => tunnel,
-    }
-}
-
-impl tower_service::Service<http::Uri> for ProxyConnector {
-    type Response = Conn;
-    type Error = BoxError;
-    type Future = Pin<Box<dyn Future<Output = Result<Conn, BoxError>> + Send>>;
-
-    // Equivalent mutant: cargo-mutants replaces the body with
-    // `Poll::from(Ok(()))`, and `Poll::from(t)` is `Poll::Ready(t)`, the value
-    // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
-    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, dst: http::Uri) -> Self::Future {
-        let https = dst.scheme_str() == Some("https");
-        match (intercept(&self.rules, &dst), https) {
-            (None, _) => {
-                if let Some(_scheme) = unsupported(&self.rules, &dst)
-                    && !self.said_unsupported.swap(true, Ordering::Relaxed)
-                {
-                    trace_warn!(
-                        "the proxy for {dst} is `{_scheme}://`, which is not supported (only `http://` \
-                         proxies are); connecting directly"
-                    );
-                }
-                let mut direct = self.direct.clone();
-                Box::pin(async move {
-                    let inner = direct.call(dst).await?;
-                    Ok(Conn::Stream { inner })
-                })
-            }
-            (Some(proxy), true) => {
-                let mut through = self.tunnelled_tls(&proxy);
-                Box::pin(async move {
-                    let inner = through.call(dst).await?;
-                    Ok(Conn::Stream { inner })
-                })
-            }
-            (Some(proxy), false) => {
-                let mut tcp = self.tcp.clone();
-                let proxy_uri = proxy.uri().clone();
-                Box::pin(async move {
-                    let inner = tcp.call(proxy_uri).await?;
-                    Ok(Conn::Forwarded { inner })
-                })
-            }
-        }
-    }
-}
-
-impl std::fmt::Debug for ProxyConnector {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProxyConnector").finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-#[path = "proxy_conn_tests.rs"]
-mod conn_tests;
-
-#[cfg(test)]
-#[path = "proxy_rules_tests.rs"]
-mod rules_tests;
 
 #[cfg(test)]
 #[path = "proxy_tests.rs"]

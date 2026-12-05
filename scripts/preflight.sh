@@ -18,13 +18,17 @@
 # CI three pushes later.
 #
 # Usage:
-#   scripts/preflight.sh              # default tier: fmt + clippy + tests
-#   scripts/preflight.sh --fmt        # formatting only (seconds; used by the hook)
+#   scripts/preflight.sh              # default tier: fmt + clippy + tests (all and no default features)
+#   scripts/preflight.sh --quick      # the gates that fail on a file other than the
+#                                     # one edited; no build, no target/ (the hook's)
+#   scripts/preflight.sh --fmt        # formatting only (seconds)
 #   scripts/preflight.sh --full       # every gate in the fmt/clippy/test/doc jobs
 #   scripts/preflight.sh --full --jobs static-checks,doc   # only those jobs' gates
 #   scripts/preflight.sh --list       # show the CI gate inventory and exit
 #   scripts/preflight.sh --fail-fast  # stop at the first failing gate
 #   scripts/preflight.sh --force      # skip the free-space precheck
+# Every tier selects the toolchain .github/ci-stable.txt names, as CI's lint jobs
+# use; see check_toolchain (lib/preflight_prechecks.sh) for overrides.
 #
 # What `--full` needs that a laptop may not have, all measured 2026-08-19 and
 # all reported by the precheck before any gate runs:
@@ -224,15 +228,26 @@ run_gate() {
     local start=$SECONDS status
 
     printf '\n\033[1m▶ %s\033[0m\n' "$cmd"
+    reclaim_before_gate "$cmd"
+    # A nextest gate's stale report removed and, for a ci.yml test leg, a
+    # directory of this invocation for its evidence (lib/preflight_nextest.sh).
+    nextest_prepare "$cmd" "$log"
     # Exit status is captured directly. Never pipe a gate through tee/head —
     # the pipeline's status is the last command's, which is how a failing gate
     # reports success.
-    if (cd "$REPO_ROOT" && eval "$cmd") >"$log" 2>&1; then
+    if (nextest_gate "$cmd") >"$log" 2>&1; then
         status=0
     else
         status=$?
     fi
     local elapsed=$((SECONDS - start))
+    # A nextest run that exited 0 has passed only if it ran every test its
+    # command selects, none failed, and a leg left its own evidence of that
+    # (meta of this leg, commit and command): otherwise INCOMPLETE. A leg's
+    # evidence stays beside the gate's log, in $log.legs/a2a-legs/NAME.
+    if [ "$status" -eq 0 ] && [ -n "$NEXTEST_JUNIT" ]; then
+        nextest_account "$log" || status=$?
+    fi
 
     # One line per gate, written as the gate finishes, for a wrapper that wants
     # every gate's own exit status (scripts/preflight_all.sh). Appended rather
@@ -336,15 +351,36 @@ tier_fmt() {
     require_ci_gate 'cargo fmt --all -- --check'
 }
 
+# The gates that fail on a file other than the one edited, and none that
+# compiles Rust (FND-04): a CHANGELOG line moves a ledger citation, moved code
+# moves the compliance map's, a new file crosses the length ratchet. Each was
+# forgotten before a push often enough to have its own line in the handoff's
+# lessons. Seconds, and no target/.
+tier_quick() {
+    tier_fmt
+    require_ci_gate 'python3 scripts/check_spec_ledger.py'
+    require_ci_gate 'python3 scripts/check_rfc_ledger.py'
+    require_ci_gate 'python3 scripts/check_compliance_map.py --check'
+    require_ci_gate './scripts/check_file_lengths.sh'
+    require_ci_gate 'python3 scripts/check_panic_paths.py'
+    require_ci_gate 'python3 scripts/check_doc_versions.py --self-test && python3 scripts/check_doc_versions.py'
+    require_ci_gate 'python3 scripts/check_feature_tables.py'
+    require_ci_gate './scripts/check_lockfiles.sh'
+    require_ci_gate 'python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py'
+    require_ci_gate 'python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py'
+    require_ci_gate 'python3 scripts/check_dropped_serve.py --self-test && python3 scripts/check_dropped_serve.py'
+}
+
 tier_default() {
     tier_fmt
     require_ci_gate 'cargo clippy --workspace --all-targets -- -D warnings'
     require_ci_gate 'cargo clippy --workspace --all-targets --all-features -- -D warnings'
-    # CI's test job runs nextest, with the doctests (which nextest does not
-    # run) in a step of their own. This line named `cargo test --workspace
-    # --all-features` until 2026-10-29, after ci.yml had moved to nextest,
-    # and every preflight run refused with "gate drift detected".
-    require_ci_gate 'cargo nextest run --profile ci --workspace --all-features'
+    # One server feature alone: an import one feature's tests use is dead under the other (2026-11-29).
+    require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features sqlite -- -D warnings'
+    require_ci_gate 'cargo clippy -p a2a-protocol-server --all-targets --features postgres -- -D warnings'
+    require_ci_gate 'scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features'
+    # No default features: an import only a default feature uses is dead there (730c26bf).
+    require_ci_gate 'scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features'
     require_ci_gate 'cargo test --doc --workspace --all-features'
 }
 
@@ -373,24 +409,25 @@ tier_full() {
 # it sources.
 # shellcheck source=lib/preflight_prechecks.sh
 . "$REPO_ROOT/scripts/lib/preflight_prechecks.sh"
+# shellcheck source=lib/preflight_verdict.sh
+. "$REPO_ROOT/scripts/lib/preflight_verdict.sh"
+# shellcheck source=lib/preflight_nextest.sh
+. "$REPO_ROOT/scripts/lib/preflight_nextest.sh"
+rm -f "$VERDICT_FILE"  # a run refused before it starts leaves no verdict, not the last one
 
 # ── Entry point ──────────────────────────────────────────────────────────────
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --fmt)       TIER=fmt ;;
+        --quick)     TIER=quick ;;
         --full)      TIER=full ;;
         --jobs)      shift; JOBS_ONLY=${1:-}; [ -n "$JOBS_ONLY" ] || { printf 'preflight: --jobs needs a comma-separated list\n' >&2; exit 2; } ;;
         --fail-fast) FAIL_FAST=1 ;;
         --force)     FORCE=1 ;;
         --list)
             note_skipped_steps
-            # Derived from GATE_JOBS, not restated. The literal that stood
-            # here read "fmt, clippy, test, doc" and had not mentioned
-            # test-postgres, package, dogfood or example-surface since they
-            # were added — the header under-reported this script's own
-            # coverage by half, in the output a reader consults to find out
-            # what it covers.
+            # Derived from GATE_JOBS: a restated list once named half the jobs.
             printf 'CI gate commands in %s (jobs: %s):\n\n' \
                 "${CI_YML#"$REPO_ROOT"/}" \
                 "$(printf '%s' "$GATE_JOBS" | tr -d '^$()' | tr '|' ' ' \
@@ -398,6 +435,7 @@ while [ $# -gt 0 ]; do
             printf '%s\n' "$ALL_GATES" | sed 's/^/  /'
             printf '\nTiers:\n'
             printf '  --fmt      %s command(s)\n'  "$(tier_fmt | grep -c . || true)"
+            printf '  --quick    %s command(s), none that builds\n' "$(tier_quick | grep -c . || true)"
             printf '  (default)  %s command(s)\n'  "$(tier_default | grep -c . || true)"
             printf '  --full     %s command(s)\n'  "$(tier_full | grep -c . || true)"
             exit 0
@@ -419,6 +457,7 @@ if [ ! -f "$CI_YML" ]; then
     exit 2
 fi
 
+check_toolchain
 check_free_disk
 report_external_prerequisites
 report_dirty_worktree
@@ -427,16 +466,18 @@ apply_ci_env
 
 printf '\033[1mpreflight: %s tier\033[0m  (logs in %s)\n' "$TIER" "$LOG_DIR"
 
-# Resolve the gate list in THIS shell, not in a process substitution. A drift
-# failure inside `tier_*` calls `exit`, and from a subshell that only kills the
-# subshell — leaving the loop with nothing to read and the summary scoring an
-# empty run as a pass. Assigning first makes that exit status observable here.
+# Every tier is checked against ci.yml whichever runs (a drift once passed the
+# quick tier, f5400242), in THIS shell: a drift `exit` in a subshell is lost.
+for tier in fmt quick default; do ("tier_$tier" >/dev/null) || exit 2; done
 if ! GATES=$("tier_$TIER"); then
     exit 2
 fi
+verdict_begin
 
 while IFS= read -r gate; do
     [ -n "$gate" ] && run_gate "$gate"
 done <<<"$GATES"
 
-summarise
+status=0
+summarise || status=$?
+verdict_end "$status" || exit $?

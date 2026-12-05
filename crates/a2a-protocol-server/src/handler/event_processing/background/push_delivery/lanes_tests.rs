@@ -81,6 +81,14 @@ impl Outcomes {
 
 /// Lanes over a store with one webhook for each of `t1` and `t2`.
 async fn lanes(capacity: usize) -> (PushLanes, Arc<Gated>, Arc<Outcomes>) {
+    lanes_over(capacity, None).await
+}
+
+/// [`lanes`], recording in `outbox` when it is given.
+async fn lanes_over(
+    capacity: usize,
+    outbox: Option<Arc<dyn PushOutbox>>,
+) -> (PushLanes, Arc<Gated>, Arc<Outcomes>) {
     let store = InMemoryPushConfigStore::new();
     for task in ["t1", "t2"] {
         store
@@ -93,12 +101,13 @@ async fn lanes(capacity: usize) -> (PushLanes, Arc<Gated>, Arc<Outcomes>) {
     }
     let sender = Arc::new(Gated::default());
     let outcomes = Arc::new(Outcomes::default());
-    let lanes = PushLanes::new(
+    let lanes = PushLanes::with_outbox(
         Arc::new(store),
         Some(Arc::clone(&sender) as Arc<dyn PushSender>),
         HandlerLimits::default().with_push_queue_capacity(capacity),
         Arc::clone(&outcomes) as Arc<dyn Metrics>,
         TaskTracker::new(),
+        outbox.map(|outbox| (outbox, CancellationToken::new())),
     );
     (lanes, sender, outcomes)
 }
@@ -199,6 +208,95 @@ async fn a_full_lane_drops_the_oldest_that_does_not_end_a_turn() {
         seen(&sender),
         ["Submitted", "InputRequired", "Completed", "AuthRequired"]
     );
+}
+
+/// Under `DurableProduction` (`keep_unrecorded`) a lane's jobs record the
+/// deliveries of events already stored, each owed: a full lane drops none of
+/// them, and the outbox's bound displaces none of their rows, so the webhook
+/// is told every event, in order (R-004). Until R-004 the lane dropped the
+/// oldest that did not end a turn, as it does without the profile.
+#[tokio::test]
+async fn under_durable_production_a_full_lane_drops_no_recording() {
+    let outbox = Arc::new(crate::push::outbox::InMemoryPushOutbox::new());
+    let (lanes, sender, outcomes) = lanes_over(2, Some(outbox)).await;
+    lanes.keep_unrecorded();
+    let t1 = TaskId::new("t1");
+    let open = Arc::new(tokio::sync::Notify::new());
+    let held = Arc::clone(&open);
+    lanes.enqueue(&t1, false, async move { held.notified().await });
+    let events = [
+        chunk("t1", "a1"),
+        chunk("t1", "a2"),
+        status("t1", TaskState::InputRequired),
+        chunk("t1", "a3"),
+        status("t1", TaskState::Completed),
+        chunk("t1", "a4"),
+        status("t1", TaskState::AuthRequired),
+    ];
+    for event in &events {
+        lanes.push(&t1, event);
+    }
+    assert_eq!(outcomes.count(push_outcome::DROPPED), 0, "the lane dropped");
+    open.notify_one();
+    sender.permits.add_permits(100);
+    until("every delivery", || seen(&sender).len() >= events.len()).await;
+    assert_eq!(
+        seen(&sender),
+        [
+            "a1",
+            "a2",
+            "InputRequired",
+            "a3",
+            "Completed",
+            "a4",
+            "AuthRequired"
+        ]
+    );
+    assert_eq!(
+        outcomes.count(push_outcome::DROPPED),
+        0,
+        "the outbox dropped"
+    );
+}
+
+/// Under `DurableProduction` a recording the outbox refused is recorded
+/// again until it is taken (X3-9), and taken then it displaces no row owed
+/// either (R-004): two rows wait for a webhook that takes nothing, the
+/// outbox refuses the third, then takes it, and all three wait.
+#[tokio::test]
+async fn under_durable_production_a_recording_taken_again_displaces_no_row() {
+    use crate::handler::event_processing::background::reserve_testing::Flaky;
+    let inner = Arc::new(crate::push::outbox::InMemoryPushOutbox::new());
+    let flaky = Arc::new(Flaky::new(Arc::clone(&inner) as Arc<dyn PushOutbox>));
+    flaky.hold_claims.store(true, Ordering::SeqCst);
+    let (lanes, sender, outcomes) =
+        lanes_over(2, Some(Arc::clone(&flaky) as Arc<dyn PushOutbox>)).await;
+    lanes.keep_unrecorded();
+    let t1 = TaskId::new("t1");
+    let waiting = || async { inner.pending().await.expect("pending") };
+    lanes.push(&t1, &chunk("t1", "a1"));
+    lanes.push(&t1, &chunk("t1", "a2"));
+    until("the first two recorded", || lanes.is_idle()).await;
+    assert_eq!(waiting().await, 2);
+
+    flaky.fail_record.store(true, Ordering::SeqCst);
+    // The refused recording's one attempt from memory.
+    sender.permits.add_permits(1);
+    lanes.push(&t1, &chunk("t1", "a3"));
+    until("the attempt from memory", || {
+        sender.entered.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    flaky.fail_record.store(false, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !lanes.is_idle() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("recorded again");
+    assert_eq!(waiting().await, 3, "a row owed was displaced");
+    assert_eq!(outcomes.count(push_outcome::DROPPED), 0);
 }
 
 /// Zero is read as one: the lane still holds one waiting delivery.

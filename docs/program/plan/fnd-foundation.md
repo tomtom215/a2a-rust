@@ -32,7 +32,7 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 
 ## FND-02: Cite the changelog by heading, not by line
 
-- **Goal.** Adding an entry under `[Unreleased]` no longer fails `check_spec_ledger.py`.
+- **Goal.** Adding an entry under `[Unreleased]` no longer fails `scripts/check_spec_ledger.py`.
 - **Evidence.** ROADMAP *Release engineering* item 2; E07 §A1.3 item 19 (`docs/compliance/spec-ledger.json`
   cites a `CHANGELOG.md` line that every new entry moves); E07 §A4.3 S2.
 - **Gates.** none. **Depends.** none. **Release.** `[0.16.x]`, internal.
@@ -50,6 +50,12 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   script's self-test refuses a fragment that is missing and one that is ambiguous. The entry count the
   script prints is unchanged from before the change.
 - **Out of scope.** The other 3,750 citations (FND-07).
+- **Done (2026-11-26).** A Markdown file may be cited `path "fragment"` with no line
+  (`scripts/lib/spec_ledger/citations.py`); the fragment must be on exactly one line when the check runs.
+  The changelog citation is `CHANGELOG.md "## [0.5.0] - 2026-04-02"`. Accept: with a line added under
+  `[Unreleased]` the checker exits 0 (before: "line 13432 does not contain ... (it is on 13433)"); the
+  self-test's seven new cases include an absent fragment and one on two lines (30 of 30; 28 of 30 with
+  the uniqueness rule broken); the entry and status counts are unchanged (510; 32, 19, 4, 455).
 
 ## FND-03: Correct the claims that are stale at HEAD
 
@@ -99,7 +105,7 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Read first.** `scripts/preflight.sh` (it derives its gate list from `.github/workflows/ci.yml` by step
   name and refuses to run when a named gate changed there), `scripts/check_gate_inventory.sh`.
 - **Do.**
-  1. Add a tier to `scripts/preflight.sh` (`--quick`) that runs, by `ci.yml` step name: the formatting
+  1. Add a tier to `scripts/preflight.sh` (`--quick`) that runs, by `.github/workflows/ci.yml` step name: the formatting
      check, both ledger checkers, the compliance map, file lengths, panic paths, doc versions, feature
      tables, lockfiles. No step that compiles Rust.
   2. Make it the default tier of `.githooks/pre-push` (today the formatting gate alone).
@@ -110,6 +116,12 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   line inserted at the top of a file the RFC ledger cites, the quick tier exits non-zero and names the
   ledger.
 - **Out of scope.** Anything that needs a build.
+- **Done (2026-11-26).** `scripts/preflight.sh --quick`, nine commands named as `.github/workflows/ci.yml`
+  runs them (so the drift guard covers each), the default of `.githooks/pre-push`. Accept: on a fresh
+  worktree it exits 0 in 12 s and makes no `target/`; `--list` shows "--quick 9 command(s), none that
+  builds"; `scripts/check_gate_inventory.sh` exits 0; with a blank line at the top of
+  `crates/a2a-protocol-types/src/signing.rs`, which the RFC ledger cites, it exits 1 with
+  `scripts/check_rfc_ledger.py` failed. No new gate, so no new injection in `scripts/prove_gates_fail.sh`.
 
 ## FND-05: One register for what is open
 
@@ -125,7 +137,7 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
      E06 §9 step 1 lists. Evidence anchors are a heading, a test name or a symbol, never a line number.
   2. Before importing a row whose status is `partial`, re-check it at HEAD (E06 §2 found five of nine such
      rows already fixed). Give each of the 41 unmarked rows of `docs/adopter-audit-2026-09-22.md` a status.
-  3. Write `scripts/check_backlog.py` with `--self-test` (E06 §9 step 2) and add it to `ci.yml`
+  3. Write `scripts/check_backlog.py` with `--self-test` (E06 §9 step 2) and add it to `.github/workflows/ci.yml`
      `static-checks`, with its injection in `scripts/prove_gates_fail.sh`.
   4. Add one line at the top of each superseded register and dated audit: frozen on which date, and that
      status now lives in the register under the same ids (E06 §9 steps 1 and 7).
@@ -148,15 +160,23 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Goal.** "CI's stable is X" is a file, not a line read from a CI log.
 - **Evidence.** ROADMAP *Release engineering* item 8; E07 §A4.3 S12; `docs/handoff.md` *Environment facts*
   (1.97.0 in the image against 1.100.0 in CI; their clippy disagreed).
-- **Gates.** DEC-05. **Depends.** none. **Release.** internal.
-- **Do.** Per E07 §A4.3 S12: a pin file under `.github/`, written when the pin is moved, read by `ci.yml`
-  and by `scripts/preflight.sh`; `preflight.sh` refuses a different `rustc -V` unless an override variable
+- **Gates.** DEC-05. **Depends.** FND-04 (corrected 2026-11-26: *Accept* runs `scripts/preflight.sh --quick`,
+  the tier FND-04 adds; `grep -c quick scripts/preflight.sh` was 0). **Release.** internal.
+- **Do.** Per E07 §A4.3 S12: a pin file under `.github/`, written when the pin is moved, read by `.github/workflows/ci.yml`
+  and by `scripts/preflight.sh`; `scripts/preflight.sh` refuses a different `rustc -V` unless an override variable
   is set. The MSRV leg (1.94) is untouched.
 - **Touch.** `.github/` (the pin file), `.github/workflows/ci.yml`, `scripts/preflight.sh`,
   `CONTRIBUTING.md`, `docs/handoff.md` (*Environment facts*).
 - **Accept.** `scripts/preflight.sh --quick` under a different toolchain exits non-zero naming both
   versions; with the override it runs. `scripts/prove_workflow_gates_fail.py` exits 0.
 - **Out of scope.** A `rust-toolchain.toml` at the root (it would bind adopters building from a checkout).
+- **Done (2026-11-26).** `.github/ci-stable.txt` (`1.100.0`), moved by hand: the plan's *Do*, not E07 S12's
+  "written by CI's log step". `.github/workflows/ci.yml`'s `static-checks` (rustfmt), `clippy` and `features` read it in a step
+  `SKIP_STEPS` records as judging nothing and install that version; `clippy`'s matrix keeps `stable` as the
+  check's name. The tests and the MSRV leg are untouched. Accept: `scripts/preflight.sh --quick` under
+  1.97.0 exits 2 naming 1.97.0 and 1.100.0; with `PREFLIGHT_ANY_TOOLCHAIN=1` it runs and says so; under
+  1.100.0 every gate passes; `scripts/prove_workflow_gates_fail.py` exits 0 (34 proven, 0 unproven, as
+  before); `scripts/run_workflow_job.py` runs `static-checks` green.
 
 ## FND-07: Ledger citations by symbol
 
@@ -171,6 +191,19 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Accept.** The S1 acceptance check as written there. Both checkers print the same entry and status
   counts as before the change. A blank line inserted at the top of a cited source file leaves both green.
 - **Out of scope.** Changing any row's status.
+- **Done (2026-11-28).** `scripts/lib/spec_ledger/citations.py` accepts `path Symbol`, `path Symbol in impl Header` (one
+  of several definitions of one name in the file, for the two directions of a `TryFrom`, named by its impl's header;
+  until the same day's outside review an ordinal, `path Symbol#2`, which an impl added above would have moved to
+  another declaration silently: the ordinal is now refused, and the 30 in the spec ledger were converted), `path name` and
+  `path "fragment"` for any file, each found exactly once when the check runs; `to_symbols`, behind
+  `--to-symbols` on both checkers, converted 3,164 spec-ledger and 595 RFC-ledger citations, and two
+  Cargo.toml fragments that occurred more than once were made unique by hand; two `notes` lost prose line
+  numbers. Accept: S1's grep counts 0 in both JSON files; with a blank line inserted atop
+  `crates/a2a-protocol-server/src/builder.rs`, `crates/a2a-protocol-types/src/proto/convert/card.rs`,
+  `crates/a2a-protocol-server/src/auth/jwt.rs` and `crates/a2a-protocol-client/Cargo.toml` both checkers are green (before: 84 and 316
+  problems); both print the counts they printed before (510: 32, 19, 4, 455; 152 in 3 documents); the
+  self-test is 42 of 42 with the refusals of the forms with no line (missing, ambiguous, an n past the last definition), and the RFC
+  self-test names a test cited with no line in mutant evidence.
 
 ## FND-08: One source for the mutation test filter; retire `mutants.toml`
 
@@ -184,10 +217,21 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   `book/src/reference/mutation-history.md`.
 - **Touch.** `.github/workflows/mutants.yml`, `.config/nextest.toml`, `CONTRIBUTING.md`, `mutants.toml`,
   `scripts/check_mutants_config.py`, `.github/workflows/ci.yml`.
-- **Accept.** The S3 and S9 checks as written. `scripts/prove_workflow_gates_fail.py` exits 0 with a probe
-  that a harness binary named in the single filter is excluded. `./scripts/check_gate_inventory.sh` exits 0.
+- **Accept.** The S3 and S9 checks as written. Per crate, `cargo nextest list --profile mutation
+  --run-ignored all` selects the same test identities (binary and name) as the `-E` expression it replaced.
+  `./scripts/check_gate_inventory.sh` exits 0. *(Corrected 2026-11-28: this asked for a probe in
+  `scripts/prove_workflow_gates_fail.py` that a harness binary is excluded. That harness runs a workflow's
+  decision steps on synthetic data, and the filter acts inside the `cargo mutants` step, so no such probe
+  can see it; the identity listing checks the filter itself.)*
 - **Out of scope.** Changing which tests the filter excludes; the zero-survivor rule; shard counts (S8 is
   worth doing and is left as a follow-up row in the register, since it changes CI cost and not correctness).
+- **Done (2026-11-28).** S3: the filter is the nextest profile `mutation`'s `default-filter` in
+  `.config/nextest.toml`, its one copy; the four `mutants.yml` sites pass `-- --profile mutation --run-ignored
+  all`, and `CONTRIBUTING.md` and `book/src/deployment/testing/contributors.md` cite it. S9: `mutants.toml`
+  and `scripts/check_mutants_config.py` are deleted, with the `ci.yml` step, the `prove_gates_fail.sh`
+  injection and the reachability entry that served them; every `cargo mutants` invocation passes
+  `--no-config`, so the workflow's command line is the whole configuration, and the history is in
+  `book/src/reference/mutation-history/gate-defects.md`. The checks, with their output, are in the commit.
 
 ## FND-09: Release-engineering rows that can refuse or corrupt a tag
 
@@ -195,9 +239,9 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Evidence.** ROADMAP *Release engineering* items 1, 3, 4, 10 and 11; E06 §8.
 - **Gates.** E06 §6 row 12 for step 1 only. **Depends.** none. **Release.** `[0.16.x]`, internal.
 - **Do.** Each is its own commit with its own reproduction.
-  1. Item 1: per the maintainer's choice, `scripts/ci_evidence.py` skips jobs `ci.yml` marks
+  1. Item 1: per the maintainer's choice, `scripts/ci_evidence.py` skips jobs `.github/workflows/ci.yml` marks
      `continue-on-error`, or the nightly job stops being able to fail.
-  2. Item 10: one check that `release.yml`'s `ci` job and `ci.yml` agree on the build environment.
+  2. Item 10: one check that `.github/workflows/release.yml`'s `ci` job and `.github/workflows/ci.yml` agree on the build environment.
   3. Item 11: `crates/a2a-protocol-server/tests/statement_count.rs` refuses a server that accepts the
      SSLRequest, with a message that says to turn TLS off, not to change the constants.
   4. Item 4 (`CI2`): make `a_send_carried_over_a_stream_crosses_the_same_proxy` independent of a pause of
@@ -212,6 +256,16 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   `cargo nextest run --stress-count 200 -E 'test(~crosses_the_same_proxy)'` passes 200 of 200 while another
   process stops the test binary for one second at random (say how the pause was injected).
 - **Out of scope.** The first publish of the SLIMRPC binding (ECO-01).
+- **What is left (2026-11-26).** Step 1, gated on E06 §6 row 12 (the maintainer's choice). Steps 2 to 5
+  are built, each in its own commit with its reproduction: step 2 `scripts/check_release_ci_env.py` in
+  `static-checks` (refuses the two workflows as they stood before `513acc10`; `prove_gates_fail.sh --only
+  release_ci_env` PROVEN); step 3 `statement_count` fails naming TLS against a server with `ssl = on`;
+  step 4 the CI2 test on tokio's paused clock (40 of 40 failed under a 1 s SIGSTOP before, 200 of 200
+  passed after, the stop sent by a second process scanning `/proc`); step 5 the cause found, `0b9f710e`'s
+  sign-off in `git`'s first write and `grep -q` under `pipefail`, fixed in `scripts/provenance_manifest.sh` and
+  `scripts/check_dco.sh`, with a self-test case. `scripts/prove_workflow_gates_fail.py` exits 0 (34 proven, 1 not
+  run here: `promtool` absent). The *Accept* asks for a new `scripts/ci_evidence.py` and `scripts/release_evidence.py`
+  self-test case "for what changed"; neither script changed, so neither has one; both belong to step 1.
 
 ## FND-10: Split the documents by rate of change
 
@@ -233,8 +287,9 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Touch.** The files named; every script that reads them (`grep -rn 'handoff.md\|CHANGELOG.md' scripts
   .github book-tests` first, and list the hits in the pull request).
 - **Accept.** `scripts/run_workflow_job.py .github/workflows/ci.yml static-checks` passes.
-  `python3 scripts/check_release_tree.py self-test` exits 0. `wc -l docs/handoff.md` is at most 150. For each moved block, `git log --follow` on the new file
-  reaches the commit that wrote it.
+  `python3 scripts/check_release_tree.py self-test` exits 0. `wc -l docs/handoff.md` is at most 150. For each moved block, `git log --follow -M5% -C5%` on the new file
+  reaches the commit that wrote it (corrected 2026-11-29: a section moved out of a file is not a rename, so
+  plain `--follow`, which wants 50% similarity, stops at the move; `git blame -C -C` attributes its lines).
 - **Out of scope.** Rewriting any moved text.
 
 ## FND-11: Gate the rules that are written and unenforced
@@ -254,7 +309,7 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
 - **Touch.** `scripts/check_dco.sh`, `scripts/check_file_lengths.sh`, `scripts/check_deprecations.py` (new),
   `.github/workflows/ci.yml`, `scripts/prove_gates_fail.sh`, `scripts/prove_workflow_gates_fail.py`,
   `docs/README.md`.
-- **Accept.** The S6 probes as written; `scripts/prove_gates_fail.sh` proves each new `ci.yml` gate;
+- **Accept.** The S6 probes as written; `scripts/prove_gates_fail.sh` proves each new `.github/workflows/ci.yml` gate;
   deleting one row of the generated ADR table fails the check.
 - **Out of scope.** Gating the naming rule (no mechanical form of it is proposed).
 
@@ -274,3 +329,63 @@ that touches a gate re-proves it with `scripts/prove_gates_fail.sh` or `scripts/
   site of E07 §B9. On the tree as it stands the check passes.
 - **Out of scope.** Replacing the string literals with the enum (a refactor across six dispatchers; propose
   it separately with a measurement of what it removes).
+
+## FND-13: CI that finds every independent failure in one run
+
+- **Goal.** One CI run reports every independent failure, with each configuration's evidence, and no
+  green that rests on absent, empty or stale results; a failure can be re-checked alone, on the commit,
+  without the whole pipeline.
+- **Evidence.** The 2026-11-27 reviews of this branch (CI architecture, and E6, E7 of the pre-PR
+  review): PR #233's CI used 324 job minutes, about two thirds of it in the four `test` jobs, and the
+  mutation workflow 213 more; the `test` job runs its feature legs as steps, so a failing leg skips every
+  later one; one JUnit file per matrix job is uploaded, overwritten by later legs; the incremental
+  mutation matrix is a fixed 40 server shards whatever the diff selects; Maven Central `429`s failed the
+  Java TCK on `main` (N26-09). The engineering-excellence packet of 2026-11-27, ENG-03.
+- **Gates.** none. **Depends.** FND-08 (one mutation filter), FND-09. **Release.** internal.
+- **Done on the branch that wrote this package (2026-11-28).** The pre-push hook checks the commit it
+  pushes (every ref pushed must be HEAD, the tree clean; `scripts/ci/test_pre_push.py` in
+  `static-checks`); the default preflight tier runs the `--no-default-features` tests; preflight's
+  nextest gates are INCOMPLETE, not PASS, when fewer tests ran than their command selects
+  (`scripts/lib/nextest_counts.py`); the release and SLIMRPC lints use the pinned toolchain and
+  `scripts/check_release_ci_env.py` compares job by job, step overrides and lint toolchains included.
+- **Do.**
+  1. The `test` job's independent legs run to the end whatever an earlier one did: steps marked to
+     continue, and a last step that fails the job naming every leg that failed; or legs as matrix cells.
+     Measure the job before and after on one commit.
+  2. One nextest JUnit report and summary per leg, toolchain and platform, each uploaded under its own
+     name; an aggregator that fails on a missing, empty, duplicated or stale (other-SHA) report.
+  3. A `workflow_dispatch` workflow that runs one named gate of `.github/workflows/ci.yml` (job, OS, toolchain, leg) by
+     calling the same command, inputs allowlisted and never interpolated into a shell; it reports its SHA
+     and is not a merge check.
+  4. The incremental mutation gate plans its shards from the `--list` of the mutants it will run (the
+     same binary, diff, features and filter), sized by measured per-mutant cost; the aggregator accounts
+     for every listed mutant exactly once by identity (not line number) and fails on a missing report, a
+     duplicate, a survivor or an unresolved timeout. The full sweep is unchanged.
+  5. Bounded retries and a cache for dependency resolution in the Java and Go interop jobs; behavioural
+     assertions are not retried.
+  6. A short report, from the Actions API, of each run's job durations, queue time and cancelled or
+     superseded runs, to measure 1 to 5 against.
+- **Touch.** `.github/workflows/ci.yml`, `.github/workflows/mutants.yml`, a new
+  `.github/workflows/ci-debug.yml`,
+  `scripts/mutants_*`, `scripts/prove_workflow_gates_fail.py`, `scripts/check_gate_inventory.sh`,
+  `.config/nextest.toml`.
+- **Accept.** Planted failures in two independent `test` legs are both reported by one run; an empty, a
+  missing and an other-SHA report each fail the aggregate; a diff selecting no, few and many mutants each
+  plans a matching shard count and accounts for every mutant; `scripts/prove_workflow_gates_fail.py` proves each
+  new gate can fail. Every gate CI runs today still runs, or its replacement is named with the injected
+  defect it still rejects.
+- **Out of scope.** Removing any platform, toolchain, feature or backend leg to shorten CI.
+- **Partial (2026-11-28, second session): items 1 to 6 built; the Accept checks that need a run on GitHub are
+  not run.** (1, 2) Every `test` leg runs unless the job was cancelled, through `scripts/ci/leg.sh NAME`, which
+  keeps the leg's JUnit report, its `cargo nextest list` and a meta file under `${RUNNER_TEMP}/a2a-legs/NAME/`;
+  `scripts/ci/check_leg_reports.py` fails on a missing, empty, partial, failing, other-commit or unnamed leg,
+  reading the legs from the job itself; one artifact per cell. (3) `.github/workflows/ci-debug.yml` runs one
+  `ci.yml` step, read by `scripts/ci/gate_command.py`. (4) `mutants-incremental-plan` lists the diff's mutants
+  and plans the shard matrix; the aggregate accounts for every mutant by identity
+  (`scripts/mutants/incremental.py`). (5) The ITK legs' dependency resolution is retried and Maven and Go are
+  cached; the tests are not retried. (6) `scripts/ci/run_costs.py` reports a run's job and queue minutes from the
+  Actions API's JSON. Proven here: each new script's self-test; `prove_gates_fail.sh --only check_leg_reports`
+  (2 proven); `prove_workflow_gates_fail.py --only mutants` (7 proven, the aggregate against four defects).
+  **What is left:** one CI run with failures planted in two independent `test` legs, to see both reported; a
+  labelled pull request whose plan and account run on GitHub; `python` on the Windows runner for the leg check
+  (PLAUSIBLE, not seen); the before-and-after measurement of item 1 with `run_costs.py` on two comparable runs.

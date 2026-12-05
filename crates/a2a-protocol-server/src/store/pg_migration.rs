@@ -22,6 +22,7 @@
 //! | 7 | Add `applied_seq` to `tasks` — the log position each write stores |
 //! | 8 | Add `a2a_task_claims` — which replica runs each task's current turn |
 //! | 9 | Add the triggers and functions that keep a replica of an earlier release off a task a newer replica runs |
+//! | 10 | Add `fingerprint` to `idempotency_keys` — what the send that claimed a key asked for |
 //!
 //! This table listed 1 and 2 while five existed. [`BUILTIN_PG_MIGRATIONS`] is
 //! the list; the test below fails if the two stop agreeing on how many there
@@ -149,6 +150,13 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)",
         // contain semicolons, which is why the runner sends a migration
         // whole.
         sql: super::claim::upgrade::MIGRATION_SQL,
+    },
+    PgMigration {
+        version: 10,
+        description: "Add fingerprint: what the send that claimed each idempotency key asked for",
+        // `from_pool` runs the same statement; `IF NOT EXISTS` makes either
+        // order safe (X4-13, `crate::store::key_claim`).
+        sql: super::postgres_store::idempotency::ADD_FINGERPRINT_SQL,
     },
 ];
 

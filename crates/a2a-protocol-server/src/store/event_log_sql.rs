@@ -150,7 +150,7 @@ fn build(seq: i64, parsed: serde_json::Result<StreamResponse>) -> A2aResult<Reco
 /// there. What makes this one equivalent is that the boolean never leaves
 /// the function.
 ///
-/// `mutants.toml` records the general form: an equivalent mutant is usually
+/// The mutation history records the general form: an equivalent mutant is usually
 /// an operator whose weakened form reaches the same state, and changing the
 /// spelling is better than a gate agreeing not to look.
 pub(super) fn report_no_op_append(

@@ -36,14 +36,15 @@ pub const TIMEOUT_TRUNCATED: &str = "timeout_truncated";
 /// The lane (`HandlerLimits::push_queue_capacity`) fills when the webhook
 /// is slower than the agent or not answering. Counted once per dropped
 /// delivery (one event, or one blocking send's batch), not per config.
-/// A terminal or interrupted status is never dropped.
+/// A terminal or interrupted status is never dropped, and under
+/// `Profile::DurableProduction` nothing is.
 pub const DROPPED: &str = "dropped";
 /// A delivery not attempted, because its webhook is suspended.
 ///
 /// A webhook is suspended after
-/// [`HandlerLimits::push_suspend_after`](crate::handler::HandlerLimits::push_suspend_after)
+/// [`HandlerLimits::push_suspend_after`](crate::limits::HandlerLimits::push_suspend_after)
 /// failed deliveries in a row, for
-/// [`push_suspend_for`](crate::handler::HandlerLimits::push_suspend_for) and
+/// [`push_suspend_for`](crate::limits::HandlerLimits::push_suspend_for) and
 /// longer after each failed probe. Counted once per skipped delivery, one
 /// per config. A delivery that ends a turn is attempted anyway, and
 /// counted as whatever it came to; a success ends the suspension (audit
@@ -51,7 +52,7 @@ pub const DROPPED: &str = "dropped";
 pub const SUSPENDED: &str = "suspended";
 /// The webhook answered `410 Gone` and its config was removed.
 ///
-/// See [`HandlerLimits::push_remove_gone`](crate::handler::HandlerLimits::push_remove_gone).
+/// See [`HandlerLimits::push_remove_gone`](crate::limits::HandlerLimits::push_remove_gone).
 /// Counted for each delivery that learned it; a blocking send's batch
 /// reads its configs once, so its later events are counted too, and the
 /// config takes no delivery after that (audit D-05).
@@ -70,6 +71,15 @@ pub const THROTTLED: &str = "throttled";
 /// Its webhook did not take it in that time; the event is still in the
 /// task's log, for a receiver to read after the gap.
 pub const EXPIRED: &str = "expired";
+/// Deliveries the push outbox refused for good: their rows are larger than
+/// its quota allows even when it holds nothing (`OutboxQuota`, X4-4), so no
+/// room will be made for them.
+///
+/// Counted once per refused recording or reservation. Under
+/// `Profile::DurableProduction` the event is not stored and the task's run is
+/// stopped and the task failed; otherwise the event is stored and its
+/// deliveries are sent once, from memory.
+pub const OVERSIZED: &str = "oversized";
 /// The outbox worker settled a push reservation that a replica left behind.
 ///
 /// The replica reserved an event's rows and stopped before arming or

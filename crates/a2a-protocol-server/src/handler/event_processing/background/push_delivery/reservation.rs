@@ -35,13 +35,23 @@
 //! * a store without an event log (the position is how an event is
 //!   recognised), or an outbox that keeps no reservations: both keep the
 //!   lane's after-the-fact record;
-//! * an outbox that is down when the event is reserved: the lane records it
+//! * an outbox that is down when the event is reserved, unless the lanes keep
+//!   what they owe (`Profile::DurableProduction`), when the event waits for
+//!   it and is not stored until it takes the rows (R-005): the lane records it
 //!   afterwards, as before, and the rows of two events can then reach the
 //!   outbox out of order (a webhook sees them in the order the outbox got
 //!   them);
-//! * a verdict push (a task ended by a panic, a cancel from another
-//!   replica, the claim reaper), which is not an event the processor
-//!   received, and the blocking `SendMessage` path's batch.
+//! * the reaper's completion of an ending another writer stored and did not
+//!   tell (`Reaper::complete_ending`): it records after the fact, being
+//!   itself the recovery of that ending.
+//! * the blocking `SendMessage` path's events reserved as having no webhook,
+//!   which its lane batch delivers after the request (register ENG07-D13).
+//!
+//! An ending no queued event carries is reserved the same way, ahead of its
+//! status write, with [`reserve_ending`](PushLanes::reserve_ending) and
+//! settled by the state the task is stored in: the processor's panic ending,
+//! and, through `ending::Ending` (ENG-07 step 4), `CancelTask` of a task no
+//! turn runs and the reaper's abandoned, lapsed-lease and halted passes.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -53,6 +63,9 @@ use a2a_protocol_types::task::TaskId;
 use super::lanes::{Lanes, PushLanes};
 use super::outbox_worker;
 use crate::store::tenant::TenantContext;
+use attempt::Attempt;
+
+mod attempt;
 
 tokio::task_local! {
     /// Set by `PushLanes::push` while a fold runs inside a reservation's
@@ -108,6 +121,14 @@ pub struct Reservation {
     seq: u64,
     event: StreamResponse,
     wanted: Arc<AtomicBool>,
+    /// The lanes keep what they owe and shut down before the rows could be
+    /// reserved: the event must not be stored (R-005).
+    refused: bool,
+    /// The lanes keep what they owe and the outbox refused the event's rows as
+    /// larger than its quota allows when it holds nothing (X4-4): the outbox's
+    /// refusal. No room will be made for them, so the event cannot be promised
+    /// to the task's webhooks and must not be stored.
+    oversized: Option<a2a_protocol_types::error::A2aError>,
 }
 
 impl PushLanes {
@@ -149,6 +170,14 @@ impl PushLanes {
 
     /// Reserves at log position `seq` (`ENDING` for an ending); see
     /// [`reserve`](Self::reserve).
+    ///
+    /// Under [`keep_unrecorded`](Self::keep_unrecorded)
+    /// (`Profile::DurableProduction`) an event is not stored before its rows
+    /// are in the outbox (X3-9, R-005): configs that cannot be read and an
+    /// outbox that refuses are tried again until they answer, which holds the
+    /// task's later events behind this one, and a shutdown meanwhile answers a
+    /// [`refused`](Reservation::refused) reservation. Until R-005 the event was
+    /// stored anyway and its deliveries left to one attempt from memory.
     async fn reserve_at(
         &self,
         task_id: &TaskId,
@@ -160,50 +189,36 @@ impl PushLanes {
         if !outboxed.outbox.supports_reservations() {
             return None;
         }
-        let configs =
-            super::list_configs(task_id, &*lanes.store, &lanes.limits, &*lanes.metrics).await?;
-        let rows = outbox_worker::rows(task_id, &configs, std::slice::from_ref(event));
-        if rows.is_empty() {
-            return None;
-        }
-        let ids: Vec<(String, String)> = rows
-            .iter()
-            .map(|row| (row.config_id.clone(), row.delivery_id.clone()))
-            .collect();
-        let id = uuid::Uuid::new_v4().to_string();
-        let reserved = outboxed
-            .outbox
-            .reserve(
-                &id,
-                seq,
-                rows,
-                lanes.limits.push_queue_capacity,
-                outbox_worker::hold(&lanes.limits),
-            )
-            .await;
-        let (id, ids) = match reserved {
-            Ok(dropped) => {
-                for _ in 0..dropped {
-                    lanes
-                        .metrics
-                        .on_push_delivery(crate::metrics::push_outcome::DROPPED);
-                }
-                // The worker also settles reservations a stopped replica left.
-                self.start_worker();
-                (Some(id), ids)
-            }
-            Err(_err) => {
+        let durable = lanes.keep_unrecorded.load(Ordering::Acquire);
+        let mut wait = super::from_memory::RECORD_AGAIN_FIRST;
+        let (id, ids, refused, oversized) = loop {
+            match self.try_reserve(lanes, task_id, seq, event).await {
+                Attempt::Reserved(id, ids) => break (Some(id), ids, false, None),
+                Attempt::NoRows => return None,
+                Attempt::ConfigsUnread if !durable => return None,
                 // The outbox is down: nothing is reserved, but the event is
                 // still recorded in its place (awaited, before the next
                 // event's reservation), not queued behind it in the lane.
-                trace_warn!(
-                    task_id = %task_id,
-                    error = %_err,
-                    "the push outbox did not take a reservation; \
-                     this event's deliveries are recorded when it is stored"
-                );
-                (None, Vec::new())
+                // Rows no room will be made for are tried there once more,
+                // refused, and sent once from memory.
+                Attempt::Refused | Attempt::Oversized(_) if !durable => {
+                    break (None, Vec::new(), false, None);
+                }
+                // Not tried again: waiting cannot make room for it (X4-4).
+                Attempt::Oversized(refusal) => break (None, Vec::new(), false, Some(refusal)),
+                Attempt::ConfigsUnread | Attempt::Refused => {}
             }
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = lanes.shutdown.cancelled() => {
+                    trace_warn!(
+                        task_id = %task_id,
+                        "shut down before this event's push deliveries were reserved; it is not stored"
+                    );
+                    break (None, Vec::new(), true, None);
+                }
+            }
+            wait = (wait * 2).min(super::from_memory::RECORD_AGAIN_MAX);
         };
         Some(Reservation {
             lanes: Arc::clone(lanes),
@@ -213,6 +228,8 @@ impl PushLanes {
             seq,
             event: event.clone(),
             wanted: Arc::new(AtomicBool::new(false)),
+            refused,
+            oversized,
         })
     }
 
@@ -307,6 +324,23 @@ impl Reservation {
                 }
             }
         }
+    }
+
+    /// The lanes keep what they owe (`Profile::DurableProduction`) and shut
+    /// down before this event's rows were reserved: its caller must not store
+    /// it, as a process stopped there would not have (R-005).
+    pub(in crate::handler::event_processing) const fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// The lanes keep what they owe and the outbox refused this event's rows
+    /// for good, as larger than its quota allows when it holds nothing: the
+    /// refusal. Its caller must not store the event, and stops the task's run
+    /// (X4-4).
+    pub(in crate::handler::event_processing) const fn oversized(
+        &self,
+    ) -> Option<&a2a_protocol_types::error::A2aError> {
+        self.oversized.as_ref()
     }
 
     /// The fold is over: settles the rows by `fate`. A reservation that could

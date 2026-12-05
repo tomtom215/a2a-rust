@@ -5,6 +5,8 @@
 
 //! Push notification configuration storage and delivery.
 
+use a2a_protocol_types::events::StreamResponse;
+
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod cipher;
 pub mod config_store;
@@ -34,7 +36,10 @@ pub use config_store::{InMemoryPushConfigStore, PushConfigStore};
 pub use outbox::PostgresPushOutbox;
 #[cfg(feature = "sqlite")]
 pub use outbox::SqlitePushOutbox;
-pub use outbox::{InMemoryPushOutbox, PushOutbox};
+pub use outbox::{
+    InMemoryPushOutbox, OutboxQuota, PushOutbox, is_outbox_full, is_outbox_oversized, outbox_full,
+    outbox_oversized,
+};
 pub use request::{current_delivery_id, with_delivery_id};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};
 pub use tenant_config_store::TenantAwareInMemoryPushConfigStore;
@@ -48,3 +53,15 @@ pub use tenant_sqlite_config_store::TenantAwareSqlitePushConfigStore;
 pub use postgres_config_store::PostgresPushConfigStore;
 #[cfg(feature = "postgres")]
 pub use tenant_postgres_config_store::TenantAwarePostgresPushConfigStore;
+
+/// Whether `event` ends a turn: a terminal or interrupted status. Here, below
+/// the handler, because the outbox and push health decide by it as the
+/// handler's lanes do (E11, *Dependency direction*).
+pub(crate) const fn ends_turn(event: &StreamResponse) -> bool {
+    let state = match event {
+        StreamResponse::StatusUpdate(update) => update.status.state,
+        StreamResponse::Task(task) => task.status.state,
+        _ => return false,
+    };
+    state.is_terminal() || state.is_interrupted()
+}

@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use a2a_protocol_types::message::Message;
+use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -88,13 +88,17 @@ pub struct TurnClaims {
     steering: Option<SteeringSync>,
     /// Holds one look at the store for steering messages at a time.
     steering_look: tokio::sync::Mutex<()>,
+    /// The releases a dropped [`TurnClaim`] has handed to a spawned task,
+    /// which shutdown waits for before it reads what is still held.
+    releasing: tokio_util::task::TaskTracker,
 }
 
 /// One held claim, as the renewer acts on it.
 struct Held {
-    /// Read only by the log lines, which a build without `tracing` drops.
-    #[cfg_attr(not(feature = "tracing"), allow(dead_code))]
     task_id: TaskId,
+    /// The partition the claim was taken in (`TenantContext::partition`):
+    /// where shutdown reads the task again once it has released the claim.
+    partition: String,
     /// The executor's token, once the turn has one.
     cancel: Option<CancellationToken>,
     /// The turn the executor runs, once it has one: told when the claim
@@ -131,6 +135,7 @@ impl TurnClaims {
             reaper_started: AtomicBool::new(false),
             steering: None,
             steering_look: tokio::sync::Mutex::new(()),
+            releasing: tokio_util::task::TaskTracker::new(),
         }
     }
 
@@ -217,6 +222,10 @@ impl Drop for TurnClaim {
     fn drop(&mut self) {
         let claims = Arc::clone(&self.claims);
         let token = std::mem::take(&mut self.token);
+        // Released already (`release_now`).
+        if token.is_empty() {
+            return;
+        }
         if self.keep.load(Ordering::SeqCst) {
             claims.held().remove(&token);
             trace_warn!(
@@ -226,7 +235,8 @@ impl Drop for TurnClaim {
             return;
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move { release(&claims, &token).await });
+            let releasing = claims.releasing.clone();
+            runtime.spawn(releasing.track_future(async move { release(&claims, &token).await }));
         } else {
             claims.held().remove(&token);
         }
@@ -258,7 +268,7 @@ impl RequestHandler {
     pub(super) async fn claim_turn(
         &self,
         task_id: &TaskId,
-        message: &Message,
+        params: &MessageSendParams,
     ) -> ServerResult<Waited> {
         let Some(claims) = &self.turn_claims else {
             return Ok(Waited::Turn(None));
@@ -269,7 +279,7 @@ impl RequestHandler {
         let mut wait = RETRY_FIRST;
         let mut started;
         loop {
-            if let Some(task) = self.replay_of_held_key(message).await? {
+            if let Some(task) = self.replay_of_held_key(params).await? {
                 return Ok(Waited::Replay(task));
             }
             started = Instant::now();
@@ -320,30 +330,6 @@ impl RequestHandler {
             return Ok(TurnAttempt::Held(hold(claims, task_id, token, started)));
         }
         Ok(TurnAttempt::Busy)
-    }
-
-    /// Releases every claim this handler holds, so the tasks it was running
-    /// can continue on another replica at once rather than after the claims'
-    /// time to live: for shutdown, within `budget`. An executor still
-    /// running then has its next write refused, as after a takeover.
-    pub(crate) async fn release_turn_claims(&self, budget: Duration) {
-        let Some(claims) = &self.turn_claims else {
-            return;
-        };
-        let tokens: Vec<String> = claims.held().drain().map(|(token, _)| token).collect();
-        let release = async {
-            for token in &tokens {
-                if let Err(_e) = claims.store.release(token).await {
-                    trace_warn!(
-                        error = %_e,
-                        "turn claim not released at shutdown; its task waits for it to expire"
-                    );
-                }
-            }
-        };
-        if tokio::time::timeout(budget, release).await.is_err() {
-            trace_warn!("turn claims not all released within the shutdown budget");
-        }
     }
 
     /// Asks the replica running `task_id`, if another one is, to cancel it
@@ -414,17 +400,14 @@ fn busy(task_id: &TaskId) -> ServerError {
 /// the request's writes with it. `started` is when the attempt that won it
 /// began: the proof, from then, that this replica held it.
 fn hold(claims: &Arc<TurnClaims>, task_id: &TaskId, token: String, started: Instant) -> TurnClaim {
-    claims.held().insert(
-        token.clone(),
-        Held {
-            task_id: task_id.clone(),
-            cancel: None,
-            turn: None,
-            fresh_at: started,
-            lapsed: false,
-        },
+    owned::register(
+        claims,
+        &TenantContext::partition(),
+        task_id,
+        &token,
+        started,
+        None,
     );
-    claims.start_renewer();
     if !TenantContext::set_fence(&token) {
         // A send is always made inside a request scope, which has an empty
         // fence slot: unreachable unless a request takes two claims, which
@@ -437,6 +420,14 @@ fn hold(claims: &Arc<TurnClaims>, task_id: &TaskId, token: String, started: Inst
         claims: Arc::clone(claims),
         token,
         keep: AtomicBool::new(false),
+    }
+}
+
+#[cfg(test)]
+impl TurnClaims {
+    /// Whether this handler's reaper was started.
+    pub(crate) fn reaper_started(&self) -> bool {
+        self.reaper_started.load(Ordering::Acquire)
     }
 }
 
@@ -457,6 +448,11 @@ impl RequestHandler {
             push_sender: self.push_sender.clone(),
             push_lanes: self.push_lanes.clone(),
             leases: self.leases.as_ref().map(|l| Arc::clone(&l.store)),
+            executor: Arc::clone(&self.executor),
+            queues: self.event_queue_manager.clone(),
+            lapsed_cursor: reaper::LapsedCursor::default(),
+            halted: reaper::HaltedPass::new(Arc::clone(&self.halts)),
+            callers_isolated: self.caller_isolation.isolates(),
             limits: self.limits.clone(),
             metrics: Arc::clone(&self.metrics),
         };
@@ -464,8 +460,11 @@ impl RequestHandler {
     }
 }
 
+mod owned;
+pub use owned::{OwedEnding, OwedMarker, UnrecordedEnding};
 mod reaper;
 mod renewal;
+mod shutdown;
 mod steering;
 #[cfg(test)]
 use renewal::{act_on, lapse_after};

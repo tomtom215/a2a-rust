@@ -95,6 +95,7 @@ dependencies = [
 name = "a2a-protocol-client"
 version = "0.16.0"
 dependencies = [
+ "a2a-protocol-net",
  "a2a-protocol-server",
  "a2a-protocol-types",
  "anyhow",
@@ -114,7 +115,6 @@ dependencies = [
  "mutants",
  "opentelemetry",
  "opentelemetry_sdk",
- "pin-project-lite",
  "prost",
  "protoc-bin-vendored",
  "pulldown-cmark",
@@ -141,7 +141,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "uuid",
- "webpki-roots 1.0.12",
  "zeroize",
 ]
 
@@ -154,6 +153,31 @@ dependencies = [
  "a2a-protocol-types",
  "mdns-sd",
  "tokio",
+]
+
+[[package]]
+name = "a2a-protocol-net"
+version = "0.16.0"
+dependencies = [
+ "bytes",
+ "h2",
+ "http",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "mutants",
+ "pin-project-lite",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -185,6 +209,7 @@ dependencies = [
 name = "a2a-protocol-server"
 version = "0.16.0"
 dependencies = [
+ "a2a-protocol-net",
  "a2a-protocol-types",
  "anyhow",
  "async-trait",
@@ -257,6 +282,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "bytes",
  "criterion",
  "hashbrown 0.15.5",
  "proptest",
@@ -299,6 +325,7 @@ dependencies = [
 name = "a2a-tck-sut"
 version = "0.0.0"
 dependencies = [
+ "a2a-example-harness",
  "a2a-protocol-server",
  "a2a-protocol-types",
  "http-body-util",
@@ -2368,6 +2395,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mcp-a2a-agent"
 version = "0.0.0"
 dependencies = [
+ "a2a-example-harness",
  "a2a-protocol-client",
  "a2a-protocol-server",
  "a2a-protocol-types",
@@ -2815,9 +2843,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"

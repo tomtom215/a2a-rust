@@ -180,12 +180,26 @@ def findings(src: str) -> list[tuple[int, str]]:
     return found
 
 
+def is_test_file(rel: str) -> bool:
+    """A test module's own file, by the crate's naming: `tests.rs`, or a file
+    or directory under `tests/`, or ending `_tests` (`lease/parked_tests.rs`,
+    `reaper/lapsed_tests/…`), each declared under `#[cfg(test)]`. Until
+    2026-12-03 only the first two were known, and the gate failed on test
+    files whose statements run on pools of their own."""
+    parts = rel.split("/")
+    stem = parts[-1].removesuffix(".rs")
+    return stem == "tests" or "tests" in parts[:-1] or any(
+        p.endswith("_tests") for p in parts[:-1] + [stem])
+
+
 def in_scope(rel: str, src: str) -> bool:
-    if rel.endswith("/tests.rs") or "/tests/" in rel:
+    if is_test_file(rel):
         return False
     if not STATEMENTS_IN_FILE.search(blank(src)):
         return False
-    return "postgres" in rel or "/pg_" in rel or bool(ABOUT_POSTGRES.search(src))
+    # The code, not its comments: a SQLite store whose doc comment points the
+    # reader at the PostgreSQL one is not about PostgreSQL (store/lease/sqlite.rs).
+    return "postgres" in rel or "/pg_" in rel or bool(ABOUT_POSTGRES.search(blank(src)))
 
 
 def main() -> int:
@@ -243,6 +257,24 @@ CASES = [
 ]
 
 
+SCOPE_CASES = [
+    ("a pool named in code", "src/store/x.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", True),
+    ("Postgres named only in a doc comment", "src/store/lease/sqlite.rs",
+     "/// Use `PostgresLeaseStore` across hosts.\nfn f(p: &SqlitePool) { sqlx::query(\"\").execute(p); }",
+     False),
+    ("a postgres path", "src/store/postgres.rs", "fn f() { sqlx::query(\"\"); }", True),
+    ("a test file ending _tests", "src/handler/lease/upgrade_postgres_tests.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a file under a _tests directory", "src/reaper/lapsed_tests/persistent/killed/outbox.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a tests.rs and a tests directory", "src/store/lease/tests/fenced.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", False),
+    ("a name that only contains tests", "src/store/postgres_attestsx.rs",
+     "fn f(p: &PgPool) { sqlx::query(\"\").execute(p); }", True),
+]
+
+
 def self_test() -> int:
     failed = 0
     for name, src, want in CASES:
@@ -250,7 +282,12 @@ def self_test() -> int:
         if got != want:
             failed += 1
             print(f"FAIL {name}: {got} finding(s), want {want}")
-    print(f"check_pg_retry self-test: {len(CASES) - failed} of {len(CASES)} passed")
+    for name, rel, src, want in SCOPE_CASES:
+        if in_scope(rel, src) != want:
+            failed += 1
+            print(f"FAIL scope: {name}: wanted {'in' if want else 'out of'} scope")
+    total = len(CASES) + len(SCOPE_CASES)
+    print(f"check_pg_retry self-test: {total - failed} of {total} passed")
     return 1 if failed else 0
 
 

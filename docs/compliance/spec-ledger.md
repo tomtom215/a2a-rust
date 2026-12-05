@@ -60,6 +60,6 @@ Requirements upstream added to docs/specification.md after the v1.0.1 release, f
 
 | Section | Keyword | Status | Requirement | Notes |
 |---|---|---|---|---|
-| §7.6.4 | MUST NOT | TESTED | Agents MUST NOT treat the `TASK_STATE_AUTH_REQUIRED` state transition, by itself, as authorization for any particular operation. | Interceptor chain runs before every method irrespective of task state; server-src mentions of AuthRequired (rpc_span/a2a.rs:50, terminal.rs, store/terminal.rs) are labels/parking only. Note SPEC_COMPLIANCE.md:88 wrongly claims `grep AuthRequired crates/a2a-pr… |
+| §7.6.4 | MUST NOT | TESTED | Agents MUST NOT treat the `TASK_STATE_AUTH_REQUIRED` state transition, by itself, as authorization for any particular operation. | Interceptor chain runs before every method irrespective of task state; server-src mentions of AuthRequired (rpc_span/a2a.rs, terminal.rs, store/terminal.rs) are labels/parking only. Note SPEC_COMPLIANCE.md wrongly claims `grep AuthRequired crates/a2a-protocol… |
 | §7.6.4 | MUST | APPLICATION | The meaning and scope of any resulting authorization decision or credential MUST be defined by the agent's implementation, by the credentia… | Definitional; agent/issuer/extension. |
 | §7.6.4 | MUST NOT | TESTED | A credential or authorization decision obtained while a Task is in `TASK_STATE_AUTH_REQUIRED` MUST NOT be assumed to authorize subsequent m… | SDK re-authenticates every message (unauthenticated continuation refused, runs stays 1); any credential caching in the executor is the application's responsibility. |

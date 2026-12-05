@@ -25,7 +25,7 @@ pub(crate) mod pool;
 mod store_impl;
 
 use a2a_protocol_types::error::A2aResult;
-pub(in crate::store) use pool::to_a2a_error;
+pub(in crate::store) use pool::{to_a2a_error, writable};
 use sqlx::postgres::PgPool;
 
 /// `PostgreSQL`-backed [`TaskStore`](crate::store::TaskStore).
@@ -55,6 +55,8 @@ use sqlx::postgres::PgPool;
 #[derive(Debug, Clone)]
 pub struct PostgresTaskStore {
     pool: PgPool,
+    /// The database's claim identity (`claim::authority`), read when opened.
+    claim_authority: std::sync::Arc<str>,
     /// Largest page `list` will return. See
     /// [`with_max_page_size`](PostgresTaskStore::with_max_page_size).
     max_page_size: u32,
@@ -173,8 +175,10 @@ impl PostgresTaskStore {
         // earlier one's (audit E-F10: the two constructors diverged).
         super::pg_schema::apply(&pool, &crate::store::claim::upgrade::FUNCTIONS).await?;
 
+        let claim_authority = crate::store::claim::authority::pg_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
@@ -243,6 +247,8 @@ impl PostgresTaskStore {
                 // The other half of pg migration 4. It must exist here too, or a
                 // store built by `from_pool` refuses every keyed send.
                 idempotency::CREATE_TABLE_SQL,
+                // The other half of pg migration 10 (X4-13).
+                idempotency::ADD_FINGERPRINT_SQL,
                 // The other half of pg migration 5. After `tasks`, because it
                 // carries a foreign key to it.
                 event_log::CREATE_TABLE_SQL,
@@ -269,8 +275,10 @@ impl PostgresTaskStore {
         )
         .await?;
 
+        let claim_authority = crate::store::claim::authority::pg_establish(&pool).await?;
         Ok(Self {
             pool,
+            claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
@@ -382,6 +390,7 @@ mod tests {
         use crate::store::TaskStore as _;
         let store = PostgresTaskStore {
             pool: PgPool::connect_lazy("postgres://u:p@db.internal:6543/a2a").unwrap(),
+            claim_authority: "unread".into(),
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,

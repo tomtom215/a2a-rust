@@ -15,7 +15,7 @@ use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
 
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
-use crate::handler::HandlerLimits;
+use crate::limits::HandlerLimits;
 use crate::metrics::push_outcome;
 use crate::push::PushSender;
 

@@ -728,7 +728,7 @@ impl WebSocketDispatcher {
     /// JSON-RPC code it was answered with.
     fn record_unrouted(&self, code: &str) {
         crate::rpc_span::record_unrouted(
-            &self.handler,
+            &*self.handler,
             crate::rpc_span::RpcSystem::JsonRpc,
             std::time::Instant::now(),
             code,
@@ -1242,8 +1242,8 @@ async fn process_ws_message(
                     let params: a2a_protocol_types::params::TaskQueryParams = p.read().await?;
                     h.on_get_task(params, Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1254,8 +1254,8 @@ async fn process_ws_message(
                     let params: a2a_protocol_types::params::ListTasksParams = p.read().await?;
                     h.on_list_tasks(params, Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1266,8 +1266,8 @@ async fn process_ws_message(
                     let params: a2a_protocol_types::params::CancelTaskParams = p.read().await?;
                     h.on_cancel_task(params, Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1296,8 +1296,8 @@ async fn process_ws_message(
                         p.read().await?;
                     h.on_create_push_config(params, Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1308,8 +1308,8 @@ async fn process_ws_message(
                     let params: a2a_protocol_types::params::GetPushConfigParams = p.read().await?;
                     h.on_get_push_config(params, Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1321,8 +1321,8 @@ async fn process_ws_message(
                         p.read().await?;
                     h.on_list_push_configs_page(&params, Some(hdr))
                         .await
-                        .map(|resp| serde_json::to_value(&resp).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|resp| result_value(&resp))
                 })
             })
             .await;
@@ -1345,8 +1345,8 @@ async fn process_ws_message(
                 Box::pin(async move {
                     h.on_get_extended_agent_card(Some(hdr))
                         .await
-                        .map(|r| serde_json::to_value(&r).unwrap_or_default())
                         .map_err(|e| e.to_a2a_error())
+                        .and_then(|r| result_value(&r))
                 })
             })
             .await;
@@ -1408,15 +1408,17 @@ async fn dispatch_send_message(
         .await;
     let Some(writer) = writer else { return };
     match outcome {
-        Ok(SendMessageResult::Response(resp)) => {
-            let result = serde_json::to_value(&resp).unwrap_or(serde_json::Value::Null);
-            let success = JsonRpcSuccessResponse {
-                jsonrpc: JsonRpcVersion,
-                id,
-                result,
-            };
-            send_json(writer, &success).await;
-        }
+        Ok(SendMessageResult::Response(resp)) => match result_value(&resp) {
+            Ok(result) => {
+                let success = JsonRpcSuccessResponse {
+                    jsonrpc: JsonRpcVersion,
+                    id,
+                    result,
+                };
+                send_json(writer, &success).await;
+            }
+            Err(e) => send_json(writer, &JsonRpcErrorResponse::new(id, ws_error(&e))).await,
+        },
         Ok(SendMessageResult::Stream(reader)) => stream_events(writer, reader, id, end).await,
         Err(e) => {
             send_error(writer, id, &e).await;
@@ -1465,6 +1467,18 @@ async fn dispatch_simple<'a, F>(
             send_json(writer, &err_resp).await;
         }
     }
+}
+
+/// `result` as a frame's JSON-RPC `result`. A value that does not serialize
+/// is an internal error, as over HTTP (`jsonrpc::response::success_response`);
+/// until 2026-12-03 this binding answered it with a success whose `result` was
+/// `null`, which a client reads as an empty answer (R-037).
+fn result_value<T: serde::Serialize>(
+    result: &T,
+) -> Result<serde_json::Value, a2a_protocol_types::error::A2aError> {
+    serde_json::to_value(result).map_err(|e| {
+        ServerError::Internal(format!("result serialization failed: {e}")).to_a2a_error()
+    })
 }
 
 /// Sends a JSON-serializable value as a WebSocket text frame.
@@ -1547,6 +1561,28 @@ mod write_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A result that does not serialize is answered as an internal error, as
+    /// over HTTP, and not as a success with a `null` result (R-037).
+    #[test]
+    fn a_result_that_does_not_serialize_is_an_internal_error() {
+        struct Unserializable;
+        impl serde::Serialize for Unserializable {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("refused"))
+            }
+        }
+        let err = result_value(&Unserializable).expect_err("not a success");
+        assert_eq!(
+            err.code,
+            a2a_protocol_types::error::ErrorCode::InternalError
+        );
+        assert!(err.message.contains("refused"), "{}", err.message);
+        assert_eq!(
+            result_value(&serde_json::json!({"k": 1})).expect("serializes"),
+            serde_json::json!({"k": 1})
+        );
+    }
 
     // WsError Display
     #[test]

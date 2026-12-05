@@ -366,7 +366,7 @@ impl InMemoryTaskStore {
     fn expire_idempotency_keys(store: &mut StoreData, ttl: Duration, now: Instant) {
         store
             .idempotency_index
-            .retain(|_, (_, _, claimed_at)| now.duration_since(*claimed_at) < ttl);
+            .retain(|_, (_, _, claimed_at, _)| now.duration_since(*claimed_at) < ttl);
     }
 }
 

@@ -429,3 +429,50 @@ async fn a_migrated_store_can_take_an_artifact_append() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A status delta carries only the status, so the stored parts it did not
+/// carry must survive it — including parts appended through the journal by a
+/// writer whose snapshot this caller never saw.
+///
+/// Answering "not applied" from the in-place update would be the mutant that
+/// timed out in the mutation pilot: the fallback is a full `save` of the stale
+/// snapshot, which rewrites the document without those parts and deletes the
+/// journal rows that recorded them.
+#[tokio::test]
+async fn a_status_delta_keeps_parts_its_snapshot_never_saw() {
+    let store = SqliteTaskStore::new("sqlite::memory:")
+        .await
+        .expect("store");
+    let stale = task_with("t-status", Some(vec![artifact("a", 1)]));
+    store.save(&stale).await.unwrap();
+
+    let mut streamed = stale.clone();
+    for i in 0..3 {
+        streamed.artifacts.as_mut().unwrap()[0]
+            .parts
+            .push(Part::text(format!("chunk{i}")));
+        store
+            .save_artifact_delta(
+                &streamed,
+                ArtifactDelta::AppendedParts { index: 0, count: 1 },
+            )
+            .await
+            .unwrap();
+    }
+
+    let mut ending = stale;
+    ending.status = TaskStatus::new(TaskState::Completed);
+    store.save_status_delta(&ending).await.unwrap();
+
+    let read = store.get(&TaskId::new("t-status")).await.unwrap().unwrap();
+    assert_eq!(read.status.state, TaskState::Completed);
+    assert_eq!(
+        read.artifacts, streamed.artifacts,
+        "appended parts were lost"
+    );
+    assert_eq!(
+        journal_rows(&store).await,
+        3,
+        "the journal still holds them"
+    );
+}

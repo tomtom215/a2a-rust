@@ -75,9 +75,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The lint jobs (this one's rustfmt, `clippy`, `features`) run the toolchain
+      # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
+      # verdict is its version's, and `scripts/preflight.sh` refuses to run under
+      # another, so a session and CI judge with one rustfmt and one clippy (FND-06,
+      # DEC-05). Moving to a new stable is a change to that file. The tests keep
+      # `stable`, so a new release that breaks the build is still seen at once.
+      - name: Read the lint toolchain pin
+        id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -311,13 +323,17 @@ jobs:
       - name: Feature tables agree with the manifests
         run: python3 scripts/check_feature_tables.py
 
-      # The client and the server each dial out over HTTP and share no crate,
-      # so the proxy connector and the SSL_CERT_FILE loader are written twice.
-      # The server's push sender, JWKS client and model client had neither until
-      # 2026-10-31 (audit N-B-1), the client had both: a fix in one never
-      # reached the other. The functions the copies share stay identical.
-      - name: Client and server outbound-HTTP copies agree
-        run: python3 scripts/check_net_copies.py --self-test && python3 scripts/check_net_copies.py
+      # A message split over lines with a `\` continuation, rejoined without
+      # it: the compiler and a test matching a fragment both accept it, and
+      # five builder and drain messages read with a run of spaces mid-sentence
+      # until 2026-11-29.
+      - name: No string joined without its continuation
+        run: python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py
+
+      # One register says what is open (FND-05): six documents did, none was
+      # authoritative on closure, and ten id series collided (E06 §9).
+      - name: The backlog register and ROADMAP's block from it
+        run: python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py
 
       # `main`'s CI died twice on 2026-11-09 on a download, not on the code:
       # this job on `curl | tar` of mdBook ("not in gzip format", so the gates
@@ -327,11 +343,53 @@ jobs:
       # a clone through scripts/ci/retry.sh, and `cargo install` is locked,
       # versioned and retried. The first command runs the helper against a
       # local server that returns 504s and an error page with status 200.
+      # The mutation installer takes nextest's checked archive, not a source
+      # build, and rebuilds cargo-mutants only when its stamp is stale (R-034).
       - name: Workflow downloads are retried and verified
         run: |
           python3 scripts/ci/test_fetch_verified.py
           python3 scripts/ci/test_retry.py
+          python3 scripts/ci/test_install_cargo_mutants.py
           python3 scripts/check_workflow_downloads.py --self-test
+
+      # Local verification refuses what it did not check (E4 and the vacuous
+      # test runs of the 2026-11-27 review): the pre-push hook checks the
+      # working tree, so it refuses a push unless every ref pushed is HEAD and
+      # the tree is clean, tested against the real hook in a throwaway
+      # repository; preflight reads a nextest run's count against the count
+      # its command selects, and a test leg's own evidence with the check
+      # below (R-025, test_preflight_legs.py); the test job's report check
+      # refuses each defect its self-test plants (FND-13). The mutation gates:
+      # the incremental plan selects what a change can weaken and binds every
+      # shard to one manifest (R-035, test_scope.py runs mutants.yml's own
+      # steps), and the sweep's accounting never passes a partial sweep
+      # (R-014). Every preflight run seals its own record, which no later
+      # run, quick tier or hook can delete or write (test_preflight_record.py).
+      - name: Local verification refuses what it did not check
+        run: |
+          python3 scripts/ci/test_pre_push.py
+          python3 scripts/ci/test_commit_sh.py
+          python3 scripts/ci/test_pre_commit.py
+          python3 scripts/ci/test_preflight_toolchain.py
+          python3 scripts/ci/test_preflight_legs.py
+          python3 scripts/ci/test_preflight_record.py
+          python3 scripts/lib/preflight_record.py --self-test
+          python3 scripts/lib/nextest_counts.py --self-test
+          python3 scripts/lib/source_identity.py --self-test
+          python3 scripts/lib/target_cfg.py --self-test
+          python3 scripts/ci/check_leg_reports.py --self-test
+          python3 scripts/ci/gate_command.py --self-test
+          python3 scripts/mutants/incremental.py --self-test
+          python3 scripts/mutants/test_scope.py
+          python3 scripts/mutants/test_policy.py
+          python3 scripts/mutants/sweep.py --self-test
+          python3 scripts/mutants/allowance.py --self-test
+          python3 scripts/mutants/resume.py --self-test
+          python3 scripts/mutants/local.py --self-test
+          python3 scripts/mutants/supervise.py --self-test
+          python3 scripts/run_postgres_suites.py --self-test
+          python3 scripts/ci/run_costs.py --self-test
+          python3 scripts/ci/leg_overlap.py --self-test
           python3 scripts/check_workflow_downloads.py
 
       # The local stand-in for `cargo mutants` on the server crate, where the
@@ -356,6 +414,11 @@ jobs:
       # the guard that the include doing it is still there.
       - name: Crate READMEs are compiled as doctests
         run: python3 scripts/check_readme_doctests.py
+
+      # A spawned server whose ServeReport is dropped loses a refused start
+      # (plan DVX-01): not in the pages a newcomer copies.
+      - name: No copied page drops a spawned server's report
+        run: python3 scripts/check_dropped_serve.py --self-test && python3 scripts/check_dropped_serve.py
 
       # `scripts/prove_gates_fail.sh` proves the gates in *this* file can fail,
       # but it is a 20-minute source-injection sweep and cannot run on a PR.
@@ -389,6 +452,17 @@ jobs:
 
       - name: Workflow verdict gates can fail
         run: python3 -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt && ./scripts/prove_workflow_gates_fail.py
+
+      # release.yml's `ci` job is a reduced copy of this file's build jobs,
+      # and the first two release runs of v0.16.0 ran out of disk because it
+      # lacked this file's `CARGO_PROFILE_DEV_DEBUG: 0`. The build variables
+      # (RUSTFLAGS, RUSTDOCFLAGS, CARGO_*) of each of this file's building
+      # jobs and of the release's must agree. After the step above, which
+      # installs PyYAML (pinned by hash) into the setup-python interpreter:
+      # this script imports it, and the runner's own Python is not promised
+      # to have it.
+      - name: The release builds under the environment CI builds under
+        run: python3 scripts/check_release_ci_env.py
 
       # What the SDK seals at rest, read by another AES-256-GCM, HKDF and
       # HMAC (Python's `cryptography`, over OpenSSL) from the layouts the
@@ -548,22 +622,6 @@ jobs:
       #     registered with that reason in
       #     `scripts/action_gate_exemptions.txt`, where an entry that stops
       #     naming a real step fails this gate.
-      # `mutants.toml` sits at the repository root; cargo-mutants reads
-      # `.cargo/mutants.toml`. Every exclusion, timeout and test-arg in it
-      # governs nothing, and the file's own banner says so — as prose, which
-      # does not re-measure itself. The moment `.cargo/mutants.toml` appears,
-      # that banner becomes a confident and wrong description of what the
-      # mutation gate measures, and the mutation gate prints a percentage this
-      # repository publishes.
-      #
-      # It also carries `cap_timeout` and `jobs`, which cargo-mutants 27.1.0
-      # rejects outright, so moving the file as it stands does not narrow the
-      # sweep — it stops every shard before it lists a mutant. This gate holds
-      # both halves: the status claim, and the keys that make the move more
-      # than a copy.
-      - name: mutants.toml says what it is
-        run: python3 scripts/check_mutants_config.py
-
       - name: Gate inventory is complete
         run: ./scripts/check_gate_inventory.sh
 
@@ -593,9 +651,18 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `matrix.rust` stays `stable` because it names the check (`Clippy (stable,
+      # <os>)`, the name the intended required checks use); the clippy that runs
+      # is the pin's (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: ${{ matrix.rust }}
+          toolchain: ${{ steps.pin.outputs.version }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # protoc is bundled via the `protoc-bin-vendored` crate (see the
@@ -655,15 +722,22 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The pinned clippy, as in `clippy` (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        # Bash on every runner: the clippy job also runs on windows-latest,
+        # whose default shell is PowerShell, which refuses `<`.
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install cargo-hack
         run: cargo install cargo-hack --locked --version 0.6.46
       - name: Clippy (each feature of every published crate)
-        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
+        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
 
   # ── Tests ────────────────────────────────────────────────────────────────
   test:
@@ -717,69 +791,111 @@ jobs:
       # Installed from its release archive, checked against a pinned digest
       # (`scripts/ci/install_nextest.sh`): building it took 6-7 minutes on
       # Windows and macOS.
+      # Python for scripts/ci/check_leg_reports.py, on every platform: the
+      # same interpreter on Windows as elsewhere, not whichever is on PATH.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install cargo-nextest
+        id: nextest
         shell: bash
         run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
       - name: Test (default features)
-        run: cargo nextest run --profile ci --workspace
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh default cargo nextest run --profile ci --workspace
       - name: Test (signing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features signing
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh signing cargo nextest run --profile ci --workspace --features signing
       - name: Test (tracing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features tracing
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh tracing cargo nextest run --profile ci --workspace --features tracing
       - name: Test (tls-rustls feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh client-tls-rustls cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
       - name: Test (tls-rustls feature, server — live-TLS push E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh server-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
       - name: Test (sqlite feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh sqlite cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
       - name: Test (postgres feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features postgres
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh postgres cargo nextest run --profile ci -p a2a-protocol-server --features postgres
       - name: Test (axum feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features axum
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh axum cargo nextest run --profile ci -p a2a-protocol-server --features axum
       - name: Test (tool-loop feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh tool-loop cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
       - name: Test (skills feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features skills
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh skills cargo nextest run --profile ci -p a2a-protocol-server --features skills
       # Dedicated websocket/grpc legs: --all-features also compiles these,
       # but a feature-specific regression (missing gate, dep drift) only
       # surfaces when the feature is built in isolation.
       - name: Test (websocket feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features websocket
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
       - name: Test (grpc feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features grpc
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (auth-jwt feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh auth-jwt cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
       - name: Test (auth-jwt + tls-rustls — live-TLS JWKS E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh auth-jwt-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
       - name: Test (all features)
-        run: cargo nextest run --profile ci --workspace --all-features
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features
       - name: Test (no default features)
-        run: cargo nextest run --profile ci --workspace --no-default-features
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features
       - name: Doctests (default features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace
       - name: Doctests (all features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --all-features
       - name: Doctests (no default features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --no-default-features
-      - name: Upload test report
+      # Every leg left its own report, of this commit, recording every test its
+      # command selects, none failed (scripts/ci/check_leg_reports.py, which
+      # reads the legs from this job). A failed leg already fails the job;
+      # this also fails one whose evidence is missing, empty, partial, stale
+      # or of a leg nothing here names.
+      - name: Every test leg left its own complete report
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        # `python`: setup-python above puts that name on PATH on every platform.
+        # The matrix's toolchain: each leg's meta must record the `rustc` this
+        # job runs, and that `rustc` must be the version the matrix names.
+        env:
+          A2A_MATRIX_RUST: ${{ matrix.rust }}
+        run: python scripts/ci/check_leg_reports.py
+      - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-${{ matrix.os }}-${{ matrix.rust }}
-          path: target/nextest/ci/junit.xml
+          name: test-legs-${{ matrix.os }}-${{ matrix.rust }}
+          path: ${{ runner.temp }}/a2a-legs/
           if-no-files-found: ignore
 
   # ── PostgreSQL-backed store integration tests ───────────────────────────
@@ -870,7 +986,7 @@ jobs:
 
       # Every other suite with PostgreSQL cases, found rather than named: a
       # test target or library module that reads A2A_TEST_POSTGRES_URL is
-      # run with --ignored, and each must run at least one test. The steps
+      # run with --ignored, and every test it lists must pass. The steps
       # above name their suites by hand, and on 2026-10-28 nine test targets
       # and four library modules were in no job: their cases were ignored on
       # every run and the job was green. Suites a step above runs, and the
@@ -973,7 +1089,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo doc --no-deps --all-features \
-            -p a2a-protocol-types -p a2a-protocol-client \
+            -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client \
             -p a2a-protocol-server -p a2a-protocol-sdk
           grep -q 'Available on <strong>crate feature <code>otel</code>' \
             target/doc/a2a_protocol_server/otel/struct.OtelMetrics.html \
@@ -1011,7 +1127,7 @@ jobs:
       - name: Build docs per crate, in each crate's own default features
         run: |
           set -euo pipefail
-          for crate in a2a-protocol-types a2a-protocol-client \
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client \
                        a2a-protocol-server a2a-protocol-sdk; do
             echo "::group::cargo doc -p $crate --no-deps"
             cargo doc -p "$crate" --no-deps
@@ -1220,9 +1336,15 @@ jobs:
     # node or network is needed here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+      # The binding's clippy and rustfmt verdicts are mandatory: the pinned
+      # lint toolchain gives them, as it gives the workspace's.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

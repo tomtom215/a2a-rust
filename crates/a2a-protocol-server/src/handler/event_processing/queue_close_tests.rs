@@ -142,10 +142,9 @@ async fn a_send_answers_with_the_ending_the_store_holds() {
     canceled.status = TaskStatus::new(TaskState::Canceled);
     store.save_status_delta(&canceled).await.unwrap();
 
-    let mut executor = crate::handler::messaging::WatchedExecutor::Spawned(Some(executor(
-        Duration::ZERO,
-        Ends::Returning,
-    )));
+    let mut executor = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        executor(Duration::ZERO, Ends::Returning),
+    ));
     let (answer, answered) = tokio::sync::oneshot::channel();
     handler
         .sync_collector()

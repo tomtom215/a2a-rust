@@ -34,21 +34,13 @@ async fn send_message_executor_failure_marks_task_failed() {
     let result = handler
         .on_send_message(make_send_params("hello"), false, None)
         .await;
-    // The executor fails, which should result in a Failed task
+    // The executor fails: the blocking caller gets the task back Failed,
+    // not an error (the contract `executor_timeout_causes_failure` pins).
     match result {
         Ok(a2a_protocol_server::SendMessageResult::Response(SendMessageResponse::Task(task))) => {
             assert_eq!(task.status.state, TaskState::Failed);
         }
-        Err(e) => {
-            // Also acceptable — depends on timing of the failure event
-            assert!(
-                format!("{e:?}").contains("fail")
-                    || format!("{e:?}").contains("Fail")
-                    || format!("{e:?}").contains("Internal"),
-                "expected failure-related error, got: {e:?}"
-            );
-        }
-        _ => panic!("unexpected result"),
+        other => panic!("expected the task, Failed, from a failing executor; got {other:?}"),
     }
 }
 

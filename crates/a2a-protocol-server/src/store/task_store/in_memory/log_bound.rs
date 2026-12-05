@@ -64,9 +64,10 @@ impl InMemoryTaskStore {
             drop(store);
             // `!= 0`, not `> 0`: the sweep follows appends that already held
             // the log to the ceiling, so nothing is forced here, and `> 0`
-            // mutated to `< 0` was equivalent (mutants.toml, "No equivalent
-            // mutants"). Mutated to `== 0`, the sweep reports a drop it never
-            // made, which `the_eviction_sweep_trims_a_released_held_log_to_the_bound`
+            // mutated to `< 0` was equivalent (the mutation history's "Known
+            // equivalent mutants", book/src/reference/mutation-history.md).
+            // Mutated to `== 0`, the sweep reports a drop it never made, which
+            // `the_eviction_sweep_trims_a_released_held_log_to_the_bound`
             // catches.
             if forced != 0 {
                 self.report_forced_trim(&task_id, forced);

@@ -77,7 +77,11 @@ orchestration flows.
    see [`book/src/reference/mutation-history.md`](../../book/src/reference/mutation-history.md)
    for the full diagnosis and the score history since.
 
-5. **Configuration**: Centralized in `mutants.toml` at the workspace root.
+5. **Configuration**: the command line in `.github/workflows/mutants.yml`, which
+   passes `--no-config`, and the nextest profile `mutation` in
+   `.config/nextest.toml` for the test filter. *(Amended 2026-11-28: this said
+   "centralized in `mutants.toml` at the workspace root"; cargo-mutants never
+   read that file, and it was retired.)*
 
 ### Equivalent mutants
 
@@ -146,7 +150,7 @@ three conditions:
    PostgreSQL): 38 mutants, 11 caught, 27 unviable, 0 missed, 0 timeouts,
    exit 0.
 
-3. **Do not use `mutants.toml` for this.** Config-level `exclude_globs` and
+3. **Do not use a cargo-mutants config file for this.** Config-level `exclude_globs` and
    `exclude_re` are for whole categories that are never worth mutating —
    generated protobuf code, tracing macros. They are invisible at the call
    site and they rot silently: a blanket `**/mod.rs` exclusion once exempted
@@ -178,7 +182,7 @@ which is managed through:
 
 - On-demand sweeps via `workflow_dispatch`
 - Exclusion of unproductive mutation targets
-- Timeout tuning in `mutants.toml`
+- Timeout tuning on the `cargo mutants` command line
 
 For a production-grade, enterprise-deployed SDK, this cost is trivial compared to
 the cost of a semantic bug escaping to multi-data-center production.

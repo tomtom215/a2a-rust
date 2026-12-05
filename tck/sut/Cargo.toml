@@ -17,6 +17,9 @@ a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
 # signal an OTLP endpoint is configured for (`OTEL_EXPORTER_OTLP_ENDPOINT` or
 # the signal's own `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`).
 a2a-protocol-server = { path = "../../crates/a2a-protocol-server", features = ["grpc", "websocket", "otlp"] }
+# `telemetry::init`: the SDK's telemetry from the `OTEL_*` environment, started
+# as the examples start it (until 2026-12-03 a copy of it lived here, R-027).
+a2a-example-harness = { path = "../../examples/harness" }
 
 serde_json     = { workspace = true }
 tokio          = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }

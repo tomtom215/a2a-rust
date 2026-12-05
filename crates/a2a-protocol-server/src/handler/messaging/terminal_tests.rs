@@ -141,7 +141,9 @@ async fn cancel_through(executor: &dyn AgentExecutor) -> (Vec<TaskState>, bool) 
 }
 
 /// One terminal state reaches the queue however the hook ends the task,
-/// and none after a hook that failed.
+/// a hook that failed included: its token has fired, so its task is ended
+/// (R-011; until then a failed hook left nothing on the queue, and the task
+/// `Working`). The hook's error is still returned.
 #[tokio::test]
 async fn a_cancel_writes_canceled_only_when_the_hook_did_not_end_the_task() {
     assert_eq!(
@@ -156,7 +158,10 @@ async fn a_cancel_writes_canceled_only_when_the_hook_did_not_end_the_task() {
         cancel_through(&Releases).await,
         (vec![TaskState::Canceled], true)
     );
-    assert_eq!(cancel_through(&Refuses).await, (vec![], false));
+    assert_eq!(
+        cancel_through(&Refuses).await,
+        (vec![TaskState::Canceled], false)
+    );
 }
 
 /// A shutdown's stop becomes a hand-off only when the turn can be handed

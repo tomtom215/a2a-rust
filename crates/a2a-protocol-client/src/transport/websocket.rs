@@ -1384,7 +1384,7 @@ fn route_frame(pending: &PendingMap, text: &str) {
         lock_pending(pending).remove(&request_id);
         return;
     }
-    let sse_line = format!("data: {text}\n\n");
+    let sse_line = sse_frame(text);
     if streaming_tx
         .try_send(Ok(hyper::body::Bytes::from(sse_line)))
         .is_err()
@@ -1521,6 +1521,22 @@ fn is_stream_terminal(text: &str) -> bool {
     has_terminal_state(&frame)
 }
 
+/// `text`, a WebSocket frame, as one SSE event for the stream's parser: each
+/// of its lines a `data:` line, whatever ends it (CRLF, LF or CR), so that
+/// the parser joins them back into `text`. One `data:` before the whole text
+/// lost every line after the first of pretty-printed JSON (AA22-C14, until
+/// 2026-11-29).
+fn sse_frame(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    for line in text.split("\r\n").flat_map(|l| l.split(['\n', '\r'])) {
+        out.push_str("data: ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push('\n');
+    out
+}
+
 fn build_rpc_request(method: &str, params: serde_json::Value) -> JsonRpcRequest {
     let id = serde_json::Value::String(Uuid::new_v4().to_string());
     #[cfg(feature = "tracing")]
@@ -1561,6 +1577,20 @@ mod liveness_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame of pretty-printed JSON, with LF, CRLF and CR line ends, comes
+    /// out of the stream's parser as the text it went in as (AA22-C14).
+    #[test]
+    fn a_multi_line_frame_reaches_the_parser_whole() {
+        let text = "{\n  \"jsonrpc\": \"2.0\",\r\n  \"id\": 1,\r  \"result\": {}\n}";
+        let mut parser = crate::streaming::SseParser::new();
+        parser.feed(sse_frame(text).as_bytes());
+        let frame = parser.next_frame().expect("one frame").expect("parsed");
+        let want = text.replace("\r\n", "\n").replace('\r', "\n");
+        assert_eq!(frame.data, want);
+        assert!(serde_json::from_str::<serde_json::Value>(&frame.data).is_ok());
+        assert!(parser.next_frame().is_none(), "one event, not several");
+    }
 
     #[test]
     fn validate_ws_url_rejects_empty() {

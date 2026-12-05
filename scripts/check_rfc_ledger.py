@@ -148,7 +148,8 @@ def check_entry(root: Path, where: str, e: dict) -> list[str]:
     if status == "IMPLEMENTED_UNTESTED" and not impl:
         problems.append(f"{where} is IMPLEMENTED_UNTESTED without implementation evidence")
     if e.get("security") and status == "TESTED":
-        names = [re.sub(r"^\S+:\d+\s+", "", t).split(" (")[0].strip() for t in tests]
+        # A test citation is `path:line name` or, since FND-07, `path name`.
+        names = [re.sub(r"^\S+?(?::\d+)?\s+", "", t).split(" (")[0].strip() for t in tests]
         mutants = e.get("mutant_evidence", [])
         if not mutants:
             problems.append(f"{where} is a TESTED security entry without mutant_evidence")
@@ -244,6 +245,10 @@ def self_test() -> int:
         expect("a citation off by a line", doc([dict(tested, impl_evidence=["lib.rs:2 verify"])] + full[1:]), "cites")
         secure = dict(tested, security=True)
         expect("a security entry needs mutant evidence", doc([secure] + full[1:]), "without mutant_evidence")
+        bare = dict(secure, test_evidence=["lib.rs rejects"], mutant_evidence=["x -> rejects fails"])
+        expect("a test cited with no line is named by mutant evidence", doc([bare] + full[1:]), None)
+        stray = dict(bare, mutant_evidence=["x -> something_else fails"])
+        expect("mutant evidence naming no cited test", doc([stray] + full[1:]), "names none of its tests")
         expect("mutant evidence names its test", doc([dict(secure, mutant_evidence=["removed the check"])] + full[1:]), "names none of its tests")
         expect("mutant evidence naming its test passes",
                doc([dict(secure, mutant_evidence=["lib.rs:1: check removed -> rejects FAILS"])] + full[1:]), None)
@@ -260,6 +265,8 @@ def main() -> int:
     group.add_argument("--check", action="store_true", help="validate (default)")
     group.add_argument("--write", action="store_true", help="regenerate rfc-ledger.md")
     group.add_argument("--fix-lines", action="store_true", help="move citation line numbers to their unique target")
+    group.add_argument("--to-symbols", action="store_true",
+                       help="drop the line of each citation whose target is found once (FND-07)")
     group.add_argument("--self-test", action="store_true", help="prove each rule, offline")
     parser.add_argument("--ledger", type=Path, default=LEDGER, help="check this copy instead")
     args = parser.parse_args()
@@ -280,6 +287,15 @@ def main() -> int:
         for p in left:
             print(f"  {p}")
         return 1 if left else 0
+    if args.to_symbols:
+        entries = [e for d in docs for e in d.get("entries", [])]
+        converted, kept = citations.to_symbols(ROOT, entries)
+        args.ledger.write_text(json.dumps(ledger, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"check_rfc_ledger --to-symbols: {converted} citation(s) now name their target alone; "
+              f"{len(kept)} keep a line")
+        for p in kept:
+            print(f"  {p}")
+        return 0
     problems = [p for d in docs for p in check_document(ROOT, d)]
     text = render(ledger)
     if args.write:

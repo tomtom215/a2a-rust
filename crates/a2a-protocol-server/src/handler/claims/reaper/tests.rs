@@ -30,10 +30,16 @@ use crate::store::{InMemoryLeaseStore, LeaseStore, TaskStore};
 
 use super::super::Held;
 
+mod ambiguous_ending;
 mod backlog;
 mod finish;
 mod outbox;
+mod owed_cancel;
+mod owed_cancel_faults;
+mod owed_cancel_ownership;
+mod owed_shutdown;
 mod repair;
+mod repair_cases;
 
 /// Records what it was asked to deliver.
 #[derive(Default)]
@@ -52,6 +58,12 @@ impl PushSender for Recorder {
     fn allows_private_urls(&self) -> bool {
         true
     }
+}
+
+/// The reaper's executor, whose `cancel` hook only a parked task with a
+/// lapsed lease runs.
+pub(super) fn idle() -> Arc<dyn crate::executor::AgentExecutor> {
+    Arc::new(Idle)
 }
 
 /// Counts the reaped-claim events the reaper reports.
@@ -241,6 +253,7 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         "mine".to_owned(),
         Held {
             task_id: TaskId::new(&*mine),
+            partition: String::new(),
             cancel: None,
             turn: None,
             fresh_at: tokio::time::Instant::now(),
@@ -255,7 +268,12 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         push_sender: Some(Arc::clone(&sender) as Arc<dyn PushSender>),
         push_lanes: crate::handler::PushLanes::default(),
         leases: Some(Arc::clone(&leases) as Arc<dyn LeaseStore>),
-        limits: crate::handler::limits::HandlerLimits::default(),
+        executor: idle(),
+        queues: crate::streaming::EventQueueManager::new(),
+        lapsed_cursor: super::LapsedCursor::default(),
+        halted: super::HaltedPass::default(),
+        callers_isolated: false,
+        limits: crate::limits::HandlerLimits::default(),
         metrics: Arc::clone(&claim_events) as Arc<dyn crate::metrics::Metrics>,
     };
 
@@ -345,6 +363,9 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         "nothing left to renew for an ended task"
     );
     assert!(leases.deadline(&tenant, &running).await.unwrap().is_some());
+    // NEW-h-s0-6: the parked pass, which reads every lapsed lease, deletes
+    // one of a task that is gone once it is past the margin.
+    reaper.look_parked().await.unwrap();
     assert_eq!(
         leases.deadline(&tenant, "left-behind").await.unwrap(),
         None,
@@ -473,7 +494,5 @@ async fn tenant_aware_postgres_the_reaper_ends_only_what_nobody_runs() {
     the_reaper_ends_only_what_nobody_runs(store, "acme", pg_age(pool, "tenant_tasks")).await;
 }
 
-#[cfg(feature = "sqlite")]
 pub(super) struct Idle;
-#[cfg(feature = "sqlite")]
 crate::agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });

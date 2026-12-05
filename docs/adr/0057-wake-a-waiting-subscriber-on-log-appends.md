@@ -270,3 +270,19 @@ or, without turn claims, the task having been interrupted when the cancel
 arrived; a task whose turn may be running elsewhere is left to that turn's
 processor, so the ending is not told twice. A task the reaper ends is not
 changed by this, and the status saves still announce nothing.
+
+## Amendment, 2026-11-29: the reaper's endings are appended too
+
+*Status of the paragraph above that lists what writes a status with no event*: a
+task the claim reaper ends is no longer on that list. Every ending the reaper
+writes goes through `handler::event_processing::ending::announce_ending`, which
+records it in the outbox and appends it to the task's log after the status is
+stored: `Reaper::fail` (a task left running), `Reaper::complete_ending` (a
+finished task whose ending was left unlogged) and the lapsed-lease pass's
+`store_ending` (a parked task whose lease lapsed). The append is what this ADR's
+wake listens for, so a stream on another replica ends at it, as for the cancel
+in the amendment above. That follows from the code path and is not measured
+separately: `tests/log_wake_e2e.rs` measures the cancel, not a reaper's ending.
+An ending whose append fails is completed later through the claim kept for
+repair (register `ENG07-D4`, `-D7`, `-D9`), and the status saves still announce
+nothing.

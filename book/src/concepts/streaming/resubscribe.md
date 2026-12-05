@@ -46,7 +46,7 @@ error frame. Either way it never blocks other readers or the writer; after a
 
 With `a2a-protocol-client`, a broken stream tells you: `next()` yields
 `ClientError::IncompleteStream` when the body ends before the stream's final
-event, carrying the last `id:` received (also available as
+event, carrying the `id:` of the last event it accepted (also available as
 `EventStream::last_event_id()`). Pass it to
 `client.subscribe_to_task_from(task_id, id)`, which sends it as
 `Last-Event-ID` on JSON-RPC and HTTP+JSON. The wire contract underneath:

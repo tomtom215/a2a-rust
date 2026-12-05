@@ -5,7 +5,10 @@
 
 //! Task storage backend.
 
+#[cfg(test)]
+mod adopt_metrics_tests;
 pub mod applied;
+pub mod capability;
 pub mod claim;
 pub(crate) mod database;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -62,6 +65,10 @@ pub mod tenant_postgres_store;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod tenant_idempotency;
 
+// The key claim the four SQL stores share (X4-13).
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod key_claim;
+
 // Shared by all four SQL event-log implementations, for the same reason.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_log_sql;
@@ -69,8 +76,9 @@ mod event_log_sql;
 mod tenant_event_log;
 
 pub use applied::AppliedPosition;
+pub use capability::Durability;
 pub use claim::{
-    ClaimLost, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
+    ClaimLost, ClaimRelease, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
 };
 pub use database::StoreDatabase;
 pub use halt::{HaltSignal, HaltStore, InMemoryHaltStore, StoredHalt};
@@ -88,7 +96,8 @@ pub use retention::{PurgeReport, RetentionPolicy, terminal_states};
 pub use task_store::{
     ArtifactDelta, DEFAULT_IDEMPOTENCY_KEY_TTL, DEFAULT_MAX_EVENTS_PER_TASK,
     DEFAULT_MAX_IDEMPOTENCY_KEYS, DEFAULT_MAX_PAGE_SIZE, HistoryLimit, IdempotencyClaim,
-    IdempotencyHolder, InMemoryTaskStore, RecordedEvent, TaskStore, TaskStoreConfig,
+    IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent,
+    RequestFingerprint, TaskStore, TaskStoreConfig,
 };
 pub use tenant::{TenantAwareInMemoryTaskStore, TenantContext, TenantStoreConfig};
 pub use terminal::{TERMINAL_STATE_CONFLICT_MARKER, TerminalStateConflict, refuses_write};
@@ -154,6 +163,8 @@ pub(crate) fn status_timestamp_rfc3339(ts: Option<&str>) -> Option<String> {
 pub use delegation_journal::SqliteDelegationJournal;
 #[cfg(feature = "sqlite")]
 pub use halt::SqliteHaltStore;
+#[cfg(feature = "sqlite")]
+pub use lease::SqliteLeaseStore;
 #[cfg(feature = "sqlite")]
 pub use migration::{Migration, MigrationRunner};
 #[cfg(feature = "sqlite")]

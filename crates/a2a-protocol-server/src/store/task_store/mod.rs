@@ -27,6 +27,7 @@ pub(crate) use in_memory::TaskBudget;
 
 mod config;
 mod history;
+pub(crate) mod parked;
 mod records;
 
 pub use config::{
@@ -34,6 +35,12 @@ pub use config::{
     DEFAULT_MAX_PAGE_SIZE, TaskStoreConfig,
 };
 pub use history::HistoryLimit;
+pub(crate) use history::TASK_HISTORY_LIMIT;
+#[cfg(test)]
+pub(crate) use history::{MAX_TASK_HISTORY_BYTES, MAX_TASK_HISTORY_MESSAGES};
+pub use parked::{ParkedPage, ParkedTask};
+mod fingerprint;
+pub use fingerprint::RequestFingerprint;
 pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
 
 /// Trait for persisting and retrieving [`Task`] objects.
@@ -52,7 +59,7 @@ pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEv
 /// [`append_event`](Self::append_event) fails with an error that says "not
 /// now" ([`A2aError::is_unavailable`]), a turn's event consumer makes the same
 /// call again, for up to
-/// [`HandlerLimits::store_write_retry`](crate::handler::HandlerLimits::store_write_retry).
+/// [`HandlerLimits::store_write_retry`](crate::limits::HandlerLimits::store_write_retry).
 /// The first call may have applied before its answer was lost, so each of
 /// these must leave the store as one call would when called twice with the
 /// same arguments: a save writes the same row, a delta that already applied
@@ -241,6 +248,65 @@ pub trait TaskStore: Send + Sync + 'static {
         Box::pin(async move { self.count().await.map(|_| ()) })
     }
 
+    /// Whether [`health`](Self::health) asks what this store's reads and
+    /// writes depend on, so that a store that cannot take them fails it
+    /// (ENG-02).
+    ///
+    /// Defaults to `false`, because the default `health` asks
+    /// [`count`](Self::count), whose default answers `Ok(0)` without asking
+    /// anything: a store that keeps both defaults reports healthy over a
+    /// backend that is down. The stores this crate ships answer `true` (the
+    /// in-memory ones have nothing to reach), and a wrapper answers its inner
+    /// store's. A store of your own whose `health` reaches its backend answers
+    /// `true`: a declaration the SDK cannot check.
+    ///
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse a store that answers `false`, and
+    /// [`readiness`](crate::RequestHandler::readiness) says once, in the log,
+    /// that it cannot tell whether the store is reachable.
+    fn health_verified(&self) -> bool {
+        false
+    }
+
+    /// The tasks parked at `input-required` or `auth-required` in every
+    /// partition this store keeps, in `(partition, id)` order after `after`,
+    /// at most `limit`: what a halt reaches that no turn runs (X2-7). Not
+    /// scoped by [`TenantContext`](crate::store::TenantContext): the reaper
+    /// reads each task in its own partition afterwards.
+    ///
+    /// `None` when the store cannot list them, the default: a halt then
+    /// stops what runs and refuses what would continue a parked task, and a
+    /// parked task stays parked until it is cancelled, its lease lapses or
+    /// it expires. The stores this crate ships list them; a wrapper answers
+    /// its inner store's.
+    ///
+    /// # Errors
+    ///
+    /// The storage's.
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a ParkedTask>,
+        limit: usize,
+    ) -> parked::ParkedPage<'a> {
+        let _ = (after, limit);
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Whether [`parked_tasks`](Self::parked_tasks) lists this store's
+    /// parked tasks, rather than answering `None`: what lets a halt end a
+    /// task parked at `input-required` or `auth-required`.
+    ///
+    /// `false`, the default, as `parked_tasks`' default answers `None`.
+    /// Not overriding it costs this: `build()` under
+    /// [`Profile::Production`](crate::profile::Profile::Production) refuses
+    /// the store, since that profile promises that a halt ends the parked
+    /// tasks it covers. A store that implements `parked_tasks` answers `true`;
+    /// a wrapper answers its inner store's. The stores this crate ships do.
+    fn lists_parked_tasks(&self) -> bool {
+        false
+    }
+
     /// Whether this store partitions what it holds by tenant.
     ///
     /// A store answering `true` reads
@@ -318,19 +384,44 @@ pub trait TaskStore: Send + Sync + 'static {
         None
     }
 
+    /// Reports to `metrics`, the handler's, if this store was not given
+    /// metrics of its own: `RequestHandlerBuilder::build` calls it on a store
+    /// the caller supplies, so what only a store can see (an event that never
+    /// reached the log, a retried write) is exported with the handler's
+    /// (plan DVX-10, P2-8). The bundled stores adopt them unless their
+    /// `with_metrics` was called ([`MetricsHandle::adopt`](crate::metrics::MetricsHandle::adopt)).
+    ///
+    /// Defaults to doing nothing. A wrapper that forwards to another store
+    /// must forward this too.
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        let _ = metrics;
+    }
+
     /// Whether this store keeps its tasks in this process alone, so that they
     /// are gone when it stops and no other process can read them.
     ///
-    /// The default is `false`: a store this crate cannot see into (yours, over
-    /// Redis, say) is taken to be durable and shared, as the other store traits
-    /// take theirs. The in-memory stores answer `true`, and so do the SQLite
-    /// stores over `sqlite::memory:`.
-    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-    /// refuses a store that answers `true`.
+    /// The default is `false`, which says only that the store does not know
+    /// itself to be process-local, not that its tasks are durable or shared
+    /// (ENG-02): the profiles read [`durability`](Self::durability). The
+    /// in-memory stores answer `true`, and so do the SQLite stores over
+    /// `sqlite::memory:`.
     ///
     /// A wrapper that forwards to another store must forward this too.
     fn is_process_local(&self) -> bool {
         false
+    }
+
+    /// Whether this store's state outlives the process (ENG-02,
+    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// [`is_process_local`](Self::is_process_local) shows, so a store that
+    /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
+    /// [`Profile::Production`](crate::profile::Profile::Production) and
+    /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
+    /// refuse it. A store whose writes are durable when they return answers
+    /// [`Persistent`](crate::store::Durability::Persistent): a declaration the
+    /// SDK cannot check. A wrapper answers its inner store's.
+    fn durability(&self) -> crate::store::Durability {
+        crate::store::Durability::from_process_local(self.is_process_local())
     }
 
     /// Whether this store seals the content of every task before it is
@@ -351,18 +442,22 @@ pub trait TaskStore: Send + Sync + 'static {
     ///
     /// Concurrent claims of one key must resolve to exactly one
     /// [`Claimed`](IdempotencyClaim::Claimed); every other caller observes
-    /// [`Replay`](IdempotencyClaim::Replay) or
-    /// [`Conflict`](IdempotencyClaim::Conflict). An implementation that is not
+    /// [`Replay`](IdempotencyClaim::Replay),
+    /// [`Conflict`](IdempotencyClaim::Conflict) or, through
+    /// [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for),
+    /// [`Changed`](IdempotencyClaim::Changed). An implementation that is not
     /// atomic here reintroduces the double execution this prevents.
     ///
     /// # What counts as the same request
     ///
-    /// The `message_id`, not the message body. A genuine retry resends the
-    /// identical message — the caller kept it in order to resend it — so its
-    /// id is unchanged, while a distinct send carries a fresh one. This
-    /// compares message *identity* and deliberately does not hash content: a
-    /// caller reusing one `MessageId` for two bodies has already broken an
-    /// invariant the protocol cannot check on its behalf.
+    /// Here, the `message_id` alone: a genuine retry resends the identical
+    /// message, so its id is unchanged, while a distinct send carries a fresh
+    /// one. The handler claims through
+    /// [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for),
+    /// which also compares a [`RequestFingerprint`] of what the send asked
+    /// for, so a caller reusing one key and `MessageId` for another body is
+    /// refused rather than answered with the first send's task (X4-13). A key
+    /// claimed here keeps no fingerprint and is answered by message identity.
     ///
     /// # Errors
     ///
@@ -382,6 +477,44 @@ pub trait TaskStore: Send + Sync + 'static {
                 "this task store does not implement idempotency keys",
             ))
         })
+    }
+
+    /// [`claim_idempotency_key`](TaskStore::claim_idempotency_key), binding
+    /// the key to what the send asked for (X4-13): a store that
+    /// [`binds_request_content`](TaskStore::binds_request_content) keeps
+    /// `fingerprint` with the key, atomically with the claim, and answers a
+    /// later claim by the same message id with another fingerprint
+    /// [`Changed`](IdempotencyClaim::Changed) rather than
+    /// [`Replay`](IdempotencyClaim::Replay) (see
+    /// [`IdempotencyHolder::answer`]). The handler calls this one.
+    ///
+    /// # Errors
+    ///
+    /// As [`claim_idempotency_key`](TaskStore::claim_idempotency_key). The
+    /// default ignores `fingerprint` and calls it, which keeps the earlier
+    /// contract (message identity) for a store written before this method.
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
+        let _ = fingerprint;
+        self.claim_idempotency_key(key, message_id, task_id)
+    }
+
+    /// Whether [`claim_idempotency_key_for`](TaskStore::claim_idempotency_key_for)
+    /// keeps the fingerprint with the key, so a reused key and message id for
+    /// another request is refused (X4-13).
+    ///
+    /// Defaults to `false`. `Profile::Production` and
+    /// `Profile::DurableProduction` refuse a store that honours keys
+    /// ([`supports_idempotency`](TaskStore::supports_idempotency)) without
+    /// this. The bundled stores answer `true`. A wrapper that forwards to
+    /// another store must forward this too.
+    fn binds_request_content(&self) -> bool {
+        false
     }
 
     /// Releases a key claimed by [`claim_idempotency_key`](TaskStore::claim_idempotency_key),
@@ -551,7 +684,7 @@ pub trait TaskStore: Send + Sync + 'static {
     /// The same argument as [`TaskStore::save_artifact_delta`], applied to the
     /// other per-event write on the hot path. A `Task` carries its `history`,
     /// which the send path grows by one message per turn up to an internal cap
-    /// of 1,024 messages (`handler::messaging::MAX_TASK_HISTORY_MESSAGES`,
+    /// of 1,024 messages (`store::task_store::MAX_TASK_HISTORY_MESSAGES`,
     /// which is crate-private and so not linkable from here),
     /// so a turn emitting `n` status events through `save` on a channel
     /// holding `h` messages does `n * h` work. Measured back to back on one

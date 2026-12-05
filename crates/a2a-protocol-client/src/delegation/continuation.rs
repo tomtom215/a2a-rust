@@ -33,6 +33,7 @@ use a2a_protocol_types::message::{Message, MessageId};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
 
 use super::Delegation;
+use crate::error::ClientError;
 
 /// The status-message metadata key a server marks a handed-back turn with
 /// (the server crate's `executor::HAND_OFF_METADATA_KEY`).
@@ -135,12 +136,38 @@ impl Delegation {
                     self.stream_opened();
                     return true;
                 }
+                // A halt is final (COR-05): sent again, the continuation is
+                // refused again, and every send is one more request to an
+                // agent an operator stopped. What the child became is left to
+                // the resume that follows.
+                Err(e) if e.is_halted() => {
+                    trace_debug!(task_id = %id, error = %e, "delegation: continuation refused, halted");
+                    return false;
+                }
+                // Sent again only as the same request to an agent known to
+                // deduplicate it, or after a refusal that proves the first
+                // send was not taken (R-013): otherwise the first may be
+                // running, and a second send could run the turn twice. What
+                // the child became is left to the resume that follows.
+                Err(e) if !self.may_continue_again(&message, &e) => {
+                    trace_debug!(task_id = %id, error = %e, "delegation: continuation outcome unknown");
+                    return false;
+                }
                 Err(_e) => {
                     trace_debug!(task_id = %id, error = %_e, "delegation: continuation not sent");
                 }
             }
         }
         false
+    }
+
+    /// Whether a continuation that failed with `e` may be sent again: `e`
+    /// proves it was not accepted, or it is keyed and the agent is known to
+    /// honour keys (the retry layer's rule, `retry::carries_idempotency_key`).
+    fn may_continue_again(&self, message: &Message, e: &ClientError) -> bool {
+        e.proves_not_accepted_under(self.client.refusal_trust())
+            || (self.client.honours_idempotency()
+                && matches!(idempotency::key_of(message), Ok(Some(_))))
     }
 
     /// The child's message as a continuation of task `id`: the

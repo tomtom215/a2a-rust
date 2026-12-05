@@ -165,7 +165,7 @@ pub(super) struct StoreData {
     /// [`TaskStoreConfig::idempotency_key_ttl`]. Without it nothing here ever
     /// shrank: a key is removed when its send fails, and otherwise stayed for
     /// the life of the process.
-    pub(super) idempotency_index: HashMap<String, (MessageId, TaskId, Instant)>,
+    pub(super) idempotency_index: HashMap<String, IndexedKey>,
     /// The budget this store's tasks count against beside its own
     /// `max_capacity`, when it is one partition of a tenant-aware store with
     /// a total cap. A slot is taken when a new task id is inserted
@@ -828,7 +828,60 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
 }
 
 #[allow(clippy::manual_async_fn)]
+/// A held key: the message and task it was claimed for, when, and what the
+/// send asked for (X4-13; `None` through `claim_idempotency_key`).
+pub(super) type IndexedKey = (
+    MessageId,
+    TaskId,
+    Instant,
+    Option<crate::store::RequestFingerprint>,
+);
+
+impl InMemoryTaskStore {
+    /// The claim behind both of the trait's claims.
+    async fn claim_key(
+        &self,
+        key: &str,
+        message_id: &MessageId,
+        task_id: &TaskId,
+        fingerprint: Option<&crate::store::RequestFingerprint>,
+    ) -> A2aResult<IdempotencyClaim> {
+        // The write lock, not the read lock, and taken before the lookup:
+        // two concurrent claims of one key must not both observe it free.
+        // This is the whole atomicity guarantee the trait asks for.
+        let mut data = self.data.write().await;
+        if let Some((held_by, held_task, _, held)) = data.idempotency_index.get(key) {
+            let holder =
+                IdempotencyHolder::new(held_by.clone(), held_task.clone()).with_fingerprint(*held);
+            drop(data);
+            return Ok(holder.answer(message_id, fingerprint));
+        }
+        if !self.room_for_a_key(&mut data) {
+            return Err(idempotency_index_full());
+        }
+        // The claim time is the insert's, and a replay does not refresh it:
+        // the window a key guards runs from the send it was first presented
+        // with, so a client retrying on a loop cannot hold one open
+        // indefinitely.
+        data.idempotency_index.insert(
+            key.to_owned(),
+            (
+                message_id.clone(),
+                task_id.clone(),
+                Instant::now(),
+                fingerprint.copied(),
+            ),
+        );
+        drop(data);
+        Ok(IdempotencyClaim::Claimed)
+    }
+}
+
 impl TaskStore for InMemoryTaskStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
     fn is_process_local(&self) -> bool {
         true
     }
@@ -843,36 +896,21 @@ impl TaskStore for InMemoryTaskStore {
         message_id: &'a MessageId,
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
-        Box::pin(async move {
-            // The write lock, not the read lock, and taken before the lookup:
-            // two concurrent claims of one key must not both observe it free.
-            // This is the whole atomicity guarantee the trait asks for.
-            let mut data = self.data.write().await;
-            let outcome = match data.idempotency_index.get(key) {
-                Some((held_by, held_task, _)) if held_by == message_id => {
-                    IdempotencyClaim::Replay(held_task.clone())
-                }
-                Some((held_by, _, _)) => IdempotencyClaim::Conflict {
-                    held_by: held_by.clone(),
-                },
-                None => {
-                    if !self.room_for_a_key(&mut data) {
-                        return Err(idempotency_index_full());
-                    }
-                    // The claim time is the insert's, and a replay does not
-                    // refresh it: the window a key guards runs from the send
-                    // it was first presented with, so a client retrying on a
-                    // loop cannot hold one open indefinitely.
-                    data.idempotency_index.insert(
-                        key.to_owned(),
-                        (message_id.clone(), task_id.clone(), Instant::now()),
-                    );
-                    IdempotencyClaim::Claimed
-                }
-            };
-            drop(data);
-            Ok(outcome)
-        })
+        Box::pin(self.claim_key(key, message_id, task_id, None))
+    }
+
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
+        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+    }
+
+    fn binds_request_content(&self) -> bool {
+        true
     }
 
     fn release_idempotency_key<'a>(
@@ -896,7 +934,10 @@ impl TaskStore for InMemoryTaskStore {
             let holder = data
                 .idempotency_index
                 .get(key)
-                .map(|(message, task, _)| IdempotencyHolder::new(message.clone(), task.clone()));
+                .map(|(message, task, _, fingerprint)| {
+                    IdempotencyHolder::new(message.clone(), task.clone())
+                        .with_fingerprint(*fingerprint)
+                });
             drop(data);
             Ok(holder)
         })
@@ -1465,6 +1506,29 @@ impl TaskStore for InMemoryTaskStore {
         Box::pin(async move {
             let store = self.data.read().await;
             Ok(store.len() as u64)
+        })
+    }
+
+    fn health_verified(&self) -> bool {
+        true
+    }
+
+    fn lists_parked_tasks(&self) -> bool {
+        true
+    }
+
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let data = self.data.read().await;
+            let tasks = data.entries.iter().map(|(id, e)| (id.0.as_str(), &e.task));
+            let page = super::parked::unpartitioned(tasks, after, limit);
+            drop(data);
+            Ok(Some(page))
         })
     }
 }
@@ -3177,6 +3241,7 @@ mod idempotency_tests {
                 IdempotencyClaim::Conflict { held_by } => {
                     panic!("same message must never conflict with itself (held_by {held_by})")
                 }
+                other => panic!("one request cannot be answered {other:?}"),
             }
         }
         assert_eq!(claimed.len(), 1, "exactly one racer may claim the key");
@@ -3211,6 +3276,7 @@ mod idempotency_tests {
                 IdempotencyClaim::Replay(t) => {
                     panic!("distinct messages must never replay each other (got {t})")
                 }
+                other => panic!("distinct messages cannot be answered {other:?}"),
             }
         }
         assert_eq!(claimed, 1);

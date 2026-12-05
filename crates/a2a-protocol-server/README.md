@@ -51,13 +51,11 @@ let card = AgentCard::new("my-agent", "1.0.0", AgentInterface::jsonrpc("http://l
     .with_description("An example agent")
     .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
 let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
-let report = Server::bind("0.0.0.0:3000")
+Server::bind("0.0.0.0:3000")
     .await?
     .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-    .await;
-if let Some(why) = report.refused {
-    return Err(why.into());
-}
+    .await
+    .into_result()?;
 # Ok(())
 # }
 ```

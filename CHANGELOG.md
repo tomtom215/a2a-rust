@@ -12,6 +12,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The SLIMRPC binding refuses to build the backend RUSTSEC-2026-0620
+  affects** (X4-26). Its build script fails a build that would compile
+  `curve25519-dalek` 4.1.3's AVX-512 backend, which needs a nightly `rustc`
+  on `x86_64`, unless the serial or fiat backend is selected
+  (`--cfg curve25519_dalek_backend="serial"`). A stable `rustc` builds as
+  before. The binding's manifest pins `curve25519-dalek` to `=4.1.3`, the
+  version the guard mirrors, so a downstream project's own resolution cannot
+  pick another 4.x under it: the repository's builds are held by the lockfile,
+  a dependent's by the pin. With the maintainer's approval, the binding's
+  `deny.toml` and `osv-scanner.toml` carry a temporary exception for the
+  advisory, conditional on that pin, the guard and its tests (which check the
+  exception too), expiring or due for review on 2027-01-04. This mitigates the
+  advisory in the binding's builds; it does not fix `curve25519-dalek`, whose
+  fix is 5.1.0, which the SLIM stack does not yet take. No crate in the
+  workspace depends on `curve25519-dalek`, and the workspace's own advisory
+  configuration is unchanged.
+- **An idempotency key is bound to what the send that claimed it asked for**
+  (X4-13). A send reusing a key and a message id with another body, other ids
+  or metadata, or other accepted output modes or inline push config was
+  answered with the first send's task as if it were a retry; it is now refused
+  with `InvalidParams`, as is the same send from another tenant or caller over
+  a store with one key space. The handler computes a SHA-256 fingerprint of
+  the authorization scope (the tenant, and the caller when callers are
+  isolated), the message and what the configuration asks of the agent,
+  leaving out what a client recomputes for each attempt (the budget, the lease, the key itself,
+  `historyLength` and `returnImmediately`), and claims with new
+  `TaskStore::claim_idempotency_key_for`. The bundled stores keep the
+  fingerprint with the key in the claim's insert and answer the new
+  `IdempotencyClaim::Changed`; `IdempotencyHolder` gains `fingerprint`. The key
+  tables gain a nullable `fingerprint` column (SQLite migration 10, PostgreSQL
+  migration 10, and added in place when a store opens), so a key written by an
+  earlier release, or by a replica of one during a rolling upgrade, keeps none
+  and is answered by message id as before; it is never rebound (a later claim
+  writes no fingerprint onto it), and expires as any key does. New `TaskStore::binds_request_content`
+  (default `false`) says whether a store keeps it; `Profile::Production` and
+  `Profile::DurableProduction` refuse a store that honours keys without it.
+
+- **The push outbox bounds each tenant's backlog and every tenant's together:
+  hard quotas of rows and bytes, refused whole and never dropped.**
+  `OutboxQuota` (default 100 000 rows and 256 MiB per tenant, and 1 000 000
+  rows and 2 GiB in total, each with headroom only deliveries ending a turn
+  may use: 10 000 rows and 32 MiB per tenant, 100 000 rows and 256 MiB in
+  total) is kept by `InMemoryPushOutbox`, `SqlitePushOutbox` and
+  `PostgresPushOutbox` unless `without_quota` is called, and reported by the
+  new `PushOutbox::quota` (default `None`). `with_total` and
+  `with_total_ending_headroom` set the total. The SQL stores read use from a
+  new counts table, `a2a_push_outbox_usage`, that triggers keep in the
+  transaction that changes a row, under SQLite's write lock or one advisory
+  lock in PostgreSQL; the first start of this release creates it and counts
+  the rows already there, holding writers off meanwhile. A recording that
+  would fit once rows drain is refused with an error `push::is_outbox_full`
+  recognizes, and under `Profile::DurableProduction` the event waits with
+  backoff until there is room. One whose own rows could not fit into an
+  empty outbox is refused with an error `push::is_outbox_oversized`
+  recognizes and is not tried again: under `Profile::DurableProduction` the
+  event is not stored and the task is failed (`PUSH_OVERSIZED`), and
+  otherwise it is sent once from memory, counted `oversized`. `build` refuses
+  an outbox with no quota under that profile. The tables gain a nullable
+  `bytes` column and an index, added in place. A deployment whose tenants, or
+  whose outbox, hold more than the defaults must raise them before upgrading
+  (X4-4, X4-5). The byte bounds count stored event bodies: an
+  `InMemoryPushOutbox` row was measured at about 15 times its body's size,
+  so size that outbox's quota by rows (the delivery chapter has the figures).
+
+- **`Profile::Production` and `Profile::DurableProduction` refuse a shared lease
+  store unless its grants are shown to check the handler's own turn claims**
+  (X4-32). A lease grant made during a turn checks the turn's claim in the
+  statement that grants it, but only against the claims table of the lease
+  store's database, and a claims table there does not show it is the one the
+  handler takes its claims in. Each SQL database that keeps turn claims now has
+  an identity, a random id written once to a new one-row table,
+  `a2a_claim_authority`, by the first task or claim store that opens it. New
+  `TurnClaimStore::authority` reports it for the claims, and new
+  `LeaseStore::claim_authority` for the claims a lease store's grants check
+  (both default `None`). The profiles refuse a shared lease store whose identity
+  is missing or is not the claims'. A lease store on another file or database,
+  which these profiles accepted, is now refused, including one that keeps claims
+  of its own; so is one opened before the task store made the claims. Open
+  `SqliteLeaseStore` or `PostgresLeaseStore` on the task store's database, after
+  the task store. A handler without turn claims, and a lease store in process
+  memory, are not asked for one. A restored copy of a database keeps the
+  original's identity; used beside the original, its grants are refused as lost
+  claims, never made unfenced.
+
+- **OTLP export over TLS trusts the certificates `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` name, as every other outbound client does.** It trusted
+  Mozilla's roots and the exporter's extra CAs only, so a collector behind the
+  private CA a container names in `SSL_CERT_FILE` was refused while push
+  delivery, JWKS and the client crate reached theirs. This widens what OTLP
+  export trusts to what the operator already names for the process
+  (`tests/telemetry_ssl_cert_file.rs`, R-026).
+
+- **A delegated child whose turn reported no spend of a meter is no longer
+  granted that meter again.** A continuation carried an unreported meter at its
+  full grant, so a child that spent its 100 tokens and lost the report was given
+  another 100. It now carries 0 of that meter (exhausted); the settlement keeps
+  the whole reservation, as before. A conforming peer can see the change: the
+  continuation's budget carries `0`, not the grant. A minor-release change
+  under STABILITY.md §2 (R-007).
+
 - **RUSTSEC-2026-0592: update `url` to 2.5.9.** `url` 2.5.8 and earlier
   recurses once per nested `blob:` prefix in `Url::origin()`, so one crafted
   URL overflows the stack and aborts the process. This repository's lockfiles
@@ -39,6 +139,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`a2a-protocol-net`: the outbound-HTTP code the client and server crates
+  share, written once.** The proxy rules (`HTTPS_PROXY`, `HTTP_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, the loopback exemption and the CGI guard), the
+  proxy connector (direct, `CONNECT` tunnel with TLS inside, forward proxy),
+  generic over the caller's resolver so the server keeps its pinning resolver
+  and the client its bounded one, and the root store (Mozilla's roots plus
+  `SSL_CERT_FILE` / `SSL_CERT_DIR`). Until now each crate held a copy, kept
+  equal by a check (`scripts/check_net_copies.py`, now
+  removed); the server's own setting for OTLP, its pins and the client's
+  WebSocket and gRPC tunnels stay in those crates. Both depend on it with
+  `default-features = false`, so a plaintext build of either still links no
+  rustls (R-026, audit N-B-1).
+
+- **`ClientBuilder::with_refusal_trust(RefusalTrust::LocalOnly)`** (and
+  `ClientConfig::refusal_trust`, `A2aClient::refusal_trust`,
+  `ClientError::proves_not_accepted_under`), R-012. A peer's refusal that
+  says on the wire it was made before any work (this SDK's mark, its typed
+  refusals of idempotency keys and of a halted job or tenant) is the peer's
+  assertion. Under `LocalOnly` only a refusal this client made before sending
+  is proof: the retry policy does not resend a non-idempotent call after a
+  peer's marked refusal, a delegation keeps its budget reservation and its
+  journal record open after one, and a delegation does not resend unkeyed
+  after a refusal of its key. The default, `PeerMarked`, is the behaviour
+  before.
+- **`SseParser::with_max_queued_bytes(n)`** bounds the bytes of text (data,
+  event type and event ID) the parser's frame queue holds, beside
+  `with_max_queued_frames`; see *Fixed*.
+- **`conformance::serve_on_loopback`** (feature `conformance`) serves an
+  executor on `127.0.0.1:0` over JSON-RPC and HTTP+JSON, with a card built
+  from the address bound, until its `LoopbackAgent` guard is dropped or shut
+  down: the bind, card and spawn a test re-writes. Four examples (swarm,
+  tool-loop-agent, langfuse-agent, multi-lang-team) learned their port by
+  binding a probe listener, dropping it and binding again, which left a gap
+  another process could take the port in; they now bind once and serve
+  from it.
+- **`AgentCard::with_bearer_auth(scheme_name)`** declares HTTP bearer
+  authentication under that name and requires it of the whole agent, keeping
+  any schemes and requirements already set: a scheme already declared under
+  the name is kept, and with requirements already set, bearer is added to
+  each of them rather than beside them, since requirements are alternatives
+  and a bearer-only one would let a caller skip the others. The Production example's six
+  lines of `with_security_schemes(HashMap::from(..))` are one call, which
+  also adds the agent-wide requirement the example's map left out.
+- **`ServeReport::into_result`**: `Err` when the server refused to start,
+  naming why, so `serve_with_shutdown(..).await.into_result()?` cannot drop a
+  refused start. The README's quick start spawned the server and dropped
+  its report; it now keeps the handle and checks it, and the quick-start,
+  first-agent and production pages, the server crate's README and
+  `hello-agent` use the method. `scripts/check_dropped_serve.py` (CI and
+  preflight's quick tier) fails on a spawned server whose report is dropped
+  in the pages a newcomer copies.
+- **`LeaseStore::lapsed_leases`** and **`LapsedLease`** (COR-08): the leases
+  whose deadline has passed, in every tenant, the most recently lapsed first and
+  then by tenant and task, a page at a time: `after` starts the page after a
+  lease, so every lapsed lease can be read once however many share a deadline.
+  The claim reaper asks it on every look. The in-memory, SQLite and PostgreSQL
+  stores implement it; a store of your own that takes the default lists
+  nothing, and a parked child of a dead parent then stays parked, as before.
+
+- **`LeaseStore::expire`** (COR-08): the reaper's commit point. It marks a
+  lease expired if its deadline is still the one the reaper read and has
+  passed; a renewal after it is refused and a grant voids it. The default has
+  no commit point (it answers whether the lease lapsed). **`LeaseStore::pre_partition_leases`**:
+  how many leases the store holds from before leases were keyed by partition,
+  `None` (the default) when it cannot tell. The SQL stores index the lapsed
+  list's order, and `SqliteLeaseStore::lapsed_many` reads every lease in one
+  statement (it inherited a statement per lease).
+
+- **`SqliteLeaseStore`** (feature `sqlite`, COR-09): leases of delegated tasks
+  kept in a SQLite file, so the processes of one host can lease without
+  PostgreSQL. Deadlines are the callers' times, read from that host's one clock;
+  it passes the lease contract the in-memory and PostgreSQL stores pass, sweeps
+  as they do, and over a file is accepted by the production profiles (one in
+  memory is refused, as before).
+
 - **A delegation whose start was lost can be recovered** (COR-06).
   `DelegationOptions::resending(journal, record)` sends the first message again
   under its journal record's idempotency key, and an agent that honours keys
@@ -62,6 +237,176 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its agent card, so a signed card keeps building.
 
 ### Changed
+
+- **`DurableProduction` refuses a handler without persistent turn claims**
+  (X4-37, ADR 0037 decision 13). An ending whose writer dies between its
+  status write and its log append is logged by another process's reaper from
+  the claim the writer left; the profile did not ask for that claim, and
+  `without_turn_claims()` built under it with a warning. `build()` now refuses
+  it, claims whose new `TurnClaimStore::durability()` is not `Persistent`, and
+  claims whose new `TurnClaimStore::serves_the_reaper()` is `false`. The SQL
+  task stores over a file or a server provide such claims. A claim store of
+  your own answers both (the defaults are `Unknown` and `false`); one used
+  outside the profile is unaffected. Webhook delivery stays at least once: the
+  delivery id an ending keeps lets a webhook tell a repeat from a second
+  ending.
+- **A proxy variable that holds only blanks is unset in the client crate, as
+  in the server crate.** The client's copy of the rules took `HTTPS_PROXY=" "`
+  as set: it named no proxy and hid a lower-case `https_proxy`. The next name
+  is now read (`proxy::tests::a_blank_variable_is_unset_and_the_next_name_is_read`
+  in `a2a-protocol-net`, R-026).
+
+- **Typed stream events are no longer re-framed as SSE** (R-006). An event
+  from the gRPC transport or from `EventStream::from_event_channel` was
+  serialised to JSON, wrapped in a synthetic JSON-RPC SSE frame, passed
+  through a bridge task and a second channel, and parsed back. The stream
+  now holds the typed channel itself and puts each event through the same
+  steps a decoded SSE frame takes (the size limit, the terminal check, the
+  REQUIRED-field and content checks), so what a stream delivers is
+  unchanged; tests run the same sequences through the typed source and
+  both SSE bindings and compare every item. Two things differ:
+  `from_event_channel` no longer spawns a task, so it can be called outside
+  a Tokio runtime, and a finished or dropped stream closes the channel at
+  once, so the sender's next `send` fails without waiting for the runtime
+  to abort a bridge. **Compatibility:** the events a stream buffers are now
+  exactly the capacity of the channel passed in; the bridge drained that
+  channel into one of its own, adding 64 events (and one in flight). A
+  producer that uses `try_send` and treats a full channel as a lagging
+  consumer should size its channel for both: the SLIMRPC binding's
+  multicast member channels go from 64 to 128 for that reason, since at 64
+  one burst overran a consumer that was reading. The `max_event_size` limit is counted as before, as the
+  event's JSON in a JSON-RPC result envelope. Measured with
+  `tests/event_channel_cost.rs` (release build, 4-core Xeon, 20,000 events
+  per run, 7 runs): per event, 25.0 allocations and 3452 bytes became 2.0
+  and 12, and the median time 1529 to 1574 ns became 299 ns; the size check
+  still serialises each event once, to a counter that allocates nothing.
+
+- **A turn releases only its own lease grant** (ENG07-D8, ADR 0020's
+  amendment of 2026-11-29). Every grant has a generation, raised by the store
+  as it grants, and a turn's end deletes the lease only while it is still that
+  grant, so a turn that lost its task to another replica can no longer delete
+  that replica's lease. New on `LeaseStore`, all defaulted: `grant_fenced`,
+  `release_fenced` and `fences_grants`. The SQLite and PostgreSQL lease
+  tables gain a `generation` column and a counter (a table, a sequence),
+  added in place when a store opens. `Profile::Production` refuses a lease
+  store that does not fence its grants. During a rolling upgrade a takeover by
+  a replica of the release before is not fenced; rolling back is supported.
+- **A task store you supply reports to the handler's metrics** unless you
+  gave it metrics of its own. `build()` hands it the handler's through
+  `TaskStore::adopt_metrics`, a new method that does nothing by default and
+  that every bundled store and wrapper implements; a `MetricsHandle` left at
+  its default adopts, one made from metrics keeps them. A store shared by
+  several handlers reports to the first one built over it; a later one does
+  not take it over. Until now only the
+  store `build()` made for you did: a supplied `SqliteTaskStore` without
+  `with_metrics` sent what only a store can see, such as an event that never
+  reached the log, to nothing. Such a store now exports those series.
+- **`JsonRpcDispatcher` answers `GET /health`, `GET /ready` and, with
+  `with_load_reporting()`, `GET /load`**, as `RestDispatcher` does (DEC-11).
+  A behaviour change on the wire: those paths were given a JSON-RPC error,
+  and the book told the reader to route them in front of the dispatcher.
+  JSON-RPC calls are `POST` on the base path and are unchanged.
+- **`Profile::Production` needs a lease store that serves the claim reaper**
+  (register X2-22). New: `LeaseStore::serves_the_reaper()`, defaulted to
+  `false`, `true` on the three stores this crate ships. The profile requires
+  a lease store so that a task delegated here does not outlive the agent
+  that delegated it, and a store of your own that kept the trait's defaults
+  did not give a parked child that: its `expire` has no commit point, its
+  `lapsed_leases` lists nothing and its `pre_partition_leases` cannot count.
+  **Action required if you use a lease store of your own under the
+  production profile:** implement those three and answer `true`, a
+  declaration `profile_report()` lists as not verifiable.
+
+- **A delegation refunds its budget and settles its record `not_started`
+  only on proof that the send was not accepted** (decision D-1, revised;
+  register X2-19, X2-23). New: `ClientError::proves_not_accepted()`. It is
+  `true` for a call the client refused before sending, and for a refusal that
+  says on the wire it was made before any work: one carrying this SDK's new
+  `NOT_ACCEPTED` mark (`a2a_protocol_types::acceptance`, an `ErrorInfo` in
+  the `a2a-rust.com` domain), and this SDK's typed halt and keys refusals.
+  This crate's server marks its overload, rate-limit, failed-authentication
+  throttle and shutdown refusals, on every binding. Before, every A2A error
+  code, every `4xx`, any `429`, a `503` naming a delay and any `RetryInfo`
+  counted, although a gateway may answer `400`, `403` or a `503` after it
+  forwarded the send, and a peer may answer with any code, a rate-limit
+  error included, after it stored the task. This crate's server does that
+  from its blocking collector, and the official Python `a2a-sdk` returns
+  whatever its executor raised. **Behaviour change:** such an error now keeps
+  the reservation as spent and leaves the journal record open for the
+  supervisor, and the retry layer no longer resends a call that is not
+  idempotent after an unmarked `429`, `503` or `RetryInfo` refusal; it still
+  retries an idempotent call, and a send carrying an idempotency key the peer
+  honours, after one. Against a peer that is not this SDK, a send without such
+  a key is therefore not resent after a rate limit: give it a key, or retry it
+  yourself. A message the client refuses before sending (no id, no parts) is
+  refused before a record is written. The retry layer also resends after
+  `TooManyPendingRequests`, which is refused before the frame is queued.
+  **Wire addition:** the marked refusals carry the extra detail (in
+  JSON-RPC `error.data`, HTTP+JSON `error.details`, and on gRPC as a
+  `google.protobuf.Struct` detail); a reader that ignores unknown details
+  is unaffected. The SEC-07 withholding of an internal error's text keeps
+  the mark and nothing else of its `data`; an executor's failure never
+  carries it. On gRPC an overload refusal now carries its `RetryInfo` too
+  (it carried no details).
+
+- **`Profile::Production` needs turn claims, and a task store that lists
+  its parked tasks** (register X2-24). The profile promises that a halt ends
+  the parked tasks it covers and that a task delegated here does not outlive
+  its parent; both are done by the handler's reaper, which runs only with
+  turn claims, and the halt half needs `TaskStore::parked_tasks`. `build()`
+  now refuses a handler with no turn claims (the in-memory task stores hand
+  out none; `without_turn_claims()` turns them off) and a task store whose
+  new `TaskStore::lists_parked_tasks()` is `false`. The method is defaulted
+  to `false`; the stores this crate ships answer `true` and its wrappers
+  forward it. `store::ParkedPage`, `parked_tasks`' return type, is exported.
+  **Action required under `Profile::Production`:** over an in-memory task
+  store, add `with_turn_claims(InMemoryTurnClaims::new())` if one process
+  serves every request for a task; over a task store of your own that
+  implements `parked_tasks`, answer `true` from `lists_parked_tasks()`.
+
+- **The strict profiles need a store to say what they rely on** (ENG-02).
+  Each store trait gains `durability()`, answering `Durability::Volatile`,
+  `Persistent` or `Unknown` (new, `store::Durability`), and `TaskStore`
+  gains `health_verified()`: whether its `health()` reaches its backend. Both
+  are defaulted, so every store of your own still compiles: `durability()`
+  answers `Volatile` when `is_process_local()` says `true` and `Unknown`
+  otherwise, and `health_verified()` answers `false`. The stores this crate
+  ships answer for themselves, and every wrapper (encrypted, traced, audited)
+  answers its inner store's. **Action required if you use a store of your own
+  under `Profile::Production` or `Profile::DurableProduction`:** the trait's
+  old default, `is_process_local() == false`, was taken to mean "durable and
+  shared", so a store over memory that kept it passed both profiles;
+  `build()` now refuses a store whose `durability()` is not `Persistent`
+  where the profile needs its state to outlive the process, and a task store
+  whose `health_verified()` is `false`, saying which method to answer. Both
+  answers are declarations the SDK cannot check, and `profile_report()` lists
+  them as such. Without a strict profile nothing is refused, and `readiness()`
+  says once in the log when the task store's health probe is unverified.
+
+- **A lease is kept under the task's partition** (COR-08): the tenant, and
+  the caller when callers are isolated (the default with an authenticator),
+  as the task's turn claim is. It was the tenant alone. **Action required if
+  you lease delegations through `PostgresLeaseStore` with callers isolated:**
+  nothing in a lease granted before says which caller's partition its task is
+  in, so it is not migrated; `readiness()` answers `pre_partition_leases`, and
+  `/ready` refuses traffic, while any remain. Drain leased delegations before
+  upgrading (the table is migrated in place; `SELECT count(*) FROM a2a_leases
+  WHERE key_version IS NULL` must be zero). While any remain, a send that
+  asks for a lease is also refused before any work, marked as not accepted
+  (`Overloaded`), when it reaches a replica directly rather than through a
+  load balancer that reads `/ready` (X2-27). Under `Profile::Production` or
+  `DurableProduction` the check fails closed: a lease store that cannot count
+  them, or cannot be read, refuses the leased send the same way, and
+  `readiness()` answers `pre_partition_leases_unknown`. A rolling upgrade under caller
+  isolation with live leases is not supported. A handler that shares tasks
+  across callers is unaffected. ADR 0020's amendment of 2026-11-29 gives the
+  procedure for a row the reaper reports `UNRESOLVED`.
+
+- **The claim reaper no longer calls `LeaseStore::sweep`** (COR-08). It deleted
+  every lease row lapsed for more than an hour, whether or not a look had read
+  it; a look now deletes such a row once it has read the row's task and found
+  it finished or gone. `sweep` stays on the trait for an operator who wants
+  the rows gone at once.
 
 - **A delegation always keys its message** (DEC-08, COR-06). `Delegation`
   starts gave a message a key only for an agent known to honour keys; now they
@@ -98,6 +443,495 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2026-11-19 on that stale baseline (`docs/official-tck-findings.md` §27).
 
 ### Fixed
+
+- **Shutdown no longer keeps a claim its own turn was releasing** (ENG-07).
+  A turn that has ended releases its claim from a spawned task. Shutdown read
+  the handler's claims before that task ran, took the turn's claim for one
+  that might still owe its task's ending, and kept it behind the ended task
+  (marked it owed, on the in-memory claims). A process exiting after
+  `shutdown()` then left the task claimed until the claim's time to live.
+  Shutdown now waits, within its budget, for those releases to finish before
+  it decides which claims to keep. Seen as an intermittent failure of
+  `sqlite_a_cancel_taken_as_its_replica_shuts_down_still_logs_the_end_and_frees_the_task`.
+- **An ending whose log append fails is still sent to its webhooks when there
+  is no push outbox** (ENG-07 step 4). `CancelTask` of a task no turn runs and
+  the claim reaper skipped the webhook delivery when the append failed, while
+  the background processor sent it. Without turn claims nothing kept the
+  ending owed, so the webhooks never heard it. One rule now serves all three:
+  the delivery is queued, and the ending is left owed for the reaper, which
+  can deliver it again (at least once). The processor's own endings now go
+  through the same step as the other paths (ADR 0037 decision 12).
+- **A claim-free `CancelTask` of a `working` task no longer drops its ending's
+  deliveries** (ENG-07 step 4). Without turn claims, a cancel counted a task
+  stored as `working` as attended by a turn that would tell its ending, and
+  removed the deliveries it had reserved. A stored `working` status is not
+  evidence that any process runs the task: when none did, its webhooks never
+  heard that it was canceled. The cancel now leaves the reservation for the
+  outbox worker, which arms it once its hold runs out, the task being stored as
+  canceled; a turn that does tell the ending records it under the same delivery
+  ids, so its webhooks hear it once. A cancel that knows a turn runs (in this
+  process, or a live claim) is unchanged.
+- **A task ended outside a turn has its webhooks' ending reserved before its
+  status is written** (ENG-07 step 4). `CancelTask` of a task no turn runs,
+  and the claim reaper's abandoned, lapsed-lease and halted passes, wrote the
+  terminal status first and recorded its deliveries in the push outbox
+  after. A process that stopped in between left a task the store held as
+  ended whose webhooks were never told, unless a turn claim was kept for the
+  reaper; without turn claims nothing kept one. They now reserve the rows
+  first, as the background processor's panic ending already did, through
+  one shared step (`ending::Ending`): rows of a write that did not land are
+  removed, rows of a write whose outcome is unknown are settled by any
+  replica's outbox worker from the stored state, and a cancel whose ending a
+  running turn tells withdraws its own. Under `Profile::DurableProduction` a
+  cancel the outbox cannot reserve for at shutdown now answers `Unavailable`
+  and writes nothing.
+- **The WebSocket binding answers a result it cannot serialize with an
+  internal error, as HTTP does.** Its unary methods (`GetTask`, `ListTasks`,
+  `CancelTask`, the push-configuration methods, `GetExtendedAgentCard`) and a
+  non-streaming `SendMessage` turned a serialization failure into a success
+  whose `result` was `null`, which a client reads as an empty answer
+  (`dispatch::websocket::tests::a_result_that_does_not_serialize_is_an_internal_error`,
+  R-037).
+
+- **An update the task store did not take stops the task's run and fails the
+  task** (register X-10, ENG-07). When the store refused a status or artifact
+  update, or could not say whether it took it, for the whole
+  `store_write_retry`, the run went on without the update: the executor's
+  later events were stored over a task that lacked it, and a later
+  `completed` could be stored for work the store did not hold. Now, on the
+  background path and the blocking path alike, the executor is cancelled,
+  nothing more of the run is written (an ending it still sends is reported
+  unconfirmed), and the task is ended `failed` with the message
+  *"An update of this task could not be stored, so the agent's work on it
+  was stopped."* (`end_status::NOT_STORED`), its failure class `transient`. What is still discarded is what was always discarded
+  by rule (an event the state machine refuses, such as an artifact with no
+  parts), and a log entry whose append gave up while the task's own write
+  landed: the stored task is whole and authoritative, and the log has a gap
+  at that position. An ending that is not stored is never dropped: one the
+  store could not reach is written again at the run's close (COR-01), and
+  one the store answered with an error, or a `failed` status that could not
+  be stored (after a lost update or an executor panic), is left owed, so the
+  turn's claim stays for the reaper (until now the claim was released over a
+  task nothing would end). On the blocking path a new artifact is now written
+  again while the store is unavailable, as every other write is, and an
+  ending whose deliveries the outbox did not durably take is left out of the
+  log and owed, as on the background path (N06).
+- **A cancel no turn runs tells its ending once, whatever its write answers**
+  (R-008). `CancelTask` on a task no turn runs takes a claim row as the
+  record that the task's ending is owed. It now takes it before the
+  executor hook, not after, and keeps it whenever the task may have ended
+  without its ending being told: another writer ended the task meanwhile,
+  or the status write's answer was an error and the task is ended. A write
+  that answered an error is read back: a stored status carrying this
+  cancel's message is this cancel's write, so the cancel succeeds and tells
+  the ending (until now it returned the error, released the row, and the
+  ending of a canceled task was told by nobody). When the row cannot be
+  taken, a profile that drains strictly (`Production`, `DurableProduction`)
+  refuses the cancel before any change, as `Overloaded`; other profiles go
+  on and, as without a claim store, tell the ending of a task parked between
+  turns themselves.
+  The record is a claim renewed while the cancel holds it, as a turn's is,
+  and the cancel's status write is fenced by it: a hook slower than the
+  claim's time to live no longer loses the task to the reaper or to another
+  owner, and a cancel whose claim was taken over meanwhile changes nothing
+  the new owner holds (until now it wrote `canceled` over the new owner's
+  turn). A read that fails after the hook keeps the record; a read that fails
+  after the cancel's write answers the status written; and every error after
+  the hook ran is answered as after acceptance, without a store's
+  refused-before-work signal.
+
+- **Under `Profile::DurableProduction` an event is stored only once its
+  webhook deliveries are in the push outbox** (R-005). The profile promises
+  that a delivery owed is kept (X3-9), and an event whose rows the outbox
+  refused at reservation, or whose push configs could not be read, was
+  stored anyway: its deliveries were left to one attempt from memory, or
+  given up, and a replica that stopped then left a stored event no row owed.
+  Now the background processor and the blocking path try the reservation
+  again until the configs and the outbox answer, holding the task's later
+  events behind it; a shutdown meanwhile stores nothing, as a stopped process
+  would not have (a blocking send is told to retry). A lane's record under
+  the profile reads configs it could not read again. `build()` refuses the
+  profile, when the card promises push, with an outbox that keeps no
+  reservations or a task store with no event log. **Behaviour change:** under
+  the profile an outage of the outbox or the push-config store now stalls a
+  task's progress instead of storing events whose webhooks may never be
+  told. Other profiles are unchanged.
+
+- **Under `Profile::DurableProduction` the push bound drops no delivery**
+  (R-004). `HandlerLimits::push_queue_capacity` bounds both a task's push
+  lane and the rows waiting in the push outbox for one webhook; at the bound
+  the lane dropped the oldest waiting job that did not end a turn, and the
+  outbox the oldest such row, or the new one, and answered success, which
+  the lanes counted as durable. Under the profile every such job or row is a
+  delivery owed for an event already stored, so neither drops anything
+  there: a webhook that falls behind is told every event, in order, once it
+  takes deliveries again. **Behaviour change:** under the profile the rows
+  and lane jobs a slow webhook has waiting are no longer bounded by
+  `push_queue_capacity`, only by how far its tasks get ahead of it; a
+  storage quota or admission limit is not built. Other profiles still shed
+  notifications that end no turn at the bound, counted `dropped`.
+
+- **A panicked executor's `Failed` status whose save answered an error is
+  read back** (R-005, the FUP-02 decision on the processor's path). Its
+  reserved row was released on any error, so a save that had landed behind
+  a lost reply left a task stored as failed whose webhooks were never told.
+
+- **The claim reaper keeps a task's claim until it knows its ending was
+  stored** (FUP-02). Failing a task its replica left running, or canceling a
+  parked task whose lease lapsed or whose work was halted, it released the
+  claim whenever the status write answered an error, and when it could not
+  read the task. The claim was the only record of the task: one still
+  running was never found again, and a write that had landed behind a lost
+  reply left a failed or canceled task whose ending was never logged or sent
+  to its webhooks. The reaper now reads its write back as `CancelTask` does,
+  one decision shared by the three: a write found stored is told at once,
+  and one it cannot settle keeps the claim, so the look after the claim is
+  stale ends the task or completes its ending. Its lease is deleted only
+  after the ending is known to be stored. A task that another writer ended
+  between the reaper's choice of it and its read under the claim (a replica
+  that stored the ending and stopped before logging and sending it) had its
+  claim released by the abandoned-task and halted passes, because the task
+  was no longer running or parked; they now complete that ending first, as
+  the lapsed-lease pass already did (X2-20), and keep the claim until it is
+  told.
+
+- **A lease grant is refused once the send's turn claim was taken over**
+  (FUP-05). A send reads its task under its claim and grants the lease after
+  it; one that stalled between the two past the claim's time to live woke
+  after another send had taken the claim over and granted its own lease, and
+  replaced it: a new generation and the stale deadline, so the newer turn's
+  release deleted nothing and the stale turn's release deleted the lease the
+  newer turn ran under. The SQLite and PostgreSQL lease stores now grant
+  under a turn's claim only while that claim holds, in the grant's own
+  statement (PostgreSQL locks the claim row `FOR SHARE`, so a takeover in
+  flight is waited for), and answer `ClaimLost`; the send is refused. They
+  can check only where the claims are in their database, as when built on
+  the task store's pool; a lease store elsewhere grants as before.
+  Compatibility: no schema or API change.
+
+- **The claim reaper changes only the lease grant it read** (R-032). Its
+  commit point expired a parked task's lease by deadline alone, and its
+  cleanup of a finished or missing task's lapsed lease deleted the row by
+  key. A grant made after the list was read survived only if its deadline
+  differed: one at the same deadline (a store clock that stepped back by the
+  lease's time to live) was expired, and its task canceled, or deleted.
+  `LeaseStore` gains three defaulted methods: `lapsed_grants` lists each
+  lapsed lease with its grant's generation, read with its deadline;
+  `expire_grant` and `release_lapsed` change the row only while it is still
+  that grant. The in-memory, SQLite and PostgreSQL stores implement them,
+  and the reaper uses them. Compatibility: additive, no schema change (the
+  generation column is ENG07-D8's); `LapsedLease` is unchanged and
+  `LapsedGrants` is new. A store of your own that takes the defaults keeps
+  the earlier behaviour, which each method's documentation states; nothing
+  refuses such a store yet. In a fleet of old and new replicas, an old
+  replica's reaper still acts by deadline and key.
+
+- **A cancel whose executor hook fails still ends the task** (R-011). The
+  handler fires the task's cancellation token before it runs
+  `AgentExecutor::cancel`; when that hook returned an error without writing
+  a terminal state, nothing else did, so the turn was stopped while its
+  streams ended without a final event and the store kept the task
+  `Working`. The `Canceled` status (cause `cancel-requested`) is now written
+  after a failed hook as after a successful one, the store is settled, and
+  `CancelTask` still returns the hook's error. The same holds for a halt.
+  Compatibility: a hook can no longer keep a task running by returning an
+  error, which it never could reliably (its token had already fired);
+  refuse a cancel in a `ServerInterceptor`. Not changed: there is no
+  pre-signal refusal hook, and `CancelTask` puts no time bound on the hook
+  (the reaper does).
+
+- **A delegation no longer sends a lost continuation again to an agent not
+  known to deduplicate it** (R-013). A continuation of a handed-back child
+  whose send failed was sent again after any error but a halt; when the
+  response was lost, the agent may have taken the first send, and one that
+  does not honour idempotency keys could run the turn twice. It is now sent
+  again only after a refusal that proves it was not accepted, or, keyed, to
+  an agent the client knows honours keys; otherwise the child is resumed as
+  after a lost stream (ADR 0054, amended).
+
+- **An error that follows the acceptance of a request no longer says it was
+  refused before any work** (R-012). An interceptor's `after` hook, an
+  executor's cancel hook and the response phase of a send could return an
+  error carrying this SDK's mark of a refusal before any work, a halt's
+  detail or a refusal of idempotency keys (one taken from another peer, say),
+  and a new task's inline push config refused at the server's cap after the
+  task row was saved carried the mark; a client of this SDK read each as
+  proof that nothing was done, resent a non-idempotent send, and returned a
+  delegation's budget. The server now strips those signals from each
+  (`ServerError::after_acceptance`, `acceptance::without_refusal_signals` in
+  the types crate). **Behaviour change:** those errors are now ambiguous to a
+  client; an overload in those places keeps its `RetryInfo` delay without
+  the mark. A refusal before any work, an interceptor's `before` hook's
+  included, is unchanged.
+
+- **A stream's resume cursor no longer passes an event it did not deliver**
+  (R-010). `EventStream::last_event_id` moved to a frame's `id:` before the
+  frame was decoded, so a frame that failed to decode (not JSON, a malformed
+  known payload, a value this client does not know, an error frame) left the
+  cursor on itself, and a resume from it asked for the events after the one
+  never delivered. It now moves when an event is delivered, or when one of a
+  kind this client does not know is skipped (AA22-T5); a resume from the
+  cursor an error left replays that event. Recoverable errors still leave the
+  stream going; reading on past one skips the event it reported. **Behaviour
+  change:** after a terminal event or an error frame, frames already
+  buffered behind it are dropped and the body reader is stopped; until now
+  the next calls could still return them.
+
+- **The client's SSE parser charges an event for every byte it keeps**
+  (R-002). Only `data`, `event`, `id` and `retry` values were counted
+  against `with_max_event_size`: the LF the data buffer keeps between two
+  `data` values was free, and an empty `data:` line cost nothing while it
+  still grew the event, so a stream that never ended its event could grow
+  the client's memory without ever passing the limit. Each LF is now
+  charged too, before the line is kept; an event that would pass the limit
+  is refused with `SseParseError::EventTooLarge` and skipped to its blank
+  line, and parsing resumes after it. **Behaviour change:** an event of
+  several `data` lines is refused once its values and the LFs between them
+  pass the limit (it was once its values alone did). An event of one empty
+  `data:` line is still valid under any limit.
+- **`SseParser::with_max_queued_frames(0)` is a bound of one** (R-019). A
+  bound of zero let the queue hold nothing: the parser never parsed a byte,
+  every byte fed waited until it overflowed, and no frame was delivered.
+  The least bound is now one, documented on the setter. The documentation
+  of `SseParser::new` named a 4 MiB event limit (the default is
+  `DEFAULT_MAX_EVENT_SIZE`, 16 MiB), and the setter's said a full queue
+  drops its oldest frame (it has waited and reported `Overflow` since
+  AA22-C20); both now say what the parser does.
+- **Draining frames that waited behind a full SSE queue is linear**
+  (R-003). Each frame taken copied all the input still waiting so as to
+  parse the next part of it, so taking N waiting frames copied on the
+  order of N² bytes (doubling the frames quadrupled the copying). The
+  waiting input is now parsed in place, and what was parsed is dropped
+  from the front of its buffer without moving the rest: each byte fed is
+  copied once. Order and `Overflow` reporting are unchanged.
+- **The client's SSE frame queue is bounded in bytes, not frames alone.**
+  Each frame carries a copy of the last event ID, which persists across
+  events, so one long `id` line followed by a run of empty events made the
+  queue hold that ID once per frame: a 1 MiB ID and 64 empty events held
+  64 MiB, and at the defaults (4,096 frames, 16 MiB events) the envelope
+  was about 64 GiB. The queue now also counts as full once its frames hold
+  `with_max_queued_bytes` bytes of text (default `DEFAULT_MAX_EVENT_SIZE`);
+  parsing then pauses and the input waits, as at the frame bound, and
+  nothing is lost. **Behaviour change:** input whose frames hold more than
+  the byte bound now waits behind the queue, and a caller that feeds more
+  than may wait without taking frames gets `SseParseError::Overflow`
+  sooner than at the frame bound alone.
+- **The SQLite push outbox no longer refuses rows because another
+  connection is writing.** Its insert ran in a deferred transaction that
+  read before it wrote; beside another writer the upgrade failed at once
+  (`SQLITE_BUSY`, or `SQLITE_BUSY_SNAPSHOT` once that writer committed), so
+  deliveries were sent once from memory instead of queued. It now takes the
+  write lock at the start (`BEGIN IMMEDIATE`) and waits under the busy
+  timeout, as do the caller-key migrations, which also read before writing.
+- **A blocking send's ending reaches the log and the webhooks as the store
+  holds it** (ENG-07). A terminal event the store refused, because another
+  replica's `CancelTask` had stored the ending, was logged and audited as
+  sent, and the stored ending was never logged or announced; now a terminal
+  event is logged once the store has ruled, and the stored ending takes the
+  refused one's place, as the streaming path already did. An error in a
+  blocking send's stream fails the task and is now logged and announced like
+  any ending, and the request's earlier deliveries are no longer dropped
+  with it. With a push outbox, a blocking send's ending is recorded in the
+  outbox before it is logged, as on every other path. An event that moves a blocking
+  send's task where it cannot go (back to `submitted`) now fails the task,
+  logged and announced, as the streaming path does; the request still
+  answers `InvalidStateTransition` (the task stayed in its state before).
+- **An unattended `CancelTask` whose ending could not be told is no longer
+  lost** (ENG-07). Cancelling a task no turn runs tells its log and webhooks
+  that it ended; when that failed (an append refused, the push configs
+  unreadable) the failure was only logged, and nothing later completed it.
+  With turn claims, the cancel now holds a claim on the task while it tells
+  the ending and keeps it when the telling fails, so the reaper completes the
+  ending once the claim is stale, as it does for a turn that died after
+  ending its task.
+- **Shutdown no longer drops an ending a turn still owed** (ENG-07). Shutdown
+  frees this replica's turn claims so other replicas can take the tasks at
+  once. A turn that had stored its task's ending but not yet logged it then
+  had its append refused, and the claim that would have told the reaper to
+  finish it was already gone. Now a claim is released unless its task is
+  stored ended, in one atomic step (`TurnClaimStore::release_unless_ended`,
+  new and defaulted; the SQL stores implement it): a claim behind an ended
+  task is kept, the turn can still append its ending, and the reaper
+  completes what is left. A store that cannot decide (the in-memory claims)
+  releases, reads the task again and leaves a claim behind one that ended. A
+  task still running is freed at once, as before.
+- **A cancel of a task no turn runs records its owed ending before it writes
+  `canceled`** (ENG-07), so an error or a stop between the write and the
+  announce no longer leaves an ended task whose ending nothing completes.
+- **A webhook delivery the push outbox could not record keeps its delivery
+  id.** When the outbox refused a write, the deliveries were sent from
+  memory with no `A2A-Delivery-Id` of their own, so a later repeat of the
+  same ending through the outbox looked to the webhook like a second event.
+  Each is now sent under the id its outbox row was given, and an ending under
+  the id derived from it, which its repeat carries too. Under `Profile::DurableProduction` a delivery the outbox
+  refused is also recorded again, the same rows under the same ids, until
+  the outbox takes them or the handler shuts down, rather than left to the
+  one attempt from memory; the task's later deliveries wait behind it.
+
+- **A turn that lost its task no longer releases that task's lease**
+  (ENG-07). A turn ending releases its task's lease, and the store keys a
+  lease by task alone, so a turn whose claim had lapsed or been taken over
+  could delete the lease the replica that took the task over had just been
+  granted. Such a turn now releases nothing.
+- **A task cancelled through another replica keeps the cancel's cause**
+  (ENG-07). The replica running the task was only told to stop, so the
+  `Canceled` its executor wrote carried no cause and could replace the
+  `cancel-requested` status the cancelling replica had stored. It is now
+  told a caller asked, as a cancel taken on the same replica is.
+- **Without a push outbox, an ending announced by `CancelTask` or the reaper
+  no longer overtakes the task's earlier webhook deliveries** (ENG-07). It
+  was delivered at once, outside the task's delivery lane, so a webhook
+  still being sent an earlier update could hear the task end first. It now
+  queues in the lane. `CancelTask` therefore answers without waiting for the
+  webhook.
+- **A stream goes on past what this client does not recognise** (AA22-T5,
+  approved 2026-11-29; SPC-04). **Behaviour changes:** an event of a kind
+  this client does not know (a `StreamResponse` member a newer peer added;
+  over gRPC, a `StreamResponse` with no payload) is skipped, logged at debug
+  level and counted (`EventStream::skipped_frames`), where it ended the
+  stream with an error; an event whose payload carries an enum value this
+  client lacks (a `TaskState` or `MessageRole`) is the new
+  `ClientError::UnrecognizedValue`, naming the value, never mapped to a known
+  one, and the stream goes on. Unknown fields are ignored, as before; a
+  malformed event, one setting two members, one that is not JSON, and an
+  undecodable error frame are still `ClientError::Serialization`. The types
+  stay closed: `TaskState` and `MessageRole` still refuse an unknown value.
+- **A pretty-printed WebSocket frame reaches the stream whole** (AA22-C14):
+  its text was framed after a single `data:`, so every line after the first
+  was lost.
+- **The client's SSE parser follows WHATWG HTML §9.2.6, and a full frame
+  queue loses nothing** (AA22-C20, approved 2026-11-29). **Behaviour
+  changes:** a trailing empty `data:` line now leaves a trailing LF in the
+  event's data (`"hello\n"`, was `"hello"`); an `id` whose value holds a NUL
+  is ignored and the last event ID stays (it was cleared); one leading space
+  is removed from a value, not all of them; `retry` takes ASCII digits only
+  (`+5` was taken). A full queue (`with_max_queued_frames`, default 4,096)
+  dropped its oldest frame in silence; now the rest of the input waits
+  unparsed and is parsed as frames are taken, and only input fed past the
+  larger of the event limit and 64 KiB while nothing is taken is discarded,
+  reported as the new `SseParseError::Overflow { discarded }` after the
+  frames before it, parsing resuming at the next event. Five tests that
+  pinned the old behaviour were replaced.
+- **A task's ending reaches a webhook under one delivery id when its
+  replica dies between recording and logging it** (register X2-26). With a
+  push outbox, an ending that no queued event carries (the reaper's, an
+  executor's panic, a cancel taken elsewhere) is recorded before it is
+  logged; a replica that died in between left the reaper to announce it
+  again, which recorded a second row under a new `A2A-Delivery-Id`, so the
+  webhook received the ending twice and could not tell a retry from a
+  second ending. Such an ending's delivery id is now derived from its
+  tenant, caller, task, push config and status, so recording it again keeps
+  one row, or delivers it again under the same id; the rows a turn reserved
+  for its ending take the same id, so the reaper arming them and recording
+  the ending again after a crash is one delivery id too (ENG-07, D10). Other
+  events keep a new id per row.
+- **Five configuration and drain messages no longer carry a run of spaces
+  mid-sentence** (three of the builder's refusals, both warnings of the lease
+  drain): each had been rejoined without its `\` continuation.
+  `scripts/check_string_joins.py`, in CI's static checks, refuses another.
+- **A halt now ends the parked tasks it covers** (register X2-7). A task
+  parked at `input-required` or `auth-required` has no running turn, so a
+  halt of its job, tenant or server reached it only by refusing the send
+  that would continue it, and it stayed parked. On a handler with turn
+  claims, while any halt is in force, the reaper pages through the store's
+  parked tasks and cancels each covered one through the executor's `cancel`
+  hook, with the cause `halted`, under the task's claim, as it ends a parked
+  task whose lease lapsed. New: `TaskStore::parked_tasks` and
+  `store::ParkedTask`, defaulted to `None` (a store of your own keeps the
+  old behaviour, and the handler says so once), listed by every store this
+  crate ships and forwarded by every wrapper.
+
+- **A renewal that renewed nothing was answered as renewed** (register
+  X2-21). A `GetTask` that asks for the lease alone was answered with the
+  task when the store held no live lease of it under the caller's
+  partition: one released, one expired at the reaper's commit point, or one
+  granted by 0.16.0 under the tenant alone, which a replica refused traffic
+  by `/ready` still answers when a request reaches it directly. Its parent
+  then took the child for protected. Such a renewal of a task that has not
+  ended is now refused (`UnsupportedOperation`), and the client's renewal
+  loop retries it at its next tick; an ended task's renewal is answered, and
+  a read that asked for more is answered and the miss logged.
+
+- **A parked task's ending could be lost when the replica ending it died
+  after storing `canceled`** (register X2-20). The parked pass of another
+  replica took over the dead replica's claim, read the task finished, and
+  released the claim, which was the last record that the ending (its log
+  entry and webhooks) was still owed. A finished task is now read before
+  its claim is taken and left to the look that completes abandoned endings,
+  and a task found finished under the claim has its ending completed there.
+
+- **A send whose lease the lease store refused kept its queue and its
+  cancellation token** (register X2-18). The send was refused, as it should
+  be, but the commit guard is disarmed on an error and the grant's error
+  path released only the idempotency key: every later continuation of the
+  task was refused as "already being processed", and the queue counted
+  against `max_concurrent_queues` until the process stopped. The refusal
+  now releases both, as a refused save does.
+
+- **A parked child of a dead parent is stopped by its lease** (COR-08, E03
+  R8; register X2-8, X2-9, X2-10). A leased task parked at `input-required`
+  or `auth-required` kept its lease, and nothing read the deadline of a task
+  no turn runs, so a child whose parent died while it waited stayed parked for
+  good. The claim reaper's parked pass now cancels it once its lease has
+  lapsed, through the executor's `cancel` hook, with the cause
+  `lease-lapsed`, the ending logged and sent to the webhooks. It holds the
+  task's turn claim as a turn does, renewed, and stops on losing it; a
+  renewal before its commit point keeps the child and one after is refused; it
+  reads every lapsed lease in turn, a page at a time, and deletes no row
+  before reading it. The hook may run again on another replica if the first
+  dies or loses the claim mid-hook: make it idempotent. It needs turn claims
+  (the SQL stores' own, or `with_turn_claims`). Root halts still pass parked
+  tasks by (register X2-7).
+
+- **A delegation start refused after an attempt that may have reached the
+  agent keeps its grant and its record** (register X2-16). With a retry
+  policy and an agent that honours idempotency keys, a keyed start is sent
+  again after a bare `503`, a timeout or a gateway's `502`/`504`; when a
+  gateway or a rate limit then refused the retry, the start judged that last
+  error alone, returned the budget grant and settled the journal record
+  `not_started`, although the first attempt may have made the child. The
+  retry layer now returns `ClientError::AfterAmbiguousAttempt` (new; the
+  enum is `#[non_exhaustive]`) for a keyed call of a non-idempotent method
+  that ends after such an attempt; its `is_halted` and `is_stream_lagged`
+  answer for the last error, and an idempotent method's errors are returned
+  as before.
+
+- **Turn-claim timing near `Duration::MAX` is refused, not a panic.** `build()`
+  compared three times the renewal interval with the time to live, and three
+  times a renewal near the end of `Duration`'s range overflowed:
+  `with_turn_claim_timing(Duration::MAX, Duration::MAX)` panicked ("overflow
+  when multiplying duration by scalar") where it returns
+  `ServerError::Config` now.
+
+- **A dropped handler is not kept alive by a renewal in flight.** The turn
+  claims' renewer held the handler's claims across the store call, so a
+  handler dropped during a renewal outlived it by up to a claim time to live.
+
+- **A named in-memory SQLite database is no longer taken for a file.** The
+  SQLite stores' `is_process_local` read only the name sqlx gives
+  `sqlite::memory:`, so a database opened with `?mode=memory` under a name of
+  its own (`sqlite:file:name?mode=memory&cache=shared`) answered `false`, and
+  `Profile::Production` accepted it where it refuses a store that keeps its
+  state in this process.
+
+- **A halted agent is not sent a hand-off continuation again** (register X2-6).
+  A `Delegation` whose handed-back child's continuation was refused because the
+  agent is halted sent it again, up to the hand-off policy's limit; a halt is
+  final, so the first refusal now ends the continuing, and the child's state is
+  read by the resume that follows as before.
+
+- **A delegation start that may have reached the agent keeps its budget and
+  its journal record** (register X2-4, X2-5). `Delegation::start_with` took
+  any unexpected HTTP status as a refusal: on a bare `503`, a `500`, or a
+  gateway's `502` or `504`, any of which can come after the agent made the
+  child, it returned the budget grant to the parent and settled the journal
+  record `not_started`, so the child's spend was refunded and a restarted
+  supervisor never looked for it. Only an A2A error, a `4xx` or a `503`
+  naming a delay (decision D-1) is now a refusal; any other `5xx` keeps the
+  grant reserved and the record open, as a lost response does. The
+  `not_started` write after a refusal is now bounded by the journal's write
+  bound (5 s), as every other journal write is: a journal that stopped
+  answering held the start for ever.
 
 - **A halt is final on every binding** (COR-05, E03 R2). Over gRPC a halted
   server's `UNAVAILABLE` was read as a dropped connection and retried; over

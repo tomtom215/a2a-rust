@@ -40,7 +40,6 @@
 //! has a gap.
 
 mod agent;
-mod card_url;
 mod serve;
 
 use std::sync::Arc;
@@ -309,9 +308,10 @@ async fn server_only(bind_addr: &str) {
     // A2A_PUBLIC_URL, or the bind address with `localhost` for every address
     // (audit NEW-a-l-5). A host name rather than an address is advertised as
     // given.
-    let url = bind_addr
-        .parse()
-        .map_or_else(|_| format!("http://{bind_addr}"), card_url::card_url);
+    let url = bind_addr.parse().map_or_else(
+        |_| format!("http://{bind_addr}"),
+        a2a_example_harness::card_url::card_url,
+    );
     let ws_addr = std::env::var("A2A_WS_BIND_ADDR").ok();
     let grpc_addr = std::env::var("A2A_GRPC_BIND_ADDR").ok();
 

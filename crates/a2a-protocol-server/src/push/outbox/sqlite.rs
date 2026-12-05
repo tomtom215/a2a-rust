@@ -30,8 +30,10 @@ macro_rules! now_ms {
 
 mod record;
 use record::Reserve;
+#[cfg(test)]
+pub(super) use record::USAGE_READ;
 
-const SCHEMA: [&str; 4] = [
+const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq         INTEGER PRIMARY KEY AUTOINCREMENT,
         delivery_id TEXT    NOT NULL UNIQUE,
@@ -49,7 +51,8 @@ const SCHEMA: [&str; 4] = [
         armed       INTEGER NOT NULL DEFAULT 1,
         reservation TEXT,
         log_seq     INTEGER,
-        hold_ms     INTEGER
+        hold_ms     INTEGER,
+        bytes       INTEGER
     )",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
         ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
@@ -58,28 +61,9 @@ const SCHEMA: [&str; 4] = [
     // What `held` looks for, without reading a backlog of armed rows.
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_unarmed
         ON a2a_push_outbox (hold_ms) WHERE armed = 0",
-];
-
-/// The columns of the two-phase record (audit H14), added to a table an
-/// earlier build of this outbox created without them. `SQLite` has no
-/// `ADD COLUMN IF NOT EXISTS`, so each is looked for first.
-const TWO_PHASE_COLUMNS: [(&str, &str); 4] = [
-    (
-        "armed",
-        "ALTER TABLE a2a_push_outbox ADD COLUMN armed INTEGER NOT NULL DEFAULT 1",
-    ),
-    (
-        "reservation",
-        "ALTER TABLE a2a_push_outbox ADD COLUMN reservation TEXT",
-    ),
-    (
-        "log_seq",
-        "ALTER TABLE a2a_push_outbox ADD COLUMN log_seq INTEGER",
-    ),
-    (
-        "hold_ms",
-        "ALTER TABLE a2a_push_outbox ADD COLUMN hold_ms INTEGER",
-    ),
+    // Read by nothing since the quota's counts (2026-12-04); kept, as an
+    // earlier build's table has it.
+    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant ON a2a_push_outbox (tenant, bytes)",
 ];
 
 /// A [`PushOutbox`] in an SQLite database; see the module documentation.
@@ -87,6 +71,7 @@ const TWO_PHASE_COLUMNS: [(&str, &str); 4] = [
 pub struct SqlitePushOutbox {
     pub(super) pool: SqlitePool,
     body: Body,
+    quota: Option<super::OutboxQuota>,
 }
 
 fn to_a2a_error(e: &sqlx::Error) -> A2aError {
@@ -108,30 +93,24 @@ impl SqlitePushOutbox {
         Self::from_pool(crate::sqlite_pool::sqlite_pool(url).await?).await
     }
 
-    /// The outbox on `pool`, creating its table.
+    /// The outbox on `pool`, creating its table. It keeps
+    /// [`OutboxQuota::default`](super::OutboxQuota) per tenant unless told
+    /// otherwise ([`with_quota`](Self::with_quota)).
     ///
     /// # Errors
     ///
     /// The table cannot be created.
     pub async fn from_pool(pool: SqlitePool) -> Result<Self, sqlx::Error> {
         sqlx::query(SCHEMA[0]).execute(&pool).await?;
-        for (column, alter) in TWO_PHASE_COLUMNS {
-            let present: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM pragma_table_info('a2a_push_outbox') WHERE name = ?1",
-            )
-            .bind(column)
-            .fetch_one(&pool)
-            .await?;
-            if present == 0 {
-                sqlx::query(alter).execute(&pool).await?;
-            }
-        }
+        record::add_columns(&pool).await?;
         for statement in SCHEMA.iter().skip(1).copied() {
             sqlx::query(statement).execute(&pool).await?;
         }
+        record::add_usage(&pool).await?;
         Ok(Self {
             pool,
             body: Body::default(),
+            quota: Some(super::OutboxQuota::default()),
         })
     }
 
@@ -231,12 +210,29 @@ impl SqlitePushOutbox {
             let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
             bodies.push(self.body.encode(&d.event, &ctx).await?);
         }
-        let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
-        let mut dropped = 0;
+        // IMMEDIATE: the write lock is taken at the start, waiting under the
+        // busy timeout. A deferred transaction reads first (`record_one`
+        // checks a delivery id) and then upgrades to write, which fails at
+        // once with `SQLITE_BUSY` while another connection writes, or with
+        // `SQLITE_BUSY_SNAPSHOT` once it has committed: the outbox refused
+        // rows it could have taken (2026-11-29).
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+        let (mut dropped, mut added) = (0, std::collections::BTreeMap::new());
+        let mut mine_total = super::quota::Usage::default();
         for (d, event) in deliveries.iter().zip(&bodies) {
-            dropped += Self::record_one(&mut tx, d, event, per_webhook, reserve.as_ref())
+            let quota = self.quota.map(|q| (q, &mut added, &mut mine_total));
+            match Self::record_one(&mut tx, d, event, per_webhook, reserve.as_ref(), quota)
                 .await
-                .map_err(|e| to_a2a_error(&e))?;
+                .map_err(|e| to_a2a_error(&e))?
+            {
+                Ok(n) => dropped += n,
+                // Rolled back as `tx` drops: nothing of the recording is kept.
+                Err((tenant, verdict)) => return Err(super::quota::refusal_for(&tenant, verdict)),
+            }
         }
         tx.commit().await.map_err(|e| to_a2a_error(&e))?;
         Ok(dropped)
@@ -244,8 +240,21 @@ impl SqlitePushOutbox {
 }
 
 impl PushOutbox for SqlitePushOutbox {
+    /// A database file outlives the process; one in memory does not.
+    fn durability(&self) -> crate::store::Durability {
+        if self.is_process_local() {
+            crate::store::Durability::Volatile
+        } else {
+            crate::store::Durability::Persistent
+        }
+    }
+
     fn is_process_local(&self) -> bool {
         crate::sqlite_pool::is_in_memory(&self.pool)
+    }
+
+    fn quota(&self) -> Option<super::OutboxQuota> {
+        self.quota
     }
 
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize> {
