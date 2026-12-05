@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 339 rows: 79 open, 105 partial, 20 decision, 9 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 219 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 340 rows: 79 open, 105 partial, 20 decision, 10 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 220 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -255,6 +255,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `X4-35` (partial): Incremental mutation scope ignores deletions/test-only and configuration-only changes
   - `X4-36` (partial): Register and plan carry stale duplicate status/evidence
   - `X4-37` (partial): Complexity hotspots remain across lifecycle and transport despite local length ratchets
+  - `X4-38` (maintainer-action): CodeQL rust/unsafe-deserialization #237 and #238 on params_from_slice (open on main; reported in PR 241 because the file changed)
   - `X4-4` (partial): Push-lane and outbox capacity is a soft bound with unbounded terminal exception
   - `X4-5` (partial): DurableProduction can lose queued or refused delivery obligations
   - `X4-6` (partial): Typed streaming events round-trip through synthetic JSON-RPC/SSE

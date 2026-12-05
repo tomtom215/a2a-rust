@@ -192,6 +192,19 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-05, the maintainer, at a6891a35: the bounded pilot and CodeQL.** Quoted as given; what was done with each
+  is the row's `remains`.
+  - **X4-14/X4-35:** "The measured-cost shard sizing and incremental compilation changes are accepted for bounded
+    hosted qualification. The reviewed 39-entry scope inventory remains accepted [...]. The full 246-shard, 50-part
+    campaign is NOT authorized. [...] Authorize only one server shard and then one client shard, with the second
+    consuming the first's evidence through earlier_runs. Combined shard execution ceiling: six runner-hours, plus
+    bounded planning and aggregation overhead. No automatic retries or other shards. [...] Do not extrapolate the
+    local incremental-compilation improvements as verified hosted savings. Do not mark within-shard resumption as
+    implemented."
+  - **X4-38 (CodeQL #237, #238):** "Keep both rust/unsafe-deserialization alerts open. [...] Do not disable the
+    query, introduce suppression annotations, or change ordinary parsing code merely to obtain a green check. Obtain
+    the two complete alert paths for maintainer inspection and establish the actual deserialization types, input
+    bounds, custom deserialization behavior and validation boundary. Record a specific disposition for each alert."
 - **2026-12-05, the maintainer, on the mutation pilot and ENG-07 step 4.** Quoted as given; what was done with each
   is the row's `remains`.
   - **X4-14/X4-35:** "APPROVED — the revised resume.py and incremental.py entries remain legitimate members of the

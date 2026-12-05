@@ -83,20 +83,20 @@ acceptance still asks. Not this file. What is kept where is
 1. The hosted mutation pilot at 70dc2e16 ran and concluded INCOMPLETE (X4-14 has its runs, cost and outcomes; the
    evidence is that head's only). Its server shards of about 206 mutants could not finish in the 180-minute timeout;
    since dac8a28e each crate's shards are sized from its measured cost to half that timeout, and mutants build
-   incrementally. The revised plan was reproduced planning-only and is the owner's to approve part by part (X4-14);
-   no shard is authorized, and a later head needs its own plan. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
+   incrementally. The revised plan was reproduced planning-only; on 2026-12-05 the owner accepted it for bounded
+   hosted qualification only: one server shard, then one client shard naming the first in `earlier_runs`, together
+   at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
    later, and review it by 2027-01-04), and X4-14/X4-35's 39-entry E14 inventory (accepted as reviewed; a changed
    inventory needs review again; on 2026-12-05 the revised `resume.py` and `incremental.py` entries were approved as
    members of it). Whether `main` requires the `Mutation Testing (incremental)`
-   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. New at 11c04de8: CodeQL
-   (CLI 2.27.6, `rust-queries` 0.1.48, the same as at 70dc2e16, where it passed) reports two critical
-   `rust/unsafe-deserialization` alerts on `dispatch/rest/error_response.rs` `params_from_slice`, code unchanged since
-   before 70dc2e16. It parses a body `DefaultBodyLimit` bounds into concrete serde types with `serde_json`; judged a
-   false positive, not verified (the session's token cannot read the alerts' paths). Dismissing it is the
-   maintainer's. Publishing `a2a-protocol-net`, and then server and client, is
+   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. CodeQL's two critical
+   `rust/unsafe-deserialization` alerts on `params_from_slice` are #237 and #238, open on `main` itself; the pull
+   request's check reports them because it changed that file, not because it introduced them (an earlier note here
+   and the pull request comment called them new). Their paths, types, bounds and dispositions are X4-38; the owner
+   keeps both open, and dismissing either is the maintainer's. Publishing `a2a-protocol-net`, and then server and client, is
    the maintainer's act: RELEASING.md gives the order.
 3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
    requirement, each qualified separately.
