@@ -89,11 +89,16 @@ def verdict_cases(repo: Path, env: dict[str, str]) -> list[str]:
     out = []
 
     def run(between: str) -> int:
-        script = ('REPO_ROOT="$1"; TIER=test; RESULTS=(); PREFLIGHT_VERDICT="$2"; source "$3"; '
+        # LOG_DIR is the run's own log directory, as preflight.sh makes one.
+        # Unset, the record sealed the working directory: from the checkout,
+        # the whole tree and its target/, which failed when the disk could
+        # not hold a copy (static-checks invocation 073114da, 2026-12-05).
+        script = ('REPO_ROOT="$1"; TIER=test; RESULTS=(); PREFLIGHT_VERDICT="$2"; LOG_DIR="$5"; source "$3"; '
                   'verdict_begin >/dev/null; eval "$4"; verdict_end 0 >/dev/null 2>&1')
         with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "logs").mkdir()
             return subprocess.run(["bash", "-c", script, "bash", str(repo), str(Path(t) / "v.json"), str(lib),
-                                   between], env=env, capture_output=True).returncode
+                                   between, str(Path(t) / "logs")], env=env, capture_output=True).returncode
 
     (repo / "new.rs").write_text("first\n")
     if run(":") != 0:
