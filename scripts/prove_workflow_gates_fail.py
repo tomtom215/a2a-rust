@@ -438,7 +438,7 @@ def incremental_plan(root: Path, *, graded: int, missed: int = 0, plan_digest: s
     `plan_digest`; with the planner and the gatherer the step runs, copied
     in. With `earlier`, an earlier run (12345) holds a second report of the
     same shard."""
-    for name in ("incremental.py", "resume.py"):
+    for name in ("incremental.py", "allowance.py", "resume.py"):
         tool = root / "scripts" / "mutants" / name
         tool.parent.mkdir(parents=True, exist_ok=True)
         tool.write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
@@ -470,7 +470,7 @@ def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> 
     or another one; `tamper` names a file changed after sealing."""
     tools = root / "scripts" / "mutants"
     tools.mkdir(parents=True, exist_ok=True)
-    for name in ("manifest.py", "impact.py", "incremental.py"):
+    for name in ("manifest.py", "impact.py", "incremental.py", "allowance.py"):
         (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     plan = root / "plan"
@@ -495,7 +495,7 @@ def sweep_reports(root: Path, *, cancel: int = -1, drop: int = -1, partial: int 
     one, `unlisted_survivor` a survivor its missed.txt does not list."""
     tools = root / "scripts" / "mutants"
     tools.mkdir(parents=True, exist_ok=True)
-    for name in ("sweep.py", "sweep_selftest.py", "incremental.py"):
+    for name in ("sweep.py", "sweep_selftest.py", "incremental.py", "allowance.py"):
         (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
     (root / ".github" / "workflows" / "mutants.yml").write_text((WORKFLOWS / "mutants.yml").read_text())
