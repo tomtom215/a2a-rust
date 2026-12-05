@@ -192,6 +192,23 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-05, the maintainer: close and merge PR 241.** Quoted as given; it supersedes the earlier instructions
+  on integration and mutation qualification. What was done with each is the row's `remains`.
+  - **Mutation (X4-14/X4-35):** "Stop at the completed bounded pilots. No further hosted mutation shards are
+    authorized. Full mutation qualification remains incomplete and is explicitly deferred." "I approve changing the
+    pre-merge mutation policy to explicit opt-in qualification." "This is an intentional maintainer policy decision,
+    not a claim that the mutation campaign passed."
+  - **X4-13:** "preserve existing unkeyed-send compatibility. Do not make keys mandatory under existing profiles in
+    this PR." **X4-18:** "keep status.json and the canonical register separate." **X4-37:** "retain the accepted
+    recoverable reservation architecture and its explicitly qualified guarantees." **X4-26:** "defer publication,
+    including any new crate publication and version decisions."
+  - **Branch protection:** "do not introduce a mandatory full mutation requirement for every PR during this
+    integration."
+  - **Qualification:** "Accept the existing hosted static checks and PostgreSQL 16, 18 and 19 results at the
+    candidate head as qualification evidence." "All remaining non-blocking obligations are deferred to the existing
+    backlog. Preserve their actual status."
+  - **CodeQL (X4-38):** "If those paths confirm the existing documented technical analysis, prepare the individual
+    false-positive dismissal rationale for my approval."
 - **2026-12-05, the maintainer: final stabilization and convergence.** Quoted as given; it governs what follows it.
   - "Beyond those, change code only when necessary to resolve: A confirmed correctness, security or durability
     defect. A regression introduced by this branch. A genuine blocker to the agreed integration acceptance criteria."

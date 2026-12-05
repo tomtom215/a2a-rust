@@ -96,9 +96,13 @@ acceptance still asks. Not this file. What is kept where is
    timed-out mutant is killed by a direct assertion (27209da0) and the oversized job summary is bounded, the full
    account kept as an artifact (6398c433, not yet run hosted). Five performance options with their measurements
    (cold-worker preparation, relinking, cache reuse, the setup constant, within-shard resumption) are X4-14's
-   remains, for the owner's decision; none is needed for bounded execution. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
+   remains, for the owner's decision; none is needed for bounded execution. Closing PR 241, the owner stopped there:
+   no further shards, full mutation qualification deferred (not passed), and pre-merge mutation made opt-in
+   (6f641f08: an unlabelled pull request skips the incremental jobs; `scripts/mutants/test_policy.py`). Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
-2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
+2. Decided 2026-12-05 closing PR 241 (decisions.md): unkeyed sends stay compatible (X4-13), status.json and the
+   register stay separate (X4-18), publication is deferred (X4-26), the reservation architecture is retained
+   (X4-37), and no mutation check becomes mandatory.
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
    later, and review it by 2027-01-04), and X4-14/X4-35's 39-entry E14 inventory (accepted as reviewed; a changed
    inventory needs review again; on 2026-12-05 the revised `resume.py` and `incremental.py` entries were approved as
