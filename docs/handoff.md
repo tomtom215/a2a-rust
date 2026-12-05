@@ -70,9 +70,9 @@ acceptance still asks. Not this file. What is kept where is
   evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
   commit messages.
 - **Not verified here:**
-  - hosted CI at any head after 27d29250, the last pushed before this file was written. At 27d29250, 86 check runs:
-    all succeeded or were skipped but CodeQL (X4-38, open by decision), the two mutation checks (fail closed: no
-    authorized shards) and Test (stable, macos-latest), whose cause is fixed in 8351c0e0;
+  - hosted CI after df1f63e2 is the pull request's to show. At df1f63e2, 86 check runs: 76 success, 7 skipped and
+    3 failure, CodeQL (X4-38, open on main) and the two mutation checks (fail closed: no authorized shards, since
+    made opt-in by 6f641f08); every test leg passed, macOS included;
   - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
   - hosted soak and third-party-peer records (X4-16);
   - the live-model and readiness-bar tests;
