@@ -11395,12 +11395,20 @@
     "anchor": "def publish_one"
    },
    {
+    "path": "scripts/release_archive.py",
+    "anchor": "def check_set"
+   },
+   {
     "path": "scripts/release_publish_selftest.py",
     "anchor": "def self_test"
    },
    {
     "path": ".github/workflows/release.yml",
-    "anchor": "Download the attested crates"
+    "anchor": "The archives are the release, as a set"
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "Package all publishable crates"
    }
   ],
   "sources": [
@@ -11414,12 +11422,12 @@
    }
   },
   "last_verified": {
-   "commit": "8b6cfe15",
+   "commit": "a84109e0",
    "date": "2026-12-05",
-   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+   "by": "maintainer's D3 of 2026-12-05, on a84109e0 with the change applied: cargo 1.100.0 against a capturing mock registry, the self-test, hand-planted defects, the five real archives checked as a set"
   },
-  "note": "Before: publish_crate ran `cargo publish`; on 'already uploaded' it ran `cargo yank --undo ... || true`, slept 30 s and returned success, and no step compared what crates.io held with the archives the package job attested (SHA256SUMS). After: scripts/release_publish.py reads crates.io before and after each crate and passes it only when the version record's checksum and the bytes crates.io serves equal the attested SHA-256, not yanked; it packages the crate again and uploads nothing whose SHA-256 differs; an upload is retried only after a read shows the version absent; anything else stops the release with the crates after it untouched; it never yanks or unyanks. The package and publish jobs now build with .github/ci-stable.txt's toolchain, so a Rust release between the package job and the publish approval cannot change the archive. Evidence: the self-test's 26 cases pass, and each of nine defects planted by hand (a yanked version accepted, any 404 read as absent, checksum or served bytes not compared, the local archive not compared, a failed upload trusted, an outage read as absent, SHA256SUMS not checked, cargo's exit 0 trusted) fails it. Read-only against crates.io on 2026-12-05: types, server, client and sdk 0.16.0 read as the attested bytes of the v0.16.0 release's SHA256SUMS (record and downloaded archive), a wrong digest and the yanked 0.2.0 are refused, 0.17.0 of types and net read absent. `cargo package -p C --no-verify --locked` was byte-identical to `cargo package --workspace` for types and net under 1.100.0 at 8b6cfe15; server, client and sdk cannot be packaged per crate until net is on crates.io, and for them the evidence is v0.16.0, whose registry bytes equal its attested ones under the old per-crate publish.",
-  "remains": "Not run: a real publication (the maintainer's act). Per-crate packaging of server, client and sdk at the new version against the published net is first exercised by the release itself; if it does not reproduce the attested bytes the script uploads nothing and stops.",
+  "note": "Before (P241-02): publish_crate ran `cargo publish`; on 'already uploaded' it ran `cargo yank --undo ... || true`, slept 30 s and returned success, and nothing compared what crates.io held with the archives the package job attested. A first correction (2026-12-05, Phase 1) read crates.io before and after each crate and compared a fresh `cargo package` with the attested archive before `cargo publish`; but `cargo publish` packages again while it publishes, so the bytes it sent were not the bytes compared, and a differing upload could be detected afterwards but not prevented (the maintainer's D3). Established with cargo 1.100.0 against a capturing mock registry: `cargo publish` has no option to upload a prebuilt archive; it packages afresh and overwrites an archive left in target/package (junk planted there was replaced and the fresh bytes sent); for types and net the bytes it sent equalled `cargo package`'s. After: scripts/release_publish.py runs no cargo. It reads SHA256SUMS, checks every archive against it, and checks the archives as a set (scripts/release_archive.py: gzip tar of regular files under <crate>-<version>/ with Cargo.toml, Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json; manifest at the crate and version; every dependency a plain registry version, an a2a-protocol-* one being a sibling at exactly this version; .cargo_vcs_info.json naming the release commit, not dirty; each archive's Cargo.lock resolving only what the commit's Cargo.lock approves at equal checksums, and each sibling at its attested archive's SHA-256). Any failure: nothing is read from or sent to crates.io. Then per crate: read crates.io; send the attested archive's own bytes with metadata derived from that archive through the documented upload request (PUT /api/v1/crates/new, crates.io only, a redirect answered not followed, the token never printed); read back until the version holds the attested SHA-256, not yanked, in record and served bytes. Other bytes, yanked, an answer about another crate or version, or an unreadable answer stops the release; a refusal stops it with crates.io's reason; a lost answer is settled by reads; it never yanks or unyanks. release.yml's package job runs `cargo package --locked` and the same set check before attesting; ci.yml's package step runs `cargo package --locked` and the set check on every change. The manual first publication of net (RELEASING.md) is the same command. Evidence: the self-test (its count is its output) runs the real upload code against a local HTTP server that decodes the request it is sent, and fails unless the bytes are the attested archive, the metadata is the archive's derivation and the token is not printed; it covers altered bytes, wrong metadata, unknown registry state, yanked and mismatched existing versions, refusals, redirects, lost answers and defective archives. The derived metadata equals what cargo 1.100.0 sent for types and net 0.16.0 (whole JSON, captured from the mock, kept in scripts/release_publish_fixtures and compared by the self-test). Twelve defects planted by hand (altered bytes, a refusal retried, an existing other version ignored, the token printed, another endpoint, metadata without dependencies or readme, commit, sibling-lock and workspace-lock checksums not compared, a symlink member or a path dependency accepted) each fail it; a thirteenth, following redirects, was equivalent (urllib never follows a redirect of a PUT) and its handler was removed. The five archives `cargo package --locked --workspace` builds at a84109e0 pass the set check, and a wrong commit is refused.",
+  "remains": "Not run, by the maintainer's rule: a real crates.io upload. That crates.io accepts this request is established from its documented web API and its source (src/controllers/krate/publish.rs, read 2026-12-05: name and vers must match the archive's manifest, deps and the rest are read from the archive, the checksum is the archive's SHA-256), not from crates.io itself; the first real exercise is net's manual publication, and a refusal stops it with nothing published. Metadata fidelity is compared with cargo for types and net only: server, client and sdk depend on a crate not on crates.io, so cargo cannot publish them to a mock; their metadata is the same derivation. The guarantee is preventive for the bytes sent; that crates.io stores and serves them is still checked by reading back.",
   "verification": "executed"
  },
  {

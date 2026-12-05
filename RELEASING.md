@@ -26,27 +26,51 @@ This document describes the release process for the `a2a-rust` workspace.
 ## Workspace crate dependency order
 
 Publishing must happen in topological order of **all** dependency edges —
-including dev-dependencies, because `cargo publish` keeps versioned
-`path + version` dev-dependencies in the published manifest and resolves
-them against the registry:
+including dev-dependencies, because `cargo package` keeps versioned
+`path + version` dev-dependencies in the published manifest, where they name
+crates.io versions:
 
 1. `a2a-protocol-types` — no workspace dependencies
 2. `a2a-protocol-net` — no workspace dependencies (the outbound-HTTP
    primitives client and server share; added after 0.16.0 was published,
-   X4-26). It has never been published, so the first release that carries it needs its crate
-   name claimed and its Trusted Publishing configured before step 3. A trusted
-   publisher is configured on an existing crate's settings page, so a Trusted
-   Publishing token alone is expected not to create the crate (confirm against
-   crates.io's documentation before relying on it). The publish job then stops
-   at `a2a-protocol-net`, before server, client and sdk, with nothing after it
-   written. One way through, the maintainer's to choose: after the package job
-   has attested the release and before approving the publish job, publish
-   `a2a-protocol-net` by hand from a clean checkout of the tag, with the
-   toolchain `.github/ci-stable.txt` names (`cargo publish -p a2a-protocol-net
-   --locked`), add its trusted publisher, then approve the job. The job reads
-   the crate and skips it only if crates.io holds the attested bytes; a hand
-   publish from another commit, toolchain or lockfile holds other bytes and
-   stops the release
+   X4-26). It has never been published, and a Trusted Publishing token cannot
+   create a crate (crates.io's `src/controllers/krate/publish.rs`, read
+   2026-12-05: "Trusted Publishing tokens do not support creating new
+   crates"), so the publish job would stop at `a2a-protocol-net`, before
+   server, client and sdk, with nothing after it written. The first release
+   that carries it publishes it by hand, the release's own attested archive
+   and no placeholder version (the maintainer's D2 and D3, 2026-12-05), after
+   the package job has attested the release and before the publish job is
+   approved:
+   1. Download the run's `release-artifacts` (`gh run download RUN_ID --name
+      release-artifacts --dir release-artifacts`) and verify every archive's
+      provenance: `gh attestation verify release-artifacts/<crate>-<version>.crate
+      --repo tomtom215/a2a-rust` for each, and `cd release-artifacts &&
+      sha256sum -c SHA256SUMS`.
+   2. From a clean checkout of the tag, with a crates.io token limited to
+      publishing new crates (`EndpointScope::PublishNew` in crates.io's
+      source) for `a2a-protocol-net` alone, with the shortest expiry crates.io
+      offers, read into the environment without echo or history
+      (`read -rs CARGO_REGISTRY_TOKEN && export CARGO_REGISTRY_TOKEN`):
+
+      ```sh
+      python3 scripts/release_publish.py publish --version <version> \
+        --artifacts release-artifacts --commit "$(git rev-parse HEAD)" \
+        --lockfile Cargo.lock a2a-protocol-net
+      ```
+
+      It is the publish job's own path: it checks all five archives as a set
+      against the tag and its `Cargo.lock`, reads crates.io immediately before
+      sending (the name and version must be absent), sends the attested
+      archive's bytes, and reads crates.io back until it holds them. Then
+      `unset CARGO_REGISTRY_TOKEN` and revoke the token on crates.io.
+   3. Independently of the script: the SHA-256 in
+      `https://crates.io/api/v1/crates/a2a-protocol-net/<version>` and of the
+      file `https://static.crates.io/crates/a2a-protocol-net/a2a-protocol-net-<version>.crate`
+      must both be the one `SHA256SUMS` lists.
+   4. Add the crate's trusted publisher (*Prerequisites*), then approve the
+      publish job. It reads `a2a-protocol-net`, finds the attested bytes and
+      sends nothing for it; any other bytes stop the release there.
 3. `a2a-protocol-server` — depends on `a2a-protocol-types` and
    `a2a-protocol-net`
 4. `a2a-protocol-client` — depends on `a2a-protocol-types` and
@@ -318,7 +342,7 @@ This triggers the release workflow (`.github/workflows/release.yml`) which:
    The GitHub release, and so the publish, waits on it
 5. **Runs a publish dry run** to verify packages are publishable
 6. **Creates a GitHub Release** with notes extracted from CHANGELOG.md and attached `.crate` artifacts. GitHub refuses a release body over 125,000 characters, so a section longer than 120,000 is released as its Known Limitations, Breaking Changes, Deprecated and Security sections plus a link to the whole section at the tag (0.15.0's section is about 289,000)
-7. **Publishes to crates.io** in dependency order (requires `crates-io` environment approval; authenticates with Trusted Publishing, falling back to the environment secret), through `scripts/release_publish.py`: before each crate it reads crates.io, and it passes a crate only when the registry holds the archive the package job attested (its SHA-256 in the version record and in the bytes crates.io serves), not yanked. It packages the crate again and refuses to upload an archive whose SHA-256 differs from the attested one, so the package and publish jobs build with the same pinned toolchain (`.github/ci-stable.txt`). A version already holding the attested bytes is not written again; one holding other bytes, yanked, or an answer the script cannot read stops the release there. It never yanks or unyanks (until 2026-12-05 the job unyanked on "already uploaded" and reported success without reading the registry)
+7. **Publishes to crates.io** in dependency order (requires `crates-io` environment approval; authenticates with Trusted Publishing, falling back to the environment secret), through `scripts/release_publish.py`. It first checks the attested archives as a set (`scripts/release_archive.py`: their files, manifests, the tagged commit, their dependencies on one another at this version, and each one's `Cargo.lock` against the tag's, each sibling at its archive's SHA-256), the check the package job also ran before attesting them. Then, for each crate, it reads crates.io, sends the attested archive's own bytes through crates.io's documented upload request with the metadata derived from that archive (no `cargo publish`, which would package the crate again: REL-2), and passes the crate only when the registry holds those bytes (its SHA-256 in the version record and in the bytes crates.io serves), not yanked. A version already holding the attested bytes is not written again; one holding other bytes, yanked, or an answer the script cannot read stops the release there. It never yanks or unyanks (until 2026-12-05 the job unyanked on "already uploaded" and reported success without reading the registry)
 8. **Publishes the `deploy-agent` image** to `ghcr.io/tomtom215/a2a-rust/deploy-agent:<version>` once the GitHub release exists (job `deploy-agent-image`; set the repository variable `PUBLISH_DEPLOY_AGENT_IMAGE` to `false` to skip it). Built from the tagged tree with `examples/deploy-agent/Dockerfile`, tagged with the version only (no `latest`), with BuildKit's SBOM and maximum provenance in the image index and a Sigstore-signed build-provenance attestation stored beside it; the job verifies that attestation with `gh attestation verify` before it finishes. `examples/deploy-agent/deployment.yaml` names this image at the workspace version, so a release bumps that line with the version (`scripts/check_doc_versions.py` is the gate)
 
 ### The tag must be the release-preparation commit

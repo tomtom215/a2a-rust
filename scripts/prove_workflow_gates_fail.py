@@ -1967,6 +1967,15 @@ def build_registry() -> dict[str, Probe | Exempt]:
             Defect("a static gate fails at the tagged commit", _release_evidence_fixture("gate-fails"), "exited 1"),
         ],
     )
+    reg["release.yml::package::The archives are the release, as a set"] = Probe(
+        healthy=_release_set_fixture(),
+        defects=[
+            Defect("an archive built from another commit", _release_set_fixture("other-commit"), "built from"),
+            Defect("an archive that is not the one SHA256SUMS lists", _release_set_fixture("altered"), "not the"),
+            Defect("a dependent's lockfile naming a sibling at other bytes", _release_set_fixture("lock-sibling"),
+                   "not its attested archive"),
+        ],
+    )
     for name, why in (
         ("Generate CycloneDX SBOMs", "needs cargo-cyclonedx and a full dependency resolve"),
         ("Extract CHANGELOG section for this version", "runs only after a real tag exists in the release job"),
@@ -2513,6 +2522,54 @@ def _release_evidence_fixture(defect: str | None = None) -> Setup:
         subprocess.run(["git", "add", "-A"], cwd=d, check=True)
         subprocess.run([*git, "commit", "-q", "-m", "fixture"], cwd=d, check=True)
         return {"__cwd__": str(d)}
+
+    return setup
+
+
+def _release_set_fixture(defect: str | None = None) -> Setup:
+    """A committed tree holding the publication scripts and a Cargo.lock, and
+    in `target/package` five archives built for that commit (the self-test's
+    own builder) with their SHA256SUMS, one of them defective when asked."""
+
+    def setup(d: Path) -> dict:
+        (d / "scripts").mkdir()
+        for name in ("release_publish.py", "release_archive.py", "release_publish_selftest.py"):
+            shutil.copyfile(REPO / "scripts" / name, d / "scripts" / name)
+        shutil.copytree(REPO / "scripts/release_publish_fixtures", d / "scripts/release_publish_fixtures")
+        sys.path.insert(0, str(REPO / "scripts"))
+        import release_publish_selftest as st  # noqa: PLC0415 - the self-test's builder, imported only here
+
+        (d / "Cargo.lock").write_text(st.WORKSPACE_LOCK)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=d, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "fixture"], cwd=d, check=True)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, check=True, capture_output=True,
+                             text=True).stdout.strip()
+        crates = ["a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-server", "a2a-protocol-client",
+                  "a2a-protocol-sdk"]
+        archives = st.release(crates=crates, commit=sha)
+        sums = {c: st.ra.sha256(b) for c, b in archives.items()}
+        if defect == "other-commit":
+            archives["a2a-protocol-sdk"] = st.release(crates=crates, commit="0" * 40)["a2a-protocol-sdk"]
+            sums["a2a-protocol-sdk"] = st.ra.sha256(archives["a2a-protocol-sdk"])
+        elif defect == "altered":
+            archives["a2a-protocol-net"] = st.release(crates=["a2a-protocol-net"], commit=sha,
+                                                      mutate=lambda c, f: f.update({"src/lib.rs": b"//! y\n"}))[
+                "a2a-protocol-net"]
+        elif defect == "lock-sibling":
+            good = sums["a2a-protocol-types"].encode()
+            archives["a2a-protocol-server"] = st.release(
+                crates=crates, commit=sha,
+                mutate=lambda c, f: f.update({"Cargo.lock": f["Cargo.lock"].replace(good, b"b" * 64)})
+                if c == "a2a-protocol-server" else None)["a2a-protocol-server"]
+            sums["a2a-protocol-server"] = st.ra.sha256(archives["a2a-protocol-server"])
+        out = d / "target/package"
+        out.mkdir(parents=True)
+        for c, b in archives.items():
+            (out / f"{c}-{st.V}.crate").write_bytes(b)
+        (out / "SHA256SUMS").write_text("".join(f"{sums[c]}  ./{c}-{st.V}.crate\n" for c in crates))
+        return {"__cwd__": str(d), "__env__": {"GITHUB_SHA": sha, "GITHUB_REF_NAME": f"v{st.V}"}}
 
     return setup
 

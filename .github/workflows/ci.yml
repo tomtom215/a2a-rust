@@ -466,11 +466,14 @@ jobs:
 
       # release.yml's publish job uploads only through scripts/release_publish.py,
       # which can run nowhere but a release. Its decisions run here on every
-      # change, offline: a fake crates.io and a fake cargo take it through each
-      # registry state the job can meet (absent, the attested bytes, other bytes,
-      # yanked, an answer about another crate or version, an outage, a lost
-      # upload reply) and the self-test fails if any is passed wrongly or if a
-      # command yanks or unyanks (P241-02, 2026-12-05).
+      # change, offline: a local HTTP server standing in for crates.io takes it
+      # through each registry state the job can meet (absent, the attested
+      # bytes, other bytes, yanked, an answer about another crate or version,
+      # an outage, a lost upload reply, a refusal, a redirect) and through
+      # defective archives, reading the upload request it is actually sent;
+      # the self-test fails if anything is passed wrongly, if the bytes or
+      # metadata sent are not the attested archive's, or if the token is
+      # printed (P241-02 and REL-2, 2026-12-05).
       - name: Publication passes only the attested bytes
         run: python3 scripts/release_publish.py --self-test
 
@@ -1239,8 +1242,21 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # `--locked`: the archives resolve what Cargo.lock approves, or the job
+      # fails. Then the check release.yml runs on the archives it attests, and
+      # the publish job runs again before it sends a byte (REL-2,
+      # scripts/release_archive.py), on this commit's archives: as a set,
+      # against this commit and its Cargo.lock; its own decisions are the
+      # self-test it runs first. One step, so the check always reads the
+      # archives this step just built.
       - name: Package all publishable crates
-        run: cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+        run: |
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
+          (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
+          python3 scripts/release_publish.py check --version "$version" --artifacts "${CARGO_TARGET_DIR:-target}/package" \
+            --commit "$(git rev-parse HEAD)" --lockfile Cargo.lock \
+            a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
   # ── SDK dogfood (examples/agent-team) ────────────────────────────────────
   #

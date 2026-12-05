@@ -396,6 +396,12 @@ injection_for() {
             echo "package_excludes" ;;
         *"check_release_ci_env.py"*)
             echo "release_ci_env" ;;
+        # ci.yml's package step packages and then checks the archives as a
+        # set with release_publish.py: its gate is packaging (the probe that
+        # commits a dangling readme). The check's own decisions are the
+        # self-test, proved by the release_publish probe on its own step.
+        *"cargo package --locked --workspace"*"release_publish.py check"*)
+            echo "package" ;;
         *"release_publish.py"*)
             echo "release_publish" ;;
         *"check_no_model_artifacts.py"*)

@@ -27,11 +27,13 @@ adopter script) and the `X4-N` rows it cites: `python3 scripts/check_backlog.py 
 maintainer is [`decisions.md`](decisions.md), *Waiting on the maintainer*, the first entry.
 
 - **Done on this branch, each commit's message carrying its evidence:**
-  - `release.yml` publishes only the attested bytes: `scripts/release_publish.py` reads the registry before and
-    after each upload, refuses a yanked version, other bytes, an answer about another crate or version and any
-    answer it cannot read, retries an upload only after a read shows the version absent, and never yanks or
-    unyanks (P241-02, REL-2). Its `--self-test` is a `ci.yml` gate; `prove_gates_fail.sh` proves it can fail.
-    Both jobs build with the pinned toolchain, not `stable`;
+  - `release.yml` publishes only the attested bytes: `scripts/release_publish.py` checks the five archives as a set
+    (`scripts/release_archive.py`), then sends each attested archive's own bytes through crates.io's documented
+    upload request, with no `cargo publish` (which packages again: the maintainer's D3), reads the registry before
+    and after, refuses a yanked version, other bytes, an answer about another crate or version and any answer it
+    cannot read, retries an upload only after a read shows the version absent, and never yanks or unyanks
+    (P241-02, REL-2). Its `--self-test` is a `ci.yml` gate; `prove_gates_fail.sh` proves it can fail. The package
+    job and `ci.yml`'s package step run `cargo package --locked` and the same set check;
   - RELEASING.md and the other current documents name the five published crates (P241-01, REL-1), with the
     owner's first publication of `a2a-protocol-net` as a prerequisite;
   - standalone PostgreSQL turn claims qualified: DurableProduction refuses them and builds with the task store's

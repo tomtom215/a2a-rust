@@ -435,11 +435,10 @@ jobs:
       attestations: write  # write attestation to the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchain ci.yml pins (.github/ci-stable.txt), here and in the
-      # publish job: `cargo publish` packages the crates again, and its archive
-      # must be byte-identical to the one attested here (scripts/release_publish.py
-      # refuses to upload one that is not). On floating `stable`, a Rust release
-      # between this job and the publish job's approval could change the bytes.
+      # The toolchain ci.yml pins (.github/ci-stable.txt): the archives built
+      # here are the ones attested and, byte for byte, the ones the publish job
+      # uploads (scripts/release_publish.py sends these files themselves; no
+      # cargo runs there), so they are built by the toolchain CI qualified.
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -472,11 +471,11 @@ jobs:
         shell: bash
         run: |
           echo "::group::Package contents"
-          cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --list --no-verify
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --list --no-verify
           echo "::endgroup::"
 
           echo "::group::Build .crate archives"
-          cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --no-verify
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --no-verify
           echo "::endgroup::"
 
           echo "::group::Archive sizes"
@@ -497,6 +496,17 @@ jobs:
           cd target/package
           sha256sum ./*.crate | tee SHA256SUMS
           echo "::notice::SHA-256 checksums written to SHA256SUMS"
+
+      # What the publish job will check again before it sends a byte, checked
+      # here before anything is attested: the five archives as a set
+      # (scripts/release_archive.py: their files, manifests, the tagged commit,
+      # dependencies on one another at this version, and each one's Cargo.lock
+      # against the tag's, each sibling at its archive's SHA-256). REL-2.
+      - name: The archives are the release, as a set
+        run: |
+          python3 scripts/release_publish.py check --version "${GITHUB_REF_NAME#v}" --artifacts target/package \
+            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
+            a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
       # CycloneDX SBOM — a full dependency inventory alongside the provenance
       # attestation. Provenance answers "who built this and from what commit";
@@ -901,19 +911,10 @@ jobs:
       # Lets the job mint a GitHub OIDC token for crates.io Trusted Publishing.
       id-token: write
     steps:
+      # The tag's tree, for scripts/release_publish.py and the tag's Cargo.lock.
+      # No Rust toolchain: nothing is built or packaged here. What is uploaded
+      # is the package job's attested archives, as they are (REL-2).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The package job's toolchain, so `cargo publish` packages the bytes that
-      # job attested (see the package job).
-      - name: Read the lint toolchain pin
-        id: pin
-        shell: bash
-        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: ${{ steps.pin.outputs.version }}
-      # No rust-cache here: what `cargo publish` uploads and verifies is built
-      # cold rather than on top of cache written by routine CI runs.
-      # protoc is bundled via the `protoc-bin-vendored` crate.
 
       # The archives the package job attested and their SHA256SUMS: what may
       # be published, byte for byte.
@@ -968,15 +969,19 @@ jobs:
           #   net    ──►  server and client (runtime dep of both; depends on
           #               no a2a crate), so it goes before either.
           #
-          # The script reads crates.io before and after each upload and passes
-          # a crate only when the registry holds the bytes the package job
-          # attested, not yanked. A version already there with those bytes is
-          # not written again (a resumed release); one with other bytes, or
-          # yanked, or an answer it cannot read stops the release, and the
-          # crates after it are not attempted. It never yanks or unyanks.
-          # Until 2026-12-05 this step treated cargo's "already uploaded" as
-          # success after `cargo yank --undo || true` (P241-02).
+          # The script checks the attested archives as a set against this
+          # commit and its Cargo.lock, then for each crate reads crates.io,
+          # sends the attested archive's own bytes (crates.io's documented
+          # upload request; `cargo publish` would package the crate again,
+          # REL-2) and reads crates.io until the version holds those bytes,
+          # not yanked. A version already there with those bytes is not sent
+          # again (a resumed release); one with other bytes, or yanked, or an
+          # answer it cannot read stops the release, and the crates after it
+          # are not attempted. It never yanks or unyanks. Until 2026-12-05
+          # this step treated cargo's "already uploaded" as success after
+          # `cargo yank --undo || true` (P241-02).
           python3 scripts/release_publish.py publish --version "$VERSION" --artifacts release-artifacts \
+            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
             a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
           echo "::notice::All crates published successfully"
