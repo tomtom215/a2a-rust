@@ -85,7 +85,11 @@ acceptance still asks. Not this file. What is kept where is
    since dac8a28e each crate's shards are sized from its measured cost to half that timeout, and mutants build
    incrementally. The revised plan was reproduced planning-only; on 2026-12-05 the owner accepted it for bounded
    hosted qualification only: one server shard, then one client shard naming the first in `earlier_runs`, together
-   at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). Still owed: the measurements X4-15 and X4-34 wait on, the hosted
+   at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). It ran at
+   dc076abd: server shard 0/234 in 81.3 min and client shard 0/9 in 77.8 min, 0 missed, one server timeout; the
+   second run's aggregate gathered the first's report without rerunning it, and the account stays INCOMPLETE. The
+   results, the cold-copy and relink build costs and the oversized job summary are X4-14's remains; the next step
+   is the owner's decision on them. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
