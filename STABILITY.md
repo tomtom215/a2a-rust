@@ -12,16 +12,18 @@ happen before a `1.0`. [ROADMAP.md](ROADMAP.md) tracks the open items;
 
 ## 1. Where the project is
 
-The crates are at `0.16.0` (2026-11-19), the newest release; `0.15.0`
-(2026-10-25) is the one before. `0.14.0` (2026-09-26) carried seven breaking
+The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is
+the release before it, and `0.15.0` (2026-10-25) the one before that. `0.14.0` (2026-09-26) carried seven breaking
 changes and `0.14.1`, a patch, none. `0.15.0` carries 26, each under "Breaking
 Changes" in `CHANGELOG.md` with its migration (counted 2026-10-23 as that
 section's top-level entries), and `0.16.0` carries 18 (counted the same way on
 2026-11-18). The 26 is deliberate: the maintainer chose on
 2026-10-23 to land every break then known in this one release, the minimum
 supported Rust version included (§5), rather than spread them over several.
-It also restarts §7's count again: `0.13.0`, `0.14.0`, `0.15.0` and `0.16.0`
-each break, so no release yet counts toward the two consecutive unbroken minors
+`0.17.0`'s breaks are those under its "Breaking Changes", none of them in the
+Rust API `cargo-semver-checks` reads: what the deployment profiles refuse, what
+a server or a client answers, and the data. §7's count restarts with each break: `0.13.0`, `0.14.0`, `0.15.0`, `0.16.0` and
+`0.17.0` each break, so no release yet counts toward the two consecutive unbroken minors
 `1.0` needs. None waives §3's deprecation window: `sign_agent_card`, which
 could omit the `kid` spec §8.4.2 requires, was deprecated in `0.15.0` (refusing
 `None` as a specification correction, §2) and was removed in `0.16.0`, one minor

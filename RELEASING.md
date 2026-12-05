@@ -141,11 +141,14 @@ git checkout -b release/vX.Y.Z main
 # the release. Find them all with:
 #     git grep -n 'a2a-protocol-\(types\|net\|client\|server\|sdk\)\s*=' -- crates
 #
-# Then refresh every tracked lockfile — all four carry the crate versions:
-#     for d in . bindings/a2a-protocol-slimrpc itk fuzz; do
-#       (cd "$d" && cargo metadata --format-version 1 >/dev/null)
+# Then refresh every tracked lockfile (those that depend on the crates carry
+# their versions):
+#     for l in $(git ls-files '*Cargo.lock'); do
+#       (cd "$(dirname "$l")" && cargo metadata --format-version 1 >/dev/null)
 #     done
 #     ./scripts/check_lockfiles.sh     # the same check CI runs
+# The loop named four directories until 0.17.0, whose bump found
+# benches/sdk-comparison/harness/agent-a2a-rust/Cargo.lock stale as well.
 # This said "BOTH" and named two until 2026-09-24, by which point
 # itk/Cargo.lock pinned 0.11.0 against 0.13.0 manifests and the upstream
 # a2a-itk harness (which builds with --locked) could not build our agent. It

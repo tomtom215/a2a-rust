@@ -36,7 +36,7 @@ a2a-protocol-sdk            ← umbrella re-export + prelude
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = "0.16"
+a2a-protocol-sdk = "0.17"
 ```
 
 ```rust
@@ -47,21 +47,21 @@ use a2a_protocol_sdk::prelude::*;
 
 ```toml
 [dependencies]
-a2a-protocol-types = "0.16"
+a2a-protocol-types = "0.17"
 ```
 
 **Client only (orchestrators):**
 
 ```toml
 [dependencies]
-a2a-protocol-client = "0.16"
+a2a-protocol-client = "0.17"
 ```
 
 **Server only (agents):**
 
 ```toml
 [dependencies]
-a2a-protocol-server = "0.16"
+a2a-protocol-server = "0.17"
 ```
 
 ## Feature Flags

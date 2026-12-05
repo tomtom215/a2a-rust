@@ -189,6 +189,7 @@
 - [Swarm Extensions: the Wire Contract](./reference/swarm-extensions.md)
 - [Generated API Docs](./reference/api-docs.md)
 - [Upgrading Between Minor Versions](./reference/upgrading.md)
+    - [0.16 → 0.17](./reference/upgrading/0.16-to-0.17.md)
     - [0.15 → 0.16](./reference/upgrading/0.15-to-0.16.md)
     - [0.14 → 0.15](./reference/upgrading/0.14-to-0.15.md)
         - [Toolchain and dependencies](./reference/upgrading/0.14-to-0.15/toolchain.md)

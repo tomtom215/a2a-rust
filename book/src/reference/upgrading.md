@@ -10,8 +10,8 @@ rename and when it is not. Every Rust "after" block in the chapter is compiled
 against the current crates by `a2a-book-tests`; the "before" blocks are fenced
 as `text` because they no longer compile, which is the point.
 
-The newest minor boundary covered is 0.15 → 0.16, whose breaking section is under
-`## [0.16.0]` in
+The newest minor boundary covered is 0.16 → 0.17, whose breaking section is under
+`## [0.17.0]` in
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md).
 A test, `book-tests/tests/upgrading_guide.rs`, fails when the changelog calls a
 release from 0.7 on breaking and this page has no `## X.Y → X.Z` section for
@@ -26,7 +26,8 @@ to the page with the migrations.
 
 | You are on | Read |
 |---|---|
-| 0.15.x | [0.15 → 0.16](#015--016) |
+| 0.16.x | [0.16 → 0.17](#016--017) |
+| 0.15.x | [0.15 → 0.16](#015--016), then the above |
 | 0.14.x | [0.14 → 0.15](#014--015), then the above |
 | 0.13.x | [0.13 → 0.14](#013--014), then the above |
 | 0.12.x | [0.12 → 0.13](#012--013), then the above |
@@ -181,6 +182,17 @@ current source.
 Enums follow the same rule: `ClientError`, and the protocol enums that can
 grow with the specification, are `#[non_exhaustive]`, so a `match` on one
 already carries a wildcard arm and a new variant does not break it.
+
+## 0.16 → 0.17
+
+No Rust API break `cargo-semver-checks` reports; the deployment profiles refuse
+more at `build()` (stores must declare their durability, fence lease grants,
+bind idempotency keys to the request, and give the push outbox a quota); an
+idempotency key reused with another request is refused; the push outbox has
+quotas; leases are kept per caller; the client resends fewer sends; and
+durable writers of 0.16 and 0.17 must not share a database, so the upgrade is
+offline. [Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) has each,
+with what to change.
 
 ## 0.15 → 0.16
 

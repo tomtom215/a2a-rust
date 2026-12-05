@@ -3,7 +3,7 @@
 
 # Roadmap
 
-Current release: **0.16.0** (prepared 2026-11-18 and dated 2026-11-19, the day of the tag that released it; the tag is the maintainer's act). **0.15.0** was published 2026-10-25; a `0.15.1` was prepared on 2026-10-26 and never tagged or published, and what it held ships in 0.16.0. MSRV **1.94** (raised from 1.88 for sqlx 0.9 on 2026-10-23; edition 2024).
+Current release: **0.17.0**, prepared and dated 2026-12-05; until the maintainer tags and publishes it, the published release is **0.16.0** (2026-11-19). It is the first to publish `a2a-protocol-net`; the SLIMRPC binding stays unpublished (the maintainer's D5 of 2026-12-05). **0.15.0** was published 2026-10-25; a `0.15.1` was prepared on 2026-10-26 and never tagged or published, and what it held ships in 0.16.0. MSRV **1.94** (raised from 1.88 for sqlx 0.9 on 2026-10-23; edition 2024).
 
 ## What this file is
 

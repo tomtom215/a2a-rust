@@ -3,7 +3,7 @@
 
 [package]
 name        = "a2a-protocol-server"
-version     = "0.16.0"
+version     = "0.17.0"
 description = "Agent2Agent (A2A) protocol v1.0 — server framework (hyper-backed)"
 readme      = "README.md"
 
@@ -151,12 +151,12 @@ encryption = ["dep:ring", "dep:zeroize"]
 audit = ["a2a-protocol-types/audit"]
 
 [dependencies]
-a2a-protocol-types      = { version = "0.16.0", path = "../a2a-protocol-types" }
+a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
 # The proxy rules (every build), and with `tls-rustls` or `otlp` the proxy
 # connector and the root store: one implementation shared with the client
 # crate (until 0.16.0 each held a copy). The connector is generic over its
 # resolver, so this crate's pinning resolver stays this crate's.
-a2a-protocol-net        = { version = "0.16.0", path = "../a2a-protocol-net", default-features = false }
+a2a-protocol-net        = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 serde           = { workspace = true }
 # `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006,
 # "Equivalent mutants"). Attribute-only, zero transitive dependencies, MIT,
@@ -308,7 +308,7 @@ hyper-util = { workspace = true, features = ["server", "server-auto"] }
 http-body-util = { workspace = true }
 bytes = "1.11.1"
 serde_json = { workspace = true }
-a2a-protocol-types = { version = "0.16.0", path = "../a2a-protocol-types" }
+a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
 criterion = { workspace = true }
 sqlx      = { workspace = true, features = ["sqlite"] }
 axum      = { version = "0.8", features = ["json", "query", "tokio"] }

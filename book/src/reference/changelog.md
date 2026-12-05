@@ -15,7 +15,7 @@ a2a-rust follows [Semantic Versioning](https://semver.org/):
   behaviour ([STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
   §2)
 
-All four workspace crates share the same version number and are released together.
+The five published crates (`a2a-protocol-types`, `-net`, `-server`, `-client` and `-sdk`) share one version number and are released together; `a2a-protocol-discovery` shares it unpublished.
 
 ## Release Process
 
@@ -70,16 +70,41 @@ The [release workflow](https://github.com/tomtom215/a2a-rust/blob/main/.github/w
 ### Publish Order
 
 ```text
-a2a-protocol-types → a2a-protocol-server → a2a-protocol-client → a2a-protocol-sdk
+a2a-protocol-types → a2a-protocol-net → a2a-protocol-server → a2a-protocol-client → a2a-protocol-sdk
 ```
 
-Topological order over **all** dependency edges: server precedes client
-because the client has a versioned dev-dependency on the server, which
-`cargo publish` resolves against the crates.io index.
+Topological order over **all** dependency edges: net precedes server and
+client, which depend on it; server precedes client because the client has a
+versioned dev-dependency on the server, which the published manifest names as
+a crates.io version. `a2a-protocol-net` is first published with 0.17.0, by the
+maintainer, before the release workflow publishes the rest (RELEASING.md).
 
 The SLIMRPC binding (`bindings/a2a-protocol-slimrpc`) is versioned
 independently and is not part of the tagged release; `release.yml` does not
 touch it.
+
+## v0.17.0 (2026-12-05)
+
+A minor release with breaking changes, none of them in the Rust API that
+`cargo-semver-checks` reads: what the deployment profiles refuse, what a server
+or a client answers, and the data. Read
+[Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) before you deploy
+it. [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
+has every item in full. What the release is about:
+
+- **Upgrade offline.** Durable writers of 0.16 and 0.17 must not share a
+  database, on SQLite or PostgreSQL; [Operations](../deployment/operations.md#upgrade-from-016-to-017)
+  has the procedure and what a rollback can do, and the
+  [Support Matrix](./support-matrix.md) what is supported at which schema.
+- **The strict profiles ask stores to declare what they rely on**: durability,
+  fenced lease grants, the claim reaper, parked tasks, idempotency keys bound
+  to the request, a push-outbox quota.
+- **An idempotency key answers only the request that claimed it**, and the push
+  outbox is bounded per tenant and in total, refusing what does not fit.
+- **A task's ending reaches its log and webhooks once** across a writer killed
+  at any step, a store outage and shutdown; a turn releases only its own lease.
+- **The client resends fewer sends**: not after an unmarked `429` or `503`.
+- **`a2a-protocol-net`** is published for the first time.
 
 ## v0.16.0 (2026-11-19)
 

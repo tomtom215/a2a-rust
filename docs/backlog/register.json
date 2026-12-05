@@ -3644,11 +3644,11 @@
    },
    {
     "path": "STABILITY.md",
-    "anchor": "The crates are at `0.16.0` (2026-11-19), the newest release"
+    "anchor": "The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is"
    },
    {
     "path": "crates/a2a-protocol-types/Cargo.toml",
-    "anchor": "version     = \"0.16.0\""
+    "anchor": "version     = \"0.17.0\""
    }
   ],
   "sources": [
@@ -3660,7 +3660,7 @@
    "commit": "df6852d7",
    "artifact": {
     "path": "STABILITY.md",
-    "anchor": "The crates are at `0.16.0` (2026-11-19), the newest release",
+    "anchor": "The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is",
     "kind": "documentation"
    }
   },
@@ -3669,7 +3669,7 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "STABILITY.md section 1 names 0.16.0 as the newest release, matching every crate's Cargo.toml. It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies.",
+  "note": "STABILITY.md section 1 names 0.17.0, every crate's Cargo.toml version, as prepared on 2026-12-05 and 0.16.0 as the release before it (anchors moved with the 0.17.0 version bump; until the maintainer tags and publishes 0.17.0, 0.16.0 is the newest published release, as ROADMAP.md says). It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies.",
   "verification": "read-only"
  },
  {

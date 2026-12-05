@@ -10,6 +10,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-05
+
+What a fleet keeps when a replica, a database connection or a whole process
+fails at any step: a task's ending reaches its log, its webhooks and its caller
+once; a lease is released only by the turn that holds it and kept under the
+caller's partition; an idempotency key answers only the request that claimed
+it; the push outbox is bounded per tenant and refuses what does not fit rather
+than drop it. The deployment profiles now refuse a store that does not say it
+provides what they rely on. The outbound-HTTP code the client and server
+shared is one published crate, `a2a-protocol-net`.
+
+### Upgrading
+
+- **Read the upgrade guide first:** `book/src/reference/upgrading/0.16-to-0.17.md` gives every break with what to change. `cargo-semver-checks` reports no Rust API break against 0.16.0; the breaks are what `build()` refuses, what a server or a client answers, and the data, and they compile silently.
+- **Offline upgrades only.** A fleet whose durable writers run 0.16 and 0.17 at once is not supported, on SQLite or PostgreSQL, and neither is a rolling upgrade from 0.16 or across persistence versions this release was not qualified against. Drain, stop every 0.16 writer, back up, start 0.17, validate: `book/src/deployment/operations.md`, *Upgrade from 0.16 to 0.17*, which also says what a rollback can do (restore the backup; 0.16 on 0.17's schema is not qualified). Replicas of one version sharing a database, and agents of different versions talking A2A, are supported as before.
+- **Data:** the task stores' numbered migrations go from version 9 to 10 on SQLite and PostgreSQL (the idempotency key's request fingerprint); PostgreSQL's lease table gains a grant `generation`; the push outbox gains a `bytes` column and the `a2a_push_outbox_usage` counts; each database that keeps turn claims gains `a2a_claim_authority`. Each is applied when the store opens.
+
+### Highlights
+
+- **Action required if you run a strict profile** (`Production`, `DurableProduction`): `build()` refuses stores that do not declare durability, fence their lease grants, serve the claim reaper, list parked tasks or bind idempotency keys to the request, a push outbox without a quota, and a lease store on another database than the turn claims. The bundled stores declare all of it; a store of your own answers the new trait methods.
+- **Action required before upgrading:** drain leased delegations, let the push outbox drain or raise its quotas, and upgrade offline.
+- **Action required if a client relied on being resent:** a send that is not idempotent is no longer resent after an unmarked `429`, `503` or `RetryInfo` refusal, or a `503` without `Retry-After`; give it an idempotency key or retry it yourself. This SDK's own refusals carry a `NOT_ACCEPTED` mark that says it is safe to resend.
+- **An idempotency key answers only the request that claimed it:** another message, metadata or configuration under the same key is `InvalidParams`, not the first send's task.
+- **The push outbox has hard quotas** per tenant and in total, refused whole and never dropped.
+- **Leases:** a turn releases only its own grant, a lease is kept under its task's partition, and a parked child of a dead parent is stopped by its lease.
+- **Endings:** a task's ending reaches its log and webhooks once, under one delivery id, across a writer killed at any step, a cancel no turn runs, a store outage and shutdown.
+- **Security:** the published crates set floors on what they bring in transitively, so a consumer cannot resolve a dependency into a RustSec advisory; `url` 2.5.9 (RUSTSEC-2026-0592).
+- **New crate:** `a2a-protocol-net`, published for the first time with this release.
+- **Not in this release:** the SLIMRPC binding stays unpublished; see Known Limitations.
+
+### Breaking Changes
+
+Each item's full entry is under the heading named; its migration is in `book/src/reference/upgrading/0.16-to-0.17.md`.
+
+- **`build()` under `Profile::DurableProduction` refuses turn claims that are not persistent or do not serve the reaper** (Changed, X4-37).
+- **`build()` under `Profile::Production` refuses a handler without turn claims, a task store that does not list parked tasks** (Changed, X2-24), **a lease store that does not fence its grants** (Changed, ENG07-D8) **or does not serve the reaper** (Changed, X2-22).
+- **The strict profiles refuse a store that does not declare itself `Persistent`, or a task store whose health probe is unverified** (Changed, ENG-02).
+- **`Production` and `DurableProduction` refuse a store that honours idempotency keys without binding them to the request** (Security, X4-13), **a push outbox without a quota under `DurableProduction`** (Security, X4-4), **and a shared lease store whose grants do not check the handler's own turn claims** (Security, X4-32).
+- **An idempotency key reused with another request, tenant or caller is refused with `InvalidParams`** (Security, X4-13).
+- **The push outbox refuses a recording over its quota; under `DurableProduction` an event too large for an empty outbox fails its task with `PUSH_OVERSIZED`** (Security, X4-4, X4-5).
+- **A lease is kept under the task's partition; with `PostgresLeaseStore` and callers isolated, a lease granted before the upgrade keeps `/ready` refusing and a leased send refused until it is resolved** (Changed, COR-08).
+- **`JsonRpcDispatcher` answers `GET /health`, `/ready` and `/load`** where it answered a JSON-RPC error (Changed, DEC-11).
+- **The refusal of a keyed send a store cannot honour is `ServerError::Protocol`**, not `ServerError::UnsupportedOperation`; a delegation keys every message it starts (Changed, DEC-08).
+- **The client does not resend a send that is not idempotent after an unmarked `429`, `503` or `RetryInfo` refusal, or a `503` without `Retry-After`; a delegation refunds its budget only on proof that the send was not accepted** (Changed, decision D-1, X2-19, X2-23).
+- **A continuation carries `0` of a meter its child reported no spend of** (Security, R-007).
+- **A typed event stream buffers exactly its channel's capacity** (Changed, R-006).
+- **Durable writers of 0.16 and 0.17 must not share a database** (*Upgrading* above).
+
+### Known Limitations
+
+- A fleet of mixed versions and a rolling upgrade from 0.16 are not supported; a rollback is a restore of the pre-upgrade backup. The data upgrade is tested by replaying 0.16's own statements, not rehearsed with a database a real 0.16.0 binary wrote.
+- The SLIMRPC binding is not published with this release. It waives RUSTSEC-2026-0459 (its 60 days end on 2027-01-10) and RUSTSEC-2026-0620 (review by 2027-01-04), the latter with a build guard and an exact pin.
+- Full mutation qualification of this release is deferred by the maintainer (2026-12-05); the bounded pilots are not a mutation pass.
+
 ### Security
 
 - **The SLIMRPC binding refuses to build the backend RUSTSEC-2026-0620
@@ -43,7 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IdempotencyClaim::Changed`; `IdempotencyHolder` gains `fingerprint`. The key
   tables gain a nullable `fingerprint` column (SQLite migration 10, PostgreSQL
   migration 10, and added in place when a store opens), so a key written by an
-  earlier release, or by a replica of one during a rolling upgrade, keeps none
+  earlier release keeps none
   and is answered by message id as before; it is never rebound (a later claim
   writes no fingerprint onto it), and expires as any key does. New `TaskStore::binds_request_content`
   (default `false`) says whether a store keeps it; `Profile::Production` and
@@ -289,8 +343,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `release_fenced` and `fences_grants`. The SQLite and PostgreSQL lease
   tables gain a `generation` column and a counter (a table, a sequence),
   added in place when a store opens. `Profile::Production` refuses a lease
-  store that does not fence its grants. During a rolling upgrade a takeover by
-  a replica of the release before is not fenced; rolling back is supported.
+  store that does not fence its grants. A replica of the release before does
+  not fence its takeovers, one reason a fleet of mixed versions is not supported.
 - **A task store you supply reports to the handler's metrics** unless you
   gave it metrics of its own. `build()` hands it the handler's through
   `TaskStore::adopt_metrics`, a new method that does nothing by default and

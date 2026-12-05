@@ -5,7 +5,7 @@
 
 What 0.16 was run against before release: real replica processes on a real PostgreSQL, with faults injected into
 the replicas, the database and the model provider, and the invariants checked by SQL afterwards. Run on 2026-11-14 on
-one 4-vCPU Linux host. The commands, the environment and every recorded output are in
+one 4-vCPU Linux host, and not run again for 0.17. The commands, the environment and every recorded output are in
 [`docs/audits/2026-11-14-qualification/`](https://github.com/tomtom215/a2a-rust/blob/main/docs/audits/2026-11-14-qualification/README.md),
 so each row can be run again.
 
@@ -68,7 +68,7 @@ A replica built from v0.15.0 beside one of this release, on one PostgreSQL 17 da
 replica cannot write a task a new one runs; a cancel sent to the old replica stops the new replica's executor, in
 1.01 s; the new replica refuses a continuation while the old one runs the task; a task the old replica parked
 continues on the new one with its artifacts). With the database's upgrade guard disabled, as a control, 1 of 4 held.
-[Running More Than One Replica](../deployment/horizontal-scaling.md#upgrading-a-fleet-to-this-release) explains the
+[Running More Than One Replica](../deployment/horizontal-scaling.md#upgrading-a-fleet-from-015-to-016) explains the
 guard.
 
 ## Not covered
