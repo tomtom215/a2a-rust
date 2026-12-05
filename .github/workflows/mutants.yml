@@ -2069,13 +2069,32 @@ jobs:
           set -e
           [ "$GATHER" -eq 0 ] || ACCOUNT=1
           cat account.txt
+          # The summary is bounded: GitHub refuses one over 1024 KiB, and an
+          # unexecuted plan names every mutant as a problem (the pilot at
+          # dc076abd: 3005k and 2967k, both refused). The log above and the
+          # artifact uploaded below keep every line.
+          lines=$(wc -l < account.txt)
           {
             echo "# Mutation Testing — incremental (aggregated)"
             echo ""
             echo "Only the pull request's diff was mutated; every mutant the plan listed is accounted for by identity."
             echo ""
             echo '```'
-            cat account.txt
+            if [ "$lines" -le 400 ]; then
+              cat account.txt
+            else
+              # Ungraded mutants last: they are what an unexecuted plan has
+              # thousands of, and survivors and timeouts must not sit behind them.
+              # One awk pass, so no pipe can end early under pipefail.
+              awk -v total="$lines" '
+                /: listed, graded by no shard: / { u++; if (u <= 20) ug[u] = substr($0, 1, 1000); next }
+                { o++; last = $0; if (o <= 200) print substr($0, 1, 1000) }
+                END {
+                  if (o > 200) { print "... " o - 200 " more line(s) not shown; the last:"; print substr(last, 1, 1000) }
+                  for (i = 1; i <= u && i <= 20; i++) print ug[i]
+                  print "... " u + 0 " mutant(s) listed and graded by no shard, at most 20 shown; all " total " lines are in the job log and the artifact mutation-account-incremental"
+                }' account.txt
+            fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$ACCOUNT" -ne 0 ]; then
@@ -2087,3 +2106,11 @@ jobs:
             exit 1
           fi
           echo "Every planned mutant graded once, none survived or timed out."
+
+      - name: Upload the full account
+        if: always() && hashFiles('account.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-account-incremental
+          path: account.txt
+          retention-days: 14
