@@ -1618,8 +1618,9 @@ def build_registry() -> dict[str, Probe | Exempt]:
                 lambda d: incremental_plan(d, graded=1),
                 "graded by no shard",
             ),
-            # The shards are skipped on an unlabelled PR, and a skipped
-            # required check counts as passing; this step must fail instead.
+            # An unlabelled PR skips this job (opt-in, 2026-12-05;
+            # scripts/mutants/test_policy.py); should the step run without the
+            # label anyway, it fails rather than passes.
             Defect(
                 "a PR without the mutation-test label",
                 lambda d: (incremental_plan(d, graded=2), {MUTATION_LABELLED: "false"})[1],

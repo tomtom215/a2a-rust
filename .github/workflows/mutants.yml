@@ -41,12 +41,13 @@ on:
   # github.event_name != 'pull_request'`) so incremental runs on PRs and
   # the full sweep runs on schedule / workflow_dispatch.
   #
-  # The incremental shards run only on a PR labelled `mutation-test`. A server
-  # shard takes about two hours and every push to a PR re-mutates the whole PR
-  # diff, so running them on every push spent runner-hours on heads that were
-  # superseded before review. The required aggregator still runs on every PR
-  # event and fails until the label is present, so no PR merges unmutated; add
-  # the label once the code is ready, and remove it to stop further runs.
+  # Incremental mutation testing is opt-in (the maintainer's decision of
+  # 2026-12-05): a pull request without the `mutation-test` label skips the
+  # plan, the shards and the aggregator, and a skipped check is not a
+  # mutation pass. A server shard takes about two hours and every push to a PR
+  # re-mutates the whole PR diff. With the label, the plan and the aggregator
+  # run and fail closed, by name, on anything not graded; the shards run only
+  # from a dispatch carrying the plan's token. Remove the label to stop runs.
   # `labeled`/`unlabeled` are in `types` so adding the label starts a run and
   # removing it cancels one. Any label change re-runs the shards while the
   # label is present; label churn is rare enough here not to filter for.
@@ -1933,7 +1934,13 @@ jobs:
   mutants-incremental:
     name: "Mutation Testing (incremental)"
     needs: [mutants-incremental-plan, mutants-incremental-shard]
-    if: always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_head != ''))
+    # Opt-in, as the plan: skipped on a pull request without the label (the
+    # maintainer's decision of 2026-12-05). When it runs, `always()` keeps it
+    # running, and failing, after a failed or skipped shard.
+    if: >-
+      always() && (
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'mutation-test'))
+      || (github.event_name == 'workflow_dispatch' && inputs.pr_head != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Reads earlier runs' shard reports when a dispatch names them.
