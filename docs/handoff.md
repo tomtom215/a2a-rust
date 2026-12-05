@@ -19,7 +19,7 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-12-04: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
+**2026-12-05: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
 R-037) and the owner's decisions of 2026-12-03 on it worked through to a qualified checkpoint. Not complete, not
 merged, nothing published.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6.
 Where each finding stands is register row `X4-N` for R-0*N*: `python3 scripts/check_backlog.py --show X4-N`. Each row
@@ -81,20 +81,28 @@ acceptance still asks. Not this file. What is kept where is
 ### First, next
 
 1. The hosted mutation pilot at 70dc2e16 ran and concluded INCOMPLETE (X4-14 has its runs, cost and outcomes; the
-   evidence is that head's only). A server shard of the plan's size needs about 300 minutes at the observed cost
-   against a 180-minute job timeout, so the plan's server sizing has to be resolved before any further shard is
-   requested; dispatching is the maintainer's call. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
+   evidence is that head's only). Its server shards of about 206 mutants could not finish in the 180-minute timeout;
+   since dac8a28e each crate's shards are sized from its measured cost to half that timeout, and mutants build
+   incrementally. The revised plan was reproduced planning-only and is the owner's to approve part by part (X4-14);
+   no shard is authorized, and a later head needs its own plan. Still owed: the measurements X4-15 and X4-34 wait on, the hosted
    obligation records of X4-16, and X4-1's manifest checked at the final SHA.
 2. Decisions still owed (`needs_decision` in the register): whether a strict profile refuses unkeyed sends (X4-13).
    Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
    later, and review it by 2027-01-04), and X4-14/X4-35's 39-entry E14 inventory (accepted as reviewed; a changed
-   inventory needs review again). Whether `main` requires the `Mutation Testing (incremental)`
-   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. Publishing `a2a-protocol-net`, and then server and client, is
+   inventory needs review again; on 2026-12-05 the revised `resume.py` and `incremental.py` entries were approved as
+   members of it). Whether `main` requires the `Mutation Testing (incremental)`
+   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. New at 11c04de8: CodeQL
+   (CLI 2.27.6, `rust-queries` 0.1.48, the same as at 70dc2e16, where it passed) reports two critical
+   `rust/unsafe-deserialization` alerts on `dispatch/rest/error_response.rs` `params_from_slice`, code unchanged since
+   before 70dc2e16. It parses a body `DefaultBodyLimit` bounds into concrete serde types with `serde_json`; judged a
+   false positive, not verified (the session's token cannot read the alerts' paths). Dismissing it is the
+   maintainer's. Publishing `a2a-protocol-net`, and then server and client, is
    the maintainer's act: RELEASING.md gives the order.
 3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
    requirement, each qualified separately.
-4. ENG-07 step 4 (X4-37): the owner accepted the recoverable reservation protocol in place of a same-database
-   transaction, provided its guarantees hold. DurableProduction now requires persistent turn claims that serve the
+4. ENG-07 step 4 (X4-37): accepted by the owner on 2026-12-05: the recoverable reservation protocol in place of a
+   same-database transaction, for the configurations whose recovery prerequisites are enforced and whose behaviour is
+   qualified; no cross-store transaction API. DurableProduction now requires persistent turn claims that serve the
    reaper, and a CancelTask whose process is killed is finished by another process on SQLite and PostgreSQL 16 (ADR
    0037 decision 13). Outstanding: PostgreSQL turn claims opened without a task store (`serves_the_reaper()`
    should answer false; not tested), step 6's call graph and touchpoint count, a mixed-version fleet. Delivery stays

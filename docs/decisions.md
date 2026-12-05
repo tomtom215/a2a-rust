@@ -192,6 +192,22 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-05, the maintainer, on the mutation pilot and ENG-07 step 4.** Quoted as given; what was done with each
+  is the row's `remains`.
+  - **X4-14/X4-35:** "APPROVED — the revised resume.py and incremental.py entries remain legitimate members of the
+    previously reviewed 39-entry mutation-scope inventory. [...] However, no further mutation shards are authorized.
+    Do not execute the existing oversized plan. [...] Resolve this existing X4-14/X4-15 engineering obligation using
+    the measured pilot evidence. Address the actual rebuild costs, safe tool/build reuse, workload sizing and
+    preservation of valid completed work. Do not merely raise timeouts, increase fan-out, reduce test coverage or
+    repeat an expensive incomplete shard. Reuse the existing planning and accounting infrastructure rather than
+    creating another framework. Any revised plan must preserve complete mutation identity accounting, fail-closed
+    verdicts, exact execution provenance and the existing owner-controlled resource limits. Qualify changes locally,
+    then present the revised planning-only result for approval. Scope approval is not execution approval."
+  - **X4-37:** "ACCEPTED — the recoverable reservation protocol may satisfy the alternative durability architecture
+    in place of a shared-database transaction, for the configurations whose recovery prerequisites are enforced and
+    whose behavior has been qualified. Do not implement a cross-store transaction API merely for structural
+    uniformity. Preserve the outstanding standalone PostgreSQL claims and mixed-version qualification obligations,
+    and the explicit at-least-once delivery semantics."
 - **2026-12-03, the maintainer, on the outside review of 2026-12-03 (R-001 to R-037, register rows `X4-N`).**
   Quoted as given. What each decision's implementation reached is the row's `note` and `remains`
   (`python3 scripts/check_backlog.py --show X4-N`), not this log. Decisions given for X4-4, X4-5, X4-11,
