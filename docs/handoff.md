@@ -19,113 +19,65 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-12-05: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
-R-037) and the owner's decisions of 2026-12-03 on it worked through to a qualified checkpoint. Not complete, not
-merged, nothing published.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6.
-Where each finding stands is register row `X4-N` for R-0*N*: `python3 scripts/check_backlog.py --show X4-N`. Each row
-keeps the finding's failure text (`scope`) and acceptance text (`acceptance`), its commits, and in `remains` what its
-acceptance still asks. Not this file. What is kept where is
-[`program/evidence/13-assurance-authorities.md`](program/evidence/13-assurance-authorities.md).
+**2026-12-05: branch `claude/gallant-johnson-qmwmli`, the release-engineering packet of 2026-12-05 worked to an
+unpublished candidate. Not ready for release authorization; nothing tagged or published.** PR 241 merged at
+`96513cbf` (H); `main` is `8b6cfe15`, a benchmark-bot commit over H that changes only two book files. Start at
+[`CLAUDE.md`](../CLAUDE.md). The packet's rows are register rows `REL-1` to `REL-4` (P241-01 to -03, and the
+adopter script) and the `X4-N` rows it cites: `python3 scripts/check_backlog.py --show ID`. What waits on the
+maintainer is [`decisions.md`](decisions.md), *Waiting on the maintainer*, the first entry.
 
-- **Done since 2026-12-03, each commit's message carrying its failing-first evidence and mutants:**
-  - leases fenced by claim-store identity, not by a table's existence (X4-32);
-  - cancel admission qualified at the interceptor boundary (X4-11);
-  - a hard push-outbox quota per tenant and in total, refused not dropped, read from trigger-kept counts; a recording
-    that could never fit is refused for good and fails its task under DurableProduction (X4-4, ADR 0058). The
-    in-memory outbox was measured: about 15 times a row's counted bytes resident, and admission growing with its
-    backlog; owed, in the row;
-  - a killed processor's obligations recovered by another process (X4-5);
-  - idempotency keys bound to an immutable request fingerprint that includes the authorization scope, checked at
-    replay and at claim, on SQLite and PostgreSQL (X4-13);
-  - scope exceptions bound to the exact head, base, diff and plan (X4-35); a plan over the hosted allowance runs as
-    separately authorized parts, gathered and accounted as one plan (X4-14, X4-35; built, not run hosted);
-  - every ending written outside a turn reserved before its write, through one step, `Ending` (ENG-07 step 4,
-    X4-37); a claim-free cancel of a task stored `working` now leaves that reservation for the outbox worker
-    instead of withdrawing it, since a stored status is not evidence that a turn runs (tested on the in-memory,
-    SQLite and PostgreSQL stores with two replicas); the background processor's own endings told through the same
-    step, and, with no outbox, an ending whose log append fails still sent to its webhooks (ADR 0037 decision 12);
-  - DurableProduction refuses a handler without turn claims, or with claims that are not persistent or do not
-    serve the reaper, the prerequisites of the recovery the profile claims; a CancelTask killed with SIGKILL at each
-    point of its ending is finished by another process (X4-37, ADR 0037 decision 13);
-  - a dispatch of one shard unpacks its lone report flat, which the aggregate gathered as none (seen in hosted pilot
-    run 47418501886); `resume.py` now takes it, with zero-, one- and several-report self-test cases (X4-14); and a
-    hosted shard's coloured build logs, which made the account refuse every unviable mutant, are read as text;
-  - the handler in no module cycle with what it uses (ENG-07 step 6, X4-37), with no public API change
-    (`cargo-semver-checks`), the SLIMRPC binding built and tested against it, and access to the handler's fields
-    from outside it reviewed by compilation (E11);
-  - the SLIMRPC binding's manifest pinned to the one `curve25519-dalek` its RUSTSEC-2026-0620 guard mirrors, so a
-    dependent's own resolution is held as the lockfile holds the repository's; the maintainer's temporary
-    RUSTSEC-2026-0620 exception in the binding's `deny.toml` and `osv-scanner.toml`, review by 2027-01-04, held to the
-    pin and the guard by a test (X4-26);
-  - the macOS failure at 27d29250 fixed at its cause: the proxy tests ran real sockets under tokio's auto-advancing
-    paused clock; they run on real time now, and the negative control proves the request reached the executor and
-    the proxy cut an idle connection, on both bindings (8351c0e0);
-  - the gate prover's aggregate-step fixture pinned to the run id its reports name, with a mismatched-run case;
-  - the failures of PR 241's hosted CI at 6982f4f6 that were this branch's, each fixed from its job's log (commit
-    0e5e0045; one comment on the PR lists them all);
-  - soak and third-party-peer obligations verified from what the jobs ran (X4-16);
-  - frozen evidence held to its digests, and one place for each kind of state (X4-18);
-  - the five-crate publication order, with packaging, features, SemVer and advisories checked (X4-26).
-- **Verification of record:** the default-tier preflight whose sealed record names the pushed head, and that head's
-  evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
-  commit messages.
-- **Not verified here:**
-  - hosted CI after df1f63e2 is the pull request's to show. At df1f63e2, 86 check runs: 76 success, 7 skipped and
-    3 failure, CodeQL (X4-38, open on main) and the two mutation checks (fail closed: no authorized shards, since
-    made opt-in by 6f641f08); every test leg passed, macOS included;
-  - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
-  - hosted soak and third-party-peer records (X4-16);
-  - the live-model and readiness-bar tests;
-  - PostgreSQL other than 16;
-  - a mixed-version fleet.
-- **The commits' authorship:** each carries the maintainer as author and one `Signed-off-by`, added by
-  `scripts/commit.sh` under the maintainer's rule in `CLAUDE.md`. They are not cryptographically signed. That a
-  sign-off certifies the change is the maintainer's to confirm; the DCO format check is not that certification.
+- **Done on this branch, each commit's message carrying its evidence:**
+  - `release.yml` publishes only the attested bytes: `scripts/release_publish.py` reads the registry before and
+    after each upload, refuses a yanked version, other bytes, an answer about another crate or version and any
+    answer it cannot read, retries an upload only after a read shows the version absent, and never yanks or
+    unyanks (P241-02, REL-2). Its `--self-test` is a `ci.yml` gate; `prove_gates_fail.sh` proves it can fail.
+    Both jobs build with the pinned toolchain, not `stable`;
+  - RELEASING.md and the other current documents name the five published crates (P241-01, REL-1), with the
+    owner's first publication of `a2a-protocol-net` as a prerequisite;
+  - standalone PostgreSQL turn claims qualified: DurableProduction refuses them and builds with the task store's
+    own (X4-37, PostgreSQL 16); X4-38's second-path inspection completed, with a deep-nesting probe on both HTTP+JSON
+    dispatchers and a proposed dismissal rationale per alert.
+- **The candidate (C) is this branch's head.** From H it changes scripts, workflows, documents and one test; no
+  library source and not `Cargo.lock` (`git diff --stat 96513cbf..HEAD`).
+
+| Gate | Status at C | Evidence | Open, and whose |
+|---|---|---|---|
+| G00 baseline | PASS | H, R (`v0.16.0`, `334fa45c`), `main` read 2026-12-05; local tree clean | none |
+| G01 build | NOT RUN hosted | H: CI run 47562917137, every job succeeded. C, local: CI's static-checks job, every gate PASS at `38dae10a` (`scripts/preflight.sh --full --jobs static-checks`, its sealed record checked; the later commits change documents only); at `917c3c06` with 1.100.0, the two clippy legs that compile the new test (`-p a2a-protocol-server --features postgres`, `--workspace --all-features`, `--all-targets -D warnings`) and the package job's `cargo package --workspace …`, each exit 0 | a pull request or a `ci.yml` dispatch at C (the maintainer's; a push to a `claude/` branch runs nothing) |
+| G02 provenance | NOT RUN | the manifest is regenerated last, after the version bump (RELEASING.md) | the release-prep commit, after D1 |
+| G03 protocol | NOT RUN at C | H: TCK, Official TCK, ACTS and ITK runs succeeded at H (run ids under `actions/runs?head_sha=96513cbf…`); no protocol source changed H→C | hosted runs at C |
+| G04 transport | NOT RUN at C | X4-38 probe (body cap, read timeout, depth 128, both dispatchers); X4-2/3/6/19/30 not re-examined this session | hosted CI at C |
+| G05 identity | NOT RUN at C | register X4-7/12/13; H CI | hosted CI at C |
+| G06 durable | NOT RUN at C | H's PostgreSQL 16/18/19 legs succeeded; X4-37's refusals and SIGKILL recovery (SQLite, PostgreSQL 16); standalone PostgreSQL claims, PostgreSQL 16 here | hosted CI at C |
+| G07 fleet | N/A if excluded | mixed-version fleets are not qualified (X4-37) | D1: say unsupported in the notes |
+| G08 security | BLOCKED | `Cargo.lock` equal to H's, where CI, OSV-Scanner and CodeQL runs succeeded; CodeQL #237/#238 open, rationale drafted (X4-38); alert pages 403 to the session | D6 |
+| G09 SLIM | N/A if excluded | binding unpublished; RUSTSEC-2026-0459 (window ends 2027-01-10) and -0620 (review 2027-01-04) waived | D5 |
+| G10 operational | NOT RUN at C | H's Soak run succeeded | hosted runs at C |
+| G11 package | NOT RUN at the release version | at `917c3c06`, before the version bump, all five archives packaged and verified (exit 0); registry read 2026-12-05 22:19 UTC: 0.16.1 and 0.17.0 absent for all four published crates, `a2a-protocol-net` does not exist; v0.16.0's registry bytes equal its attested bytes; net has no SemVer baseline | D2 |
+| G12 workflow | BLOCKED | P241-01 and -02 fixed and gated (REL-1, REL-2); protection unreadable (REL-3) | D4 |
+| G13 documents | NOT RUN | the five-crate corrections done; release notes not written: the CHANGELOG's *Unreleased* has no `### Breaking Changes` | D1, then the release-prep commit |
+| G14 mutation | DEFERRED | the owner's decision of 2026-12-05 | none |
+| G15 approval | NOT RUN | | D8 |
+| G16 post-publication | NOT RUN | | after publication |
+
+- **Not verified here:** hosted CI at C (none ran); the PostgreSQL and SQLite legs at C except the new test
+  (PostgreSQL 16); PostgreSQL other than 16 for it; `cargo deny` and `cargo semver-checks` locally (not
+  installed; their jobs succeeded at H, whose lockfile and library source C keeps); the live repository settings, the `crates-io`
+  environment and the CodeQL alert pages (403); a mixed-version fleet.
+- **The commits' authorship:** the maintainer as author with one `Signed-off-by`, by `scripts/commit.sh` under
+  the rule in `CLAUDE.md`; not cryptographically signed. The certification is the maintainer's.
 
 ### First, next
 
-1. The hosted mutation pilot at 70dc2e16 ran and concluded INCOMPLETE (X4-14 has its runs, cost and outcomes; the
-   evidence is that head's only). Its server shards of about 206 mutants could not finish in the 180-minute timeout;
-   since dac8a28e each crate's shards are sized from its measured cost to half that timeout, and mutants build
-   incrementally. The revised plan was reproduced planning-only; on 2026-12-05 the owner accepted it for bounded
-   hosted qualification only: one server shard, then one client shard naming the first in `earlier_runs`, together
-   at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). It ran at
-   dc076abd: server shard 0/234 in 81.3 min and client shard 0/9 in 77.8 min, 0 missed, one server timeout; the
-   second run's aggregate gathered the first's report without rerunning it, and the account stays INCOMPLETE. The
-   owner accepted it as infrastructure qualification and authorized nothing further (decisions.md, 2026-12-05). Its
-   timed-out mutant is killed by a direct assertion (27209da0) and the oversized job summary is bounded, the full
-   account kept as an artifact (6398c433, not yet run hosted). Five performance options with their measurements
-   (cold-worker preparation, relinking, cache reuse, the setup constant, within-shard resumption) are X4-14's
-   remains, for the owner's decision; none is needed for bounded execution. Closing PR 241, the owner stopped there:
-   no further shards, full mutation qualification deferred (not passed), and pre-merge mutation made opt-in
-   (6f641f08: an unlabelled pull request skips the incremental jobs; `scripts/mutants/test_policy.py`). Still owed: the measurements X4-15 and X4-34 wait on, the hosted
-   obligation records of X4-16, and X4-1's manifest checked at the final SHA.
-2. Decided 2026-12-05 closing PR 241 (decisions.md): unkeyed sends stay compatible (X4-13), status.json and the
-   register stay separate (X4-18), publication is deferred (X4-26), the reservation architecture is retained
-   (X4-37), and no mutation check becomes mandatory.
-   Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
-   later, and review it by 2027-01-04), and X4-14/X4-35's 39-entry E14 inventory (accepted as reviewed; a changed
-   inventory needs review again; on 2026-12-05 the revised `resume.py` and `incremental.py` entries were approved as
-   members of it). Whether `main` requires the `Mutation Testing (incremental)`
-   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. CodeQL's two critical
-   `rust/unsafe-deserialization` alerts on `params_from_slice` are #237 and #238, open on `main` itself; the pull
-   request's check reports them because it changed that file, not because it introduced them (an earlier note here
-   and the pull request comment called them new). Their paths, types, bounds and dispositions are X4-38; the owner
-   keeps both open, and dismissing either is the maintainer's. Publishing `a2a-protocol-net`, and then server and client, is
-   the maintainer's act: RELEASING.md gives the order.
-3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
-   requirement, each qualified separately.
-4. ENG-07 step 4 (X4-37): accepted by the owner on 2026-12-05: the recoverable reservation protocol in place of a
-   same-database transaction, for the configurations whose recovery prerequisites are enforced and whose behaviour is
-   qualified; no cross-store transaction API. DurableProduction now requires persistent turn claims that serve the
-   reaper, and a CancelTask whose process is killed is finished by another process on SQLite and PostgreSQL 16 (ADR
-   0037 decision 13). Outstanding: PostgreSQL turn claims opened without a task store (`serves_the_reaper()`
-   should answer false; not tested), step 6's call graph and touchpoint count, a mixed-version fleet. Delivery stays
-   at least once; the derived delivery id is not exactly-once delivery.
-5. What each X4 row's `remains` still asks, and the program's packages ready to start
-   (`python3 docs/program/tools/plan_check.py . --next`).
-6. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
-   worked on, one build at a time, and ends with the copy discarded and the checkout unchanged by SHA-256 manifest.
+1. The maintainer's decisions D1 to D8 (decisions.md, the first entry). The release-prep commit, and all
+   that follows it, waits on D1.
+2. Then, on this branch or one from it: the release-prep commit (versions, the CHANGELOG section with its
+   `### Highlights` and `### Breaking Changes`, the provenance manifest last), and hosted CI at its head through a pull request.
+3. Still owed and unchanged by this branch: the measurements X4-15 and X4-34 wait on, X4-16's hosted obligation
+   records, X4-1's manifest at the final SHA, X4-26's proxy enforcement (prepared, not built), X4-37's step 6
+   call graph and a mixed-version fleet, REL-4. Packages ready to start: `python3 docs/program/tools/plan_check.py . --next`.
+4. A hand-applied mutation campaign runs in an isolated copy or a worktree, never in the checkout being worked
+   on, and ends with the checkout unchanged by SHA-256 manifest.
 
 ### Environment facts that still hold
 

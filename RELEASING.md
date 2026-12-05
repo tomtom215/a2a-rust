@@ -39,7 +39,7 @@ them against the registry:
    Publishing token alone is expected not to create the crate (confirm against
    crates.io's documentation before relying on it). The publish job then stops
    at `a2a-protocol-net`, before server, client and sdk, with nothing after it
-   written. One way through, decided by the maintainer: after the package job
+   written. One way through, the maintainer's to choose: after the package job
    has attested the release and before approving the publish job, publish
    `a2a-protocol-net` by hand from a clean checkout of the tag, with the
    toolchain `.github/ci-stable.txt` names (`cargo publish -p a2a-protocol-net

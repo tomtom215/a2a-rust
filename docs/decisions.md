@@ -7,6 +7,41 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 
 ## Waiting on the maintainer
 
+- **The next release, from the release-engineering packet of 2026-12-05 (branch `claude/gallant-johnson-qmwmli`), your
+  calls.** The candidate and its gate matrix are `handoff.md`, *Now*; nothing is tagged, published or changed in settings.
+  Each decision with what it rests on and this session's recommendation:
+  - *D1, the version and what it claims.* STABILITY.md §2 makes a change to which requests or configurations are refused
+    minor-bump material. The *Unreleased* CHANGELOG has one in its first *Changed* entry (DurableProduction refuses
+    claims that are not persistent or do not serve the reaper, X4-37). It has no `### Breaking Changes` heading, which §3.3
+    requires and by which `check_release_tree.py cadence` tells a breaking release from one that is not. Recommended: **0.17.0**, with the
+    release-prep commit classifying each *Changed* entry under that heading with its migration. v0.16.0 was tagged
+    2026-11-19, so a December tag needs no cadence exception. Say unsupported in the notes: a mixed-version fleet of
+    durable writers (X4-37), standalone turn claims under a task store that provides its own (refused), custom stores
+    without the `durability()` and `serves_the_reaper()` declarations, throughput or capacity promises.
+  - *D2, `a2a-protocol-net`'s first publication.* The name is unclaimed on crates.io (read 2026-12-05 22:19 UTC); server
+    and client cannot be published before it. RELEASING.md's prerequisite: you publish it once from a clean checkout of
+    the tag with the pinned toolchain (`cargo publish -p a2a-protocol-net --locked`) and add its trusted publisher, after the
+    package job has attested the release and before approving the `crates-io` environment's job; `release_publish.py` then
+    skips it only if crates.io holds the attested bytes. Net has no SemVer baseline in this release.
+  - *D3, artifact identity.* Implemented as option (a): the job uploads only bytes equal to the attested archive, reads
+    them back, and stops on anything else (REL-2). Feasibility: v0.16.0's registry bytes equal its attested bytes for all
+    four crates, and per-crate packaging equals the workspace packaging for types and net under the pinned toolchain;
+    server, client and sdk cannot be checked that way before net is on crates.io. If a later crate's bytes differ, the
+    job stops with nothing uploaded for it; whether to fix the difference or attest the bytes actually published instead
+    (the packet's option b) is yours.
+  - *D4, protection and authorization (REL-3).* `main` reads unprotected, the one ruleset is disabled, and branch
+    protection, environments and alerts are 403 to the session. Enable proportionate protection or record a compensating
+    control; the session can do neither.
+  - *D5, the SLIMRPC binding.* Recommended: **exclude it from this release.** It waives RUSTSEC-2026-0459 (the 60 days end
+    2027-01-10) and RUSTSEC-2026-0620 (review by 2027-01-04), it is not in `release.yml`, and RELEASING.md publishes it only
+    through `package_binding.py --for-publish`.
+  - *D6, CodeQL #237 and #238.* The per-alert rationale is X4-38's, with the probe that confirms it; dismissal, as false
+    positive, is yours, or keep both open.
+  - *D7, hosted runs.* None was started. C needs CI at its head: a pull request or a `ci.yml` dispatch, which are yours. No
+    mutation run is asked for.
+  - *D8, approval.* After D1 and the release-prep commit: the exact head, the version tuple, the checksum list, the
+    exclusions above and the environment approval, each irreversible step approved on its own.
+
 - **The branch `claude/nifty-gauss-acarbw` (2026-11-11), your calls:** the pull request for its 44 commits is open (merge it when its CI is green); whether the throughput gap to a2a-rs
   and to 0.14.1 (see *Now*) is to be closed before the tag, and which of its leads first; whether `itk.yml` should pin `A2A_ITK_REVISION` as `acts.yml` does (it floats `main`); the SLIMRPC
   binding's and the CLI's publication (review rows X-16, X-17, unchanged). The commits are authored as you with one sign-off, as `dco.yml` requires.
