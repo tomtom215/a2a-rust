@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 344 rows: 80 open, 105 partial, 20 decision, 11 maintainer-action, 6 waiting-upstream, 3 accepted, 118 fixed, 1 stale. The 222 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 345 rows: 80 open, 105 partial, 20 decision, 12 maintainer-action, 6 waiting-upstream, 3 accepted, 118 fixed, 1 stale. The 223 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -140,6 +140,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
 - **release-2026-12-05**
   - `REL-3` (maintainer-action): main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read
   - `REL-4` (open): scripts/live/adopter/01-package.sh packages four crates, without a2a-protocol-net, and clears a 0.16.0 cache path
+  - `REL-5` (maintainer-action): benchmarks.yml pushes generated pages to main with GITHUB_TOKEN, which a PR-only main ruleset (D4) refuses
 - **release-eng**
   - `BL-014` (decision): ci_evidence.py refuses a release when any ci.yml job failed, and Nightly (informational) is continue-on-error on a floating toolchain
   - `BL-015` (open): spec-ledger.json cites CHANGELOG.md by line number, so every release preparation breaks check_spec_ledger.py: cite the heading

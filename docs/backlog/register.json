@@ -696,12 +696,13 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "2058058d",
-   "date": "2026-11-25",
-   "by": "E06 sweep"
+   "commit": "cb7afeba",
+   "date": "2026-12-05",
+   "by": "maintainer's D5; deny.toml, osv-scanner.toml and docs/openssf-best-practices.md read"
   },
-  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time.",
-  "verification": "read-only"
+  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time. Maintainer, 2026-12-05 (D5 of the v0.17.0 decisions): the binding is excluded from v0.17.0's publication. Not published, no advisory waiver broadened, no publication acceptance record, not claimed release-qualified. Kept: the build-time mitigation of RUSTSEC-2026-0620 (build.rs refuses the affected AVX-512 backend; curve25519-dalek pinned =4.1.3) and its regression tests, and the review dates: RUSTSEC-2026-0620 by 2027-01-04 (the binding's deny.toml and osv-scanner.toml), RUSTSEC-2026-0459's 60-day window ending 2027-01-10. Its in-tree SDK requirement and lockfile follow the 0.17.0 workspace, and its CI job and package validation keep running.",
+  "verification": "read-only",
+  "remains": "Open, separately from v0.17.0: the binding's own release qualification (first publication, its declared MSRV) and security qualification (RUSTSEC-2026-0459 and RUSTSEC-2026-0620, each to be fixed upstream or accepted on evidence by the maintainer before `scripts/package_binding.py --for-publish` passes; review by 2027-01-04 and 2027-01-10)."
  },
  {
   "id": "X-17",
@@ -11328,12 +11329,12 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "128a641a",
+   "commit": "cb7afeba",
    "date": "2026-12-05",
-   "by": "cargo tree feature resolution and an uncommitted probe on both HTTP+JSON dispatchers (cargo test -p a2a-protocol-server --features axum --test auth_before_params)"
+   "by": "source reading of params_from_slice, handle_send_inner and RestDispatcher::read_params; the probe and feature resolution of 128a641a"
   },
   "note": "CodeQL rust/unsafe-deserialization alerts #237 (error_response.rs params_from_slice, serde_json::from_slice::<T>) and #238 (the same function, serde_json::from_slice::<serde_json::Value> on the failure path). Both are open on main, first detected '2 weeks ago' as the alert page read on 2026-12-05; the flagged lines are byte-identical on main (f3d2c420) and at a6891a35. The PR's CodeQL check reports them because bca6f593 (R-037) changed that file (rest_error_details moved to error::details), not because the PR introduced them. Paths, read by the maintainer from the alert pages on 2026-12-05 (the session's token cannot read code-scanning): source the /message:stream route (axum_adapter.rs, Router::new().route), TimedBody in handle_stream_message, handle_send_inner's body: Bytes, &body into params_from_slice, sink line 62 (#237) or line 67 (#238). Each alert names two sources; the second was not pasted. handle_send_inner has two callers, handle_send_message and handle_stream_message, so it is presumably /message:send (not read). Types (read from source): T is always MessageSendParams (params_from_slice has one caller). Reachable: Message (MessageId, ContextId, TaskId newtypes and MessageRole, all derived), Part (hand-written Deserialize: matches field names, refuses duplicates, reads String and serde_json::Value, nothing else), SendMessageConfiguration, TaskPushNotificationConfig and AuthenticationInfo (derived), String, u32, bool, Vec, serde_json::Value. No trait objects or type-tagged polymorphism: Cargo.lock names no typetag, erased-serde or serde_flexitos. No serde_json feature lifts its recursion limit (no unbounded_depth in any Cargo.toml). Bounds (VALIDATED 2026-12-05 by a probe on the real axum router, run and then removed so the reviewed inventory is unchanged): with max_request_body_size 64 KiB, a 71774-byte body on /message:send and /message:stream is answered 413 before the sink; arrays nested 126 to 20000 deep inside metadata (three enclosing levels) are answered 400 'recursion limit exceeded' with no panic; nested 100 deep the body parses and validate_send_params refuses it ('message metadata must be a JSON object'). Default cap 4 MiB (DispatchConfig::default), with body_read_timeout via TimedBody. Validation boundary: the parse runs before admission; an unreadable body is answered through admission (401/403 without a credential: axum_malformed_request_is_refused_401_without_credential), a readable one is validated by validate_send_params inside on_send_message. So an unauthenticated caller can make the server parse up to the cap at depth at most 128 into the typed values above, at most twice per request (#238 re-reads the body as a Value only when the first parse failed on its shape).",
-  "remains": "Dispositions, the session's, for the maintainer: #237: not CWE-502 as described (no type chosen by the input, no code run by deserializing); the residual is resource use, bounded by the body cap, the read timeout and serde_json's depth limit 128. #238: the same, plus a second parse of an already-bounded body on the failure path only. No source change is needed for this PR (it introduced neither alert and does not change the flagged lines). Owner, 2026-12-05: keep both open; no query disabling, no suppression annotations, no parsing change for a green check. Dismissing either is the maintainer's. Second source, 2026-12-05, from the source: params_from_slice is crate-private (pub(crate) use in dispatch/rest/mod.rs) with one caller, handle_send_inner (axum_adapter.rs), whose only callers are handle_send_message (POST /message:send) and handle_stream_message (POST /message:stream), both taking the body through TimedBody and both parsing MessageSendParams; the bounds probe above covered both routes. So each alert's second source can only be /message:send, and the analysis above holds for it. That the alert pages name it is not read (code-scanning is 403 to the session's token). Not done: the probe is not a committed test (adding one would change the reviewed 39-entry mutation inventory). Owner, 2026-12-05 (closing PR 241): complete the second-path inspection; if it confirms the analysis, a false-positive dismissal rationale per alert for the owner's approval. Dismissal is the maintainer's act. Session, 2026-12-05 (release campaign), the inspection completed: serde_json 1.0.154's depth limit is in force (no disable_recursion_limit in the workspace; `cargo tree -e features -i serde_json` for the server with all features resolves default, float_roundtrip, raw_value and std, not unbounded_depth). An uncommitted probe on RestDispatcher and the axum router, POST /message:send with arrays nested in metadata: no credential, 401 at every depth; the right one, nesting 100 accepted, 126 and over (128 with the enclosing objects) 400 INVALID_ARGUMENT \"recursion limit exceeded\", a 200,090-byte body nested 100,000 deep the same 400, and the server answered the next request 200. This confirms the analysis above. Proposed rationale per alert, for the maintainer (dismissal, as \"false positive\", is the maintainer's act): #237: the input selects no type (the target is the fixed MessageSendParams) and deserializing runs no code chosen by the input; size is capped by the body limit, time by TimedBody, depth by serde_json's limit of 128. #238: the same bounds; the second parse into Value runs only on a body the first already read as well-formed JSON of the wrong shape, within the same bounds.",
+  "remains": "Maintainer, 2026-12-05 (D6 of the v0.17.0 decisions): keep #237 and #238 open; the maintainer inspects both alert paths. No query disabling, no suppression, no dismissal, no parsing change to silence CodeQL. G08 stays unresolved until the security evidence and the maintainer's dispositions are complete. What the session established (source read at cb7afeba unless said): params_from_slice (dispatch/rest/error_response.rs) is compiled only with the `axum` feature and is called only by handle_send_inner (dispatch/axum_adapter.rs), which serves two send endpoints of the axum dispatcher: POST /message:send (handle_send_message) and POST /message:stream (handle_stream_message), both reading the body through TimedBody into MessageSendParams. The other HTTP+JSON dispatcher, RestDispatcher, does not call it: read_params reads the body with read_body_limited and parses it into a serde_json::Value (body_params) before params_from_value. The deep-nesting probe (uncommitted; cargo test -p a2a-protocol-server --features axum --test auth_before_params, at 128a641a) sent POST /message:send to each dispatcher: no credential, 401 at every depth; with one, nesting 100 accepted, 126 and over 400 INVALID_ARGUMENT \"recursion limit exceeded\", a 200,090-byte body nested 100,000 deep the same 400, and the next request 200. So it exercised params_from_slice through axum's /message:send only; RestDispatcher's answer is a different parse path; axum's /message:stream reaches the same function with the same body handling and was not probed. serde_json's depth limit (128) is in force: no disable_recursion_limit in the workspace, and the server's all-features resolution of serde_json 1.0.154 has no unbounded_depth. Bounds, stated as far as they go: size by the request-body cap; depth by serde_json's limit. TimedBody and body_read_timeout bound how long the body takes to arrive, not the CPU time of the synchronous deserialization after it has arrived; that time is bounded only through the size and depth limits, and was not measured. #237: the target type is the fixed MessageSendParams, chosen by the code, not the input, and deserializing it runs no code the input selects; the residual is resource use within the bounds above. #238: the fallback parse into a Value runs after the typed parse ended with a Data (wrong shape) error. serde_json reports that error where it meets the mismatch, which may come before the end of the document, so it does not establish that the whole input is well-formed JSON: the rest may still hold invalid syntax, and the fallback then answers not_json. It parses the same bounded input again, once, on that failure path only, under the same size and depth limits. params_from_slice's doc comment says \"well-formed JSON of the wrong shape is read again\", the same imprecision; recorded here, not edited, because the file carries both alerts and the comment changes no behaviour. That the alert pages name these paths is not read: code scanning is 403 to the session's token. Earlier text of this row said the probe covered both routes, that the fallback runs only on well-formed JSON and that TimedBody bounds time; each is withdrawn above.",
   "verification": "executed"
  },
  {
@@ -11453,12 +11454,12 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "8b6cfe15",
+   "commit": "cb7afeba",
    "date": "2026-12-05",
-   "by": "release packet of 2026-12-05, Phase 0 and 1: source reading, crates.io read over its API, release_publish.py --self-test"
+   "by": "rulesets and rules/branches/main read through the API; the D4 proposal"
   },
   "note": "Read over REST on 2026-12-05: GET branches/main says protected false; the only ruleset, protect-main (13934282), is disabled, holds only deletion and non_fast_forward, targets ~DEFAULT_BRANCH and refs/heads/v*, has no bypass actors and no tag rule. GET branches/main/protection, environments and code-scanning alerts answered 403 to the session, so the crates-io environment's required reviewers and any organisation-level rule are unknown, not absent. release.yml's validate job requires a signed tag on main, which a tag ruleset would complement (decisions.md, 'A `v*` tag ruleset').",
-  "remains": "The maintainer reads the live settings and either enables proportionate protection (no mandatory mutation check, per the 2026-12-05 decision; github-actions needs a bypass for the benchmark bot's push to main) or records a compensating control. A session cannot read or change them.",
+  "remains": "The maintainer applies the settings proposed under D4 in docs/decisions.md (Waiting on the maintainer): protect-main active with pull requests (merge commits only) and the named non-mutation checks, a v* tag ruleset with the admin role as the only bypass, and the crates-io environment's reviewer, tag policy and no admin bypass; or records a compensating control. No bypass for github-actions: the benchmark push is REL-5. Read 2026-12-05: protect-main (id 13934282) disabled, deletion and non_fast_forward only, no bypass actors; main has no effective rule; environments, collaborators and branch protection are 403 to the session. A session cannot change them.",
   "verification": "read-only"
  },
  {
@@ -11486,8 +11487,37 @@
    "date": "2026-12-05",
    "by": "source reading"
   },
-  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker).",
+  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker). Maintainer, 2026-12-05 (v0.17.0 decisions): \"REL-4 remains a non-blocking backlog item unless evidence shows its adopter script is required for an actual release gate.\" None does: no release.yml or ci.yml step and no RELEASING.md step runs it.",
   "remains": "Add a2a-protocol-net to CRATES in dependency order and derive the version from the workspace instead of 0.16.0; then run it once.",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-5",
+  "aliases": [],
+  "title": "benchmarks.yml pushes generated pages to main with GITHUB_TOKEN, which a PR-only main ruleset (D4) refuses",
+  "area": "release-2026-12-05",
+  "severity_source": "release decisions of 2026-12-05 (D4)",
+  "status": "maintainer-action",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": ".github/workflows/benchmarks.yml",
+    "anchor": "Push benchmark results"
+   }
+  ],
+  "sources": [
+   "docs/decisions.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "cb7afeba",
+   "date": "2026-12-05",
+   "by": "source reading of benchmarks.yml; the ruleset read through the API"
+  },
+  "note": "The bench job commits book/src/reference/benchmarks.md and benchmark-dashboard.html and runs `git push` to main with GITHUB_TOKEN (contents: write) after its own DCO check. It pushes only when the in-tree version has its tag, so it writes nothing from a release's version bump until the tag: a freeze during every release candidate. The D4 proposal (docs/decisions.md, Waiting on the maintainer) requires pull requests on main with no bypass for github-actions, whose bypass every workflow with contents: write would share.",
+  "remains": "The maintainer's choice, before the first benchmark run after v0.17.0 is tagged (that push will be refused and the job will fail): a deploy key as the ruleset's only bypass actor, held in an environment limited to main and used by that one push step; or publishing the pages without a commit to main. Not a release gate.",
   "verification": "read-only"
  }
 ]
