@@ -1642,7 +1642,19 @@ jobs:
 
       - name: Run incremental mutation testing
         id: mutants
+        # Incremental compilation for the mutant builds (X4-14, 2026-12-05).
+        # Swatinem/rust-cache sets CARGO_INCREMENTAL=0 for the job, so each
+        # viable server mutant rebuilt the library and its 236 test binaries
+        # from scratch: in pilot run 47420234598 its builds took 756 s median,
+        # 70% of the shard's job-seconds. Measured locally (4 cores), one
+        # viable server mutant's rebuild with this job's build command: 145.5 s
+        # without, 78.1 s with; an unviable one: 46.5 s and 9.3 s; client 36.1 s
+        # and 17.4 s; types 9.0 s and 3.7 s. Each build directory's target grows
+        # from 8 to 13 GB (server); four fit the runner's ~109 GB free. It
+        # changes how fast a mutant builds, not what is built or tested. Set in
+        # the script, where it overrides the value rust-cache wrote to GITHUB_ENV.
         run: |
+          export CARGO_INCREMENTAL=1
           # The manifest's selection for this shard (R-035): its selection
           # diff, `-p`, `--no-config`, `--all-features`, `--shard K/N` and
           # `--sharding round-robin`, as the step above confirmed.

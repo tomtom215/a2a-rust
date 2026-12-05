@@ -53,15 +53,37 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-# Mutants a shard of each crate is given, from measured cost: a server mutant
-# runs the server and Postgres suites, ~194 s of test time each, ~49 s of a
-# shard at --jobs 4 (run 39288567688's slowest shard, see mutants.yml), so
-# 100 is ~80 minutes inside the shard job's 180; the other crates' suites run
-# in seconds. MAX_SHARDS bounds the fan-out; past it a shard takes more.
-PER_SHARD = {"a2a-protocol-server": 100}
-PER_SHARD_DEFAULT = 300
-MAX_SHARDS = {"a2a-protocol-server": 60}
-MAX_SHARDS_DEFAULT = 4
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from allowance import SHARD_MINUTES  # noqa: E402  (the shard job's timeout, checked against mutants.yml)
+
+# Shard sizing (X4-14; owner, 2026-12-05). A shard is given as many mutants as
+# its expected duration allows, and never more. Until then a fan-out cap
+# (60 server shards) overrode the per-shard target (100), so 12,348 server
+# mutants made shards of ~206, and pilot run 47420234598's server shard 0 was
+# cancelled at the 180-minute timeout with 110 of its 206 graded.
+#
+# COST_SECONDS: job-seconds per mutant, cargo-mutants' build and test phases
+# summed over its --jobs. Measured hosted where a pilot ran (run 47418501886,
+# net, 105 mutants: 5.5; run 47420234598, server, 110 mutants: 346.7, without
+# incremental compilation). Client and types are estimates: their local build
+# and test times scaled as the server's local ones (145.5 s rebuild, 288 s
+# suite) relate to its hosted 346.7, so replace them with a hosted figure once
+# one exists. A crate not listed is sized as the costliest. OVERHEAD_SECONDS is
+# the server shard's measured set-up and baseline (151 s + 559 s, rounded up).
+# The budget is half the timeout, so a shard twice as slow as planned still
+# finishes; incremental compilation (mutants.yml) is expected to make it
+# faster, not counted here until it is measured hosted.
+JOBS = 4  # the shard step's --jobs
+BUDGET_SECONDS = SHARD_MINUTES * 60 // 2
+OVERHEAD_SECONDS = 720
+COST_SECONDS = {"a2a-protocol-server": 347, "a2a-protocol-net": 6, "a2a-protocol-client": 80,
+                "a2a-protocol-types": 18}
+
+
+def per_shard(crate: str) -> int:
+    """The most mutants of `crate` one shard is given."""
+    cost = COST_SECONDS.get(crate, max(COST_SECONDS.values()))
+    return max(1, (BUDGET_SECONDS - OVERHEAD_SECONDS) * JOBS // cost)
 
 
 def _key(m: dict) -> tuple:
@@ -96,8 +118,8 @@ def plan(listings: dict[str, list[dict]]) -> tuple[list[dict], dict[str, str]]:
             expected[ident] = crate
         if not mutants:
             continue
-        per = PER_SHARD.get(crate, PER_SHARD_DEFAULT)
-        of = min(math.ceil(len(mutants) / per), MAX_SHARDS.get(crate, MAX_SHARDS_DEFAULT))
+        # Dealt round-robin, a shard holds at most ceil(n / of) <= per_shard.
+        of = math.ceil(len(mutants) / per_shard(crate))
         include += [{"crate": crate, "shard": k, "of": of} for k in range(of)]
     return include, expected
 
@@ -257,13 +279,24 @@ def self_test() -> int:
     include, expected = plan({"a2a-protocol-server": server, "a2a-protocol-client": client,
                               "a2a-protocol-types": []})
     shards = Counter(i["crate"] for i in include)
-    if shards != {"a2a-protocol-server": 3, "a2a-protocol-client": 1} or len(expected) != 251:
+    if shards != {"a2a-protocol-server": 5, "a2a-protocol-client": 1} or len(expected) != 251:
         failures.append(f"plan: {shards}, {len(expected)} expected")
     if plan({"a2a-protocol-types": []}) != ([], {}):
         failures.append("an empty diff plans shards")
-    big, _ = plan({"a2a-protocol-server": [_mutant("s.rs", n) for n in range(100 * 60 + 1)]})
-    if len(big) != 60:
-        failures.append(f"the server fan-out is not bounded: {len(big)}")
+    if (per_shard("a2a-protocol-server"), per_shard("an-unlisted-crate")) != (53, 53):
+        failures.append(f"server and unlisted crates sized at {per_shard('a2a-protocol-server')} and "
+                        f"{per_shard('an-unlisted-crate')}, not 53 (the costliest measured)")
+    # The pilot's selection, 12,348 server mutants (run 47420234598): no shard
+    # is given more than fits its budget, whatever the fan-out.
+    big, _ = plan({"a2a-protocol-server": [_mutant("s.rs", n) for n in range(12348)]})
+    if math.ceil(12348 / len(big)) > per_shard("a2a-protocol-server"):
+        failures.append(f"a shard is given {math.ceil(12348 / len(big))} server mutants, over the "
+                        f"{per_shard('a2a-protocol-server')} that fit its budget")
+    for crate, cost in COST_SECONDS.items():
+        if OVERHEAD_SECONDS + per_shard(crate) * cost / JOBS > BUDGET_SECONDS:
+            failures.append(f"a full {crate} shard is planned past its budget")
+    if BUDGET_SECONDS * 2 != SHARD_MINUTES * 60:
+        failures.append("the budget is not half the shard job's timeout")
     if len(set(identities([_mutant("s.rs", 1), _mutant("s.rs", 9)]))) != 2:
         failures.append("two mutants of one function share an identity")
     if identities([_mutant("s.rs", 1)]) == identities([_mutant("s.rs", 1, fn="g")]):
@@ -388,7 +421,7 @@ def self_test() -> int:
             failures.append(f"{what}: wanted {'nothing' if want is None else want!r}, got {got}")
     for f in failures:
         print(f"incremental self-test FAIL: {f}")
-    total = len(cases) + 7
+    total = len(cases) + 10
     print(f"incremental self-test: {total - len(failures)} of {total} passed")
     return 1 if failures else 0
 

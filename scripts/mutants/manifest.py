@@ -216,7 +216,9 @@ def seal(out: Path) -> int:
     for crate, mutants in sorted(listings.items()):
         ids = incremental.identities(mutants)
         of = next((i["of"] for i in include if i["crate"] == crate), 0)
+        # What the shards were sized by (incremental.per_shard), sealed with them.
         selection[crate] = {"args": selection_args(Path(""), crate), "mutants": len(ids), "of": of,
+                            "per_shard": incremental.per_shard(crate),
                             "shards": {str(k): ids[k::of] for k in range(of)}}
     (out / "matrix.json").write_text(json.dumps({"include": include}), encoding="utf-8")
     (out / "expected.json").write_text(json.dumps(expected, indent=1, sort_keys=True), encoding="utf-8")
