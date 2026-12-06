@@ -19,113 +19,85 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-12-05: branch `claude/compassionate-archimedes-y6uwwt`, the outside review of 2026-12-03 (findings R-001 to
-R-037) and the owner's decisions of 2026-12-03 on it worked through to a qualified checkpoint. Not complete, not
-merged, nothing published.** Start at [`CLAUDE.md`](../CLAUDE.md), then [`program/README.md`](program/README.md) §6.
-Where each finding stands is register row `X4-N` for R-0*N*: `python3 scripts/check_backlog.py --show X4-N`. Each row
-keeps the finding's failure text (`scope`) and acceptance text (`acceptance`), its commits, and in `remains` what its
-acceptance still asks. Not this file. What is kept where is
-[`program/evidence/13-assurance-authorities.md`](program/evidence/13-assurance-authorities.md).
+**2026-12-06: branch `claude/gallant-johnson-qmwmli` carries the prepared, unpublished 0.17.0 candidate, in pull request
+244. Merge, tag and publication are not authorized (D8, reaffirmed 2026-12-06).** PR 241 merged at `96513cbf` (H); `main`
+is `8b6cfe15`, a benchmark-bot commit over H, and this branch contains it (`git merge-base --is-ancestor origin/main
+HEAD`). The maintainer decided D1 to D8 on 2026-12-05 and gave the final convergence decisions on 2026-12-06, both quoted
+in [`decisions.md`](decisions.md#decisions-the-maintainer-made); what waits on the maintainer is *Waiting on the
+maintainer* there. Start at [`CLAUDE.md`](../CLAUDE.md). The packet's rows are `REL-1` to `REL-7` and the `X4-N` rows
+they cite: `python3 scripts/check_backlog.py --show ID`.
 
-- **Done since 2026-12-03, each commit's message carrying its failing-first evidence and mutants:**
-  - leases fenced by claim-store identity, not by a table's existence (X4-32);
-  - cancel admission qualified at the interceptor boundary (X4-11);
-  - a hard push-outbox quota per tenant and in total, refused not dropped, read from trigger-kept counts; a recording
-    that could never fit is refused for good and fails its task under DurableProduction (X4-4, ADR 0058). The
-    in-memory outbox was measured: about 15 times a row's counted bytes resident, and admission growing with its
-    backlog; owed, in the row;
-  - a killed processor's obligations recovered by another process (X4-5);
-  - idempotency keys bound to an immutable request fingerprint that includes the authorization scope, checked at
-    replay and at claim, on SQLite and PostgreSQL (X4-13);
-  - scope exceptions bound to the exact head, base, diff and plan (X4-35); a plan over the hosted allowance runs as
-    separately authorized parts, gathered and accounted as one plan (X4-14, X4-35; built, not run hosted);
-  - every ending written outside a turn reserved before its write, through one step, `Ending` (ENG-07 step 4,
-    X4-37); a claim-free cancel of a task stored `working` now leaves that reservation for the outbox worker
-    instead of withdrawing it, since a stored status is not evidence that a turn runs (tested on the in-memory,
-    SQLite and PostgreSQL stores with two replicas); the background processor's own endings told through the same
-    step, and, with no outbox, an ending whose log append fails still sent to its webhooks (ADR 0037 decision 12);
-  - DurableProduction refuses a handler without turn claims, or with claims that are not persistent or do not
-    serve the reaper, the prerequisites of the recovery the profile claims; a CancelTask killed with SIGKILL at each
-    point of its ending is finished by another process (X4-37, ADR 0037 decision 13);
-  - a dispatch of one shard unpacks its lone report flat, which the aggregate gathered as none (seen in hosted pilot
-    run 47418501886); `resume.py` now takes it, with zero-, one- and several-report self-test cases (X4-14); and a
-    hosted shard's coloured build logs, which made the account refuse every unviable mutant, are read as text;
-  - the handler in no module cycle with what it uses (ENG-07 step 6, X4-37), with no public API change
-    (`cargo-semver-checks`), the SLIMRPC binding built and tested against it, and access to the handler's fields
-    from outside it reviewed by compilation (E11);
-  - the SLIMRPC binding's manifest pinned to the one `curve25519-dalek` its RUSTSEC-2026-0620 guard mirrors, so a
-    dependent's own resolution is held as the lockfile holds the repository's; the maintainer's temporary
-    RUSTSEC-2026-0620 exception in the binding's `deny.toml` and `osv-scanner.toml`, review by 2027-01-04, held to the
-    pin and the guard by a test (X4-26);
-  - the macOS failure at 27d29250 fixed at its cause: the proxy tests ran real sockets under tokio's auto-advancing
-    paused clock; they run on real time now, and the negative control proves the request reached the executor and
-    the proxy cut an idle connection, on both bindings (8351c0e0);
-  - the gate prover's aggregate-step fixture pinned to the run id its reports name, with a mismatched-run case;
-  - the failures of PR 241's hosted CI at 6982f4f6 that were this branch's, each fixed from its job's log (commit
-    0e5e0045; one comment on the PR lists them all);
-  - soak and third-party-peer obligations verified from what the jobs ran (X4-16);
-  - frozen evidence held to its digests, and one place for each kind of state (X4-18);
-  - the five-crate publication order, with packaging, features, SemVer and advisories checked (X4-26).
-- **Verification of record:** the default-tier preflight whose sealed record names the pushed head, and that head's
-  evidence manifest (merge base, diff, status, gates). Both are in the pull request's description. Per change: the
-  commit messages.
-- **Not verified here:**
-  - hosted CI after df1f63e2 is the pull request's to show. At df1f63e2, 86 check runs: 76 success, 7 skipped and
-    3 failure, CodeQL (X4-38, open on main) and the two mutation checks (fail closed: no authorized shards, since
-    made opt-in by 6f641f08); every test leg passed, macOS included;
-  - the PostgreSQL and SQLite CI legs as CI runs them (their suites were run locally per change, as the commits say);
-  - hosted soak and third-party-peer records (X4-16);
-  - the live-model and readiness-bar tests;
-  - PostgreSQL other than 16;
-  - a mixed-version fleet.
-- **The commits' authorship:** each carries the maintainer as author and one `Signed-off-by`, added by
-  `scripts/commit.sh` under the maintainer's rule in `CLAUDE.md`. They are not cryptographically signed. That a
-  sign-off certifies the change is the maintainer's to confirm; the DCO format check is not that certification.
+- **Done on this branch, each commit's message carrying its evidence:**
+  - `release.yml` publishes only the attested bytes (REL-2, D3, accepted 2026-12-06): `scripts/release_publish.py`
+    checks the five archives as a set (`scripts/release_archive.py`), sends each attested archive's own bytes through
+    crates.io's documented upload request with no `cargo publish`, reads the registry before and after, and refuses
+    altered bytes, wrong metadata, an unreadable or unknown registry answer, a yanked version and another version;
+  - the five published crates named throughout (REL-1); standalone PostgreSQL turn claims qualified (X4-37); X4-38's
+    record corrected per D6, both CodeQL alerts left open;
+  - 0.17.0 prepared (D1), with the release notes corrected per the 2026-12-06 decision (webhook delivery at least once
+    under one delivery id given the persistent stores, best effort outside them; 0.17 keys fingerprinted and 0.16 keys
+    not; the RustSec floors scoped to the dependency graphs `check_advisory_floors.py` verifies). The dates stay
+    2026-12-05 (the maintainer's choice);
+  - the offline 0.16-to-0.17 upgrade rehearsed once with the 0.16.0 crates from crates.io (G07): what it covered and
+    did not is the last paragraph of *Upgrade from 0.16 to 0.17* in `book/src/deployment/operations.md`;
+  - X4-16 records the obligation identity mismatch (G10) without changing either script;
+  - the dependency qualification of 2026-12-06 (REL-6, cutoff 2026-12-06T11:58:41Z): `hyper`, `h2`, `http` and `rustls`
+    updated in the four lockfiles that hold them; `cargo-deny-action` 2.1.5, `setup-node` 7.2.0 and Grafana 13.3.2;
+    the rand and hashbrown floor changes rejected, the anyhow floor kept, the rest deferred with a reason each; the
+    PostgreSQL 18 failure on `7d4581ac` fixed (REL-7, a test's database name).
+- **Since H, library source changes by two doc-comment version strings and two tests**
+  (`git diff 96513cbf..HEAD -- ':(glob)crates/*/src/**'`); manifests change by version only, lockfiles by version and
+  REL-6's four network crates.
+
+Hosted results below are those of the pull request's runs at `1ded4c22` (C); the branch's last commit is the candidate,
+and its own runs are in the pull request's checks.
+
+| Gate | Status | Evidence | Open, and whose |
+|---|---|---|---|
+| G00 baseline | PASS | H, R (`v0.16.0`, `334fa45c`), `main` `8b6cfe15` contained in the candidate | none |
+| G01 build | PASS hosted at C | `ci.yml` run 47587337828: every required job succeeded, the informational nightly skipped | the candidate's own run |
+| G02 provenance | the manifest is the branch's last commit | `python3 scripts/check_provenance_manifest.py <that commit>` | re-checked at the tagged commit by `release.yml` |
+| G03 protocol | PASS hosted at C | Official TCK 47587337804 (graded MUSTs at the floor, no failing pair), TCK 47587337827, ACTS 47587337937, ITK current-mount 47587337812. The full run's ungraded MUSTs, read from that run's report, are those `tck/untested-musts.toml` maps and those `official-tck-findings.md` §27 accounts for; the map is unchanged. The ITK `python_v10` baseline job is manual-only and was not run | none |
+| G04 transport | CI PASS; semantic criteria partly evidenced | the CI legs; X4-38's probe (body cap, read timeout, depth 128). Residuals X4-2, X4-3, X4-6, X4-19, X4-30 are `partial`; no independent runtime proof | X4 follow-up; the alerts are G08 |
+| G05 identity | CI PASS; semantic criteria partly evidenced | keyed replay, conflict and legacy keys on SQLite and PostgreSQL (`tests/idempotency_fingerprint.rs`) and in the G07 rehearsal; unkeyed sends answered as before (X4-13, 2026-12-05). Delegation residuals X4-7 and X4-12 are `partial` | X4 follow-up |
+| G06 durable | CI PASS; semantic criteria partly evidenced | PostgreSQL 16, 18 and 19 legs, X4-37's refusal test on each; the SQLite legs; best effort stated separately in the CHANGELOG. Crash coverage at every cut point is not complete (X4-37 `partial`, steps 4 and 6) | X4 follow-up |
+| G07 fleet | offline upgrade REHEARSED once; mixed versions EXCLUDED (D1) | SQLite and PostgreSQL 16, plain stores with tasks shared across callers; its record is in the pull request | tenant-aware and encrypted stores, isolated callers' leases, halt stores and audit chains not rehearsed |
+| G08 security | UNRESOLVED (D6, 2026-12-06) | advisory floors and the SLIMRPC mitigation kept; CodeQL #237/#238 open | the maintainer |
+| G09 SLIM | EXCLUDED (D5) | binding unpublished; RUSTSEC-2026-0620 pin and tests kept; reviews 2027-01-04 and 2027-01-10 | X-16 |
+| G10 operational | VERIFIED for the synthetic merge `5f9d236f` only | soak 47587337830 and third-party peer 47587337827 through `check_obligations.py`; the head reads INCOMPLETE by X4-16's identity mismatch | VERIFIED against the real merge commit on `main` before the tag |
+| G11 package | five archives PASS at C; consumer resolution PASS locally | `cargo package --locked`, the set check and `check_release_tree.py vcs` at C; an external consumer resolved all five from the unpacked archives by Cargo `[patch]` and the rest fresh from crates.io, built and ran. Registry resolution is impossible before publication (0.17.0 is unpublished and `a2a-protocol-net` does not exist) | the tag-built archives' checksums before net's publication; clean crates.io consumer builds after publication |
+| G12 workflow | proposal prepared | decisions.md, *Waiting on the maintainer*; nothing applied (D4); the CLI binaries and the GHCR image excluded | the maintainer (settings, the two variables, REL-3, REL-5) |
+| G13 documents | PASS locally | `check_release_tree.py` at the candidate | none |
+| G14 mutation | DEFERRED | the maintainer's D7 | none |
+| G15 approval | NOT RUN | | D8 |
+| G16 post-publication | NOT RUN | | after publication |
+
+- **Not verified here:** `cargo semver-checks` locally (not installed; succeeded hosted at C; `cargo deny` 0.22.3 was
+  run locally for REL-6); the live
+  repository settings, the `crates-io` environment and the CodeQL alert pages (403); a real crates.io upload (forbidden
+  by D3); the tag-built archives (they will differ from C's local ones, whose checksums are reference only).
+- **Seen while resolving a consumer:** a fresh resolution takes `rustls` 0.23.48, which deprecates
+  `rustls::crypto::ring::default_provider` (used in `a2a-protocol-net` and in `a2a-protocol-server`'s TLS); the workspace
+  lock holds 0.23.47. A deprecation warning, not an error; visible there only because the archives were patched in as
+  paths. Deferred (REL-6).
+- **The commits' authorship:** the maintainer as author with one `Signed-off-by`, by `scripts/commit.sh` under the rule
+  in `CLAUDE.md`; not cryptographically signed. The certification is the maintainer's.
 
 ### First, next
 
-1. The hosted mutation pilot at 70dc2e16 ran and concluded INCOMPLETE (X4-14 has its runs, cost and outcomes; the
-   evidence is that head's only). Its server shards of about 206 mutants could not finish in the 180-minute timeout;
-   since dac8a28e each crate's shards are sized from its measured cost to half that timeout, and mutants build
-   incrementally. The revised plan was reproduced planning-only; on 2026-12-05 the owner accepted it for bounded
-   hosted qualification only: one server shard, then one client shard naming the first in `earlier_runs`, together
-   at most six runner-hours, no retries, at a frozen head. The full plan is not authorized (X4-14). It ran at
-   dc076abd: server shard 0/234 in 81.3 min and client shard 0/9 in 77.8 min, 0 missed, one server timeout; the
-   second run's aggregate gathered the first's report without rerunning it, and the account stays INCOMPLETE. The
-   owner accepted it as infrastructure qualification and authorized nothing further (decisions.md, 2026-12-05). Its
-   timed-out mutant is killed by a direct assertion (27209da0) and the oversized job summary is bounded, the full
-   account kept as an artifact (6398c433, not yet run hosted). Five performance options with their measurements
-   (cold-worker preparation, relinking, cache reuse, the setup constant, within-shard resumption) are X4-14's
-   remains, for the owner's decision; none is needed for bounded execution. Closing PR 241, the owner stopped there:
-   no further shards, full mutation qualification deferred (not passed), and pre-merge mutation made opt-in
-   (6f641f08: an unlabelled pull request skips the incremental jobs; `scripts/mutants/test_policy.py`). Still owed: the measurements X4-15 and X4-34 wait on, the hosted
-   obligation records of X4-16, and X4-1's manifest checked at the final SHA.
-2. Decided 2026-12-05 closing PR 241 (decisions.md): unkeyed sends stay compatible (X4-13), status.json and the
-   register stay separate (X4-18), publication is deferred (X4-26), the reservation architecture is retained
-   (X4-37), and no mutation check becomes mandatory.
-   Decided 2026-12-04: X4-26's exception (added; remove it when the SLIM chain reaches `curve25519-dalek` 5.1.0 or
-   later, and review it by 2027-01-04), and X4-14/X4-35's 39-entry E14 inventory (accepted as reviewed; a changed
-   inventory needs review again; on 2026-12-05 the revised `resume.py` and `incremental.py` entries were approved as
-   members of it). Whether `main` requires the `Mutation Testing (incremental)`
-   check is a settings decision: read over REST on 2026-12-04, nothing on `main` is required. CodeQL's two critical
-   `rust/unsafe-deserialization` alerts on `params_from_slice` are #237 and #238, open on `main` itself; the pull
-   request's check reports them because it changed that file, not because it introduced them (an earlier note here
-   and the pull request comment called them new). Their paths, types, bounds and dispositions are X4-38; the owner
-   keeps both open, and dismissing either is the maintainer's. Publishing `a2a-protocol-net`, and then server and client, is
-   the maintainer's act: RELEASING.md gives the order.
-3. Prepared, not built (X4-26): strict-profile destination enforcement through a proxy, or a trusted-proxy
-   requirement, each qualified separately.
-4. ENG-07 step 4 (X4-37): accepted by the owner on 2026-12-05: the recoverable reservation protocol in place of a
-   same-database transaction, for the configurations whose recovery prerequisites are enforced and whose behaviour is
-   qualified; no cross-store transaction API. DurableProduction now requires persistent turn claims that serve the
-   reaper, and a CancelTask whose process is killed is finished by another process on SQLite and PostgreSQL 16 (ADR
-   0037 decision 13). Outstanding: PostgreSQL turn claims opened without a task store (`serves_the_reaper()`
-   should answer false; not tested), step 6's call graph and touchpoint count, a mixed-version fleet. Delivery stays
-   at least once; the derived delivery id is not exactly-once delivery.
-5. What each X4 row's `remains` still asks, and the program's packages ready to start
-   (`python3 docs/program/tools/plan_check.py . --next`).
-6. A hand-applied mutation campaign runs in an isolated copy or a worktree of the tree, never in the checkout being
-   worked on, one build at a time, and ends with the copy discarded and the checkout unchanged by SHA-256 manifest.
+1. Reconcile the candidate's own hosted runs in the pull request: the first genuine cause of a failure before any retry.
+2. With the maintainer's confirmation of the protection and security dispositions, present the candidate for merge
+   approval; integration is a merge commit only.
+3. After the maintainer merges: reconcile the real merge commit on `main`, its tree and its hosted results; run
+   `check_obligations.py fetch` and `verify` against it for both obligations (G10 VERIFIED before the tag). Before asking
+   for tag approval: the provenance manifest, the signer configuration, registry availability, the release controls and
+   the two variables. After the tag: the tag-built archives' identities and checksums before net's first publication.
+4. Still owed and unchanged by this branch: the measurements X4-15 and X4-34 wait on, X4-1's manifest at the final SHA,
+   X4-26's proxy enforcement (prepared, not built), X4-37's step 6 call graph, REL-4 and REL-5 (follow-up), the
+   recorder's pull-request identity (X4-16, after 0.17.0). Packages ready to start:
+   `python3 docs/program/tools/plan_check.py . --next`.
+5. A hand-applied mutation campaign runs in an isolated copy or a worktree, never in the checkout being worked on, and
+   ends with the checkout unchanged by SHA-256 manifest.
 
 ### Environment facts that still hold
 

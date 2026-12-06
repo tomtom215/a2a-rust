@@ -3,7 +3,7 @@
 
 # Crates
 
-The a2a-rust SDK is split into four published crates with clear dependency boundaries (a fifth, `a2a-protocol-discovery`, is not published).
+The a2a-rust SDK is split into published crates with clear dependency boundaries (`a2a-protocol-discovery`, also in this directory, is not published).
 Use the umbrella crate (`a2a-protocol-sdk`) for full applications, or depend
 on individual crates when you only need a subset.
 
@@ -12,8 +12,10 @@ on individual crates when you only need a subset.
 ```text
 a2a-protocol-sdk            ← umbrella re-export + prelude
   ├── a2a-protocol-server    ← server framework (agents)
+  │     ├── a2a-protocol-net
   │     └── a2a-protocol-types
   ├── a2a-protocol-client    ← HTTP client (orchestrators)
+  │     ├── a2a-protocol-net  ← outbound HTTP the two share (proxy, TLS roots)
   │     └── a2a-protocol-types
   └── a2a-protocol-types     ← wire types (serde only, no I/O)
 ```
@@ -23,6 +25,7 @@ a2a-protocol-sdk            ← umbrella re-export + prelude
 | Crate | Published Name | Purpose | When to Use |
 |-------|---------------|---------|-------------|
 | [a2a-protocol-types](a2a-protocol-types/) | `a2a-protocol-types` | Pure A2A v1.0 data types -- serde only, no I/O. Includes `serde_helpers` module with `SerBuffer` (thread-local buffer reuse) and `deser_from_str`/`deser_from_slice` (borrowed deserialization) for optimized serialization paths. | You need typed protocol definitions without HTTP dependencies |
+| [a2a-protocol-net](a2a-protocol-net/) | `a2a-protocol-net` | The outbound-HTTP primitives the client and the server share: proxy rules, the proxy connector and the TLS root store | Rarely directly: the client and the server depend on it |
 | [a2a-protocol-client](a2a-protocol-client/) | `a2a-protocol-client` | Async HTTP client (hyper 1.x) with pluggable transports | Building orchestrators, gateways, or test harnesses |
 | [a2a-protocol-server](a2a-protocol-server/) | `a2a-protocol-server` | Server framework with dispatchers, stores, and streaming | Building A2A-compliant agents |
 | [a2a-protocol-sdk](a2a-protocol-sdk/) | `a2a-protocol-sdk` | Umbrella re-export + `prelude` module | Full applications that need client + server + types |
@@ -33,7 +36,7 @@ a2a-protocol-sdk            ← umbrella re-export + prelude
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = "0.16"
+a2a-protocol-sdk = "0.17"
 ```
 
 ```rust
@@ -44,21 +47,21 @@ use a2a_protocol_sdk::prelude::*;
 
 ```toml
 [dependencies]
-a2a-protocol-types = "0.16"
+a2a-protocol-types = "0.17"
 ```
 
 **Client only (orchestrators):**
 
 ```toml
 [dependencies]
-a2a-protocol-client = "0.16"
+a2a-protocol-client = "0.17"
 ```
 
 **Server only (agents):**
 
 ```toml
 [dependencies]
-a2a-protocol-server = "0.16"
+a2a-protocol-server = "0.17"
 ```
 
 ## Feature Flags
@@ -95,7 +98,7 @@ enable them:
 ## Design Decisions
 
 See [ADR-0001: Workspace Crate Structure](../docs/adr/0001-workspace-crate-structure.md)
-for the rationale behind splitting into four published crates instead of a monolith.
+for the rationale behind splitting into several published crates instead of a monolith.
 
 ## License
 

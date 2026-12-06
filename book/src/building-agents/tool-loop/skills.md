@@ -19,7 +19,7 @@ this agent loads to know how to do it. The two meet in one place, an
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = { version = "0.16", features = ["skills"] }
+a2a-protocol-sdk = { version = "0.17", features = ["skills"] }
 ```
 
 The feature is off by default, implies `tool-loop`, and adds no crate to the

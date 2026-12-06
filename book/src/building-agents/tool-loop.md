@@ -21,7 +21,7 @@ The feature is off by default:
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = { version = "0.16", features = ["tool-loop"] }
+a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

@@ -193,13 +193,57 @@ After the restore, before serving:
 What follows from restoring older state, though nothing in the SDK reports it: webhook deliveries in the restored push outbox that were
 sent after the backup are pending again; tasks running when the backup was taken are restored as running.
 
+## Upgrade from 0.16 to 0.17
+
+[Upgrading from 0.16 to 0.17](../reference/upgrading/0.16-to-0.17.md) lists every change. 0.17 supports an **offline**
+upgrade only: a fleet whose durable writers run 0.16 and 0.17 at once, on SQLite or PostgreSQL, is not supported, and
+neither is a rolling upgrade from 0.16.
+
+1. **Drain.** Take the replicas out of the load balancer so they get no new work, and let what runs finish: turns in
+   progress, leased delegations (a lease granted by 0.16 names no caller; with `PostgresLeaseStore` and callers isolated,
+   any that remains keeps `/ready` refusing after the upgrade), and the push outbox's deliveries. If a tenant's outbox
+   still holds more than 0.17's default quota (100,000 rows or 256 MiB per tenant, 1,000,000 rows or 2 GiB in total),
+   set larger quotas in the 0.17 configuration.
+2. **Stop every 0.16 writer**: each replica, worker or job that opens a task, claim, lease, push-outbox, push-config,
+   halt or audit store. None may run against the database once a 0.17 process has opened it.
+3. **Back up** every database, with nothing writing it: a copy of each SQLite file made with `sqlite3 FILE ".backup
+   COPY"` (a plain copy needs the `-wal` file too), and a `pg_dump` of each PostgreSQL database.
+4. **Migrate**: start one 0.17 process. Each store brings its schema up to date as it opens: the task stores' numbered
+   migrations go from version 9 to 10 on SQLite and PostgreSQL (recorded in `schema_versions` when opened with
+   `with_migrations`), adding the idempotency key's request fingerprint; PostgreSQL's lease table gains a grant `generation`
+   (`SqliteLeaseStore` is new in 0.17);
+   the push outbox gains a `bytes` column and the `a2a_push_outbox_usage` counts, which its first start fills from the
+   rows already there while it holds writers off; and the first task or claim store to open a database writes its
+   identity to `a2a_claim_authority`.
+5. **Validate** before any traffic: `SELECT max(version) FROM schema_versions` answers 10 for the task stores opened
+   with `with_migrations`; `profile_report()` lists what you expect; `/ready` answers ready (`readiness()` reports no
+   `pre_partition_leases`); with `PostgresLeaseStore` and callers isolated, `SELECT count(*) FROM a2a_leases WHERE
+   key_version IS NULL` answers 0 (ADR 0020's amendment of 2026-11-29 has the procedure for a row the reaper reports
+   `UNRESOLVED`); each audit chain verifies (`AuditLog::verify`); known tasks read back. Then start the other replicas on
+   0.17 and route traffic to them.
+
+**Rollback.** Until step 4, start 0.16 again. After it, the supported rollback is to stop every 0.17 process, restore
+the step 3 backup and start 0.16; everything written after the backup is lost (tasks, their events, outbox deliveries
+and audit records). A 0.16.0 binary opens a version-10 database without refusing it, since it runs only migrations
+numbered above the recorded version, but 0.16 on 0.17's schema is not qualified. Tests replay 0.16's own lease and
+idempotency statements against the new columns (`store/lease/tests/generation_upgrade.rs`, rollback included, and
+`tests/idempotency_fingerprint.rs`). Steps 1 to 5 and the restore were also rehearsed once, on 2026-12-06, outside the
+test suite, with the 0.16.0 crates from crates.io and this release, on a SQLite file and on PostgreSQL 16: 0.16.0 wrote
+tasks (one of them parked), idempotency keys and a webhook ending it could not deliver; 0.17 under `DurableProduction`
+migrated the database to version 10, read the tasks back, answered each 0.16 key by its message id and left it without a
+fingerprint, bound a new key to its request, continued the parked task, delivered the owed ending under the delivery id
+0.16 had given it, and granted and released a fenced lease; the backup, restored, had 0.16's schema and row counts, and
+0.16.0 read its tasks back from it. 0.16 never ran on the migrated database. The rehearsal used plain stores with tasks
+shared across callers: tenant-aware and encrypted stores, isolated callers' leases, halt stores and audit chains were not
+in it. Its record is in [the pull request that prepared 0.17.0](https://github.com/tomtom215/a2a-rust/pull/244).
+
 ## Upgrade from 0.15 to 0.16
 
 [Upgrading from 0.15 to 0.16](../reference/upgrading/0.15-to-0.16.md) lists every code change. For the data:
 
 1. **Back up** every database.
 2. **Replace the replicas.** On PostgreSQL, one at a time, in any order: the database keeps 0.15 and 0.16 replicas
-   off each other's turns ([Upgrading a fleet](./horizontal-scaling.md#upgrading-a-fleet-to-this-release)). If the
+   off each other's turns ([Upgrading a fleet](./horizontal-scaling.md#upgrading-a-fleet-from-015-to-016)). If the
    0.15 fleet ran with session affinity, keep it until the last 0.15 replica is gone. Give no job halt until then: a
    0.15 replica cannot read a job halt's row in a shared halt store and stops reading the store. Processes sharing
    one SQLite file are replaced together.

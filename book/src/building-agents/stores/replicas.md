@@ -96,7 +96,7 @@ claims and refuses a second send to a running task only within its own
 process. That is right for a store one process uses; with several replicas,
 route every turn of a task to one of them. The guard that keeps a replica of
 an earlier release off a task during a rolling upgrade
-([Running More Than One Replica](../../deployment/horizontal-scaling.md#upgrading-a-fleet-to-this-release))
+([Running More Than One Replica](../../deployment/horizontal-scaling.md#upgrading-a-fleet-from-015-to-016))
 belongs to the bundled PostgreSQL stores; a custom store's own upgrade is its
 own. `with_turn_claims` on the builder
 supplies claims for a store that does not provide them, but the fence is still

@@ -74,7 +74,7 @@ spec:
           # `kind load docker-image deploy-agent:dev` and use that name here:
           # IfNotPresent is what lets a loaded image be used, where the
           # `:latest` default would pull from Docker Hub, which has none.
-          image: ghcr.io/tomtom215/a2a-rust/deploy-agent:0.16.0
+          image: ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

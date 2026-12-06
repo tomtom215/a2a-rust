@@ -696,12 +696,13 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "2058058d",
-   "date": "2026-11-25",
-   "by": "E06 sweep"
+   "commit": "cb7afeba",
+   "date": "2026-12-05",
+   "by": "maintainer's D5; deny.toml, osv-scanner.toml and docs/openssf-best-practices.md read"
   },
-  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time.",
-  "verification": "read-only"
+  "note": "VERIFIED in tree: version 0.7.0, publish = true; crates.io state is as documented (handoff:26 \"does not exist\"). Decision sentence (ROADMAP:175-176): \"[decision] ... publishing the SLIMRPC binding (X-16) and the CLI (X-17)\". ROADMAP:225 lists the publish as [0.16.x] work at the same time. Maintainer, 2026-12-05 (D5 of the v0.17.0 decisions): the binding is excluded from v0.17.0's publication. Not published, no advisory waiver broadened, no publication acceptance record, not claimed release-qualified. Kept: the build-time mitigation of RUSTSEC-2026-0620 (build.rs refuses the affected AVX-512 backend; curve25519-dalek pinned =4.1.3) and its regression tests, and the review dates: RUSTSEC-2026-0620 by 2027-01-04 (the binding's deny.toml and osv-scanner.toml), RUSTSEC-2026-0459's 60-day window ending 2027-01-10. Its in-tree SDK requirement and lockfile follow the 0.17.0 workspace, and its CI job and package validation keep running.",
+  "verification": "read-only",
+  "remains": "Open, separately from v0.17.0: the binding's own release qualification (first publication, its declared MSRV) and security qualification (RUSTSEC-2026-0459 and RUSTSEC-2026-0620, each to be fixed upstream or accepted on evidence by the maintainer before `scripts/package_binding.py --for-publish` passes; review by 2027-01-04 and 2027-01-10)."
  },
  {
   "id": "X-17",
@@ -3643,11 +3644,11 @@
    },
    {
     "path": "STABILITY.md",
-    "anchor": "The crates are at `0.16.0` (2026-11-19), the newest release"
+    "anchor": "The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is"
    },
    {
     "path": "crates/a2a-protocol-types/Cargo.toml",
-    "anchor": "version     = \"0.16.0\""
+    "anchor": "version     = \"0.17.0\""
    }
   ],
   "sources": [
@@ -3659,7 +3660,7 @@
    "commit": "df6852d7",
    "artifact": {
     "path": "STABILITY.md",
-    "anchor": "The crates are at `0.16.0` (2026-11-19), the newest release",
+    "anchor": "The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is",
     "kind": "documentation"
    }
   },
@@ -3668,7 +3669,7 @@
    "date": "2026-11-29",
    "by": "FND-05 re-check"
   },
-  "note": "STABILITY.md section 1 names 0.16.0 as the newest release, matching every crate's Cargo.toml. It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies.",
+  "note": "STABILITY.md section 1 names 0.17.0, every crate's Cargo.toml version, as prepared on 2026-12-05 and 0.16.0 as the release before it (anchors moved with the 0.17.0 version bump; until the maintainer tags and publishes 0.17.0, 0.16.0 is the newest published release, as ROADMAP.md says). It does not mention 0.15.1 (which DECISIONS.md F6 records as never released, folded into 0.16.0), so that clause of the title no longer applies.",
   "verification": "read-only"
  },
  {
@@ -10584,7 +10585,7 @@
   "verification": "executed",
   "scope": "Checker derives expected commands from workflow and compares run identity to a listing with same command; if both omit an invariant, it can still pass. This is not a flaw in identity equality itself. Mutation profile has explicit exclusions (including live third-party peer). Maintainer approved that exclusion only if peer test runs elsewhere and is accounted for. The checker cannot by itself prove that.",
   "acceptance": "Negative fixtures: remove a required test from both list and report; remove required leg; use wrong toolchain, DB mode, empty selection, substitute same count/different IDs, duplicate ID, skipped required peer, job absent/cancelled. Required assurance must fail or report incomplete, not green. Independently run third-party peer job with pinned peer and capture identity. All previous valid nextest identity tests still pass.",
-  "remains": "Not run hosted: no hosted soak or third-party-peer record exists yet, so neither obligation is VERIFIED from GitHub at any commit; check_obligations.py fetch has not run against GitHub. Locally at 294b59a4 both soaks ran under the obligation profile (A2A_SOAK_SECS=10, 1 of 1 passed each), record_obligation.py recorded PostgreSQL 160015, and verify gave soak VERIFIED and third-party-peer INCOMPLETE (no record); with the database URL pointed at a closed port the soak verified INCOMPLETE. psql on the hosted runner is assumed, not checked; without it the soak records no server and verifies INCOMPLETE (fail closed). Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced."
+  "remains": "Locally at 294b59a4 both soaks ran under the obligation profile (A2A_SOAK_SECS=10, 1 of 1 passed each), record_obligation.py recorded PostgreSQL 160015, and verify gave soak VERIFIED and third-party-peer INCOMPLETE (no record); with the database URL pointed at a closed port the soak verified INCOMPLETE. psql on the hosted runner was found by the hosted soak below, which recorded its server; without it the soak records no server and verifies INCOMPLETE (fail closed). Required coverage beyond register closing tests (spec/RFC ledgers) is not enforced. Hosted, 2026-12-06 (the first hosted records): the pull request 244 runs of soak.yml (47587337830) and tck.yml (47587337827) recorded both obligations (PostgreSQL 180007; a2a-sdk 1.2.3 as pinned), and fetch plus verify against 5f9d236f, the synthetic merge commit those runs tested, gave both VERIFIED. They are evidence for that merge subject only, not for the pull request's head: record_obligation.py records GITHUB_SHA, which on a pull_request run is the synthetic merge commit, while fetch selects runs by head_sha, so a pull request's head reads INCOMPLETE. Neither script is changed for this (maintainer, 2026-12-06; the fix is deferred until after 0.17.0); both obligations are to be verified against the real merge commit on main before 0.17.0 is tagged."
  },
  {
   "id": "X4-17",
@@ -11289,15 +11290,15 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "bca6f593",
-   "date": "2026-12-03",
-   "by": "R-036 reconciliation: each acceptance condition read against the tree and the commit messages"
+   "commit": "128a641a",
+   "date": "2026-12-05",
+   "by": "cargo nextest, the new PostgreSQL test on PostgreSQL 16 (1 run, 1 passed) and both planted defects (each 1 run, 1 failed)"
   },
   "note": "Single constructors cover every failed status (failed_status/FailReason) and canceled status (canceled_status). WebSocket results use one serialization rule (result_value). One ending-write decision (ending_written: Stored/NotStored/Unsettled) is used by CancelTask and the reaper. One stop rule for unstored updates (X-10). Tests: each_reason_carries_what_it_did_before, a_canceled_status_says_its_cause_on_a_message_for_its_task, a_result_that_does_not_serialize_is_an_internal_error, ambiguous_ending.rs, outage_stops_tests.rs. bca6f593: the dependency cycles that ran through error, streaming::sse, dispatch::rest and the send path removed by moving each item to the module that owns it; the cycles measured by scripts/metrics/module_cycles.py, and what remains reviewed for cohesion, direction and duplicated authority in docs/program/evidence/11-complexity.md. Commits: e82bc9a0, 70895f7d, d9b2ac11, a2ffc084, 106fff5f, bca6f593. Local evidence: Hand mutants killed per commit; ambiguous_ending 14/14 (SQLite+PostgreSQL); server 5281/3414; filtered 680/680 and 555/555 with PostgreSQL. Hosted qualification: not required.",
   "verification": "executed",
   "scope": "Repository E11 measured earlier tree 11943756+build refactor: cognitive complexity 94 background process_event_with, 62 JSON-RPC execute_request_with_query, 50 sync process_event; builder 38 after extraction. Metrics are historical reported evidence, not rerun here. Current cancel/lifecycle review confirms duplicated decisions and broad coordination concerns. Function-length caps/boxing can relocate complexity without removing authority. Need current measurement of dependency edges, fan-in/out, cycles, API surface, allocation/future size and change amplification. Do not declare arbitrary numeric complexity target.",
   "acceptance": "One semantic transition authority and explicit durable effect protocol used by blocking, streaming, cancel, halt, lease loss, shutdown, takeover/reaper. Model/table tests plus real backend barriers at each seam. Compare before/after call graph, number of semantic implementations/touchpoints, public API and representative measurements. Preserve independent client/server/SLIMRPC packages, supported features, latency and external conformance. Box a future only after considering state/size, not to silence Clippy mechanically.",
-  "remains": "Owner, 2026-12-04: ENG-07 step 4 (state and durable intent committed together, or a recoverable idempotent protocol with explicit failure windows) and step 6 (structural cycles and broad RequestHandler access) continue with the remaining locally executable acceptance invariants; a passing release qualification does not close this row. No single semantic transition authority or explicit durable-effect protocol across blocking, streaming, cancel, halt, lease loss, shutdown and takeover: ENG-07 step 4 is begun (persistence-failure semantics, a2ffc084) and step 6 begun (cycles, bca6f593), neither finished. Step 4, 2026-12-04: every ending written outside a turn now keeps one order through one step, handler/event_processing/ending.rs Ending (reserve the ending's outbox rows, write the status, release the rows when the write certainly did not land, leave them to the worker's ending_verdict when it is unknown, arm them before the log append; withdraw them when a running turn tells the ending): CancelTask of a task no turn runs and the reaper's abandoned, lapsed-lease and halted passes, as the processor's panic ending already did. Before, those paths recorded after the write, and without turn claims a stop in between lost the webhooks' ending (ADR 0037 decision 11). The failure windows that remain, each named in ending.rs: a stop between arming and the log append (the reaper completes it where claims are kept); no outbox, or one without reservations (announce_ending as before); the reaper's complete_ending, which records after the fact as the recovery itself; the blocking path's lane batch for events reserved as having no webhook (ENG07-D13). Fixed 2026-12-04: a claim-free CancelTask of a task stored working withdrew its reserved rows on the assumption that a turn would tell the ending, and when none ran nothing did (it predates step 4, before which the cancel recorded nothing). Ending::leave now keeps the rows for the worker's ending_verdict; a turn that also tells the ending records it under the ending's derived delivery ids, one row per id: every delivery of that ending carries its one id, so a webhook tells a repeat from a second ending. Delivery stays at least once (ADR 0037 decision 4); the stable id is not exactly-once delivery. Pinned by a_claim_free_cancel_of_a_working_task_leaves_its_ending_to_the_worker and, on the in-memory, SQLite and PostgreSQL task stores with no claims, a_turn_that_tells_a_left_ending_adds_no_second_delivery (two replicas, a real turn refused by the cancel); both fail against the withdraw. Its cost: the webhook hears the ending when the hold runs out (150 s by default), and the log gets it only if a turn appends it. Done 2026-12-04 (ADR 0037 decision 12): the background processor's own endings (its failed ending, and its close-out of a task another writer ended) are told through Ending, past the run's highest log position (Ending::after); one already pushed removes its rows and appends only (Ending::told_webhooks); an untold ending is owed. With no outbox, an ending is now sent to its webhooks whether or not its log append lands, the rule the processor had kept and announce_ending had not: a claim-free CancelTask whose append failed told no webhook, pinned by without_an_outbox_an_ending_the_log_refused_is_still_sent, which fails against the old rule; a_panic_ending_whose_log_append_fails_is_left_owed passed before and after. Left outside Ending, each for its reason in decision 12: an executor's own terminal event (reserved per event at its log position and settled by stored state in reconcile, since its status may carry no message id) and supersede (it adopts another writer's stored ending; there is no write to reserve before). Each keeps Ending's ownership, persistence, delivery-identity and recovery invariants, one test per pair named in decision 12; supersede's recovery had none (removing its note_ending_owed failed no test) and now has a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed. Owner, 2026-12-04: the recoverable reservation protocol is accepted in principle in place of a same-database transaction, provided its guarantees are established; no transactional cross-store API is to be added for uniformity. The owner's source inspection at 70dc2e16 found that DurableProduction did not require turn claims (builder/durable.rs checked none; only Production's check_parked_tasks_are_ended did, and without_turn_claims() built with a warning), so the recovery the protocol rests on was not guaranteed under the profile. Reproduced under DurableProduction alone (durable_production_alone_refuses_a_handler_without_turn_claims, which built Ok(()) before) and fixed in 3c38762c (ADR 0037 decision 13): TurnClaimStore declares durability() and serves_the_reaper(), and DurableProduction refuses no claims, claims that are not Persistent (the in-memory claims, SQLite claims over an in-memory pool) and claims that do not serve the reaper (the in-memory claims, SqliteTurnClaims::from_pool, a store of one's own that does not declare it). Not tested: PostgresTurnClaims opened without a task store answering false. Real process death of CancelTask, 9d46d93b: a whole DurableProduction handler's process is killed with SIGKILL before its status write, after it and inside the log append, and a handler in another process over the same database finishes the ending: the log holds the stored ending once, the webhook heard that ending and no other, every delivery of it under one id, the outbox owes nothing, the claim is released and a further reaper interval adds nothing; on SQLite and PostgreSQL 16 (a_cancel_whose_process_is_killed_has_its_ending_finished_by_another). Hand mutant killed: the reaper's finish_ended not called. Survived, as expected: ending_verdict answering Release, since the reaper's complete_ending records the ending in the outbox as well. With these, the profile's recovery guarantee holds where it is claimed; outside DurableProduction (or Production) a stop between the status write and the log append is not recovered, as ending.rs names. Not done: a mixed-version fleet; PostgreSQL other than 16. Module cycles are measured before and after (bca6f593); 9548a84c moved ends_turn under push (largest cycle 20 modules to 19, push::outbox out of it); no call graph, touchpoint count, public API comparison or latency measurement. Corrected 2026-12-04: the shutdown text is no longer shared. Since a8791dee a send refused at shutdown before work answers Unavailable, retry-after and the not-accepted mark (SHUTTING_DOWN), and a send the sync collector stops after acceptance under DurableProduction answers InternalError with SHUT_DOWN_AFTER_ACCEPTANCE (sync_collector.rs), pinned by under_durable_production_a_blocking_event_is_not_stored_at_shutdown. Step 6, 2026-12-04: the handler cycle is broken (E11 *Dependency direction*): the limits moved below the handler, audit names the halt store's key, rpc_span reads what it needs through its own Served trait (the public BindingSpan::open keeps its signature, defined beside the handler), signing a send's result moved beside the result type, the subscription counter moved to streaming, and CallerIsolation to the handler that reads it. Measured at depth 2 with scripts/metrics/module_cycles.py, before (b394d75d): 9 cycles, largest 19 modules; after: 10 cycles, largest 8 (store and metrics); the handler is in no cycle with a module outside it, and the one inside it (claims, event_processing, messaging) is the ending authority's. Public API: cargo-semver-checks 0.52.0 check-release -p a2a-protocol-server --all-features against 6cfd96d3 found no semver update required; the rustdoc JSON of both sides holds the same 1324 item paths but for 40, each the same item under its private defining module (handler::limits to limits, handler::helpers to rpc_span::policy), re-exported at its public path as before. Downstream: the out-of-workspace SLIMRPC binding, built against this server, passed its CI test step, fmt, both clippy legs, its in_process example and package_binding.py. Access from outside the handler, reviewed by compiling with every RequestHandler field made pub(in crate::handler) (E11): production code outside it reads six fields and writes none, all configuration fixed at construction; no accessors added. Not done for step 6: the handler's own children keep pub(crate) access to its fields; no call graph or touchpoint count. Owner, 2026-12-05: ACCEPTED, for the configurations whose recovery prerequisites are enforced and whose behavior is qualified: the recoverable reservation protocol satisfies the alternative durability architecture in place of a shared-database transaction; no cross-store transaction API is to be added for structural uniformity. Still owed: standalone PostgreSQL turn claims (PostgresTurnClaims opened without a task store) qualified, and a mixed-version fleet. Delivery stays at least once. Owner, 2026-12-05 (closing PR 241): the accepted recoverable reservation architecture and its qualified guarantees are retained."
+  "remains": "Owner, 2026-12-04: ENG-07 step 4 (state and durable intent committed together, or a recoverable idempotent protocol with explicit failure windows) and step 6 (structural cycles and broad RequestHandler access) continue with the remaining locally executable acceptance invariants; a passing release qualification does not close this row. No single semantic transition authority or explicit durable-effect protocol across blocking, streaming, cancel, halt, lease loss, shutdown and takeover: ENG-07 step 4 is begun (persistence-failure semantics, a2ffc084) and step 6 begun (cycles, bca6f593), neither finished. Step 4, 2026-12-04: every ending written outside a turn now keeps one order through one step, handler/event_processing/ending.rs Ending (reserve the ending's outbox rows, write the status, release the rows when the write certainly did not land, leave them to the worker's ending_verdict when it is unknown, arm them before the log append; withdraw them when a running turn tells the ending): CancelTask of a task no turn runs and the reaper's abandoned, lapsed-lease and halted passes, as the processor's panic ending already did. Before, those paths recorded after the write, and without turn claims a stop in between lost the webhooks' ending (ADR 0037 decision 11). The failure windows that remain, each named in ending.rs: a stop between arming and the log append (the reaper completes it where claims are kept); no outbox, or one without reservations (announce_ending as before); the reaper's complete_ending, which records after the fact as the recovery itself; the blocking path's lane batch for events reserved as having no webhook (ENG07-D13). Fixed 2026-12-04: a claim-free CancelTask of a task stored working withdrew its reserved rows on the assumption that a turn would tell the ending, and when none ran nothing did (it predates step 4, before which the cancel recorded nothing). Ending::leave now keeps the rows for the worker's ending_verdict; a turn that also tells the ending records it under the ending's derived delivery ids, one row per id: every delivery of that ending carries its one id, so a webhook tells a repeat from a second ending. Delivery stays at least once (ADR 0037 decision 4); the stable id is not exactly-once delivery. Pinned by a_claim_free_cancel_of_a_working_task_leaves_its_ending_to_the_worker and, on the in-memory, SQLite and PostgreSQL task stores with no claims, a_turn_that_tells_a_left_ending_adds_no_second_delivery (two replicas, a real turn refused by the cancel); both fail against the withdraw. Its cost: the webhook hears the ending when the hold runs out (150 s by default), and the log gets it only if a turn appends it. Done 2026-12-04 (ADR 0037 decision 12): the background processor's own endings (its failed ending, and its close-out of a task another writer ended) are told through Ending, past the run's highest log position (Ending::after); one already pushed removes its rows and appends only (Ending::told_webhooks); an untold ending is owed. With no outbox, an ending is now sent to its webhooks whether or not its log append lands, the rule the processor had kept and announce_ending had not: a claim-free CancelTask whose append failed told no webhook, pinned by without_an_outbox_an_ending_the_log_refused_is_still_sent, which fails against the old rule; a_panic_ending_whose_log_append_fails_is_left_owed passed before and after. Left outside Ending, each for its reason in decision 12: an executor's own terminal event (reserved per event at its log position and settled by stored state in reconcile, since its status may carry no message id) and supersede (it adopts another writer's stored ending; there is no write to reserve before). Each keeps Ending's ownership, persistence, delivery-identity and recovery invariants, one test per pair named in decision 12; supersede's recovery had none (removing its note_ending_owed failed no test) and now has a_superseding_ending_not_durably_queued_is_left_out_of_the_log_and_owed. Owner, 2026-12-04: the recoverable reservation protocol is accepted in principle in place of a same-database transaction, provided its guarantees are established; no transactional cross-store API is to be added for uniformity. The owner's source inspection at 70dc2e16 found that DurableProduction did not require turn claims (builder/durable.rs checked none; only Production's check_parked_tasks_are_ended did, and without_turn_claims() built with a warning), so the recovery the protocol rests on was not guaranteed under the profile. Reproduced under DurableProduction alone (durable_production_alone_refuses_a_handler_without_turn_claims, which built Ok(()) before) and fixed in 3c38762c (ADR 0037 decision 13): TurnClaimStore declares durability() and serves_the_reaper(), and DurableProduction refuses no claims, claims that are not Persistent (the in-memory claims, SQLite claims over an in-memory pool) and claims that do not serve the reaper (the in-memory claims, SqliteTurnClaims::from_pool, a store of one's own that does not declare it). Not tested: PostgresTurnClaims opened without a task store answering false. (Tested 2026-12-05, below.) Real process death of CancelTask, 9d46d93b: a whole DurableProduction handler's process is killed with SIGKILL before its status write, after it and inside the log append, and a handler in another process over the same database finishes the ending: the log holds the stored ending once, the webhook heard that ending and no other, every delivery of it under one id, the outbox owes nothing, the claim is released and a further reaper interval adds nothing; on SQLite and PostgreSQL 16 (a_cancel_whose_process_is_killed_has_its_ending_finished_by_another). Hand mutant killed: the reaper's finish_ended not called. Survived, as expected: ending_verdict answering Release, since the reaper's complete_ending records the ending in the outbox as well. With these, the profile's recovery guarantee holds where it is claimed; outside DurableProduction (or Production) a stop between the status write and the log append is not recovered, as ending.rs names. Not done: a mixed-version fleet; PostgreSQL other than 16. Module cycles are measured before and after (bca6f593); 9548a84c moved ends_turn under push (largest cycle 20 modules to 19, push::outbox out of it); no call graph, touchpoint count, public API comparison or latency measurement. Corrected 2026-12-04: the shutdown text is no longer shared. Since a8791dee a send refused at shutdown before work answers Unavailable, retry-after and the not-accepted mark (SHUTTING_DOWN), and a send the sync collector stops after acceptance under DurableProduction answers InternalError with SHUT_DOWN_AFTER_ACCEPTANCE (sync_collector.rs), pinned by under_durable_production_a_blocking_event_is_not_stored_at_shutdown. Step 6, 2026-12-04: the handler cycle is broken (E11 *Dependency direction*): the limits moved below the handler, audit names the halt store's key, rpc_span reads what it needs through its own Served trait (the public BindingSpan::open keeps its signature, defined beside the handler), signing a send's result moved beside the result type, the subscription counter moved to streaming, and CallerIsolation to the handler that reads it. Measured at depth 2 with scripts/metrics/module_cycles.py, before (b394d75d): 9 cycles, largest 19 modules; after: 10 cycles, largest 8 (store and metrics); the handler is in no cycle with a module outside it, and the one inside it (claims, event_processing, messaging) is the ending authority's. Public API: cargo-semver-checks 0.52.0 check-release -p a2a-protocol-server --all-features against 6cfd96d3 found no semver update required; the rustdoc JSON of both sides holds the same 1324 item paths but for 40, each the same item under its private defining module (handler::limits to limits, handler::helpers to rpc_span::policy), re-exported at its public path as before. Downstream: the out-of-workspace SLIMRPC binding, built against this server, passed its CI test step, fmt, both clippy legs, its in_process example and package_binding.py. Access from outside the handler, reviewed by compiling with every RequestHandler field made pub(in crate::handler) (E11): production code outside it reads six fields and writes none, all configuration fixed at construction; no accessors added. Not done for step 6: the handler's own children keep pub(crate) access to its fields; no call graph or touchpoint count. Owner, 2026-12-05: ACCEPTED, for the configurations whose recovery prerequisites are enforced and whose behavior is qualified: the recoverable reservation protocol satisfies the alternative durability architecture in place of a shared-database transaction; no cross-store transaction API is to be added for structural uniformity. Still owed: standalone PostgreSQL turn claims (PostgresTurnClaims opened without a task store) qualified, and a mixed-version fleet. Delivery stays at least once. Owner, 2026-12-05 (closing PR 241): the accepted recoverable reservation architecture and its qualified guarantees are retained. Session, 2026-12-05 (release campaign): standalone PostgreSQL turn claims qualified on PostgreSQL 16 by durable_production_refuses_postgres_claims_opened_without_a_task_store (builder/durable_tests.rs): PostgresTurnClaims::from_pool answers durability() Persistent and serves_the_reaper() false; the TenantAwarePostgresTaskStore's own claims answer Persistent and true; DurableProduction refuses the first naming `serves_the_reaper()` and builds with the second. Planted defects, each run and reverted: serves_the_reaper() answering true for claims with no task store fails the test at `assert!(!alone.serves_the_reaper())`; the builder's serves_the_reaper refusal disabled fails it at the message assertion, because a second check then refuses the pairing (a task store that provides its own claims refuses with_turn_claims), so for the bundled task stores standalone claims were refused twice over and the serves_the_reaper check is the only guard for a task store of one's own that provides no claims. Not run: PostgreSQL other than 16 for this test. Still owed: a mixed-version fleet."
  },
  {
   "id": "X4-38",
@@ -11328,12 +11329,280 @@
   ],
   "closed_by": null,
   "last_verified": {
-   "commit": "a6891a35",
+   "commit": "cb7afeba",
    "date": "2026-12-05",
-   "by": "probe on the axum router (cargo test -p a2a-protocol-server --features axum --test auth_before_params), source reading, and the maintainer's reading of both alert pages"
+   "by": "source reading of params_from_slice, handle_send_inner and RestDispatcher::read_params; the probe and feature resolution of 128a641a"
   },
   "note": "CodeQL rust/unsafe-deserialization alerts #237 (error_response.rs params_from_slice, serde_json::from_slice::<T>) and #238 (the same function, serde_json::from_slice::<serde_json::Value> on the failure path). Both are open on main, first detected '2 weeks ago' as the alert page read on 2026-12-05; the flagged lines are byte-identical on main (f3d2c420) and at a6891a35. The PR's CodeQL check reports them because bca6f593 (R-037) changed that file (rest_error_details moved to error::details), not because the PR introduced them. Paths, read by the maintainer from the alert pages on 2026-12-05 (the session's token cannot read code-scanning): source the /message:stream route (axum_adapter.rs, Router::new().route), TimedBody in handle_stream_message, handle_send_inner's body: Bytes, &body into params_from_slice, sink line 62 (#237) or line 67 (#238). Each alert names two sources; the second was not pasted. handle_send_inner has two callers, handle_send_message and handle_stream_message, so it is presumably /message:send (not read). Types (read from source): T is always MessageSendParams (params_from_slice has one caller). Reachable: Message (MessageId, ContextId, TaskId newtypes and MessageRole, all derived), Part (hand-written Deserialize: matches field names, refuses duplicates, reads String and serde_json::Value, nothing else), SendMessageConfiguration, TaskPushNotificationConfig and AuthenticationInfo (derived), String, u32, bool, Vec, serde_json::Value. No trait objects or type-tagged polymorphism: Cargo.lock names no typetag, erased-serde or serde_flexitos. No serde_json feature lifts its recursion limit (no unbounded_depth in any Cargo.toml). Bounds (VALIDATED 2026-12-05 by a probe on the real axum router, run and then removed so the reviewed inventory is unchanged): with max_request_body_size 64 KiB, a 71774-byte body on /message:send and /message:stream is answered 413 before the sink; arrays nested 126 to 20000 deep inside metadata (three enclosing levels) are answered 400 'recursion limit exceeded' with no panic; nested 100 deep the body parses and validate_send_params refuses it ('message metadata must be a JSON object'). Default cap 4 MiB (DispatchConfig::default), with body_read_timeout via TimedBody. Validation boundary: the parse runs before admission; an unreadable body is answered through admission (401/403 without a credential: axum_malformed_request_is_refused_401_without_credential), a readable one is validated by validate_send_params inside on_send_message. So an unauthenticated caller can make the server parse up to the cap at depth at most 128 into the typed values above, at most twice per request (#238 re-reads the body as a Value only when the first parse failed on its shape).",
-  "remains": "Dispositions, the session's, for the maintainer: #237: not CWE-502 as described (no type chosen by the input, no code run by deserializing); the residual is resource use, bounded by the body cap, the read timeout and serde_json's depth limit 128. #238: the same, plus a second parse of an already-bounded body on the failure path only. No source change is needed for this PR (it introduced neither alert and does not change the flagged lines). Owner, 2026-12-05: keep both open; no query disabling, no suppression annotations, no parsing change for a green check. Dismissing either is the maintainer's. Second source, 2026-12-05, from the source: params_from_slice is crate-private (pub(crate) use in dispatch/rest/mod.rs) with one caller, handle_send_inner (axum_adapter.rs), whose only callers are handle_send_message (POST /message:send) and handle_stream_message (POST /message:stream), both taking the body through TimedBody and both parsing MessageSendParams; the bounds probe above covered both routes. So each alert's second source can only be /message:send, and the analysis above holds for it. That the alert pages name it is not read (code-scanning is 403 to the session's token). Not done: the probe is not a committed test (adding one would change the reviewed 39-entry mutation inventory). Owner, 2026-12-05 (closing PR 241): complete the second-path inspection; if it confirms the analysis, a false-positive dismissal rationale per alert for the owner's approval. Dismissal is the maintainer's act.",
+  "remains": "Maintainer, 2026-12-05 (D6 of the v0.17.0 decisions): keep #237 and #238 open; the maintainer inspects both alert paths. No query disabling, no suppression, no dismissal, no parsing change to silence CodeQL. G08 stays unresolved until the security evidence and the maintainer's dispositions are complete. What the session established (source read at cb7afeba unless said): params_from_slice (dispatch/rest/error_response.rs) is compiled only with the `axum` feature and is called only by handle_send_inner (dispatch/axum_adapter.rs), which serves two send endpoints of the axum dispatcher: POST /message:send (handle_send_message) and POST /message:stream (handle_stream_message), both reading the body through TimedBody into MessageSendParams. The other HTTP+JSON dispatcher, RestDispatcher, does not call it: read_params reads the body with read_body_limited and parses it into a serde_json::Value (body_params) before params_from_value. The deep-nesting probe (uncommitted; cargo test -p a2a-protocol-server --features axum --test auth_before_params, at 128a641a) sent POST /message:send to each dispatcher: no credential, 401 at every depth; with one, nesting 100 accepted, 126 and over 400 INVALID_ARGUMENT \"recursion limit exceeded\", a 200,090-byte body nested 100,000 deep the same 400, and the next request 200. So it exercised params_from_slice through axum's /message:send only; RestDispatcher's answer is a different parse path; axum's /message:stream reaches the same function with the same body handling and was not probed. serde_json's depth limit (128) is in force: no disable_recursion_limit in the workspace, and the server's all-features resolution of serde_json 1.0.154 has no unbounded_depth. Bounds, stated as far as they go: size by the request-body cap; depth by serde_json's limit. TimedBody and body_read_timeout bound how long the body takes to arrive, not the CPU time of the synchronous deserialization after it has arrived; that time is bounded only through the size and depth limits, and was not measured. #237: the target type is the fixed MessageSendParams, chosen by the code, not the input, and deserializing it runs no code the input selects; the residual is resource use within the bounds above. #238: the fallback parse into a Value runs after the typed parse ended with a Data (wrong shape) error. serde_json reports that error where it meets the mismatch, which may come before the end of the document, so it does not establish that the whole input is well-formed JSON: the rest may still hold invalid syntax, and the fallback then answers not_json. It parses the same bounded input again, once, on that failure path only, under the same size and depth limits. params_from_slice's doc comment says \"well-formed JSON of the wrong shape is read again\", the same imprecision; recorded here, not edited, because the file carries both alerts and the comment changes no behaviour. That the alert pages name these paths is not read: code scanning is 403 to the session's token. Earlier text of this row said the probe covered both routes, that the fallback runs only on well-formed JSON and that TimedBody bounds time; each is withdrawn above.",
+  "verification": "executed"
+ },
+ {
+  "id": "REL-1",
+  "aliases": [
+   "P241-01"
+  ],
+  "title": "RELEASING.md's checklist named four crates and omitted a2a-protocol-net, which release.yml publishes",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (medium)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "RELEASING.md",
+    "anchor": "### 1. Prepare the release"
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "anchor": "Verify all crate versions match tag"
+   }
+  ],
+  "sources": [
+   "RELEASING.md"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": "RELEASING.md",
+    "anchor": "### 1. Prepare the release",
+    "kind": "documentation"
+   }
+  },
+  "last_verified": {
+   "commit": "38dae10a",
+   "date": "2026-12-05",
+   "by": "grep over current documents for a four-crate count, each corrected claim checked against lib.rs, ci.yml, docs.yml and the binding's deny.toml"
+  },
+  "note": "The order, prerequisites and release.yml (version check, packaging, SBOMs, publish) named five publishable crates; the checklist's version list, its dependency-pin grep, the workflow summary, the post-release check, the versioning section and the troubleshooting text said four and left net out. The scripts behind them already included net (check_release_tree.py PUBLISHED, release_evidence.py CRATES, release.yml's version loop). check_doc_versions.py's CRATES pattern omits net; no document carries an a2a-protocol-net dependency snippet, so it has nothing to miss today. Phase 3, the same omission in the other current documents, corrected 2026-12-05: STABILITY.md (its scope and SemVer paragraph said the four crates were versioned in lockstep), the book's upgrading, CI/CD, API-docs and CRA pages, CONTRIBUTING (the lint attributes, checked present in all five lib.rs files), crates/README.md (crate map and table, which drew no net), the control map and the OpenSSF row, which also named only one of the SLIMRPC binding's two waived advisories and now names RUSTSEC-2026-0620 with its 2027-01-04 review. Left as written: dated records (audits, reviews, changelogs, ADR 0001), installation.md's feature graph (the crates the SDK forwards, which are four), the API-docs table (an /api/ link for net would redirect to a docs.rs page that exists only after its first publication), and CI's SemVer job, which checks the four crates with a crates.io baseline: net has none before its first release, so its API is not SemVer-checked in this one.",
+  "remains": "None for the checklist. The first publication of a2a-protocol-net is the maintainer's (RELEASING.md, prerequisites, step 2).",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-2",
+  "aliases": [
+   "P241-02"
+  ],
+  "title": "release.yml's publish step unyanked on 'already uploaded' and reported success without reading what crates.io held",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (high)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/release_publish.py",
+    "anchor": "def publish_one"
+   },
+   {
+    "path": "scripts/release_archive.py",
+    "anchor": "def check_set"
+   },
+   {
+    "path": "scripts/release_publish_selftest.py",
+    "anchor": "def self_test"
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "anchor": "The archives are the release, as a set"
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "Package all publishable crates"
+   }
+  ],
+  "sources": [
+   "RELEASING.md"
+  ],
+  "closed_by": {
+   "artifact": {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "Publication passes only the attested bytes",
+    "kind": "check"
+   }
+  },
+  "last_verified": {
+   "commit": "a84109e0",
+   "date": "2026-12-05",
+   "by": "maintainer's D3 of 2026-12-05, on a84109e0 with the change applied: cargo 1.100.0 against a capturing mock registry, the self-test, hand-planted defects, the five real archives checked as a set"
+  },
+  "note": "Before (P241-02): publish_crate ran `cargo publish`; on 'already uploaded' it ran `cargo yank --undo ... || true`, slept 30 s and returned success, and nothing compared what crates.io held with the archives the package job attested. A first correction (2026-12-05, Phase 1) read crates.io before and after each crate and compared a fresh `cargo package` with the attested archive before `cargo publish`; but `cargo publish` packages again while it publishes, so the bytes it sent were not the bytes compared, and a differing upload could be detected afterwards but not prevented (the maintainer's D3). Established with cargo 1.100.0 against a capturing mock registry: `cargo publish` has no option to upload a prebuilt archive; it packages afresh and overwrites an archive left in target/package (junk planted there was replaced and the fresh bytes sent); for types and net the bytes it sent equalled `cargo package`'s. After: scripts/release_publish.py runs no cargo. It reads SHA256SUMS, checks every archive against it, and checks the archives as a set (scripts/release_archive.py: gzip tar of regular files under <crate>-<version>/ with Cargo.toml, Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json; manifest at the crate and version; every dependency a plain registry version, an a2a-protocol-* one being a sibling at exactly this version; .cargo_vcs_info.json naming the release commit, not dirty; each archive's Cargo.lock resolving only what the commit's Cargo.lock approves at equal checksums, and each sibling at its attested archive's SHA-256). Any failure: nothing is read from or sent to crates.io. Then per crate: read crates.io; send the attested archive's own bytes with metadata derived from that archive through the documented upload request (PUT /api/v1/crates/new, crates.io only, a redirect answered not followed, the token never printed); read back until the version holds the attested SHA-256, not yanked, in record and served bytes. Other bytes, yanked, an answer about another crate or version, or an unreadable answer stops the release; a refusal stops it with crates.io's reason; a lost answer is settled by reads; it never yanks or unyanks. release.yml's package job runs `cargo package --locked` and the same set check before attesting; ci.yml's package step runs `cargo package --locked` and the set check on every change. The manual first publication of net (RELEASING.md) is the same command. Evidence: the self-test (its count is its output) runs the real upload code against a local HTTP server that decodes the request it is sent, and fails unless the bytes are the attested archive, the metadata is the archive's derivation and the token is not printed; it covers altered bytes, wrong metadata, unknown registry state, yanked and mismatched existing versions, refusals, redirects, lost answers and defective archives. The derived metadata equals what cargo 1.100.0 sent for types and net 0.16.0 (whole JSON, captured from the mock, kept in scripts/release_publish_fixtures and compared by the self-test). Twelve defects planted by hand (altered bytes, a refusal retried, an existing other version ignored, the token printed, another endpoint, metadata without dependencies or readme, commit, sibling-lock and workspace-lock checksums not compared, a symlink member or a path dependency accepted) each fail it; a thirteenth, following redirects, was equivalent (urllib never follows a redirect of a PUT) and its handler was removed. The five archives `cargo package --locked --workspace` builds at a84109e0 pass the set check, and a wrong commit is refused.",
+  "remains": "Not run, by the maintainer's rule: a real crates.io upload. That crates.io accepts this request is established from its documented web API and its source (src/controllers/krate/publish.rs, read 2026-12-05: name and vers must match the archive's manifest, deps and the rest are read from the archive, the checksum is the archive's SHA-256), not from crates.io itself; the first real exercise is net's manual publication, and a refusal stops it with nothing published. Metadata fidelity is compared with cargo for types and net only: server, client and sdk depend on a crate not on crates.io, so cargo cannot publish them to a mock; their metadata is the same derivation. The guarantee is preventive for the bytes sent; that crates.io stores and serves them is still checked by reading back.",
+  "verification": "executed"
+ },
+ {
+  "id": "REL-3",
+  "aliases": [
+   "P241-03"
+  ],
+  "title": "main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read",
+  "area": "release-2026-12-05",
+  "severity_source": "release packet 2026-12-05 (high, conditional)",
+  "status": "maintainer-action",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "docs/decisions.md",
+    "anchor": "A `v*` tag ruleset"
+   }
+  ],
+  "sources": [
+   "docs/decisions.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "cb7afeba",
+   "date": "2026-12-05",
+   "by": "rulesets and rules/branches/main read through the API; the D4 proposal"
+  },
+  "note": "Read over REST on 2026-12-05: GET branches/main says protected false; the only ruleset, protect-main (13934282), is disabled, holds only deletion and non_fast_forward, targets ~DEFAULT_BRANCH and refs/heads/v*, has no bypass actors and no tag rule. GET branches/main/protection, environments and code-scanning alerts answered 403 to the session, so the crates-io environment's required reviewers and any organisation-level rule are unknown, not absent. release.yml's validate job requires a signed tag on main, which a tag ruleset would complement (decisions.md, 'A `v*` tag ruleset').",
+  "remains": "The maintainer applies the settings proposed under D4 in docs/decisions.md (Waiting on the maintainer): protect-main active with pull requests (merge commits only) and the named non-mutation checks, a v* tag ruleset with the admin role as the only bypass, and the crates-io environment's reviewer, tag policy and no admin bypass; or records a compensating control. No bypass for github-actions: the benchmark push is REL-5. Read 2026-12-05: protect-main (id 13934282) disabled, deletion and non_fast_forward only, no bypass actors; main has no effective rule; environments, collaborators and branch protection are 403 to the session. A session cannot change them.",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-4",
+  "aliases": [],
+  "title": "scripts/live/adopter/01-package.sh packages four crates, without a2a-protocol-net, and clears a 0.16.0 cache path",
+  "area": "release-2026-12-05",
+  "severity_source": "release campaign 2026-12-05 (low: a manual walkthrough script, not on the release path)",
+  "status": "open",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "scripts/live/adopter/01-package.sh",
+    "anchor": "CRATES=(a2a-protocol-types a2a-protocol-client a2a-protocol-server a2a-protocol-sdk)"
+   }
+  ],
+  "sources": [
+   "scripts/live/adopter/01-package.sh"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "38dae10a",
+   "date": "2026-12-05",
+   "by": "source reading"
+  },
+  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker). Maintainer, 2026-12-05 (v0.17.0 decisions): \"REL-4 remains a non-blocking backlog item unless evidence shows its adopter script is required for an actual release gate.\" None does: no release.yml or ci.yml step and no RELEASING.md step runs it. Found 2026-12-06 (REL-6): 02c-msrv.sh's sed and 02b-readme-no-defaults.sh's sed and dependency line still read \"0.16\", and mksweep.py writes 0.16 dependencies; README.md now says \"0.17\", so 02c's sed matches nothing and its larger-adopter check would build the default features again while reading as the wider set. Not run, not on a release gate; left with this row.",
+  "remains": "Add a2a-protocol-net to CRATES in dependency order and derive the version from the workspace instead of 0.16.0; then run it once. Then the \"0.16\" patterns in 02b-readme-no-defaults.sh, 02c-msrv.sh and mksweep.py, derived from the workspace version too.",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-5",
+  "aliases": [],
+  "title": "benchmarks.yml pushes generated pages to main with GITHUB_TOKEN, which a PR-only main ruleset (D4) refuses",
+  "area": "release-2026-12-05",
+  "severity_source": "release decisions of 2026-12-05 (D4)",
+  "status": "maintainer-action",
+  "target": null,
+  "needs_decision": true,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": ".github/workflows/benchmarks.yml",
+    "anchor": "Push benchmark results"
+   }
+  ],
+  "sources": [
+   "docs/decisions.md"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "cb7afeba",
+   "date": "2026-12-05",
+   "by": "source reading of benchmarks.yml; the ruleset read through the API"
+  },
+  "note": "The bench job commits book/src/reference/benchmarks.md and benchmark-dashboard.html and runs `git push` to main with GITHUB_TOKEN (contents: write) after its own DCO check. It pushes only when the in-tree version has its tag, so it writes nothing from a release's version bump until the tag: a freeze during every release candidate. The D4 proposal (docs/decisions.md, Waiting on the maintainer) requires pull requests on main with no bypass for github-actions, whose bypass every workflow with contents: write would share.",
+  "remains": "The maintainer's choice, before the first benchmark run after v0.17.0 is tagged (that push will be refused and the job will fail): a deploy key as the ruleset's only bypass actor, held in an environment limited to main and used by that one push step; or publishing the pages without a commit to main. Not a release gate.",
+  "verification": "read-only"
+ },
+ {
+  "id": "REL-6",
+  "aliases": [],
+  "title": "Dependency qualification for v0.17.0: Dependabot PRs 235-243, the advisory floors, scanners, actions, images and toolchain, reviewed to a cutoff of 2026-12-06T11:58:41Z",
+  "area": "release-2026-12-05",
+  "severity_source": "maintainer instruction of 2026-12-06 (final dependency qualification before v0.17.0)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/Cargo.toml",
+    "anchor": "rand = { version = \">=0.9.3, <0.10\""
+   },
+   {
+    "path": "crates/a2a-protocol-types/Cargo.toml",
+    "anchor": "hashbrown = { version = \">=0.15.1, <0.16\""
+   },
+   {
+    "path": "deny.toml",
+    "anchor": "cargo-deny 0.22.0 made `workspace` the default"
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa"
+   },
+   {
+    "path": "deploy/observability/docker-compose.yml",
+    "anchor": "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
+   }
+  ],
+  "sources": [
+   "deny.toml",
+   "osv-scanner.toml",
+   "scripts/check_advisory_floors.py"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "7d4581ac",
+   "date": "2026-12-06",
+   "by": "the change applied over 7d4581ac: lockfile diffs, consumer resolution from unpacked archives with toolchain 1.100.0, cargo-deny 0.22.3 on both deny configurations, an OSV batch over every lockfile, upstream sources read (crates.io, OSV, RustSec, the projects' own repositories)"
+  },
+  "note": "Cutoff 2026-12-06T11:58:41Z: versions, advisories and releases after it are not reviewed here. Each update with current, proposed (Dependabot), latest verified and disposition. INCLUDED, in Cargo.lock, bindings/a2a-protocol-slimrpc/Cargo.lock, itk/Cargo.lock and fuzz/Cargo.lock (cargo update --precise, toolchain 1.100.0; each lock's diff is these four packages, fuzz/Cargo.lock also re-points errno, rustix and tempfile from windows-sys 0.52.0 to 0.61.2, both already locked, Windows targets only): hyper 1.12.0 -> 1.13.0 (PR 243, 242; latest 1.13.0): a body whose final chunk is shorter than its content-length is an error, not a clean end; content-length dropped when transfer-encoding is present; HTTP/2 strips the connection header; a parked HTTP/2 request fails instead of hanging. h2 0.4.20 -> 0.4.21 (latest): sensitive headers are never HPACK-indexed (the SDK sends bearer tokens and API keys over HTTP/2); evicted reset streams counted correctly; no clean end of stream reported after a connection error. http 1.5.0 -> 1.6.0 (latest): HeaderValue's string conversions refuse non-ASCII, and authority and header-name validation are corrected; the push-config token check (HeaderValue::from_str in handler/push_config.rs) follows it, and consumers resolve http 1.6 whatever this lock holds. rustls 0.23.46 -> 0.23.47 (PR 243, 242): a TLS 1.2 write buffered past the confidentiality limit returned success, now an error; handshake alignment at the end of early data. rustls 0.23.48 (latest) deferred: it deprecates the ring default provider, which -D warnings turns into a build failure, and adds a post-quantum key-share preference: a behaviour change, not a fix. No RustSec or OSV entry names any of these versions (OSV queried 2026-12-06), so no floor changed; h2's floor stays >=0.4.16 (RUSTSEC-2026-0258). MSRV: hyper and h2 1.63, http 1.57, rustls 1.71, under 1.94; licences unchanged (MIT, Apache-2.0, ISC). REJECTED: PR 238 (rand floor >=0.9.3,<0.10 to 0.10), PR 237 and 235 (hashbrown build floor >=0.15.1,<0.16 to 0.17). The floors constrain the copies other crates bring: rand 0.9 from opentelemetry_sdk 0.33.1 (latest; rand = \"0.9\") under the server's otlp feature, hashbrown 0.15 from petgraph 0.8.3 (latest; ^0.15) through prost-build under grpc. A consumer built from the unpacked archives with the floors as they are cannot select rand 0.9.2 (cargo: failed to select a version for rand >=0.9.3, <0.10, required by a2a-protocol-server) or hashbrown 0.15.0 (required by a2a-protocol-client); with the PRs' requirements both downgrades resolve. No advisory or fix requires 0.10 or 0.17. anyhow: floor >=1.0.103,<2 (RUSTSEC-2026-0190) kept; 1.0.105 (PR 243, 242) deferred, no security or correctness fix on the release surface. DEFERRED from PR 243 and 242: sha2 0.11.1 -> 0.11.3 (new aarch64 big-endian and RISC-V backends only), mdns-sd 0.22.1 (a2a-protocol-discovery, publish = false), genai 0.7.6, rmcp 3.12.1 (pulls new majors of process-wrap and jsonwebtoken) and clap 4.6.10 (examples and the CLI, excluded from this release). Benchmark harness locks unchanged, so results stay comparable. GitHub Actions (PR 239): cargo-deny-action v2.1.3 -> v2.1.5 bb119f76 at its three uses (ci.yml twice, release.yml). v2.1.3 runs cargo-deny 0.22.0, which skipped an unsound or unmaintained advisory on a later version of a crate when an earlier version's was out of scope (0.22.1, PR 929, issue 926) and could exit with a different code depending on the output format (0.22.1, issue 928). v2.1.5 runs 0.22.2 (each action version's Dockerfile read). Standalone cargo-deny 0.22.3 (latest, 2026-12-03) only replaces a panic on an unparsable yank entry; no action ships it, and it was run here. codeql-action v4.39.4 -> v4.39.5 deferred: its one change is the bundled CodeQL 2.27.5 -> 2.27.6, and changing the query packs while the maintainer dispositions the two open alerts (G08) changes the set being dispositioned. setup-node v7.1.0 -> v7.2.0 8fccf151 (not in a Dependabot PR): its bundled undici 6.29.0 has five OSV entries, one a TLS certificate validation bypass (GHSA-2m5v-pch6-74hx); 7.2.0 ships 6.29.1 and stops sending a mirror token to GitHub. Deferred: cargo-semver-checks-action v2.10, action-gh-release v3.0.5, cargo-nextest 0.9.146 -> 0.9.152 (RUSTSEC-2026-0412 is in --rerun with recordings, which no workflow uses), cargo-hack, cargo-llvm-cov, cargo-fuzz, mdBook, kubeconform, amtool. Images (PR 240): grafana 13.3.1 -> 13.3.2 included (CVE-2026-107561 and CVE-2026-88960 fixed, in Grafana's own CHANGELOG), the compose and deploy/observability/scripts/check_stack.py agree; collector 0.166.0 and alertmanager 0.35.1 deferred (no security fix; alertmanager's binary SHA-256 in install_tools.sh needs a download this session could not reach). PostgreSQL tags already resolve to 16.16, 18.7, 19.0. http 1.6.0 refuses non-ASCII in HeaderValue::from_str (bytes 127 and up; from_bytes still takes them): a push config whose token or credentials hold a non-ASCII character is refused when created (handler/push_config.rs, whose message still names control characters), and one stored before fails to build its request at each delivery (push/request.rs). Consumers resolve http 1.6 whatever this lock holds, 0.16.0 consumers too; recorded in the CHANGELOG, code not changed. Not changed: Rust 1.100.0 (1.100.1 deferred), MSRV 1.94 (no crate in a lock that claims an MSRV needs more), the official TCK pin (upstream main), ACTS, peer SDKs (a2a-sdk 1.4.0, a2a-go v2.9.0, Java 1.5.1 change interop evidence, no security fix), Python CI locks (opentelemetry-api 1.45.1 and pyasn1 0.6.4 have advisories, CI-installed only), Node 20, Loki, SPIRE 1.11.3 and Go 1.26.11 (security releases, test infrastructure only). SLIMRPC: excluded from publication as before; its four RustSec ignores and OSV waivers are unchanged. Scanners: OSV over all nine lockfiles reports RUSTSEC-2026-0459, 0543, 0555 and 0620, each waived with a reason and a date; cargo-deny 0.22.3 passes the workspace and the binding. deny.toml's history said the chrono entry was dropped because cargo-deny no longer encountered the advisory and that a later red run would signal its return. It does not: cargo-deny 0.22.0 made `workspace` the default scope of `unmaintained`, and chrono 0.4.45 is still in the graph through the examples (rmcp, schemars). With `unmaintained = \"all\"` cargo-deny 0.22.3 reports RUSTSEC-2026-0543; as configured it passes. The comment now says so; the policy is unchanged.",
+  "remains": "Deferred above, each to be taken after v0.17.0 or when an advisory names it: rustls 0.23.48 (ring provider deprecation), anyhow 1.0.105, sha2 0.11.3, mdns-sd 0.22.1, genai, rmcp, clap, codeql-action v4.39.5 (after G08), cargo-semver-checks-action v2.10, action-gh-release v3.0.5, cargo-nextest 0.9.152, otel collector 0.166.0, alertmanager 0.35.1, Rust 1.100.1, SPIRE 1.11.3, Go 1.26.11, the Python CI locks, Node 20, peer SDKs. The binding's RUSTSEC-2026-0543 and 0555 ignores match nothing under cargo-deny's workspace default (advisory-not-detected); its OSV waivers are what act. osv-scanner 2.7.1 deprecates ignoreUntil (still honoured). The local recipe in docs/program/evidence/07-engineering-system.md installs cargo-deny unpinned. cargo-deny has had a per-entry expiry since 0.21.0; the binding's deny.toml and build/rustsec_2026_0620.rs still say it has none, and its RUSTSEC-2026-0620 entry carries none: adding one (2027-01-04, as the OSV mirror) is the maintainer's call. Dependabot PRs 235, 237, 238, 239, 240, 242 and 243 are left open for the maintainer to close; none is merged.",
+  "verification": "executed"
+ },
+ {
+  "id": "REL-7",
+  "aliases": [],
+  "title": "key_lifecycle's two PostgreSQL tests named their scratch databases by the clock alone and collided on PostgreSQL 18",
+  "area": "release-2026-12-05",
+  "severity_source": "hosted CI on 7d4581ac (low: a test fixture, the release's required check red)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs",
+    "anchor": "fn two_postgres_pools"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/tests/pg_scratch.rs",
+    "anchor": "uuid::Uuid::new_v4().simple()"
+   }
+  ],
+  "sources": [
+   "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs",
+    "name": "a_key_dropped_during_an_append_is_made_again_in_postgres"
+   }
+  },
+  "last_verified": {
+   "commit": "7d4581ac",
+   "date": "2026-12-06",
+   "by": "CI run 47645799559 job 146070320644 read; the two tests run concurrently and repeatedly against PostgreSQL 16 with the fix"
+  },
+  "note": "two_postgres_pools named its database a2a_test_key_lifecycle_<nanoseconds since the epoch>, with no per-test tag, and CI's PostgreSQL legs run both of its callers at once, on threads of one cargo test process (130 passed, 1 failed in that run). On 7d4581ac, Test (postgres integration, PostgreSQL 18) failed: a_key_dropped_during_an_append_is_made_again_in_postgres panicked at the CREATE DATABASE with duplicate key value violates unique constraint pg_database_datname_index, Key (datname)=(a2a_test_key_lifecycle_1796558309557971588). The name is now a fresh UUID, as pg_scratch.rs names its databases. The other clock-named scratch databases (postgres_audit_append, postgres_audit_lifecycle, applied_position, postgres_store_tests) carry a distinct tag per test, and encrypted_store's has one caller.",
+  "remains": "",
   "verification": "executed"
  }
 ]

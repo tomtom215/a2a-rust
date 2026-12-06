@@ -910,7 +910,7 @@ id = "CRA-AI-I-2k"
 source = "cra"
 provision = "Annex I, Part I(2)(k)"
 requirement = "Products are designed, developed and produced to reduce the impact of an incident using appropriate exploitation mitigation mechanisms and techniques."
-sdk = "The four published crates are `#![forbid(unsafe_code)]`, so memory-safety bugs cannot be introduced in their own code; a CI ratchet fails when the panic surface of the published crates grows; 17 fuzz targets, including the parsers of untrusted input and the readers of sealed values, run on every pull request and nightly."
+sdk = "The published crates are `#![forbid(unsafe_code)]`, so memory-safety bugs cannot be introduced in their own code; a CI ratchet fails when the panic surface of the published crates grows; 17 fuzz targets, including the parsers of untrusted input and the readers of sealed values, run on every pull request and nightly."
 status = "partial"
 ci = ["Panic surface of the published crates is unchanged", "cargo +nightly fuzz run", "Every fuzz target is both built and run"]
 gap = "The crates' dependencies (tokio, hyper, rustls, ring, sqlx and others) contain unsafe code, and ring contains C and assembly; their mitigations are their authors'. Process-level mitigation (least privilege, sandboxing, compiler hardening flags, `panic = \"abort\"`, which this workspace's release profile sets only for its own binaries) is set where the product is built and run."

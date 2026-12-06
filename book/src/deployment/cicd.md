@@ -10,14 +10,14 @@ The CI workflow (`.github/workflows/ci.yml`) runs on pushes to `main`, on PRs to
 |-----|-------------|
 | **Static checks** | `cargo fmt --all -- --check`, vendored-proto agreement, the 500-line file-length ratchet, no process-global panic hooks, the mutants-config check, and gate-inventory completeness |
 | **Clippy** | `cargo clippy` per feature combination (default, signing, tracing, tls-rustls, sqlite, postgres, axum, tool-loop, tool-loop + tls-rustls, websocket, grpc, auth-jwt without default features, all-features) across 3 OSes (ubuntu, macOS, Windows) on stable (lint verdicts are a property of the clippy version; the MSRV leg of the Test job is what proves 1.94 compatibility) |
-| **Feature matrix** | `cargo hack clippy --each-feature` over the four published crates — every feature on its own, plus no-default-features and all-features — so a `#[cfg(feature)]` gap is caught here rather than by a downstream build enabling an unusual subset |
+| **Feature matrix** | `cargo hack clippy --each-feature` over the published crates — every feature on its own, plus no-default-features and all-features — so a `#[cfg(feature)]` gap is caught here rather than by a downstream build enabling an unusual subset |
 | **Test** | `cargo nextest run --profile ci` per feature combination (default, signing, tracing, tls-rustls on the client and on the server separately, sqlite, postgres, axum, tool-loop, websocket, grpc, auth-jwt, auth-jwt + tls-rustls, all-features, no-default-features) on Linux, with stable and the MSRV (1.94); macOS and Windows run the default, all-features and no-default-features legs on stable; then, on every platform, the doctests, which nextest does not run, with `cargo test --doc` under default, all and no default features |
 | **Test (postgres integration, PostgreSQL 16, 18 and 19)** | Runs the `#[ignore]`-gated live-database suites, once against each of three `postgres` service containers (16, 18 and 19; every other job uses 18): `postgres_store_tests.rs`, the two-handler `multi_replica` suite, the turn-claim suites (`turn_claims`, `replica_processes`, `cross_replica_cancel`, `stale_write_position`; the job fails if fewer than their 18 tests ran), `encrypted_store`, the shared rate-limit counter's tests, and every other test target or library module that reads `A2A_TEST_POSTGRES_URL`, found by `scripts/run_postgres_suites.py` rather than named |
 | **Nightly** | Tests and clippy on the nightly Rust toolchain for early compatibility checks (`continue-on-error: true` — non-blocking; pushes to `main` and manual runs only) |
 | **Deny** | `cargo deny check` — audits dependencies for vulnerabilities |
 | **Doc** | `cargo doc --workspace --no-deps`, then each published crate on its own in its own default features — verifies documentation builds |
 | **Package** | `cargo package --workspace` (excluding example and tool crates) — validates crate packaging for publish |
-| **Semver** | `cargo-semver-checks` over the four published crates, all features |
+| **Semver** | `cargo-semver-checks` over the published crates that have a release on crates.io to compare against (`a2a-protocol-net` has none before its first), all features |
 | **SDK dogfood** | `cargo run -p agent-team --release --all-features` |
 | **SLIMRPC binding** | the out-of-workspace binding's own `cargo fmt --check`, clippy (also without default features), `slim-node` build, `cargo-deny`, package validation, tests and `in_process` example, and its SPIFFE tests against a real SPIRE |
 | **Example surface coverage** | two jobs: echo-agent, incident-response, genai and rig, each driving every method over every binding it supports; and multi-lang-team, resilient-agent (durability, failure injection, scaling against PostgreSQL) and swarm |
@@ -103,7 +103,7 @@ release reads that release's documentation:
 | `/` | The latest release's book, built from its tag. The only copy search engines index. |
 | `/vX.Y/` | Each release line's book, at its latest patch release (`/v0.14/` is 0.14.1). |
 | `/dev/` | The book built from `main`, which can describe changes no release has yet. |
-| `/dev/api/` | rustdoc for the four published crates, built from `main`. |
+| `/dev/api/` | rustdoc for the published crates, built from `main`. |
 | `/api/`, `/vX.Y/api/` | Redirects to docs.rs at that release; old `/api/<crate>/…` links are sent there by the 404 page. |
 
 Every page carries a version selector, and a page that is not the latest
@@ -144,7 +144,7 @@ mdbook serve book --open
 
 ## Cargo Documentation
 
-The docs workflow also builds rustdoc for the four published crates
+The docs workflow also builds rustdoc for the published crates
 (`--all-features`, `--cfg docsrs`) from `main` and publishes it under
 `/dev/api/`; a release's API documentation is the one docs.rs builds from the
 published crate, which `/api/` redirects to. To build it locally:
