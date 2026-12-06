@@ -277,7 +277,7 @@ anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true 
 ctutils = { version = ">=0.4.4, <0.5", default-features = false, optional = true }  # RUSTSEC-2026-0385
 event-listener = { version = ">=5.4.2, <6", default-features = false, optional = true }  # RUSTSEC-2026-0221
 libsqlite3-sys = { version = ">=0.39", default-features = false, optional = true }  # RUSTSEC-2026-0459
-rand = { version = ">=0.9.3, <0.10", default-features = false, optional = true }  # RUSTSEC-2026-0097
+rand = { version = ">=0.9.3, <0.11", default-features = false, optional = true }  # RUSTSEC-2026-0097
 rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
 url = { version = ">=2.5.9, <3", default-features = false, optional = true }  # RUSTSEC-2026-0592
 
