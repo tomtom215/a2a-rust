@@ -3,11 +3,11 @@
 
 # Provenance Manifest
 
-**Measured 2026-12-06 at `25c2ee54`. Regenerate with `scripts/provenance_manifest.sh`.**
+**Measured 2026-12-06 at `eac636ed`. Regenerate with `scripts/provenance_manifest.sh`.**
 
 > Re-measured for 0.17.0, as `release.yml` requires: it fails a release whose
 > manifest was measured at a different commit. The share of history that
-> passes the project's own DCO gate is **81.1%** (79.4% at 0.16.0, 72.4% when the unpublished 0.15.1 was prepared, 71.9% at 0.15.0, 58.3% at 0.14.1, 58.2% at 0.14.0, 51.5% at 0.13.0, 47.5% at
+> passes the project's own DCO gate is **81.2%** (79.4% at 0.16.0, 72.4% when the unpublished 0.15.1 was prepared, 71.9% at 0.15.0, 58.3% at 0.14.1, 58.2% at 0.14.0, 51.5% at 0.13.0, 47.5% at
 > 0.12.1, 46.5% at 0.12.0, 41.4% at 0.11.0, 19.4% at `c008ab0` on 2026-08-11) — the figure moves
 > with every signed-off commit,
 > and a document written for counsel that silently understates the project
@@ -74,19 +74,19 @@ scripts/provenance_manifest.sh
 
 ## 1. What the history contains
 
-At `25c2ee54`, **3173 commits**, spanning **2026-03-15 to 2026-12-06**.
+At `eac636ed`, **3175 commits**, spanning **2026-03-15 to 2026-12-06**.
 
 | | Commits |
 |---|---:|
-| Total reachable | 3173 |
+| Total reachable | 3175 |
 | Merge commits (`dco.yml` does not examine these) | 192 |
-| **Non-merge commits — the population `dco.yml` grades** | **2981** |
+| **Non-merge commits — the population `dco.yml` grades** | **2983** |
 
-Git author field, all 3173 commits:
+Git author field, all 3175 commits:
 
 | Author | Commits |
 |---|---:|
-| `Tom F. <tomf@tomtomtech.net>` | 2432 |
+| `Tom F. <tomf@tomtomtech.net>` | 2434 |
 | `Claude <noreply@anthropic.com>` | 479 |
 | `Tom F <tomtom215@users.noreply.github.com>` | 193 |
 | `github-actions[bot] <41898282+…>` | 63 |
@@ -98,11 +98,11 @@ the 193 no-reply commits are merge commits created by GitHub's merge button.
 
 ## 2. Verdict under the project's own DCO gate
 
-Applying `dco.yml`'s rules to all 2981 non-merge commits:
+Applying `dco.yml`'s rules to all 2983 non-merge commits:
 
 | Outcome | Commits | Share |
 |---|---:|---:|
-| **Would pass** — human author, matching `Signed-off-by` | **2419** | 81.1% |
+| **Would pass** — human author, matching `Signed-off-by` | **2421** | 81.2% |
 | Fail — author `noreply@anthropic.com` | 477 | 16.0% |
 | Fail — author `github-actions[bot]` | 69 | 2.3% |
 | Fail — human author, no matching `Signed-off-by` | 16 | 0.5% |
@@ -111,8 +111,8 @@ The bot row counts every `[bot]` author, as `dco.yml`'s rule does: 63
 `github-actions[bot]` commits and 6 from `dependabot[bot]`.
 
 The passing count has grown more than nineteenfold since the 2026-08-11
-measurement — 126 to 2419. The compliant commits became the **majority** of the
-graded population at 0.13.0 (51.5%) and are 81.1% now.
+measurement — 126 to 2421. The compliant commits became the **majority** of the
+graded population at 0.13.0 (51.5%) and are 81.2% now.
 The AI-authored count has not moved at all, which is the shape a closed pattern
 makes: that population is fixed and the compliant one grows past it.
 
@@ -130,12 +130,12 @@ authorship rule, which short-circuits before the sign-off check.
 
 **The pattern is closed, not ongoing.** The AI-authored *contributions* run
 2026-03-15 to **2026-07-24** and stop there. `b416c1a` (2026-07-24, tagged
-`v0.7.0`) is where `PROVENANCE.md` §3.2 took effect. Of the **2465 non-merge
+`v0.7.0`) is where `PROVENANCE.md` §3.2 took effect. Of the **2467 non-merge
 commits since** — the population `dco.yml` grades — **zero** are AI-authored:
 
-| Author, `b416c1a..25c2ee5` | Commits |
+| Author, `b416c1a..eac636e` | Commits |
 |---|---:|
-| `Tom F. <tomf@tomtomtech.net>` | 2432 |
+| `Tom F. <tomf@tomtomtech.net>` | 2434 |
 | `Tom F <tomtom215@users.noreply.github.com>` | 86 |
 | `github-actions[bot]` | 40 |
 | `dependabot[bot]` | 6 |
@@ -240,11 +240,11 @@ mechanical. Its cost is not.
 
 **There is no partial rewrite.** The earliest commit failing `dco.yml` is
 `c6b33cb`, **the initial commit** (2026-03-15, "Initial commit", no sign-off).
-Amending it changes its SHA, and therefore the SHA of all 3172 descendants.
+Amending it changes its SHA, and therefore the SHA of all 3174 descendants.
 
 | | |
 |---|---|
-| Commits whose SHA changes | **3173 — all of them** |
+| Commits whose SHA changes | **3175 — all of them** |
 | Release tags that must be re-cut | **21** (`v0.2.0` … `v0.16.0`) |
 | Published crates.io releases whose source link breaks | 21 versions × 4 crates |
 | SLSA provenance attestations that stop resolving | all, for every published tag |
