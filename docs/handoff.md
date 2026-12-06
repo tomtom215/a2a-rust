@@ -24,7 +24,7 @@ only: when something here is done, delete it rather than annotating it.
 is `8b6cfe15`, a benchmark-bot commit over H, and this branch contains it (`git merge-base --is-ancestor origin/main
 HEAD`). The maintainer decided D1 to D8 on 2026-12-05 and gave the final convergence decisions on 2026-12-06, both quoted
 in [`decisions.md`](decisions.md#decisions-the-maintainer-made); what waits on the maintainer is *Waiting on the
-maintainer* there. Start at [`CLAUDE.md`](../CLAUDE.md). The packet's rows are `REL-1` to `REL-5` and the `X4-N` rows
+maintainer* there. Start at [`CLAUDE.md`](../CLAUDE.md). The packet's rows are `REL-1` to `REL-7` and the `X4-N` rows
 they cite: `python3 scripts/check_backlog.py --show ID`.
 
 - **Done on this branch, each commit's message carrying its evidence:**
@@ -40,9 +40,14 @@ they cite: `python3 scripts/check_backlog.py --show ID`.
     2026-12-05 (the maintainer's choice);
   - the offline 0.16-to-0.17 upgrade rehearsed once with the 0.16.0 crates from crates.io (G07): what it covered and
     did not is the last paragraph of *Upgrade from 0.16 to 0.17* in `book/src/deployment/operations.md`;
-  - X4-16 records the obligation identity mismatch (G10) without changing either script.
-- **Since H, library source changes by two doc-comment version strings and one test**
-  (`git diff 96513cbf..HEAD -- ':(glob)crates/*/src/**'`); manifests and lockfiles change by version only.
+  - X4-16 records the obligation identity mismatch (G10) without changing either script;
+  - the dependency qualification of 2026-12-06 (REL-6, cutoff 2026-12-06T11:58:41Z): `hyper`, `h2`, `http` and `rustls`
+    updated in the four lockfiles that hold them; `cargo-deny-action` 2.1.5, `setup-node` 7.2.0 and Grafana 13.3.2;
+    the rand and hashbrown floor changes rejected, the anyhow floor kept, the rest deferred with a reason each; the
+    PostgreSQL 18 failure on `7d4581ac` fixed (REL-7, a test's database name).
+- **Since H, library source changes by two doc-comment version strings and two tests**
+  (`git diff 96513cbf..HEAD -- ':(glob)crates/*/src/**'`); manifests change by version only, lockfiles by version and
+  REL-6's four network crates.
 
 Hosted results below are those of the pull request's runs at `1ded4c22` (C); the branch's last commit is the candidate,
 and its own runs are in the pull request's checks.
@@ -67,13 +72,14 @@ and its own runs are in the pull request's checks.
 | G15 approval | NOT RUN | | D8 |
 | G16 post-publication | NOT RUN | | after publication |
 
-- **Not verified here:** `cargo deny` and `cargo semver-checks` locally (not installed; succeeded hosted at C); the live
+- **Not verified here:** `cargo semver-checks` locally (not installed; succeeded hosted at C; `cargo deny` 0.22.3 was
+  run locally for REL-6); the live
   repository settings, the `crates-io` environment and the CodeQL alert pages (403); a real crates.io upload (forbidden
   by D3); the tag-built archives (they will differ from C's local ones, whose checksums are reference only).
 - **Seen while resolving a consumer:** a fresh resolution takes `rustls` 0.23.48, which deprecates
   `rustls::crypto::ring::default_provider` (used in `a2a-protocol-net` and in `a2a-protocol-server`'s TLS); the workspace
-  lock holds 0.23.46. A deprecation warning, not an error; visible there only because the archives were patched in as
-  paths. Not acted on.
+  lock holds 0.23.47. A deprecation warning, not an error; visible there only because the archives were patched in as
+  paths. Deferred (REL-6).
 - **The commits' authorship:** the maintainer as author with one `Signed-off-by`, by `scripts/commit.sh` under the rule
   in `CLAUDE.md`; not cryptographically signed. The certification is the maintainer's.
 

@@ -47,6 +47,10 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
        is not `true`.
   - *D6, CodeQL #237 and #238.* Yours to inspect; X4-38's `remains` holds the corrected analysis (the #238 rationale, the
     read timeout versus CPU time, and the routes the probe covered). Both stay open; G08 stays unresolved until then.
+  - *Dependabot pull requests 235, 237, 238, 239, 240, 242 and 243.* None is merged; what each proposed was included,
+    deferred or rejected in this branch (REL-6), and they are yours to close. Two calls REL-6 leaves to you: an
+    `expiry` on the SLIMRPC binding's RUSTSEC-2026-0620 cargo-deny entry, and taking `codeql-action` 4.39.5 (CodeQL
+    2.27.6) once you have dispositioned CodeQL #237 and #238.
   - *D8, merge, tag and publication.* Not authorized (reaffirmed 2026-12-06). Merge is a merge commit only, after you
     confirm the protection and security dispositions. After it, the real merge commit on `main`, its tree and its
     hosted results are reconciled, both X4-16 obligations are verified against it (G10), and tag approval is asked only
@@ -238,6 +242,15 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-06, the maintainer: final dependency qualification before v0.17.0.** Quoted as given; the dispositions,
+  with the review's cutoff, are REL-6. "This is an additional release-readiness obligation, not authorization for an
+  unrestricted dependency modernization campaign." Of the rand and hashbrown pull requests: "Do not accept these
+  mechanically." "Preserve the intentional anyhow floor." "Do not widen version requirements, remove security
+  constraints, introduce duplicate-version exceptions or weaken advisory policy merely to obtain green CI." "Do not
+  merge the Dependabot PRs independently into main." "Preserve the SLIMRPC publication exclusion and its approved
+  advisory mitigations." "Record a finite dependency review cutoff. Updates appearing after that cutoff are deferred
+  unless they establish a genuine security, correctness or release blocker." "No repository merge, tag, publication,
+  alert dismissal or settings change is authorized."
 - **2026-12-06, the maintainer: final decisions for v0.17.0 convergence.** Quoted as given; what was done with each is
   the cited row's `remains`, the CHANGELOG, or *Waiting on the maintainer*.
   - **D3:** accepted as implemented: `scripts/release_publish.py`, `scripts/release_archive.py`, the self-test and no

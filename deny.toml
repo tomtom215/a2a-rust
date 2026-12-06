@@ -55,8 +55,13 @@ yanked    = "deny"
 # reached only by examples): cargo-deny 0.20.2 reported it when the entry was
 # added (196b59eb); by 2026-11-25 both CI's cargo-deny job (PR #230, job
 # 139611440389) and cargo-deny 0.22.1 here reported the entry as "advisory was
-# not encountered", on `main` as well, so it waived nothing. Should a later
-# cargo-deny report the advisory again, the red run is the signal to look.
+# not encountered", on `main` as well, and it was removed. chrono had not left
+# the graph: cargo-deny 0.22.0 made `workspace` the default scope of
+# `unmaintained`, so an unmaintained crate only dependencies reach is not
+# reported. chrono 0.4.45 is still locked, through the examples (rmcp,
+# schemars); with `unmaintained = "all"`, cargo-deny 0.22.3 reports
+# RUSTSEC-2026-0543 (2026-12-06). No red run here will signal it; the waiver
+# in osv-scanner.toml, with its review date, is where it is tracked.
 #
 ignore    = []
 

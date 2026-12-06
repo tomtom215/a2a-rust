@@ -491,6 +491,17 @@ Each item's full entry is under the heading named; its migration is in `book/src
   `pin-project-lite` 0.2.18 and `clap` 4.6.9 in the lockfiles, and
   `cargo-deny-action`, `setup-go`, `codeql-action` and `scorecard-action` to
   their current releases.
+- **`hyper` 1.13.0, `h2` 0.4.21, `http` 1.6.0 and `rustls` 0.23.47 in the
+  lockfiles** (REL-6). A body shorter than its `content-length` is an error,
+  not a clean end; HTTP/2 never indexes sensitive headers such as a bearer
+  token; a TLS 1.2 write past the confidentiality limit is an error. A consumer
+  resolves these versions whatever the lockfiles hold. `http` 1.6.0 refuses a
+  header value with a non-ASCII character, so a push config whose token or
+  credentials hold one is refused when it is created, and one stored before
+  fails at each delivery. Also `cargo-deny-action` 2.1.5 (cargo-deny 0.22.2,
+  which no longer skips an unsound or unmaintained advisory on one of several
+  versions of a crate), `setup-node` 7.2.0, and Grafana 13.3.2 in the
+  observability stack.
 
 - **The official TCK is pinned at `a2a-tck@5e6f37c`, and its baseline of known
   failures is empty.** No MUST requirement the suite grades fails: 87 of 115

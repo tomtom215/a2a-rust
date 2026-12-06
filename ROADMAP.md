@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 345 rows: 80 open, 105 partial, 20 decision, 12 maintainer-action, 6 waiting-upstream, 3 accepted, 118 fixed, 1 stale. The 223 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 347 rows: 80 open, 106 partial, 20 decision, 12 maintainer-action, 6 waiting-upstream, 3 accepted, 119 fixed, 1 stale. The 224 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -141,6 +141,7 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `REL-3` (maintainer-action): main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read
   - `REL-4` (open): scripts/live/adopter/01-package.sh packages four crates, without a2a-protocol-net, and clears a 0.16.0 cache path
   - `REL-5` (maintainer-action): benchmarks.yml pushes generated pages to main with GITHUB_TOKEN, which a PR-only main ruleset (D4) refuses
+  - `REL-6` (partial): Dependency qualification for v0.17.0: Dependabot PRs 235-243, the advisory floors, scanners, actions, images and toolchain, reviewed to a cutoff of 2026-12-06T11:58:41Z
 - **release-eng**
   - `BL-014` (decision): ci_evidence.py refuses a release when any ci.yml job failed, and Nightly (informational) is continue-on-error on a floating toolchain
   - `BL-015` (open): spec-ledger.json cites CHANGELOG.md by line number, so every release preparation breaks check_spec_ledger.py: cite the heading

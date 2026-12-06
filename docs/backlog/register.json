@@ -11487,8 +11487,8 @@
    "date": "2026-12-05",
    "by": "source reading"
   },
-  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker). Maintainer, 2026-12-05 (v0.17.0 decisions): \"REL-4 remains a non-blocking backlog item unless evidence shows its adopter script is required for an actual release gate.\" None does: no release.yml or ci.yml step and no RELEASING.md step runs it.",
-  "remains": "Add a2a-protocol-net to CRATES in dependency order and derive the version from the workspace instead of 0.16.0; then run it once.",
+  "note": "Its CRATES list predates net's extraction, and its cache cleanup and comment name 0.16.0. Server and client depend on net by path and version; packaging them without it in the same invocation would resolve net from crates.io, where it does not exist (read 2026-12-05). CONJECTURED, not run: the script needs about 6 GB and network, and no release step or CI job uses it (RELEASING.md and the workflows do not name it). Left for the 2026-12-05 rule (change code only for a confirmed defect, a regression or an acceptance blocker). Maintainer, 2026-12-05 (v0.17.0 decisions): \"REL-4 remains a non-blocking backlog item unless evidence shows its adopter script is required for an actual release gate.\" None does: no release.yml or ci.yml step and no RELEASING.md step runs it. Found 2026-12-06 (REL-6): 02c-msrv.sh's sed and 02b-readme-no-defaults.sh's sed and dependency line still read \"0.16\", and mksweep.py writes 0.16 dependencies; README.md now says \"0.17\", so 02c's sed matches nothing and its larger-adopter check would build the default features again while reading as the wider set. Not run, not on a release gate; left with this row.",
+  "remains": "Add a2a-protocol-net to CRATES in dependency order and derive the version from the workspace instead of 0.16.0; then run it once. Then the \"0.16\" patterns in 02b-readme-no-defaults.sh, 02c-msrv.sh and mksweep.py, derived from the workspace version too.",
   "verification": "read-only"
  },
  {
@@ -11519,5 +11519,90 @@
   "note": "The bench job commits book/src/reference/benchmarks.md and benchmark-dashboard.html and runs `git push` to main with GITHUB_TOKEN (contents: write) after its own DCO check. It pushes only when the in-tree version has its tag, so it writes nothing from a release's version bump until the tag: a freeze during every release candidate. The D4 proposal (docs/decisions.md, Waiting on the maintainer) requires pull requests on main with no bypass for github-actions, whose bypass every workflow with contents: write would share.",
   "remains": "The maintainer's choice, before the first benchmark run after v0.17.0 is tagged (that push will be refused and the job will fail): a deploy key as the ruleset's only bypass actor, held in an environment limited to main and used by that one push step; or publishing the pages without a commit to main. Not a release gate.",
   "verification": "read-only"
+ },
+ {
+  "id": "REL-6",
+  "aliases": [],
+  "title": "Dependency qualification for v0.17.0: Dependabot PRs 235-243, the advisory floors, scanners, actions, images and toolchain, reviewed to a cutoff of 2026-12-06T11:58:41Z",
+  "area": "release-2026-12-05",
+  "severity_source": "maintainer instruction of 2026-12-06 (final dependency qualification before v0.17.0)",
+  "status": "partial",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/Cargo.toml",
+    "anchor": "rand = { version = \">=0.9.3, <0.10\""
+   },
+   {
+    "path": "crates/a2a-protocol-types/Cargo.toml",
+    "anchor": "hashbrown = { version = \">=0.15.1, <0.16\""
+   },
+   {
+    "path": "deny.toml",
+    "anchor": "cargo-deny 0.22.0 made `workspace` the default"
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "anchor": "cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa"
+   },
+   {
+    "path": "deploy/observability/docker-compose.yml",
+    "anchor": "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
+   }
+  ],
+  "sources": [
+   "deny.toml",
+   "osv-scanner.toml",
+   "scripts/check_advisory_floors.py"
+  ],
+  "closed_by": null,
+  "last_verified": {
+   "commit": "7d4581ac",
+   "date": "2026-12-06",
+   "by": "the change applied over 7d4581ac: lockfile diffs, consumer resolution from unpacked archives with toolchain 1.100.0, cargo-deny 0.22.3 on both deny configurations, an OSV batch over every lockfile, upstream sources read (crates.io, OSV, RustSec, the projects' own repositories)"
+  },
+  "note": "Cutoff 2026-12-06T11:58:41Z: versions, advisories and releases after it are not reviewed here. Each update with current, proposed (Dependabot), latest verified and disposition. INCLUDED, in Cargo.lock, bindings/a2a-protocol-slimrpc/Cargo.lock, itk/Cargo.lock and fuzz/Cargo.lock (cargo update --precise, toolchain 1.100.0; each lock's diff is these four packages, fuzz/Cargo.lock also re-points errno, rustix and tempfile from windows-sys 0.52.0 to 0.61.2, both already locked, Windows targets only): hyper 1.12.0 -> 1.13.0 (PR 243, 242; latest 1.13.0): a body whose final chunk is shorter than its content-length is an error, not a clean end; content-length dropped when transfer-encoding is present; HTTP/2 strips the connection header; a parked HTTP/2 request fails instead of hanging. h2 0.4.20 -> 0.4.21 (latest): sensitive headers are never HPACK-indexed (the SDK sends bearer tokens and API keys over HTTP/2); evicted reset streams counted correctly; no clean end of stream reported after a connection error. http 1.5.0 -> 1.6.0 (latest): HeaderValue's string conversions refuse non-ASCII, and authority and header-name validation are corrected; the push-config token check (HeaderValue::from_str in handler/push_config.rs) follows it, and consumers resolve http 1.6 whatever this lock holds. rustls 0.23.46 -> 0.23.47 (PR 243, 242): a TLS 1.2 write buffered past the confidentiality limit returned success, now an error; handshake alignment at the end of early data. rustls 0.23.48 (latest) deferred: it deprecates the ring default provider, which -D warnings turns into a build failure, and adds a post-quantum key-share preference: a behaviour change, not a fix. No RustSec or OSV entry names any of these versions (OSV queried 2026-12-06), so no floor changed; h2's floor stays >=0.4.16 (RUSTSEC-2026-0258). MSRV: hyper and h2 1.63, http 1.57, rustls 1.71, under 1.94; licences unchanged (MIT, Apache-2.0, ISC). REJECTED: PR 238 (rand floor >=0.9.3,<0.10 to 0.10), PR 237 and 235 (hashbrown build floor >=0.15.1,<0.16 to 0.17). The floors constrain the copies other crates bring: rand 0.9 from opentelemetry_sdk 0.33.1 (latest; rand = \"0.9\") under the server's otlp feature, hashbrown 0.15 from petgraph 0.8.3 (latest; ^0.15) through prost-build under grpc. A consumer built from the unpacked archives with the floors as they are cannot select rand 0.9.2 (cargo: failed to select a version for rand >=0.9.3, <0.10, required by a2a-protocol-server) or hashbrown 0.15.0 (required by a2a-protocol-client); with the PRs' requirements both downgrades resolve. No advisory or fix requires 0.10 or 0.17. anyhow: floor >=1.0.103,<2 (RUSTSEC-2026-0190) kept; 1.0.105 (PR 243, 242) deferred, no security or correctness fix on the release surface. DEFERRED from PR 243 and 242: sha2 0.11.1 -> 0.11.3 (new aarch64 big-endian and RISC-V backends only), mdns-sd 0.22.1 (a2a-protocol-discovery, publish = false), genai 0.7.6, rmcp 3.12.1 (pulls new majors of process-wrap and jsonwebtoken) and clap 4.6.10 (examples and the CLI, excluded from this release). Benchmark harness locks unchanged, so results stay comparable. GitHub Actions (PR 239): cargo-deny-action v2.1.3 -> v2.1.5 bb119f76 at its three uses (ci.yml twice, release.yml). v2.1.3 runs cargo-deny 0.22.0, which skipped an unsound or unmaintained advisory on a later version of a crate when an earlier version's was out of scope (0.22.1, PR 929, issue 926) and could exit with a different code depending on the output format (0.22.1, issue 928). v2.1.5 runs 0.22.2 (each action version's Dockerfile read). Standalone cargo-deny 0.22.3 (latest, 2026-12-03) only replaces a panic on an unparsable yank entry; no action ships it, and it was run here. codeql-action v4.39.4 -> v4.39.5 deferred: its one change is the bundled CodeQL 2.27.5 -> 2.27.6, and changing the query packs while the maintainer dispositions the two open alerts (G08) changes the set being dispositioned. setup-node v7.1.0 -> v7.2.0 8fccf151 (not in a Dependabot PR): its bundled undici 6.29.0 has five OSV entries, one a TLS certificate validation bypass (GHSA-2m5v-pch6-74hx); 7.2.0 ships 6.29.1 and stops sending a mirror token to GitHub. Deferred: cargo-semver-checks-action v2.10, action-gh-release v3.0.5, cargo-nextest 0.9.146 -> 0.9.152 (RUSTSEC-2026-0412 is in --rerun with recordings, which no workflow uses), cargo-hack, cargo-llvm-cov, cargo-fuzz, mdBook, kubeconform, amtool. Images (PR 240): grafana 13.3.1 -> 13.3.2 included (CVE-2026-107561 and CVE-2026-88960 fixed, in Grafana's own CHANGELOG), the compose and deploy/observability/scripts/check_stack.py agree; collector 0.166.0 and alertmanager 0.35.1 deferred (no security fix; alertmanager's binary SHA-256 in install_tools.sh needs a download this session could not reach). PostgreSQL tags already resolve to 16.16, 18.7, 19.0. http 1.6.0 refuses non-ASCII in HeaderValue::from_str (bytes 127 and up; from_bytes still takes them): a push config whose token or credentials hold a non-ASCII character is refused when created (handler/push_config.rs, whose message still names control characters), and one stored before fails to build its request at each delivery (push/request.rs). Consumers resolve http 1.6 whatever this lock holds, 0.16.0 consumers too; recorded in the CHANGELOG, code not changed. Not changed: Rust 1.100.0 (1.100.1 deferred), MSRV 1.94 (no crate in a lock that claims an MSRV needs more), the official TCK pin (upstream main), ACTS, peer SDKs (a2a-sdk 1.4.0, a2a-go v2.9.0, Java 1.5.1 change interop evidence, no security fix), Python CI locks (opentelemetry-api 1.45.1 and pyasn1 0.6.4 have advisories, CI-installed only), Node 20, Loki, SPIRE 1.11.3 and Go 1.26.11 (security releases, test infrastructure only). SLIMRPC: excluded from publication as before; its four RustSec ignores and OSV waivers are unchanged. Scanners: OSV over all nine lockfiles reports RUSTSEC-2026-0459, 0543, 0555 and 0620, each waived with a reason and a date; cargo-deny 0.22.3 passes the workspace and the binding. deny.toml's history said the chrono entry was dropped because cargo-deny no longer encountered the advisory and that a later red run would signal its return. It does not: cargo-deny 0.22.0 made `workspace` the default scope of `unmaintained`, and chrono 0.4.45 is still in the graph through the examples (rmcp, schemars). With `unmaintained = \"all\"` cargo-deny 0.22.3 reports RUSTSEC-2026-0543; as configured it passes. The comment now says so; the policy is unchanged.",
+  "remains": "Deferred above, each to be taken after v0.17.0 or when an advisory names it: rustls 0.23.48 (ring provider deprecation), anyhow 1.0.105, sha2 0.11.3, mdns-sd 0.22.1, genai, rmcp, clap, codeql-action v4.39.5 (after G08), cargo-semver-checks-action v2.10, action-gh-release v3.0.5, cargo-nextest 0.9.152, otel collector 0.166.0, alertmanager 0.35.1, Rust 1.100.1, SPIRE 1.11.3, Go 1.26.11, the Python CI locks, Node 20, peer SDKs. The binding's RUSTSEC-2026-0543 and 0555 ignores match nothing under cargo-deny's workspace default (advisory-not-detected); its OSV waivers are what act. osv-scanner 2.7.1 deprecates ignoreUntil (still honoured). The local recipe in docs/program/evidence/07-engineering-system.md installs cargo-deny unpinned. cargo-deny has had a per-entry expiry since 0.21.0; the binding's deny.toml and build/rustsec_2026_0620.rs still say it has none, and its RUSTSEC-2026-0620 entry carries none: adding one (2027-01-04, as the OSV mirror) is the maintainer's call. Dependabot PRs 235, 237, 238, 239, 240, 242 and 243 are left open for the maintainer to close; none is merged.",
+  "verification": "executed"
+ },
+ {
+  "id": "REL-7",
+  "aliases": [],
+  "title": "key_lifecycle's two PostgreSQL tests named their scratch databases by the clock alone and collided on PostgreSQL 18",
+  "area": "release-2026-12-05",
+  "severity_source": "hosted CI on 7d4581ac (low: a test fixture, the release's required check red)",
+  "status": "fixed",
+  "target": null,
+  "needs_decision": false,
+  "blocks": [],
+  "evidence": [
+   {
+    "path": "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs",
+    "anchor": "fn two_postgres_pools"
+   },
+   {
+    "path": "crates/a2a-protocol-server/src/store/tests/pg_scratch.rs",
+    "anchor": "uuid::Uuid::new_v4().simple()"
+   }
+  ],
+  "sources": [
+   "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs"
+  ],
+  "closed_by": {
+   "test": {
+    "path": "crates/a2a-protocol-server/src/audit/privacy/tests/key_lifecycle.rs",
+    "name": "a_key_dropped_during_an_append_is_made_again_in_postgres"
+   }
+  },
+  "last_verified": {
+   "commit": "7d4581ac",
+   "date": "2026-12-06",
+   "by": "CI run 47645799559 job 146070320644 read; the two tests run concurrently and repeatedly against PostgreSQL 16 with the fix"
+  },
+  "note": "two_postgres_pools named its database a2a_test_key_lifecycle_<nanoseconds since the epoch>, with no per-test tag, and CI's PostgreSQL legs run both of its callers at once, on threads of one cargo test process (130 passed, 1 failed in that run). On 7d4581ac, Test (postgres integration, PostgreSQL 18) failed: a_key_dropped_during_an_append_is_made_again_in_postgres panicked at the CREATE DATABASE with duplicate key value violates unique constraint pg_database_datname_index, Key (datname)=(a2a_test_key_lifecycle_1796558309557971588). The name is now a fresh UUID, as pg_scratch.rs names its databases. The other clock-named scratch databases (postgres_audit_append, postgres_audit_lifecycle, applied_position, postgres_store_tests) carry a distinct tag per test, and encrypted_store's has one caller.",
+  "remains": "",
+  "verification": "executed"
  }
 ]
