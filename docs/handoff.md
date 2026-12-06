@@ -19,65 +19,69 @@ only: when something here is done, delete it rather than annotating it.
 
 ## Now
 
-**2026-12-05: branch `claude/gallant-johnson-qmwmli`, the release-engineering packet of 2026-12-05 worked to an
-unpublished candidate. Not ready for release authorization; nothing tagged or published.** PR 241 merged at
-`96513cbf` (H); `main` is `8b6cfe15`, a benchmark-bot commit over H that changes only two book files. Start at
-[`CLAUDE.md`](../CLAUDE.md). The packet's rows are register rows `REL-1` to `REL-4` (P241-01 to -03, and the
-adopter script) and the `X4-N` rows it cites: `python3 scripts/check_backlog.py --show ID`. What waits on the
-maintainer is [`decisions.md`](decisions.md), *Waiting on the maintainer*, the first entry.
+**2026-12-06: branch `claude/gallant-johnson-qmwmli` carries the prepared, unpublished 0.17.0 candidate. Not
+qualified and not authorized for release: hosted qualification runs through its pull request, and merge, tag and
+publication wait on the maintainer (D8).** PR 241 merged at `96513cbf` (H); `main` is `8b6cfe15`, a benchmark-bot
+commit over H, and this branch contains it (`git merge-base --is-ancestor origin/main HEAD`). The maintainer
+decided D1 to D8 on 2026-12-05 ([`decisions.md`](decisions.md#decisions-the-maintainer-made), quoted); what still
+waits on the maintainer is *Waiting on the maintainer* there: the repository-settings proposal (D4, REL-3, REL-5)
+and the final release decision (D8). Start at [`CLAUDE.md`](../CLAUDE.md). The packet's rows are `REL-1` to
+`REL-5` and the `X4-N` rows they cite: `python3 scripts/check_backlog.py --show ID`.
 
 - **Done on this branch, each commit's message carrying its evidence:**
-  - `release.yml` publishes only the attested bytes: `scripts/release_publish.py` checks the five archives as a set
-    (`scripts/release_archive.py`), then sends each attested archive's own bytes through crates.io's documented
-    upload request, with no `cargo publish` (which packages again: the maintainer's D3), reads the registry before
-    and after, refuses a yanked version, other bytes, an answer about another crate or version and any answer it
-    cannot read, retries an upload only after a read shows the version absent, and never yanks or unyanks
-    (P241-02, REL-2). Its `--self-test` is a `ci.yml` gate; `prove_gates_fail.sh` proves it can fail. The package
-    job and `ci.yml`'s package step run `cargo package --locked` and the same set check;
-  - RELEASING.md and the other current documents name the five published crates (P241-01, REL-1), with the
-    owner's first publication of `a2a-protocol-net` as a prerequisite;
-  - standalone PostgreSQL turn claims qualified: DurableProduction refuses them and builds with the task store's
-    own (X4-37, PostgreSQL 16); X4-38's second-path inspection completed, with a deep-nesting probe on both HTTP+JSON
-    dispatchers and a proposed dismissal rationale per alert.
-- **The candidate (C) is this branch's head.** From H it changes scripts, workflows, documents and one test; no
-  library source and not `Cargo.lock` (`git diff --stat 96513cbf..HEAD`).
+  - `release.yml` publishes only the attested bytes (REL-2, D3): `scripts/release_publish.py` checks the five
+    archives as a set (`scripts/release_archive.py`: contents, manifest, commit, dependencies, lockfile), then sends
+    each attested archive's own bytes through crates.io's documented upload request with no `cargo publish`, reads
+    the registry before and after, and refuses altered bytes, wrong metadata, an unreadable or unknown registry
+    answer, a yanked version and another version. Its `--self-test` is a `ci.yml` gate; `ci.yml`'s package step and
+    the release package job run `cargo package --locked` and the set check. RELEASING.md's manual first publication
+    of `a2a-protocol-net` uses the same script, then an independent checksum read, then Trusted Publishing (D2);
+  - the five published crates named throughout (REL-1); standalone PostgreSQL turn claims qualified (X4-37);
+    X4-38's record corrected per D6, both CodeQL alerts left open;
+  - 0.17.0 prepared (D1): versions, every tracked lockfile, the CHANGELOG section with *Upgrading*, *Highlights*,
+    *Breaking Changes* and *Known Limitations*, the 0.16-to-0.17 upgrade page, the offline upgrade procedure in
+    Operations, mixed-version durable writers and rolling upgrades stated unsupported, SECURITY.md, CITATION.cff,
+    ROADMAP.md, STABILITY.md. The SLIMRPC binding is excluded (D5) and requires 0.17.
+- **Since H, library source changes by two doc-comment version strings and one test**
+  (`git diff 96513cbf..HEAD -- ':(glob)crates/*/src/**'`); manifests and lockfiles change by version only.
 
 | Gate | Status at C | Evidence | Open, and whose |
 |---|---|---|---|
-| G00 baseline | PASS | H, R (`v0.16.0`, `334fa45c`), `main` read 2026-12-05; local tree clean | none |
-| G01 build | NOT RUN hosted | H: CI run 47562917137, every job succeeded. C, local: CI's static-checks job, every gate PASS at `38dae10a` (`scripts/preflight.sh --full --jobs static-checks`, its sealed record checked; the later commits change documents only); at `917c3c06` with 1.100.0, the two clippy legs that compile the new test (`-p a2a-protocol-server --features postgres`, `--workspace --all-features`, `--all-targets -D warnings`) and the package job's `cargo package --workspace …`, each exit 0 | a pull request or a `ci.yml` dispatch at C (the maintainer's; a push to a `claude/` branch runs nothing) |
-| G02 provenance | NOT RUN | the manifest is regenerated last, after the version bump (RELEASING.md) | the release-prep commit, after D1 |
-| G03 protocol | NOT RUN at C | H: TCK, Official TCK, ACTS and ITK runs succeeded at H (run ids under `actions/runs?head_sha=96513cbf…`); no protocol source changed H→C | hosted runs at C |
-| G04 transport | NOT RUN at C | X4-38 probe (body cap, read timeout, depth 128, both dispatchers); X4-2/3/6/19/30 not re-examined this session | hosted CI at C |
+| G00 baseline | PASS | H, R (`v0.16.0`, `334fa45c`), `main` `8b6cfe15` contained in C | none |
+| G01 build | NOT RUN hosted | local at the release-prep tree: `preflight --full --jobs static-checks` and `--jobs doc` PASS, `--jobs package` PASS, `slimrpc-binding` (with the CI-pinned SPIRE) per the release-prep record in the pull request | hosted CI through the pull request |
+| G02 provenance | the manifest is the branch's last commit | `python3 scripts/check_provenance_manifest.py <that commit>` | re-checked at the tagged commit by `release.yml` |
+| G03 protocol | NOT RUN at C | H: TCK, Official TCK, ACTS and ITK succeeded; no protocol source changed H→C | hosted runs at C |
+| G04 transport | NOT RUN at C | X4-38 probe (body cap, read timeout, depth 128); TimedBody bounds the read, not CPU time | hosted CI at C |
 | G05 identity | NOT RUN at C | register X4-7/12/13; H CI | hosted CI at C |
-| G06 durable | NOT RUN at C | H's PostgreSQL 16/18/19 legs succeeded; X4-37's refusals and SIGKILL recovery (SQLite, PostgreSQL 16); standalone PostgreSQL claims, PostgreSQL 16 here | hosted CI at C |
-| G07 fleet | N/A if excluded | mixed-version fleets are not qualified (X4-37) | D1: say unsupported in the notes |
-| G08 security | BLOCKED | `Cargo.lock` equal to H's, where CI, OSV-Scanner and CodeQL runs succeeded; CodeQL #237/#238 open, rationale drafted (X4-38); alert pages 403 to the session | D6 |
-| G09 SLIM | N/A if excluded | binding unpublished; RUSTSEC-2026-0459 (window ends 2027-01-10) and -0620 (review 2027-01-04) waived | D5 |
-| G10 operational | NOT RUN at C | H's Soak run succeeded | hosted runs at C |
-| G11 package | NOT RUN at the release version | at `917c3c06`, before the version bump, all five archives packaged and verified (exit 0); registry read 2026-12-05 22:19 UTC: 0.16.1 and 0.17.0 absent for all four published crates, `a2a-protocol-net` does not exist; v0.16.0's registry bytes equal its attested bytes; net has no SemVer baseline | D2 |
-| G12 workflow | BLOCKED | P241-01 and -02 fixed and gated (REL-1, REL-2); protection unreadable (REL-3) | D4 |
-| G13 documents | NOT RUN | the five-crate corrections done; release notes not written: the CHANGELOG's *Unreleased* has no `### Breaking Changes` | D1, then the release-prep commit |
-| G14 mutation | DEFERRED | the owner's decision of 2026-12-05 | none |
+| G06 durable | NOT RUN at C | H's PostgreSQL 16/18/19 legs; X4-37 on SQLite and PostgreSQL 16 | hosted CI at C |
+| G07 fleet | EXCLUDED (D1) | mixed-version durable writers and rolling upgrades stated unsupported; offline procedure documented, not rehearsed with a real 0.16.0 binary | none for 0.17.0 |
+| G08 security | UNRESOLVED (D6) | `Cargo.lock` dependencies equal to H's; CodeQL #237/#238 open by decision, rationale corrected in X4-38 | the maintainer |
+| G09 SLIM | EXCLUDED (D5) | binding unpublished; RUSTSEC-2026-0620 pin and tests kept; reviews 2027-01-04 and 2027-01-10 | X-16 |
+| G10 operational | NOT RUN at C | H's Soak run | hosted runs at C, artifacts through `check_obligations.py` |
+| G11 package | PASS locally at 0.17.0 | five archives packaged `--locked`, set-checked and `check_release_tree.py vcs` ok at the release-prep commit; registry availability re-read in the final record | D2: net's first publication is the maintainer's |
+| G12 workflow | proposal prepared | decisions.md, *Waiting on the maintainer*; nothing applied (D4) | the maintainer (REL-3, REL-5) |
+| G13 documents | PASS locally | `check_release_tree.py` unreleased, prep, cadence and highlights ok at the release-prep commit | none |
+| G14 mutation | DEFERRED | the maintainer's D7 | none |
 | G15 approval | NOT RUN | | D8 |
 | G16 post-publication | NOT RUN | | after publication |
 
-- **Not verified here:** hosted CI at C (none ran); the PostgreSQL and SQLite legs at C except the new test
-  (PostgreSQL 16); PostgreSQL other than 16 for it; `cargo deny` and `cargo semver-checks` locally (not
-  installed; their jobs succeeded at H, whose lockfile and library source C keeps); the live repository settings, the `crates-io`
-  environment and the CodeQL alert pages (403); a mixed-version fleet.
+- **Not verified here:** hosted CI at C; PostgreSQL 18/19 and the SQLite legs at C; `cargo deny` and
+  `cargo semver-checks` locally (not installed; succeeded at H, whose library source and dependency lockfile
+  entries C keeps); the live repository settings, the `crates-io` environment and the CodeQL alert pages (403); a
+  real crates.io upload (forbidden by D3); an upgrade rehearsed with a real 0.16.0 binary.
 - **The commits' authorship:** the maintainer as author with one `Signed-off-by`, by `scripts/commit.sh` under
   the rule in `CLAUDE.md`; not cryptographically signed. The certification is the maintainer's.
 
 ### First, next
 
-1. The maintainer's decisions D1 to D8 (decisions.md, the first entry). The release-prep commit, and all
-   that follows it, waits on D1.
-2. Then, on this branch or one from it: the release-prep commit (versions, the CHANGELOG section with its
-   `### Highlights` and `### Breaking Changes`, the provenance manifest last), and hosted CI at its head through a pull request.
+1. Reconcile the pull request's hosted results against the gate table above (D7): the first genuine cause of a
+   failure before any retry; the soak and third-party-peer artifacts through `check_obligations.py`.
+2. The maintainer's D8 record: merge, tag (on the merge commit, RELEASING.md), `a2a-protocol-net`'s first
+   publication, the settings in decisions.md. The CHANGELOG dates 0.17.0 2026-12-05, the preparation date;
+   RELEASING.md does not say whether to re-date it if the tag lands later, so that is the maintainer's call.
 3. Still owed and unchanged by this branch: the measurements X4-15 and X4-34 wait on, X4-16's hosted obligation
    records, X4-1's manifest at the final SHA, X4-26's proxy enforcement (prepared, not built), X4-37's step 6
-   call graph and a mixed-version fleet, REL-4. Packages ready to start: `python3 docs/program/tools/plan_check.py . --next`.
+   call graph, REL-4 (backlog, not blocking). Packages ready to start: `python3 docs/program/tools/plan_check.py . --next`.
 4. A hand-applied mutation campaign runs in an isolated copy or a worktree, never in the checkout being worked
    on, and ends with the checkout unchanged by SHA-256 manifest.
 
