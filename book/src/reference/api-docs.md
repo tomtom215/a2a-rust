@@ -1,6 +1,6 @@
 # Generated API Documentation
 
-Full rustdoc for the four published crates is built from `main` on every
+Full rustdoc for the published crates is built from `main` on every
 deploy and published under [`/dev/api/`](/dev/api/). A release's API
 documentation is the one docs.rs builds from the published crate: `/api/` and
 `/vX.Y/api/` redirect to it, and old `/api/<crate>/...` links are sent there

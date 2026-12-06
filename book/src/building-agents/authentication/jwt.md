@@ -30,7 +30,7 @@ so it is not guaranteed to stay on this host. Use `localhost` with a port, a
 loopback address, or `https://`.
 
 ```toml
-a2a-protocol-server = { version = "0.16", features = ["auth-jwt", "tls-rustls"] }
+a2a-protocol-server = { version = "0.17", features = ["auth-jwt", "tls-rustls"] }
 ```
 
 `tls-rustls` is needed to fetch JWKS or OIDC discovery documents over

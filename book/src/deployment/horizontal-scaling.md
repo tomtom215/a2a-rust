@@ -50,7 +50,7 @@ never run one task at once ([Continuations and cancellation](./horizontal-scalin
 shared store did not do this, and the guidance was to route every turn of a task to one replica;
 affinity still saves a cross-replica stream its poll, but it is no longer what
 keeps tasks correct, and an upgrade from 0.15 does not need it either
-([below](#upgrading-a-fleet-to-this-release)).
+([below](#upgrading-a-fleet-from-015-to-016)).
 
 <figure class="diagram">
 <a href="../images/diagrams/dep-replica-topology.light.svg"><img class="diagram-light" src="../images/diagrams/dep-replica-topology.light.svg" alt="Clients reach two replicas through a load balancer with no session affinity; each replica keeps its event queues in its own memory, and both share one PostgreSQL database holding the tasks and event log, the turn claims, the rate-limit counter and the halt and lease stores."></a>
@@ -67,7 +67,8 @@ keeps tasks correct, and an upgrade from 0.15 does not need it either
 | Know what a client streaming from the wrong replica sees | [Streaming across replicas](./horizontal-scaling/streaming.md) |
 | Understand how one task runs on one replica at a time, and how a cancel reaches it | [Continuations and cancellation](./horizontal-scaling/turn-claims.md) |
 | Know how it behaves under load, and stop the `tasks` table growing | [Sustained load and table growth](./horizontal-scaling/sustained-load.md) |
-| Replace 0.15 replicas with this release | [Upgrading a fleet](#upgrading-a-fleet-to-this-release), below |
+| Upgrade a fleet from 0.16 to 0.17 | [Offline](#upgrading-a-fleet-to-017), below |
+| Replace 0.15 replicas with 0.16 | [Upgrading a fleet from 0.15 to 0.16](#upgrading-a-fleet-from-015-to-016), below |
 
 ## SQLite: one host, local disk, one clock
 
@@ -92,7 +93,16 @@ their next renewal, during which a continuation or the reaper can take the
 task. PostgreSQL claims use the database's `now()` and have no such
 dependency.
 
-## Upgrading a fleet to this release
+## Upgrading a fleet to 0.17
+
+Offline only: drain, stop every 0.16 writer, back up, start 0.17, validate,
+then bring the fleet up ([Operations](./operations.md#upgrade-from-016-to-017)).
+Replicas of 0.16 and 0.17 must not share a database, on PostgreSQL as on
+SQLite: a 0.16 replica does not fence its lease takeovers or bind its
+idempotency keys to the request. The guard below was for 0.15 and 0.16 and
+does not cover it.
+
+## Upgrading a fleet from 0.15 to 0.16
 
 Replace replicas one at a time, in any order, with no session affinity: a
 Kubernetes `RollingUpdate` as it comes. Replicas on 0.15 or earlier take no

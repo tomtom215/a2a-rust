@@ -3,7 +3,7 @@
 
 # Roadmap
 
-Current release: **0.16.0** (prepared 2026-11-18 and dated 2026-11-19, the day of the tag that released it; the tag is the maintainer's act). **0.15.0** was published 2026-10-25; a `0.15.1` was prepared on 2026-10-26 and never tagged or published, and what it held ships in 0.16.0. MSRV **1.94** (raised from 1.88 for sqlx 0.9 on 2026-10-23; edition 2024).
+Current release: **0.17.0**, prepared and dated 2026-12-05; until the maintainer tags and publishes it, the published release is **0.16.0** (2026-11-19). It is the first to publish `a2a-protocol-net`; the SLIMRPC binding stays unpublished (the maintainer's D5 of 2026-12-05). **0.15.0** was published 2026-10-25; a `0.15.1` was prepared on 2026-10-26 and never tagged or published, and what it held ships in 0.16.0. MSRV **1.94** (raised from 1.88 for sqlx 0.9 on 2026-10-23; edition 2024).
 
 ## What this file is
 
@@ -24,7 +24,7 @@ checked by `scripts/check_backlog.py` in CI. What is not done, from it:
 
 <!-- backlog-register:begin -->
 
-Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 340 rows: 79 open, 105 partial, 20 decision, 10 maintainer-action, 6 waiting-upstream, 3 accepted, 116 fixed, 1 stale. The 220 not done, by area:
+Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `scripts/check_backlog.py --write`; do not edit between the markers. 347 rows: 80 open, 106 partial, 20 decision, 12 maintainer-action, 6 waiting-upstream, 3 accepted, 119 fixed, 1 stale. The 224 not done, by area:
 
 - **adopter-audit-2026-09-22**
   - `AA22-C12` (partial): Agent-card interface URLs used unchecked (SSRF, https-to-http token leak)
@@ -137,6 +137,11 @@ Generated from [`docs/backlog/register.json`](docs/backlog/register.json) by `sc
   - `H13` (partial): All four sub-claims hold: count-bounded queues with no byte budget, base64 payloads inside the task row, SQL sends still O(history) twice, and an event log that grows wit
   - `H5` (partial): Unchanged since the audit: per-child renewal tasks doing a full GetTask every ttl/3, a per-turn watcher reading the lease store every second, and unbounded, unthrottled 2
   - `X-14` (open): Throughput gap to 0.14.1 and to a2a-rs: cheaper header-read bound, the timeout around the watch receiver in streaming
+- **release-2026-12-05**
+  - `REL-3` (maintainer-action): main and v* tags have no enforced protection visible from the repository; the publish environment's reviewers could not be read
+  - `REL-4` (open): scripts/live/adopter/01-package.sh packages four crates, without a2a-protocol-net, and clears a 0.16.0 cache path
+  - `REL-5` (maintainer-action): benchmarks.yml pushes generated pages to main with GITHUB_TOKEN, which a PR-only main ruleset (D4) refuses
+  - `REL-6` (partial): Dependency qualification for v0.17.0: Dependabot PRs 235-243, the advisory floors, scanners, actions, images and toolchain, reviewed to a cutoff of 2026-12-06T11:58:41Z
 - **release-eng**
   - `BL-014` (decision): ci_evidence.py refuses a release when any ci.yml job failed, and Nightly (informational) is continue-on-error on a floating toolchain
   - `BL-015` (open): spec-ledger.json cites CHANGELOG.md by line number, so every release preparation breaks check_spec_ledger.py: cite the heading

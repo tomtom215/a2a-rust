@@ -7,6 +7,56 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 
 ## Waiting on the maintainer
 
+- **v0.17.0, after the maintainer's decisions of 2026-12-05 (recorded under *Decisions the maintainer made*), what still
+  waits on you.** Nothing is merged, tagged, published or changed in settings; the session can do none of it.
+  - *D4, the settings to apply (REL-3, REL-5).* Read on 2026-12-05 through the API: the one ruleset, `protect-main`
+    (id 13934282), is **disabled**, targets `~DEFAULT_BRANCH` and `refs/heads/v*` (branches, not tags) with `deletion`
+    and `non_fast_forward` and no bypass actors, and `main` has no effective rule. Environments, collaborators and
+    branch protection are 403 to the session, so the crates-io environment's reviewers are unread. Proposed:
+    1. **`protect-main`**: enforcement *Active*; keep `deletion` and `non_fast_forward`; add *Require a pull request
+       before merging* with 0 required approvals (a sole maintainer cannot approve their own pull request; the review
+       is the maintainer's merge) and allowed merge methods **merge commit only** (a squash or rebase rewrites the
+       candidate's SHA, which `release.yml` requires to be an ancestor of `main` and to have its own green `ci.yml`
+       run); add *Require status checks to pass* without *require branches to be up to date* (that would force a merge
+       from `main` and a new SHA to re-qualify), with these checks, the non-informational jobs of `ci.yml` as named at
+       H and `dco.yml`'s: `Static checks (formatting, sources, docs, gate inventory)`, `Clippy (stable, ubuntu-latest)`, `Clippy (stable, macos-latest)`, `Clippy (stable, windows-latest)`, `Feature matrix (cargo-hack, each feature)`, `Test (stable, ubuntu-latest)`, `Test (stable, macos-latest)`, `Test (stable, windows-latest)`, `Test (1.94, ubuntu-latest)`, `Test (postgres integration, PostgreSQL 16)`, `Test (postgres integration, PostgreSQL 18)`, `Test (postgres integration, PostgreSQL 19)`, `Documentation`, `cargo-deny`, `cargo-semver-checks`, `Package validation`, `SDK dogfood (agent-team, all features)`, `SLIMRPC binding (out-of-workspace)`, `Example surface coverage (all methods x all bindings)`, `Example surface coverage (durability, scaling, swarm)`, `Go SDK interop (both directions, three bindings)`, `Sign-off and authorship`. Not
+       required: `Nightly (informational)`, every `mutants.yml` job (opt-in, per the 2026-12-05 decision), CodeQL and
+       the scheduled workflows. No bypass actor; a failing required check is fixed, not merged past (the maintainer,
+       2026-12-06: no recommendation to disable protection for that).
+    2. **A tag ruleset, `protect-release-tags`**: target tags, include `refs/tags/v*`, enforcement *Active*, rules
+       *Restrict creations*, *Restrict updates*, *Restrict deletions* and *Block force pushes*; bypass actor the
+       *Repository admin* role, mode *always*. Confirm in *Collaborators* that you are the only admin. No workflow
+       creates or moves a `v*` tag (`git grep` of `.github/workflows`: the only tag commands are the instructions
+       `release.yml` prints for you).
+    3. **The `crates-io` environment**: *Required reviewers* you; *Prevent self-review* **off** (on, a sole reviewer
+       could never approve); *Allow administrators to bypass configured protection rules* **off**; *Deployment branches
+       and tags* *Selected*, the tag pattern `v*` and no branch. Delete the `CARGO_REGISTRY_TOKEN` secret once every
+       crate, `a2a-protocol-net` included after its manual first publication, has its trusted publisher. Compensating
+       control for self-approval: the approval is a second, separate act after the signed tag, taken after reading the
+       GitHub release, the attestations and `SHA256SUMS`; and the job sends only the attested bytes (REL-2).
+    4. **The benchmark bot's pushes to `main` (REL-5).** `benchmarks.yml` pushes the regenerated benchmark pages to `main`
+       with `GITHUB_TOKEN`, which item 1 refuses. It already suspends itself during a release: it pushes only when the
+       in-tree version is tagged, so from the 0.17.0 version bump until `v0.17.0` exists it writes nothing. No bypass is
+       proposed for `github-actions` (every workflow with `contents: write` would share it), and no new privileged
+       credential (the maintainer, 2026-12-06). After the tag, its next push will be refused; REL-5 is a follow-up, and
+       until it is decided the benchmark pages are not updated, which is not a benchmark failure.
+    5. **The `deploy-agent` image and the CLI binaries are excluded from 0.17.0** (the maintainer, 2026-12-06). The tag
+       pushes the image to GHCR (`release.yml` job `deploy-agent-image`) unless the repository variable
+       `PUBLISH_DEPLOY_AGENT_IMAGE` is `false`, and builds the CLI binaries (`cli-binaries`) only when
+       `PUBLISH_CLI_BINARIES` is `true`. The maintainer confirms before tagging that the first is `false` and the second
+       is not `true`.
+  - *D6, CodeQL #237 and #238.* Yours to inspect; X4-38's `remains` holds the corrected analysis (the #238 rationale, the
+    read timeout versus CPU time, and the routes the probe covered). Both stay open; G08 stays unresolved until then.
+  - *Dependabot pull requests 235, 237, 238, 239, 240, 242 and 243.* None is merged; what each proposed was included,
+    deferred or rejected in this branch (REL-6), and they are yours to close. Two calls REL-6 leaves to you: an
+    `expiry` on the SLIMRPC binding's RUSTSEC-2026-0620 cargo-deny entry, and taking `codeql-action` 4.39.5 (CodeQL
+    2.27.6) once you have dispositioned CodeQL #237 and #238.
+  - *D8, merge, tag and publication.* Not authorized (reaffirmed 2026-12-06). Merge is a merge commit only, after you
+    confirm the protection and security dispositions. After it, the real merge commit on `main`, its tree and its
+    hosted results are reconciled, both X4-16 obligations are verified against it (G10), and tag approval is asked only
+    with the provenance manifest, the signer configuration, registry availability, the effective release controls and
+    item 5's exclusions established; the tag-built archives' identities and checksums are verified before you are asked
+    to publish `a2a-protocol-net`.
 - **The branch `claude/nifty-gauss-acarbw` (2026-11-11), your calls:** the pull request for its 44 commits is open (merge it when its CI is green); whether the throughput gap to a2a-rs
   and to 0.14.1 (see *Now*) is to be closed before the tag, and which of its leads first; whether `itk.yml` should pin `A2A_ITK_REVISION` as `acts.yml` does (it floats `main`); the SLIMRPC
   binding's and the CLI's publication (review rows X-16, X-17, unchanged). The commits are authored as you with one sign-off, as `dco.yml` requires.
@@ -192,6 +242,68 @@ What the maintainer decided, and what waits on the maintainer: a dated log. Move
 Kept under this heading because `release.yml` and `packaging/README.md` cite
 it.
 
+- **2026-12-06, the maintainer: final dependency qualification before v0.17.0.** Quoted as given; the dispositions,
+  with the review's cutoff, are REL-6. "This is an additional release-readiness obligation, not authorization for an
+  unrestricted dependency modernization campaign." Of the rand and hashbrown pull requests: "Do not accept these
+  mechanically." "Preserve the intentional anyhow floor." "Do not widen version requirements, remove security
+  constraints, introduce duplicate-version exceptions or weaken advisory policy merely to obtain green CI." "Do not
+  merge the Dependabot PRs independently into main." "Preserve the SLIMRPC publication exclusion and its approved
+  advisory mitigations." "Record a finite dependency review cutoff. Updates appearing after that cutoff are deferred
+  unless they establish a genuine security, correctness or release blocker." "No repository merge, tag, publication,
+  alert dismissal or settings change is authorized."
+- **2026-12-06, the maintainer: final decisions for v0.17.0 convergence.** Quoted as given; what was done with each is
+  the cited row's `remains`, the CHANGELOG, or *Waiting on the maintainer*.
+  - **D3:** accepted as implemented: `scripts/release_publish.py`, `scripts/release_archive.py`, the self-test and no
+    automatic yank or unyank; "Do not redesign this publication mechanism further without a confirmed defect."
+  - **G10:** "Do not change either script merely to make the current head report VERIFIED." The 5f9d236f records are
+    evidence for that synthetic merge subject only; the identity mismatch is recorded in X4-16; both obligations are
+    verified against the real merge commit on `main` before tagging.
+  - **G08:** "Do not modify parsing code, suppress queries or repeat the previous investigation without contradictory
+    new evidence." Both alerts stay open; G08 stays unresolved.
+  - **D4:** the maintainer applies the settings; "Do not introduce a general GitHub Actions bypass or a new privileged
+    credential merely to permit automated benchmark-page commits." "For this release, exclude optional CLI binaries
+    and the deploy-agent GHCR image. I will confirm the appropriate repository variables before tagging."
+  - **D5 (release notes):** the webhook-delivery and idempotency-key claims corrected and the RustSec statement scoped
+    to the verified dependency and feature configurations; no exactly-once claim; the dates stay 2026-12-05.
+  - **G07:** one bounded offline rehearsal with the real 0.16.0 and the prepared 0.17.0, on SQLite and one PostgreSQL
+    version of the CI matrix. "Never run old writers against the migrated database." "Do not build a new migration
+    framework or initiate a mixed-version qualification campaign."
+  - "Merge is not authorized by this instruction." "No tag or publication is authorized." "Do not substitute the
+    synthetic PR merge SHA for the real integration commit." "Stop at that authorization boundary."
+- **2026-12-05, the maintainer: v0.17.0 release convergence (D1 to D8).** Quoted as given; what was done with each is
+  the cited row's `remains` or the commit that carries it. "This is authorization for bounded implementation, release
+  preparation and normal hosted qualification, not authorization to release."
+  - **D1:** "APPROVED: v0.17.0." "Review actual behavioural changes since v0.16.0, rather than classifying compatibility
+    solely through cargo-semver-checks." "Explicitly state that mixed-version durable-writer fleets and rolling upgrades
+    across unqualified persistence versions are unsupported." "Document a supported offline upgrade procedure: draining
+    or stopping old writers, backup, migration, validation, and the limitations of rollback." "Do not introduce a
+    cadence exception."
+  - **D2 (`a2a-protocol-net`):** "APPROVED IN PRINCIPLE, subject to D3." "Maintainer-controlled, token-authenticated
+    publication of the actual v0.17.0 release artifact." "Do not publish a placeholder version merely to claim the
+    crate name." "No publication is authorized by this decision."
+  - **D3:** "APPROVED: retain strict option (a)." "Ensure the archive submitted to the registry is the exact previously
+    qualified and attested archive." "Exercise the actual outgoing payload in a test. A mocked cargo command returning
+    success is insufficient evidence for this invariant." "No genuine crates.io upload may be performed as part of this
+    verification. Do not automatically switch to option (b)". Done in `cb7afeba` (REL-2).
+  - **D4:** "APPROVED: proportionate protection." "Do not make full mutation testing a mandatory PR requirement."
+    "Do not grant a broad bypass merely to preserve it; prefer a narrowly constrained solution, or suspend those writes
+    during release-candidate freezing." "Do not change repository settings yourself." The proposal is under *Waiting on
+    the maintainer*.
+  - **D5:** "APPROVED: exclude SLIMRPC from the v0.17.0 public publication scope." "Preserve the build-time mitigation
+    for RUSTSEC-2026-0620, its exact dependency pin and its regression tests." "Keep its separate release and security
+    qualification obligations open in the canonical register." (X-16.)
+  - **D6:** "keep both alerts open for now." "Correct the #238 rationale: a typed deserialization Data error does not
+    establish that the entire input has already been validated as well-formed JSON." "Distinguish the request-body read
+    timeout from a CPU-time limit on synchronous deserialization." "Do not alter normal parsing solely to silence
+    CodeQL. Do not suppress the query or dismiss either alert." (X4-38.)
+  - **D7:** "APPROVED: one consolidated release-preparation and qualification PR." "Do not dispatch redundant CI
+    workflows when the PR triggers the necessary checks." "G14 remains DEFERRED; no mutation-test label, expensive
+    hosted mutation dispatch or expanded mutation campaign."
+  - **D8:** "NOT YET AUTHORIZED: merge, tag or publication." "A tag push is a release authorization under the existing
+    workflow." "Wait for explicit authorization before merging or any public release action."
+  - **Deferred:** "REL-4 remains a non-blocking backlog item unless evidence shows its adopter script is required for an
+    actual release gate." "Do not remove the intentional anyhow advisory floor merely because Cargo reports it as
+    unused."
 - **2026-12-05, the maintainer: close and merge PR 241.** Quoted as given; it supersedes the earlier instructions
   on integration and mutation qualification. What was done with each is the row's `remains`.
   - **Mutation (X4-14/X4-35):** "Stop at the completed bounded pilots. No further hosted mutation shards are

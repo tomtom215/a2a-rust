@@ -266,3 +266,45 @@ async fn durable_production_keeps_the_deliveries_the_outbox_refuses() {
         let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
     }
 }
+
+/// X4-37 on PostgreSQL: turn claims opened over a pool alone
+/// (`PostgresTurnClaims::from_pool`, public API) keep their rows in the
+/// database but have no task table beside them, so the reaper's queries find
+/// no task through them; the durable profile refuses them for that, as it
+/// refuses the same claims over a SQLite file
+/// (`each_claim_store_says_what_it_keeps_and_finds`). The task store's own
+/// claims, over the same database, are what it builds with.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn durable_production_refuses_postgres_claims_opened_without_a_task_store() {
+    use crate::store::{Durability, TaskStore as _, TurnClaimStore as _};
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let alone = crate::store::claim::PostgresTurnClaims::from_pool(
+        sqlx::PgPool::connect(&url).await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(alone.durability(), Durability::Persistent);
+    assert!(!alone.serves_the_reaper());
+    let store = crate::store::TenantAwarePostgresTaskStore::new(&url)
+        .await
+        .unwrap();
+    let own = store.turn_claims().expect("the task store's claims");
+    assert_eq!(own.durability(), Durability::Persistent);
+    assert!(own.serves_the_reaper());
+
+    let why = refusal(
+        durable()
+            .with_interceptor(authenticated())
+            .with_task_store(store.clone())
+            .with_turn_claims(alone),
+    );
+    assert!(why.contains("`serves_the_reaper()` is `false`"), "{why}");
+    let h = durable()
+        .with_interceptor(authenticated())
+        .with_task_store(store)
+        .build()
+        .expect("the task store's own claims");
+    assert_eq!(h.profile_report().profiles, ["DurableProduction"]);
+}

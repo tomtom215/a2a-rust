@@ -4,7 +4,7 @@
 # API stability policy
 
 Adopted 2026-09-09. This document says what an adopter may rely on across
-releases of the four published crates (`a2a-protocol-types`,
+releases of the published crates (`a2a-protocol-types`, `a2a-protocol-net`,
 `a2a-protocol-client`, `a2a-protocol-server`, `a2a-protocol-sdk`), how a
 breaking change is introduced when one is unavoidable, and what still has to
 happen before a `1.0`. [ROADMAP.md](ROADMAP.md) tracks the open items;
@@ -12,16 +12,18 @@ happen before a `1.0`. [ROADMAP.md](ROADMAP.md) tracks the open items;
 
 ## 1. Where the project is
 
-The crates are at `0.16.0` (2026-11-19), the newest release; `0.15.0`
-(2026-10-25) is the one before. `0.14.0` (2026-09-26) carried seven breaking
+The crates are at `0.17.0` (prepared 2026-12-05); `0.16.0` (2026-11-19) is
+the release before it, and `0.15.0` (2026-10-25) the one before that. `0.14.0` (2026-09-26) carried seven breaking
 changes and `0.14.1`, a patch, none. `0.15.0` carries 26, each under "Breaking
 Changes" in `CHANGELOG.md` with its migration (counted 2026-10-23 as that
 section's top-level entries), and `0.16.0` carries 18 (counted the same way on
 2026-11-18). The 26 is deliberate: the maintainer chose on
 2026-10-23 to land every break then known in this one release, the minimum
 supported Rust version included (§5), rather than spread them over several.
-It also restarts §7's count again: `0.13.0`, `0.14.0`, `0.15.0` and `0.16.0`
-each break, so no release yet counts toward the two consecutive unbroken minors
+`0.17.0`'s breaks are those under its "Breaking Changes", none of them in the
+Rust API `cargo-semver-checks` reads: what the deployment profiles refuse, what
+a server or a client answers, and the data. §7's count restarts with each break: `0.13.0`, `0.14.0`, `0.15.0`, `0.16.0` and
+`0.17.0` each break, so no release yet counts toward the two consecutive unbroken minors
 `1.0` needs. None waives §3's deprecation window: `sign_agent_card`, which
 could omit the `kid` spec §8.4.2 requires, was deprecated in `0.15.0` (refusing
 `None` as a specification correction, §2) and was removed in `0.16.0`, one minor
@@ -62,10 +64,10 @@ The published crates say which commit they were built from
 
 ## 2. Semantic versioning, and what "breaking" means here
 
-All four crates follow [Semantic Versioning 2.0.0](https://semver.org/). In
+The published crates follow [Semantic Versioning 2.0.0](https://semver.org/). In
 the `0.x` series a **minor** release may contain breaking changes and a
-**patch** release may not, exactly as SemVer defines for `0.y.z`. The four
-crates are versioned in lockstep and released together.
+**patch** release may not, exactly as SemVer defines for `0.y.z`. They are
+versioned in lockstep and released together.
 
 A change is breaking when `cargo-semver-checks` says so, or when it changes
 observable wire behaviour that a conforming peer could notice. Concretely,

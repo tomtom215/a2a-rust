@@ -378,13 +378,9 @@ impl Scratch {
 async fn two_postgres_pools() -> (Arc<dyn AuditStore>, Arc<dyn AuditStore>, Scratch) {
     let admin_url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let (base, _) = admin_url.rsplit_once('/').expect("a database path");
-    let name = format!(
-        "a2a_test_key_lifecycle_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
+    // A fresh id, not the clock: both tests below run at once, and on
+    // 2026-12-06 they read the same nanosecond (REL-7).
+    let name = format!("a2a_test_key_lifecycle_{}", uuid::Uuid::new_v4().simple());
     let admin = crate::store::postgres_store::pool::pg_pool(&admin_url)
         .await
         .unwrap();
@@ -400,7 +396,7 @@ async fn two_postgres_pools() -> (Arc<dyn AuditStore>, Arc<dyn AuditStore>, Scra
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "needs A2A_TEST_POSTGRES_URL"]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn a_key_dropped_during_an_append_is_made_again_in_postgres() {
     let (a, b, scratch) = two_postgres_pools().await;
     cleanup_during_an_append(a, b).await;
@@ -409,7 +405,7 @@ async fn a_key_dropped_during_an_append_is_made_again_in_postgres() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "needs A2A_TEST_POSTGRES_URL"]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn a_hold_placed_during_an_erasure_stops_it_in_postgres() {
     let (a, b, scratch) = two_postgres_pools().await;
     hold_during_an_erasure(a, b).await;

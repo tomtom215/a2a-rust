@@ -26,15 +26,51 @@ This document describes the release process for the `a2a-rust` workspace.
 ## Workspace crate dependency order
 
 Publishing must happen in topological order of **all** dependency edges —
-including dev-dependencies, because `cargo publish` keeps versioned
-`path + version` dev-dependencies in the published manifest and resolves
-them against the registry:
+including dev-dependencies, because `cargo package` keeps versioned
+`path + version` dev-dependencies in the published manifest, where they name
+crates.io versions:
 
 1. `a2a-protocol-types` — no workspace dependencies
 2. `a2a-protocol-net` — no workspace dependencies (the outbound-HTTP
    primitives client and server share; added after 0.16.0 was published,
-   X4-26). It has never been published, so the first release that carries it needs its crate
-   name claimed and its Trusted Publishing configured before step 3
+   X4-26). It has never been published, and a Trusted Publishing token cannot
+   create a crate (crates.io's `src/controllers/krate/publish.rs`, read
+   2026-12-05: "Trusted Publishing tokens do not support creating new
+   crates"), so the publish job would stop at `a2a-protocol-net`, before
+   server, client and sdk, with nothing after it written. The first release
+   that carries it publishes it by hand, the release's own attested archive
+   and no placeholder version (the maintainer's D2 and D3, 2026-12-05), after
+   the package job has attested the release and before the publish job is
+   approved:
+   1. Download the run's `release-artifacts` (`gh run download RUN_ID --name
+      release-artifacts --dir release-artifacts`) and verify every archive's
+      provenance: `gh attestation verify release-artifacts/<crate>-<version>.crate
+      --repo tomtom215/a2a-rust` for each, and `cd release-artifacts &&
+      sha256sum -c SHA256SUMS`.
+   2. From a clean checkout of the tag, with a crates.io token limited to
+      publishing new crates (`EndpointScope::PublishNew` in crates.io's
+      source) for `a2a-protocol-net` alone, with the shortest expiry crates.io
+      offers, read into the environment without echo or history
+      (`read -rs CARGO_REGISTRY_TOKEN && export CARGO_REGISTRY_TOKEN`):
+
+      ```sh
+      python3 scripts/release_publish.py publish --version <version> \
+        --artifacts release-artifacts --commit "$(git rev-parse HEAD)" \
+        --lockfile Cargo.lock a2a-protocol-net
+      ```
+
+      It is the publish job's own path: it checks all five archives as a set
+      against the tag and its `Cargo.lock`, reads crates.io immediately before
+      sending (the name and version must be absent), sends the attested
+      archive's bytes, and reads crates.io back until it holds them. Then
+      `unset CARGO_REGISTRY_TOKEN` and revoke the token on crates.io.
+   3. Independently of the script: the SHA-256 in
+      `https://crates.io/api/v1/crates/a2a-protocol-net/<version>` and of the
+      file `https://static.crates.io/crates/a2a-protocol-net/a2a-protocol-net-<version>.crate`
+      must both be the one `SHA256SUMS` lists.
+   4. Add the crate's trusted publisher (*Prerequisites*), then approve the
+      publish job. It reads `a2a-protocol-net`, finds the attested bytes and
+      sends nothing for it; any other bytes stop the release there.
 3. `a2a-protocol-server` — depends on `a2a-protocol-types` and
    `a2a-protocol-net`
 4. `a2a-protocol-client` — depends on `a2a-protocol-types` and
@@ -83,15 +119,19 @@ new example silently breaks packaging — which is what
 # Create a release branch
 git checkout -b release/vX.Y.Z main
 
-# Update version in all 4 crate Cargo.toml files and the CLI's (must all match)
+# Update the version in every publishable crate's Cargo.toml and the CLI's
+# (they must all match; release.yml's "Verify all crate versions match tag"
+# reads exactly these):
 # crates/a2a-protocol-types/Cargo.toml
+# crates/a2a-protocol-net/Cargo.toml
 # crates/a2a-protocol-client/Cargo.toml
 # crates/a2a-protocol-server/Cargo.toml
 # crates/a2a-protocol-sdk/Cargo.toml
 # tools/a2a-cli/Cargo.toml  (unpublished; its release binaries report this)
+# crates/a2a-protocol-discovery stays `publish = false` and is not released.
 #
-# ...and the inter-crate *dependency pins*, which are eight further version
-# strings in those same four files and are NOT what release.yml checks — it
+# ...and the inter-crate *dependency pins*, the further version strings in
+# those same manifests, which are NOT what release.yml checks — it
 # reads only the first `^version` line per manifest. Leaving them stale does
 # not fail the release and does not fail the build, because `version =
 # "X.Y.Z"` means `^X.Y.Z`. What it does is publish, say, an sdk X.Y.Z+1 that
@@ -99,13 +139,16 @@ git checkout -b release/vX.Y.Z main
 # against an existing lockfile keeps the old server and never receives the
 # fix. On a patch release whose whole content is a server fix, that defeats
 # the release. Find them all with:
-#     git grep -n 'a2a-protocol-\(types\|client\|server\|sdk\)\s*=' -- crates
+#     git grep -n 'a2a-protocol-\(types\|net\|client\|server\|sdk\)\s*=' -- crates
 #
-# Then refresh every tracked lockfile — all four carry the crate versions:
-#     for d in . bindings/a2a-protocol-slimrpc itk fuzz; do
-#       (cd "$d" && cargo metadata --format-version 1 >/dev/null)
+# Then refresh every tracked lockfile (those that depend on the crates carry
+# their versions):
+#     for l in $(git ls-files '*Cargo.lock'); do
+#       (cd "$(dirname "$l")" && cargo metadata --format-version 1 >/dev/null)
 #     done
 #     ./scripts/check_lockfiles.sh     # the same check CI runs
+# The loop named four directories until 0.17.0, whose bump found
+# benches/sdk-comparison/harness/agent-a2a-rust/Cargo.lock stale as well.
 # This said "BOTH" and named two until 2026-09-24, by which point
 # itk/Cargo.lock pinned 0.11.0 against 0.13.0 manifests and the upstream
 # a2a-itk harness (which builds with --locked) could not build our agent. It
@@ -278,7 +321,7 @@ commands for adding another.
 
 This triggers the release workflow (`.github/workflows/release.yml`) which:
 
-1. **Validates** that all 4 crate versions and `tools/a2a-cli`'s match the tag and CHANGELOG entry
+1. **Validates** that the publishable crates' versions (types, net, server, client, sdk) and `tools/a2a-cli`'s match the tag and CHANGELOG entry
    exists, and that the tag publishes what its notes describe (below)
 2. **Runs CI** (fmt, clippy, test, doc, MSRV check) and **security audit** (cargo-deny).
    This is a reduced copy of `ci.yml`, so it also **requires `ci.yml` to have
@@ -302,7 +345,7 @@ This triggers the release workflow (`.github/workflows/release.yml`) which:
    The GitHub release, and so the publish, waits on it
 5. **Runs a publish dry run** to verify packages are publishable
 6. **Creates a GitHub Release** with notes extracted from CHANGELOG.md and attached `.crate` artifacts. GitHub refuses a release body over 125,000 characters, so a section longer than 120,000 is released as its Known Limitations, Breaking Changes, Deprecated and Security sections plus a link to the whole section at the tag (0.15.0's section is about 289,000)
-7. **Publishes to crates.io** in dependency order with index propagation delays (requires `crates-io` environment approval; authenticates with Trusted Publishing, falling back to the environment secret)
+7. **Publishes to crates.io** in dependency order (requires `crates-io` environment approval; authenticates with Trusted Publishing, falling back to the environment secret), through `scripts/release_publish.py`. It first checks the attested archives as a set (`scripts/release_archive.py`: their files, manifests, the tagged commit, their dependencies on one another at this version, and each one's `Cargo.lock` against the tag's, each sibling at its archive's SHA-256), the check the package job also ran before attesting them. Then, for each crate, it reads crates.io, sends the attested archive's own bytes through crates.io's documented upload request with the metadata derived from that archive (no `cargo publish`, which would package the crate again: REL-2), and passes the crate only when the registry holds those bytes (its SHA-256 in the version record and in the bytes crates.io serves), not yanked. A version already holding the attested bytes is not written again; one holding other bytes, yanked, or an answer the script cannot read stops the release there. It never yanks or unyanks (until 2026-12-05 the job unyanked on "already uploaded" and reported success without reading the registry)
 8. **Publishes the `deploy-agent` image** to `ghcr.io/tomtom215/a2a-rust/deploy-agent:<version>` once the GitHub release exists (job `deploy-agent-image`; set the repository variable `PUBLISH_DEPLOY_AGENT_IMAGE` to `false` to skip it). Built from the tagged tree with `examples/deploy-agent/Dockerfile`, tagged with the version only (no `latest`), with BuildKit's SBOM and maximum provenance in the image index and a Sigstore-signed build-provenance attestation stored beside it; the job verifies that attestation with `gh attestation verify` before it finishes. `examples/deploy-agent/deployment.yaml` names this image at the workspace version, so a release bumps that line with the version (`scripts/check_doc_versions.py` is the gate)
 
 ### The tag must be the release-preparation commit
@@ -316,7 +359,7 @@ mentioned (`docs/adopter-audit-2026-09-22.md`, N7). Four checks in
 | Step | Refuses |
 |---|---|
 | `Nothing is left under [Unreleased] in the tagged tree` | any entry under `## [Unreleased]`; the placeholder `Nothing yet.` is allowed |
-| `The tag is the release-preparation commit` | any file packaged into the four crates (their directories, and the root `Cargo.toml` they inherit from) that differs between the tag and the last commit that edited the release's own `## [X.Y.Z]` section — apart from the crates' version strings and pins |
+| `The tag is the release-preparation commit` | any file packaged into the publishable crates (their directories, and the root `Cargo.toml` they inherit from) that differs between the tag and the last commit that edited the release's own `## [X.Y.Z]` section — apart from the crates' version strings and pins |
 | `Breaking releases keep the STABILITY.md cadence` | a `### Breaking Changes` section in a patch release, or in a second release in the same calendar month as another breaking one, unless that release's section declares `**Cadence exception:** <reason>` (STABILITY.md §3) |
 | `The release notes open with a Highlights block` | from 0.16.0, a `## [X.Y.Z]` section with no `### Highlights` block, an empty one, or one over 15 non-blank lines: what a reader must know before upgrading, at a glance (audit G/C-01; `python3 scripts/check_release_tree.py self-test` proves the rule) |
 | `Packaged crates were built from the tagged commit` (package job) | a `.crate` whose `.cargo_vcs_info.json` names another commit, or a dirty tree |
@@ -347,7 +390,7 @@ fixable; it is the measurement of how often the gap was used.
 
 ### 4. Post-release
 
-- Verify all 4 crates appear on [crates.io](https://crates.io)
+- Verify each published crate (types, net, server, client, sdk) on [crates.io](https://crates.io): the publish job's log names, per crate, the SHA-256 crates.io holds, which must be the one in the release's `SHA256SUMS`
 - Verify docs build on [docs.rs](https://docs.rs)
 - Verify the image: `gh attestation verify oci://ghcr.io/tomtom215/a2a-rust/deploy-agent:<version> --repo tomtom215/a2a-rust`. The first time, set the package's visibility to public in the repository's Packages settings (a new GHCR package is private until then), or `kubectl apply` cannot pull it
 - Verify the site moved to the release: the Release workflow's success starts
@@ -361,8 +404,9 @@ fixable; it is the measurement of how often the gap was used.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-All four workspace crates share the same version number and are always released
-together. The example crates (`hello-agent`, `echo-agent`, `agent-team`,
+The publishable workspace crates (`a2a-protocol-types`, `-net`, `-server`,
+`-client`, `-sdk`) share the same version number and are always released
+together; `a2a-protocol-discovery` is `publish = false`. The example crates (`hello-agent`, `echo-agent`, `agent-team`,
 `multi-lang-team`, `rig-a2a-agent`, `genai-a2a-agent`), the `a2a-book-tests`
 crate and the `a2a-tck` binary are `publish = false` and are never published.
 
@@ -388,7 +432,7 @@ easy to get wrong:
 
 So **every SDK minor release requires a follow-up release of the binding**:
 
-1. Publish the four SDK crates as normal.
+1. Publish the SDK crates as normal.
 2. Bump the binding's `a2a-protocol-*` requirements to the new minor.
 3. Bump the binding's own version (minor, since its supported SDK changed).
 4. From the repository root, package and verify the binding with the script
@@ -415,7 +459,7 @@ So **every SDK minor release requires a follow-up release of the binding**:
 Skipping step 4 leaves the newest binding on crates.io pinned to a superseded
 SDK, which is the failure mode this note exists to prevent.
 
-> **The first publish has to be manual and token-authenticated.** The four SDK
+> **The first publish has to be manual and token-authenticated.** The SDK
 > crates are published by `release.yml` using a crates.io token obtained
 > through Trusted Publishing, and the obvious instinct is to extend that job
 > to the binding. It cannot cover the *first* publish: a trusted publisher is
@@ -565,8 +609,8 @@ the gate's pass means the tarball compiled — not that a check was skipped.
 
 ## Path to 1.0.0
 
-All four crates are pre-1.0 despite a multi-release history — they share a
-single version, which `release.yml` requires to match across all four
+The publishable crates are pre-1.0 despite a multi-release history — they share a
+single version, which `release.yml` requires to match across their
 manifests, and it is still `0.x`. Read it from the tree rather than from this
 sentence, which has rotted before (it said `0.10.0` while the tree held
 `0.13.0`):
@@ -619,10 +663,10 @@ All of the following, not some:
 - **Mutation score**: the weekly full sweep (`mutants.yml`) is clean —
   zero surviving mutants workspace-wide — for at least one full sweep
   immediately before tagging, not just the incremental per-PR gate.
-- **No known `P0`/`P1` open issues** against any of the four published
+- **No known `P0`/`P1` open issues** against any of the published
   crates.
 - **API surface review**: a deliberate pass over every `pub` item in all
-  four crates asking "do we want to support this shape forever" — not just
+  published crates asking "do we want to support this shape forever" — not just
   "does it compile and have a doc comment." This is the one criterion that
   is inherently a judgment call, not a metric; it should be its own PR,
   reviewable on its own.
@@ -658,16 +702,26 @@ a deprecated API's old behavior.
 
 ### Publish fails mid-way
 
-If publishing fails after some crates are already published:
+`scripts/release_publish.py` stops at the first crate it cannot show to hold
+its attested bytes, and attempts none after it. Its last `::error::` line says
+which crate and why. A version on crates.io cannot be replaced or deleted, and
+the script never yanks or unyanks, so what to do depends on that line:
 
-1. Fix the issue
-2. Bump the patch version for all crates
-3. Update CHANGELOG.md
-4. Tag and push the new version
+- **The registry did not answer, or the upload did not land** (the crate is
+  still absent): re-run the failed publish job of the same workflow run. Crates
+  already holding their attested bytes are read and skipped, not written again.
+- **A crate holds other bytes than the attested ones, or is yanked**: stop.
+  Nothing in this repository decides that case. The maintainer reads what the
+  registry holds, decides whether to yank or unyank anything, and, if a fix is
+  needed, releases a new version:
+  1. Fix the issue
+  2. Bump the patch version for all crates
+  3. Update CHANGELOG.md
+  4. Tag and push the new version
 
 You cannot re-publish the same version to crates.io.
 
 ### Version mismatch
 
-The release workflow validates that all 4 crate versions match the Git tag.
+The release workflow validates that every publishable crate's version, and the CLI's, match the Git tag.
 If they don't match, the workflow fails immediately. Fix the versions and re-tag.

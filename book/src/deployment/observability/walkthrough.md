@@ -29,7 +29,7 @@ image is pinned by digest as well as tag:
 | `alertmanager` | `prom/alertmanager:v0.35.0` | 9093 | Receives the alerts; notifies nobody until you add a receiver ([Alerts](./alerts.md#where-alerts-go)) |
 | `tempo` | `grafana/tempo:3.1.1` | 3200 | Traces, kept 24 hours; span metrics and the service graph to Prometheus. While it has nothing to compact, its backend worker logs `error calling scheduler … no jobs found` at error level every few seconds; that is idle, not a fault |
 | `loki` | `grafana/loki:3.7.10` | 3100 | Logs, kept 7 days |
-| `grafana` | `grafana/grafana:13.3.1` | 3001 (host), 3000 (container) | Dashboards in folder "A2A"; Tempo and Loki under Explore; alerts under Alerting |
+| `grafana` | `grafana/grafana:13.3.2` | 3001 (host), 3000 (container) | Dashboards in folder "A2A"; Tempo and Loki under Explore; alerts under Alerting |
 
 Grafana has no login: the anonymous user is an admin, so keep it off any
 network you do not control (see [On a shared host](#on-a-shared-host)).

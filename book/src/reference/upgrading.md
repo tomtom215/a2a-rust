@@ -10,8 +10,8 @@ rename and when it is not. Every Rust "after" block in the chapter is compiled
 against the current crates by `a2a-book-tests`; the "before" blocks are fenced
 as `text` because they no longer compile, which is the point.
 
-The newest minor boundary covered is 0.15 → 0.16, whose breaking section is under
-`## [0.16.0]` in
+The newest minor boundary covered is 0.16 → 0.17, whose breaking section is under
+`## [0.17.0]` in
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md).
 A test, `book-tests/tests/upgrading_guide.rs`, fails when the changelog calls a
 release from 0.7 on breaking and this page has no `## X.Y → X.Z` section for
@@ -26,7 +26,8 @@ to the page with the migrations.
 
 | You are on | Read |
 |---|---|
-| 0.15.x | [0.15 → 0.16](#015--016) |
+| 0.16.x | [0.16 → 0.17](#016--017) |
+| 0.15.x | [0.15 → 0.16](#015--016), then the above |
 | 0.14.x | [0.14 → 0.15](#014--015), then the above |
 | 0.13.x | [0.13 → 0.14](#013--014), then the above |
 | 0.12.x | [0.12 → 0.13](#012--013), then the above |
@@ -61,9 +62,10 @@ patches still ask something of some deployments:
 (adopted 2026-09-09) is the commitment. What it says, condensed:
 
 - **SemVer 2.0.0, in the `0.y.z` sense.** A minor release may contain
-  breaking changes; a patch release may not. The four crates
-  (`a2a-protocol-types`, `-client`, `-server`, `-sdk`) are versioned in
-  lockstep and released together, so you bump all four at once.
+  breaking changes; a patch release may not. The published
+  crates (`a2a-protocol-types`, `-net`, `-client`, `-server`, `-sdk`) are
+  versioned in lockstep and released together, so you bump every one you
+  name in `Cargo.toml` at once.
 - **What counts as breaking:** whatever `cargo-semver-checks` says, plus any
   change to the JSON, gRPC or WebSocket bytes produced for a given input, or
   to which requests are rejected. Removing or renaming a public item, adding a
@@ -137,7 +139,7 @@ crates.
 say to you: it compares API surfaces, and an application has none. The honest
 tool is the compiler, then your tests:
 
-1. Bump all four crates to the same version in `Cargo.toml`.
+1. Bump every `a2a-protocol-*` crate you depend on to the same version in `Cargo.toml`.
 2. `cargo build --all-targets`. A change to a signature, a field or a type
    that your code names is a compile error; fix those from the section for
    your boundary. A change of behaviour, value or wire format compiles
@@ -180,6 +182,17 @@ current source.
 Enums follow the same rule: `ClientError`, and the protocol enums that can
 grow with the specification, are `#[non_exhaustive]`, so a `match` on one
 already carries a wildcard arm and a new variant does not break it.
+
+## 0.16 → 0.17
+
+No Rust API break `cargo-semver-checks` reports; the deployment profiles refuse
+more at `build()` (stores must declare their durability, fence lease grants,
+bind idempotency keys to the request, and give the push outbox a quota); an
+idempotency key reused with another request is refused; the push outbox has
+quotas; leases are kept per caller; the client resends fewer sends; and
+durable writers of 0.16 and 0.17 must not share a database, so the upgrade is
+offline. [Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) has each,
+with what to change.
 
 ## 0.15 → 0.16
 
