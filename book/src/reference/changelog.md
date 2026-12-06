@@ -99,10 +99,15 @@ has every item in full. What the release is about:
 - **The strict profiles ask stores to declare what they rely on**: durability,
   fenced lease grants, the claim reaper, parked tasks, idempotency keys bound
   to the request, a push-outbox quota.
-- **An idempotency key answers only the request that claimed it**, and the push
-  outbox is bounded per tenant and in total, refusing what does not fit.
-- **A task's ending reaches its log and webhooks once** across a writer killed
-  at any step, a store outage and shutdown; a turn releases only its own lease.
+- **An idempotency key claimed by 0.17 answers only the request that claimed
+  it**; a key 0.16 wrote, with no fingerprint, is answered by message id as
+  before. The push outbox is bounded per tenant and in total, refusing what
+  does not fit.
+- **With persistent task, turn-claim and push-outbox stores, a task's ending
+  is logged once and owed to each webhook under one delivery id** across a
+  writer stopped at each step the recovery tests cover, a store outage and
+  shutdown. Delivery is at least once: deduplicate on `A2A-Delivery-Id`. A turn
+  releases only its own lease.
 - **The client resends fewer sends**: not after an unmarked `429` or `503`.
 - **`a2a-protocol-net`** is published for the first time.
 

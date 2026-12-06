@@ -227,7 +227,15 @@ the step 3 backup and start 0.16; everything written after the backup is lost (t
 and audit records). A 0.16.0 binary opens a version-10 database without refusing it, since it runs only migrations
 numbered above the recorded version, but 0.16 on 0.17's schema is not qualified. Tests replay 0.16's own lease and
 idempotency statements against the new columns (`store/lease/tests/generation_upgrade.rs`, rollback included, and
-`tests/idempotency_fingerprint.rs`); no database written by a real 0.16.0 binary was carried across, either way.
+`tests/idempotency_fingerprint.rs`). Steps 1 to 5 and the restore were also rehearsed once, on 2026-12-06, outside the
+test suite, with the 0.16.0 crates from crates.io and this release, on a SQLite file and on PostgreSQL 16: 0.16.0 wrote
+tasks (one of them parked), idempotency keys and a webhook ending it could not deliver; 0.17 under `DurableProduction`
+migrated the database to version 10, read the tasks back, answered each 0.16 key by its message id and left it without a
+fingerprint, bound a new key to its request, continued the parked task, delivered the owed ending under the delivery id
+0.16 had given it, and granted and released a fenced lease; the backup, restored, had 0.16's schema and row counts, and
+0.16.0 read its tasks back from it. 0.16 never ran on the migrated database. The rehearsal used plain stores with tasks
+shared across callers: tenant-aware and encrypted stores, isolated callers' leases, halt stores and audit chains were not
+in it. Its record is in [the pull request that prepared 0.17.0](https://github.com/tomtom215/a2a-rust/pull/244).
 
 ## Upgrade from 0.15 to 0.16
 
