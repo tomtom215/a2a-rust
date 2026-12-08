@@ -39,6 +39,7 @@ pub mod websocket;
 #[cfg(feature = "grpc")]
 pub use grpc::GrpcTransport;
 pub use jsonrpc::JsonRpcTransport;
+pub use rest::SubscribeMethod;
 
 /// The HTTP client the JSON-RPC and HTTP+JSON transports share.
 #[cfg(feature = "tls-rustls")]

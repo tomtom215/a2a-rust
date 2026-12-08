@@ -53,7 +53,8 @@ pub(super) fn build_http_transport(
                 config.stream_connect_timeout,
             )?
             .with_max_response_size(config.max_response_size)
-            .with_send_timeout(config.send_timeout),
+            .with_send_timeout(config.send_timeout)
+            .with_subscribe_method(config.subscribe_method),
         )),
         Some(BINDING_GRPC) => Err(ClientError::Config(GRPC_NOT_SYNC.into())),
         _ => Err(ClientError::Config(format!(

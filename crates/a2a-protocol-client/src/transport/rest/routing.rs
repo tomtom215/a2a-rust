@@ -8,6 +8,49 @@
 //! Maps A2A method names to [`Route`] descriptors containing the HTTP verb,
 //! path template, and path parameter names.
 
+use std::sync::Arc;
+
+use super::RestTransport;
+
+/// HTTP verb strategy for REST `SubscribeToTask` (`/tasks/{id}:subscribe`).
+///
+/// Spec §11.3.2 prose defines `POST /tasks/{id}:subscribe`, whereas upstream
+/// `a2a.proto`'s `google.api.http` annotation specifies `GET`.
+///
+/// The default ([`Self::PostWithGetFallback`]) sends `POST` per spec prose and
+/// automatically retries once with `GET` if the server replies `405 Method Not
+/// Allowed`, providing transparent interoperability with strict grpc-gateway
+/// and proto-generated peers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum SubscribeMethod {
+    /// Send `POST` per §11.3.2 prose; retry once with `GET` on HTTP `405`.
+    #[default]
+    PostWithGetFallback,
+    /// Always send `POST` per §11.3.2 prose (no fallback).
+    PostOnly,
+    /// Always send `GET` per `a2a.proto` `google.api.http` / grpc-gateway.
+    GetOnly,
+}
+
+impl RestTransport {
+    /// Configures the HTTP verb strategy used for `SubscribeToTask`
+    /// (`/tasks/{id}:subscribe`).
+    ///
+    /// Defaults to [`SubscribeMethod::PostWithGetFallback`].
+    #[must_use]
+    pub fn with_subscribe_method(mut self, method: SubscribeMethod) -> Self {
+        Arc::make_mut(&mut self.inner).subscribe_method = method;
+        self
+    }
+
+    /// Returns the configured `SubscribeToTask` HTTP verb strategy.
+    #[must_use]
+    pub fn subscribe_method(&self) -> SubscribeMethod {
+        self.inner.subscribe_method
+    }
+}
+
 // ── Route ─────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

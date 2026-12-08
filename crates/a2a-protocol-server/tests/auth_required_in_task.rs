@@ -25,7 +25,7 @@ use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::request_context::RequestContext;
 use a2a_protocol_server::streaming::{EventQueueReader, EventQueueWriter};
-use a2a_protocol_server::{EventEmitter, agent_executor};
+use a2a_protocol_server::{AuthWaitOutcome, EventEmitter, agent_executor};
 use a2a_protocol_types::Message;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Part, PartContent};
@@ -238,4 +238,203 @@ async fn a_downstream_auth_request_is_relayed_with_its_explanation() {
         "a message of this task's own, not the downstream one"
     );
     assert_eq!(note.task_id.as_ref(), Some(&task.id));
+}
+
+/// Executor that stays alive at `AUTH_REQUIRED` waiting for an out-of-band
+/// credential, while yielding cooperatively via `wait_for_auth_or_yield` if
+/// the client sends a follow-up message to the task (spec §7.6.1).
+struct YieldingAuthExecutor {
+    credential: Arc<Notify>,
+    runs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl AgentExecutor for YieldingAuthExecutor {
+    fn execute<'a>(
+        &'a self,
+        ctx: &'a RequestContext,
+        queue: &'a dyn EventQueueWriter,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let emit = EventEmitter::new(ctx, queue);
+            let run = self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if run == 1 {
+                emit.auth_required("sign in or reply with confirmation")
+                    .await?;
+                match emit
+                    .wait_for_auth_or_yield(self.credential.notified())
+                    .await
+                {
+                    AuthWaitOutcome::Authorized(()) => {
+                        emit.status(TaskState::Working).await?;
+                        emit.status(TaskState::Completed).await
+                    }
+                    AuthWaitOutcome::ContinuationRequested | AuthWaitOutcome::Cancelled => Ok(()),
+                }
+            } else {
+                emit.status(TaskState::Working).await?;
+                emit.status(TaskState::Completed).await
+            }
+        })
+    }
+}
+
+/// §7.6.1: an executor waiting at `AUTH_REQUIRED` for an out-of-band
+/// credential yields cooperatively when a client sends a follow-up message
+/// directed to the task, so the continuation runs immediately instead of
+/// failing with `UnsupportedOperation` after `executor_drain_timeout`.
+#[tokio::test]
+async fn yielding_auth_required_executor_accepts_continuation_without_blocking() {
+    let credential = Arc::new(Notify::new());
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handler = RequestHandlerBuilder::new(YieldingAuthExecutor {
+        credential: Arc::clone(&credential),
+        runs: Arc::clone(&runs),
+    })
+    .without_agent_card()
+    .build()
+    .expect("handler");
+
+    // Start a streaming send; executor emits AUTH_REQUIRED and stays alive.
+    let SendMessageResult::Stream(mut stream) = handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text("m1", "start")),
+            true,
+            None,
+        )
+        .await
+        .expect("initial stream send")
+    else {
+        panic!("expected Stream");
+    };
+
+    let mut task_id = None;
+    while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read())
+        .await
+        .expect("stream event")
+    {
+        match item.expect("no stream error").event {
+            StreamResponse::Task(t) => {
+                task_id = Some(t.id);
+                if t.status.state == TaskState::AuthRequired {
+                    break;
+                }
+            }
+            StreamResponse::StatusUpdate(u) => {
+                task_id = Some(u.task_id);
+                if u.status.state == TaskState::AuthRequired {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let task_id = task_id.expect("task id");
+
+    // While turn 1 is still parked alive waiting on `credential`, send a
+    // follow-up message targeting `task_id`. Turn 1 yields cooperatively and
+    // turn 2 completes the task promptly (well under the 5s drain timeout).
+    let mut follow_up = Message::user_text("m2", "authorized now");
+    follow_up.task_id = Some(task_id.clone());
+    let SendMessageResult::Response(SendMessageResponse::Task(done)) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        handler.on_send_message(MessageSendParams::new(follow_up), false, None),
+    )
+    .await
+    .expect("continuation should not block on drain timeout")
+    .expect("continuation should succeed instead of UnsupportedOperation") else {
+        panic!("expected Task");
+    };
+    assert_eq!(done.id, task_id);
+    assert_eq!(done.status.state, TaskState::Completed);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+async fn wait_until_auth_required(
+    stream: &mut dyn EventQueueReader,
+) -> a2a_protocol_types::task::TaskId {
+    while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read())
+        .await
+        .expect("stream event")
+    {
+        match item.expect("no stream error").event {
+            StreamResponse::Task(t) if t.status.state == TaskState::AuthRequired => return t.id,
+            StreamResponse::StatusUpdate(u) if u.status.state == TaskState::AuthRequired => {
+                return u.task_id;
+            }
+            _ => {}
+        }
+    }
+    panic!("stream ended before AuthRequired");
+}
+
+async fn wait_until_completed(stream: &mut dyn EventQueueReader) -> bool {
+    while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read())
+        .await
+        .expect("stream after credential")
+    {
+        if let StreamResponse::StatusUpdate(u) = item.expect("no stream error").event
+            && u.status.state == TaskState::Completed
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Cross-tenant isolation: a continuation sent by tenant `beta` targeting a
+/// task with the same `TaskId` must not wake tenant `acme`'s parked
+/// `AUTH_REQUIRED` executor (`wait_for_parked_turn` must scope by tenant).
+#[tokio::test]
+async fn cross_tenant_continuation_does_not_wake_other_tenants_parked_turn() {
+    use a2a_protocol_server::{TaskStore, TenantAwareInMemoryTaskStore, TenantContext};
+    use a2a_protocol_types::task::{ContextId, Task};
+
+    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let credential = Arc::new(Notify::new());
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handler = RequestHandlerBuilder::new(YieldingAuthExecutor {
+        credential: Arc::clone(&credential),
+        runs: Arc::clone(&runs),
+    })
+    .without_agent_card()
+    .with_task_store_arc(Arc::clone(&store) as Arc<dyn TaskStore>)
+    .build()
+    .expect("handler");
+
+    // Tenant `acme` parks a live streaming turn in AUTH_REQUIRED.
+    let mut init = MessageSendParams::new(Message::user_text("m1", "start"));
+    init.tenant = Some("acme".into());
+    let SendMessageResult::Stream(mut stream) = handler
+        .on_send_message(init, true, None)
+        .await
+        .expect("acme stream")
+    else {
+        panic!("expected Stream");
+    };
+    let task_id = wait_until_auth_required(&mut stream).await;
+
+    // Seed a task with the same id in tenant `beta` and send a continuation there.
+    let beta_task = Task::new(
+        task_id.clone(),
+        ContextId::new("beta-ctx"),
+        TaskStatus::new(TaskState::AuthRequired),
+    );
+    TenantContext::scope("beta", store.save(&beta_task))
+        .await
+        .expect("seed beta task");
+    let mut beta_msg = Message::user_text("m-beta", "cross-tenant probe");
+    beta_msg.task_id = Some(task_id);
+    let mut beta_params = MessageSendParams::new(beta_msg);
+    beta_params.tenant = Some("beta".into());
+    let _ = handler.on_send_message(beta_params, false, None).await;
+
+    // Tenant `acme`'s parked executor must still be alive waiting on `credential`.
+    credential.notify_one();
+    assert!(
+        wait_until_completed(&mut stream).await,
+        "beta continuation must not prematurely wake acme's parked AUTH_REQUIRED turn"
+    );
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

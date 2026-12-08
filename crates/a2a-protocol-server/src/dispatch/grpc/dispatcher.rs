@@ -140,6 +140,23 @@ impl GrpcDispatcher {
         self
     }
 
+    /// [`with_rustls`](Self::with_rustls) from a PEM certificate chain (leaf
+    /// first) and private key, advertising `["h2", "http/1.1"]` ALPN so both
+    /// HTTP/2 gRPC clients and HTTP/1.1 `/.well-known/agent-card.json` fetchers
+    /// connect over TLS on the same port.
+    ///
+    /// Mirrors [`Server::with_tls_pem`](crate::serve::Server::with_tls_pem) and
+    /// `WebSocketDispatcher::with_tls_pem`.
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable or
+    /// the key does not match the leaf certificate.
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    pub fn with_tls_pem(self, cert_chain: &[u8], key: &[u8]) -> std::io::Result<Self> {
+        Ok(self.with_rustls(crate::tls::config_from_pem(cert_chain, key)?))
+    }
+
     /// Sends an HTTP/2 PING every `interval` on an idle connection and closes
     /// it if no answer arrives within `timeout`. Default: **on**, every
     /// [`DEFAULT_GRPC_KEEPALIVE_INTERVAL`] (60 s), closing after

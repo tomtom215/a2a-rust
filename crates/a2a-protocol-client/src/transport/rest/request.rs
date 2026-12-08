@@ -131,8 +131,32 @@ impl RestTransport {
         streaming: bool,
         query: &[(String, String)],
     ) -> ClientResult<hyper::Request<Full<Bytes>>> {
-        let route = route_for(method)
+        self.build_request_with_method_override(
+            method,
+            params,
+            extra_headers,
+            streaming,
+            query,
+            None,
+        )
+    }
+
+    /// Builds the request, optionally overriding the route's HTTP verb (used
+    /// for `SubscribeToTask` `GET` mode / `405` fallback).
+    pub(super) fn build_request_with_method_override(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        streaming: bool,
+        query: &[(String, String)],
+        method_override: Option<HttpMethod>,
+    ) -> ClientResult<hyper::Request<Full<Bytes>>> {
+        let mut route = route_for(method)
             .ok_or_else(|| ClientError::Transport(format!("no REST route for method: {method}")))?;
+        if let Some(http_method) = method_override {
+            route.http_method = http_method;
+        }
 
         let (uri, body_params) = self.build_uri(&route, params)?;
         let uri = crate::transport::with_query(&uri, query);

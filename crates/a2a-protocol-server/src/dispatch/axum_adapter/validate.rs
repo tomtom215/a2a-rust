@@ -30,9 +30,27 @@ pub(super) async fn validate_a2a_request(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let started = Instant::now();
-    let mut resp = match refusal(&req, state.config.require_version_header) {
-        Some(resp) => refused(resp),
-        None => next.run(req).await,
+    let mut resp = if let Some(resp) = refusal(&req, state.config.require_version_header) {
+        refused(resp)
+    } else {
+        let requested_ext = if matches!(
+            req.uri().path(),
+            "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
+        ) {
+            None
+        } else {
+            super::super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER)
+        };
+        let mut resp = next.run(req).await;
+        if let Some(hval) = state
+            .handler
+            .activated_extensions_header_value(requested_ext.as_deref())
+            && let Ok(v) = axum::http::HeaderValue::from_str(&hval)
+        {
+            resp.headers_mut()
+                .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
+        }
+        resp
     };
     record_if_refused(&*state.handler, RpcSystem::HttpJson, started, &mut resp);
     resp
@@ -44,6 +62,12 @@ fn refusal(
     require_version: bool,
 ) -> Option<axum::response::Response> {
     let path = req.uri().path();
+    if super::super::rest::query::contains_path_traversal(path) {
+        return Some(super::plain_error(
+            400,
+            "invalid path: path traversal not allowed",
+        ));
+    }
     // The card's path is versionless for every method, so a method it does
     // not perform is its `405` with `Allow`, as on the other listeners, not a
     // version or media-type error.

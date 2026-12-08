@@ -240,11 +240,11 @@ mod tests {
         let empty = std::collections::HashMap::new();
         assert!(
             validate_version_metadata(&empty, false).is_ok(),
-            "require=false is the gRPC posture: absent means a legacy client, accept it"
+            "require=false is opt-in for legacy clients: absent is accepted"
         );
         assert!(
             validate_version_metadata(&empty, true).is_err(),
-            "require=true is the HTTP posture: absent means 0.3 per 3.6.2, reject it"
+            "require=true is the strict HTTP/gRPC default: absent means 0.3 per §3.6.2, reject it"
         );
     }
 

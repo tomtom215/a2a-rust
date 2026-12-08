@@ -339,13 +339,20 @@ impl JsonRpcTransport {
                 Ok(ok.result)
             }
             JsonRpcResponse::Error(err) => {
-                // Validate error response ID matches request ID (spec compliance).
-                if !response_id_matches(err.id.as_ref(), &request_id) {
+                // Validate error response ID matches request ID (JSON-RPC 2.0 §5).
+                // `"id": null` is allowed when the server could not detect the
+                // request id (parse error, invalid request, or pre-body
+                // refusal); a missing or non-null mismatched id indicates a
+                // cross-request response mismatch and MUST be rejected.
+                if !error_response_id_valid(err.id.as_ref(), &request_id) {
                     trace_warn!(
                         method,
                         "JSON-RPC error response id mismatch (expected {request_id}, got {:?})",
                         err.id
                     );
+                    return Err(ClientError::Transport(
+                        "JSON-RPC error response id does not match request id".into(),
+                    ));
                 }
                 trace_warn!(method, code = err.error.code, "JSON-RPC error response");
                 let a2a =
@@ -580,6 +587,23 @@ fn response_id_matches(
     request_id: &serde_json::Value,
 ) -> bool {
     response_id == Some(request_id)
+}
+
+/// Returns `true` when a JSON-RPC error response `id` is valid for
+/// `request_id` per JSON-RPC 2.0 §5: either the exact request id, or `null`
+/// (which the spec permits when the server could not determine the request id).
+///
+/// `JsonRpcResponse::deserialize` rejects responses that omit the required
+/// `id` member altogether, so `None` here represents an explicit wire `"id": null`.
+/// A non-null id belonging to a different request is rejected.
+fn error_response_id_valid(
+    response_id: Option<&serde_json::Value>,
+    request_id: &serde_json::Value,
+) -> bool {
+    match response_id {
+        None | Some(serde_json::Value::Null) => true,
+        Some(id) => id == request_id,
+    }
 }
 
 /// Maps a non-SSE response body on a streaming request to the error it
@@ -1184,21 +1208,103 @@ mod tests {
         );
     }
 
-    // ── Error-response id validation (log-only branch) ───────────────────
-    //
-    // `if !response_id_matches(..)` guards a `trace_warn!` and nothing else:
-    // both arms return the same `ClientError::Protocol`, so no behavioural
-    // test can separate them and `delete !` survived the 2026-08-13 sweep.
-    // `response_id_matches` itself is well covered — the gap was that nothing
-    // checked the caller acted on its answer, the same shape as several other
-    // survivors on this branch.
-    //
-    // JSON-RPC 2.0 §5 requires the response id to equal the request id. This
-    // client deliberately does not *fail* on a mismatch — a server that
-    // scrambles ids is broken, but the error it sent is still the useful
-    // signal — so the warning is the only place the violation is recorded.
-    // Inverted, it fires on every well-formed response and stays silent on the
-    // malformed one: precisely backwards, and invisible without reading logs.
+    // ── Error-response id validation (JSON-RPC 2.0 §5) ───────────────────
+
+    #[test]
+    fn error_response_id_valid_accepts_matching_and_null_and_rejects_mismatch() {
+        let rid = serde_json::json!("req-1");
+        let other = serde_json::json!("req-2");
+        let bad_type = serde_json::json!(true);
+
+        assert!(error_response_id_valid(Some(&rid), &rid));
+        assert!(error_response_id_valid(None, &rid));
+        assert!(error_response_id_valid(
+            Some(&serde_json::Value::Null),
+            &rid
+        ));
+        assert!(!error_response_id_valid(Some(&other), &rid));
+        assert!(!error_response_id_valid(Some(&bad_type), &rid));
+    }
+
+    #[tokio::test]
+    async fn matching_error_response_id_returns_protocol_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":"__ID__","error":{"code":-32001,"message":"not found"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("protocol error");
+        assert!(
+            matches!(
+                err,
+                ClientError::Protocol(ref e)
+                    if e.code == a2a_protocol_types::error::ErrorCode::TaskNotFound
+            ),
+            "expected TaskNotFound protocol error, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn mismatched_error_response_id_is_rejected_as_transport_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":"not-the-request-id","error":{"code":-32000,"message":"boom"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("mismatched error response id must fail");
+        assert!(
+            matches!(err, ClientError::Transport(ref msg) if msg.contains("id does not match")),
+            "expected Transport id mismatch error, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn null_error_response_id_is_accepted_as_protocol_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("parse error");
+        assert!(
+            matches!(err, ClientError::Protocol(_)),
+            "JSON-RPC 2.0 §5 allows id: null on error responses; got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_error_response_id_is_rejected() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("missing id must fail");
+        assert!(
+            matches!(err, ClientError::Serialization(_)),
+            "JSON-RPC 2.0 §5 requires id member on responses; got {err:?}"
+        );
+    }
 
     /// Installs a capturing subscriber for the duration of the returned
     /// guard and hands back the shared buffer.

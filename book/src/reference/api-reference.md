@@ -340,6 +340,7 @@ are rustdoc's job.
 | `Transport` | Pluggable transport trait |
 | `JsonRpcTransport` | JSON-RPC 2.0 transport |
 | `RestTransport` | REST/HTTP transport |
+| `SubscribeMethod` | HTTP verb strategy for REST `SubscribeToTask` (`/tasks/{id}:subscribe`): `PostWithGetFallback` (default), `PostOnly`, or `GetOnly` |
 | `WebSocketTransport` | WebSocket transport (`websocket` feature) |
 | `WebSocketTransportConfig` | Configuration for `WebSocketTransport::connect_with_config` (`websocket` feature) |
 | `GrpcTransport` | gRPC transport (`grpc` feature); dials `host:port` targets and `http(s)://` URLs |
@@ -568,6 +569,7 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 |------|------|-------------|
 | `EventEmitter` | struct | Ergonomic event emission helper (wraps an `EventQueueWriter`): `status`, `text_artifact`, `artifact_chunk`, `complete_with` and `complete_with_text` (the result artifact then `Completed`), `fail`, `auth_required`, `request_approval` |
 | `ArtifactChunk` | struct | Where an artifact update sits in its artifact (`append`, `last`), for `EventEmitter::artifact_chunk`: `whole()`, `first()`, `append()`, `last()` |
+| `AuthWaitOutcome` | enum | Outcome of `EventEmitter::wait_for_auth_or_yield`: `Authorized`, `ContinuationRequested`, or `Cancelled` |
 | `EventQueueWriter` | trait | Write events to a task's event stream |
 | `EventQueueReader` | trait | Read events from a task's event stream |
 | `EventQueueManager` | struct | Per-task queue lifecycle manager (create / lookup / destroy); `with_max_buffered_bytes` bounds the bytes all its queues hold at once and `buffered_bytes` reports them (ADR 0047) |

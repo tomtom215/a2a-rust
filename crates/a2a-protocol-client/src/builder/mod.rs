@@ -794,6 +794,18 @@ impl ClientBuilder {
         self
     }
 
+    /// Sets [`ClientConfig::subscribe_method`]: the HTTP verb strategy the
+    /// REST transport uses for `SubscribeToTask` (`/tasks/{id}:subscribe`).
+    ///
+    /// Defaults to [`SubscribeMethod::PostWithGetFallback`](crate::SubscribeMethod::PostWithGetFallback)
+    /// (send `POST` per spec §11.3.2 prose; retry once with `GET` on HTTP 405
+    /// for `a2a.proto` / grpc-gateway peers).
+    #[must_use]
+    pub const fn with_subscribe_method(mut self, method: crate::SubscribeMethod) -> Self {
+        self.config.subscribe_method = method;
+        self
+    }
+
     /// Refuses a call that carries a credential to an `http://` or `ws://`
     /// endpoint on a host other than loopback, before sending it (spec
     /// §13.4: "Credentials SHOULD be transmitted only over encrypted
@@ -1598,5 +1610,36 @@ mod tests {
             .build()
             .expect("build");
         assert_eq!(off.config().stream_idle_timeout, None);
+    }
+
+    #[test]
+    fn builder_with_subscribe_method_sets_config() {
+        use crate::SubscribeMethod;
+
+        let client = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .build()
+            .expect("build");
+        assert_eq!(
+            client.config().subscribe_method,
+            SubscribeMethod::PostWithGetFallback
+        );
+
+        let get_only = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .with_subscribe_method(SubscribeMethod::GetOnly)
+            .build()
+            .expect("build");
+        assert_eq!(get_only.config().subscribe_method, SubscribeMethod::GetOnly);
+
+        let post_only = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .with_subscribe_method(SubscribeMethod::PostOnly)
+            .build()
+            .expect("build");
+        assert_eq!(
+            post_only.config().subscribe_method,
+            SubscribeMethod::PostOnly
+        );
     }
 }

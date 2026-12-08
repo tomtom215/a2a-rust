@@ -34,12 +34,10 @@ fn is_route_head(segment: &str) -> bool {
 ///   tenant only when it is not itself a route head **and** the remainder
 ///   starts with one, mirroring transcoding's literal-beats-variable rule.
 pub fn strip_tenant_prefix(path: &str) -> (Option<&str>, &str) {
-    if let Some(rest) = path.strip_prefix("/tenants/")
-        && let Some(slash_pos) = rest.find('/')
-    {
-        let tenant = &rest[..slash_pos];
-        let remaining = &rest[slash_pos..];
-        return (Some(tenant), remaining);
+    if let Some(rest) = path.strip_prefix("/tenants/") {
+        return rest.find('/').map_or((None, path), |slash_pos| {
+            (Some(&rest[..slash_pos]), &rest[slash_pos..])
+        });
     }
     if let Some(no_slash) = path.strip_prefix('/')
         && let Some(slash_pos) = no_slash.find('/')
@@ -231,7 +229,7 @@ fn decode(input: &str, plus_is_space: bool) -> String {
 /// but the detector should not encode that assumption. Until 2026-10-13 any
 /// `..` was refused, inside a segment too, so an id such as `v1..prod`,
 /// which every other binding serves, could not be reached here.
-pub(super) fn contains_path_traversal(path: &str) -> bool {
+pub fn contains_path_traversal(path: &str) -> bool {
     const MAX_DECODE_PASSES: usize = 8;
     let has_dot_segment = |p: &str| {
         p.split(['/', '\\'])
@@ -672,6 +670,35 @@ mod tests {
         let (tenant, rest) = strip_tenant_prefix("/tenants/foo");
         assert_eq!(tenant, None);
         assert_eq!(rest, "/tenants/foo");
+    }
+
+    #[test]
+    fn strip_tenant_bare_tenants_prefix_before_route_does_not_fall_through() {
+        // `/tenants/<route>` without a tenant name must not fall through to the
+        // bare `/{tenant}/...` branch and fabricate tenant `"tenants"`.
+        for path in [
+            "/tenants/message:send",
+            "/tenants/message:stream",
+            "/tenants/tasks",
+            "/tenants/extendedAgentCard",
+        ] {
+            assert_eq!(strip_tenant_prefix(path), (None, path), "{path}");
+            assert_eq!(
+                strip_tenant_prefix_for("POST", path),
+                (None, path),
+                "POST {path}"
+            );
+            assert_eq!(
+                strip_tenant_prefix_for("GET", path),
+                (None, path),
+                "GET {path}"
+            );
+        }
+        // A tenant literally named "tenants" remains reachable via explicit `/tenants/tenants/...`.
+        assert_eq!(
+            strip_tenant_prefix("/tenants/tenants/tasks"),
+            (Some("tenants"), "/tasks")
+        );
     }
 
     #[test]

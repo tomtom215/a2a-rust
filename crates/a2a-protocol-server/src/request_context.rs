@@ -97,6 +97,9 @@ pub struct RequestContext {
 
     /// See [`inbox`](Self::inbox).
     pub(crate) inbox: Option<std::sync::Arc<crate::steering::Inbox>>,
+
+    /// See [`continuation_requested`](Self::continuation_requested).
+    pub(crate) continuation_requested: CancellationToken,
 }
 
 impl RequestContext {
@@ -119,7 +122,29 @@ impl RequestContext {
             referenced_tasks: Vec::new(),
             content_check: ContentCheck::NotChecked,
             inbox: None,
+            continuation_requested: CancellationToken::new(),
         }
+    }
+
+    /// Token cancelled when a client sends a follow-up message to this task
+    /// while it is parked in `TASK_STATE_AUTH_REQUIRED` or
+    /// `TASK_STATE_INPUT_REQUIRED` (spec §7.6.1).
+    ///
+    /// Distinct from [`cancellation_token`](Self::cancellation_token): this is
+    /// not a task cancellation, only a cooperative prompt to yield so the
+    /// client's continuation turn can run immediately. Prefer
+    /// [`EventEmitter::wait_for_auth_or_yield`](crate::EventEmitter::wait_for_auth_or_yield)
+    /// when waiting on an out-of-band credential.
+    #[must_use]
+    pub const fn continuation_requested(&self) -> &CancellationToken {
+        &self.continuation_requested
+    }
+
+    /// Returns `true` if a client has sent a continuation message while this
+    /// turn is parked.
+    #[must_use]
+    pub fn is_continuation_requested(&self) -> bool {
+        self.continuation_requested.is_cancelled()
     }
 
     /// The messages sent to this turn while it works (ADR 0036): `Some` when

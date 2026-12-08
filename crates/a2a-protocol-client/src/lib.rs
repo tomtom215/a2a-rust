@@ -176,7 +176,7 @@ pub use token_provider::{
 pub use trace_propagation::{CurrentTrace, TracePropagationInterceptor};
 #[cfg(feature = "grpc")]
 pub use transport::GrpcTransport;
-pub use transport::{JsonRpcTransport, RestTransport, Transport};
+pub use transport::{JsonRpcTransport, RestTransport, SubscribeMethod, Transport};
 #[cfg(feature = "websocket")]
 pub use transport::{WebSocketTransport, WebSocketTransportConfig};
 #[cfg(feature = "webhook")]

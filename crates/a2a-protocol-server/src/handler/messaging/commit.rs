@@ -261,6 +261,7 @@ impl RequestHandler {
                     inbox,
                 )
                 .await;
+            ctx.continuation_requested = turn.continuation_token();
             let claim = claim.map(std::sync::Arc::new);
             if let Some(claim) = &claim {
                 claim.attach(&ctx.cancellation_token, &turn);

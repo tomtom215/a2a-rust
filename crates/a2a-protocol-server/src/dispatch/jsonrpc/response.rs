@@ -158,6 +158,13 @@ pub(super) fn error_response(
         Ok(body) => {
             let mut resp = json_response(status, body);
             crate::dispatch::add_auth_challenge(resp.headers_mut(), err);
+            if let Some(delay) = err.retry_after() {
+                // Whole seconds, mirroring REST (`dispatch::rest::error_response`).
+                resp.headers_mut().insert(
+                    hyper::header::RETRY_AFTER,
+                    hyper::header::HeaderValue::from(delay.as_secs()),
+                );
+            }
             resp
         }
         Err(e) => internal_serialization_error(id, &e),

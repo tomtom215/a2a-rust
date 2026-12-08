@@ -10,9 +10,11 @@
 //! `/.well-known/agent-card.json` beside `lf.a2a.v1.A2AService`. A card
 //! fetch is usually HTTP/1.1, which tonic refuses unless the server accepts
 //! it, so [`build_router`](super::GrpcDispatcher) accepts HTTP/1.1 when
-//! there is a card to serve. gRPC itself is HTTP/2 either way. Over TLS
-//! tonic offers only `h2` in ALPN, so a fetch there needs a client that
-//! speaks HTTP/2, as this SDK's does.
+//! there is a card to serve. gRPC itself is HTTP/2 either way. Over TLS,
+//! `GrpcDispatcher::with_rustls` and `GrpcDispatcher::with_tls_pem` advertise
+//! `["h2", "http/1.1"]` ALPN so HTTP/1.1 card fetchers and HTTP/2 gRPC clients
+//! both negotiate cleanly; tonic's `with_tls(ServerTlsConfig)` is limited by
+//! tonic to `h2`-only ALPN.
 
 use std::convert::Infallible;
 use std::future::{Ready, ready};

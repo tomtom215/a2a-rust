@@ -5151,20 +5151,21 @@
    "keyword": "SHOULD",
    "binds": "server",
    "requirement": "Agents SHOULD support receiving messages directed to the Task while the Task remains in `TASK_STATE_AUTH_REQUIRED`.",
-   "status": "PARTIAL",
-   "severity": "low",
+   "status": "TESTED",
+   "severity": null,
    "impl_evidence": [
-    "crates/a2a-protocol-server/src/handler/messaging/terminal.rs TerminalTracking::cancel_with",
-    "crates/a2a-protocol-server/src/handler/messaging/continuation.rs RequestHandler::resolve_task_id",
-    "crates/a2a-protocol-server/src/handler/messaging/admission.rs RequestHandler::reject_in_flight_send"
+    "crates/a2a-protocol-server/src/executor_helpers.rs EventEmitter::wait_for_auth_or_yield",
+    "crates/a2a-protocol-server/src/handler/messaging/admission.rs RequestHandler::wait_for_parked_turn",
+    "crates/a2a-protocol-server/src/handler/turn.rs ExecutorTurn::request_continuation"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-server/tests/auth_required_state_tests.rs auth_required_state_does_not_authorize_the_continuation"
+    "crates/a2a-protocol-server/tests/auth_required_state_tests.rs auth_required_state_does_not_authorize_the_continuation",
+    "crates/a2a-protocol-server/tests/auth_required_in_task.rs yielding_auth_required_executor_accepts_continuation_without_blocking"
    ],
-   "notes": "Test asserts an authenticated continuation to an AUTH_REQUIRED task is accepted and re-runs the executor (runs==2). PARTIAL (2026-10-23 re-audit): a message to a task in AUTH_REQUIRED whose executor is still running waits executor_drain_timeout and is refused UnsupportedOperation; it is received only once the executor has returned. §7.6.1's two SHOULDs conflict for one executor (keep the stream open, and accept messages meanwhile). Documented 2026-10-23 (book/src/building-agents/executor.md, \"Asking for authorization in the task\"): the conflict between the section's two SHOULDs for one run, the drain wait and the UnsupportedOperation refusal, and that an executor which should accept the next message returns after auth_required. Kept PARTIAL: the behaviour is unchanged.",
+   "notes": "Continuations to an AUTH_REQUIRED task are accepted both after the executor returns and while an executor waits on an out-of-band credential using EventEmitter::wait_for_auth_or_yield (or RequestContext::continuation_requested): wait_for_parked_turn signals continuation_requested so the parked turn yields cooperatively without hitting executor_drain_timeout or UnsupportedOperation.",
    "auditor": "D",
    "source": "spec",
-   "changed_by": "claude/zealous-fermat-f4kg9z (2026-10-23)"
+   "changed_by": "Wave 1 M1.3 (2026-12-08)"
   },
   {
    "spec_line": 1945,

@@ -76,31 +76,22 @@
 //! # }
 //! ```
 //!
-//! # Multi-tenancy: use a resolver, not the URL prefix
+//! # Multi-tenancy: path prefixes and resolvers
 //!
-//! This router registers no `/tenants/{tenant}/…` routes, unlike the built-in
-//! REST dispatcher ([`crate::dispatch::rest`]), which strips that prefix and
-//! threads the tenant through. Requests to a tenant-prefixed path therefore
-//! **404 here** — fail-safe, but surprising if you are porting from
-//! `RestDispatcher`, where the same URL works.
-//!
-//! Tenancy itself is not lost. This router forwards request headers to the
-//! handler, so a configured
-//! [`TenantResolver`](crate::tenant_resolver::TenantResolver) — for example
-//! [`HeaderTenantResolver`](crate::tenant_resolver::HeaderTenantResolver) —
-//! resolves tenants normally, and the resolver is authoritative over any
-//! client-supplied value. Pair it with
-//! [`require_resolved_tenant`](crate::RequestHandlerBuilder::require_resolved_tenant)
-//! so a request that carries no tenant is rejected rather than served from
-//! the shared default partition.
-//!
-//! With **no** resolver configured, a request is served from the tenant
-//! its own `tenant` field names, and from the default (`""`) tenant when
-//! it names none. A GET or DELETE carries the field in its query
-//! (`?tenant=`), as on the REST dispatcher; a POST in its body. The URL
-//! prefix is never read, which is why the prefixed routes are absent rather
-//! than silently mis-parsed; it is called out here so it is a choice rather
-//! than a discovery.
+//! This router matches the built-in REST dispatcher ([`crate::dispatch::rest`])
+//! on tenant routing:
+//! - Canonical proto `additional_bindings`: `/{tenant}/message:send`,
+//!   `/{tenant}/tasks`, `/{tenant}/tasks/{id}`, etc.
+//! - Explicit prefix form: `/tenants/{tenant}/…`.
+//! - Primary binding form: `?tenant=` on GET/DELETE or `"tenant"` in POST
+//!   bodies (path prefix wins over query and body).
+//! - Any configured [`TenantResolver`](crate::tenant_resolver::TenantResolver)
+//!   — including [`HeaderTenantResolver`](crate::tenant_resolver::HeaderTenantResolver)
+//!   and [`PathSegmentTenantResolver`](crate::tenant_resolver::PathSegmentTenantResolver)
+//!   — runs over forwarded headers (plus `:path` set from the real URI) and is
+//!   authoritative over client-supplied values. Pair it with
+//!   [`require_resolved_tenant`](crate::RequestHandlerBuilder::require_resolved_tenant)
+//!   to reject requests without a resolved tenant.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -254,25 +245,7 @@ impl A2aRouter {
         let checks = state.clone();
         let loads = Arc::clone(&state.handler);
 
-        let router = Router::new()
-            // Messaging (colon-suffixed paths are literal — no conflict)
-            .route("/message:send", post(handle_send_message))
-            .route("/message:stream", post(handle_stream_message))
-            // Task lifecycle: list tasks (no path param)
-            .route("/tasks", get(handle_list_tasks))
-            // All /tasks/* routes go through a catch-all dispatcher because
-            // Axum doesn't support {id}:action suffix patterns (e.g.
-            // /tasks/{id}:cancel). The catch-all parses the path segments
-            // and dispatches to the appropriate handler.
-            .route("/tasks/{*rest}", axum::routing::any(handle_tasks_catchall))
-            // Extended card
-            .route("/extendedAgentCard", get(handle_extended_card))
-            // Agent card discovery
-            .route("/.well-known/agent-card.json", get(handle_agent_card))
-            // Health check
-            .route("/health", get(handle_health))
-            .route("/ready", get(handle_ready))
-            .route("/load", get(handle_load))
+        let router = a2a_routes()
             // Not a router-wide `fallback`: that would answer every unknown path of an app
             // this router is merged into, and axum refuses to merge two routers that both have one.
             .method_not_allowed_fallback(method_not_allowed)
@@ -293,6 +266,51 @@ impl A2aRouter {
             None => router,
         }
     }
+}
+
+/// Registers the unprefixed, `/{tenant}/...` (§11.3), and `/tenants/{tenant}/...`
+/// A2A routes plus discovery and health probes on a fresh [`Router`].
+fn a2a_routes() -> Router<A2aState> {
+    Router::new()
+        // Messaging (colon-suffixed paths are literal — no conflict)
+        .route("/message:send", post(handle_send_message))
+        .route("/message:stream", post(handle_stream_message))
+        // Task lifecycle: list tasks (no path param)
+        .route("/tasks", get(handle_list_tasks))
+        // All /tasks/* routes go through a catch-all dispatcher because Axum
+        // doesn't support {id}:action suffix patterns (e.g. /tasks/{id}:cancel).
+        .route("/tasks/{*rest}", axum::routing::any(handle_tasks_catchall))
+        // Extended card
+        .route("/extendedAgentCard", get(handle_extended_card))
+        // Canonical proto `additional_bindings` (`/{tenant}/...`, §11.3)
+        .route("/{tenant}/message:send", post(handle_send_message))
+        .route("/{tenant}/message:stream", post(handle_stream_message))
+        .route("/{tenant}/tasks", get(handle_list_tasks))
+        .route(
+            "/{tenant}/tasks/{*rest}",
+            axum::routing::any(handle_tasks_catchall),
+        )
+        .route("/{tenant}/extendedAgentCard", get(handle_extended_card))
+        // Explicit `/tenants/{tenant}/...` form (parity with RestDispatcher)
+        .route("/tenants/{tenant}/message:send", post(handle_send_message))
+        .route(
+            "/tenants/{tenant}/message:stream",
+            post(handle_stream_message),
+        )
+        .route("/tenants/{tenant}/tasks", get(handle_list_tasks))
+        .route(
+            "/tenants/{tenant}/tasks/{*rest}",
+            axum::routing::any(handle_tasks_catchall),
+        )
+        .route(
+            "/tenants/{tenant}/extendedAgentCard",
+            get(handle_extended_card),
+        )
+        // Agent card discovery & probes
+        .route("/.well-known/agent-card.json", get(handle_agent_card))
+        .route("/health", get(handle_health))
+        .route("/ready", get(handle_ready))
+        .route("/load", get(handle_load))
 }
 
 /// The axum router as a [`Dispatcher`](crate::serve::Dispatcher), so it
@@ -474,6 +492,7 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for CallHeaders {
         _state: &S,
     ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
         let mut headers = super::header_fields(&parts.headers);
+        headers.insert(":path".to_owned(), parts.uri.path().to_owned());
         let peer = super::peer_of(&parts.extensions).or_else(|| {
             parts
                 .extensions
@@ -554,20 +573,48 @@ async fn handle_tasks_catchall(
     CallHeaders(hdrs): CallHeaders,
     TimedBody(body): TimedBody,
 ) -> axum::response::Response {
-    // Routed on the raw path, then each id decoded, as the REST dispatcher
-    // does: an id this SDK's client encoded keeps its `/` and `:` inside it.
-    // `Path` decoded the whole tail first, so such an id was split or read as
-    // an action until 2026-10-12.
-    let rest = uri.path().strip_prefix("/tasks/").unwrap_or_default();
+    // Strip any optional tenant prefix (`/{tenant}/...` or `/tenants/{tenant}/...`)
+    // on the raw path before percent-decoding each segment, matching RestDispatcher.
+    let dec = super::rest::query::percent_decode_path;
+    let (path_tenant, rest_path) =
+        super::rest::query::strip_tenant_prefix_for(method.as_str(), uri.path());
+    let tenant_in_path = path_tenant.is_some();
+    let query = uri.query().unwrap_or_default();
+    let tenant = path_tenant.map(dec).or_else(|| query_tenant(query));
+
+    // A tenant named `tasks` hitting `POST /tasks/message:send` or
+    // `POST /tasks/message:stream` lands on `/tasks/{*rest}` because the
+    // static `/tasks` prefix wins over `/{tenant}` in matchit.
+    if method == axum::http::Method::POST {
+        if rest_path == "/message:send" {
+            return rpc_call(
+                &state.handler,
+                "SendMessage",
+                ("POST", "/message:send", tenant_in_path),
+                &hdrs,
+                handle_send_inner(&state, false, tenant, &hdrs, body),
+            )
+            .await;
+        }
+        if rest_path == "/message:stream" {
+            return rpc_call(
+                &state.handler,
+                "SendStreamingMessage",
+                ("POST", "/message:stream", tenant_in_path),
+                &hdrs,
+                handle_send_inner(&state, true, tenant, &hdrs, body),
+            )
+            .await;
+        }
+    }
+
+    let Some(rest) = rest_path.strip_prefix("/tasks/") else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
     // Empty segments are kept, as the REST dispatcher keeps them: `rest`
     // follows `/tasks/`, so a leading `/` here is an empty id. One trailing
     // `/` is tolerated.
     let segments: Vec<&str> = rest.strip_suffix('/').unwrap_or(rest).split('/').collect();
-    let dec = super::rest::query::percent_decode_path;
-    // §11.5: a GET or DELETE carries its request's other fields in the
-    // query, the `tenant` among them, as the REST dispatcher reads them.
-    let query = uri.query().unwrap_or_default();
-    let tenant = query_tenant(query);
 
     match (method.as_str(), segments.as_slice()) {
         // GET /tasks/{id} (no colon action)
@@ -578,7 +625,7 @@ async fn handle_tasks_catchall(
             rpc_call(
                 &state.handler,
                 "GetTask",
-                (method.as_str(), "/tasks/{id}"),
+                (method.as_str(), "/tasks/{id}", tenant_in_path),
                 &hdrs,
                 async {
                     match super::rest::query::parse_query_param_u32(query, "historyLength") {
@@ -599,9 +646,9 @@ async fn handle_tasks_catchall(
             rpc_call(
                 &state.handler,
                 "CancelTask",
-                (method.as_str(), "/tasks/{id}:cancel"),
+                (method.as_str(), "/tasks/{id}:cancel", tenant_in_path),
                 &hdrs,
-                handle_cancel_task_inner(&state, &dec(id), &hdrs, &body),
+                handle_cancel_task_inner(&state, &dec(id), tenant, &hdrs, &body),
             )
             .await
         }
@@ -612,7 +659,7 @@ async fn handle_tasks_catchall(
             rpc_call(
                 &state.handler,
                 "SubscribeToTask",
-                (method.as_str(), "/tasks/{id}:subscribe"),
+                (method.as_str(), "/tasks/{id}:subscribe", tenant_in_path),
                 &hdrs,
                 handle_subscribe_inner(&state, &dec(id), tenant, &hdrs, &body),
             )
@@ -620,23 +667,43 @@ async fn handle_tasks_catchall(
         }
 
         // POST /tasks/{task_id}/pushNotificationConfigs
-        ("POST", [task_id, "pushNotificationConfigs"]) => {
+        (
+            "POST",
+            [
+                task_id,
+                "pushNotificationConfigs" | "pushNotificationConfig",
+            ],
+        ) => {
             rpc_call(
                 &state.handler,
                 "CreateTaskPushNotificationConfig",
-                (method.as_str(), "/tasks/{task_id}/pushNotificationConfigs"),
+                (
+                    method.as_str(),
+                    "/tasks/{task_id}/pushNotificationConfigs",
+                    tenant_in_path,
+                ),
                 &hdrs,
-                handle_create_push_config_inner(&state, &dec(task_id), &hdrs, body),
+                handle_create_push_config_inner(&state, &dec(task_id), tenant, &hdrs, body),
             )
             .await
         }
 
         // GET /tasks/{task_id}/pushNotificationConfigs
-        ("GET", [task_id, "pushNotificationConfigs"]) => {
+        (
+            "GET",
+            [
+                task_id,
+                "pushNotificationConfigs" | "pushNotificationConfig",
+            ],
+        ) => {
             rpc_call(
                 &state.handler,
                 "ListTaskPushNotificationConfigs",
-                (method.as_str(), "/tasks/{task_id}/pushNotificationConfigs"),
+                (
+                    method.as_str(),
+                    "/tasks/{task_id}/pushNotificationConfigs",
+                    tenant_in_path,
+                ),
                 &hdrs,
                 handle_list_push_configs_inner(&state, task_id, query, tenant, &hdrs),
             )
@@ -644,13 +711,21 @@ async fn handle_tasks_catchall(
         }
 
         // GET /tasks/{task_id}/pushNotificationConfigs/{config_id}
-        ("GET", [task_id, "pushNotificationConfigs", config_id]) => {
+        (
+            "GET",
+            [
+                task_id,
+                "pushNotificationConfigs" | "pushNotificationConfig",
+                config_id,
+            ],
+        ) => {
             rpc_call(
                 &state.handler,
                 "GetTaskPushNotificationConfig",
                 (
                     method.as_str(),
                     "/tasks/{task_id}/pushNotificationConfigs/{config_id}",
+                    tenant_in_path,
                 ),
                 &hdrs,
                 handle_get_push_config_inner(&state, &dec(task_id), &dec(config_id), tenant, &hdrs),
@@ -659,13 +734,21 @@ async fn handle_tasks_catchall(
         }
 
         // DELETE /tasks/{task_id}/pushNotificationConfigs/{config_id}
-        ("DELETE", [task_id, "pushNotificationConfigs", config_id]) => {
+        (
+            "DELETE",
+            [
+                task_id,
+                "pushNotificationConfigs" | "pushNotificationConfig",
+                config_id,
+            ],
+        ) => {
             rpc_call(
                 &state.handler,
                 "DeleteTaskPushNotificationConfig",
                 (
                     method.as_str(),
                     "/tasks/{task_id}/pushNotificationConfigs/{config_id}",
+                    tenant_in_path,
                 ),
                 &hdrs,
                 handle_delete_push_config_inner(
@@ -692,10 +775,17 @@ async fn handle_tasks_catchall(
 fn rpc_call(
     handler: &RequestHandler,
     method: &str,
-    (http_method, route): (&str, &str),
+    (http_method, route, tenant_in_path): (&str, &str, bool),
     hdrs: &HashMap<String, String>,
     call: impl std::future::Future<Output = axum::response::Response> + Send,
 ) -> impl std::future::Future<Output = axum::response::Response> {
+    let prefixed;
+    let route = if tenant_in_path {
+        prefixed = format!("/{{tenant}}{route}");
+        prefixed.as_str()
+    } else {
+        route
+    };
     crate::rpc_span::ServerSpan::open(
         handler,
         crate::rpc_span::RpcSystem::HttpJson,
@@ -706,38 +796,89 @@ fn rpc_call(
     .run_response(call)
 }
 
+/// Outcome of [`route_tenant`] when validating an exact-route path.
+enum RouteTenant {
+    /// Path matched `expected_route` (with or without a valid tenant prefix).
+    Matched {
+        tenant: Option<String>,
+        tenant_in_path: bool,
+    },
+    /// Path matched `/{tenant}/...` only because its first segment was
+    /// `"tenants"` without a tenant name (e.g. `POST /tenants/message:send`).
+    NotFound,
+}
+
+/// Extracts the optional tenant for an exact-route handler (`expected_route`
+/// such as `"/message:send"`), verifying that after stripping any tenant prefix
+/// the remaining path matches `expected_route`.
+///
+/// Returns [`RouteTenant::NotFound`] when the URL matched `/{tenant}/...` only
+/// because its first segment was `"tenants"` without a tenant name (e.g.
+/// `POST /tenants/message:send`, `GET /tenants/tasks`): `RestDispatcher`
+/// rejects those with 404 rather than serving them from the default tenant
+/// partition.
+fn route_tenant(method: &str, uri: &axum::http::Uri, expected_route: &str) -> RouteTenant {
+    let (path_tenant, rest) = super::rest::query::strip_tenant_prefix_for(method, uri.path());
+    if rest.strip_suffix('/').unwrap_or(rest) != expected_route {
+        return RouteTenant::NotFound;
+    }
+    RouteTenant::Matched {
+        tenant_in_path: path_tenant.is_some(),
+        tenant: path_tenant
+            .map(super::rest::query::percent_decode_path)
+            .or_else(|| query_tenant(uri.query().unwrap_or_default())),
+    }
+}
+
 async fn handle_send_message(
     State(state): State<A2aState>,
+    uri: axum::http::Uri,
     CallHeaders(hdrs): CallHeaders,
     TimedBody(body): TimedBody,
 ) -> axum::response::Response {
+    let RouteTenant::Matched {
+        tenant,
+        tenant_in_path,
+    } = route_tenant("POST", &uri, "/message:send")
+    else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
     rpc_call(
         &state.handler,
         "SendMessage",
-        ("POST", "/message:send"),
+        ("POST", "/message:send", tenant_in_path),
         &hdrs,
-        handle_send_inner(&state, false, &hdrs, body),
+        handle_send_inner(&state, false, tenant, &hdrs, body),
     )
     .await
 }
 
 async fn handle_stream_message(
     State(state): State<A2aState>,
+    uri: axum::http::Uri,
     CallHeaders(hdrs): CallHeaders,
     TimedBody(body): TimedBody,
 ) -> axum::response::Response {
+    let RouteTenant::Matched {
+        tenant,
+        tenant_in_path,
+    } = route_tenant("POST", &uri, "/message:stream")
+    else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
     rpc_call(
         &state.handler,
         "SendStreamingMessage",
-        ("POST", "/message:stream"),
+        ("POST", "/message:stream", tenant_in_path),
         &hdrs,
-        handle_send_inner(&state, true, &hdrs, body),
+        handle_send_inner(&state, true, tenant, &hdrs, body),
     )
     .await
 }
 
 async fn handle_list_tasks(
     State(state): State<A2aState>,
+    uri: axum::http::Uri,
     RawQuery(query): RawQuery,
     CallHeaders(hdrs): CallHeaders,
 ) -> axum::response::Response {
@@ -745,18 +886,23 @@ async fn handle_list_tasks(
     // same malformed values (spec §5.1, §13.4); this route read its own map,
     // dropping what did not parse, and took `includeArtifacts=1` as absent.
     let query = query.unwrap_or_default();
+    let RouteTenant::Matched {
+        tenant,
+        tenant_in_path,
+    } = route_tenant("GET", &uri, "/tasks")
+    else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
     rpc_call(
         &state.handler,
         "ListTasks",
-        ("GET", "/tasks"),
+        ("GET", "/tasks", tenant_in_path),
         &hdrs,
         async {
             // Inside the call, so a query that does not parse is recorded as
             // `ListTasks` refused, as `RestDispatcher` records it.
-            let params = match super::rest::query::parse_list_tasks_query(
-                &query,
-                query_tenant(&query).as_deref(),
-            ) {
+            let params = match super::rest::query::parse_list_tasks_query(&query, tenant.as_deref())
+            {
                 Ok(params) => params,
                 Err(e) => return refuse_unreadable(&state, "ListTasks", &hdrs, e).await,
             };
@@ -771,15 +917,27 @@ async fn handle_list_tasks(
 
 async fn handle_extended_card(
     State(state): State<A2aState>,
+    uri: axum::http::Uri,
     CallHeaders(hdrs): CallHeaders,
 ) -> axum::response::Response {
+    let RouteTenant::Matched {
+        tenant,
+        tenant_in_path,
+    } = route_tenant("GET", &uri, "/extendedAgentCard")
+    else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
     rpc_call(
         &state.handler,
         "GetExtendedAgentCard",
-        ("GET", "/extendedAgentCard"),
+        ("GET", "/extendedAgentCard", tenant_in_path),
         &hdrs,
         async {
-            match state.handler.on_get_extended_agent_card(Some(&hdrs)).await {
+            match state
+                .handler
+                .on_get_extended_agent_card_for_tenant(tenant.as_deref(), Some(&hdrs))
+                .await
+            {
                 Ok(card) => {
                     hyper_to_axum(crate::dispatch::rest::extended_card_response(&card, &hdrs))
                 }
@@ -872,15 +1030,19 @@ async fn stamp_load(
 async fn handle_send_inner(
     state: &A2aState,
     streaming: bool,
+    tenant: Option<String>,
     hdrs: &HashMap<String, String>,
     body: Bytes,
 ) -> axum::response::Response {
     let method = send_method(streaming);
-    let params: a2a_protocol_types::params::MessageSendParams =
+    let mut params: a2a_protocol_types::params::MessageSendParams =
         match crate::dispatch::rest::params_from_slice(&body) {
             Ok(p) => p,
             Err(e) => return refuse_unreadable(state, method, hdrs, e).await,
         };
+    if tenant.is_some() {
+        params.tenant = tenant;
+    }
     match state
         .handler
         .on_send_message(params, streaming, Some(hdrs))
@@ -946,13 +1108,18 @@ fn body_with_path_id<T: serde::de::DeserializeOwned>(
 async fn handle_cancel_task_inner(
     state: &A2aState,
     id: &str,
+    tenant: Option<String>,
     hdrs: &HashMap<String, String>,
     body: &Bytes,
 ) -> axum::response::Response {
-    let params: a2a_protocol_types::params::CancelTaskParams = match body_with_path_id(body, id) {
+    let mut params: a2a_protocol_types::params::CancelTaskParams = match body_with_path_id(body, id)
+    {
         Ok(params) => params,
         Err(e) => return refuse_unreadable(state, "CancelTask", hdrs, e).await,
     };
+    if tenant.is_some() {
+        params.tenant = tenant;
+    }
     match state.handler.on_cancel_task(params, Some(hdrs)).await {
         Ok(task) => a2a_json(&task),
         Err(e) => handler_error_to_response(&e),
@@ -966,12 +1133,12 @@ async fn handle_subscribe_inner(
     hdrs: &HashMap<String, String>,
     body: &Bytes,
 ) -> axum::response::Response {
-    // A POST's body may name the tenant; a GET's `?tenant=` names it.
+    // Path prefix wins over query, which wins over POST body (matches RestDispatcher).
     let mut params: a2a_protocol_types::params::TaskIdParams = match body_with_path_id(body, id) {
         Ok(params) => params,
         Err(e) => return refuse_unreadable(state, "SubscribeToTask", hdrs, e).await,
     };
-    if params.tenant.is_none() {
+    if tenant.is_some() {
         params.tenant = tenant;
     }
     match state.handler.on_subscribe_to_task(params, Some(hdrs)).await {
@@ -988,6 +1155,7 @@ async fn handle_subscribe_inner(
 async fn handle_create_push_config_inner(
     state: &A2aState,
     task_id: &str,
+    tenant: Option<String>,
     hdrs: &HashMap<String, String>,
     body: Bytes,
 ) -> axum::response::Response {
@@ -1004,11 +1172,14 @@ async fn handle_create_push_config_inner(
             serde_json::Value::String(task_id.to_owned()),
         );
     }
-    let config: a2a_protocol_types::push::TaskPushNotificationConfig =
+    let mut config: a2a_protocol_types::push::TaskPushNotificationConfig =
         match crate::dispatch::rest::params_from_value(value) {
             Ok(c) => c,
             Err(e) => return refuse_unreadable(state, method, hdrs, e).await,
         };
+    if tenant.is_some() {
+        config.tenant = tenant;
+    }
     match state
         .handler
         .on_create_push_config(config, Some(hdrs))

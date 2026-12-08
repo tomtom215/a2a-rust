@@ -33,7 +33,7 @@ a hook); `SUPPORTED`/`NOT_SUPPORTED` (for MAY); `NOT_APPLICABLE`.
 | §3 | 122 | 11 | 3 | 1 | 137 |
 | §4 | 15 |  |  |  | 15 |
 | §5 | 31 | 1 | 2 | 1 | 35 |
-| §7 | 13 | 5 |  | 1 | 19 |
+| §7 | 14 | 5 |  |  | 19 |
 | §8 | 42 | 3 |  |  | 45 |
 | §9 | 13 |  |  |  | 13 |
 | §10 | 6 |  |  |  | 6 |
@@ -43,7 +43,7 @@ a hook); `SUPPORTED`/`NOT_SUPPORTED` (for MAY); `NOT_APPLICABLE`.
 | §14 | 14 | 2 |  |  | 16 |
 | §A |  |  | 1 |  | 1 |
 | proto `REQUIRED` fields | 94 | 4 | 8 |  | 106 |
-| **All** | **455** | **32** | **19** | **4** | **510** |
+| **All** | **456** | **32** | **19** | **3** | **510** |
 
 ## Open items, most severe first
 
@@ -51,7 +51,6 @@ a hook); `SUPPORTED`/`NOT_SUPPORTED` (for MAY); `NOT_APPLICABLE`.
 |---|---|---|---|---|
 | low | PARTIAL | §3.5.2 (line 692) | Each stream MUST receive the same events in the same order | A stream that falls behind the bounded broadcast buffer now catches up from the task's event log, after the last position it delivered, and goes on live (2026-10-12), so a slow stream receives the same events in the same order as a fast one. Only a complete r… |
 | low | PARTIAL | §5.7 (line 1263) | Arrays marked as required MUST contain at least one element. | Enforced for Message.parts and Artifact.parts (before), and since 2026-10-11 for the published AgentCard: validate refuses empty defaultInputModes, defaultOutputModes, skills, or a skill's tags; build() runs it, the dynamic handler answers 500 for an invalid … |
-| low | PARTIAL | §7.6.1 (line 1933) | Agents SHOULD support receiving messages directed to the Task while the Task remains in `TASK_STATE_AUTH_REQUIRED`. | Test asserts an authenticated continuation to an AUTH_REQUIRED task is accepted and re-runs the executor (runs==2). PARTIAL (2026-10-23 re-audit): a message to a task in AUTH_REQUIRED whose executor is still running waits executor_drain_timeout and is refused… |
 | low | PARTIAL | §12.4 (line 3016) | 2. Preserve Error Information: Ensure error details are accessible to clients | WebSocket: unary, mid-stream and over-capacity errors now carry their own code and the same typed data array as the JSON-RPC HTTP binding (ErrorInfo, RetryInfo, BadRequest, A2aError::data); mid-stream errors keep their A2A code and the streamLagged marker ins… |
 
 ## After the release

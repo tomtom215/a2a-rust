@@ -40,6 +40,8 @@ pub(crate) mod request;
 mod routing;
 mod streaming;
 
+pub use routing::SubscribeMethod;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -66,14 +68,15 @@ pub struct RestTransport {
 }
 
 #[derive(Debug, Clone)]
-struct Inner {
-    client: HttpClient,
-    base_url: String,
-    request_timeout: Duration,
+pub(super) struct Inner {
+    pub(super) client: HttpClient,
+    pub(super) base_url: String,
+    pub(super) request_timeout: Duration,
     /// How long a blocking `SendMessage` may wait for the turn.
-    send_timeout: Duration,
-    stream_connect_timeout: Duration,
-    max_response_size: usize,
+    pub(super) send_timeout: Duration,
+    pub(super) stream_connect_timeout: Duration,
+    pub(super) max_response_size: usize,
+    pub(super) subscribe_method: SubscribeMethod,
 }
 
 /// The one place a REST base URL is validated and normalised, for every way a
@@ -143,10 +146,8 @@ impl RestTransport {
         )
     }
 
-    /// Creates a new transport with all timeout parameters.
-    ///
-    /// `connection_timeout` is applied to the underlying TCP connector (DNS +
-    /// handshake), preventing indefinite hangs when the server is unreachable.
+    /// Creates a new transport with all timeout parameters (`connection_timeout`
+    /// bounds TCP connect/DNS/TLS handshake).
     ///
     /// # Errors
     ///
@@ -157,20 +158,8 @@ impl RestTransport {
         stream_connect_timeout: Duration,
         connection_timeout: Duration,
     ) -> ClientResult<Self> {
-        let base_url = canonical_base_url(&base_url.into())?;
-
         let client = crate::transport::default_http_client(connection_timeout);
-
-        Ok(Self {
-            inner: Arc::new(Inner {
-                client,
-                base_url,
-                request_timeout,
-                stream_connect_timeout,
-                max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
-                send_timeout: super::DEFAULT_SEND_TIMEOUT,
-            }),
-        })
+        Self::from_client(base_url, client, request_timeout, stream_connect_timeout)
     }
 
     /// A transport to `base_url` over `client`, as the builder makes one.
@@ -189,6 +178,7 @@ impl RestTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                subscribe_method: SubscribeMethod::default(),
             }),
         })
     }

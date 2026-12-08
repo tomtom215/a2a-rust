@@ -42,10 +42,13 @@ impl A2aServiceImpl {
     ) -> Result<(HashMap<String, String>, P), Status> {
         let started = Instant::now();
         let admitted = match request_headers(&request, self.config.require_version_header) {
-            Err(status) => Err(status),
+            Err(status) => Err(self.stamp_load_status(status)),
             Ok(headers) => match decode(request.into_inner()) {
                 Ok(params) => Ok((headers, params)),
-                Err(unreadable) => Err(self.refuse_unreadable(method, &headers, unreadable).await),
+                Err(unreadable) => {
+                    let status = self.refuse_unreadable(method, &headers, unreadable).await;
+                    Err(self.finish_status(&headers, status))
+                }
             },
         };
         if let Err(status) = &admitted {

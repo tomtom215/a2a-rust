@@ -695,25 +695,118 @@ async fn axum_catchall_rejects_unknown_action_and_method() {
     assert_eq!(status, 404);
 }
 
-/// Documents the tenancy contract stated in the module docs: this router
-/// registers no `/tenants/{tenant}/…` routes, unlike the built-in REST
-/// dispatcher. Such a request must 404 — failing closed — rather than being
-/// silently served from the default tenant partition.
+/// `A2aRouter` routes both canonical `/{tenant}/...` (§11.3) and explicit
+/// `/tenants/{tenant}/...` prefixes with full tenant isolation (parity with
+/// `RestDispatcher`). A task created in the default partition must not be
+/// readable under another tenant's prefix, and a task created under a tenant
+/// prefix is isolated to that tenant.
 #[tokio::test]
-async fn axum_tenant_prefixed_paths_are_not_routed() {
-    let base = start_test_server_full().await;
-    let task_id = create_task(&base).await;
-
-    let (status, _) = http_request("GET", &format!("{base}/tenants/acme/tasks/{task_id}")).await;
-    assert_eq!(
-        status, 404,
-        "a tenant-prefixed path must not resolve on this router"
+async fn axum_tenant_prefixed_paths_route_with_isolation() {
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .with_agent_card(test_card())
+            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
+            .build()
+            .expect("build handler"),
     );
+    let app = A2aRouter::new(handler).into_router();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let base = format!("http://{addr}");
 
-    // And the un-prefixed form still works, so the assertion above is about
-    // the prefix rather than a broken server.
+    // Default partition task is invisible under /tenants/acme and /acme.
+    let task_id = create_task(&base).await;
+    let (status, _) = http_request("GET", &format!("{base}/tenants/acme/tasks/{task_id}")).await;
+    assert_eq!(status, 404, "default-partition task must not leak to acme");
+    let (status, _) = http_request("GET", &format!("{base}/acme/tasks/{task_id}")).await;
+    assert_eq!(status, 404, "default-partition task must not leak to /acme");
     let (status, _) = http_request("GET", &format!("{base}/tasks/{task_id}")).await;
     assert_eq!(status, 200);
+
+    // Task created under canonical `/{tenant}/message:send` is readable under
+    // both `/{tenant}/tasks/{id}` and `/tenants/{tenant}/tasks/{id}`, and
+    // invisible in the default partition or another tenant.
+    let (status, body) = http_post_json(
+        &format!("{base}/acme/message:send"),
+        &make_send_body("tenant hello"),
+    )
+    .await;
+    assert_eq!(status, 200, "POST /acme/message:send failed: {body:?}");
+    let resp: SendMessageResponse = serde_json::from_slice(&body).expect("send resp");
+    let SendMessageResponse::Task(acme_task) = resp else {
+        panic!("expected Task");
+    };
+    let (status, _) = http_request("GET", &format!("{base}/acme/tasks/{}", acme_task.id)).await;
+    assert_eq!(status, 200);
+    let (status, _) = http_request(
+        "GET",
+        &format!("{base}/tenants/acme/tasks/{}", acme_task.id),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _) = http_request("GET", &format!("{base}/tasks/{}", acme_task.id)).await;
+    assert_eq!(status, 404, "acme task must not leak to default partition");
+    let (status, _) = http_request("GET", &format!("{base}/beta/tasks/{}", acme_task.id)).await;
+    assert_eq!(status, 404, "acme task must not leak to beta");
+}
+
+/// Regression: `/tenants/<route>` without a tenant segment (matching Axum's
+/// `/{tenant}/...` route with `tenant = "tenants"`) must answer 404, matching
+/// `RestDispatcher`, rather than falling through to the default tenant
+/// partition or dispatching `GetTask("")`.
+#[tokio::test]
+async fn axum_bare_tenants_prefix_without_tenant_name_returns_404() {
+    let card = test_card().with_capabilities(
+        AgentCapabilities::none()
+            .with_streaming(true)
+            .with_extended_agent_card(true),
+    );
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .with_agent_card(card.clone())
+            .with_extended_agent_card(card)
+            .allow_unauthenticated_extended_card()
+            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
+            .build()
+            .expect("build handler"),
+    );
+    let app = A2aRouter::new(handler).into_router();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let base = format!("http://{addr}");
+
+    for path in ["/tenants/message:send", "/tenants/message:stream"] {
+        let url = format!("{base}{path}");
+        let (status, _) = http_post_json(&url, &make_send_body("nope")).await;
+        assert_eq!(status, 404, "POST {path} must 404");
+    }
+    for path in [
+        "/tenants/tasks",
+        "/tenants/extendedAgentCard",
+        "/tenants/tasks/some-task",
+    ] {
+        let (status, _) = http_request("GET", &format!("{base}{path}")).await;
+        assert_eq!(status, 404, "GET {path} must 404");
+    }
+
+    // Default tenant must still have zero tasks (nothing leaked from POST above).
+    let (status, body) = http_request("GET", &format!("{base}/tasks")).await;
+    assert_eq!(status, 200);
+    let list: serde_json::Value = serde_json::from_slice(&body).expect("list json");
+    assert!(
+        list["tasks"].as_array().is_some_and(Vec::is_empty),
+        "default tenant must stay empty: {list}"
+    );
 }
 
 /// A dribbling request body is cut off at `body_read_timeout`.
@@ -935,4 +1028,94 @@ async fn axum_push_config_and_subscribe_routes_read_the_tenant_from_the_query() 
     assert_eq!(status, 200);
     let (_, listed) = http_get(&format!("{configs}?tenant=acme")).await;
     assert_eq!(count(&listed), 0, "deleted in its tenant");
+}
+
+async fn start_extensions_server(ext: &str) -> std::net::SocketAddr {
+    use a2a_protocol_types::extensions::AgentExtension;
+
+    let card = test_card().with_capabilities(
+        AgentCapabilities::none()
+            .with_streaming(true)
+            .with_extensions(vec![AgentExtension::new(ext)]),
+    );
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .with_agent_card(card)
+            .build()
+            .expect("build handler"),
+    );
+    let app = A2aRouter::new(handler).into_router();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+/// Pre-dispatch refusals (unsupported `A2A-Version`, unsupported `Content-Type`,
+/// path traversal) must not echo `A2A-Extensions` even when the card declares
+/// the requested extension — parity with `RestDispatcher`.
+#[tokio::test]
+async fn axum_does_not_echo_extensions_on_pre_dispatch_refusals() {
+    use a2a_protocol_types::A2A_EXTENSIONS_HEADER;
+
+    const EXT: &str = "urn:example:a2a:alpha";
+    let addr = start_extensions_server(EXT).await;
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let cases = [
+        ("GET", "/tasks", "2.0", None, String::new(), "version"),
+        (
+            "POST",
+            "/message:send",
+            "1.0",
+            Some("text/plain"),
+            make_send_body("hi"),
+            "content-type",
+        ),
+        (
+            "GET",
+            "/tasks/..%2fsecret",
+            "1.0",
+            None,
+            String::new(),
+            "path-traversal",
+        ),
+    ];
+    for (method, path, ver, ct, body, label) in cases {
+        let mut req = hyper::Request::builder()
+            .method(method)
+            .uri(format!("http://{addr}{path}"))
+            .header("a2a-version", ver)
+            .header("a2a-extensions", EXT);
+        if let Some(ct) = ct {
+            req = req.header("content-type", ct);
+        }
+        let resp = client
+            .request(req.body(Full::new(Bytes::from(body))).expect("req"))
+            .await
+            .expect("resp");
+        assert_eq!(resp.status().as_u16(), 400, "{label}");
+        assert!(
+            resp.headers().get(A2A_EXTENSIONS_HEADER).is_none(),
+            "{label} refusal must not echo A2A-Extensions"
+        );
+    }
+
+    let ok_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/tasks"))
+        .header("a2a-version", "1.0")
+        .header("a2a-extensions", EXT)
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(ok_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(
+        resp.headers()
+            .get(A2A_EXTENSIONS_HEADER)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXT)
+    );
 }
