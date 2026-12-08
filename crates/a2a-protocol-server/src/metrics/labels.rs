@@ -186,6 +186,8 @@ pub mod control {
         pub const TENANT_CAP: &str = "tenant_cap";
         /// The server holds its maximum of push notification configs.
         pub const PUSH_CONFIG_CAP: &str = "push_config_cap";
+        /// The server holds its maximum of concurrently active per-key locks.
+        pub const CONTEXT_LOCK_CAP: &str = "context_lock_cap";
         /// The idempotency store could not take the key now.
         pub const IDEMPOTENCY_STORE: &str = "idempotency_store";
         /// The task's event log could not be read to number the turn.

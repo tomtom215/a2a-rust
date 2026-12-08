@@ -1633,6 +1633,7 @@ impl RequestHandlerBuilder {
                 Some(crate::admission::gate::AdmissionGate::new(admission))
             }
         };
+        let max_context_locks = self.handler_limits.max_context_locks;
         let handler = RequestHandler {
             profile_report,
             executor: self.executor,
@@ -1705,7 +1706,9 @@ impl RequestHandlerBuilder {
             cancellation_tokens: Arc::new(tokio::sync::RwLock::new(
                 std::collections::HashMap::new(),
             )),
-            context_locks: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            context_locks: Arc::new(crate::handler::locks::ShardedKeyLocks::new(
+                max_context_locks,
+            )),
             tenant_slots: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             in_flight,
             halts: Arc::default(),

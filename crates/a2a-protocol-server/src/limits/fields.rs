@@ -266,14 +266,13 @@ pub struct HandlerLimits {
     /// executors emit many artifacts. Once the limit is reached, new artifact
     /// updates are rejected.
     pub max_artifacts_per_task: usize,
-    /// Maximum number of per-context locks before cleanup. Default: 10,000.
+    /// Maximum number of concurrently active per-key locks. Default: 10,000.
     ///
-    /// Context locks serialize concurrent `SendMessage` requests for the same
-    /// `context_id`. Stale entries (where no other reference is held) are
-    /// pruned when this limit is reached. Like
-    /// [`max_cancellation_tokens`](Self::max_cancellation_tokens) this is a
-    /// prune threshold, not a hard bound — entries currently held by
-    /// in-flight requests are never pruned.
+    /// Context and push-config locks are striped across tenant-scoped shards
+    /// and reclaimed on drop. Acquiring a new distinct key at this cap fails
+    /// closed with [`ServerError::Overloaded`](crate::error::ServerError::Overloaded)
+    /// (HTTP 503); contending on an active key reuses its slot. Also bounds
+    /// per-tenant concurrency semaphore sweeping.
     pub max_context_locks: usize,
     /// Maximum number of push notification configs per task. Default: 100.
     ///

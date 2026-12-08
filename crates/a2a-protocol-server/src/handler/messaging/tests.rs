@@ -232,16 +232,10 @@ async fn sweep_evicts_cancelled_tokens_once_the_map_is_at_capacity() {
     let _ = handler.shutdown().await;
 }
 
-/// Pins the context-lock pruning *threshold*.
-///
-/// A first version of this test used a limit of 2 and three sends, and the
-/// `>=`-to-`<` mutant survived it: with the limit that low, both the
-/// original and the mutant end holding exactly one entry, so the assertion
-/// could not tell them apart. The threshold only becomes observable when
-/// the map stays *below* it — the original never prunes, while `<` prunes
-/// on every send and reclaims each previous context.
+/// Completed sends automatically reclaim their per-context lock slots on drop
+/// so idle contexts never accumulate in the sharded lock table.
 #[tokio::test]
-async fn context_locks_are_not_pruned_below_the_limit() {
+async fn context_locks_reclaim_on_drop_after_send_completes() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_handler_limits(crate::limits::HandlerLimits::default().with_max_context_locks(5))
@@ -255,65 +249,63 @@ async fn context_locks_are_not_pruned_below_the_limit() {
     }
 
     assert_eq!(
-        handler.context_locks.read().await.len(),
-        3,
-        "with a limit of 5, three contexts must all be retained"
+        handler.context_locks.active_count(),
+        0,
+        "completed sends must release their active context locks on drop"
+    );
+    assert_eq!(
+        handler.context_locks.entry_count(),
+        0,
+        "completed sends must leave zero stale entries in the sharded lock table"
     );
     let _ = handler.shutdown().await;
 }
 
-/// Pins the staleness predicate itself: pruning must reclaim unused locks
-/// and spare one another task still holds.
-///
-/// `Arc::strong_count(v) > 1` means "someone besides the map owns this".
-/// The entries are seeded directly so both populations exist at prune time
-/// with certainty — a live lock (a clone held here, count 2) and stale ones
-/// (count 1). Driving this through concurrent sends would depend on a
-/// scheduler race for whether the live lock is still held when pruning runs.
-///
-/// This is what separates the three mutations of that predicate:
-/// `< 1` is never true and would clear the map including the live lock,
-/// `== 1` inverts it and would reclaim exactly the wrong entries, and
-/// `>= 1` is always true and would reclaim nothing.
+/// Live locks held by in-flight callers remain registered and enforce
+/// `max_context_locks`, while dropped locks are reclaimed immediately.
 #[tokio::test]
-async fn context_lock_pruning_spares_locks_still_in_use() {
+async fn context_lock_table_keeps_live_locks_and_enforces_cap() {
+    use crate::handler::locks::KeyKind;
+
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_handler_limits(crate::limits::HandlerLimits::default().with_max_context_locks(2))
         .build()
         .expect("build should succeed");
 
-    // Held for the duration of the test, so the map is not its only owner.
-    let live = std::sync::Arc::new(tokio::sync::Mutex::new(()));
-    {
-        let mut locks = handler.context_locks.write().await;
-        locks.insert("live-ctx".to_string(), std::sync::Arc::clone(&live));
-        locks.insert(
-            "stale-1".to_string(),
-            std::sync::Arc::new(tokio::sync::Mutex::new(())),
-        );
-        locks.insert(
-            "stale-2".to_string(),
-            std::sync::Arc::new(tokio::sync::Mutex::new(())),
-        );
-    }
+    let live = handler
+        .keyed_lock(KeyKind::Context, "live-ctx")
+        .expect("within cap");
+    assert_eq!(handler.context_locks.active_count(), 1);
 
-    // 3 entries against a limit of 2, so the next send prunes.
-    let _ = handler
+    // Sending on a second distinct context fits within the cap of 2 and
+    // reclaims its own slot once the send completes.
+    let res = handler
         .on_send_message(make_params(Some("ctx-new")), false, None)
         .await;
+    assert!(res.is_ok(), "second distinct context must succeed: {res:?}");
+    assert_eq!(
+        handler.context_locks.active_count(),
+        1,
+        "live-ctx stays active while ctx-new is reclaimed"
+    );
 
-    let locks = handler.context_locks.read().await;
+    // Holding a second distinct lock fills the cap; a third distinct send is
+    // refused with Overloaded.
+    let live2 = handler
+        .keyed_lock(KeyKind::Context, "live-ctx-2")
+        .expect("second active lock fits cap");
+    let overflow = handler
+        .on_send_message(make_params(Some("ctx-over")), false, None)
+        .await;
     assert!(
-        locks.contains_key("live-ctx"),
-        "a lock another owner still holds must survive pruning"
+        matches!(overflow, Err(crate::error::ServerError::Overloaded(_))),
+        "third distinct context must be refused with Overloaded, got {overflow:?}"
     );
-    assert!(
-        !locks.contains_key("stale-1") && !locks.contains_key("stale-2"),
-        "locks owned only by the map must be reclaimed"
-    );
-    drop(locks);
-    drop(live);
+
+    drop((live, live2));
+    assert_eq!(handler.context_locks.active_count(), 0);
+    assert_eq!(handler.context_locks.entry_count(), 0);
     let _ = handler.shutdown().await;
 }
 

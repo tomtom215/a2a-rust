@@ -6,7 +6,7 @@
 //! all of it when a step fails, so nothing outlives a refused send.
 
 use super::super::RequestHandler;
-use super::super::locks::ContextLock;
+use super::super::locks::{ContextLock, KeyKind};
 use super::super::turn_slots::TurnSlots;
 use super::claimed::{Claimed, Regated};
 use super::mode::SendMode;
@@ -107,7 +107,8 @@ impl RequestHandler {
         // Owned, so a send dropped mid-commit can hold it until its rollback
         // is done (see `commit_guard`). A send that has to wait for another
         // replica's turn gives it up for the wait (`claimed_view`).
-        let mut context_lock = ContextLock::take(self.keyed_lock(&context_id).await).await;
+        let mut context_lock =
+            ContextLock::take(self.keyed_lock(KeyKind::Context, &context_id)?).await;
 
         let stored_task = self
             .stored_for(&context_id, minted, &params.message)

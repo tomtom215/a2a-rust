@@ -58,7 +58,7 @@ Reference of the configuration options across a2a-rust crates; the builder and e
 | `push_outbox_backoff_max` | `Duration` | 1 hour | With `with_push_outbox`: the longest wait between two attempts of one delivery; the wait doubles from 1 s up to this, less up to a fifth of jitter |
 | `executor_drain_timeout` | `Duration` | 5s | Bound on the blocking path's wait for the queue to close after the executor finished; also how long a continuation waits for a parked (`input-required`/`auth-required`) turn to finish: its executor to return and its events to be stored |
 | `max_artifacts_per_task` | `usize` | 1,000 | Maximum artifacts per task (prevents O(n²) serialization) |
-| `max_context_locks` | `usize` | 10,000 | Max per-context locks before cleanup |
+| `max_context_locks` | `usize` | 10,000 | Maximum concurrently active per-key locks (striped across tenant-scoped shards and reclaimed on drop; new keys at the cap fail closed with 503 Overloaded). Also bounds per-tenant concurrency semaphore sweeping |
 | `max_push_configs_per_task` | `usize` | 100 | Maximum push configs per task (uniform across store backends) |
 | `max_parts_per_artifact` | `usize` | 10,000 | Maximum parts a single artifact may accumulate |
 | `max_total_push_configs` | `usize` | 100,000 | Global push-config ceiling across all tasks |

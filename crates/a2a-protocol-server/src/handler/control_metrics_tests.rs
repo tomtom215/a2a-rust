@@ -283,3 +283,65 @@ async fn an_unreadable_halt_store_is_counted_as_its_refusal() {
     );
     assert_eq!(seen.lines(), ["refusal halt_store"]);
 }
+
+/// Exhausting `max_context_locks` refuses both sends and push-config creates
+/// with `Overloaded` and records the `context_lock_cap` refusal metric.
+#[tokio::test]
+async fn a_server_at_its_context_lock_cap_is_refused_with_its_cause() {
+    use a2a_protocol_types::push::TaskPushNotificationConfig;
+    use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
+
+    struct Accepts;
+    impl crate::push::PushSender for Accepts {
+        fn send<'a>(
+            &'a self,
+            _url: &'a str,
+            _event: &'a a2a_protocol_types::events::StreamResponse,
+            _config: &'a TaskPushNotificationConfig,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let seen = Seen::default();
+    let h = RequestHandlerBuilder::new(Forever)
+        .without_agent_card()
+        .with_push_sender(Accepts)
+        .with_handler_limits(crate::handler::HandlerLimits::default().with_max_context_locks(0))
+        .with_metrics(seen.clone())
+        .build()
+        .unwrap();
+    let refused = admitted(&h, "").await;
+    assert!(
+        matches!(refused, Err(ServerError::Overloaded(_))),
+        "{refused:?}"
+    );
+    assert_eq!(seen.lines(), ["refusal context_lock_cap"]);
+
+    let task = Task::new(
+        TaskId::new("t-push-cap"),
+        ContextId::new("c-push-cap"),
+        TaskStatus::new(TaskState::Submitted),
+    );
+    h.task_store.save(&task).await.unwrap();
+    let cfg = TaskPushNotificationConfig::new(
+        "t-push-cap".to_owned(),
+        "https://example.com/hook".to_owned(),
+    )
+    .with_id("cfg-1".to_owned());
+    let push_refused = h.on_create_push_config(cfg, None).await;
+    assert!(
+        matches!(push_refused, Err(ServerError::Overloaded(_))),
+        "{push_refused:?}"
+    );
+    assert_eq!(
+        seen.lines(),
+        ["refusal context_lock_cap", "refusal context_lock_cap"]
+    );
+}
