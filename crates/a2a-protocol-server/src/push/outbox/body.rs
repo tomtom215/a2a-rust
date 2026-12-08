@@ -39,6 +39,32 @@ pub fn context(tenant: &str, caller: Option<&str>, task_id: &str, delivery_id: &
         .into_bytes()
 }
 
+/// Why an outbox row's stored payload could not be decoded.
+#[derive(Debug)]
+pub enum DecodeError {
+    /// Permanent payload corruption or unopenable ciphertext (bad base64,
+    /// AEAD tag / rotated-out key / moved row, or corrupt JSON). Quarantining
+    /// the row prevents head-of-line deadlocking subsequent FIFO deliveries.
+    Poison(A2aError),
+    /// Outbox encryption configuration mismatch (sealed row read by an
+    /// unsealed outbox, or plain row read by a sealing outbox). Left
+    /// unquarantined so a misconfigured replica cannot wipe valid fleet rows.
+    ConfigMismatch(A2aError),
+    /// Transient cipher/KMS unavailability (`err.is_unavailable()`). Left
+    /// leased to retry once the cipher recovers.
+    Transient(A2aError),
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Poison(e) | Self::ConfigMismatch(e) | Self::Transient(e) => {
+                std::fmt::Display::fmt(e, f)
+            }
+        }
+    }
+}
+
 impl Body {
     /// Seals every body from now on with `cipher`.
     pub fn with_cipher(cipher: Arc<dyn PushConfigCipher>) -> Self {
@@ -63,27 +89,40 @@ impl Body {
     /// The event stored as `stored`. A sealed body without a cipher, and a
     /// plain one with a cipher, are refused: a store that seals never serves
     /// a body it did not seal.
-    pub async fn decode(&self, stored: &str, context: &[u8]) -> A2aResult<StreamResponse> {
+    pub async fn decode(
+        &self,
+        stored: &str,
+        context: &[u8],
+    ) -> Result<StreamResponse, DecodeError> {
         let json = match (stored.strip_prefix(SEALED_PREFIX), &self.cipher) {
             (Some(sealed), Some(cipher)) => {
                 let sealed = STANDARD.decode(sealed).map_err(|e| {
-                    A2aError::internal(format!("push outbox: a sealed body is not base64: {e}"))
+                    DecodeError::Poison(A2aError::internal(format!(
+                        "push outbox: a sealed body is not base64: {e}"
+                    )))
                 })?;
-                cipher.open(sealed, context).await?
+                cipher.open(sealed, context).await.map_err(|e| {
+                    if e.is_unavailable() {
+                        DecodeError::Transient(e)
+                    } else {
+                        DecodeError::Poison(e)
+                    }
+                })?
             }
             (None, None) => stored.as_bytes().to_vec(),
             (Some(_), None) => {
-                return Err(A2aError::internal(
+                return Err(DecodeError::ConfigMismatch(A2aError::internal(
                     "push outbox: a body is sealed, and this outbox has no cipher",
-                ));
+                )));
             }
             (None, Some(_)) => {
-                return Err(A2aError::internal(
+                return Err(DecodeError::ConfigMismatch(A2aError::internal(
                     "push outbox: a body is stored unsealed in an outbox that seals them",
-                ));
+                )));
             }
         };
-        serde_json::from_slice(&json)
-            .map_err(|e| A2aError::internal(format!("push outbox: deserialize: {e}")))
+        serde_json::from_slice(&json).map_err(|e| {
+            DecodeError::Poison(A2aError::internal(format!("push outbox: deserialize: {e}")))
+        })
     }
 }

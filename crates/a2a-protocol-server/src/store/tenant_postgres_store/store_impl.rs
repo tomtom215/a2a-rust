@@ -112,6 +112,22 @@ impl TaskStore for TenantAwarePostgresTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(self.release_key_for(key, task_id))
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(self.commit_key(key, task_id))
+    }
+
     fn idempotency_holder<'a>(&'a self, key: &'a str) -> idem::HolderFuture<'a> {
         Box::pin(async move {
             let tenant = TenantContext::partition();

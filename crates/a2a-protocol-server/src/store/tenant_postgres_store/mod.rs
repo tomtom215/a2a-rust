@@ -58,6 +58,8 @@ pub struct TenantAwarePostgresTaskStore {
     /// Announcing and listening for event-log appends, when opted into. See
     /// [`with_log_notifications`](TenantAwarePostgresTaskStore::with_log_notifications).
     log: Option<std::sync::Arc<super::log_notify::LogNotify>>,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl TenantAwarePostgresTaskStore {
@@ -71,6 +73,14 @@ impl TenantAwarePostgresTaskStore {
     #[must_use]
     pub const fn with_max_page_size(mut self, max: u32) -> Self {
         self.max_page_size = max;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -176,9 +186,9 @@ impl TenantAwarePostgresTaskStore {
                 // when a sweep removed its task, letting that send run a second
                 // time.
                 idem::PG_CREATE_TABLE,
-                // What each key's send asked for (X4-13), on a table an
-                // earlier release made too.
+                // What each key's send asked for (X4-13) and pending lease (F-015).
                 idem::PG_ADD_FINGERPRINT,
+                idem::PG_ADD_PENDING_UNTIL,
                 // Keyed `(tenant_id, task_id, seq)` for the same reason, and with
                 // a sharper consequence: an unscoped log would hand one tenant's
                 // resuming subscriber another tenant's messages. Unlike the key
@@ -212,6 +222,7 @@ impl TenantAwarePostgresTaskStore {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -351,8 +362,46 @@ impl TenantAwarePostgresTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::postgres::claim(tx, &idem::PG_KEYS, claim).await
+    }
+
+    async fn release_key_for(
+        &self,
+        key: &str,
+        task_id: &a2a_protocol_types::task::TaskId,
+    ) -> a2a_protocol_types::error::A2aResult<()> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        crate::store::pg_retry::retry(&*self.metrics, || {
+            sqlx::query(idem::PG_RELEASE_FOR)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
+        Ok(())
+    }
+
+    async fn commit_key(
+        &self,
+        key: &str,
+        task_id: &a2a_protocol_types::task::TaskId,
+    ) -> a2a_protocol_types::error::A2aResult<bool> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        let committed = crate::store::pg_retry::retry(&*self.metrics, || {
+            sqlx::query(idem::PG_COMMIT)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?
+        .rows_affected();
+        Ok(committed > 0)
     }
 }
 
@@ -372,6 +421,7 @@ mod tests {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         };
         assert_eq!(
             store.database(),

@@ -13,7 +13,7 @@ use crate::push::outbox::quota::{Admit, InUse, Usage};
 /// The columns of the two-phase record (audit H14) and of the quota (X4-4),
 /// added to a table an earlier build of this outbox created without them.
 /// `SQLite` has no `ADD COLUMN IF NOT EXISTS`, so each is looked for first.
-const ADDED_COLUMNS: [(&str, &str); 5] = [
+const ADDED_COLUMNS: [(&str, &str); 7] = [
     (
         "armed",
         "ALTER TABLE a2a_push_outbox ADD COLUMN armed INTEGER NOT NULL DEFAULT 1",
@@ -34,6 +34,14 @@ const ADDED_COLUMNS: [(&str, &str); 5] = [
     (
         "bytes",
         "ALTER TABLE a2a_push_outbox ADD COLUMN bytes INTEGER",
+    ),
+    (
+        "dead_lettered_ms",
+        "ALTER TABLE a2a_push_outbox ADD COLUMN dead_lettered_ms INTEGER",
+    ),
+    (
+        "dead_letter_reason",
+        "ALTER TABLE a2a_push_outbox ADD COLUMN dead_letter_reason TEXT",
     ),
 ];
 
@@ -119,7 +127,7 @@ const USAGE: [&str; 3] = [
 /// Makes the counts and their triggers, once, from the rows there then. The
 /// write lock (`BEGIN IMMEDIATE`) keeps every writer out until it commits.
 pub(super) async fn add_usage(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = crate::sqlite_pool::begin_immediate(pool).await?;
     let made: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master
          WHERE type = 'trigger' AND name = 'a2a_push_outbox_usage_insert'",
@@ -175,7 +183,76 @@ pub(in crate::push::outbox) const USAGE_READ: &str =
             COALESCE(SUM(CASE WHEN scope = '*' THEN bytes ELSE 0 END), 0)
      FROM a2a_push_outbox_usage WHERE scope IN ('*', 't:' || ?1)";
 
+impl std::fmt::Debug for SqlitePushOutbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SqlitePushOutbox")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
 impl SqlitePushOutbox {
+    /// Reports poison-pill dead-letter outcomes to `metrics`.
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: std::sync::Arc<dyn crate::metrics::Metrics>) -> Self {
+        self.metrics = metrics;
+        self
+    }
+
+    /// Atomically quarantines an undecryptable / corrupt poison-pill row so it
+    /// is never re-claimed and never head-of-line blocks subsequent deliveries
+    /// for the same webhook (F-008).
+    pub(super) async fn quarantine(&self, seq: i64, task_id: &str, reason: &str) {
+        let res = sqlx::query(concat!(
+            "UPDATE a2a_push_outbox
+             SET dead_lettered_ms = ",
+            now_ms!(),
+            ", dead_letter_reason = ?2, owner = NULL, lease_ms = NULL
+             WHERE seq = ?1 AND dead_lettered_ms IS NULL"
+        ))
+        .bind(seq)
+        .bind(reason)
+        .execute(&self.pool)
+        .await;
+        match res {
+            Ok(done) => {
+                if done.rows_affected() > 0 {
+                    self.metrics
+                        .on_push_delivery(crate::metrics::push_outcome::DEAD_LETTERED);
+                }
+                trace_warn!(
+                    seq,
+                    task_id = %task_id,
+                    reason = %reason,
+                    "push outbox: poison-pill row dead-lettered"
+                );
+            }
+            Err(_err) => {
+                trace_warn!(
+                    seq,
+                    task_id = %task_id,
+                    error = %_err,
+                    "push outbox: failed to dead-letter poison-pill row"
+                );
+            }
+        }
+    }
+
+    /// Number of rows currently quarantined in the dead-letter state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the count query fails.
+    pub async fn dead_lettered(&self) -> a2a_protocol_types::error::A2aResult<usize> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM a2a_push_outbox WHERE dead_lettered_ms IS NOT NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| super::to_a2a_error(&e))?;
+        Ok(usize::try_from(n).unwrap_or(usize::MAX))
+    }
+
     /// Bounds each tenant's rows, and every tenant's together, by `quota`
     /// (X4-4).
     #[must_use]
@@ -229,7 +306,8 @@ impl SqlitePushOutbox {
     ) -> Result<Option<usize>, sqlx::Error> {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM a2a_push_outbox
-             WHERE tenant = ?1 AND caller IS ?2 AND task_id = ?3 AND config_id = ?4",
+             WHERE tenant = ?1 AND caller IS ?2 AND task_id = ?3 AND config_id = ?4
+               AND dead_lettered_ms IS NULL",
         )
         .bind(&d.tenant)
         .bind(&d.caller)
@@ -244,7 +322,8 @@ impl SqlitePushOutbox {
             "DELETE FROM a2a_push_outbox WHERE seq = (
                 SELECT seq FROM a2a_push_outbox
                 WHERE tenant = ?1 AND caller IS ?2 AND task_id = ?3 AND config_id = ?4
-                  AND ends_turn = 0 AND armed = 1 AND (lease_ms IS NULL OR lease_ms <= ",
+                  AND ends_turn = 0 AND armed = 1 AND dead_lettered_ms IS NULL
+                  AND (lease_ms IS NULL OR lease_ms <= ",
             now_ms!(),
             ")
                 ORDER BY seq LIMIT 1)"

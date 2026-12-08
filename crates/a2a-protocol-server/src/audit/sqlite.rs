@@ -194,7 +194,9 @@ impl AuditStore for SqliteAuditStore {
 
     fn delete_through<'a>(&'a self, chain: &'a str, seq: u64) -> BoxFuture<'a, A2aResult<u64>> {
         Box::pin(async move {
-            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = ?1 AND seq <= ?2")
                 .bind(chain)
                 .bind(i64_of(seq))
@@ -222,7 +224,9 @@ impl AuditStore for SqliteAuditStore {
         seq: u64,
     ) -> BoxFuture<'a, A2aResult<Option<u64>>> {
         Box::pin(async move {
-            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query(
                 "DELETE FROM a2a_audit_records WHERE chain = ?1 AND seq <= ?2
                  AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)",

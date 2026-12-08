@@ -9,7 +9,14 @@
 //! past this repository's 500-line ratchet. They are the trait's vocabulary
 //! rather than its behaviour, which makes them the cohesive thing to move.
 
+use std::time::Duration;
+
 use a2a_protocol_types::events::StreamResponse;
+
+/// Default lease duration for an uncommitted (`Pending`) idempotency key claim
+/// before a retry may reclaim it after a replica crash between key claim and
+/// initial task persistence (F-015).
+pub const DEFAULT_IDEMPOTENCY_PENDING_LEASE: Duration = Duration::from_secs(30);
 
 #[allow(unused_imports)] // referenced by intra-doc links only
 use super::TaskStore;
@@ -77,6 +84,13 @@ pub struct IdempotencyHolder {
     pub task_id: TaskId,
     /// What the claiming send asked for, when the store keeps it (X4-13).
     pub fingerprint: Option<super::RequestFingerprint>,
+    /// Whether the claim is still pending initial task persistence (F-015).
+    ///
+    /// `true` while the claiming replica has taken the key and has not yet
+    /// called [`TaskStore::commit_idempotency_key`]; `false` once committed
+    /// (or for rows written by earlier releases / stores without pending
+    /// leases).
+    pub pending: bool,
 }
 
 impl IdempotencyHolder {
@@ -87,6 +101,7 @@ impl IdempotencyHolder {
             message_id,
             task_id,
             fingerprint: None,
+            pending: false,
         }
     }
 
@@ -97,6 +112,13 @@ impl IdempotencyHolder {
         fingerprint: Option<super::RequestFingerprint>,
     ) -> Self {
         self.fingerprint = fingerprint;
+        self
+    }
+
+    /// Marks whether this holder's claim is still pending initial task commit.
+    #[must_use]
+    pub const fn with_pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
         self
     }
 }

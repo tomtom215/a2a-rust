@@ -29,16 +29,29 @@ pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS idempotency_keys 
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     ) WITHOUT ROWID";
 
-/// Takes the key if it is free. `ON CONFLICT DO NOTHING` makes the attempt
-/// atomic: exactly one concurrent claim reports a row inserted.
-/// With the fingerprint of what the send asked for (X4-13; the column is
-/// added by migration 10 and by `from_pool`).
-pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint) \
-     VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING";
+/// Takes the key if it is free, or atomically reclaims an expired pending
+/// claim left behind by a replica crash between key claim and task commit
+/// (F-015). `?5` is the pending lease duration in milliseconds.
+pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint, pending_until) \
+     VALUES (?1, ?2, ?3, ?4, CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) + ?5) \
+     ON CONFLICT(key) DO UPDATE SET \
+         message_id = excluded.message_id, \
+         task_id = excluded.task_id, \
+         fingerprint = excluded.fingerprint, \
+         created_at = datetime('now'), \
+         pending_until = excluded.pending_until \
+     WHERE idempotency_keys.pending_until IS NOT NULL \
+       AND idempotency_keys.pending_until <= CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)";
 
 /// Reads the holder of a key the claim did not win.
-pub(super) const HOLDER_SQL: &str =
-    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = ?1";
+pub(super) const HOLDER_SQL: &str = "SELECT message_id, task_id, fingerprint, (pending_until IS NOT NULL) AS is_pending \
+     FROM idempotency_keys WHERE key = ?1";
+
+/// Reads the live holder of a key without claiming it (ignoring expired
+/// pending claims).
+pub(super) const PEEK_SQL: &str = "SELECT message_id, task_id, fingerprint, (pending_until IS NOT NULL) AS is_pending \
+     FROM idempotency_keys WHERE key = ?1 \
+       AND (pending_until IS NULL OR pending_until > CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER))";
 
 /// The statements `crate::store::key_claim` runs for this table.
 pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
@@ -46,8 +59,16 @@ pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_cl
     holder: HOLDER_SQL,
 };
 
+/// Marks a pending claim committed once its initial task row is persisted.
+pub(super) const COMMIT_SQL: &str =
+    "UPDATE idempotency_keys SET pending_until = NULL WHERE key = ?1 AND task_id = ?2";
+
 /// Releases a key, so a send that failed after claiming does not keep it.
 pub(super) const RELEASE_SQL: &str = "DELETE FROM idempotency_keys WHERE key = ?1";
+
+/// Task-fenced release: deletes the key only if it still names `task_id`.
+pub(super) const RELEASE_FOR_SQL: &str =
+    "DELETE FROM idempotency_keys WHERE key = ?1 AND task_id = ?2";
 
 /// Deletes one batch of keys older than the cutoff.
 ///

@@ -52,7 +52,8 @@ use a2a_protocol_types::task::{Task, TaskId, TaskStatus};
 use tokio::sync::RwLock;
 
 use super::{
-    ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent, TaskStore, TaskStoreConfig,
+    ArtifactDelta, DEFAULT_IDEMPOTENCY_PENDING_LEASE, IdempotencyClaim, IdempotencyHolder,
+    RecordedEvent, TaskStore, TaskStoreConfig,
 };
 use crate::metrics::{self, MetricsHandle};
 use crate::store::AppliedPosition;
@@ -548,6 +549,8 @@ pub struct InMemoryTaskStore {
     /// What attached streams still owe from each task's log; see
     /// [`log_bound`].
     pub(crate) holds: crate::store::EventHolds,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pub(super) pending_lease: std::time::Duration,
 }
 
 impl Default for InMemoryTaskStore {
@@ -668,6 +671,7 @@ impl InMemoryTaskStore {
             write_count: std::sync::atomic::AtomicU64::new(0),
             eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
             holds: crate::store::EventHolds::new(),
+            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         }
     }
 
@@ -685,7 +689,17 @@ impl InMemoryTaskStore {
             write_count: std::sync::atomic::AtomicU64::new(0),
             eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
             holds: crate::store::EventHolds::new(),
+            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         }
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash between claim and initial
+    /// task save (F-015). Defaults to [`DEFAULT_IDEMPOTENCY_PENDING_LEASE`].
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
+        self
     }
 
     /// One partition of a tenant-aware store: `config`, counted against
@@ -713,6 +727,7 @@ impl InMemoryTaskStore {
             write_count: std::sync::atomic::AtomicU64::new(0),
             eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
             holds: crate::store::EventHolds::new(),
+            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         }
     }
 
@@ -828,13 +843,15 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
 }
 
 #[allow(clippy::manual_async_fn)]
-/// A held key: the message and task it was claimed for, when, and what the
-/// send asked for (X4-13; `None` through `claim_idempotency_key`).
+/// A held key: the message and task it was claimed for, when, what the
+/// send asked for (X4-13; `None` through `claim_idempotency_key`), and the
+/// pending lease deadline (`None` once committed; F-015).
 pub(super) type IndexedKey = (
     MessageId,
     TaskId,
     Instant,
     Option<crate::store::RequestFingerprint>,
+    Option<Instant>,
 );
 
 impl InMemoryTaskStore {
@@ -849,12 +866,18 @@ impl InMemoryTaskStore {
         // The write lock, not the read lock, and taken before the lookup:
         // two concurrent claims of one key must not both observe it free.
         // This is the whole atomicity guarantee the trait asks for.
+        let now = Instant::now();
         let mut data = self.data.write().await;
-        if let Some((held_by, held_task, _, held)) = data.idempotency_index.get(key) {
-            let holder =
-                IdempotencyHolder::new(held_by.clone(), held_task.clone()).with_fingerprint(*held);
-            drop(data);
-            return Ok(holder.answer(message_id, fingerprint));
+        if let Some((held_by, held_task, _, held, pending_until)) = data.idempotency_index.get(key)
+        {
+            if pending_until.is_none_or(|until| now < until) {
+                let holder = IdempotencyHolder::new(held_by.clone(), held_task.clone())
+                    .with_fingerprint(*held)
+                    .with_pending(pending_until.is_some());
+                drop(data);
+                return Ok(holder.answer(message_id, fingerprint));
+            }
+            data.idempotency_index.remove(key);
         }
         if !self.room_for_a_key(&mut data) {
             return Err(idempotency_index_full());
@@ -868,8 +891,9 @@ impl InMemoryTaskStore {
             (
                 message_id.clone(),
                 task_id.clone(),
-                Instant::now(),
+                now,
                 fingerprint.copied(),
+                now.checked_add(self.pending_lease),
             ),
         );
         drop(data);
@@ -925,19 +949,66 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut data = self.data.write().await;
+            if data
+                .idempotency_index
+                .get(key)
+                .is_some_and(|(_, held_task, ..)| held_task == task_id)
+            {
+                data.idempotency_index.remove(key);
+            }
+            drop(data);
+            Ok(())
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut data = self.data.write().await;
+            let committed = data.idempotency_index.get_mut(key).is_some_and(
+                |(_, held_task, _, _, pending_until)| {
+                    if held_task == task_id {
+                        *pending_until = None;
+                        true
+                    } else {
+                        false
+                    }
+                },
+            );
+            drop(data);
+            Ok(committed)
+        })
+    }
+
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<IdempotencyHolder>>> + Send + 'a>> {
         Box::pin(async move {
+            let now = Instant::now();
             let data = self.data.read().await;
-            let holder = data
-                .idempotency_index
-                .get(key)
-                .map(|(message, task, _, fingerprint)| {
-                    IdempotencyHolder::new(message.clone(), task.clone())
-                        .with_fingerprint(*fingerprint)
-                });
+            let holder = data.idempotency_index.get(key).and_then(
+                |(message, task, _, fingerprint, pending_until)| {
+                    if pending_until.is_some_and(|until| now >= until) {
+                        return None;
+                    }
+                    Some(
+                        IdempotencyHolder::new(message.clone(), task.clone())
+                            .with_fingerprint(*fingerprint)
+                            .with_pending(pending_until.is_some()),
+                    )
+                },
+            );
             drop(data);
             Ok(holder)
         })
@@ -3078,11 +3149,24 @@ mod idempotency_tests {
         );
         assert_eq!(
             store.idempotency_holder(KEY).await.unwrap(),
+            Some(
+                IdempotencyHolder::new(MessageId::new("m1"), TaskId::new("t1")).with_pending(true)
+            ),
+            "the holder is pending until committed"
+        );
+        assert!(
+            store
+                .commit_idempotency_key(KEY, &TaskId::new("t1"))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store.idempotency_holder(KEY).await.unwrap(),
             Some(IdempotencyHolder::new(
                 MessageId::new("m1"),
                 TaskId::new("t1")
             )),
-            "the holder is the message that claimed the key and the task it named"
+            "the holder is committed with the message and task it named"
         );
         assert_eq!(
             store.idempotency_holder(OTHER_KEY).await.unwrap(),

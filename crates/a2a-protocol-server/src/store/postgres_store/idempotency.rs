@@ -24,12 +24,19 @@ pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS idempotency_keys 
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )";
 
-/// Takes the key if it is free. `ON CONFLICT DO NOTHING` makes the attempt
-/// atomic: exactly one concurrent claim reports a row inserted.
-/// With the fingerprint of what the send asked for (X4-13; the column is
-/// added by pg migration 10 and by `from_pool`, [`ADD_FINGERPRINT_SQL`]).
-pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint) \
-     VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING";
+/// Takes the key if it is free, or atomically reclaims an expired pending
+/// claim left behind by a replica crash between key claim and task commit
+/// (F-015). `$5` is the pending lease duration in seconds.
+pub(super) const CLAIM_SQL: &str = "INSERT INTO idempotency_keys (key, message_id, task_id, fingerprint, pending_until) \
+     VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5::float8)) \
+     ON CONFLICT (key) DO UPDATE SET \
+         message_id = EXCLUDED.message_id, \
+         task_id = EXCLUDED.task_id, \
+         fingerprint = EXCLUDED.fingerprint, \
+         created_at = now(), \
+         pending_until = EXCLUDED.pending_until \
+     WHERE idempotency_keys.pending_until IS NOT NULL \
+       AND idempotency_keys.pending_until <= now()";
 
 /// Adds the `fingerprint` column to a table an earlier release created. A
 /// `NULL` is a key that release claimed, answered by message identity alone.
@@ -44,12 +51,20 @@ pub const ADD_FINGERPRINT_SQL: &str = "DO $$ BEGIN \
         AND column_name = 'fingerprint') \
     THEN ALTER TABLE idempotency_keys ADD COLUMN fingerprint BYTEA; END IF; END $$";
 
+/// Adds the `pending_until` column (`NULL` = committed; F-015) to a table an
+/// earlier release created, guarded as [`ADD_FINGERPRINT_SQL`] is.
+pub const ADD_PENDING_UNTIL_SQL: &str = "DO $$ BEGIN \
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
+        WHERE table_schema = current_schema() AND table_name = 'idempotency_keys' \
+        AND column_name = 'pending_until') \
+    THEN ALTER TABLE idempotency_keys ADD COLUMN pending_until TIMESTAMPTZ; END IF; END $$";
+
 /// Reads the holder of a key the claim did not win.
 ///
 /// `FOR UPDATE` so the row cannot be released between the losing insert and
 /// this read: the losing claim must see the winner, never an empty table.
-pub(super) const HOLDER_SQL: &str =
-    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = $1 FOR UPDATE";
+pub(super) const HOLDER_SQL: &str = "SELECT message_id, task_id, fingerprint, (pending_until IS NOT NULL) AS is_pending \
+     FROM idempotency_keys WHERE key = $1 FOR UPDATE";
 
 /// The statements `crate::store::key_claim` runs for this table.
 pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_claim::KeySql {
@@ -57,14 +72,23 @@ pub(super) const KEY_SQL: crate::store::key_claim::KeySql = crate::store::key_cl
     holder: HOLDER_SQL,
 };
 
-/// Reads the holder of a key without claiming it, and without a lock: the
+/// Reads the live holder of a key without claiming it, and without a lock: the
 /// caller treats the answer as a hint and the claim stays the arbiter (see
-/// `TaskStore::idempotency_holder`).
-pub(super) const PEEK_SQL: &str =
-    "SELECT message_id, task_id, fingerprint FROM idempotency_keys WHERE key = $1";
+/// `TaskStore::idempotency_holder`). Expired pending claims appear free.
+pub(super) const PEEK_SQL: &str = "SELECT message_id, task_id, fingerprint, (pending_until IS NOT NULL) AS is_pending \
+     FROM idempotency_keys WHERE key = $1 \
+       AND (pending_until IS NULL OR pending_until > now())";
+
+/// Marks a pending claim committed once its initial task row is persisted.
+pub(super) const COMMIT_SQL: &str =
+    "UPDATE idempotency_keys SET pending_until = NULL WHERE key = $1 AND task_id = $2";
 
 /// Releases a key, so a send that failed after claiming does not keep it.
 pub(super) const RELEASE_SQL: &str = "DELETE FROM idempotency_keys WHERE key = $1";
+
+/// Task-fenced release: deletes the key only if it still names `task_id`.
+pub(super) const RELEASE_FOR_SQL: &str =
+    "DELETE FROM idempotency_keys WHERE key = $1 AND task_id = $2";
 
 /// Deletes one batch of keys older than the cutoff.
 ///

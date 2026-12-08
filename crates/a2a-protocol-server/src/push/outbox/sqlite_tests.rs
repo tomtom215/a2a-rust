@@ -350,3 +350,119 @@ async fn a_record_waits_for_another_writer_instead_of_failing_on_a_stale_snapsho
     assert_eq!(outbox.pending().await.unwrap(), 2);
     other.close().await;
 }
+
+/// A corrupt / undecryptable poison-pill row is dead-lettered once and never
+/// head-of-line blocks subsequent valid deliveries for the SAME webhook (F-008).
+#[tokio::test]
+async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountDeadLetter(AtomicUsize);
+    impl crate::metrics::Metrics for CountDeadLetter {
+        fn on_push_delivery(&self, outcome: &str) {
+            if outcome == crate::metrics::push_outcome::DEAD_LETTERED {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let metrics = Arc::new(CountDeadLetter(AtomicUsize::new(0)));
+    let outbox = SqlitePushOutbox::new("sqlite::memory:")
+        .await
+        .unwrap()
+        .with_cipher(Arc::new(Bound))
+        .with_metrics(Arc::clone(&metrics) as Arc<dyn crate::metrics::Metrics>);
+
+    // Three rows for the EXACT SAME webhook `(tenant, caller, task_id, config_id)`.
+    let d1 = delivery("t1", "wh-same", TaskState::Working);
+    let d2 = delivery("t1", "wh-same", TaskState::Working);
+    let d3 = delivery("t1", "wh-same", TaskState::Completed);
+    let (id1, id2, id3) = (
+        d1.delivery_id.clone(),
+        d2.delivery_id.clone(),
+        d3.delivery_id.clone(),
+    );
+    outbox.record(vec![d1, d2, d3], 10).await.unwrap();
+
+    // Corrupt row 1's ciphertext to simulate key rotation loss or storage corruption.
+    sqlx::query("UPDATE a2a_push_outbox SET event = 'a2a-sealed:v1:!!!not-base64!!!' WHERE delivery_id = ?1")
+        .bind(&id1)
+        .execute(&outbox.pool)
+        .await
+        .unwrap();
+
+    // First claim encounters poison row 1, quarantines it once, and returns empty.
+    let first = outbox.claim("w1", 10, Duration::ZERO).await.unwrap();
+    assert!(first.is_empty(), "poison row must not be delivered");
+    assert_eq!(outbox.dead_lettered().await.unwrap(), 1);
+    assert_eq!(outbox.pending().await.unwrap(), 2);
+    assert_eq!(metrics.0.load(Ordering::Relaxed), 1);
+
+    // Next claims deliver valid rows 2 and 3 in FIFO order; poison row 1 is never re-claimed.
+    let second = outbox
+        .claim("w1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].delivery.delivery_id, id2);
+    outbox.complete(second[0].seq).await.unwrap();
+
+    let third = outbox
+        .claim("w1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(third.len(), 1);
+    assert_eq!(third[0].delivery.delivery_id, id3);
+    outbox.complete(third[0].seq).await.unwrap();
+
+    assert_eq!(outbox.pending().await.unwrap(), 0);
+    assert_eq!(outbox.dead_lettered().await.unwrap(), 1);
+    assert_eq!(metrics.0.load(Ordering::Relaxed), 1, "dead-lettered once");
+    assert!(
+        outbox
+            .claim("w1", 10, Duration::ZERO)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// A transient cipher unavailability error does NOT permanently dead-letter the row.
+#[tokio::test]
+async fn a_transient_cipher_error_does_not_dead_letter_the_row() {
+    struct FlakyKms;
+    impl PushConfigCipher for FlakyKms {
+        fn seal<'a>(
+            &'a self,
+            plain: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async move { Ok(plain) })
+        }
+        fn open<'a>(
+            &'a self,
+            _sealed: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async { Err(A2aError::unavailable("kms temporarily unavailable")) })
+        }
+    }
+
+    let outbox = SqlitePushOutbox::new("sqlite::memory:")
+        .await
+        .unwrap()
+        .with_cipher(Arc::new(FlakyKms));
+    outbox
+        .record(vec![delivery("t1", "wh", TaskState::Working)], 10)
+        .await
+        .unwrap();
+    assert!(
+        outbox
+            .claim("w1", 10, Duration::ZERO)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(outbox.dead_lettered().await.unwrap(), 0);
+    assert_eq!(outbox.pending().await.unwrap(), 1);
+}

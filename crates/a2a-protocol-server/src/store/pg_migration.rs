@@ -23,6 +23,7 @@
 //! | 8 | Add `a2a_task_claims` — which replica runs each task's current turn |
 //! | 9 | Add the triggers and functions that keep a replica of an earlier release off a task a newer replica runs |
 //! | 10 | Add `fingerprint` to `idempotency_keys` — what the send that claimed a key asked for |
+//! | 11 | Add `pending_until` to `idempotency_keys` — lease expiry for uncommitted pre-save claims (F-015) |
 //!
 //! This table listed 1 and 2 while five existed. [`BUILTIN_PG_MIGRATIONS`] is
 //! the list; the test below fails if the two stop agreeing on how many there
@@ -157,6 +158,13 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)",
         // `from_pool` runs the same statement; `IF NOT EXISTS` makes either
         // order safe (X4-13, `crate::store::key_claim`).
         sql: super::postgres_store::idempotency::ADD_FINGERPRINT_SQL,
+    },
+    PgMigration {
+        version: 11,
+        description: "Add pending_until: lease expiry for uncommitted idempotency claims (F-015)",
+        // `from_pool` runs the same statement; `NULL` marks a committed key
+        // (and every key written by earlier releases).
+        sql: super::postgres_store::idempotency::ADD_PENDING_UNTIL_SQL,
     },
 ];
 

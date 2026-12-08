@@ -80,6 +80,8 @@ pub struct TenantAwareSqliteTaskStore {
     /// Where an append that recorded nothing is reported. See
     /// [`with_metrics`](TenantAwareSqliteTaskStore::with_metrics).
     metrics: MetricsHandle,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl TenantAwareSqliteTaskStore {
@@ -105,6 +107,14 @@ impl TenantAwareSqliteTaskStore {
     #[must_use]
     pub fn with_metrics(mut self, metrics: MetricsHandle) -> Self {
         self.metrics = metrics;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -151,9 +161,10 @@ impl TenantAwareSqliteTaskStore {
         sqlx::query(idem::SQLITE_CREATE_TABLE)
             .execute(&pool)
             .await?;
-        // What each key's send asked for (X4-13), on a table an earlier
-        // release made too.
+        // What each key's send asked for (X4-13) and pending lease (F-015).
         crate::store::key_claim::sqlite::add_fingerprint(&pool, "tenant_idempotency_keys").await?;
+        crate::store::key_claim::sqlite::add_pending_until(&pool, "tenant_idempotency_keys")
+            .await?;
 
         // Keyed `(tenant_id, task_id, seq)` for the same reason, and with a
         // sharper consequence: an unscoped log would hand one tenant's
@@ -208,6 +219,7 @@ impl TenantAwareSqliteTaskStore {
             claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -291,6 +303,7 @@ impl TenantAwareSqliteTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::sqlite::claim(&self.pool, &idem::SQLITE_KEYS, claim).await
     }
@@ -379,10 +392,47 @@ impl TaskStore for TenantAwareSqliteTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let tenant = TenantContext::partition();
+            sqlx::query(idem::SQLITE_RELEASE_FOR)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+            Ok(())
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let tenant = TenantContext::partition();
+            let committed = sqlx::query(idem::SQLITE_COMMIT)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(|e| to_a2a_error(&e))?
+                .rows_affected();
+            Ok(committed > 0)
+        })
+    }
+
     fn idempotency_holder<'a>(&'a self, key: &'a str) -> idem::HolderFuture<'a> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let row = sqlx::query(idem::SQLITE_HOLDER)
+            let row = sqlx::query(idem::SQLITE_PEEK)
                 .bind(&tenant)
                 .bind(key)
                 .fetch_optional(&self.pool)
@@ -929,6 +979,22 @@ mod tests {
         .await;
         assert_eq!(
             in_acme,
+            Some(
+                IdempotencyHolder::new(MessageId::new("m1"), TaskId::new("t1")).with_pending(true)
+            )
+        );
+        let committed_acme = TenantContext::scope("acme", async {
+            assert!(
+                store
+                    .commit_idempotency_key(KEY, &TaskId::new("t1"))
+                    .await
+                    .unwrap()
+            );
+            store.idempotency_holder(KEY).await.unwrap()
+        })
+        .await;
+        assert_eq!(
+            committed_acme,
             Some(IdempotencyHolder::new(
                 MessageId::new("m1"),
                 TaskId::new("t1")

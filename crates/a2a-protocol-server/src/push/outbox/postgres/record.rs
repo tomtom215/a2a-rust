@@ -98,7 +98,8 @@ impl PostgresPushOutbox {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM a2a_push_outbox
              WHERE tenant = $1 AND caller IS NOT DISTINCT FROM $2
-               AND task_id = $3 AND config_id = $4",
+               AND task_id = $3 AND config_id = $4
+               AND dead_lettered_at IS NULL",
         )
         .bind(&d.tenant)
         .bind(&d.caller)
@@ -114,7 +115,8 @@ impl PostgresPushOutbox {
                 SELECT seq FROM a2a_push_outbox
                 WHERE tenant = $1 AND caller IS NOT DISTINCT FROM $2
                   AND task_id = $3 AND config_id = $4 AND NOT ends_turn
-                  AND armed AND (lease_until IS NULL OR lease_until <= now())
+                  AND armed AND dead_lettered_at IS NULL
+                  AND (lease_until IS NULL OR lease_until <= now())
                 ORDER BY seq LIMIT 1)",
         )
         .bind(&d.tenant)
@@ -217,5 +219,64 @@ impl PostgresPushOutbox {
             Self::insert_row(&mut *tx, d, event, reserve, bytes).await?;
         }
         Ok(Ok(dropped))
+    }
+
+    /// Atomically quarantines an undecryptable / corrupt poison-pill row so it
+    /// is never re-claimed and never head-of-line blocks subsequent deliveries
+    /// for the same webhook (F-008).
+    pub(super) async fn quarantine(&self, seq: i64, task_id: &str, reason: &str) {
+        let res = crate::store::pg_retry::retry(self.metrics.as_ref(), || {
+            sqlx::query(
+                "UPDATE a2a_push_outbox
+                 SET dead_lettered_at = now(),
+                     dead_letter_reason = $2,
+                     owner = NULL,
+                     lease_until = NULL
+                 WHERE seq = $1 AND dead_lettered_at IS NULL",
+            )
+            .bind(seq)
+            .bind(reason)
+            .execute(&self.pool)
+        })
+        .await;
+        match res {
+            Ok(done) => {
+                if done.rows_affected() > 0 {
+                    self.metrics
+                        .on_push_delivery(crate::metrics::push_outcome::DEAD_LETTERED);
+                }
+                trace_warn!(
+                    seq,
+                    task_id = %task_id,
+                    reason = %reason,
+                    "push outbox: poison-pill row dead-lettered"
+                );
+            }
+            Err(_err) => {
+                trace_warn!(
+                    seq,
+                    task_id = %task_id,
+                    error = %_err,
+                    "push outbox: failed to dead-letter poison-pill row"
+                );
+            }
+        }
+    }
+
+    /// Number of rows currently quarantined in the dead-letter state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the count query fails.
+    pub async fn dead_lettered(&self) -> a2a_protocol_types::error::A2aResult<usize> {
+        let n: i64 = crate::store::pg_retry::retry(self.metrics.as_ref(), || {
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM a2a_push_outbox WHERE dead_lettered_at IS NOT NULL",
+            )
+            .fetch_one(&self.pool)
+        })
+        .await
+        .map_err(|e| super::to_a2a_error(&e))?;
+        Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 }

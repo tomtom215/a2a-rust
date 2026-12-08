@@ -171,6 +171,8 @@ impl RequestHandler {
             context_lock.into_guard(),
         );
         let guard_ref = &mut guard;
+        let release_task_id = task_id.clone();
+        let commit_key = claimed_key.clone();
 
         // Boxed: this block holds the whole creation path's locals, and
         // inlining it here puts the JSON-RPC and REST dispatch futures over
@@ -318,7 +320,16 @@ impl RequestHandler {
             // send for the same context could find by `find_task_by_context`
             // in the window before the rollback.
             let inline = params.configuration.as_ref().filter(|_| !continues);
-            Box::pin(self.register_inline_push_config(inline, &task_id, true)).await?;
+            let registered =
+                Box::pin(self.register_inline_push_config(inline, &task_id, true)).await?;
+
+            // Promote the idempotency claim from Pending -> Committed only
+            // after the task row and inline push config are durably stored
+            // (F-015). If our pending lease lapsed and another replica took
+            // over, roll back before spawning the executor.
+            if let Some(ref key) = commit_key {
+                Box::pin(self.commit_send_key(key, &task_id, continues, registered)).await?;
+            }
 
             // The context lock is released when the guard is dropped after
             // this block, in the same poll: nothing below awaits. From then
@@ -373,7 +384,7 @@ impl RequestHandler {
                 // make the caller's legitimate retry replay to a task that
                 // was never created.
                 if let Some(key) = claimed_key {
-                    self.release_send_key(&key).await;
+                    self.release_send_key_for(&key, &release_task_id).await;
                 }
                 Err(err)
             }

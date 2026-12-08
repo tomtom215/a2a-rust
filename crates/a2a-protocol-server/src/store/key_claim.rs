@@ -36,13 +36,15 @@ pub struct KeySql {
 }
 
 /// One claim: the tenant scope of a tenant-aware store (`None` for a store
-/// with one key space), and what is claimed.
+/// with one key space), what is claimed, and how long the claim stays pending
+/// before an abandoned pre-commit claim can be reclaimed after a crash (F-015).
 pub struct Claim<'a> {
     pub scope: Option<&'a str>,
     pub key: &'a str,
     pub message_id: &'a MessageId,
     pub task_id: &'a TaskId,
     pub fingerprint: Option<&'a RequestFingerprint>,
+    pub pending_lease: std::time::Duration,
 }
 
 const VANISHED: &str = "idempotency key was neither claimed nor held; the row vanished \
@@ -55,6 +57,7 @@ fn holder(
     message: String,
     task: String,
     fingerprint: Option<Vec<u8>>,
+    pending: bool,
 ) -> Result<IdempotencyHolder, sqlx::Error> {
     let fingerprint = fingerprint
         .map(|bytes| {
@@ -67,7 +70,8 @@ fn holder(
         .transpose()?;
     Ok(
         IdempotencyHolder::new(MessageId::new(message), TaskId::new(task))
-            .with_fingerprint(fingerprint),
+            .with_fingerprint(fingerprint)
+            .with_pending(pending),
     )
 }
 
@@ -92,6 +96,7 @@ pub mod postgres {
             row.try_get("message_id")?,
             row.try_get("task_id")?,
             row.try_get("fingerprint")?,
+            row.try_get("is_pending")?,
         )
     }
 
@@ -111,6 +116,7 @@ pub mod postgres {
             .bind(claim.message_id.0.as_str())
             .bind(claim.task_id.0.as_str())
             .bind(claim.fingerprint.map(|f| f.as_bytes().to_vec()))
+            .bind(claim.pending_lease.as_secs_f64())
             .execute(&mut *tx)
             .await
             .map_err(|e| err(&e))?

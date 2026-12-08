@@ -1796,11 +1796,22 @@ async fn idempotency_holder_names_the_holder_and_takes_nothing() {
     );
     assert_eq!(
         store.idempotency_holder(IDEM_KEY).await.expect("read"),
+        Some(IdempotencyHolder::new(MessageId::new("m1"), TaskId("t1".into())).with_pending(true)),
+        "the holder is pending until committed"
+    );
+    assert!(
+        store
+            .commit_idempotency_key(IDEM_KEY, &TaskId("t1".into()))
+            .await
+            .expect("commit")
+    );
+    assert_eq!(
+        store.idempotency_holder(IDEM_KEY).await.expect("read"),
         Some(IdempotencyHolder::new(
             MessageId::new("m1"),
             TaskId("t1".into())
         )),
-        "the holder is the message that claimed the key and the task it named"
+        "the holder is committed with the message and task it named"
     );
     assert_eq!(
         store
@@ -1854,6 +1865,20 @@ async fn tenant_idempotency_holder_is_read_in_its_own_tenant() {
     .await;
     assert_eq!(
         in_acme,
+        Some(IdempotencyHolder::new(MessageId::new("m1"), TaskId("t1".into())).with_pending(true))
+    );
+    let committed_acme = TenantContext::scope("acme", async {
+        assert!(
+            store
+                .commit_idempotency_key(IDEM_KEY, &TaskId("t1".into()))
+                .await
+                .expect("commit")
+        );
+        store.idempotency_holder(IDEM_KEY).await.expect("read")
+    })
+    .await;
+    assert_eq!(
+        committed_acme,
         Some(IdempotencyHolder::new(
             MessageId::new("m1"),
             TaskId("t1".into())

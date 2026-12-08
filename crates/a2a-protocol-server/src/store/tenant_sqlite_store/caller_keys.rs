@@ -27,7 +27,7 @@ impl TenantAwareSqliteTaskStore {
     ) -> Result<CallerKeyMigration, sqlx::Error> {
         // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
         // write fails at once beside another writer (`SQLITE_BUSY`).
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool).await?;
         let partitions: Vec<(String,)> = sqlx::query_as(
             "SELECT tenant_id FROM tenant_tasks UNION SELECT tenant_id FROM tenant_idempotency_keys",
         )
@@ -89,7 +89,7 @@ impl TenantAwareSqliteTaskStore {
     pub async fn erase_caller(&self, caller: &str) -> Result<CallerErasure, sqlx::Error> {
         // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
         // write fails at once beside another writer (`SQLITE_BUSY`).
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool).await?;
         let partitions: Vec<(String,)> = sqlx::query_as(
             "SELECT tenant_id FROM tenant_tasks UNION SELECT tenant_id FROM tenant_idempotency_keys
              UNION SELECT tenant_id FROM tenant_task_events",

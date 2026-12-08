@@ -142,13 +142,14 @@ async fn a_column_from_pool_already_added_does_not_fail_its_migration() {
 
     // v9's table `from_pool` also created, and its `IF NOT EXISTS` lets it
     // apply over it, which is the same property for the turn claims table;
-    // v10's column `from_pool` also added, as v8's.
+    // v10's and v11's columns `from_pool` also added, as v8's.
     let applied = MigrationRunner::new(pool.clone()).run_pending().await;
-    assert_eq!(applied.expect("v8 to v10 apply"), [8, 9, 10]);
+    assert_eq!(applied.expect("v8 to v11 apply"), [8, 9, 10, 11]);
     for (table, column) in [
         ("tasks", "applied_seq"),
         ("task_artifact_appends", "applied_seq"),
         ("idempotency_keys", "fingerprint"),
+        ("idempotency_keys", "pending_until"),
     ] {
         let columns: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2")

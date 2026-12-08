@@ -309,6 +309,20 @@ impl TaskStore for TracedTaskStore {
         )
     }
 
+    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
+        self.run(
+            "release_idempotency_key",
+            self.inner.release_idempotency_key_for(key, task_id),
+        )
+    }
+
+    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
+        self.run(
+            "commit_idempotency_key",
+            self.inner.commit_idempotency_key(key, task_id),
+        )
+    }
+
     fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
         self.run("idempotency_holder", self.inner.idempotency_holder(key))
     }

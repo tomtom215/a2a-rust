@@ -142,7 +142,7 @@ impl RequestHandler {
         };
         // Held, so a retry that took the key meanwhile is a replay, and
         // dropping the claim releases the turn this send no longer needs.
-        let key = match Box::pin(self.claim_send_key(params, task_id)).await? {
+        let key = match Box::pin(self.claim_send_key(params, task_id, Some(context_lock))).await? {
             SendKey::Replay(task) => return Ok(Claimed::Replay(task)),
             SendKey::Claimed(key) => Some(key),
             SendKey::Absent => None,
@@ -157,7 +157,7 @@ impl RequestHandler {
             }
             other => {
                 if let Some(key) = key {
-                    self.release_send_key(&key).await;
+                    self.release_send_key_for(&key, task_id).await;
                 }
                 other
             }

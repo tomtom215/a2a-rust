@@ -166,6 +166,8 @@ pub struct TenantAwareInMemoryTaskStore {
     /// partition map's lock is async. Written only under that map's write
     /// lock, so the two agree on which partitions exist.
     holds: std::sync::Mutex<HashMap<String, crate::store::EventHolds>>,
+    /// Pending lease duration propagated to each tenant partition (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl Default for TenantAwareInMemoryTaskStore {
@@ -193,7 +195,16 @@ impl TenantAwareInMemoryTaskStore {
             overrides: HashMap::new(),
             metrics: crate::metrics::MetricsHandle::default(),
             holds: std::sync::Mutex::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         }
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// in each partition before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
+        self
     }
 
     /// Tasks held across every partition, when
@@ -294,7 +305,8 @@ impl TenantAwareInMemoryTaskStore {
                     .clone(),
                 self.budget.clone(),
             )
-            .with_metrics(self.metrics.clone()),
+            .with_metrics(self.metrics.clone())
+            .with_idempotency_pending_lease(self.pending_lease),
         );
         self.partition_holds()
             .insert(tenant.clone(), store.holds.clone());
@@ -503,6 +515,32 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
             match self.get_existing_store().await {
                 Some(store) => store.release_idempotency_key(key).await,
                 None => Ok(()),
+            }
+        })
+    }
+
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.get_existing_store().await {
+                Some(store) => store.release_idempotency_key_for(key, task_id).await,
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.get_existing_store().await {
+                Some(store) => store.commit_idempotency_key(key, task_id).await,
+                None => Ok(false),
             }
         })
     }
@@ -1393,6 +1431,22 @@ mod tests {
         .await;
         assert_eq!(
             in_acme,
+            Some(
+                IdempotencyHolder::new(MessageId::new("m1"), TaskId::new("t1")).with_pending(true)
+            )
+        );
+        let committed_acme = TenantContext::scope("acme", async {
+            assert!(
+                store
+                    .commit_idempotency_key(KEY, &TaskId::new("t1"))
+                    .await
+                    .unwrap()
+            );
+            store.idempotency_holder(KEY).await.unwrap()
+        })
+        .await;
+        assert_eq!(
+            committed_acme,
             Some(IdempotencyHolder::new(
                 MessageId::new("m1"),
                 TaskId::new("t1")

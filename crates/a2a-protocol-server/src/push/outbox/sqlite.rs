@@ -15,8 +15,9 @@ use a2a_protocol_types::error::A2aError;
 use sqlx::Row as _;
 use sqlx::sqlite::SqlitePool;
 
-use super::body::{Body, context};
+use super::body::{Body, DecodeError, context};
 use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, PushOutbox};
+use crate::metrics::{Metrics, NoopMetrics};
 use crate::push::PushConfigCipher;
 
 /// Now, in milliseconds since the Unix epoch, by the database's clock: a
@@ -51,8 +52,10 @@ const SCHEMA: [&str; 5] = [
         armed       INTEGER NOT NULL DEFAULT 1,
         reservation TEXT,
         log_seq     INTEGER,
-        hold_ms     INTEGER,
-        bytes       INTEGER
+        hold_ms            INTEGER,
+        bytes              INTEGER,
+        dead_lettered_ms   INTEGER,
+        dead_letter_reason TEXT
     )",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
         ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
@@ -67,10 +70,11 @@ const SCHEMA: [&str; 5] = [
 ];
 
 /// A [`PushOutbox`] in an SQLite database; see the module documentation.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SqlitePushOutbox {
     pub(super) pool: SqlitePool,
-    body: Body,
+    pub(super) body: Body,
+    pub(super) metrics: Arc<dyn Metrics>,
     quota: Option<super::OutboxQuota>,
 }
 
@@ -110,6 +114,7 @@ impl SqlitePushOutbox {
         Ok(Self {
             pool,
             body: Body::default(),
+            metrics: Arc::new(NoopMetrics),
             quota: Some(super::OutboxQuota::default()),
         })
     }
@@ -164,12 +169,13 @@ impl SqlitePushOutbox {
             row.get("delivery_id"),
         );
         let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-        // A body that does not open (moved from another row, or
-        // sealed under a key this store does not hold) is left
-        // leased and said so, rather than failing the claim: one bad
-        // row must not stop every other delivery.
+        let seq: i64 = row.get("seq");
         let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
             Ok(event) => event,
+            Err(DecodeError::Poison(err)) => {
+                self.quarantine(seq, &task_id, &err.to_string()).await;
+                return None;
+            }
             Err(_err) => {
                 trace_warn!(
                     task_id = %task_id,
@@ -180,7 +186,7 @@ impl SqlitePushOutbox {
             }
         };
         Some(ClaimedDelivery {
-            seq: row.get("seq"),
+            seq,
             attempts: u32::try_from(row.get::<i64, _>("attempts")).unwrap_or(u32::MAX),
             age: Duration::from_millis(u64::try_from(row.get::<i64, _>("age_ms")).unwrap_or(0)),
             delivery: NewDelivery {
@@ -210,15 +216,13 @@ impl SqlitePushOutbox {
             let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
             bodies.push(self.body.encode(&d.event, &ctx).await?);
         }
-        // IMMEDIATE: the write lock is taken at the start, waiting under the
+        // BEGIN IMMEDIATE: the write lock is taken at the start, waiting under the
         // busy timeout. A deferred transaction reads first (`record_one`
         // checks a delivery id) and then upgrades to write, which fails at
         // once with `SQLITE_BUSY` while another connection writes, or with
         // `SQLITE_BUSY_SNAPSHOT` once it has committed: the outbox refused
         // rows it could have taken (2026-11-29).
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
+        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let (mut dropped, mut added) = (0, std::collections::BTreeMap::new());
@@ -410,6 +414,7 @@ impl PushOutbox for SqlitePushOutbox {
                 now_ms!(),
                 "
                       AND o.armed = 1
+                      AND o.dead_lettered_ms IS NULL
                       AND (o.lease_ms IS NULL OR o.lease_ms <= ",
                 now_ms!(),
                 ")
@@ -417,6 +422,7 @@ impl PushOutbox for SqlitePushOutbox {
                         SELECT 1 FROM a2a_push_outbox e
                         WHERE e.tenant = o.tenant AND e.caller IS o.caller
                           AND e.task_id = o.task_id AND e.config_id = o.config_id
+                          AND e.dead_lettered_ms IS NULL
                           AND e.seq < o.seq)
                     ORDER BY o.seq LIMIT ?3)
                  RETURNING seq, delivery_id, tenant, caller, task_id, config_id, event,
@@ -478,10 +484,12 @@ impl PushOutbox for SqlitePushOutbox {
 
     fn pending(&self) -> OutboxFuture<'_, usize> {
         Box::pin(async move {
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM a2a_push_outbox")
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM a2a_push_outbox WHERE dead_lettered_ms IS NULL",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
             Ok(usize::try_from(n).unwrap_or(usize::MAX))
         })
     }

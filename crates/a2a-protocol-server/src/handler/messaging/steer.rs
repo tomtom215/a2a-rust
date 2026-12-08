@@ -96,7 +96,7 @@ impl RequestHandler {
         }
         self.check_size(message, &config)?;
 
-        let key = match self.claim_send_key(params, task_id).await? {
+        let key = match self.claim_send_key(params, task_id, None).await? {
             SendKey::Absent => None,
             SendKey::Claimed(key) => Some(key),
             SendKey::Replay(earlier) => return self.replayed(*earlier, task_id),
@@ -106,11 +106,14 @@ impl RequestHandler {
             Ok(placed) => placed,
             Err(refusal) => {
                 if let Some(key) = key {
-                    self.release_send_key(&key).await;
+                    self.release_send_key_for(&key, task_id).await;
                 }
                 return Err(refusal);
             }
         };
+        if let Some(ref key) = key {
+            let _ = self.task_store.commit_idempotency_key(key, task_id).await;
+        }
         let delivery = match placed {
             Placed::Inbox => Delivery::Inbox,
             Placed::HandedOff => Delivery::HandedOff,

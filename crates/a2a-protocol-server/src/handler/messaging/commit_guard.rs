@@ -174,7 +174,7 @@ impl Drop for CommitGuard {
                 }
             }
             if let Some(key) = key {
-                let _ = store.release_idempotency_key(&key).await;
+                let _ = store.release_idempotency_key_for(&key, &task_id).await;
             }
             // Only now may a concurrent send for this context look for its
             // task.

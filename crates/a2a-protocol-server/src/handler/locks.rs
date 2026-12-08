@@ -355,6 +355,13 @@ impl ContextLock {
         output
     }
 
+    /// Releases the mutex without re-acquiring it, used when the caller is
+    /// about to return (e.g. awaiting an idempotent replay) and no longer
+    /// needs mutual exclusion on the context.
+    pub(super) fn release(&mut self) {
+        self.guard = None;
+    }
+
     /// Converts into an owned guard for `CommitGuard`.
     pub(super) fn into_guard(self) -> Option<KeyLockGuard> {
         let slot = self.slot;

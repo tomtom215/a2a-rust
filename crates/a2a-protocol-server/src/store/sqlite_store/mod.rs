@@ -71,6 +71,8 @@ pub struct SqliteTaskStore {
     /// Where an append that recorded nothing is reported. See
     /// [`with_metrics`](SqliteTaskStore::with_metrics).
     metrics: MetricsHandle,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl SqliteTaskStore {
@@ -98,6 +100,14 @@ impl SqliteTaskStore {
     #[must_use]
     pub fn with_metrics(mut self, metrics: MetricsHandle) -> Self {
         self.metrics = metrics;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -132,6 +142,7 @@ impl SqliteTaskStore {
             claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -170,8 +181,9 @@ impl SqliteTaskStore {
         sqlx::query(idempotency::CREATE_TABLE_SQL)
             .execute(&pool)
             .await?;
-        // The other half of migration 10 (X4-13).
+        // The other half of migration 10 (X4-13) and migration 11 (F-015).
         crate::store::key_claim::sqlite::add_fingerprint(&pool, "idempotency_keys").await?;
+        crate::store::key_claim::sqlite::add_pending_until(&pool, "idempotency_keys").await?;
 
         // The other half of migration 7. After `tasks`, like the journal,
         // because it carries the same foreign key.
@@ -223,6 +235,7 @@ impl SqliteTaskStore {
             claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -386,6 +399,7 @@ impl SqliteTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::sqlite::claim(&self.pool, &idempotency::KEY_SQL, claim).await
     }
@@ -709,6 +723,39 @@ impl TaskStore for SqliteTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            sqlx::query(idempotency::RELEASE_FOR_SQL)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
+            Ok(())
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let committed = sqlx::query(idempotency::COMMIT_SQL)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(to_a2a_error)?
+                .rows_affected();
+            Ok(committed > 0)
+        })
+    }
+
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,
@@ -720,7 +767,7 @@ impl TaskStore for SqliteTaskStore {
         >,
     > {
         Box::pin(async move {
-            let row = sqlx::query(idempotency::HOLDER_SQL)
+            let row = sqlx::query(idempotency::PEEK_SQL)
                 .bind(key)
                 .fetch_optional(&self.pool)
                 .await
@@ -759,7 +806,9 @@ impl TaskStore for SqliteTaskStore {
             // (splice skips positions the document already holds) but only
             // because that overlap is handled. Committing them together means
             // not relying on it.
-            let mut tx = self.pool.begin().await.map_err(to_a2a_error)?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
 
             // `SAVE_SQL` refuses a terminal row's change and a fenced-out turn.
             let fence = crate::store::claim::current_fence();

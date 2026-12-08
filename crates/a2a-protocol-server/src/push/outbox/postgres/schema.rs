@@ -4,26 +4,28 @@
 //! The PostgreSQL outbox's table, and what an earlier build's table is missing.
 
 /// Applied in order, under the crate's schema lock.
-pub(super) const SCHEMA: [&str; 15] = [
+pub(super) const SCHEMA: [&str; 17] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
-        seq         BIGSERIAL   PRIMARY KEY,
-        delivery_id TEXT        NOT NULL UNIQUE,
-        tenant      TEXT        NOT NULL,
-        caller      TEXT,
-        task_id     TEXT        NOT NULL,
-        config_id   TEXT        NOT NULL,
-        event       TEXT        NOT NULL,
-        ends_turn   BOOLEAN     NOT NULL,
-        attempts    INTEGER     NOT NULL DEFAULT 0,
-        recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        due_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-        owner       TEXT,
-        lease_until TIMESTAMPTZ,
-        armed       BOOLEAN     NOT NULL DEFAULT TRUE,
-        reservation TEXT,
-        log_seq     BIGINT,
-        hold_until  TIMESTAMPTZ,
-        bytes       BIGINT
+        seq                BIGSERIAL   PRIMARY KEY,
+        delivery_id        TEXT        NOT NULL UNIQUE,
+        tenant             TEXT        NOT NULL,
+        caller             TEXT,
+        task_id            TEXT        NOT NULL,
+        config_id          TEXT        NOT NULL,
+        event              TEXT        NOT NULL,
+        ends_turn          BOOLEAN     NOT NULL,
+        attempts           INTEGER     NOT NULL DEFAULT 0,
+        recorded_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+        due_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+        owner              TEXT,
+        lease_until        TIMESTAMPTZ,
+        armed              BOOLEAN     NOT NULL DEFAULT TRUE,
+        reservation        TEXT,
+        log_seq            BIGINT,
+        hold_until         TIMESTAMPTZ,
+        bytes              BIGINT,
+        dead_lettered_at   TIMESTAMPTZ,
+        dead_letter_reason TEXT
     )",
     // A table an earlier build created has none of the two-phase columns
     // (audit H14); rows it holds are armed.
@@ -34,6 +36,10 @@ pub(super) const SCHEMA: [&str; 15] = [
     // The quota (X4-4): `NULL` in a row an earlier build wrote, counted as its
     // body's length; the index serves a tenant's use.
     "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS bytes BIGINT",
+    // Poison-pill quarantine (F-008): undecryptable / corrupt rows are marked
+    // dead-lettered once instead of head-of-line blocking subsequent deliveries.
+    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS dead_lettered_at TIMESTAMPTZ",
+    "ALTER TABLE a2a_push_outbox ADD COLUMN IF NOT EXISTS dead_letter_reason TEXT",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant ON a2a_push_outbox (tenant, bytes)",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_reservation
         ON a2a_push_outbox (reservation) WHERE reservation IS NOT NULL",

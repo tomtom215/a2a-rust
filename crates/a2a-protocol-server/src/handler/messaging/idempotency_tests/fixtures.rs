@@ -328,6 +328,32 @@ impl crate::store::TaskStore for WithholdingStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.release_idempotency_key(key)
     }
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.release_idempotency_key_for(key, task_id)
+    }
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        self.inner.commit_idempotency_key(key, task_id)
+    }
+    fn idempotency_holder<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Option<crate::store::task_store::IdempotencyHolder>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        self.inner.idempotency_holder(key)
+    }
 }
 
 /// A counting handler over a caller-held [`WithholdingStore`].

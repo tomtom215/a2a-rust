@@ -103,6 +103,43 @@ impl TaskStore for PostgresTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::store::pg_retry::retry(&*self.metrics, || {
+                sqlx::query(idempotency::RELEASE_FOR_SQL)
+                    .bind(key)
+                    .bind(task_id.0.as_str())
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(to_a2a_error)?;
+            Ok(())
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let committed = crate::store::pg_retry::retry(&*self.metrics, || {
+                sqlx::query(idempotency::COMMIT_SQL)
+                    .bind(key)
+                    .bind(task_id.0.as_str())
+                    .execute(&self.pool)
+            })
+            .await
+            .map_err(to_a2a_error)?
+            .rows_affected();
+            Ok(committed > 0)
+        })
+    }
+
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,
@@ -807,6 +844,7 @@ impl PostgresTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::postgres::claim(tx, &idempotency::KEY_SQL, claim).await
     }

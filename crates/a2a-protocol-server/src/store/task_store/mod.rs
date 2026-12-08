@@ -41,7 +41,10 @@ pub(crate) use history::{MAX_TASK_HISTORY_BYTES, MAX_TASK_HISTORY_MESSAGES};
 pub use parked::{ParkedPage, ParkedTask};
 mod fingerprint;
 pub use fingerprint::RequestFingerprint;
-pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
+pub use records::{
+    ArtifactDelta, DEFAULT_IDEMPOTENCY_PENDING_LEASE, IdempotencyClaim, IdempotencyHolder,
+    RecordedEvent,
+};
 
 /// Trait for persisting and retrieving [`Task`] objects.
 ///
@@ -550,6 +553,59 @@ pub trait TaskStore: Send + Sync + 'static {
                 "this task store does not implement idempotency keys",
             ))
         })
+    }
+
+    /// Releases `key` only if it is currently held for `task_id` (F-015).
+    ///
+    /// # What taking the default costs
+    ///
+    /// The default delegates to
+    /// [`release_idempotency_key`](TaskStore::release_idempotency_key) without
+    /// checking `task_id`. In a store that uses pending claim leases, a slow
+    /// replica whose pending lease expired and was reclaimed by another
+    /// replica would otherwise delete the new winner's live key when rolling
+    /// back its own failure. Every bundled store overrides this method, and a
+    /// wrapper forwarding to another store must forward it too.
+    ///
+    /// # Errors
+    ///
+    /// As [`release_idempotency_key`](TaskStore::release_idempotency_key).
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        let _ = task_id;
+        self.release_idempotency_key(key)
+    }
+
+    /// Marks a pending idempotency claim for `(key, task_id)` as committed
+    /// once the initial task row has been persisted (F-015).
+    ///
+    /// Returns `Ok(true)` when `(key, task_id)` still owns the claim and is
+    /// now durably committed (including when already committed for `task_id`),
+    /// or `Ok(false)` when the pending lease expired and another replica took
+    /// over or released the key — in which case the caller MUST roll back and
+    /// refuse to spawn a duplicate turn.
+    ///
+    /// # What taking the default costs
+    ///
+    /// The default returns `Ok(true)` without updating stored state, leaving
+    /// claims permanently committed at claim time; a process crash between
+    /// claiming the key and saving the initial task row then orphans the key
+    /// until its full 24-hour TTL expires. Every bundled store overrides this
+    /// method, and a wrapper forwarding to another store must forward it too.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying store update fails.
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = (key, task_id);
+        Box::pin(async { Ok(true) })
     }
 
     /// Reads who holds `key`, without claiming it: `None` when it is free.

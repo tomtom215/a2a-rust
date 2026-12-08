@@ -212,6 +212,16 @@ async fn a_key_is_read_from_the_wrapped_store() {
         .unwrap();
     assert_eq!(
         store.idempotency_holder("k").await.unwrap(),
+        Some(IdempotencyHolder::new(MessageId::new("m-1"), TaskId::new("t-1")).with_pending(true))
+    );
+    assert!(
+        store
+            .commit_idempotency_key("k", &TaskId::new("t-1"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.idempotency_holder("k").await.unwrap(),
         Some(IdempotencyHolder::new(
             MessageId::new("m-1"),
             TaskId::new("t-1")

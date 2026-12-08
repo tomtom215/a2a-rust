@@ -197,7 +197,9 @@ impl LeaseStore for SqliteLeaseStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
         Box::pin(async move {
             let fence = self.grant_fence().await?;
-            let mut tx = self.pool.begin().await.map_err(|e| failed("grant", &e))?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| failed("grant", &e))?;
             let generation: i64 = sqlx::query_scalar(NEXT_GENERATION_SQL)
                 .fetch_one(&mut *tx)
                 .await

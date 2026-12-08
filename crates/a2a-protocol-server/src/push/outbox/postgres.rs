@@ -39,7 +39,7 @@ use schema::SCHEMA;
 pub struct PostgresPushOutbox {
     pub(super) pool: PgPool,
     body: Body,
-    metrics: Arc<dyn Metrics>,
+    pub(super) metrics: Arc<dyn Metrics>,
     quota: Option<super::OutboxQuota>,
 }
 
@@ -150,12 +150,13 @@ impl PostgresPushOutbox {
             row.get("delivery_id"),
         );
         let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-        // A body that does not open (moved from another row, or
-        // sealed under a key this store does not hold) is left
-        // leased and said so, rather than failing the claim: one bad
-        // row must not stop every other delivery.
+        let seq: i64 = row.get("seq");
         let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
             Ok(event) => event,
+            Err(super::body::DecodeError::Poison(err)) => {
+                self.quarantine(seq, &task_id, &err.to_string()).await;
+                return None;
+            }
             Err(_err) => {
                 trace_warn!(
                     task_id = %task_id,
@@ -166,7 +167,7 @@ impl PostgresPushOutbox {
             }
         };
         Some(ClaimedDelivery {
-            seq: row.get("seq"),
+            seq,
             attempts: u32::try_from(row.get::<i32, _>("attempts")).unwrap_or(0),
             age: Duration::try_from_secs_f64(row.get::<f64, _>("age_secs")).unwrap_or_default(),
             delivery: NewDelivery {
@@ -392,12 +393,14 @@ impl PushOutbox for PostgresPushOutbox {
                      WHERE seq IN (
                         SELECT seq FROM a2a_push_outbox o
                         WHERE o.due_at <= now() AND o.armed
+                          AND o.dead_lettered_at IS NULL
                           AND (o.lease_until IS NULL OR o.lease_until <= now())
                           AND NOT EXISTS (
                             SELECT 1 FROM a2a_push_outbox e
                             WHERE e.tenant = o.tenant
                               AND e.caller IS NOT DISTINCT FROM o.caller
                               AND e.task_id = o.task_id AND e.config_id = o.config_id
+                              AND e.dead_lettered_at IS NULL
                               AND e.seq < o.seq)
                         ORDER BY o.seq LIMIT $3
                         FOR UPDATE SKIP LOCKED)
@@ -466,7 +469,10 @@ impl PushOutbox for PostgresPushOutbox {
     fn pending(&self) -> OutboxFuture<'_, usize> {
         Box::pin(async move {
             let n: i64 = pg_retry::retry(self.metrics.as_ref(), || {
-                sqlx::query_scalar("SELECT COUNT(*) FROM a2a_push_outbox").fetch_one(&self.pool)
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM a2a_push_outbox WHERE dead_lettered_at IS NULL",
+                )
+                .fetch_one(&self.pool)
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;

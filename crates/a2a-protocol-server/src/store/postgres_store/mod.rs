@@ -66,6 +66,8 @@ pub struct PostgresTaskStore {
     /// Announcing and listening for event-log appends, when opted into. See
     /// [`with_log_notifications`](PostgresTaskStore::with_log_notifications).
     log: Option<std::sync::Arc<super::log_notify::LogNotify>>,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl PostgresTaskStore {
@@ -79,6 +81,14 @@ impl PostgresTaskStore {
     #[must_use]
     pub const fn with_max_page_size(mut self, max: u32) -> Self {
         self.max_page_size = max;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -182,6 +192,7 @@ impl PostgresTaskStore {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -247,8 +258,9 @@ impl PostgresTaskStore {
                 // The other half of pg migration 4. It must exist here too, or a
                 // store built by `from_pool` refuses every keyed send.
                 idempotency::CREATE_TABLE_SQL,
-                // The other half of pg migration 10 (X4-13).
+                // The other half of pg migration 10 (X4-13) and 11 (F-015).
                 idempotency::ADD_FINGERPRINT_SQL,
+                idempotency::ADD_PENDING_UNTIL_SQL,
                 // The other half of pg migration 5. After `tasks`, because it
                 // carries a foreign key to it.
                 event_log::CREATE_TABLE_SQL,
@@ -282,6 +294,7 @@ impl PostgresTaskStore {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -394,6 +407,7 @@ mod tests {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         };
         assert_eq!(
             store.database(),
