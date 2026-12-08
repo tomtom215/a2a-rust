@@ -174,7 +174,7 @@ impl A2aClient {
     }
 
     /// Whether the agent is known to honour an idempotency key
-    /// (`a2a_protocol_types::idempotency`): its card advertised the
+    /// (`a2a_protocol_extensions::idempotency`): its card advertised the
     /// extension ([`ClientBuilder::from_card`]), or the builder was told so
     /// with
     /// [`ClientBuilder::with_peer_honouring_idempotency`](crate::builder::ClientBuilder::with_peer_honouring_idempotency).

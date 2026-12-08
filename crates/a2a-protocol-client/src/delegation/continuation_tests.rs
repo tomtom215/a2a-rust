@@ -66,7 +66,7 @@ impl Transport for Scripted {
                 return Err(ClientError::Protocol(A2aError::with_data(
                     ErrorCode::InternalError,
                     "halted: oncall",
-                    a2a_protocol_types::halt::halted_detail(),
+                    a2a_protocol_extensions::halt::halted_detail(),
                 )));
             }
             let (tx, rx) = tokio::sync::mpsc::channel(16);
@@ -262,7 +262,7 @@ fn reporting(state: TaskState, handed_back: bool, spent: u64) -> StreamResponse 
     let StreamResponse::StatusUpdate(mut update) = status(state, handed_back) else {
         unreachable!()
     };
-    let report = a2a_protocol_types::budget::BudgetStatus::new(
+    let report = a2a_protocol_extensions::budget::BudgetStatus::new(
         None,
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::from([("tokens".to_owned(), spent)]),
@@ -277,7 +277,7 @@ fn reporting(state: TaskState, handed_back: bool, spent: u64) -> StreamResponse 
 /// charged the last turn's 20 only.
 #[tokio::test(start_paused = true)]
 async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let parent = BudgetHandle::start(
         &Budget::new()
             .with_time(Duration::from_secs(60))
@@ -305,7 +305,7 @@ async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
     ))
     .await;
     assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
-    let carried = a2a_protocol_types::budget::Budget::read(
+    let carried = a2a_protocol_extensions::budget::Budget::read(
         &serde_json::from_value(message_of(&sends[1]).clone()).unwrap(),
     )
     .unwrap()
@@ -330,7 +330,7 @@ async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
 /// lost its report was granted another 100.
 #[tokio::test(start_paused = true)]
 async fn an_unreported_turn_is_not_granted_its_meter_again() {
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let parent = BudgetHandle::start(&Budget::new().with_meter("tokens", 1000).unwrap());
     let grant = parent
         .grant(&Budget::new().with_meter("tokens", 100).unwrap())
@@ -344,7 +344,7 @@ async fn an_unreported_turn_is_not_granted_its_meter_again() {
     ))
     .await;
     assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
-    let carried = a2a_protocol_types::budget::Budget::read(
+    let carried = a2a_protocol_extensions::budget::Budget::read(
         &serde_json::from_value(message_of(&sends[1]).clone()).unwrap(),
     )
     .unwrap()
@@ -362,7 +362,7 @@ async fn an_unreported_turn_is_not_granted_its_meter_again() {
 /// grant: every turn ends by the grant's one deadline.
 #[tokio::test(start_paused = true)]
 async fn no_continuation_reaches_past_the_grant() {
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let parent = BudgetHandle::start(&Budget::new().with_time(Duration::from_secs(60)));
     let grant = parent
         .grant(&Budget::new().with_time(Duration::from_secs(60)))
@@ -399,7 +399,7 @@ async fn no_continuation_reaches_past_the_grant() {
 /// would refuse a budget with no time left.
 #[tokio::test(start_paused = true)]
 async fn no_continuation_is_sent_after_the_grant_runs_out() {
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let parent = BudgetHandle::start(&Budget::new().with_time(Duration::from_secs(60)));
     let grant = parent
         .grant(&Budget::new().with_time(Duration::from_secs(2)))

@@ -64,7 +64,7 @@ pub trait ServerInterceptor: Send + Sync + 'static {
     /// changes nothing. Once it returns `Ok` the cancel is the handler's and
     /// cannot be undone ([`AgentExecutor::cancel`](crate::AgentExecutor::cancel)
     /// runs after the token fired). Wrap the error in
-    /// [`refused_before_work`](a2a_protocol_types::acceptance::refused_before_work)
+    /// [`refused_before_work`](a2a_protocol_extensions::acceptance::refused_before_work)
     /// so the caller can tell the refusal from a failure after acceptance.
     /// The handler sets no deadline on this hook: one that waits holds only
     /// its own request, until its caller gives up. Shutdown, halt, lease

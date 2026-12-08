@@ -290,8 +290,8 @@ requirement = "Deployers of emotion recognition or biometric categorisation syst
 sdk = "The provenance marking of AIA-50-2 can carry the 'artificially generated' fact on a message or artifact."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-types/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
-  "crates/a2a-protocol-types/src/provenance/tests.rs::artifacts_carry_it_too",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::artifacts_carry_it_too",
 ]
 gap = "The disclosure is to the persons exposed or shown the content, through an interface the SDK never renders."
 
@@ -306,14 +306,14 @@ code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
   "crates/a2a-protocol-server/src/audit/interceptor.rs::AuditInterceptor",
   "crates/a2a-protocol-server/src/audit/task_store.rs::AuditedTaskStore",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::with_audit",
 ]
 tests = [
   "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/tests/audit_trail.rs::each_tenant_gets_its_own_chain",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
   "crates/a2a-protocol-server/src/audit/tests.rs::concurrent_appends_to_one_chain_never_fork_it",
 ]
 evidence = ["docs/adr/0015-audit-trail.md", "docs/adr/0012-event-log-and-resumption.md"]
@@ -342,7 +342,7 @@ requirement = "For high-risk AI systems referred to in point 1(a) of Annex III (
 sdk = "The audit trail (AIA-12-1) records each call and run with its time, caller and outcome, and each admitted approval with its approver; `AuditRecord::detail` carries kind-specific fields an executor adds, so a reference database or a matched input's digest can be recorded in the same chain."
 status = "integrator"
 code = [
-  "crates/a2a-protocol-types/src/audit/record.rs::AuditRecord",
+  "crates/a2a-protocol-extensions/src/audit/record.rs::AuditRecord",
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
 ]
 tests = [
@@ -592,7 +592,7 @@ tests = [
   "crates/a2a-protocol-server/src/audit/tests.rs::purge_deletes_only_what_is_past_the_floor_and_the_rest_still_verifies",
   "crates/a2a-protocol-server/src/audit/tests/holds.rs::a_legal_hold_stops_purge_until_released",
   "crates/a2a-protocol-server/src/audit/tests.rs::six_months_is_the_longest_six_calendar_months",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_signed_anchor_lets_a_purged_chain_verify",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_signed_anchor_lets_a_purged_chain_verify",
 ]
 evidence = ["docs/adr/0015-audit-trail.md", "docs/adr/0011-task-retention.md"]
 [[control]]
@@ -615,15 +615,15 @@ requirement = "Synthetic audio, image, video or text outputs are marked in a mac
 sdk = "The provenance extension: `mark_ai_generated` marks a message or artifact as AI-generated, naming the generator, in metadata under a declared extension URI; `sign_content` signs the whole content with ES256 or EdDSA, marker included, so the marker cannot be stripped without breaking the signature; `verify_content` checks it against a JWK Set. Signed content survives a round trip through a server, and file bytes (a C2PA manifest inside them included) pass through unchanged."
 status = "partial"
 code = [
-  "crates/a2a-protocol-types/src/provenance.rs::mark_ai_generated",
-  "crates/a2a-protocol-types/src/provenance.rs::provenance_of",
-  "crates/a2a-protocol-types/src/provenance.rs::Provenance",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::sign_content",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/provenance.rs::mark_ai_generated",
+  "crates/a2a-protocol-extensions/src/provenance.rs::provenance_of",
+  "crates/a2a-protocol-extensions/src/provenance.rs::Provenance",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::sign_content",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
 ]
 tests = [
-  "crates/a2a-protocol-types/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
   "crates/a2a-protocol-server/tests/content_provenance_e2e.rs::bytes_pass_through_untouched_and_a_signed_artifact_still_verifies",
 ]
 gap = "The agent must call the marker; the SDK cannot tell generated content from any other. The marker is in A2A metadata, so it does not travel with a file once saved: marking inside the content itself (a watermark, a C2PA manifest) is the generator's. It is an a2a-rust extension (`https://a2a-rust.com/extensions/provenance/v1`), not part of A2A v1.0: another implementation carries it as metadata without reading it, and content it extended with fields these types do not model does not verify after a round trip through them."
@@ -832,17 +832,17 @@ sdk = "Agent cards can be signed and verified (ES256 or EdDSA, against a key or 
 status = "partial"
 code = [
   "crates/a2a-protocol-types/src/signing.rs::verify_agent_card",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/store/encrypted/mod.rs::EncryptedTaskStore",
 ]
 tests = [
   "crates/a2a-protocol-types/src/signing.rs::verify_rejects_tampered_card",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::a_value_moved_within_its_task_is_refused",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
   "crates/a2a-protocol-server/tests/executor_event_fields.rs::an_executor_event_missing_a_required_field_is_refused",
 ]
 gap = "Each is opt-in: the server never signs the card it serves, content signing and its verification are the agents', sealing needs the `encryption` feature and the audit chain needs `with_audit`. The sealed store does not detect messages or artifacts reordered or removed, parts dropped from the end of one, or a store rolled back to an earlier record. A failed open or a broken chain is returned as an error to whoever asked; nothing alerts on it. The integrity of the product's own programs and configuration is the integrator's."
@@ -1195,11 +1195,11 @@ sdk = "What is stored is what was sent: with the `encryption` feature a stored p
 status = "partial"
 code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
 ]
 tests = [
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
   "crates/a2a-protocol-server/src/audit/tests.rs::appends_form_a_verifiable_chain_per_tenant",
 ]
 gap = "No operation corrects a stored task. The protocol has no method that edits a message or an artifact; a terminal state is final in every shipped store; an operator can write a corrected task through `TaskStore::save` in the same state, but the task's event log keeps the events as first written (`the_log_survives_a_snapshot_rewrite`), so the inaccurate copy survives there until the task is deleted. Audit records cannot be changed without breaking the chain, so they are supplemented, not rectified. Whether data are accurate is the controller's judgement."
@@ -1214,8 +1214,8 @@ status = "partial"
 code = [
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::isolate_tasks_by_caller",
   "crates/a2a-protocol-server/src/store/encrypted/mod.rs::EncryptedTaskStore",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/rate_limit/mod.rs::RateLimitInterceptor",
 ]
 tests = [
@@ -1224,9 +1224,9 @@ tests = [
   "crates/a2a-protocol-server/tests/tenant_store_tests.rs::tenant_task_store_isolation",
   "crates/a2a-protocol-server/tests/credential_rotation.rs::a_bearer_token_is_rotated_and_revoked_while_serving",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_deleted_record_is_a_gap",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_deleted_record_is_a_gap",
   "crates/a2a-protocol-server/tests/dispatch_rest_coverage.rs::oversized_body_is_refused_before_reading_and_names_the_size",
   "crates/a2a-protocol-server/tests/rate_limit_wire.rs::a_throttled_rest_call_is_429_with_retry_after",
 ]
@@ -1242,7 +1242,7 @@ status = "partial"
 code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::verify",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/audit/privacy/log.rs::AuditLog::erase_subject",
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::place_hold",
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::release_hold",
@@ -1462,9 +1462,9 @@ requirement = "A personal data breach (a breach of security leading to the destr
 sdk = "Evidence for detecting and documenting one: the audit chain, verified with `log.verify` or offline with `a2a audit verify`, names the first record edited, deleted or reordered, and a tail cut past a signed checkpoint; refused calls are recorded with their outcome. Toward Art. 34(3)(a), `EncryptedTaskStore` and `AuditLog::with_privacy` leave content and the people records name unintelligible without the keys (GDPR-32-1a)."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_deleted_record_is_a_gap",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_deleted_record_is_a_gap",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
   "tools/a2a-cli/tests/offline.rs::an_exported_chain_verifies_and_an_edited_one_names_where_it_breaks",
   "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
 ]
@@ -1548,7 +1548,7 @@ sdk = "TLS on every client transport and on the server's HTTP, WebSocket and gRP
 status = "partial"
 tests = [
   "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::a_signed_message_verifies_under_either_algorithm",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::a_signed_message_verifies_under_either_algorithm",
   "crates/a2a-protocol-server/tests/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
   "crates/a2a-protocol-server/tests/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_https",
   "crates/a2a-protocol-server/tests/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_wss",
@@ -1573,7 +1573,7 @@ tests = [
   "crates/a2a-protocol-client/tests/delegation_budget_tests.rs::a_grandchilds_deadline_is_inside_its_parents",
   "crates/a2a-protocol-client/tests/delegation_budget_tests.rs::the_parent_is_charged_what_the_child_spent",
   "crates/a2a-protocol-server/src/handler/budget/tests.rs::the_callers_deadline_ends_the_turn_before_the_servers_timeout",
-  "crates/a2a-protocol-types/src/budget/handle/tests.rs::ten_children_cannot_each_be_given_the_whole",
+  "crates/a2a-protocol-extensions/src/budget/handle/tests.rs::ten_children_cannot_each_be_given_the_whole",
 ]
 gap = "Leases are opt-in on both sides: a child on an agent that grants none, or sent without one, runs on after its parent crashes. A peer that does not implement the budget extension ignores the budget, a meter's unit means only what the agents agree, and a child that under-reports its spend is refunded more than it should be."
 

@@ -16,12 +16,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_protocol_extensions::budget::ChildGrant;
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, DelegationRecord};
+use a2a_protocol_extensions::idempotency;
+use a2a_protocol_extensions::lease::Lease;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::MessageSendParams;
-use a2a_protocol_types::budget::ChildGrant;
-use a2a_protocol_types::delegation_journal::{DelegationJournal, DelegationRecord};
-use a2a_protocol_types::idempotency;
-use a2a_protocol_types::lease::Lease;
-use a2a_protocol_types::lineage::Lineage;
 
 use super::renewal::Renewal;
 use super::{Delegation, HandOffPolicy, ResumePolicy, journal};
@@ -347,7 +347,7 @@ impl Delegation {
     /// renewing it every third of `ttl` until this handle settles, is
     /// cancelled, is detached or is dropped (see the [module docs](super)).
     /// The agent must grant leases (its card declares
-    /// `a2a_protocol_types::lease::LEASE_EXTENSION_URI`); one that does not
+    /// `a2a_protocol_extensions::lease::LEASE_EXTENSION_URI`); one that does not
     /// ignores the grant, and the child runs as with [`start`](Self::start).
     ///
     /// # Errors

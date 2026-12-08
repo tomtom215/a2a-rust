@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_server::audit::record::{AuditRecord, kind, verify_chain};
 use a2a_protocol_server::audit::{AuditLog, AuditStore, InMemoryAuditStore};
 use a2a_protocol_server::dispatch::RestDispatcher;
@@ -20,7 +21,6 @@ use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{
     BearerTokenAuthInterceptor, EventEmitter, RequestHandlerBuilder, agent_executor,
 };
-use a2a_protocol_types::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::task::TaskState;
@@ -349,7 +349,7 @@ impl AuditStore for Down {
     }
     fn put_checkpoint<'a>(
         &'a self,
-        _: &'a a2a_protocol_types::audit::Checkpoint,
+        _: &'a a2a_protocol_extensions::audit::Checkpoint,
     ) -> a2a_protocol_server::audit::BoxFuture<'a, a2a_protocol_types::error::A2aResult<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -358,7 +358,7 @@ impl AuditStore for Down {
         _: &'a str,
     ) -> a2a_protocol_server::audit::BoxFuture<
         'a,
-        a2a_protocol_types::error::A2aResult<Vec<a2a_protocol_types::audit::Checkpoint>>,
+        a2a_protocol_types::error::A2aResult<Vec<a2a_protocol_extensions::audit::Checkpoint>>,
     > {
         Box::pin(async { Ok(Vec::new()) })
     }

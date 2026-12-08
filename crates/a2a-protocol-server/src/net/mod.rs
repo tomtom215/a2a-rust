@@ -36,5 +36,5 @@ pub mod client;
 pub mod plain;
 pub mod proxy;
 pub mod resolver;
-#[cfg(any(feature = "tls-rustls", feature = "otlp"))]
+#[cfg(feature = "tls-rustls")]
 pub use a2a_protocol_net::roots;

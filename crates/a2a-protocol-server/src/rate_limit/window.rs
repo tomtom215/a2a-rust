@@ -45,7 +45,7 @@ impl RateLimitInterceptor {
             .as_secs();
         let remaining = Self::seconds_to_window_end(self.config.window_secs, now_secs);
         // Refused before the request reached the handler: nothing was done.
-        a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+        a2a_protocol_extensions::acceptance::refused_before_work(A2aError::rate_limited(
             message,
             Duration::from_secs(remaining),
         ))

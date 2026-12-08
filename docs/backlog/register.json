@@ -347,7 +347,7 @@
    "docs/audits/0.16.0-release/findings.json",
    "ROADMAP.md",
    "docs/audits/2026-11-12-adversarial-review/findings.json",
-   "crates/a2a-protocol-server/src/otel/telemetry/counting.rs"
+   "crates/a2a-protocol-telemetry/src/counting.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -1471,7 +1471,7 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/exporters.rs",
+    "path": "crates/a2a-protocol-telemetry/src/exporters.rs",
     "anchor": "Target::rustls_config"
    },
    {
@@ -1552,7 +1552,7 @@
     "anchor": "trustworthy_url"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/prometheus.rs",
+    "path": "crates/a2a-protocol-telemetry/src/prometheus.rs",
     "anchor": "start"
    }
   ],
@@ -1768,11 +1768,11 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/config.rs",
+    "path": "crates/a2a-protocol-telemetry/src/config.rs",
     "anchor": "Notes"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/notice_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/notice_tests.rs",
     "anchor": "every_unusable_value_is_noted_with_what_was_used_instead"
    }
   ],
@@ -1784,7 +1784,7 @@
   "closed_by": {
    "commit": "4fd80d01",
    "test": {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/notice_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/notice_tests.rs",
     "name": "an_exporter_this_crate_lacks_is_noted_and_the_build_goes_on"
    }
   },
@@ -1892,7 +1892,7 @@
    "docs/audits/0.16.0-release/findings.json",
    "docs/audits/2026-11-01-triage/c.json",
    "ROADMAP.md",
-   "crates/a2a-protocol-server/src/otel/telemetry/config.rs"
+   "crates/a2a-protocol-telemetry/src/config.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -2764,7 +2764,7 @@
    },
    {
     "path": "crates/a2a-protocol-sdk/Cargo.toml",
-    "anchor": "default = [\"tls-rustls\", \"tracing\", \"otel\", \"otlp\", \"webhook\"]"
+    "anchor": "default = [\"tls-rustls\", \"tracing\", \"otel\", \"webhook\"]"
    }
   ],
   "sources": [
@@ -6736,7 +6736,7 @@
     "anchor": "otlp = ["
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/mod.rs",
+    "path": "crates/a2a-protocol-telemetry/src/lib.rs",
     "anchor": "Telemetry"
    },
    {
@@ -6935,16 +6935,16 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/builder/resource.rs",
+    "path": "crates/a2a-protocol-telemetry/src/builder/resource.rs",
     "anchor": "TelemetryBuilder::sdk_resource"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/config_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/config_tests.rs",
     "anchor": "OTEL_EXPORTER_OTLP_PROTOCOL"
    },
    {
     "path": "crates/a2a-protocol-server/Cargo.toml",
-    "anchor": "otel-prometheus = [\"otlp\", \"dep:opentelemetry-prometheus\", \"dep:prometheus\"]"
+    "anchor": "otel-prometheus = [\"otlp\", \"a2a-protocol-telemetry/prometheus\"]"
    },
    {
     "path": "crates/a2a-protocol-server/tests/telemetry_export/main.rs",

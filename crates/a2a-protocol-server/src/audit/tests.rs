@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use a2a_protocol_types::audit::{
+use a2a_protocol_extensions::audit::{
     AuditRecord, Checkpoint, CheckpointSigner, SigningAlg, kind, verify_chain,
 };
 use a2a_protocol_types::error::A2aResult;

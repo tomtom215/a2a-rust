@@ -7,20 +7,19 @@
 resolver = "3"
 members = [
     "crates/a2a-protocol-types",
+    "crates/a2a-protocol-extensions",
     "crates/a2a-protocol-net",
+    "crates/a2a-protocol-telemetry",
     "crates/a2a-protocol-client",
     "crates/a2a-protocol-server",
     "crates/a2a-protocol-sdk",
     "crates/a2a-protocol-discovery",
     "examples/harness",
     "examples/hello-agent",
-    "examples/deploy-agent",
     "examples/echo-agent",
     "examples/agent-team",
     "examples/multi-lang-team",
     "examples/rig-agent",
-    "examples/genai-agent",
-    "examples/incident-response",
     "examples/mcp-agent",
     "examples/tool-loop-agent",
     "examples/live-model",
@@ -33,6 +32,14 @@ members = [
     "tck",
     "tck/sut",
     "tools/a2a-cli",
+]
+# Standalone examples kept outside the root workspace so their extra deps
+# (`genai` -> `serde_json/preserve_order`, `tikv-jemalloc-sys` -> `make`) do
+# not unify into workspace builds or benchmarks.
+exclude = [
+    "examples/deploy-agent",
+    "examples/genai-agent",
+    "examples/incident-response",
 ]
 
 [workspace.package]

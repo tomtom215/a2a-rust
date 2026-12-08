@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use a2a_protocol_client::delegation::{Delegation, Outcome, ResumePolicy};
-use a2a_protocol_types::delegation_journal::DelegationJournal;
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 
 use super::harness::*;
 

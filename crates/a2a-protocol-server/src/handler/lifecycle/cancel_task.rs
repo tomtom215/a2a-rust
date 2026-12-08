@@ -201,7 +201,7 @@ impl RequestHandler {
                         updated.status = crate::handler::cancel_cause::canceled_status(
                             &updated.id,
                             &updated.context_id,
-                            a2a_protocol_types::cancel_cause::CancelCause::CancelRequested,
+                            a2a_protocol_extensions::cancel_cause::CancelCause::CancelRequested,
                         );
                         // The re-read above narrows the window; this closes it. The store
                         // refuses to move a terminal task (`store::terminal`), so a task

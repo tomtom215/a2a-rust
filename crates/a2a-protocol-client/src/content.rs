@@ -141,13 +141,13 @@ impl ContentKeys {
     }
 
     #[cfg(feature = "signing")]
-    fn check<C: a2a_protocol_types::provenance::Content + Clone>(
+    fn check<C: a2a_protocol_extensions::provenance::Content + Clone>(
         &self,
         content: &C,
         what: &str,
         required: bool,
     ) -> ClientResult<()> {
-        use a2a_protocol_types::provenance::{provenance_of, verify_content};
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
 
         use crate::error::ClientError;
         let Some(keys) = &self.keys else {

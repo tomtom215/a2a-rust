@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_server::approval::{ApprovalGate, REVIEW_FOR_HEADER};
 use a2a_protocol_server::auth::caller_id;
 use a2a_protocol_server::tool_loop::{
@@ -29,7 +30,6 @@ use a2a_protocol_server::tool_loop::{
 use a2a_protocol_server::{
     BearerTokenAuthInterceptor, RequestHandler, RequestHandlerBuilder, SendMessageResult,
 };
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;

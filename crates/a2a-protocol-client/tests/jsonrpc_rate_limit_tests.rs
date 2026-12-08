@@ -14,7 +14,7 @@
 //!
 //! A send that is not idempotent is resent only when the refusal also
 //! carries this SDK's mark of a refusal before any work
-//! (`a2a_protocol_types::acceptance`), as this SDK's server's rate limiter
+//! (`a2a_protocol_extensions::acceptance`), as this SDK's server's rate limiter
 //! sends it: a `RetryInfo` alone says "try later", not "nothing was done"
 //! (2026-11-28 review).
 
@@ -58,7 +58,7 @@ fn refusal(id: serde_json::Value, retry_delay: Option<&str>, marked: bool) -> St
         }));
     }
     if marked {
-        details.push(a2a_protocol_types::acceptance::not_accepted_detail());
+        details.push(a2a_protocol_extensions::acceptance::not_accepted_detail());
     }
     if !details.is_empty() {
         error["data"] = serde_json::Value::Array(details);

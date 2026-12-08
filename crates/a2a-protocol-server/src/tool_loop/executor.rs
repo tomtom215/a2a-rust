@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::approval::ApprovalRequest;
+use a2a_protocol_extensions::approval::ApprovalRequest;
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
@@ -46,7 +46,7 @@ const DRAFT_CHANNEL_CAPACITY: usize = 64;
 /// refused as an invalid request.
 ///
 /// A run that ends without an answer fails the task with the failure-class
-/// extension (`a2a_protocol_types::failure`): `transient` when the model
+/// extension (`a2a_protocol_extensions::failure`): `transient` when the model
 /// provider may come back (HTTP 429, 502, 503 or 504, a timeout, no
 /// connection), `internal` for any other provider failure or a tool that
 /// returned [`ToolError::Fatal`], `budget-exhausted` when the model was

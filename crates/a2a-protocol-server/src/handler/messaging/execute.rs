@@ -15,9 +15,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::turn_slots::TurnSlots;
+use a2a_protocol_extensions::failure::{FailureClass, error_class};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, error_class};
 use a2a_protocol_types::task::{TaskId, TaskStatus};
 use tokio::task::JoinHandle;
 

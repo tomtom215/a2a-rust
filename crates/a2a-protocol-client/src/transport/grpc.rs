@@ -621,7 +621,7 @@ impl GrpcTransport {
             ),
             status,
         );
-        if a2a_protocol_types::halt::is_halted(&halted) {
+        if a2a_protocol_extensions::halt::is_halted(&halted) {
             return ClientError::Protocol(halted);
         }
         if let Some(refused) = marked_refusal(status) {
@@ -1101,7 +1101,7 @@ async fn grpc_stream_reader_task<S>(
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 /// A `RESOURCE_EXHAUSTED` (`429`) or `UNAVAILABLE` (`503`) that carries this
-/// SDK's mark of a refusal before any work ([`a2a_protocol_types::acceptance`]):
+/// SDK's mark of a refusal before any work ([`a2a_protocol_extensions::acceptance`]):
 /// the same HTTP-equivalent status an unmarked one gets, so a caller matching
 /// on it is unaffected, with the mark in `body` as the HTTP+JSON binding
 /// carries it (an AIP-193 error), where `proves_not_accepted` reads it; `None`
@@ -1115,7 +1115,7 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
         ),
         status,
     );
-    if !a2a_protocol_types::acceptance::is_not_accepted(&err) {
+    if !a2a_protocol_extensions::acceptance::is_not_accepted(&err) {
         return None;
     }
     let delay = status
@@ -1130,7 +1130,7 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
     let body = serde_json::json!({ "error": {
         "code": code,
         "message": status.message(),
-        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
     } });
     Some(ClientError::UnexpectedStatus {
         status: code,

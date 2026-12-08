@@ -9,7 +9,7 @@
 //! and any previously stored task snapshot so that the executor has all the
 //! information it needs to process a request.
 
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
 use tokio_util::sync::CancellationToken;
@@ -81,7 +81,7 @@ pub struct RequestContext {
     pub(crate) approval: Option<crate::approval::VerifiedApproval>,
 
     /// See [`budget`](Self::budget).
-    pub(crate) budget: Option<a2a_protocol_types::budget::BudgetHandle>,
+    pub(crate) budget: Option<a2a_protocol_extensions::budget::BudgetHandle>,
 
     /// See [`lineage`](Self::lineage).
     pub(crate) lineage: Lineage,
@@ -234,22 +234,22 @@ impl RequestContext {
     /// The caller's budget for this turn (ADR 0023), its account started
     /// when the send was admitted; `None` when the message carried none.
     ///
-    /// [`remaining_time`](a2a_protocol_types::budget::BudgetHandle::remaining_time)
-    /// and [`remaining`](a2a_protocol_types::budget::BudgetHandle::remaining)
+    /// [`remaining_time`](a2a_protocol_extensions::budget::BudgetHandle::remaining_time)
+    /// and [`remaining`](a2a_protocol_extensions::budget::BudgetHandle::remaining)
     /// say how much more the turn may spend;
-    /// [`charge`](a2a_protocol_types::budget::BudgetHandle::charge) records
-    /// spend; [`grant`](a2a_protocol_types::budget::BudgetHandle::grant)
+    /// [`charge`](a2a_protocol_extensions::budget::BudgetHandle::charge) records
+    /// spend; [`grant`](a2a_protocol_extensions::budget::BudgetHandle::grant)
     /// carves a delegated child's budget out of it. The handler holds the
     /// turn to the deadline itself; meters are the executor's to charge.
     #[must_use]
-    pub const fn budget(&self) -> Option<&a2a_protocol_types::budget::BudgetHandle> {
+    pub const fn budget(&self) -> Option<&a2a_protocol_extensions::budget::BudgetHandle> {
         self.budget.as_ref()
     }
 
     /// Sets the turn's budget, as the handler does for a message that
     /// carries one; for an executor driven directly, as in a test.
     #[must_use]
-    pub fn with_budget(mut self, budget: a2a_protocol_types::budget::BudgetHandle) -> Self {
+    pub fn with_budget(mut self, budget: a2a_protocol_extensions::budget::BudgetHandle) -> Self {
         self.budget = Some(budget);
         self
     }
@@ -273,7 +273,7 @@ impl RequestContext {
     /// # Errors
     ///
     /// Invalid params when this turn is at
-    /// [`MAX_LINEAGE_DEPTH`](a2a_protocol_types::lineage::MAX_LINEAGE_DEPTH):
+    /// [`MAX_LINEAGE_DEPTH`](a2a_protocol_extensions::lineage::MAX_LINEAGE_DEPTH):
     /// the job may delegate no deeper.
     pub fn child_lineage(&self) -> a2a_protocol_types::error::A2aResult<Lineage> {
         self.lineage.child(self.task_id.0.clone())

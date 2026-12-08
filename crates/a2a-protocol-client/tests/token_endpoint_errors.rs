@@ -15,8 +15,8 @@ use std::time::Duration;
 use a2a_protocol_client::error::ClientError;
 use a2a_protocol_client::token_provider::discover_token_endpoint;
 use a2a_protocol_client::{OAuth2ClientCredentials, TokenProvider};
+use a2a_protocol_extensions::failure::{FailureClass, error_class};
 use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::failure::{FailureClass, error_class};
 
 /// A loopback port nothing listens on: bound, then released.
 async fn closed_port() -> u16 {

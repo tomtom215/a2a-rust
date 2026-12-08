@@ -108,11 +108,11 @@ impl A2aClient {
     /// A send whose connection drops after the request is on the wire is not
     /// retried by default, because re-sending it could start a second task.
     /// Attach a key with
-    /// [`a2a_protocol_types::idempotency::set_key`] and the retry becomes
+    /// [`a2a_protocol_extensions::idempotency::set_key`] and the retry becomes
     /// safe *against a peer that honours it*: the server returns the task the
     /// first attempt created instead of starting a second. Servers advertise
     /// support as
-    /// [`IDEMPOTENCY_EXTENSION_URI`](a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+    /// [`IDEMPOTENCY_EXTENSION_URI`](a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
     /// on their agent card, and the client requires that evidence before it
     /// will retry a keyed send — a peer that never advertised it may simply
     /// ignore the key and run the send twice. `ClientBuilder::from_card`

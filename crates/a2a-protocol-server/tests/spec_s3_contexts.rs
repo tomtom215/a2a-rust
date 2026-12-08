@@ -272,7 +272,7 @@ async fn context_id_without_task_id_starts_new_task_in_context() {
 
 fn keyed(id: &str, key: &str) -> MessageSendParams {
     let mut params = send(id, "work", Some("ctx-1"), None);
-    a2a_protocol_types::idempotency::set_key(&mut params.message, key).expect("valid key");
+    a2a_protocol_extensions::idempotency::set_key(&mut params.message, key).expect("valid key");
     params
 }
 

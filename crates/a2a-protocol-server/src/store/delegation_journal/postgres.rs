@@ -16,7 +16,7 @@
 //! message text and no credentials, so it needs no at-rest encryption beyond
 //! the database's own.
 
-use a2a_protocol_types::delegation_journal::{DelegationJournal, DelegationRecord};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, DelegationRecord};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::PgPool;
 

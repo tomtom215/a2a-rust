@@ -12,9 +12,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_types::agent_card::AgentCard;
 use a2a_protocol_types::extensions::AgentExtension;
-use a2a_protocol_types::idempotency;
 
 use crate::error::ServerResult;
 use crate::executor::AgentExecutor;
@@ -370,7 +370,7 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub fn with_content_signer(
         mut self,
-        signer: a2a_protocol_types::provenance::ContentSigner,
+        signer: a2a_protocol_extensions::provenance::ContentSigner,
     ) -> Self {
         self.outbound = crate::provenance::Outbound::signing(signer);
         self
@@ -558,7 +558,7 @@ impl RequestHandlerBuilder {
     /// (ADR 0020; the lease extension, which the agent card then declares).
     ///
     /// A send whose message carries a grant
-    /// ([`Lease::attach`](a2a_protocol_types::lease::Lease::attach)) has it
+    /// ([`Lease::attach`](a2a_protocol_extensions::lease::Lease::attach)) has it
     /// stored here; a `GetTask` that activates the extension renews it, on
     /// any handler sharing the store; a task whose deadline passes is
     /// stopped as a [`halt`](RequestHandler::halt) stops it. Use
@@ -1371,19 +1371,21 @@ impl RequestHandlerBuilder {
             }
             if self.lease_store.is_some() {
                 wanted.push(
-                    AgentExtension::new(a2a_protocol_types::lease::LEASE_EXTENSION_URI.to_owned())
-                        .with_description(
-                            "A delegated task is stopped when its parent stops renewing \
+                    AgentExtension::new(
+                        a2a_protocol_extensions::lease::LEASE_EXTENSION_URI.to_owned(),
+                    )
+                    .with_description(
+                        "A delegated task is stopped when its parent stops renewing \
                          its lease; a GetTask activating this extension renews it."
-                                .to_owned(),
-                        )
-                        .with_required(false),
+                            .to_owned(),
+                    )
+                    .with_required(false),
                 );
             }
             if self.approval_gate.is_some() {
                 wanted.push(
                     AgentExtension::new(
-                        a2a_protocol_types::approval::APPROVAL_EXTENSION_URI.to_owned(),
+                        a2a_protocol_extensions::approval::APPROVAL_EXTENSION_URI.to_owned(),
                     )
                     .with_description(
                         "An agent asks before it acts; the answer is bound to the \
@@ -1396,7 +1398,7 @@ impl RequestHandlerBuilder {
             if self.steering.is_some() {
                 wanted.push(
                     AgentExtension::new(
-                        a2a_protocol_types::steering::STEERING_EXTENSION_URI.to_owned(),
+                        a2a_protocol_extensions::steering::STEERING_EXTENSION_URI.to_owned(),
                     )
                     .with_description(
                         "A message to a running task, naming it and this extension, is \
@@ -2379,7 +2381,7 @@ mod tests {
     /// extension reads the prose as before.
     #[test]
     fn the_failure_extension_is_advertised_and_never_required() {
-        use a2a_protocol_types::failure::FAILURE_EXTENSION_URI;
+        use a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI;
 
         let card = a2a_protocol_types::agent_card::AgentCard::new(
             "t",
@@ -2417,8 +2419,8 @@ mod tests {
     /// rule idempotency follows.
     #[test]
     fn an_operators_own_failure_declaration_is_left_alone() {
+        use a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI;
         use a2a_protocol_types::extensions::AgentExtension;
-        use a2a_protocol_types::failure::FAILURE_EXTENSION_URI;
 
         let mut card = a2a_protocol_types::agent_card::AgentCard::new(
             "t",
@@ -2492,7 +2494,7 @@ mod tests {
 
         let msg = err.to_string();
         assert!(
-            msg.contains(a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
+            msg.contains(a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
             "the error must name the extension to declare: {msg}"
         );
         assert!(
@@ -2511,9 +2513,9 @@ mod tests {
         let mut card = unsigned_card();
         card.capabilities.extensions = Some(vec![
             AgentExtension::new(idempotency::IDEMPOTENCY_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::budget::BUDGET_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::lineage::LINEAGE_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::budget::BUDGET_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::lineage::LINEAGE_EXTENSION_URI),
         ]);
         card.signatures = Some(vec![a_signature()]);
 
@@ -2555,7 +2557,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|e| e
                     .iter()
-                    .any(|x| x.uri == a2a_protocol_types::failure::FAILURE_EXTENSION_URI)),
+                    .any(|x| x.uri == a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI)),
             "the failure extension must still be advertised"
         );
     }

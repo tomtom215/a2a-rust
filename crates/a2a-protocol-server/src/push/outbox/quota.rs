@@ -234,7 +234,7 @@ fn refusal(message: String, reason: &str) -> A2aError {
         serde_json::json!({
             "@type": "type.googleapis.com/google.rpc.ErrorInfo",
             "reason": reason,
-            "domain": a2a_protocol_types::halt::A2A_RUST_ERROR_DOMAIN,
+            "domain": a2a_protocol_extensions::halt::A2A_RUST_ERROR_DOMAIN,
         }),
     )
 }

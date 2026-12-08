@@ -13,9 +13,9 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::steering::{Delivery, Receipt};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;
-use a2a_protocol_types::steering::{Delivery, Receipt};
 use a2a_protocol_types::task::{Task, TaskId, TaskState};
 
 use super::super::{CancellationEntry, ExecutorTurn, RequestHandler};
@@ -57,7 +57,7 @@ impl RequestHandler {
     pub(super) fn asks_to_steer(&self, message: &Message) -> bool {
         self.steering.is_some()
             && message.task_id.is_some()
-            && a2a_protocol_types::steering::declares_extension(message)
+            && a2a_protocol_extensions::steering::declares_extension(message)
     }
 
     /// Delivers `params.message` to the turn running its task, if one does:

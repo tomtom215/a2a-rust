@@ -10,12 +10,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use a2a_protocol_types::budget::{
+use a2a_protocol_extensions::budget::{
     BUDGET_EXTENSION_URI, BUDGET_METADATA_KEY, Budget, BudgetHandle, BudgetStatus,
 };
+use a2a_protocol_extensions::failure::{FailureClass, class_of};
 use a2a_protocol_types::error::{A2aError, ErrorCode};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, class_of};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -208,7 +208,7 @@ fn the_card_declares_the_extension() {
     assert_eq!(budget.required, Some(false), "never required");
     let lineage = declared
         .iter()
-        .find(|e| e.uri == a2a_protocol_types::lineage::LINEAGE_EXTENSION_URI)
+        .find(|e| e.uri == a2a_protocol_extensions::lineage::LINEAGE_EXTENSION_URI)
         .expect("the lineage extension is declared too (ADR 0034)");
     assert_eq!(lineage.required, Some(false), "never required");
 }

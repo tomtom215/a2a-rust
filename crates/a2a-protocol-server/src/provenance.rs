@@ -6,7 +6,7 @@
 //! With a signer configured
 //! ([`RequestHandlerBuilder::with_content_signer`](crate::RequestHandlerBuilder::with_content_signer),
 //! feature `signing`), every artifact, status message and direct reply the
-//! server sends is signed (`a2a_protocol_types::provenance`) over exactly
+//! server sends is signed (`a2a_protocol_extensions::provenance`) over exactly
 //! what is sent: the events of a stream, a push, and the tasks and messages
 //! `SendMessage`, `GetTask`, `ListTasks` and `CancelTask` return.
 //!
@@ -34,7 +34,7 @@ use a2a_protocol_types::task::Task;
 #[derive(Clone, Default)]
 pub struct Outbound {
     #[cfg(feature = "signing")]
-    signer: Option<std::sync::Arc<a2a_protocol_types::provenance::ContentSigner>>,
+    signer: Option<std::sync::Arc<a2a_protocol_extensions::provenance::ContentSigner>>,
 }
 
 impl std::fmt::Debug for Outbound {
@@ -48,7 +48,7 @@ impl std::fmt::Debug for Outbound {
 impl Outbound {
     /// Signing with `signer`.
     #[cfg(feature = "signing")]
-    pub fn signing(signer: a2a_protocol_types::provenance::ContentSigner) -> Self {
+    pub fn signing(signer: a2a_protocol_extensions::provenance::ContentSigner) -> Self {
         Self {
             signer: Some(std::sync::Arc::new(signer)),
         }
@@ -134,8 +134,11 @@ impl Outbound {
     }
 
     #[cfg(feature = "signing")]
-    fn sign<C: a2a_protocol_types::provenance::Content>(&self, content: &mut C) -> A2aResult<()> {
-        use a2a_protocol_types::provenance::{provenance_of, sign_content};
+    fn sign<C: a2a_protocol_extensions::provenance::Content>(
+        &self,
+        content: &mut C,
+    ) -> A2aResult<()> {
+        use a2a_protocol_extensions::provenance::{provenance_of, sign_content};
         let Some(signer) = &self.signer else {
             return Ok(());
         };
@@ -198,8 +201,8 @@ impl Inbound {
     /// key not in the set), or it is unsigned and signatures are required.
     #[cfg(feature = "signing")]
     pub fn check(&self, message: &Message) -> A2aResult<crate::request_context::ContentCheck> {
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
         use a2a_protocol_types::error::A2aError;
-        use a2a_protocol_types::provenance::{provenance_of, verify_content};
 
         use crate::request_context::ContentCheck;
         let Some(keys) = &self.keys else {

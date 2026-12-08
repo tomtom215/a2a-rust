@@ -16,13 +16,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::{
     AgentExecutor, EventEmitter, EventQueueWriter, RequestContext, RequestHandler,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -187,7 +187,7 @@ async fn a_class_carried_on_the_error_wins_over_the_code() {
         A2aError::with_data(
             a2a_protocol_types::error::ErrorCode::InternalError,
             "downstream timed out",
-            serde_json::json!({ a2a_protocol_types::failure::FAILURE_METADATA_KEY: "transient" }),
+            serde_json::json!({ a2a_protocol_extensions::failure::FAILURE_METADATA_KEY: "transient" }),
         )
     }))
     .without_agent_card()

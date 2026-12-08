@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::budget::Budget;
+use a2a_protocol_extensions::budget::Budget;
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, SendMessageConfiguration};

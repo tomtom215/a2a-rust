@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use a2a_protocol_types::audit::{
+use a2a_protocol_extensions::audit::{
     AuditRecord, ChainReport, Checkpoint, CheckpointSigner, TrustedKey, verify_chain,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};

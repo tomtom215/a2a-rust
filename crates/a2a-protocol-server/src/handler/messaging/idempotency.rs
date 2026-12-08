@@ -6,14 +6,14 @@
 //! The send path's half of client-supplied idempotency keys.
 //!
 //! The wire shape and the key rules live in
-//! [`a2a_protocol_types::idempotency`]; the atomic claim lives on
+//! [`a2a_protocol_extensions::idempotency`]; the atomic claim lives on
 //! [`TaskStore`](crate::store::TaskStore). This module is what connects them
 //! to a send.
 
-use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::idempotency::{
+use a2a_protocol_extensions::idempotency::{
     IDEMPOTENCY_EXTENSION_URI, IDEMPOTENCY_METADATA_KEY, key_of,
 };
+use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::message::{Message, MessageId};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
@@ -99,7 +99,7 @@ impl RequestHandler {
     ///   store binds what a key was claimed for
     ///   ([`binds_request_content`](crate::store::TaskStore::binds_request_content)).
     /// * [`ServerError::Protocol`], `UnsupportedOperation` with the typed
-    ///   detail [`keys_unsupported`](a2a_protocol_types::idempotency::keys_unsupported),
+    ///   detail [`keys_unsupported`](a2a_protocol_extensions::idempotency::keys_unsupported),
     ///   when the configured store cannot honour keys. Ignoring the key instead would give the caller
     ///   silent at-least-once delivery, which is the outcome presenting a key
     ///   is meant to rule out.
@@ -158,7 +158,7 @@ impl RequestHandler {
             // Typed, so a client that added the key itself can send again
             // without it: nothing was claimed or run (COR-06).
             return Err(ServerError::Protocol(
-                a2a_protocol_types::idempotency::keys_unsupported(format!(
+                a2a_protocol_extensions::idempotency::keys_unsupported(format!(
                     "this server's task store cannot honour `{IDEMPOTENCY_METADATA_KEY}`, so the \
                      send was refused rather than executed without deduplication; the agent card \
                      does not advertise `{IDEMPOTENCY_EXTENSION_URI}`"

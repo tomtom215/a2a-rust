@@ -292,7 +292,7 @@ impl a2a_protocol_server::ServerInterceptor for Renewals {
             && ctx
                 .extensions()
                 .iter()
-                .any(|e| e == a2a_protocol_types::lease::LEASE_EXTENSION_URI)
+                .any(|e| e == a2a_protocol_extensions::lease::LEASE_EXTENSION_URI)
         {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }

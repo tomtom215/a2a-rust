@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A gRPC refusal keeps this SDK's mark of a refusal before any work
-//! (`a2a_protocol_types::acceptance`) through the client's mapping, and one
+//! (`a2a_protocol_extensions::acceptance`) through the client's mapping, and one
 //! without the mark proves nothing (2026-11-28 review).
 
 use prost::Message as _;
@@ -23,7 +23,7 @@ fn refusal(code: tonic::Code, marked: bool) -> tonic::Status {
     }
     let mut carried = tonic_types::pb::Status::decode(status.details()).unwrap_or_default();
     let mark = a2a_protocol_types::proto::convert::json_to_struct(
-        a2a_protocol_types::acceptance::not_accepted_detail(),
+        a2a_protocol_extensions::acceptance::not_accepted_detail(),
     )
     .expect("the mark is a Struct");
     carried

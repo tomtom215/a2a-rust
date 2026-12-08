@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions, Outcome};
 use a2a_protocol_client::{A2aClient, ClientBuilder};
+use a2a_protocol_extensions::idempotency::{self, IDEMPOTENCY_EXTENSION_URI};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
@@ -22,7 +23,6 @@ use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::{AgentExecutor, Dispatcher, EventEmitter, RequestContext};
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::idempotency::{self, IDEMPOTENCY_EXTENSION_URI};
 use a2a_protocol_types::{Message, MessageSendParams, Part, TaskState};
 
 const GUARD: Duration = Duration::from_secs(20);

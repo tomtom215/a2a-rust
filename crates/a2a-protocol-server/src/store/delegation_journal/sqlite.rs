@@ -9,7 +9,7 @@
 //! The same table and the same statements as the PostgreSQL journal, so a
 //! supervisor that outgrows one host moves its rows with a plain copy.
 
-use a2a_protocol_types::delegation_journal::{DelegationJournal, DelegationRecord};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, DelegationRecord};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;
 

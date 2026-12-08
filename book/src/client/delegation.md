@@ -37,7 +37,7 @@ use std::sync::Arc;
 use a2a_protocol_client::ClientBuilder;
 use a2a_protocol_client::delegation::{Delegation, Outcome};
 use a2a_protocol_types::{Message, MessageSendParams, Part};
-use a2a_protocol_types::failure::FailureClass;
+use a2a_protocol_extensions::failure::FailureClass;
 # async fn run(parent_cancelled: impl std::future::Future<Output = ()>)
 #     -> Result<(), Box<dyn std::error::Error>> {
 
@@ -150,7 +150,7 @@ delegation ends.
 ```rust,no_run
 use std::sync::Arc;
 use a2a_protocol_client::{A2aClient, delegation::{Delegation, DelegationOptions}};
-use a2a_protocol_types::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
 use a2a_protocol_types::{Message, MessageSendParams, Part};
 # async fn run(client: Arc<A2aClient>) -> Result<(), Box<dyn std::error::Error>> {
 let journal: Arc<dyn DelegationJournal> = Arc::new(InMemoryDelegationJournal::new());
@@ -289,7 +289,7 @@ no two of them could be asked for together. `DelegationOptions` holds them:
 use std::sync::Arc;
 use std::time::Duration;
 use a2a_protocol_client::{A2aClient, delegation::{Delegation, DelegationOptions}};
-use a2a_protocol_types::delegation_journal::DelegationJournal;
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 use a2a_protocol_types::MessageSendParams;
 # async fn run(
 #     client: Arc<A2aClient>,
@@ -413,7 +413,7 @@ when it did not. When it is `Some`, it is the turn's account: what is left,
 ```rust,no_run
 use std::sync::Arc;
 use a2a_protocol_client::{A2aClient, delegation::Delegation};
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
 use a2a_protocol_types::{Message, MessageSendParams, Part};
 # async fn run(budget: &BudgetHandle, worker: Arc<A2aClient>)
 #     -> Result<(), Box<dyn std::error::Error>> {

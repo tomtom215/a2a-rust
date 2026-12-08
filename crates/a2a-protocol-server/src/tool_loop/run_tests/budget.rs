@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use a2a_protocol_types::budget::{Budget, BudgetHandle, Exhausted, TOKENS_METER};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle, Exhausted, TOKENS_METER};
 
 use super::*;
 use crate::tool_loop::model::TokenUsage;

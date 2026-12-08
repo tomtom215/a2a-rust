@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{AuditRecord, digest_of, kind};
+use a2a_protocol_extensions::audit::{AuditRecord, digest_of, kind};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, MessageId};

@@ -12,6 +12,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use a2a_protocol_extensions::provenance::{
+    ContentSigner, provenance_of, sign_content, verify_content,
+};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{RequestHandler, SendMessageResult};
 use a2a_protocol_server::push::PushSender;
@@ -25,7 +28,6 @@ use a2a_protocol_types::params::{
     CancelTaskParams, ListTasksParams, MessageSendParams, SendMessageConfiguration, TaskIdParams,
     TaskQueryParams,
 };
-use a2a_protocol_types::provenance::{ContentSigner, provenance_of, sign_content, verify_content};
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::signing::Jwks;

@@ -15,7 +15,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use a2a_protocol_types::audit::kind;
+use a2a_protocol_extensions::audit::kind;
 use a2a_protocol_types::error::A2aError;
 
 use super::*;

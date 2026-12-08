@@ -315,7 +315,7 @@ impl ClientBuilder {
         // second task.
         let peer_honours_idempotency = card.capabilities.extensions.as_ref().is_some_and(|exts| {
             exts.iter()
-                .any(|e| e.uri == a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+                .any(|e| e.uri == a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
         });
 
         Ok(Self {
@@ -920,7 +920,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Verifies the provenance signature (`a2a_protocol_types::provenance`)
+    /// Verifies the provenance signature (`a2a_protocol_extensions::provenance`)
     /// of every artifact and agent message received from the agent against
     /// `keys` (ADR 0027): in stream events, and in what `send_message`,
     /// `get_task`, `list_tasks` and `cancel_task` return. Content whose
@@ -1394,7 +1394,8 @@ mod tests {
 
     #[test]
     fn a_card_advertising_the_idempotency_extension_marks_the_peer_as_honouring_keys() {
-        let card = card_advertising(&[a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI]);
+        let card =
+            card_advertising(&[a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI]);
 
         assert!(
             peer_honours(&card),

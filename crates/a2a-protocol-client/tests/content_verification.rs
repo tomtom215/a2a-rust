@@ -10,10 +10,10 @@
 mod common;
 
 use a2a_protocol_client::{ClientBuilder, ClientError};
+use a2a_protocol_extensions::provenance::{ContentSigner, sign_content};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::params::TaskQueryParams;
-use a2a_protocol_types::provenance::{ContentSigner, sign_content};
 use a2a_protocol_types::signing::Jwks;
 use common::{LAST_CHUNK, SSE_HEAD, chunk, jsonrpc_status_frame, params, serve, write};
 

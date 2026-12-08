@@ -18,6 +18,7 @@ dependencies = [
 name = "a2a-protocol-client"
 version = "0.17.0"
 dependencies = [
+ "a2a-protocol-extensions",
  "a2a-protocol-types",
  "base64 0.23.1",
  "bytes",
@@ -36,6 +37,17 @@ dependencies = [
  "tower-service",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "a2a-protocol-extensions"
+version = "0.17.0"
+dependencies = [
+ "a2a-protocol-types",
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -64,6 +76,7 @@ dependencies = [
 name = "a2a-protocol-server"
 version = "0.17.0"
 dependencies = [
+ "a2a-protocol-extensions",
  "a2a-protocol-net",
  "a2a-protocol-types",
  "base64 0.23.1",

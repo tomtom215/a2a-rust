@@ -417,36 +417,6 @@ impl Task {
         self.artifacts.iter().flatten().find_map(Artifact::text)
     }
 
-    /// Why this task failed, when the agent classified it.
-    ///
-    /// Reads the class off the status message, so a caller can branch on a
-    /// value rather than on prose:
-    ///
-    /// ```rust
-    /// # use a2a_protocol_types::failure::{FailureClass, set_class};
-    /// # use a2a_protocol_types::message::Message;
-    /// # use a2a_protocol_types::task::{ContextId, Task, TaskState, TaskStatus};
-    /// # let mut status = TaskStatus::new(TaskState::Failed);
-    /// # let mut note = Message::agent_text("m1", "rate limited upstream");
-    /// # set_class(&mut note, FailureClass::Transient);
-    /// # status.message = Some(note);
-    /// # let task = Task::new("t1", ContextId::new("c1"), status);
-    /// match task.failure_class() {
-    ///     Some(c) if c.is_retryable() => { /* back off and try again */ }
-    ///     Some(c) if c.needs_human()  => { /* escalate, do not retry */ }
-    ///     _ => { /* give up, or inspect `task.status.message` */ }
-    /// }
-    /// # assert_eq!(task.failure_class(), Some(FailureClass::Transient));
-    /// ```
-    ///
-    /// `None` means the agent classified nothing — an older peer, or one
-    /// that does not implement the extension. It does not mean the task
-    /// succeeded; [`status`](Self::status) says that.
-    #[must_use]
-    pub fn failure_class(&self) -> Option<crate::failure::FailureClass> {
-        crate::failure::class_of(self.status.message.as_ref()?)
-    }
-
     /// Returns the text of every text [`Part`](crate::message::Part) across
     /// every artifact, in order.
     ///
@@ -472,52 +442,6 @@ mod tests {
             artifacts: None,
             metadata: None,
         }
-    }
-
-    /// `failure_class` reads the class off the status message, and this
-    /// crate's own suite never exercised it: the assertions live in the
-    /// server crate's `failure_class_tests.rs` and in a doctest, and the
-    /// mutation gate runs neither — nextest does not run doctests, and a
-    /// per-crate mutant is graded only by its own crate's tests. Replacing
-    /// the body with `None` therefore survived.
-    #[test]
-    fn failure_class_reads_the_class_off_the_status_message() {
-        use crate::failure::{FailureClass, set_class};
-        use crate::message::Message;
-
-        let mut task = make_task();
-        assert_eq!(
-            task.failure_class(),
-            None,
-            "a task with no status message has no class to read"
-        );
-
-        let mut msg = Message::agent_text("m-1", "upstream timed out");
-        assert_eq!(
-            Task {
-                status: TaskStatus {
-                    state: TaskState::Failed,
-                    message: Some(msg.clone()),
-                    timestamp: None,
-                },
-                ..make_task()
-            }
-            .failure_class(),
-            None,
-            "a message carrying no class is unclassified, not a default"
-        );
-
-        set_class(&mut msg, FailureClass::Transient);
-        task.status = TaskStatus {
-            state: TaskState::Failed,
-            message: Some(msg),
-            timestamp: None,
-        };
-        assert_eq!(task.failure_class(), Some(FailureClass::Transient));
-        assert!(
-            task.failure_class().expect("classified").is_retryable(),
-            "Transient is the class a caller retries on"
-        );
     }
 
     #[test]

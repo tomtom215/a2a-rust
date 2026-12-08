@@ -180,7 +180,7 @@ async fn seed_cancelled_tokens(handler: &RequestHandler, n: usize) -> Vec<TaskId
                 token,
                 created_at: Instant::now(),
                 tenant: String::new(),
-                lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+                lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
             },
         );
         ids.push(id);
@@ -1974,7 +1974,7 @@ async fn a_live_token_alone_refuses_a_resend() {
             token: tokio_util::sync::CancellationToken::new(),
             created_at: Instant::now(),
             tenant: String::new(),
-            lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+            lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
 
@@ -2016,7 +2016,7 @@ async fn a_cancelled_token_alone_does_not_refuse_a_resend() {
             token,
             created_at: Instant::now(),
             tenant: String::new(),
-            lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+            lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
 
@@ -2113,7 +2113,7 @@ async fn seed_aged_token(handler: &RequestHandler, id: &str) -> TaskId {
                 .checked_sub(std::time::Duration::from_secs(2))
                 .expect("two seconds ago is representable on any booted host"),
             tenant: String::new(),
-            lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+            lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
     id
@@ -2187,7 +2187,7 @@ fn second_send_blocked_iff_token_live() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: Instant::now(),
         tenant: String::new(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
         second_send_blocked(&live),
@@ -2201,7 +2201,7 @@ fn second_send_blocked_iff_token_live() {
         token,
         created_at: Instant::now(),
         tenant: String::new(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
         !second_send_blocked(&cancelled),
@@ -2252,7 +2252,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
         !token_still_evictable(&fresh, now, max_age),
@@ -2265,7 +2265,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     cancelled.token.cancel();
     assert!(token_still_evictable(&cancelled, now, max_age));
@@ -2281,7 +2281,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin(""),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     let later = now
         .checked_add(max_age)
@@ -3234,7 +3234,7 @@ async fn a_send_dropped_while_waiting_leaves_the_running_turn_cancelable() {
 async fn a_send_dropped_mid_commit_releases_its_idempotency_key() {
     let (store, handler) = gated_handler(std::time::Duration::ZERO);
     let mut params = make_params(Some("ctx-key-drop"));
-    a2a_protocol_types::idempotency::set_key(
+    a2a_protocol_extensions::idempotency::set_key(
         &mut params.message,
         "retry-key-0001-0123456789abcdef",
     )

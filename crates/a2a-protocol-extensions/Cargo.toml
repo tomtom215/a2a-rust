@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-protocol-extensions"
+version     = "0.17.0"
+description = "Agent2Agent (A2A) protocol — optional a2a-rust.com control-plane extensions (idempotency, leases, budgets, halts, lineage, steering, provenance, approvals, audit)"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-protocol-extensions"
+keywords               = ["a2a", "agent2agent", "extensions", "protocol", "agents"]
+categories             = ["api-bindings"]
+
+[features]
+default = []
+## Enable JWS signing & digest helpers for approval actions and content provenance.
+signing = ["a2a-protocol-types/signing", "dep:base64", "dep:ring"]
+## Tamper-evident audit records: the record schema, SHA-256 hash chains,
+## ES256/Ed25519-signed checkpoints and chain verification (ADR 0015).
+audit = ["signing"]
+
+[dependencies]
+a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
+base64             = { version = "0.23", optional = true }
+ring               = { version = "0.17.12", optional = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dev-dependencies]
+base64 = "0.23"
+ring   = "0.17.12"

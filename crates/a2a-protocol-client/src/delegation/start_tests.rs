@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
-use a2a_protocol_types::delegation_journal::{
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::delegation_journal::{
     DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -197,7 +197,7 @@ fn status(status: u16, retry_after: Option<Duration>) -> ClientError {
 fn marked(status: u16, retry_after: Option<Duration>) -> ClientError {
     let body = serde_json::json!({ "error": {
         "code": status,
-        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
     } });
     ClientError::UnexpectedStatus {
         status,
@@ -294,7 +294,7 @@ async fn refusals_made_before_processing_return_the_grant() {
     let delayed = start_failing(|| marked(503, Some(Duration::from_secs(1))), Settle::Accept).await;
     assert_refused(&delayed);
     let rate_limited = || {
-        a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+        a2a_protocol_extensions::acceptance::refused_before_work(A2aError::rate_limited(
             "slow down",
             Duration::from_secs(1),
         ))
@@ -317,8 +317,11 @@ async fn under_local_only_a_peers_marked_refusal_keeps_the_grant() {
     let peer: [fn() -> ClientError; 4] = [
         || marked(429, None),
         || marked(503, Some(Duration::from_secs(1))),
-        || a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
-        || a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
+        || {
+            a2a_protocol_extensions::acceptance::refused_before_work(A2aError::internal("busy"))
+                .into()
+        },
+        || a2a_protocol_extensions::idempotency::keys_unsupported("no keys").into(),
     ];
     for make in peer {
         assert_ambiguous(&start_failing_under(make, Settle::Accept, local).await);

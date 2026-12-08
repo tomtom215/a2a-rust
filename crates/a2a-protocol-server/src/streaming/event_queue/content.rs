@@ -64,8 +64,8 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
 /// Refuses content whose provenance key (`a2a-rust.com/provenance`) holds
 /// something that is not provenance: a server that signs what it serves
 /// (ADR 0027) could sign it on no read, so the task would be unreadable.
-fn check_provenance<C: a2a_protocol_types::provenance::Content>(content: &C) -> A2aResult<()> {
-    a2a_protocol_types::provenance::provenance_of(content).map(drop)
+fn check_provenance<C: a2a_protocol_extensions::provenance::Content>(content: &C) -> A2aResult<()> {
+    a2a_protocol_extensions::provenance::provenance_of(content).map(drop)
 }
 
 /// Refuses `event` when it holds what the gRPC binding cannot carry (spec §4:

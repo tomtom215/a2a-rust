@@ -5,10 +5,10 @@
 //! its output limit (audit M-1): the adopter's walk-through had both
 //! `COMPLETED`, the second with no mark that the text was a prefix.
 
+use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _};
 use a2a_protocol_server::tool_loop::{
     ANSWER_ARTIFACT_ID, FINISH_REASON_METADATA_KEY, ModelError, ModelTurn,
 };
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::task::TaskState;
 use serde_json::json;
 

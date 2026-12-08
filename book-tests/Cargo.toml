@@ -25,6 +25,7 @@ a2a-protocol-sdk = { path = "../crates/a2a-protocol-sdk", features = [
     "encryption",
     "grpc",
     "grpc-tls",
+    "otlp",
     "signing",
     "sqlite",
     "websocket",
@@ -69,7 +70,8 @@ a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = [
     "skills",
     "websocket",
 ] }
-a2a-protocol-types  = { path = "../crates/a2a-protocol-types" }
+a2a-protocol-types      = { path = "../crates/a2a-protocol-types" }
+a2a-protocol-extensions = { path = "../crates/a2a-protocol-extensions", features = ["signing", "audit"] }
 # The local-discovery page: compiled here so its blocks need not be `ignore`d.
 a2a-protocol-discovery = { path = "../crates/a2a-protocol-discovery" }
 

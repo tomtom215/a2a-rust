@@ -396,7 +396,7 @@ fn only_the_typed_detail_is_a_halt() {
     let halted = ClientError::Protocol(A2aError::with_data(
         ErrorCode::InternalError,
         "halted: oncall",
-        a2a_protocol_types::halt::halted_detail(),
+        a2a_protocol_extensions::halt::halted_detail(),
     ));
     assert!(halted.is_halted());
     for not_a_halt in [

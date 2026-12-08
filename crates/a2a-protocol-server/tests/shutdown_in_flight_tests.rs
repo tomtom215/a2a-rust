@@ -193,8 +193,8 @@ async fn assert_ended_by_shutdown(handler: &RequestHandler, id: &str) {
     assert_eq!(task.status.state, TaskState::Failed);
     let note = task.status.message.expect("the failure says why");
     assert_eq!(
-        a2a_protocol_types::failure::class_of(&note),
-        Some(a2a_protocol_types::failure::FailureClass::Transient)
+        a2a_protocol_extensions::failure::class_of(&note),
+        Some(a2a_protocol_extensions::failure::FailureClass::Transient)
     );
     let text = format!("{:?}", note.parts);
     assert!(text.contains("shut down"), "{text}");
@@ -320,7 +320,7 @@ async fn a_send_after_shutdown_began_is_refused_to_be_sent_again() {
         assert!(wire.is_unavailable(), "{wire:?}");
         assert_eq!(wire.retry_after(), Some(Duration::from_secs(1)), "{wire:?}");
         assert!(
-            a2a_protocol_types::acceptance::is_not_accepted(&wire),
+            a2a_protocol_extensions::acceptance::is_not_accepted(&wire),
             "not marked as refused before work: {wire:?}"
         );
     }

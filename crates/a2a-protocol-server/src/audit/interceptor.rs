@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, Outcome, TraceRef, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, Outcome, TraceRef, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;

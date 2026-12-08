@@ -267,7 +267,7 @@ pub(crate) struct CancellationEntry {
     /// [`halt`](RequestHandler::halt) of one tenant finds its tasks.
     pub(crate) tenant: String,
     /// The turn's lineage (ADR 0034), so a halt of one job finds its tasks.
-    pub(crate) lineage: a2a_protocol_types::lineage::Lineage,
+    pub(crate) lineage: a2a_protocol_extensions::lineage::Lineage,
 }
 
 impl RequestHandler {

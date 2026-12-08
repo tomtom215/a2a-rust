@@ -330,7 +330,7 @@ async fn a_store_refusal_after_the_hook_is_not_passed_on_as_not_accepted() {
         panic!("the write failed: {answer:?}")
     };
     assert!(
-        !a2a_protocol_types::acceptance::is_not_accepted(&error.to_a2a_error()),
+        !a2a_protocol_extensions::acceptance::is_not_accepted(&error.to_a2a_error()),
         "{error:?}"
     );
     assert_eq!(stored(&rig).await, TaskState::Working);

@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_server::audit::record::{AuditRecord, digest_of, kind};
 use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, HMAC_KEY_LEN, InMemoryAuditStore};
 use a2a_protocol_server::dispatch::RestDispatcher;
@@ -21,7 +22,6 @@ use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher};
 use a2a_protocol_server::{
     BearerTokenAuthInterceptor, EventEmitter, RequestHandlerBuilder, agent_executor,
 };
-use a2a_protocol_types::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::task::TaskState;
 use http_body_util::{BodyExt, Full};

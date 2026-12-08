@@ -7,6 +7,7 @@
 //! task is failed, and the caller is answered with the outbox's refusal.
 
 use super::*;
+use a2a_protocol_extensions::TaskFailureExt as _;
 
 #[tokio::test]
 async fn under_durable_production_a_blocking_event_no_room_could_hold_fails_the_task() {
@@ -46,7 +47,7 @@ async fn under_durable_production_a_blocking_event_no_room_could_hold_fails_the_
     );
     assert_eq!(
         stored.failure_class(),
-        Some(a2a_protocol_types::failure::FailureClass::BudgetExhausted),
+        Some(a2a_protocol_extensions::failure::FailureClass::BudgetExhausted),
         "waiting will not help: not transient"
     );
     let text = format!("{:?}", stored.status.message);

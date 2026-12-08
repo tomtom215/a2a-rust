@@ -434,7 +434,7 @@ async fn an_in_memory_sqlite_task_store_is_not_taken_for_a_shared_one() {
                 ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
                     .unwrap();
             let signer =
-                a2a_protocol_types::provenance::ContentSigner::ed25519("k", pkcs8.as_ref())
+                a2a_protocol_extensions::provenance::ContentSigner::ed25519("k", pkcs8.as_ref())
                     .unwrap();
             b.with_content_signer(signer)
                 .build()

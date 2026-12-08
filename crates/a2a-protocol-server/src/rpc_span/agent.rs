@@ -312,14 +312,14 @@ impl OutputRecorder {
 }
 
 /// The `error.type` of a turn that ended `Failed`: the failure class the
-/// status message carries (`a2a_protocol_types::failure`) — `internal`,
+/// status message carries (`a2a_protocol_extensions::failure`) — `internal`,
 /// `invalid-request`, `transient`, `policy-refusal` or `budget-exhausted`,
 /// the class an executor timeout is given — and `internal` for a status that
 /// classifies nothing, as that module reads one. A bounded list, as the
 /// `GenAI` conventions ask ("another low-cardinality error identifier").
 #[cfg(feature = "tracing")]
 fn failure_type(status: &a2a_protocol_types::task::TaskStatus) -> &'static str {
-    use a2a_protocol_types::failure::{FailureClass, class_of};
+    use a2a_protocol_extensions::failure::{FailureClass, class_of};
     status
         .message
         .as_ref()

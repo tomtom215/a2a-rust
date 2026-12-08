@@ -3506,11 +3506,11 @@
    "severity": null,
    "impl_evidence": [
     "crates/a2a-protocol-server/src/agent_card/lint.rs card_warnings",
-    "crates/a2a-protocol-types/src/approval.rs APPROVAL_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/failure.rs FAILURE_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/idempotency.rs IDEMPOTENCY_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/lease.rs LEASE_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/provenance.rs PROVENANCE_EXTENSION_URI"
+    "crates/a2a-protocol-extensions/src/approval.rs APPROVAL_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/failure.rs FAILURE_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/idempotency.rs IDEMPOTENCY_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/lease.rs LEASE_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/provenance.rs PROVENANCE_EXTENSION_URI"
    ],
    "test_evidence": [
     "crates/a2a-protocol-server/src/agent_card/lint_tests.rs an_extension_uri_without_a_version_is_reported"
@@ -3530,23 +3530,23 @@
    "severity": null,
    "impl_evidence": [
     "RELEASING.md \"If this release changes an extension or a binding\"",
-    "crates/a2a-protocol-types/src/approval.rs APPROVAL_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/failure.rs FAILURE_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/idempotency.rs IDEMPOTENCY_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/lease.rs LEASE_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/provenance.rs PROVENANCE_EXTENSION_URI",
-    "crates/a2a-protocol-types/src/budget.rs BUDGET_EXTENSION_URI",
-    "crates/a2a-protocol-types/tests/golden/uri_contracts/"
+    "crates/a2a-protocol-extensions/src/approval.rs APPROVAL_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/failure.rs FAILURE_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/idempotency.rs IDEMPOTENCY_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/lease.rs LEASE_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/provenance.rs PROVENANCE_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/src/budget.rs BUDGET_EXTENSION_URI",
+    "crates/a2a-protocol-extensions/tests/golden/uri_contracts/"
    ],
    "test_evidence": [
-    "crates/a2a-protocol-types/tests/uri_contracts.rs failure_extension_contract",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs provenance_extension_contract",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs the_signature_contract_is_what_the_code_signs",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs idempotency_extension_contract",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs lease_extension_contract",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs approval_extension_contract",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs the_digest_format_is_what_the_code_writes",
-    "crates/a2a-protocol-types/tests/uri_contracts.rs budget_extension_contract"
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs failure_extension_contract",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs provenance_extension_contract",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs the_signature_contract_is_what_the_code_signs",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs idempotency_extension_contract",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs lease_extension_contract",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs approval_extension_contract",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs the_digest_format_is_what_the_code_writes",
+    "crates/a2a-protocol-extensions/tests/uri_contracts.rs budget_extension_contract"
    ],
    "notes": "Process requirement on extension authors. Re-examined 2026-10-18, reclassified from NOT_APPLICABLE to APPLICATION: a release-process obligation carried by RELEASING.md's checklist. Re-examined 2026-10-20, APPLICATION -> TESTED, binds agent-application -> spec-authors: the SDK is itself the author of five extensions (failure, provenance, idempotency, lease, approval; the earlier note listed four), so the obligation is its own, as the entries for the binding it authors (spec lines 479, 1194, 1279, 3214, 3216) already treat theirs. uri_contracts pins each URI to a snapshot of its wire contract (metadata key, field and variant names read from the Deserialize impls, a fully populated sample of each value, tokens and their meaning); a contract change under an unchanged URI fails, as does a bumped URI with the old snapshot. Shown failing 2026-10-20 on a renamed token, an added optional field and a bumped URI. Whether a change is breaking stays a person's call (RELEASING.md): the test makes the question unavoidable, not the answer automatic.",
    "auditor": "C",

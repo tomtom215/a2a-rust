@@ -8,7 +8,7 @@
 use super::DPO;
 use super::*;
 use crate::audit::store::{Appended, BoxFuture, NamedAppend, SubjectKey, sid_marker};
-use a2a_protocol_types::audit::Checkpoint;
+use a2a_protocol_extensions::audit::Checkpoint;
 
 /// What every store keeping subject keys must do.
 async fn subject_key_contract(store: &dyn AuditStore) {

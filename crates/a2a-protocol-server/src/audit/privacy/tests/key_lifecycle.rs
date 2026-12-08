@@ -23,7 +23,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use a2a_protocol_types::audit::Checkpoint;
+use a2a_protocol_extensions::audit::Checkpoint;
 use tokio::sync::Notify;
 
 use super::*;

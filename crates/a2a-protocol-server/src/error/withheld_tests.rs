@@ -49,7 +49,7 @@ fn only_an_internal_error_is_withheld() {
 /// nothing else in `data` does; an executor's failure keeps no mark.
 #[test]
 fn the_mark_of_a_refusal_before_work_is_kept_and_nothing_else() {
-    use a2a_protocol_types::acceptance::{is_not_accepted, refused_before_work};
+    use a2a_protocol_extensions::acceptance::{is_not_accepted, refused_before_work};
     let mut refused = refused_before_work(A2aError::with_data(
         ErrorCode::InternalError,
         format!("limit for {SECRET}"),
@@ -251,7 +251,7 @@ impl crate::executor::AgentExecutor for Marked {
             } else {
                 A2aError::invalid_params("the peer refused")
             };
-            Err(a2a_protocol_types::acceptance::refused_before_work(e))
+            Err(a2a_protocol_extensions::acceptance::refused_before_work(e))
         })
     }
 }
@@ -286,7 +286,7 @@ async fn an_executors_error_never_carries_the_mark_of_a_refusal_before_work() {
             Err(e) => serde_json::to_string(&e.to_a2a_error()).unwrap(),
         };
         assert!(
-            !wire.contains(a2a_protocol_types::acceptance::NOT_ACCEPTED_REASON),
+            !wire.contains(a2a_protocol_extensions::acceptance::NOT_ACCEPTED_REASON),
             "internal {internal}, expose {expose}: {wire}"
         );
         // Streaming: every event the stream carries, its final Failed one
@@ -305,7 +305,7 @@ async fn an_executors_error_never_carries_the_mark_of_a_refusal_before_work() {
         }
         assert!(!events.is_empty(), "the stream carried something");
         assert!(
-            !events.contains(a2a_protocol_types::acceptance::NOT_ACCEPTED_REASON),
+            !events.contains(a2a_protocol_extensions::acceptance::NOT_ACCEPTED_REASON),
             "streaming, internal {internal}, expose {expose}: {events}"
         );
     }

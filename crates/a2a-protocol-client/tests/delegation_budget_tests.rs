@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use a2a_protocol_client::delegation::{Delegation, Outcome};
 use a2a_protocol_client::{A2aClient, ClientBuilder};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::failure::FailureClass;
 use a2a_protocol_server::EventEmitter;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
@@ -21,9 +23,7 @@ use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::request_context::RequestContext;
 use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::streaming::EventQueueWriter;
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::{Message, MessageSendParams, Part, TaskState};
 
 type Fut<'a> = Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;

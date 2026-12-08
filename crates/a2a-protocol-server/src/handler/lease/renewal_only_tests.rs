@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI};
+use a2a_protocol_extensions::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI};
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::params::TaskQueryParams;
 use a2a_protocol_types::task::{TaskId, TaskState};

@@ -6,7 +6,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use a2a_protocol_types::budget::BudgetHandle;
+use a2a_protocol_extensions::budget::BudgetHandle;
 
 /// The longest `Retry-After` read from a provider. A header asking for more
 /// is read as this, and then refused by any [`ModelRetry::max_delay`] below

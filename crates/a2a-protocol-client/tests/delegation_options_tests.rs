@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions, HandOffPolicy, ResumePolicy};
 use a2a_protocol_client::{A2aClient, ClientBuilder, ClientError};
-use a2a_protocol_types::budget::{Budget, BudgetHandle, ChildGrant};
-use a2a_protocol_types::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle, ChildGrant};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
 use a2a_protocol_types::{Message, MessageSendParams, Part};
 
 fn nowhere() -> Arc<A2aClient> {

@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use a2a_protocol_extensions::lease::{LEASE_EXTENSION_URI, Lease};
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::lease::{LEASE_EXTENSION_URI, Lease};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -204,7 +204,7 @@ async fn a_malformed_grant_is_refused() {
     let h = leased(InMemoryLeaseStore::new(), tasks());
     let mut p = params(None);
     p.message.metadata = Some(serde_json::json!({
-        a2a_protocol_types::lease::LEASE_METADATA_KEY: {"ttlMs": "soon"}
+        a2a_protocol_extensions::lease::LEASE_METADATA_KEY: {"ttlMs": "soon"}
     }));
     assert!(matches!(
         h.on_send_message(p, false, None).await,
@@ -494,6 +494,6 @@ async fn a_lapsed_lease_says_so_on_the_canceled_status() {
     let cause = crate::handler::cancel_cause::tests::cause(&h, None, &id).await;
     assert_eq!(
         cause,
-        Some(a2a_protocol_types::cancel_cause::CancelCause::LeaseLapsed)
+        Some(a2a_protocol_extensions::cancel_cause::CancelCause::LeaseLapsed)
     );
 }

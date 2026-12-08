@@ -36,7 +36,7 @@
 //! after the task was stored. What is left are refusals the client made
 //! itself before sending, and refusals that say on the wire that they were
 //! made before any work: this SDK's mark
-//! ([`a2a_protocol_types::acceptance`], on its server's overload, rate-limit,
+//! ([`a2a_protocol_extensions::acceptance`], on its server's overload, rate-limit,
 //! throttle and shutdown refusals) and its typed refusals of idempotency
 //! keys and of a halted job or tenant.
 //!
@@ -50,7 +50,7 @@
 //! non-idempotent call, a delegation's refund and journal settlement, and a
 //! delegation's unkeyed resend after a refusal of its key.
 
-use a2a_protocol_types::{acceptance, halt, idempotency};
+use a2a_protocol_extensions::{acceptance, halt, idempotency};
 
 use super::ClientError;
 
@@ -86,7 +86,7 @@ impl ClientError {
     /// [`CircuitOpen`](Self::CircuitOpen),
     /// [`TooManyPendingRequests`](Self::TooManyPendingRequests)), and for a
     /// refusal that says it was made before any work: one carrying this
-    /// SDK's `NOT_ACCEPTED` mark ([`a2a_protocol_types::acceptance`]), in an
+    /// SDK's `NOT_ACCEPTED` mark ([`a2a_protocol_extensions::acceptance`]), in an
     /// error's details or in the body of an HTTP status, and this SDK's typed
     /// refusals of idempotency keys and of a halted job or tenant (an
     /// `ErrorInfo` in this SDK's domain, which its server raises before it
@@ -162,7 +162,7 @@ mod tests {
     fn marked_status(status: u16) -> ClientError {
         let body = serde_json::json!({ "error": {
             "code": status,
-            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+            "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
         } });
         ClientError::UnexpectedStatus {
             status,
@@ -176,9 +176,9 @@ mod tests {
     fn halted() -> ClientError {
         let mut e = A2aError::internal("halted");
         e.data = Some(serde_json::Value::Array(vec![
-            a2a_protocol_types::halt::halted_detail(),
+            a2a_protocol_extensions::halt::halted_detail(),
         ]));
-        assert!(a2a_protocol_types::halt::is_halted(&e));
+        assert!(a2a_protocol_extensions::halt::is_halted(&e));
         ClientError::Protocol(e)
     }
 
@@ -204,14 +204,15 @@ mod tests {
             ClientError::TooManyPendingRequests { limit: 1 },
             marked_status(429),
             marked_status(503),
-            a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+            a2a_protocol_extensions::acceptance::refused_before_work(A2aError::rate_limited(
                 "slow",
                 Duration::from_secs(1),
             ))
             .into(),
-            a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
+            a2a_protocol_extensions::acceptance::refused_before_work(A2aError::internal("busy"))
+                .into(),
             halted(),
-            a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
+            a2a_protocol_extensions::idempotency::keys_unsupported("no keys").into(),
         ];
         for e in &proven {
             assert!(e.proves_not_accepted(), "{e:?}");
@@ -233,9 +234,10 @@ mod tests {
         ];
         let peer = [
             marked_status(503),
-            a2a_protocol_types::acceptance::refused_before_work(A2aError::internal("busy")).into(),
+            a2a_protocol_extensions::acceptance::refused_before_work(A2aError::internal("busy"))
+                .into(),
             halted(),
-            a2a_protocol_types::idempotency::keys_unsupported("no keys").into(),
+            a2a_protocol_extensions::idempotency::keys_unsupported("no keys").into(),
         ];
         for e in &local {
             assert!(e.proves_not_accepted_under(LocalOnly), "{e:?}");

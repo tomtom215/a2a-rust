@@ -84,7 +84,7 @@
 
 use std::collections::HashSet;
 
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{Task, TaskState};
@@ -285,7 +285,7 @@ impl ApprovalGate {
             return Err(denied(why));
         }
         // A deny counts nobody; `tally` adds those who approved before it.
-        let counted = if decision.decision == a2a_protocol_types::approval::Decision::Approve {
+        let counted = if decision.decision == a2a_protocol_extensions::approval::Decision::Approve {
             vec![approver.to_owned()]
         } else {
             Vec::new()
@@ -354,7 +354,7 @@ impl VerifiedApproval {
     /// Whether the action was approved.
     #[must_use]
     pub fn is_approved(&self) -> bool {
-        self.decision.decision == a2a_protocol_types::approval::Decision::Approve
+        self.decision.decision == a2a_protocol_extensions::approval::Decision::Approve
     }
 }
 

@@ -7,8 +7,8 @@ use std::fmt;
 #[cfg(test)]
 use std::time::Duration;
 
-use a2a_protocol_types::budget::Exhausted;
-use a2a_protocol_types::failure::FailureClass;
+use a2a_protocol_extensions::budget::Exhausted;
+use a2a_protocol_extensions::failure::FailureClass;
 
 use super::answer::FINISH_REASON_LENGTH;
 use super::model::ModelError;
@@ -66,7 +66,7 @@ pub enum LoopError {
     /// The cancellation token fired.
     Cancelled,
     /// The caller's budget ran out: its deadline passed, or the model's
-    /// reported usage spent the [`TOKENS_METER`](a2a_protocol_types::budget::TOKENS_METER) (ADR 0023).
+    /// reported usage spent the [`TOKENS_METER`](a2a_protocol_extensions::budget::TOKENS_METER) (ADR 0023).
     Budget(Exhausted),
     /// The model's final reply had no text: it was empty, or only
     /// whitespace. The usual cause is a reply cut at the output limit before

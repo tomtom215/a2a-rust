@@ -28,20 +28,20 @@
 //!
 //! On its own it does **not** cover a parent that crashes: the handle dies
 //! with the process. [`start_leased`](Delegation::start_leased) does. It
-//! grants the child a lease (`a2a_protocol_types::lease`, ADR 0020) and
+//! grants the child a lease (`a2a_protocol_extensions::lease`, ADR 0020) and
 //! renews it every third of its time to live while the handle lives, and
 //! an agent that grants leases stops a child whose lease lapses. A parent
 //! that crashes, hangs, is partitioned away, or [`detach`](Delegation::detach)es
 //! stops renewing, and its child stops within the time to live.
 //!
 //! [`start_budgeted`](Delegation::start_budgeted) sends the child a budget
-//! carved out of the parent's (`a2a_protocol_types::budget`, ADR 0023): a
+//! carved out of the parent's (`a2a_protocol_extensions::budget`, ADR 0023): a
 //! deadline inside the parent's and meters reserved from it. When the child
 //! settles on a status update that reports its spend, the parent is charged
 //! that instead of the reservation; every other ending refunds nothing.
 //!
 //! Every `start` gives the child's message an idempotency key
-//! (`a2a_protocol_types::idempotency`, ADR 0026) when the message has none,
+//! (`a2a_protocol_extensions::idempotency`, ADR 0026) when the message has none,
 //! whatever the client believes of the agent (DEC-08). Against an agent known
 //! to honour keys ([`A2aClient::honours_idempotency`]) a client with a retry
 //! policy retries a send that failed ambiguously without starting a second
@@ -76,7 +76,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::budget::BudgetStatus;
+use a2a_protocol_extensions::budget::BudgetStatus;
 use a2a_protocol_types::{MessageSendParams, StreamResponse};
 
 use crate::client::A2aClient;
@@ -319,7 +319,7 @@ impl Delegation {
     /// named, the child is **left running**, the record is left open at the
     /// position the stream reached, and the outcome is
     /// [`Outcome::HandedOff`]: the next supervisor lists its open records
-    /// ([`DelegationJournal::open`](a2a_protocol_types::delegation_journal::DelegationJournal::open))
+    /// ([`DelegationJournal::open`](a2a_protocol_extensions::delegation_journal::DelegationJournal::open))
     /// and [`reattach`](Self::reattach)es. With no journal there is nothing to
     /// find the child by, so it is cancelled. When both futures are ready,
     /// `hand_off` wins: a graceful shutdown fires the executor's cancellation

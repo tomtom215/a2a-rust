@@ -1284,7 +1284,7 @@ jobs:
       # archives this step just built.
       - name: Package all publishable crates
         run: |
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
           (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
           python3 scripts/release_publish.py check --version "$version" --artifacts "${CARGO_TARGET_DIR:-target}/package" \
@@ -1577,7 +1577,7 @@ jobs:
       # Ctrl+C for a human to poke at; without it the job would hit its
       # timeout after a successful run, which is a red job for a green result.
       - name: incident-response — narrative demo, then every method over every binding
-        run: cargo run -p incident-response --release
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release
         env:
           INCIDENT_EXIT_WHEN_DONE: "1"
       # Act 5 again, on its own. The demo step above already runs it, so this
@@ -1588,7 +1588,7 @@ jobs:
       # that they can fail would rest on the demo step, whose proof is already
       # spoken for by the method x binding matrix.
       - name: incident-response — production hardening checks
-        run: cargo run -p incident-response --release -- harden
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release -- harden
         env:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
           # Turns a `[NOT RUN]` into exit 4. Without it, a Postgres service that
@@ -1608,7 +1608,7 @@ jobs:
       # complete", never "the model works" or "four languages round-tripped" —
       # a distinction that only holds because the runs assert it out loud.
       - name: genai-agent — every method over every binding
-        run: cargo run -p genai-a2a-agent --release
+        run: cargo run --manifest-path examples/genai-agent/Cargo.toml --release
       - name: rig-agent — every method over every binding
         run: cargo run -p rig-a2a-agent --release
 

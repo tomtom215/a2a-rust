@@ -17,11 +17,11 @@ use std::pin::Pin;
 
 use a2a_protocol_client::ClientBuilder;
 use a2a_protocol_client::error::ClientError;
+use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _, error_class};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::{AgentExecutor, EventQueueWriter, RequestContext};
 use a2a_protocol_types::error::{A2aError, A2aResult, ErrorCode};
-use a2a_protocol_types::failure::{FailureClass, error_class};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;

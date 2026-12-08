@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions, Outcome};
 use a2a_protocol_client::{ClientBuilder, ClientError};
+use a2a_protocol_extensions::lineage::{LINEAGE_EXTENSION_URI, Lineage};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
@@ -23,7 +24,6 @@ use a2a_protocol_server::{
     AgentExecutor, Dispatcher, EventEmitter, HaltScope, RequestContext, RequestHandler,
 };
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::lineage::{LINEAGE_EXTENSION_URI, Lineage};
 use a2a_protocol_types::{Message, MessageSendParams, Part, TaskState};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 

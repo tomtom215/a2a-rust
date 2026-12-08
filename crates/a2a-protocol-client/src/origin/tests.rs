@@ -92,7 +92,7 @@ fn a_halt_is_an_answer_not_a_failure() {
     let halted = ClientError::Protocol(a2a_protocol_types::A2aError::with_data(
         a2a_protocol_types::ErrorCode::InternalError,
         "halted: oncall",
-        a2a_protocol_types::halt::halted_detail(),
+        a2a_protocol_extensions::halt::halted_detail(),
     ));
     assert!(halted.is_halted());
     assert_eq!(outcome_of::<()>(&Err(halted)), Outcome::Success);

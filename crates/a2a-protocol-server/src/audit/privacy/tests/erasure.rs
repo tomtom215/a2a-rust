@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use a2a_protocol_types::audit::{Checkpoint, CheckpointSigner, SigningAlg};
+use a2a_protocol_extensions::audit::{Checkpoint, CheckpointSigner, SigningAlg};
 use ring::signature::Ed25519KeyPair;
 
 use super::DPO;

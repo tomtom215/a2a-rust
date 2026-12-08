@@ -17,7 +17,7 @@ fn a_record_names_the_agents_that_acted_for_its_caller() {
         "jwt:https%3A//idp:planner".into(),
         "jwt::gateway".into(),
     ]);
-    let r = super::interceptor::record_for(&ctx, a2a_protocol_types::audit::kind::CALL);
+    let r = super::interceptor::record_for(&ctx, a2a_protocol_extensions::audit::kind::CALL);
     assert_eq!(
         r.actor.as_ref().map(|a| a.subject.as_str()),
         Some("jwt:https%3A//idp:alice")
@@ -28,6 +28,6 @@ fn a_record_names_the_agents_that_acted_for_its_caller() {
     );
 
     let plain = crate::CallContext::new("SendMessage");
-    let r = super::interceptor::record_for(&plain, a2a_protocol_types::audit::kind::CALL);
+    let r = super::interceptor::record_for(&plain, a2a_protocol_extensions::audit::kind::CALL);
     assert!(!r.detail.contains_key("actors"));
 }

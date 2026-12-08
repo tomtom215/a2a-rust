@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency::set_key;
 use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
 use a2a_protocol_server::push::{InMemoryPushConfigStore, PushConfigStore};
 use a2a_protocol_server::store::{TaskStore, TenantAwareInMemoryTaskStore, tenant::TenantContext};
@@ -28,7 +29,6 @@ use a2a_protocol_server::{
 };
 use a2a_protocol_types::Message;
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::idempotency::set_key;
 use a2a_protocol_types::params::{ListTasksParams, MessageSendParams, SendMessageConfiguration};
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::responses::SendMessageResponse;

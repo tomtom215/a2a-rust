@@ -106,7 +106,7 @@ impl RequestHandler {
         } else {
             // Refused before the send was looked at: nothing was done.
             Err(crate::error::ServerError::Protocol(
-                a2a_protocol_types::acceptance::refused_before_work(
+                a2a_protocol_extensions::acceptance::refused_before_work(
                     a2a_protocol_types::error::A2aError::unavailable(SHUTTING_DOWN)
                         .with_retry_after(SHUTDOWN_RETRY_AFTER),
                 ),

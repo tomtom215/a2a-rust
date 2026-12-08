@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{
     CancelTaskParams, ListTasksParams, MessageSendParams, TaskQueryParams,

@@ -142,7 +142,7 @@ use a2a_protocol_server::serve::{ServeConfig, Server, shutdown_signal};
 use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
-use a2a_protocol_types::provenance::ContentSigner;
+use a2a_protocol_extensions::provenance::ContentSigner;
 
 struct Agent;
 agent_executor!(Agent, |_ctx, _queue| async { Ok(()) });

@@ -3,8 +3,8 @@
 
 //! [`Outcome`] and [`Delegated`]: what became of a delegated task.
 
-use a2a_protocol_types::cancel_cause::{CancelCause, cause_of};
-use a2a_protocol_types::failure::{FailureClass, class_of};
+use a2a_protocol_extensions::cancel_cause::{CancelCause, cause_of};
+use a2a_protocol_extensions::failure::{FailureClass, class_of};
 use a2a_protocol_types::{Message, TaskState, TaskStatus};
 
 use crate::error::ClientError;
@@ -97,7 +97,7 @@ pub struct Delegated {
 
 #[cfg(test)]
 mod tests {
-    use a2a_protocol_types::cancel_cause::{CancelCause, set_cause};
+    use a2a_protocol_extensions::cancel_cause::{CancelCause, set_cause};
     use a2a_protocol_types::{Message, TaskState, TaskStatus};
 
     use super::Outcome;

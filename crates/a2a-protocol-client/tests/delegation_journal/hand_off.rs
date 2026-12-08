@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use a2a_protocol_client::A2aClient;
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions, Outcome};
-use a2a_protocol_types::delegation_journal::DelegationJournal;
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 use a2a_protocol_types::{TaskQueryParams, TaskState};
 
 use super::harness::*;

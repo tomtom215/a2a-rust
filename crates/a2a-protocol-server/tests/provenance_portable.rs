@@ -9,6 +9,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use a2a_protocol_extensions::provenance::ContentSigner;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::streaming::EventQueueWriter;
@@ -18,7 +19,6 @@ use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::params::MessageSendParams;
-use a2a_protocol_types::provenance::ContentSigner;
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::task::TaskState;
 
@@ -133,6 +133,6 @@ async fn a_signature_survives_the_grpc_conversion() {
     let proto = a2a_protocol_types::proto::Artifact::try_from(served.clone()).expect("to proto");
     let back = Artifact::try_from(proto).expect("from proto");
     assert_eq!(back, served, "the gRPC round trip changes nothing");
-    a2a_protocol_types::provenance::verify_content(&back, &keys)
+    a2a_protocol_extensions::provenance::verify_content(&back, &keys)
         .expect("and the signature verifies after it");
 }

@@ -23,6 +23,9 @@ use a2a_protocol_sdk::client::delegation::{Delegation, Outcome};
 use a2a_protocol_sdk::client::transport::grpc::GrpcTransport;
 use a2a_protocol_sdk::client::transport::websocket::WebSocketTransport;
 use a2a_protocol_sdk::client::{A2aClient, ClientBuilder};
+use a2a_protocol_sdk::extensions::approval::{ApprovalRequest, action_digest};
+use a2a_protocol_sdk::extensions::budget::Budget;
+use a2a_protocol_sdk::extensions::provenance::ContentSigner;
 use a2a_protocol_sdk::server::approval::ApprovalGate;
 use a2a_protocol_sdk::server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 use a2a_protocol_sdk::server::executor::AgentExecutor;
@@ -37,10 +40,7 @@ use a2a_protocol_sdk::server::{
     BearerTokenAuthInterceptor, EventEmitter, GrpcConfig, GrpcDispatcher, RequestHandler,
     RequestHandlerBuilder, WebSocketDispatcher,
 };
-use a2a_protocol_sdk::types::approval::{ApprovalRequest, action_digest};
-use a2a_protocol_sdk::types::budget::Budget;
 use a2a_protocol_sdk::types::error::{A2aError, A2aResult};
-use a2a_protocol_sdk::types::provenance::ContentSigner;
 use a2a_protocol_sdk::types::signing::Jwks;
 use a2a_protocol_sdk::types::{Message, MessageSendParams, Part, TaskQueryParams, TaskState};
 
@@ -290,7 +290,7 @@ impl AgentExecutor for Approver {
                 if !approval.is_approved() {
                     return emit
                         .fail(
-                            a2a_protocol_sdk::types::failure::FailureClass::PolicyRefusal,
+                            a2a_protocol_sdk::extensions::failure::FailureClass::PolicyRefusal,
                             format!("denied by {}", approval.approver),
                         )
                         .await;

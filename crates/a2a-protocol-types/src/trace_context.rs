@@ -78,8 +78,8 @@ pub const MAX_TRACESTATE_MEMBERS: usize = 32;
 /// case, the maximum size of the propagated `tracestate` header SHOULD be
 /// documented and explained."* This is that documentation — eight times the
 /// floor, bounded at all because a header that reaches logs and stores should
-/// not be an unbounded upload channel, the same reason
-/// [`idempotency::MAX_KEY_LEN`](crate::idempotency::MAX_KEY_LEN) exists.
+/// not be an unbounded upload channel, the same reason idempotency keys are
+/// length-bounded in `a2a-protocol-extensions`.
 /// Exceeding it truncates entries rather than discarding the vendor state;
 /// see [`TraceContext::with_tracestate`].
 pub const MAX_TRACESTATE_LEN: usize = 4096;

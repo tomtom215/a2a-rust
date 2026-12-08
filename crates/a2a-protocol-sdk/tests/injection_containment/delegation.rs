@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex};
 
 use a2a_protocol_sdk::client::A2aClient;
 use a2a_protocol_sdk::client::delegation::{Delegation, Outcome};
+use a2a_protocol_sdk::extensions::budget::{Budget, BudgetHandle};
 use a2a_protocol_sdk::server::tool_loop::ToolError;
 use a2a_protocol_sdk::server::{
     BearerTokenAuthInterceptor, EventEmitter, RequestHandlerBuilder, agent_executor,
 };
-use a2a_protocol_sdk::types::budget::{Budget, BudgetHandle};
 use a2a_protocol_sdk::types::message::{Message, Part};
 use a2a_protocol_sdk::types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_sdk::types::responses::SendMessageResponse;

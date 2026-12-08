@@ -369,7 +369,6 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | Feature | Default | Description |
 |---------|---------|-------------|
 | `signing` | Off | JWS/ES256 agent card signing (RFC 8785 canonicalization) |
-| `audit` | Off | Audit record schema, hash chains, ES256/Ed25519-signed checkpoints and chain verification (`audit::verify_chain`); implies `signing` |
 | `proto` | Off | Canonical protobuf message types and the JSON⇄proto conversions (turned on by `grpc`) |
 
 ### `a2a-protocol-sdk` (umbrella)
@@ -377,6 +376,7 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | Feature | Default | Description |
 |---------|---------|-------------|
 | `signing` | Off | Enables `signing` in all sub-crates |
+| `proto` | Off | Enables `proto` in `a2a-protocol-types` |
 | `tracing` | **On** | Enables `tracing` in client and server |
 | `tls-rustls` | **On** | Enables `tls-rustls` in client and server |
 | `grpc` | Off | Enables `grpc` in client and server |
@@ -385,7 +385,7 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | `sqlite` | Off | Enables `sqlite` in the server |
 | `postgres` | Off | Enables `postgres` in the server |
 | `otel` | On | Enables `otel` in the server and the client |
-| `otlp` | On | Enables the server's `otlp` (implies `otel`) |
+| `otlp` | Off | Enables the server's `otlp` (implies `otel`) |
 | `otlp-json` | Off | Enables the server's `otlp-json` (implies `otlp`) |
 | `otel-prometheus` | Off | Enables the server's `otel-prometheus`: `OTEL_METRICS_EXPORTER=prometheus` serves `/metrics` (off by default; implies `otlp`) |
 | `axum` | Off | Enables `axum` in the server |
@@ -393,8 +393,10 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | `skills` | Off | Enables `skills` in the server (implies `tool-loop`) |
 | `auth-jwt` | Off | Enables `auth-jwt` in the server |
 | `encryption` | Off | Enables `encryption` in the server |
-| `audit` | Off | Enables `audit` in the server and in `a2a-protocol-types` |
+| `audit` | Off | Enables `audit` in the server and in `a2a-protocol-extensions` |
 | `webhook` | **On** | Enables `webhook` in the client |
+| `testing` | Off | Enables `testing` in the client |
+| `conformance` | Off | Enables `conformance` in the server |
 
 ## Environment Variables
 

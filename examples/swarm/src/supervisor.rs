@@ -28,8 +28,8 @@ use std::time::Instant;
 
 use a2a_protocol_client::A2aClient;
 use a2a_protocol_client::delegation::{self, Delegation};
+use a2a_protocol_extensions::failure::FailureClass;
 use a2a_protocol_server::{AgentExecutor, EventEmitter, EventQueueWriter, RequestContext};
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::{A2aResult, Message, MessageSendParams, Part, TaskState};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;

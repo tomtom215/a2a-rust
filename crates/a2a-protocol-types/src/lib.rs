@@ -116,33 +116,19 @@ pub const A2A_VERSION_HEADER: &str = "A2A-Version";
 /// rides in-band in `Message::extensions` / metadata.
 pub const A2A_EXTENSIONS_HEADER: &str = "A2A-Extensions";
 
-pub mod acceptance;
 pub mod agent_card;
-pub mod approval;
 pub mod artifact;
-#[cfg(feature = "audit")]
-pub mod audit;
 pub mod auth_rejection;
-pub mod budget;
-pub mod cancel_cause;
-pub mod delegation_journal;
 pub mod error;
 pub mod events;
-mod extension_value;
 pub mod extensions;
-pub mod failure;
-pub mod halt;
-pub mod idempotency;
 pub mod jsonrpc;
-pub mod lease;
-pub mod lineage;
 pub mod message;
 pub mod method;
 mod oneof;
 pub mod params;
 #[cfg(feature = "proto")]
 pub mod proto;
-pub mod provenance;
 pub mod push;
 pub mod required;
 pub mod responses;
@@ -150,10 +136,8 @@ pub mod security;
 pub mod serde_helpers;
 #[cfg(feature = "signing")]
 pub mod signing;
-pub mod steering;
 pub mod task;
 pub mod trace_context;
-mod whole_number;
 mod wire_builders;
 mod wire_builders_requests;
 mod wire_builders_security;

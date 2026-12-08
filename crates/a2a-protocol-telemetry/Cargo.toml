@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-protocol-telemetry"
+version     = "0.17.0"
+description = "Agent2Agent (A2A) protocol — OpenTelemetry OTLP traces, metrics, and logs exporter built on hyper and rustls"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-protocol-telemetry"
+keywords               = ["a2a", "agent2agent", "opentelemetry", "otlp", "telemetry"]
+categories             = ["development-tools::debugging", "network-programming"]
+
+[features]
+default = []
+## `OTEL_METRICS_EXPORTER=prometheus`: serve metrics at `/metrics` in the
+## Prometheus text format, or expose `PrometheusScrape` for an application to
+## serve on its own listener.
+prometheus = ["dep:opentelemetry-prometheus", "dep:prometheus"]
+## OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`). Off by default
+## because `opentelemetry-otlp/http-json` changes the default protocol of any
+## exporter built without an explicit protocol.
+otlp-json = ["opentelemetry-otlp/http-json"]
+
+[dependencies]
+a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false, features = ["tls-rustls", "tracing"] }
+async-trait      = { version = ">=0.1.80, <0.2" }
+bytes            = { version = ">=1.11.1, <2", default-features = false }
+http             = { version = ">=1.1, <2" }
+http-body-util   = { workspace = true }
+hyper            = { workspace = true }
+hyper-rustls     = { version = ">=0.27, <0.28", default-features = false, features = ["ring", "http1", "http2", "webpki-tokio"] }
+hyper-util       = { workspace = true, features = ["client-proxy"] }
+opentelemetry    = { version = "0.33" }
+opentelemetry-appender-tracing = { version = "0.33", default-features = false }
+opentelemetry-http = { version = "0.33", default-features = false }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "http-proto", "gzip-http", "gzip-tonic", "metrics", "trace", "logs"] }
+opentelemetry-prometheus = { version = "0.33", optional = true }
+opentelemetry_sdk = { version = "0.33", features = ["metrics", "trace", "logs"] }
+prometheus       = { version = "0.14", optional = true, default-features = false }
+rustls           = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "ring"] }
+rustls-pki-types = { version = ">=1.9, <2", features = ["std"] }
+tokio            = { workspace = true }
+tonic            = { workspace = true }
+tower-service    = { version = ">=0.3.3, <0.4" }
+tracing          = { workspace = true }
+tracing-opentelemetry = { version = ">=0.34, <0.35", default-features = false }
+tracing-subscriber = { version = ">=0.3.20, <0.4", default-features = false, features = ["registry", "std", "fmt"] }
+base64           = "0.23"
+mutants          = { version = ">=0.0.4, <0.1" }
+serde_json       = { workspace = true }
+uuid             = { workspace = true }
+
+# RustSec advisory floors (see `scripts/check_advisory_floors.py`).
+h2            = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
+rand          = { version = ">=0.9.3, <0.10", default-features = false }  # RUSTSEC-2026-0097
+ring          = { version = ">=0.17.12, <0.18", default-features = false }  # RUSTSEC-2025-0009
+rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false }  # RUSTSEC-2026-0382
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bumpalo = { version = ">=3.11.1, <4", default-features = false }  # RUSTSEC-2022-0078
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.33", features = ["metrics", "trace", "logs", "experimental_metrics_custom_reader"] }
+rcgen             = "0.14"
+tokio             = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "test-util"] }
+tokio-rustls      = { version = ">=0.26, <0.27", default-features = false, features = ["ring"] }

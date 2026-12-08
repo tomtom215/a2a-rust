@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_server::approval::{ApprovalGate, REVIEW_FOR_HEADER};
 use a2a_protocol_server::auth::caller_id;
 use a2a_protocol_server::dispatch::RestDispatcher;
@@ -17,7 +18,6 @@ use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{
     BearerTokenAuthInterceptor, EventEmitter, RequestHandlerBuilder, agent_executor,
 };
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::task::{Task, TaskState};
 use http_body_util::{BodyExt, Full};

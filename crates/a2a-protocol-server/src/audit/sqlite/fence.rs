@@ -8,7 +8,7 @@
 //! scan names it, or no hold is placed (adversarial review N03 and S8,
 //! 2026-11-13).
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;

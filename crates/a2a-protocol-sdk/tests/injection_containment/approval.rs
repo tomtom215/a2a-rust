@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use a2a_protocol_sdk::client::A2aClient;
+use a2a_protocol_sdk::extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_sdk::server::approval::ApprovalGate;
 use a2a_protocol_sdk::server::tool_loop::ToolError;
 use a2a_protocol_sdk::server::{
     BearerTokenAuthInterceptor, EventEmitter, RequestHandlerBuilder, agent_executor,
 };
-use a2a_protocol_sdk::types::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_sdk::types::message::{Message, Part};
 use a2a_protocol_sdk::types::params::MessageSendParams;
 use a2a_protocol_sdk::types::responses::SendMessageResponse;

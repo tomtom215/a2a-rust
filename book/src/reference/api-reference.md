@@ -603,15 +603,17 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | Module | Re-exports |
 |--------|-----------|
 | `a2a_protocol_sdk::types` | All `a2a-protocol-types` exports |
+| `a2a_protocol_sdk::extensions` | All `a2a-protocol-extensions` exports |
 | `a2a_protocol_sdk::client` | All `a2a-protocol-client` exports |
 | `a2a_protocol_sdk::server` | All `a2a-protocol-server` exports |
 | `a2a_protocol_sdk::prelude` | Most commonly used types |
 
-### Telemetry
+### Extensions & Telemetry
 
 | Item | Description |
 |------|-------------|
-| `Telemetry` | OpenTelemetry for the process, from the standard `OTEL_*` environment: every signal is exported (to `localhost` when nothing names an endpoint) unless `with_export_where_configured()` limits it to the signals an endpoint names (`otlp`, on by default; `a2a_protocol_server::otel::Telemetry`) |
+| `TaskFailureExt` | Extension trait adding `Task::failure_class()` to inspect classified failure reasons (`a2a_protocol_extensions::failure::TaskFailureExt`) |
+| `Telemetry` | OpenTelemetry for the process, from the standard `OTEL_*` environment: every signal is exported (to `localhost` when nothing names an endpoint) unless `with_export_where_configured()` limits it to the signals an endpoint names (opt-in `otlp` feature; `a2a_protocol_server::otel::Telemetry`) |
 
 ### Prelude Contents
 

@@ -239,11 +239,11 @@ otherwise have to edit, and names the URIs to add:
 
 ```rust
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
-use a2a_protocol_types::budget::BUDGET_EXTENSION_URI;
+use a2a_protocol_extensions::budget::BUDGET_EXTENSION_URI;
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::extensions::AgentExtension;
-use a2a_protocol_types::failure::FAILURE_EXTENSION_URI;
-use a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI;
+use a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI;
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI;
 use a2a_protocol_types::signing::sign_card_es256;
 
 fn card_to_serve(pkcs8: &[u8]) -> A2aResult<AgentCard> {

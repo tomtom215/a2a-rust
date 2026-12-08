@@ -9,6 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use a2a_protocol_extensions::provenance::{ContentSigner, mark_ai_generated, sign_content};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{RequestHandler, SendMessageResult};
 use a2a_protocol_server::request_context::ContentCheck;
@@ -16,7 +17,6 @@ use a2a_protocol_server::{AgentExecutor, EventEmitter, RequestContext};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::params::MessageSendParams;
-use a2a_protocol_types::provenance::{ContentSigner, mark_ai_generated, sign_content};
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::signing::Jwks;
 use a2a_protocol_types::task::TaskState;
@@ -176,7 +176,8 @@ async fn an_altered_resend_under_a_held_key_is_refused_not_replayed() {
     let (seen, trusted) = (Seen::default(), signer("orchestrator"));
     let h = handler(&seen, Some(Jwks::new(vec![trusted.public_jwk()])), false);
     let mut message = Message::user("m-4", vec![Part::text("pay 10 EUR")]);
-    a2a_protocol_types::idempotency::set_key(&mut message, "0123456789abcdef0123").expect("key");
+    a2a_protocol_extensions::idempotency::set_key(&mut message, "0123456789abcdef0123")
+        .expect("key");
     sign_content(&mut message, &trusted).expect("signed");
     assert_eq!(send(&h, message.clone()).await, Ok(TaskState::Completed));
     assert_eq!(

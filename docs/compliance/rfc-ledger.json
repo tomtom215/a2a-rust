@@ -132,8 +132,8 @@
       "crates/a2a-protocol-types/src/signing.rs signature_header",
       "crates/a2a-protocol-types/src/signing/keys.rs VerifyingKey::from_bytes",
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
+      "crates/a2a-protocol-extensions/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
       "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
@@ -141,8 +141,8 @@
       "crates/a2a-protocol-types/src/signing.rs verify_rejects_unsupported_algorithm",
       "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
       "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [],
      "notes": "alg is understood by every verifier: the JWT validator (hand mutants j4 and j5 of the line 818 entry), the card verifier, verify_content and verify_checkpoint, which refuse an alg they do not know. crit is refused by all four (the line 738 entry, TESTED). The row stays IMPLEMENTED_UNTESTED because the alg half of the sentence has no recorded mutant for the three verifiers other than the JWT validator."
@@ -640,16 +640,16 @@
       "crates/a2a-protocol-types/src/signing.rs signature_header",
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtHeader",
-      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
+      "crates/a2a-protocol-extensions/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
       "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
       "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
       "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_header_records_a_critical_member_of_any_shape",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: the crit refusal made unreachable -> a_token_that_marks_an_extension_critical_is_refused and a_critical_member_is_refused_whatever_it_holds fail",
@@ -775,15 +775,15 @@
      "impl_evidence": [
       "crates/a2a-protocol-types/src/signing.rs signature_header",
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint"
+      "crates/a2a-protocol-extensions/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint.rs verify_checkpoint"
      ],
      "test_evidence": [
       "crates/a2a-protocol-types/src/signing.rs a_signature_with_crit_is_refused",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
       "crates/a2a-protocol-server/src/auth/jwt/tests/members.rs a_critical_member_is_refused_whatever_it_holds",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
-      "crates/a2a-protocol-types/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
+      "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs a_signature_that_names_a_critical_extension_does_not_verify",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint/tests.rs a_checkpoint_that_names_a_critical_extension_does_not_verify"
      ],
      "mutant_evidence": [
       "JwtValidator::validate: the crit refusal made unreachable -> a_token_that_marks_an_extension_critical_is_refused and a_critical_member_is_refused_whatever_it_holds fail",
@@ -808,15 +808,15 @@
       "crates/a2a-protocol-types/src/signing.rs protected_header",
       "crates/a2a-protocol-types/src/signing.rs sign_es256",
       "crates/a2a-protocol-types/src/signing.rs sign_ed25519",
-      "crates/a2a-protocol-types/src/provenance/sign.rs sign_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs CheckpointSigner::sign"
+      "crates/a2a-protocol-extensions/src/provenance/sign.rs sign_content",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint.rs CheckpointSigner::sign"
      ],
      "test_evidence": [
       "crates/a2a-protocol-types/tests/tck_card_signing.rs card_sign_003_every_signer_writes_alg_and_kid",
       "crates/a2a-protocol-types/tests/signing_tests.rs protected_header_carries_alg_typ_and_kid",
       "crates/a2a-protocol-types/tests/signing_tests.rs eddsa_protected_header_carries_alg_typ_and_kid",
-      "crates/a2a-protocol-types/src/provenance/sign/tests.rs a_signed_message_verifies_under_either_algorithm",
-      "crates/a2a-protocol-types/src/audit/tests.rs checkpoints_verify_under_es256_and_ed25519"
+      "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs a_signed_message_verifies_under_either_algorithm",
+      "crates/a2a-protocol-extensions/src/audit/tests.rs checkpoints_verify_under_es256_and_ed25519"
      ],
      "mutant_evidence": [],
      "notes": "Each signer passes a literal alg that matches the primitive it calls (ES256 with ECDSA P-256, EdDSA with Ed25519). card_sign_003 asserts alg for all four card signers and the two header tests assert the whole header; the roundtrip tests verify each signature under the alg its header names, so a mislabelled alg would fail them. Provenance and checkpoint signers are checked the same way by their verify-under-either-algorithm tests."
@@ -893,7 +893,7 @@
       "crates/a2a-protocol-types/src/signing.rs signature_header_rejects_malformed_input",
       "crates/a2a-protocol-server/src/auth/jwt.rs algorithm_confusion_rejected",
       "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
-      "crates/a2a-protocol-types/src/audit/tests.rs a_key_is_never_tried_under_another_algorithm"
+      "crates/a2a-protocol-extensions/src/audit/tests.rs a_key_is_never_tried_under_another_algorithm"
      ],
      "mutant_evidence": [],
      "notes": "The verifier takes the algorithm from the protected header and only tries keys of that algorithm: VerifyingKey::verify refuses a key under any other alg, candidates are filtered by alg, and the JWT path pairs RS256 and ES256 with RSA and P-256 keys only and HS256 with the configured secret only. alg is mandatory (missing alg is an error). Tests assert a key is never tried under another alg (card, checkpoint), RS256 and none are refused, an HS256 token is refused when only a JWKS is configured. Not mutation-checked."
@@ -1318,8 +1318,8 @@
       "crates/a2a-protocol-types/src/signing.rs signature_header",
       "crates/a2a-protocol-server/src/auth/jwt.rs decode_json",
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate",
-      "crates/a2a-protocol-types/src/provenance/sign.rs verify_content",
-      "crates/a2a-protocol-types/src/audit/checkpoint.rs verify_checkpoint",
+      "crates/a2a-protocol-extensions/src/provenance/sign.rs verify_content",
+      "crates/a2a-protocol-extensions/src/audit/checkpoint.rs verify_checkpoint",
       "crates/a2a-protocol-client/src/discovery.rs verify_card_signatures"
      ],
      "test_evidence": [

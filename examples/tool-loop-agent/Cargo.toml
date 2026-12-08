@@ -14,6 +14,6 @@ license.workspace      = true
 [dependencies]
 # The umbrella crate with `tool-loop`, and nothing else for the agent: no
 # rig, no genai, no HTTP client of its own. That is the point of ADR 0022.
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["tool-loop"] }
+a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["tool-loop", "otlp"] }
 serde_json       = { workspace = true }
 tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

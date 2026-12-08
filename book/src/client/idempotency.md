@@ -21,7 +21,7 @@ it stays conformant and the TCK is unaffected.
 ## Attaching a key
 
 ```rust
-use a2a_protocol_types::idempotency::{IDEMPOTENCY_EXTENSION_URI, key_of, set_key};
+use a2a_protocol_extensions::idempotency::{IDEMPOTENCY_EXTENSION_URI, key_of, set_key};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 
 let mut message = Message::new(MessageId::new("msg-1"), MessageRole::User, vec![Part::text("summarise the incident")]);
@@ -63,7 +63,7 @@ URL-safe base64 — and never derive it from message content, which would let on
 caller collide with another's task by sending the same text.
 
 ```rust
-use a2a_protocol_types::idempotency::{KeyError, MAX_KEY_LEN, MIN_KEY_LEN, validate_key};
+use a2a_protocol_extensions::idempotency::{KeyError, MAX_KEY_LEN, MIN_KEY_LEN, validate_key};
 
 // Long enough to be a key rather than a counter or a word.
 assert_eq!(validate_key("retry"), Err(KeyError::TooShort));
@@ -118,7 +118,7 @@ store can honour a key:
 ```rust
 use a2a_protocol_types::agent_card::AgentCapabilities;
 use a2a_protocol_types::extensions::AgentExtension;
-use a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI;
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI;
 
 let mut capabilities = AgentCapabilities::none();
 capabilities.extensions = Some(vec![AgentExtension::new(IDEMPOTENCY_EXTENSION_URI)]);

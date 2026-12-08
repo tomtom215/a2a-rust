@@ -5,7 +5,7 @@
 
 //! Leases on delegated tasks: a child whose parent stops renewing it is
 //! stopped (ADR 0020, the lease extension in
-//! [`a2a_protocol_types::lease`]).
+//! [`a2a_protocol_extensions::lease`]).
 //!
 //! With a [`LeaseStore`]
 //! ([`RequestHandlerBuilder::with_lease_store`](crate::RequestHandlerBuilder::with_lease_store)),
@@ -38,7 +38,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI, Lease};
+use a2a_protocol_extensions::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI, Lease};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::Task;
 use tokio_util::sync::CancellationToken;

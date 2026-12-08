@@ -173,7 +173,7 @@ async fn an_unavailable_idempotency_store_is_counted_as_its_refusal() {
         vec![Part::text("work")],
     );
     message.metadata = Some(serde_json::json!({
-        a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY: uuid::Uuid::new_v4().to_string()
+        a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY: uuid::Uuid::new_v4().to_string()
     }));
     let refused = h
         .on_send_message(MessageSendParams::new(message), false, None)

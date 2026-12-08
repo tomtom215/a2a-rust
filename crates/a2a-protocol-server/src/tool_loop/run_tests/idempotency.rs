@@ -211,7 +211,7 @@ async fn the_executor_scopes_keys_to_the_task_and_the_message() {
 /// request id, and the run is not refused for lack of a journal.
 #[tokio::test]
 async fn a_loop_with_no_journal_answers_a_decision_as_new_work() {
-    use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+    use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 
     let (restart, _, keys) = restart_tool();
     let (model, _) = Scripted::new(vec![

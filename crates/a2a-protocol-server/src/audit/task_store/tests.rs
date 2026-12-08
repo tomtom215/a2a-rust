@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::audit::{AuditRecord, kind};
 use a2a_protocol_types::artifact::Artifact;
-use a2a_protocol_types::audit::{AuditRecord, kind};
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};

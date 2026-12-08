@@ -10,11 +10,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
-use a2a_protocol_types::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::task::{Task, TaskId, TaskState};
 use tokio::sync::Notify;
 

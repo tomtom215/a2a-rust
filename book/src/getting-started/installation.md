@@ -49,8 +49,8 @@ and model-endpoint fetches must reach them out of the box.
 `a2a-protocol-server` and `a2a-protocol-sdk`, so a default build logs through,
 and records OpenTelemetry spans and metrics with, whatever `tracing` subscriber
 and provider the application installs. **`webhook` is on by default** for the
-client and the SDK. **`otlp`** (`Telemetry` and OTLP export) **is on by default
-in `a2a-protocol-sdk` only.**
+client and the SDK. `otlp` (`Telemetry` and OTLP export) is opt-in everywhere so
+minimal builds do not link tonic and the OTLP exporters.
 `default-features = false` removes a crate's defaults — on the SDK too, which
 takes the client and server without theirs: an SDK built that way has no rustls,
 no logging, no OpenTelemetry and no webhook receiver.
@@ -71,7 +71,6 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | Feature | Description |
 |---------|-------------|
 | `signing` | JWS agent card signing, ES256 or EdDSA (Ed25519), with RFC 8785 canonicalization |
-| `audit` | Audit record schema, hash chains, ES256/Ed25519-signed checkpoints and chain verification (`audit::verify_chain`); implies `signing` |
 | `proto` | Canonical protobuf message types and the JSON⇄proto conversions (turned on by `grpc`) |
 
 ### `a2a-protocol-client`
@@ -116,7 +115,8 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 
 | Feature | Description |
 |---------|-------------|
-| `signing` | Enables signing across types, client, and server |
+| `signing` | Enables signing across types, extensions, client, and server |
+| `proto` | Enables canonical protobuf message types and conversions in `a2a-protocol-types` |
 | `tracing` | Enables tracing across client and server (on by default) |
 | `tls-rustls` | Enables HTTPS in the client, TLS push delivery in the server, and `Server::with_tls` on the server's own listener (on by default) |
 | `grpc` | Enables gRPC across client and server |
@@ -125,7 +125,7 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | `sqlite` | Enables SQLite stores in the server |
 | `postgres` | Enables PostgreSQL stores in the server |
 | `otel` | Enables `otel` in the server and the client (on by default) |
-| `otlp` | Enables the server's `otlp`: `Telemetry` and OTLP export (on by default) |
+| `otlp` | Enables the server's `otlp`: `Telemetry` and OTLP export (opt-in) |
 | `otlp-json` | Enables the server's `otlp-json`: OTLP/HTTP with JSON bodies (off by default) |
 | `otel-prometheus` | Enables the server's `otel-prometheus`: `OTEL_METRICS_EXPORTER=prometheus` serves `/metrics` (off by default; implies `otlp`) |
 | `axum` | Enables Axum integration in the server |
@@ -133,8 +133,10 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | `skills` | Enables `skills` in the server (`server::skills`; implies `tool-loop`) |
 | `auth-jwt` | Enables JWT bearer-token authentication in the server |
 | `encryption` | Enables encryption at rest for task content in the server |
-| `audit` | Enables the audit trail in the server and its record types in `a2a-protocol-types` |
+| `audit` | Enables the audit trail in the server and its record types in `a2a-protocol-extensions` |
 | `webhook` | Enables the webhook receiver in the client (on by default) |
+| `testing` | Enables `client::testing::ScriptedPeer` fault-injecting loopback peer |
+| `conformance` | Enables `server::conformance` executor invariant harness |
 
 Enable features in your `Cargo.toml`:
 

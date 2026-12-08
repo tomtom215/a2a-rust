@@ -423,7 +423,7 @@ pub fn parse_aip193_error(body: &[u8]) -> Option<a2a_protocol_types::A2aError> {
             "",
             data.clone(),
         );
-        a2a_protocol_types::halt::is_halted(&probe)
+        a2a_protocol_extensions::halt::is_halted(&probe)
             .then_some(a2a_protocol_types::ErrorCode::InternalError)
     })?;
     // The details stay with the error, as the JSON-RPC and gRPC transports

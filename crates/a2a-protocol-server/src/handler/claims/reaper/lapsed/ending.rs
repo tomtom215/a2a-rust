@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use a2a_protocol_types::cancel_cause::CancelCause;
+use a2a_protocol_extensions::cancel_cause::CancelCause;
 
 use a2a_protocol_types::message::{Message, MessageId, MessageRole};
 use a2a_protocol_types::task::{Task, TaskId};

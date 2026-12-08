@@ -5,7 +5,7 @@
 
 //! The turn's job on the executor span (ADR 0034).
 
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::lineage::Lineage;
 
 use super::ExecutorSpan;
 

@@ -18,6 +18,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use a2a_protocol_extensions::steering::{STEERING_EXTENSION_URI, STEERING_METADATA_KEY};
 use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{
@@ -28,7 +29,6 @@ use a2a_protocol_server::{
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
-use a2a_protocol_types::steering::{STEERING_EXTENSION_URI, STEERING_METADATA_KEY};
 use a2a_protocol_types::{Message, TaskState};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -437,7 +437,7 @@ async fn another_caller_cannot_steer_a_task_it_cannot_see() {
 
     let mut hijack = Message::user_text(uuid::Uuid::new_v4().to_string(), "bob's text");
     hijack = hijack.with_task_id(id.clone());
-    a2a_protocol_types::steering::declare(&mut hijack);
+    a2a_protocol_extensions::steering::declare(&mut hijack);
     let refused = handler
         .on_send_message(params_of(hijack), false, Some(&as_caller("bob-token")))
         .await;
@@ -448,7 +448,7 @@ async fn another_caller_cannot_steer_a_task_it_cannot_see() {
 
     let mut mine = Message::user_text(uuid::Uuid::new_v4().to_string(), "alice's text");
     mine = mine.with_task_id(id);
-    a2a_protocol_types::steering::declare(&mut mine);
+    a2a_protocol_extensions::steering::declare(&mut mine);
     as_task(
         handler
             .on_send_message(params_of(mine), false, Some(&as_caller("alice-token")))

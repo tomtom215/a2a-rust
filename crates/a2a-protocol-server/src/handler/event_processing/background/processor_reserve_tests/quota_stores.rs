@@ -16,6 +16,7 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
+use a2a_protocol_extensions::TaskFailureExt as _;
 use a2a_protocol_types::task::ContextId;
 
 use crate::push::outbox::{NewDelivery, OutboxQuota};
@@ -153,7 +154,7 @@ async fn oversized_on(
     );
     assert_eq!(
         stored.failure_class(),
-        Some(a2a_protocol_types::failure::FailureClass::BudgetExhausted)
+        Some(a2a_protocol_extensions::failure::FailureClass::BudgetExhausted)
     );
     let text = format!("{:?}", stored.status.message);
     assert!(

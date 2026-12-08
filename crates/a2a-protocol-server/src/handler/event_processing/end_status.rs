@@ -9,8 +9,8 @@
 //! class. What differs per reason is kept, and decided here: each
 //! [`FailReason`] says what its status carries.
 
+use a2a_protocol_extensions::failure::{FailureClass, set_class};
 use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::failure::{FailureClass, set_class};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
 
@@ -95,7 +95,7 @@ pub fn failed_status(
 
 #[cfg(test)]
 mod tests {
-    use a2a_protocol_types::failure::class_of;
+    use a2a_protocol_extensions::failure::class_of;
 
     use super::*;
 

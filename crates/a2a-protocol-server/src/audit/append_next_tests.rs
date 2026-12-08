@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use a2a_protocol_types::audit::{AuditRecord, kind};
+use a2a_protocol_extensions::audit::{AuditRecord, kind};
 use a2a_protocol_types::error::A2aResult;
 
 use super::{Appended, AuditLog, AuditStore, BoxFuture, InMemoryAuditStore, Sealer};
@@ -90,14 +90,14 @@ async fn the_default_append_next_says_none_when_the_position_was_taken() {
         }
         fn put_checkpoint<'a>(
             &'a self,
-            c: &'a a2a_protocol_types::audit::Checkpoint,
+            c: &'a a2a_protocol_extensions::audit::Checkpoint,
         ) -> BoxFuture<'a, A2aResult<()>> {
             self.0.put_checkpoint(c)
         }
         fn checkpoints<'a>(
             &'a self,
             c: &'a str,
-        ) -> BoxFuture<'a, A2aResult<Vec<a2a_protocol_types::audit::Checkpoint>>> {
+        ) -> BoxFuture<'a, A2aResult<Vec<a2a_protocol_extensions::audit::Checkpoint>>> {
             self.0.checkpoints(c)
         }
         fn last_before<'a>(
@@ -174,14 +174,14 @@ async fn a_record_is_timed_by_the_stores_clock_when_it_gives_one() {
         }
         fn put_checkpoint<'a>(
             &'a self,
-            c: &'a a2a_protocol_types::audit::Checkpoint,
+            c: &'a a2a_protocol_extensions::audit::Checkpoint,
         ) -> BoxFuture<'a, A2aResult<()>> {
             self.inner.put_checkpoint(c)
         }
         fn checkpoints<'a>(
             &'a self,
             c: &'a str,
-        ) -> BoxFuture<'a, A2aResult<Vec<a2a_protocol_types::audit::Checkpoint>>> {
+        ) -> BoxFuture<'a, A2aResult<Vec<a2a_protocol_extensions::audit::Checkpoint>>> {
             self.inner.checkpoints(c)
         }
         fn last_before<'a>(

@@ -57,11 +57,11 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::approval::ApprovalRequest;
+use a2a_protocol_extensions::approval::ApprovalRequest;
+use a2a_protocol_extensions::failure::{FailureClass, set_class};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, set_class};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::task::{TaskState, TaskStatus};
@@ -224,14 +224,15 @@ impl<'a> EventEmitter<'a> {
     /// error code, which can only ever be `InvalidRequest` or `Internal` —
     /// no [`ErrorCode`](a2a_protocol_types::error::ErrorCode) means
     /// "transient" or "refused on policy" — unless it recorded one on the
-    /// error with [`set_error_class`](a2a_protocol_types::failure::set_error_class).
+    /// error with [`set_error_class`](a2a_protocol_extensions::failure::set_error_class).
     /// An agent that knows it was rate limited upstream, or declined on a
     /// safety rule, is the only thing that can say so; this is one way, and
     /// the one that lets it keep writing its own status text.
     ///
     /// ```rust
     /// # use a2a_protocol_server::EventEmitter;
-    /// # use a2a_protocol_types::{error::A2aResult, failure::FailureClass};
+    /// # use a2a_protocol_extensions::failure::FailureClass;
+    /// # use a2a_protocol_types::error::A2aResult;
     /// # async fn run(emit: &EventEmitter<'_>) -> A2aResult<()> {
     /// // Retry me: the model was rate limited, not wrong.
     /// emit.fail(FailureClass::Transient, "upstream model returned 429").await?;
@@ -275,12 +276,13 @@ impl<'a> EventEmitter<'a> {
     ///
     /// ```rust
     /// # use a2a_protocol_server::EventEmitter;
-    /// # use a2a_protocol_types::{approval::ApprovalRequest, error::A2aResult};
+    /// # use a2a_protocol_extensions::approval::ApprovalRequest;
+    /// # use a2a_protocol_types::error::A2aResult;
     /// # async fn run(emit: &EventEmitter<'_>) -> A2aResult<()> {
     /// # #[cfg(feature = "signing")]
     /// # let digest = {
     /// #     let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });
-    /// #     a2a_protocol_types::approval::action_digest(&action)?
+    /// #     a2a_protocol_extensions::approval::action_digest(&action)?
     /// # };
     /// # #[cfg(not(feature = "signing"))]
     /// let digest = "sha256:..."; // with the `signing` feature: `approval::action_digest(&action)?`

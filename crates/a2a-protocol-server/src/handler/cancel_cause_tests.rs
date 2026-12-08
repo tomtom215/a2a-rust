@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::cancel_cause::cause_of;
+use a2a_protocol_extensions::cancel_cause::cause_of;
 use a2a_protocol_types::events::TaskStatusUpdateEvent;
 use a2a_protocol_types::params::{CancelTaskParams, MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use a2a_protocol_sdk::client::{
     A2aClient, BearerAuthInterceptor, ClientBuilder, StaticTokenProvider,
 };
+use a2a_protocol_sdk::extensions::provenance::ContentSigner;
 use a2a_protocol_sdk::server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_sdk::server::tool_loop::{
     ChatMessage, ChatRequest, ModelError, ModelTurn, TokenUsage, Tool, ToolCall, ToolError,
@@ -20,7 +21,6 @@ use a2a_protocol_sdk::server::tool_loop::{
 use a2a_protocol_sdk::server::{Dispatcher, RequestHandler, RequestHandlerBuilder};
 use a2a_protocol_sdk::types::message::Message;
 use a2a_protocol_sdk::types::params::MessageSendParams;
-use a2a_protocol_sdk::types::provenance::ContentSigner;
 use a2a_protocol_sdk::types::responses::SendMessageResponse;
 use a2a_protocol_sdk::types::task::Task;
 use serde_json::Value;

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use a2a_protocol_types::audit::{AuditRecord, Checkpoint};
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint};
 use a2a_protocol_types::error::A2aResult;
 use tokio::sync::RwLock;
 

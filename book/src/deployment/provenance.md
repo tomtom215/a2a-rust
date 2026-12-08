@@ -118,7 +118,7 @@ without breaking it.
 ```rust,no_run
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::message::Part;
-use a2a_protocol_types::provenance::{ContentSigner, mark_ai_generated, sign_content};
+use a2a_protocol_extensions::provenance::{ContentSigner, mark_ai_generated, sign_content};
 # fn run(pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 let signer = ContentSigner::ed25519("agent-2026-10", pkcs8)?;
 
@@ -135,7 +135,7 @@ The receiving side:
 
 ```rust,no_run
 use a2a_protocol_types::artifact::Artifact;
-use a2a_protocol_types::provenance::verify_content;
+use a2a_protocol_extensions::provenance::verify_content;
 use a2a_protocol_types::signing::Jwks;
 # fn check(artifact: &Artifact, keys: &Jwks) -> Result<(), Box<dyn std::error::Error>> {
 let provenance = verify_content(artifact, keys)?;
@@ -159,7 +159,7 @@ signed: it holds the caller's messages as they arrived.
 
 ```rust,no_run
 use a2a_protocol_server::{RequestHandlerBuilder, agent_executor};
-use a2a_protocol_types::provenance::ContentSigner;
+use a2a_protocol_extensions::provenance::ContentSigner;
 # fn run(pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 struct Agent;
 agent_executor!(Agent, |_ctx, _queue| async { Ok(()) });

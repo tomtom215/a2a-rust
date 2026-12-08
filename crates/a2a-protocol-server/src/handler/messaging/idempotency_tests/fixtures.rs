@@ -13,8 +13,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use a2a_protocol_extensions::idempotency::set_key;
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::idempotency::set_key;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
@@ -98,7 +98,7 @@ pub(super) fn advertised(
         .extensions
         .as_ref()?
         .iter()
-        .find(|e| e.uri == a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+        .find(|e| e.uri == a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
 }
 /// A store that does not implement the idempotency index, delegating
 /// everything else to the in-memory one.

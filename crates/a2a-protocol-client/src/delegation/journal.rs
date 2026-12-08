@@ -11,8 +11,8 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, DelegationRecord};
 use a2a_protocol_types::MessageSendParams;
-use a2a_protocol_types::delegation_journal::{DelegationJournal, DelegationRecord};
 use tokio::time::Instant;
 
 use super::{Delegation, DelegationOptions, Outcome};

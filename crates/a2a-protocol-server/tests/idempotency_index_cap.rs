@@ -10,10 +10,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use a2a_protocol_extensions::idempotency::set_key;
 use a2a_protocol_server::store::TaskStoreConfig;
 use a2a_protocol_server::{RequestHandlerBuilder, SendMessageResult, agent_executor};
 use a2a_protocol_types::Message;
-use a2a_protocol_types::idempotency::set_key;
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
 

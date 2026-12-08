@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use a2a_protocol_types::audit::{AuditRecord, kind};
+use a2a_protocol_extensions::audit::{AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;

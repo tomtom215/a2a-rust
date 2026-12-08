@@ -4,7 +4,7 @@
 //! Reading a turn's steering inbox between model turns (ADR 0036): each
 //! message's text becomes a user turn in the conversation.
 
-use a2a_protocol_types::budget::BudgetHandle;
+use a2a_protocol_extensions::budget::BudgetHandle;
 
 use super::model::{ChatMessage, TextSink};
 use super::run::LoopError;
@@ -266,7 +266,7 @@ mod tests {
         // A spent deadline stops the turn before it reads anything.
         inbox.try_push(steer("b", "second")).expect("room");
         let spent = BudgetHandle::start_at(
-            &a2a_protocol_types::budget::Budget::new().with_time(Duration::ZERO),
+            &a2a_protocol_extensions::budget::Budget::new().with_time(Duration::ZERO),
             std::time::Instant::now(),
         );
         let refused = before_turn(Some(&spent), Some(&inbox), &mut messages);

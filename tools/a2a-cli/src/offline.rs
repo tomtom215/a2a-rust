@@ -13,8 +13,10 @@ use a2a_protocol_client::discovery::{
     fetch_card_from_url_with_options, resolve_agent_card_with_options,
 };
 use a2a_protocol_client::jwks::fetch_jwks;
+use a2a_protocol_extensions::audit::{
+    AuditRecord, Checkpoint, SigningAlg, TrustedKey, verify_chain,
+};
 use a2a_protocol_types::AgentCard;
-use a2a_protocol_types::audit::{AuditRecord, Checkpoint, SigningAlg, TrustedKey, verify_chain};
 use a2a_protocol_types::signing::{
     Jwks, VerifyingKey, sign_card_ed25519, sign_card_es256, verify_card_with_jwks,
 };

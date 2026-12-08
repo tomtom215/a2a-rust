@@ -259,7 +259,7 @@ async fn a_lease_is_renewed_when_a_status_update_names_the_child_first() {
     let renewed = || {
         log.lock().expect("log").iter().any(|(method, extensions)| {
             method == "GetTask"
-                && extensions.contains(a2a_protocol_types::lease::LEASE_EXTENSION_URI)
+                && extensions.contains(a2a_protocol_extensions::lease::LEASE_EXTENSION_URI)
         })
     };
     tokio::time::timeout(GUARD, async {
@@ -293,7 +293,7 @@ async fn a_renewal_asks_for_the_lease_extension_alone() {
         calls,
         [(
             "GetTask".to_owned(),
-            a2a_protocol_types::lease::LEASE_EXTENSION_URI.to_owned()
+            a2a_protocol_extensions::lease::LEASE_EXTENSION_URI.to_owned()
         )]
     );
 }

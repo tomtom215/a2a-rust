@@ -29,12 +29,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_server::audit::record::{AuditRecord, Checkpoint, kind};
 use a2a_protocol_server::audit::{
     Appended, AuditLog, AuditRetention, AuditStore, BoxFuture, LegalHold, PostgresAuditStore,
     Sealer, SubjectKey,
 };
-use a2a_protocol_types::audit::{CheckpointSigner, SigningAlg};
 use a2a_protocol_types::error::A2aResult;
 use ring::rand::SystemRandom;
 use ring::signature::Ed25519KeyPair;
@@ -281,9 +281,9 @@ async fn first_appends_after_an_anchor_complete_on_a_pool_of_two() {
 #[tokio::test]
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn two_private_first_appends_complete_on_a_pool_of_two() {
+    use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::{AuditPrivacy, HMAC_KEY_LEN};
     use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher};
-    use a2a_protocol_types::audit::Actor;
 
     let db = Scratch::create("pool2priv").await;
     let kek = Arc::new(Aes256GcmCipher::new("kek-1", [5; AES_256_KEY_LEN]).unwrap());

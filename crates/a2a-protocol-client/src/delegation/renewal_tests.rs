@@ -300,8 +300,8 @@ async fn a_renewal_asks_for_the_lease_alone() {
         seen,
         [format!(
             "{}, {}",
-            a2a_protocol_types::lease::LEASE_EXTENSION_URI,
-            a2a_protocol_types::lease::LEASE_RENEWAL_ONLY_URI
+            a2a_protocol_extensions::lease::LEASE_EXTENSION_URI,
+            a2a_protocol_extensions::lease::LEASE_RENEWAL_ONLY_URI
         )]
     );
 }

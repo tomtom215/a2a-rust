@@ -23,7 +23,8 @@
 //!
 //! | Module | Source crate | Contents |
 //! |---|---|---|
-//! | [`types`] | `a2a-protocol-types` | All A2A wire types |
+//! | [`types`] | `a2a-protocol-types` | Pure A2A wire types |
+//! | [`extensions`] | `a2a-protocol-extensions` | Optional `a2a-rust.com` control-plane extensions |
 //! | [`client`] | `a2a-protocol-client` | HTTP/gRPC/WebSocket client |
 //! | [`server`] | `a2a-protocol-server` | Server framework |
 //! | [`prelude`] | — | Convenience re-exports for common usage |
@@ -48,6 +49,14 @@ struct ReadmeDoctests;
 pub mod types {
     #[allow(unused_imports)]
     pub use a2a_protocol_types::*;
+}
+
+/// Optional `a2a-rust.com` control-plane extensions (leases, budgets, halts,
+/// idempotency, failure classification, lineage, steering, provenance, approvals,
+/// audit).
+pub mod extensions {
+    #[allow(unused_imports)]
+    pub use a2a_protocol_extensions::*;
 }
 
 /// HTTP client for sending A2A requests.
@@ -112,6 +121,9 @@ pub mod prelude {
     // ── Errors ───────────────────────────────────────────────────────────
     pub use a2a_protocol_types::{A2aError, A2aResult};
 
+    // ── Extensions ───────────────────────────────────────────────────────
+    pub use a2a_protocol_extensions::failure::TaskFailureExt;
+
     // ── Client ───────────────────────────────────────────────────────────
     pub use a2a_protocol_client::{
         A2aClient, BearerAuthInterceptor, ClientBuilder, ClientError, ClientResult, EventStream,
@@ -144,7 +156,7 @@ pub mod prelude {
     // `#[macro_export]`ed, hence the crate-root path.
     pub use a2a_protocol_server::agent_executor;
 
-    // ── Telemetry (`otlp`, on by default) ──────────────────────────────
+    // ── Telemetry (`otlp`, opt-in) ──────────────────────────────────────
     // `Telemetry::builder().with_export_where_configured().build()` and
     // `install_subscriber`: OpenTelemetry from the standard `OTEL_*`
     // environment, exporting only what an endpoint is configured for.

@@ -22,8 +22,8 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_types::MessageSendParams;
-use a2a_protocol_types::idempotency;
 
 use super::{DEFAULT_ID_WAIT, Delegation, HandOffPolicy, Origin, ResumePolicy, fresh_key};
 use crate::client::A2aClient;

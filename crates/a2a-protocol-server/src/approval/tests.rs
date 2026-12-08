@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest, Decision};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest, Decision};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -222,7 +222,7 @@ fn a_malformed_decision_is_refused() {
     let mut m = Message::user_text("a", "yes");
     m.task_id = Some(TaskId::new("t-1"));
     m.metadata = Some(serde_json::json!({
-        a2a_protocol_types::approval::APPROVAL_METADATA_KEY: { "decision": "approve" }
+        a2a_protocol_extensions::approval::APPROVAL_METADATA_KEY: { "decision": "approve" }
     }));
     let r = ApprovalGate::new().check(Some(&task), &m, &caller(Some("bob")));
     assert!(r.is_err(), "{r:?}");
@@ -396,7 +396,7 @@ async fn without_a_gate_a_decision_is_never_reported_as_checked() {
 
 #[tokio::test]
 async fn the_card_declares_the_extension_only_with_a_gate() {
-    use a2a_protocol_types::approval::APPROVAL_EXTENSION_URI;
+    use a2a_protocol_extensions::approval::APPROVAL_EXTENSION_URI;
     let card: a2a_protocol_types::agent_card::AgentCard = serde_json::from_value(serde_json::json!({
         "name": "refunds", "description": "d", "version": "1",
         "supportedInterfaces": [{"url": "http://localhost", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}],
@@ -424,7 +424,7 @@ async fn the_card_declares_the_extension_only_with_a_gate() {
 async fn an_admitted_decision_is_audited_with_the_approver() {
     use std::sync::Arc;
 
-    use a2a_protocol_types::audit::kind;
+    use a2a_protocol_extensions::audit::kind;
 
     use crate::audit::{AuditLog, InMemoryAuditStore};
 

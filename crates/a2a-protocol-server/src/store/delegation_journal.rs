@@ -26,7 +26,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::delegation_journal::DelegationRecord;
+use a2a_protocol_extensions::delegation_journal::DelegationRecord;
 use a2a_protocol_types::error::A2aResult;
 
 #[cfg(feature = "postgres")]

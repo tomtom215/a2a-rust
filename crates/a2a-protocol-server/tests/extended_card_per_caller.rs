@@ -185,7 +185,7 @@ async fn the_servers_extensions_are_advertised_on_the_chosen_card() {
             .extensions
             .iter()
             .flatten()
-            .any(|e| e.uri == a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
+            .any(|e| e.uri == a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
         "{served:?}"
     );
 }

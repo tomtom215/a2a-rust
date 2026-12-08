@@ -24,13 +24,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use a2a_protocol_extensions::failure::{FailureClass, class_of};
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::request_context::RequestContext;
 use a2a_protocol_server::store::{HeldClaim, InMemoryTurnClaims, TurnClaimStore};
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::{EventEmitter, RequestHandler, RequestHandlerBuilder, SendMessageResult};
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::failure::{FailureClass, class_of};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::task::{Task, TaskId, TaskState};

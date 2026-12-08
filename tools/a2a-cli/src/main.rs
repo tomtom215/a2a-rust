@@ -116,8 +116,8 @@ async fn main() -> ExitCode {
 /// was not honoured) and, because this is a command whose every run would
 /// otherwise carry one more line there, not the startup line a server logs.
 /// Keep it for the life of the process: dropping it flushes.
-fn telemetry() -> a2a_protocol_server::otel::Telemetry {
-    let telemetry = a2a_protocol_server::otel::Telemetry::builder()
+fn telemetry() -> a2a_protocol_telemetry::Telemetry {
+    let telemetry = a2a_protocol_telemetry::Telemetry::builder()
         .with_default_service_name(env!("CARGO_BIN_NAME"))
         .with_export_where_configured()
         .without_startup_summary()

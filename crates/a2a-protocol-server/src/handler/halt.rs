@@ -43,7 +43,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::task::TaskId;
 use tokio_util::sync::CancellationToken;
 
@@ -329,7 +329,7 @@ impl RequestHandler {
     /// The turns of the job `root` in `tenant` running in this process, with
     /// each one's lineage, in task-id order: what a halt of
     /// [`HaltScope::Root`] would stop here now. A live view of one replica;
-    /// [`a2a_protocol_types::lineage::tree`] arranges stored tasks from every
+    /// [`a2a_protocol_extensions::lineage::tree`] arranges stored tasks from every
     /// agent into the job's tree.
     pub async fn running_in_root(&self, tenant: &str, root: &str) -> Vec<(TaskId, Lineage)> {
         let scope = HaltScope::root(tenant, root);

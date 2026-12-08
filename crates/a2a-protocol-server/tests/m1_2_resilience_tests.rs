@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::error::ServerError;
 use a2a_protocol_server::executor::AgentExecutor;
@@ -24,7 +25,6 @@ use a2a_protocol_server::store::{
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{ListTasksParams, MessageSendParams};
 use a2a_protocol_types::responses::TaskListResponse;

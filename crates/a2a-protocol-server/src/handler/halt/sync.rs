@@ -233,7 +233,7 @@ mod tests {
                 created_at: std::time::Instant::now(),
                 turn: Arc::clone(&turn),
                 tenant: String::new(),
-                lineage: a2a_protocol_types::lineage::Lineage::origin("t"),
+                lineage: a2a_protocol_extensions::lineage::Lineage::origin("t"),
             },
         )]));
         cancel_here(&tokens, "", "t").await;

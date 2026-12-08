@@ -43,7 +43,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use a2a_protocol_types::idempotency::{IDEMPOTENCY_METADATA_KEY, validate_key};
+use a2a_protocol_extensions::idempotency::{IDEMPOTENCY_METADATA_KEY, validate_key};
 
 use tokio::time::Instant;
 
@@ -1883,7 +1883,7 @@ mod tests {
             retry_after: Some(Duration::from_secs(1)),
         };
         let mark = serde_json::json!({ "error": {
-            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+            "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
         } })
         .to_string();
         assert!(safe_to_retry_non_idempotent(
@@ -2113,7 +2113,7 @@ mod tests {
     #[tokio::test]
     async fn non_idempotent_retried_on_503_only_when_marked() {
         let mark = serde_json::json!({ "error": {
-            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+            "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
         } })
         .to_string();
         let delay = Some(Duration::from_millis(1));
@@ -2149,7 +2149,7 @@ mod tests {
     #[tokio::test]
     async fn local_only_does_not_resend_a_send_after_a_marked_refusal() {
         let mark = serde_json::json!({ "error": {
-            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+            "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
         } })
         .to_string();
         for (method, calls_made) in [("SendMessage", 1), ("GetTask", 2)] {

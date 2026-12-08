@@ -11,13 +11,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use a2a_protocol_client::{ClientBuilder, ClientError};
+use a2a_protocol_extensions::provenance::{ContentSigner, verify_content};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 use a2a_protocol_server::{Dispatcher, EventEmitter, agent_executor};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
-use a2a_protocol_types::provenance::{ContentSigner, verify_content};
 use a2a_protocol_types::signing::Jwks;
 use a2a_protocol_types::task::TaskState;
 

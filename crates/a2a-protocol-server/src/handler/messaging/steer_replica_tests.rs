@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::steering::{Delivery, Receipt};
+use a2a_protocol_extensions::steering::{Delivery, Receipt};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::steer_tests::{
@@ -228,7 +228,8 @@ async fn with_the_claim_lapsed_the_message_is_refused_not_lost() {
         .unwrap();
 
     let mut params = steering_to("orphan", "is anyone there");
-    a2a_protocol_types::idempotency::set_key(&mut params.message, "0123456789abcdef0123").unwrap();
+    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
+        .unwrap();
     let refused = send(&b.handler, params.clone()).await;
     match &refused {
         Err(error @ ServerError::Overloaded(text)) => {

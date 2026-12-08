@@ -27,7 +27,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::{hkdf, hmac};
 use zeroize::{Zeroize, Zeroizing};
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::store::{AuditStore, SubjectKey};

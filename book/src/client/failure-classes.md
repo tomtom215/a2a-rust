@@ -26,7 +26,7 @@ the TCK is unaffected.
 ## Reading it
 
 ```rust
-# use a2a_protocol_types::failure::{FailureClass, set_class};
+# use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _, set_class};
 # use a2a_protocol_types::message::Message;
 # use a2a_protocol_types::task::{ContextId, Task, TaskState, TaskStatus};
 # fn decide(task: &Task) -> &'static str {
@@ -73,7 +73,7 @@ classified status:
 
 ```rust
 # use a2a_protocol_server::{EventEmitter, agent_executor};
-# use a2a_protocol_types::failure::FailureClass;
+# use a2a_protocol_extensions::failure::FailureClass;
 # use a2a_protocol_types::task::TaskState;
 # struct RateLimitedAgent;
 # fn upstream_returned_429() -> bool { true }

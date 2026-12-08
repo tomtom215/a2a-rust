@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use a2a_protocol_extensions::audit::Checkpoint;
 use a2a_protocol_server::audit::record::{AuditRecord, kind};
 use a2a_protocol_server::audit::{
     Appended, AuditLog, AuditStore, BoxFuture, InMemoryAuditStore, LegalHold,
@@ -23,7 +24,6 @@ use a2a_protocol_server::audit::{
 use a2a_protocol_server::dispatch::RestDispatcher;
 use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{EventEmitter, RequestHandlerBuilder, agent_executor};
-use a2a_protocol_types::audit::Checkpoint;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::task::TaskState;

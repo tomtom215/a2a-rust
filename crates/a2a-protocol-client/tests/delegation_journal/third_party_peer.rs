@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use a2a_protocol_client::ClientBuilder;
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions};
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
-use a2a_protocol_types::delegation_journal::DelegationJournal;
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 use a2a_protocol_types::params::ListTasksParams;
 
 use super::harness::{Probe, job};

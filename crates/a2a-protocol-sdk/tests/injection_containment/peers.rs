@@ -7,9 +7,9 @@
 use std::sync::{Arc, Mutex};
 
 use a2a_protocol_sdk::client::ClientBuilder;
+use a2a_protocol_sdk::extensions::provenance::ContentSigner;
 use a2a_protocol_sdk::server::{EventEmitter, RequestHandlerBuilder, agent_executor};
 use a2a_protocol_sdk::types::message::{Message, Part};
-use a2a_protocol_sdk::types::provenance::ContentSigner;
 use a2a_protocol_sdk::types::signing::Jwks;
 use a2a_protocol_sdk::types::task::TaskState;
 

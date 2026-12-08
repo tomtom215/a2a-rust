@@ -212,7 +212,7 @@ println!(
 
 That checks the store against the key this process holds. An auditor should
 verify an export — `log.export(chain)` and `store.checkpoints(chain)` — on
-their own machine with `a2a_protocol_types::audit::verify_chain` and a key
+their own machine with `a2a_protocol_extensions::audit::verify_chain` and a key
 they obtained independently. The `a2a` CLI does the same from files, with no
 code: `a2a audit verify records.json --checkpoints checkpoints.json --keys
 jwks.json` prints the report and exits 1 unless the chain is intact. It reports the first thing wrong: an edited

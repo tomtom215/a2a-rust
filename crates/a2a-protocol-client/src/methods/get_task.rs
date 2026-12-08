@@ -15,7 +15,7 @@ use crate::interceptor::ClientRequest;
 
 impl A2aClient {
     /// Renews the lease of a task this client delegated with one
-    /// (`a2a_protocol_types::lease`, ADR 0020) and returns the task: a
+    /// (`a2a_protocol_extensions::lease`, ADR 0020) and returns the task: a
     /// `GetTask` that activates the lease extension, beside any extensions
     /// this client already asks for.
     ///
@@ -27,8 +27,11 @@ impl A2aClient {
     ///
     /// As [`get_task`](Self::get_task).
     pub async fn renew_lease(&self, params: TaskQueryParams) -> ClientResult<Task> {
-        self.read_task(params, &[a2a_protocol_types::lease::LEASE_EXTENSION_URI])
-            .await
+        self.read_task(
+            params,
+            &[a2a_protocol_extensions::lease::LEASE_EXTENSION_URI],
+        )
+        .await
     }
 
     /// [`renew_lease`](Self::renew_lease), asking for the lease alone
@@ -45,8 +48,8 @@ impl A2aClient {
         self.read_task(
             params,
             &[
-                a2a_protocol_types::lease::LEASE_EXTENSION_URI,
-                a2a_protocol_types::lease::LEASE_RENEWAL_ONLY_URI,
+                a2a_protocol_extensions::lease::LEASE_EXTENSION_URI,
+                a2a_protocol_extensions::lease::LEASE_RENEWAL_ONLY_URI,
             ],
         )
         .await

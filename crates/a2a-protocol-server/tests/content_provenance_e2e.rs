@@ -10,15 +10,15 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::provenance::{
+    ContentSigner, mark_ai_generated, sign_content, verify_content,
+};
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{EventEmitter, RequestHandlerBuilder, agent_executor};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
 use a2a_protocol_types::message::PartContent;
-use a2a_protocol_types::provenance::{
-    ContentSigner, mark_ai_generated, sign_content, verify_content,
-};
 use a2a_protocol_types::signing::Jwks;
 use a2a_protocol_types::task::{Task, TaskState};
 use http_body_util::{BodyExt, Full};

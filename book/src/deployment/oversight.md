@@ -100,7 +100,7 @@ halted parent's `Delegation` cancels its children.
   `Task.metadata`; a continuation that names another root is refused. A
   lineage deeper than 16, or malformed, is refused as invalid params before
   any work.
-- `a2a_protocol_types::lineage::tree` arranges tasks gathered from every
+- `a2a_protocol_extensions::lineage::tree` arranges tasks gathered from every
   agent (from `ListTasks`, say) into the job's tree.
 - **Upgrading:** a replica of 0.15 or older cannot read a root halt's row in
   a shared halt store and stops reading the store. Give root halts only once
@@ -151,7 +151,7 @@ compile without it:
 ```rust,no_run
 use a2a_protocol_server::{EventEmitter, RequestContext};
 use a2a_protocol_server::streaming::EventQueueWriter;
-use a2a_protocol_types::approval::{ApprovalRequest, action_digest};
+use a2a_protocol_extensions::approval::{ApprovalRequest, action_digest};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::task::TaskState;
 # async fn refund(_a: &serde_json::Value) -> A2aResult<()> { Ok(()) }
@@ -185,7 +185,7 @@ The approver's client answers by continuing the task with a decision that
 echoes the request:
 
 ```rust,no_run
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::{Message, MessageSendParams, Task};
 # async fn answer(client: &a2a_protocol_client::A2aClient, task: Task)
 #     -> Result<(), Box<dyn std::error::Error>> {

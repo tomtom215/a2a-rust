@@ -454,7 +454,7 @@ async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
     assert_ne!(e.message, crate::handler::shutdown::SHUTTING_DOWN);
     assert!(!e.is_unavailable(), "told to retry: {e:?}");
     assert!(
-        !a2a_protocol_types::acceptance::is_not_accepted(e),
+        !a2a_protocol_extensions::acceptance::is_not_accepted(e),
         "marked not accepted: {e:?}"
     );
     assert_eq!(stored().await, TaskState::Working, "stored at shutdown");

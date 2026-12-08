@@ -10,7 +10,7 @@ use crate::steering::SteeringConfig;
 impl RequestHandlerBuilder {
     /// Takes steering messages: a `SendMessage` that names a running task and
     /// lists the steering extension
-    /// ([`STEERING_EXTENSION_URI`](a2a_protocol_types::steering::STEERING_EXTENSION_URI))
+    /// ([`STEERING_EXTENSION_URI`](a2a_protocol_extensions::steering::STEERING_EXTENSION_URI))
     /// is put in that turn's inbox instead of being refused, and the agent
     /// card declares the extension. Off by default: a server that does not
     /// call this answers such a message as it always did, and its card does

@@ -5,7 +5,7 @@
 
 //! [`AuditStore`] on `PostgreSQL`.
 
-use a2a_protocol_types::audit::{AuditRecord, Checkpoint};
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint};
 use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::postgres::PgPool;

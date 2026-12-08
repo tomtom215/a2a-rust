@@ -32,8 +32,8 @@ use futures_util::StreamExt as _;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use a2a_protocol_types::cancel_cause::CancelCause;
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::cancel_cause::CancelCause;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::super::TurnClaims;

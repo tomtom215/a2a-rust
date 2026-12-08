@@ -14,8 +14,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_protocol_extensions::lineage::{LINEAGE_METADATA_KEY, Lineage};
 use a2a_protocol_types::error::{A2aResult, ErrorCode};
-use a2a_protocol_types::lineage::{LINEAGE_METADATA_KEY, Lineage};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -270,7 +270,7 @@ fn the_child_lineage_of_a_turn_is_one_level_down_with_the_turn_as_parent() {
         Lineage::origin("ctx").child("t-1").unwrap()
     );
     let mut deepest = Lineage::origin("ctx");
-    for i in 0..a2a_protocol_types::lineage::MAX_LINEAGE_DEPTH {
+    for i in 0..a2a_protocol_extensions::lineage::MAX_LINEAGE_DEPTH {
         deepest = deepest.child(format!("t{i}")).unwrap();
     }
     let ctx = ctx.with_lineage(deepest);

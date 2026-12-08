@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use a2a_protocol_types::budget::{Budget, BudgetStatus, ChildGrant};
+use a2a_protocol_extensions::budget::{Budget, BudgetStatus, ChildGrant};
 use tokio::time::Instant;
 
 /// A child's grant and what its turns have reported spending.

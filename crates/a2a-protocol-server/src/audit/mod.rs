@@ -23,7 +23,7 @@
 //! Content is recorded by SHA-256 digest of its RFC 8785 canonical JSON, not
 //! verbatim, so the chain proves what was said without holding it. The
 //! record types, the chain and its verification are
-//! [`a2a_protocol_types::audit`]; this module writes them.
+//! [`a2a_protocol_extensions::audit`]; this module writes them.
 //!
 //! **Attribution.** An event is the agent's, not a caller's; it is
 //! attributable to whoever started the run that emitted it. Each `task.event`
@@ -91,7 +91,7 @@ mod executor_detail_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use a2a_protocol_types::audit as record;
+pub use a2a_protocol_extensions::audit as record;
 pub use log::AuditLog;
 pub use outcomes::UnresolvedCall;
 #[cfg(feature = "encryption")]
@@ -112,7 +112,7 @@ pub use sqlite::SqliteAuditStore;
 pub(crate) use interceptor::AuditInterceptor;
 pub(crate) use task_store::AuditedTaskStore;
 
-use a2a_protocol_types::audit::{digest_of, kind};
+use a2a_protocol_extensions::audit::{digest_of, kind};
 use a2a_protocol_types::task::{ContextId, TaskId};
 
 use crate::call_context::CallContext;
@@ -130,7 +130,7 @@ pub(crate) async fn record_run_started(
     let (log, metrics): (&std::sync::Arc<AuditLog>, &dyn Metrics) = (log, &**metrics);
     let chain = TenantContext::current();
     let mut r = ctx.call_context.as_ref().map_or_else(
-        || a2a_protocol_types::audit::AuditRecord::new(chain.clone(), kind::RUN_STARTED),
+        || a2a_protocol_extensions::audit::AuditRecord::new(chain.clone(), kind::RUN_STARTED),
         |c| interceptor::record_for(c, kind::RUN_STARTED),
     );
     r.chain.clone_from(&chain);
@@ -175,7 +175,7 @@ pub(crate) async fn record_steered(
     call: &CallContext,
     task: &a2a_protocol_types::task::Task,
     message: &a2a_protocol_types::message::Message,
-    delivery: a2a_protocol_types::steering::Delivery,
+    delivery: a2a_protocol_extensions::steering::Delivery,
 ) {
     let mut r = interceptor::record_for(call, kind::STEERED);
     r.chain = TenantContext::current();
@@ -246,8 +246,8 @@ pub(crate) async fn record_halt(
     reason: Option<&str>,
     stopped: Option<&[String]>,
 ) {
-    let mut r = a2a_protocol_types::audit::AuditRecord::new(chain, kind::HALT);
-    r.actor = Some(a2a_protocol_types::audit::Actor::new(
+    let mut r = a2a_protocol_extensions::audit::AuditRecord::new(chain, kind::HALT);
+    r.actor = Some(a2a_protocol_extensions::audit::Actor::new(
         by,
         Some("operator".to_owned()),
     ));

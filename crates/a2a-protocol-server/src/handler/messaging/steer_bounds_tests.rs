@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::params::MessageSendParams;
-use a2a_protocol_types::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::task::TaskState;
 
 use super::steer_tests::{
@@ -267,7 +267,7 @@ async fn only_a_live_unparked_turn_of_this_tenant_can_be_steered() {
         created_at: std::time::Instant::now(),
         turn: Arc::new(ExecutorTurn::with_inbox(Some(Arc::new(Inbox::new(1))))),
         tenant: tenant.to_owned(),
-        lineage: a2a_protocol_types::lineage::Lineage::origin("c"),
+        lineage: a2a_protocol_extensions::lineage::Lineage::origin("c"),
     };
     assert!(super::steer::steerable(&entry("acme"), "acme"));
     assert!(
@@ -321,7 +321,8 @@ async fn a_message_that_finds_the_turn_ended_is_refused_and_not_counted_delivere
     assert_eq!(inbox.close(), 0, "the turn's executor has returned");
 
     let mut params = steering_to(&id.0, "too late");
-    a2a_protocol_types::idempotency::set_key(&mut params.message, "0123456789abcdef0123").unwrap();
+    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
+        .unwrap();
     let refused = send(&rig.handler, params.clone()).await;
     match &refused {
         Err(error @ ServerError::Overloaded(text)) => {

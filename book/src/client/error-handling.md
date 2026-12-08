@@ -216,7 +216,7 @@ In your `AgentExecutor`, catch errors and report them as status updates:
 
 ```rust
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::types::failure::FailureClass;
+use a2a_protocol_sdk::extensions::failure::FailureClass;
 
 struct Summarizer;
 # async fn risky_operation(_: &Message) -> Result<String, std::io::Error> { Ok("ok".into()) }

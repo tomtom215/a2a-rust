@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use a2a_protocol_types::budget::Budget;
+use a2a_protocol_extensions::budget::Budget;
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::params::SendMessageConfiguration;
 

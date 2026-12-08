@@ -201,7 +201,7 @@ async fn a_turn_admitted_after_the_walk_stops_itself() {
 #[cfg(feature = "audit")]
 #[tokio::test]
 async fn a_halt_and_a_resume_are_recorded_with_the_operator() {
-    use a2a_protocol_types::audit::kind;
+    use a2a_protocol_extensions::audit::kind;
 
     use crate::audit::{AuditLog, InMemoryAuditStore};
 
@@ -252,7 +252,7 @@ async fn a_halt_and_a_resume_are_recorded_with_the_operator() {
 #[tokio::test]
 async fn a_root_halt_is_recorded_with_its_root() {
     use crate::audit::{AuditLog, InMemoryAuditStore};
-    use a2a_protocol_types::audit::kind;
+    use a2a_protocol_extensions::audit::kind;
 
     let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
     let h = RequestHandlerBuilder::new(Sleeper)
@@ -291,6 +291,6 @@ async fn a_halt_says_so_on_the_canceled_status() {
     let cause = crate::handler::cancel_cause::tests::cause(&h, Some("acme"), &id).await;
     assert_eq!(
         cause,
-        Some(a2a_protocol_types::cancel_cause::CancelCause::Halted)
+        Some(a2a_protocol_extensions::cancel_cause::CancelCause::Halted)
     );
 }
