@@ -175,43 +175,15 @@ impl TenantAwareSqliteTaskStore {
             .execute(&pool)
             .await?;
 
+        // Normalized per-task message history (F-014), scoped by `(tenant_id, task_id, seq)`.
+        sqlx::query(super::task_messages::SQLITE_TENANT_CREATE_TABLE_SQL)
+            .execute(&pool)
+            .await?;
+
         // The log position each write stores (`TaskStore::get_with_position`,
         // audit register R69), added to a table an earlier version created.
         super::sqlite_store::add_applied_seq(&pool, "tenant_tasks").await?;
-
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx ON tenant_tasks(tenant_id, context_id)",
-        )
-        .execute(&pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
-        )
-        .execute(&pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state)",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Supports per-tenant most-recently-updated-first ordering and the
-        // composite (updated_at, id) cursor used by list().
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Read by the fence in every task write (`crate::store::claim`).
-        sqlx::query(crate::store::claim::sqlite::CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-        sqlx::query(crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL)
-            .execute(&pool)
-            .await?;
+        Self::ensure_indexes_and_claims(&pool).await?;
 
         let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
@@ -221,6 +193,20 @@ impl TenantAwareSqliteTaskStore {
             metrics: MetricsHandle::default(),
             pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
+    }
+
+    async fn ensure_indexes_and_claims(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+        for ddl in [
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx ON tenant_tasks(tenant_id, context_id)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
+            crate::store::claim::sqlite::CREATE_TABLE_SQL,
+            crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL,
+        ] {
+            sqlx::query(ddl).execute(pool).await?;
+        }
+        Ok(())
     }
 
     /// Deletes terminal tasks that have outlived `policy`.
@@ -256,7 +242,10 @@ impl TenantAwareSqliteTaskStore {
             &self.pool,
             "tenant_tasks",
             "t.tenant_id",
-            &[evlog::SQLITE_DELETE_ORPHANS],
+            &[
+                evlog::SQLITE_DELETE_ORPHANS,
+                super::task_messages::SQLITE_TENANT_DELETE_ORPHANS_SQL,
+            ],
             super::tenant_idempotency::SQLITE_EXPIRE,
             policy,
         )
@@ -307,7 +296,68 @@ impl TenantAwareSqliteTaskStore {
         };
         crate::store::key_claim::sqlite::claim(&self.pool, &idem::SQLITE_KEYS, claim).await
     }
+    async fn upsert_tenant_row(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        tenant: &str,
+        task: &Task,
+        data: &str,
+    ) -> A2aResult<()> {
+        let id = task.id.0.as_str();
+        let state = task.status.state.to_string();
+        let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+        let fence = crate::store::claim::current_fence();
+        let written = sqlx::query(TENANT_SAVE_SQL)
+            .bind(tenant)
+            .bind(id)
+            .bind(task.context_id.0.as_str())
+            .bind(&state)
+            .bind(data)
+            .bind(&status_ts)
+            .bind(crate::store::applied::current_for_sql())
+            .bind(&fence)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| to_a2a_error(&e))?
+            .rows_affected();
+        if written == 0 {
+            if crate::store::claim::sqlite::lost_in(tx, fence.as_deref(), id).await? {
+                return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
+            }
+            let stored: Option<(String,)> =
+                sqlx::query_as("SELECT state FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2")
+                    .bind(tenant)
+                    .bind(id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?;
+            return Err(crate::store::terminal::refusal(
+                task,
+                stored.map(|(s,)| s).as_deref(),
+            ));
+        }
+        Ok(())
+    }
 }
+
+/// Upsert used by both `save` and `save_appending_history`, guarded by the
+/// terminal-state rule and the turn claim fence.
+const TENANT_SAVE_SQL: &str = concat!(
+    crate::store::terminal::sql_write_allowed!(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq)
+         VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), ?7)
+         ON CONFLICT(tenant_id, id) DO UPDATE SET
+             context_id = excluded.context_id,
+             state = excluded.state,
+             data = excluded.data,
+             updated_at = excluded.updated_at,
+             applied_seq = COALESCE(excluded.applied_seq, tenant_tasks.applied_seq)
+         WHERE ",
+        "tenant_tasks.state",
+        "excluded.state",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!("?8", "?2")
+);
 
 impl TaskStore for TenantAwareSqliteTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
@@ -451,73 +501,58 @@ impl TaskStore for TenantAwareSqliteTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let id = task.id.0.as_str();
-            let context_id = task.context_id.0.as_str();
-            let state = task.status.state.to_string();
-            let data = serde_json::to_string(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
-            // `updated_at` carries the status timestamp (spec §3.1.4 ordering
-            // + statusTimestampAfter); write wall-clock is the fallback for
-            // tasks without one.
-            let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
-
-            // The upsert's `WHERE` is the terminal guard (see
-            // `crate::store::terminal`). This store has no delta overrides, so
-            // every write path — the trait's default deltas included — comes
-            // through here.
-            let fence = crate::store::claim::current_fence();
-            let written = sqlx::query(concat!(crate::store::terminal::sql_write_allowed!(
-                "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), ?7)
-                 ON CONFLICT(tenant_id, id) DO UPDATE SET
-                     context_id = excluded.context_id,
-                     state = excluded.state,
-                     data = excluded.data,
-                     updated_at = excluded.updated_at,
-                     applied_seq = COALESCE(excluded.applied_seq, tenant_tasks.applied_seq)
-                 WHERE ",
-                "tenant_tasks.state",
-                "excluded.state",
-                " AND "
-            ), crate::store::claim::fence_sql!("?8", "?2")))
-            .bind(&tenant)
-            .bind(id)
-            .bind(context_id)
-            .bind(&state)
-            .bind(&data)
-            .bind(&status_ts)
-            .bind(crate::store::applied::current_for_sql())
-            .bind(&fence)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| to_a2a_error(&e))?
-            .rows_affected();
-
-            if written == 0 {
-                // The fence refused it: another process took the claim over.
-                if let Some(token) = &fence
-                    && !crate::store::claim::sqlite::holds(&self.pool, token, task.id.0.as_str())
-                        .await
-                        .map_err(|e| to_a2a_error(&e))?
-                {
-                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
-                }
-                // A terminal state is never left once reached, so reading it
-                // back after the refusal reports the state that refused it.
-                let stored: Option<(String,)> = sqlx::query_as(
-                    "SELECT state FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
-                )
-                .bind(&tenant)
-                .bind(id)
-                .fetch_optional(&self.pool)
+            let (data, history_msgs) = super::task_messages::serialize_task_for_save_string(task)?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
-                return Err(crate::store::terminal::refusal(
-                    task,
-                    stored.map(|(s,)| s).as_deref(),
-                ));
+            if let Err(err) = Self::upsert_tenant_row(&mut tx, &tenant, task, &data).await {
+                tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                return Err(err);
             }
+            super::task_messages::sqlite::replace_in_tx(
+                &mut tx,
+                Some(&tenant),
+                task.id.0.as_str(),
+                history_msgs,
+            )
+            .await?;
+            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+            Ok(())
+        })
+    }
 
+    /// Appends `messages` directly into `a2a_tenant_task_messages` in O(1)
+    /// without reading or rewriting previously stored history (`F-014`).
+    fn save_appending_history<'a>(
+        &'a self,
+        task: &'a Task,
+        messages: &'a [a2a_protocol_types::message::Message],
+        limit: crate::store::HistoryLimit,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let tenant = TenantContext::partition();
+            let id = task.id.0.as_str();
+            let data = super::task_messages::serialize_task_for_append_string(task)?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+            let legacy =
+                super::task_messages::sqlite::read_legacy_history_in_tx(&mut tx, Some(&tenant), id)
+                    .await?;
+            if let Err(err) = Self::upsert_tenant_row(&mut tx, &tenant, task, &data).await {
+                tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                return Err(err);
+            }
+            super::task_messages::sqlite::append_and_trim_in_tx(
+                &mut tx,
+                Some(&tenant),
+                id,
+                legacy,
+                messages,
+                limit,
+            )
+            .await?;
+            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
             Ok(())
         })
     }
@@ -528,22 +563,25 @@ impl TaskStore for TenantAwareSqliteTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
+            let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
             let row: Option<(String,)> =
                 sqlx::query_as("SELECT data FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2")
                     .bind(&tenant)
                     .bind(id.0.as_str())
-                    .fetch_optional(&self.pool)
+                    .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| to_a2a_error(&e))?;
 
-            match row {
-                Some((data,)) => {
-                    let task: Task = serde_json::from_str(&data)
-                        .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
-                    Ok(Some(task))
-                }
-                None => Ok(None),
-            }
+            let Some((data,)) = row else {
+                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+                return Ok(None);
+            };
+            let mut task: Task = serde_json::from_str(&data)
+                .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
+            super::task_messages::sqlite::hydrate_in_conn(&mut tx, Some(&tenant), &mut task)
+                .await?;
+            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+            Ok(Some(task))
         })
     }
 
@@ -553,20 +591,25 @@ impl TaskStore for TenantAwareSqliteTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
+            let mut tx = self.pool.begin().await.map_err(|e| to_a2a_error(&e))?;
             let row: Option<(String, Option<i64>)> = sqlx::query_as(
                 "SELECT data, applied_seq FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
             )
             .bind(&tenant)
             .bind(id.0.as_str())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(|e| to_a2a_error(&e))?;
-            row.map(|(data, applied)| {
-                let task: Task = serde_json::from_str(&data)
-                    .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
-                Ok((task, crate::store::applied::from_sql(applied)))
-            })
-            .transpose()
+            let Some((data, applied)) = row else {
+                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+                return Ok(None);
+            };
+            let mut task: Task = serde_json::from_str(&data)
+                .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
+            super::task_messages::sqlite::hydrate_in_conn(&mut tx, Some(&tenant), &mut task)
+                .await?;
+            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+            Ok(Some((task, crate::store::applied::from_sql(applied))))
         })
     }
 
@@ -578,7 +621,7 @@ impl TaskStore for TenantAwareSqliteTaskStore {
         Box::pin(async move {
             let tenant = TenantContext::partition();
             let mut conditions = vec!["tenant_id = ?1".to_string()];
-            let mut bind_values: Vec<String> = vec![tenant];
+            let mut bind_values: Vec<String> = vec![tenant.clone()];
 
             if let Some(ref ctx) = params.context_id {
                 conditions.push(format!("context_id = ?{}", bind_values.len() + 1));
@@ -679,6 +722,14 @@ impl TaskStore for TenantAwareSqliteTaskStore {
                     String::new()
                 };
 
+            super::task_messages::sqlite::hydrate_page(
+                &self.pool,
+                Some(&tenant),
+                &mut rows,
+                params.history_length,
+            )
+            .await?;
+
             let tasks: Vec<Task> = rows.into_iter().map(|(_, task)| task).collect();
             let mut response = TaskListResponse::new(tasks);
             response.next_page_token = next_page_token;
@@ -697,9 +748,40 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             let id = task.id.0.as_str();
             let context_id = task.context_id.0.as_str();
             let state = task.status.state.to_string();
-            let data = serde_json::to_string(task)
-                .map_err(|e| A2aError::internal(format!("serialize: {e}")))?;
+            let (data, history_msgs) = super::task_messages::serialize_task_for_save_string(task)?;
             let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+
+            if let Some(msgs) = history_msgs {
+                let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?;
+                let inserted = sqlx::query(
+                    "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')))",
+                )
+                .bind(&tenant)
+                .bind(id)
+                .bind(context_id)
+                .bind(&state)
+                .bind(&data)
+                .bind(&status_ts)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| to_a2a_error(&e))?
+                .rows_affected()
+                    > 0;
+                if inserted {
+                    super::task_messages::sqlite::insert_initial_in_tx(
+                        &mut tx,
+                        Some(&tenant),
+                        id,
+                        msgs,
+                    )
+                    .await?;
+                }
+                tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+                return Ok(inserted);
+            }
 
             let result = sqlx::query(
                 "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
@@ -735,6 +817,9 @@ impl TaskStore for TenantAwareSqliteTaskStore {
                 .execute(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
+
+            super::task_messages::sqlite::delete_for_task(&self.pool, Some(&tenant), id.0.as_str())
+                .await?;
 
             sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2")
                 .bind(&tenant)

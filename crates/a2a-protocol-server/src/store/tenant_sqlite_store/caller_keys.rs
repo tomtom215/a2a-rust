@@ -58,6 +58,14 @@ impl TenantAwareSqliteTaskStore {
                     .execute(&mut *tx)
                     .await?
                     .rows_affected();
+            let messages = sqlx::query(
+                "UPDATE a2a_tenant_task_messages SET tenant_id = ?1 WHERE tenant_id = ?2",
+            )
+            .bind(&new)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
             sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = ?1")
                 .bind(&old)
                 .execute(&mut *tx)
@@ -71,7 +79,7 @@ impl TenantAwareSqliteTaskStore {
             .await?
             .rows_affected();
             done.partitions += 1;
-            done.rows += tasks + events + keys;
+            done.rows += tasks + events + messages + keys;
         }
         tx.commit().await?;
         Ok(done)
@@ -92,7 +100,8 @@ impl TenantAwareSqliteTaskStore {
         let mut tx = crate::sqlite_pool::begin_immediate(&self.pool).await?;
         let partitions: Vec<(String,)> = sqlx::query_as(
             "SELECT tenant_id FROM tenant_tasks UNION SELECT tenant_id FROM tenant_idempotency_keys
-             UNION SELECT tenant_id FROM tenant_task_events",
+             UNION SELECT tenant_id FROM tenant_task_events
+             UNION SELECT tenant_id FROM a2a_tenant_task_messages",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -101,9 +110,10 @@ impl TenantAwareSqliteTaskStore {
             if !is_callers_partition(&partition, caller) {
                 continue;
             }
-            // Events first: their foreign key names the task.
+            // Side tables first: their foreign keys name the task.
             for table in [
                 "tenant_task_events",
+                "a2a_tenant_task_messages",
                 "tenant_tasks",
                 "tenant_idempotency_keys",
             ] {

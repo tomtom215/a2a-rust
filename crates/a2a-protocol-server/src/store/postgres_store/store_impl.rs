@@ -162,57 +162,24 @@ impl TaskStore for PostgresTaskStore {
         task: &'a Task,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let id = task.id.0.as_str();
-            let context_id = task.context_id.0.as_str();
-            let state = task.status.state.to_string();
-            let data = serde_json::to_value(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
-            // `updated_at` carries the status timestamp (spec §3.1.4 ordering
-            // + statusTimestampAfter); write wall-clock is the fallback for
-            // tasks without one.
+            let (data, history_msgs) =
+                crate::store::task_messages::serialize_task_for_save_value(task)?;
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
-
-            // The upsert's `WHERE` is the terminal guard (see
-            // `crate::store::terminal`). Postgres re-evaluates it against the
-            // latest committed row version when another transaction has
-            // updated the row concurrently, so a racing cancel cannot slip
-            // between the check and the write.
             let fence = crate::store::claim::current_fence();
-            let written = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(concat!(
-                    sql_write_allowed!(
-                        "INSERT INTO tasks (id, context_id, state, data, updated_at, applied_seq)
-                 SELECT $1, $2, $3, $4, COALESCE(($5)::timestamptz, now()), $6
-                 WHERE set_config('a2a.claims', 'on', true) = 'on'
-                 ON CONFLICT(id) DO UPDATE SET
-                     context_id = EXCLUDED.context_id,
-                     state = EXCLUDED.state,
-                     data = EXCLUDED.data,
-                     updated_at = EXCLUDED.updated_at,
-                     applied_seq = COALESCE(EXCLUDED.applied_seq, tasks.applied_seq)
-                 WHERE ",
-                        "tasks.state",
-                        "EXCLUDED.state",
-                        " AND "
-                    ),
-                    crate::store::claim::fence_sql!(postgres "$7::text", "$1")
-                ))
-                .bind(id)
-                .bind(context_id)
-                .bind(&state)
-                .bind(&data)
-                .bind(&status_ts)
-                .bind(crate::store::applied::current_for_sql())
-                .bind(&fence)
-                .execute(&self.pool)
-            })
-            .await
-            .map_err(to_a2a_error)?
-            .rows_affected();
+            let written = crate::store::task_messages::postgres::save_cte(
+                &self.pool,
+                &*self.metrics,
+                None,
+                task,
+                &data,
+                status_ts.as_deref(),
+                fence.as_deref(),
+                history_msgs,
+            )
+            .await?;
 
             if written == 0 {
-                // The fence refused it: another replica took the claim over.
                 if let Some(token) = &fence
                     && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
                         .await
@@ -220,13 +187,54 @@ impl TaskStore for PostgresTaskStore {
                 {
                     return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
                 }
-                // A separate statement, so a fresh snapshot: the refusing
-                // guard saw the latest row version, which the upsert's own
-                // snapshot may predate.
                 let stored: Option<(String,)> =
                     crate::store::pg_retry::retry(&*self.metrics, || {
                         sqlx::query_as("SELECT state FROM tasks WHERE id = $1")
-                            .bind(id)
+                            .bind(task.id.0.as_str())
+                            .fetch_optional(&self.pool)
+                    })
+                    .await
+                    .map_err(to_a2a_error)?;
+                return Err(refusal(task, stored.map(|(s,)| s).as_deref()));
+            }
+
+            Ok(())
+        })
+    }
+
+    /// Appends `messages` directly into `a2a_task_messages` in a single CTE
+    /// round trip without reading or rewriting previously stored history (`F-014`).
+    fn save_appending_history<'a>(
+        &'a self,
+        task: &'a Task,
+        messages: &'a [a2a_protocol_types::message::Message],
+        limit: crate::store::HistoryLimit,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let fence = crate::store::claim::current_fence();
+            let written = crate::store::task_messages::postgres::save_appending_history_cte(
+                &self.pool,
+                &*self.metrics,
+                None,
+                task,
+                messages,
+                limit,
+                fence.as_deref(),
+            )
+            .await?;
+
+            if written == 0 {
+                if let Some(token) = &fence
+                    && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
+                        .await
+                        .map_err(to_a2a_error)?
+                {
+                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
+                }
+                let stored: Option<(String,)> =
+                    crate::store::pg_retry::retry(&*self.metrics, || {
+                        sqlx::query_as("SELECT state FROM tasks WHERE id = $1")
+                            .bind(task.id.0.as_str())
                             .fetch_optional(&self.pool)
                     })
                     .await
@@ -392,24 +400,13 @@ impl TaskStore for PostgresTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
         Box::pin(async move {
-            let row: Option<(serde_json::Value,)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as("SELECT data FROM tasks WHERE id = $1")
-                        .bind(id.0.as_str())
-                        .fetch_optional(&self.pool)
-                })
-                .await
-                .map_err(to_a2a_error)?;
-
-            match row {
-                Some((data,)) => {
-                    let task: Task = serde_json::from_value(data).map_err(|e| {
-                        A2aError::internal(format!("failed to deserialize task: {e}"))
-                    })?;
-                    Ok(Some(task))
-                }
-                None => Ok(None),
-            }
+            crate::store::task_messages::postgres::get_one(
+                &self.pool,
+                &*self.metrics,
+                None,
+                id.0.as_str(),
+            )
+            .await
         })
     }
 
@@ -418,20 +415,13 @@ impl TaskStore for PostgresTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>> {
         Box::pin(async move {
-            let row: Option<(serde_json::Value, Option<i64>)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as("SELECT data, applied_seq FROM tasks WHERE id = $1")
-                        .bind(id.0.as_str())
-                        .fetch_optional(&self.pool)
-                })
-                .await
-                .map_err(to_a2a_error)?;
-            row.map(|(data, applied)| {
-                let task: Task = serde_json::from_value(data)
-                    .map_err(|e| A2aError::internal(format!("failed to deserialize task: {e}")))?;
-                Ok((task, crate::store::applied::from_sql(applied)))
-            })
-            .transpose()
+            crate::store::task_messages::postgres::get_one_with_position(
+                &self.pool,
+                &*self.metrics,
+                None,
+                id.0.as_str(),
+            )
+            .await
         })
     }
 
@@ -569,6 +559,15 @@ impl TaskStore for PostgresTaskStore {
                     String::new()
                 };
 
+            crate::store::task_messages::postgres::hydrate_page(
+                &self.pool,
+                &*self.metrics,
+                None,
+                &mut rows,
+                params.history_length,
+            )
+            .await?;
+
             let tasks: Vec<Task> = rows.into_iter().map(|(_, task)| task).collect();
             let mut response = TaskListResponse::new(tasks);
             response.next_page_token = next_page_token;
@@ -583,33 +582,19 @@ impl TaskStore for PostgresTaskStore {
         task: &'a Task,
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
-            let id = task.id.0.as_str();
-            let context_id = task.context_id.0.as_str();
-            let state = task.status.state.to_string();
-            let data = serde_json::to_value(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
-
+            let (data, history_msgs) =
+                crate::store::task_messages::serialize_task_for_save_value(task)?;
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
-            let result = // A second run would answer `false` for the row the first inserted:
-            // pinged first instead (`pg_retry`).
-            crate::store::pg_retry::checked(sqlx::query(concat!(
-                "INSERT INTO tasks (id, context_id, state, data, updated_at)
-                 SELECT $1, $2, $3, $4, COALESCE(($5)::timestamptz, now())
-                 WHERE ",
-                crate::store::claim::upgrade::claims_writer!(),
-                " ON CONFLICT(id) DO NOTHING"
-            ))
-            .bind(id)
-            .bind(context_id)
-            .bind(&state)
-            .bind(&data)
-            .bind(&status_ts)
-            .execute(&self.pool))
+            crate::store::task_messages::postgres::insert_if_absent_cte(
+                &self.pool,
+                None,
+                task,
+                &data,
+                status_ts.as_deref(),
+                history_msgs,
+            )
             .await
-            .map_err(to_a2a_error)?;
-
-            Ok(result.rows_affected() > 0)
         })
     }
 
@@ -769,6 +754,14 @@ impl TaskStore for PostgresTaskStore {
             })
             .await
             .map_err(to_a2a_error)?;
+
+            crate::store::task_messages::postgres::delete_for_task(
+                &self.pool,
+                &*self.metrics,
+                None,
+                id.0.as_str(),
+            )
+            .await?;
 
             crate::store::pg_retry::retry(&*self.metrics, || {
                 sqlx::query("DELETE FROM tasks WHERE id = $1")

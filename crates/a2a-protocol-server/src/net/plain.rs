@@ -107,7 +107,7 @@ impl PlainConnector {
 
     /// Opts in to falling back to a direct connection (with a one-shot
     /// warning) when an unsupported proxy scheme is configured.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "tracing"))]
     #[must_use]
     pub const fn allow_direct_on_unsupported_proxy(mut self) -> Self {
         self.allow_direct_on_unsupported_proxy = true;

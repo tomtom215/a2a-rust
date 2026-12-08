@@ -893,19 +893,13 @@ pub trait TaskStore: Send + Sync + 'static {
     /// can append without rewriting: the in-memory one extends a `Vec` in
     /// place.
     ///
-    /// The SQL stores take this default: a read and a write of the whole
-    /// document, so an append costs in proportion to the history kept, which
-    /// `limit` bounds. They do not splice the tail in the database, because a
-    /// JSON column is rewritten whole by any update: measured on PostgreSQL
-    /// 16.15 with a task holding 1.04 MB of history (91 KB stored, TOAST
-    /// compressed), appending one message with `jsonb_set` in the database
-    /// wrote 200,712 bytes of WAL and replacing the whole document 190,448,
-    /// three runs alike (audit NEW-h-designs-6, ADR 0044). A splice would save
-    /// the read and the transfer of the history, not the write, and would have
-    /// to repeat the byte trim and the write rules of `save` in SQL. That trim
-    /// counts bytes of serde's compact JSON, which a trim computed in SQL would
-    /// not agree with, and one computed in Rust needs the history it was meant
-    /// not to ship (ADR 0047).
+    /// The SQL stores (`SqliteTaskStore`, `TenantAwareSqliteTaskStore`,
+    /// `PostgresTaskStore`, and `TenantAwarePostgresTaskStore`) override this
+    /// using normalized `a2a_task_messages` / `a2a_tenant_task_messages` tables
+    /// (`F-014`), appending new rows and trimming by count and exact prefix-sum
+    /// byte length in O(1) without reading or rewriting prior history. Pre-v12
+    /// rows carrying embedded `history` in `tasks.data` remain readable and
+    /// migrate lazily on their next write.
     ///
     /// An override **must** leave the store holding exactly what the default
     /// would have left it holding, including the trim, and must fall back to

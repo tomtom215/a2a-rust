@@ -189,6 +189,8 @@ async fn persist_error_failure(
     last_task: &mut Task,
     deps: BackgroundDeps<'_>,
 ) -> Outcome {
+    #[cfg(not(feature = "tracing"))]
+    let _ = task_id;
     let prev_status = last_task.status.clone();
     last_task.status = crate::handler::event_processing::end_status::failed_status(
         &crate::handler::event_processing::end_status::FailReason::Unexplained,
@@ -226,6 +228,8 @@ async fn persist_bg_op(
     last_task: &mut Task,
     deps: BackgroundDeps<'_>,
 ) -> Result<(), Outcome> {
+    #[cfg(not(feature = "tracing"))]
+    let _ = task_id;
     if let Err(e) = execute_persist(
         op,
         last_task,
@@ -318,7 +322,10 @@ async fn run_bg_effects(
     }
 }
 
-#[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+#[cfg_attr(
+    not(feature = "tracing"),
+    allow(unused_variables, clippy::missing_const_for_fn)
+)]
 fn log_dropped_bg(task_id: &TaskId, reason: DropReason, max_artifacts: usize) {
     match reason {
         DropReason::EmptyArtifactParts => {

@@ -73,6 +73,8 @@ pub(crate) mod key_claim;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_log_sql;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod task_messages;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod tenant_event_log;
 
 pub use applied::AppliedPosition;

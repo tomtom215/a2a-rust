@@ -96,7 +96,7 @@ where
 
 /// Scans top-level keys of a JSON object without allocating a `Value` tree,
 /// returning only keys not present in the sorted `accepted` table.
-#[cfg(any(feature = "tracing", test))]
+#[cfg(feature = "tracing")]
 fn unrecognized_raw_params<'a>(
     accepted: &[&str],
     raw_json: &'a str,

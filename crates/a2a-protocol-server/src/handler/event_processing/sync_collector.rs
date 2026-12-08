@@ -101,7 +101,10 @@ fn store_failed(folded: &ServerResult<()>) -> bool {
             && crate::store::ClaimLost::from_error(e).is_none())
 }
 
-#[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+#[cfg_attr(
+    not(feature = "tracing"),
+    allow(unused_variables, clippy::missing_const_for_fn)
+)]
 fn log_dropped_sync(task_id: &TaskId, reason: DropReason, max_artifacts: usize) {
     match reason {
         DropReason::EmptyArtifactParts => {

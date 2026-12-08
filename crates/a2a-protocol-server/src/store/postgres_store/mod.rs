@@ -264,6 +264,8 @@ impl PostgresTaskStore {
                 // The other half of pg migration 5. After `tasks`, because it
                 // carries a foreign key to it.
                 event_log::CREATE_TABLE_SQL,
+                // The other half of pg migration 12 (F-014): normalized per-task history.
+                super::task_messages::PG_PLAIN_CREATE_TABLE_SQL,
                 "CREATE INDEX IF NOT EXISTS idx_tasks_context_id ON tasks(context_id)",
                 "CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)",
                 "CREATE INDEX IF NOT EXISTS idx_tasks_context_id_state ON tasks(context_id, state)",

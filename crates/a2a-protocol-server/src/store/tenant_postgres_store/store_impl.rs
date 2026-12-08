@@ -15,12 +15,12 @@
 
 use std::{future::Future, pin::Pin};
 
-use a2a_protocol_types::error::{A2aError, A2aResult};
+use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
-use super::{SAVE_SQL, TenantAwarePostgresTaskStore, to_a2a_error};
+use super::{TenantAwarePostgresTaskStore, to_a2a_error};
 use crate::store::ParkedTask;
 use crate::store::event_log_sql::{
     decode_json_row, encode_json, limit_to_i64, report_no_op_append, seq_from_i64, seq_to_i64,
@@ -152,42 +152,24 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let id = task.id.0.as_str();
-            let context_id = task.context_id.0.as_str();
-            let state = task.status.state.to_string();
-            let data = serde_json::to_value(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
-            // `updated_at` carries the status timestamp (spec §3.1.4 ordering
-            // + statusTimestampAfter); write wall-clock is the fallback for
-            // tasks without one.
+            let (data, history_msgs) =
+                crate::store::task_messages::serialize_task_for_save_value(task)?;
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
-
-            // The upsert's `WHERE` is the terminal guard (see
-            // `crate::store::terminal`). Postgres re-evaluates it against the
-            // latest committed row version when another transaction has
-            // updated the row concurrently, so a racing cancel cannot slip
-            // between the check and the write. This store has no delta
-            // overrides, so every write path comes through here.
             let fence = crate::store::claim::current_fence();
-            let written = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(SAVE_SQL)
-                    .bind(&tenant)
-                    .bind(id)
-                    .bind(context_id)
-                    .bind(&state)
-                    .bind(&data)
-                    .bind(&status_ts)
-                    .bind(crate::store::applied::current_for_sql())
-                    .bind(&fence)
-                    .execute(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?
-            .rows_affected();
+            let written = crate::store::task_messages::postgres::save_cte(
+                &self.pool,
+                &*self.metrics,
+                Some(&tenant),
+                task,
+                &data,
+                status_ts.as_deref(),
+                fence.as_deref(),
+                history_msgs,
+            )
+            .await?;
 
             if written == 0 {
-                // The fence refused it: another replica took the claim over.
                 if let Some(token) = &fence
                     && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
                         .await
@@ -195,16 +177,64 @@ impl TaskStore for TenantAwarePostgresTaskStore {
                 {
                     return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
                 }
-                // A separate statement, so a fresh snapshot: the refusing
-                // guard saw the latest row version, which the upsert's own
-                // snapshot may predate.
                 let stored: Option<(String,)> =
                     crate::store::pg_retry::retry(&*self.metrics, || {
                         sqlx::query_as(
                             "SELECT state FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
                         )
                         .bind(&tenant)
-                        .bind(id)
+                        .bind(task.id.0.as_str())
+                        .fetch_optional(&self.pool)
+                    })
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?;
+                return Err(crate::store::terminal::refusal(
+                    task,
+                    stored.map(|(s,)| s).as_deref(),
+                ));
+            }
+
+            Ok(())
+        })
+    }
+
+    /// Appends `messages` directly into `a2a_tenant_task_messages` in a single
+    /// CTE round trip without reading or rewriting previously stored history (`F-014`).
+    fn save_appending_history<'a>(
+        &'a self,
+        task: &'a Task,
+        messages: &'a [a2a_protocol_types::message::Message],
+        limit: crate::store::HistoryLimit,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let tenant = TenantContext::partition();
+            let fence = crate::store::claim::current_fence();
+            let written = crate::store::task_messages::postgres::save_appending_history_cte(
+                &self.pool,
+                &*self.metrics,
+                Some(&tenant),
+                task,
+                messages,
+                limit,
+                fence.as_deref(),
+            )
+            .await?;
+
+            if written == 0 {
+                if let Some(token) = &fence
+                    && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
+                        .await
+                        .map_err(|e| to_a2a_error(&e))?
+                {
+                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
+                }
+                let stored: Option<(String,)> =
+                    crate::store::pg_retry::retry(&*self.metrics, || {
+                        sqlx::query_as(
+                            "SELECT state FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
+                        )
+                        .bind(&tenant)
+                        .bind(task.id.0.as_str())
                         .fetch_optional(&self.pool)
                     })
                     .await
@@ -225,24 +255,13 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let row: Option<(serde_json::Value,)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as("SELECT data FROM tenant_tasks WHERE tenant_id = $1 AND id = $2")
-                        .bind(&tenant)
-                        .bind(id.0.as_str())
-                        .fetch_optional(&self.pool)
-                })
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-
-            match row {
-                Some((data,)) => {
-                    let task: Task = serde_json::from_value(data)
-                        .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
-                    Ok(Some(task))
-                }
-                None => Ok(None),
-            }
+            crate::store::task_messages::postgres::get_one(
+                &self.pool,
+                &*self.metrics,
+                Some(&tenant),
+                id.0.as_str(),
+            )
+            .await
         })
     }
 
@@ -252,23 +271,13 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let row: Option<(serde_json::Value, Option<i64>)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as(
-                "SELECT data, applied_seq FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
+            crate::store::task_messages::postgres::get_one_with_position(
+                &self.pool,
+                &*self.metrics,
+                Some(&tenant),
+                id.0.as_str(),
             )
-            .bind(&tenant)
-            .bind(id.0.as_str())
-            .fetch_optional(&self.pool)
-                })
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-            row.map(|(data, applied)| {
-                let task: Task = serde_json::from_value(data)
-                    .map_err(|e| A2aError::internal(format!("deserialize: {e}")))?;
-                Ok((task, crate::store::applied::from_sql(applied)))
-            })
-            .transpose()
+            .await
         })
     }
 
@@ -286,34 +295,19 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            let id = task.id.0.as_str();
-            let context_id = task.context_id.0.as_str();
-            let state = task.status.state.to_string();
-            let data = serde_json::to_value(task)
-                .map_err(|e| A2aError::internal(format!("serialize: {e}")))?;
+            let (data, history_msgs) =
+                crate::store::task_messages::serialize_task_for_save_value(task)?;
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
-
-            let result = // A second run would answer `false` for the row the first inserted:
-            // pinged first instead (`pg_retry`).
-            crate::store::pg_retry::checked(sqlx::query(concat!(
-                "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
-                 SELECT $1, $2, $3, $4, $5, COALESCE(($6)::timestamptz, now())
-                 WHERE ",
-                crate::store::claim::upgrade::claims_writer!(),
-                " ON CONFLICT(tenant_id, id) DO NOTHING"
-            ))
-            .bind(&tenant)
-            .bind(id)
-            .bind(context_id)
-            .bind(&state)
-            .bind(&data)
-            .bind(&status_ts)
-            .execute(&self.pool))
+            crate::store::task_messages::postgres::insert_if_absent_cte(
+                &self.pool,
+                Some(&tenant),
+                task,
+                &data,
+                status_ts.as_deref(),
+                history_msgs,
+            )
             .await
-            .map_err(|e| to_a2a_error(&e))?;
-
-            Ok(result.rows_affected() > 0)
         })
     }
 
@@ -334,6 +328,14 @@ impl TaskStore for TenantAwarePostgresTaskStore {
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;
+
+            crate::store::task_messages::postgres::delete_for_task(
+                &self.pool,
+                &*self.metrics,
+                Some(&tenant),
+                id.0.as_str(),
+            )
+            .await?;
 
             crate::store::pg_retry::retry(&*self.metrics, || {
                 sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = $1 AND id = $2")
