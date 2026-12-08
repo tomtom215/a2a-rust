@@ -84,7 +84,7 @@ fn generate_test_certs(san: &str) -> TestCerts {
 /// `_with_provider` entry points. This mirrors what
 /// `crates/a2a-protocol-client/src/tls.rs` does in production code.
 fn test_ring_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(rustls::crypto::ring::default_provider())
+    a2a_protocol_net::roots::ring_provider()
 }
 
 async fn start_tls_server(certs: &TestCerts) -> SocketAddr {

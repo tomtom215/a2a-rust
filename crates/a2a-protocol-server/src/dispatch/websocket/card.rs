@@ -38,8 +38,10 @@ const MAX_METHOD: usize = 16;
 /// character after the path.
 const DECIDING: usize = MAX_METHOD + TARGET.len() + 1;
 
-/// How long to wait between peeks while a request line is still arriving.
-const PEEK_RETRY: Duration = Duration::from_millis(5);
+/// Initial wait between peeks while a request line is still arriving; backs off
+/// up to [`PEEK_RETRY_MAX`] so a stalled peer does not spin at 200 wakeups/s.
+const PEEK_RETRY_INITIAL: Duration = Duration::from_millis(5);
+const PEEK_RETRY_MAX: Duration = Duration::from_millis(50);
 
 /// Whether the connection's first request asks for the agent card, read
 /// without consuming it; `false` once `within` passes undecided, so a peer
@@ -47,6 +49,8 @@ const PEEK_RETRY: Duration = Duration::from_millis(5);
 pub(super) async fn asks_for_card(stream: &TcpStream, within: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + within;
     let mut buf = [0u8; DECIDING];
+    let mut backoff = PEEK_RETRY_INITIAL;
+    let mut prev_n = 0usize;
     loop {
         let Ok(Ok(n)) = tokio::time::timeout_at(deadline, stream.peek(&mut buf)).await else {
             return false;
@@ -54,11 +58,19 @@ pub(super) async fn asks_for_card(stream: &TcpStream, within: Duration) -> bool 
         if n == 0 {
             return false;
         }
-        match decide(&buf[..n]) {
-            Some(answer) => return answer,
-            None if tokio::time::Instant::now() >= deadline => return false,
-            None => tokio::time::sleep(PEEK_RETRY).await,
+        if let Some(answer) = decide(&buf[..n]) {
+            return answer;
         }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        if n > prev_n {
+            prev_n = n;
+            backoff = PEEK_RETRY_INITIAL;
+        }
+        tokio::time::sleep(backoff.min(remaining)).await;
+        backoff = backoff.saturating_mul(2).min(PEEK_RETRY_MAX);
     }
 }
 
@@ -112,12 +124,14 @@ fn decide(seen: &[u8]) -> Option<bool> {
     }
 }
 
-/// Answers the connection's request over HTTP/1.1 and closes it.
+/// Answers the connection's request over HTTP/1.1 with a bounded header read
+/// timeout and closes it.
 pub(super) async fn serve<IO>(
     stream: IO,
     card: Option<Arc<StaticAgentCardHandler>>,
     policy: crate::handler::InboundTracePolicy,
     connection: crate::rpc_span::CardConnection,
+    header_read_timeout: Duration,
 ) where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -130,10 +144,12 @@ pub(super) async fn serve<IO>(
             Ok::<_, Infallible>(resp)
         }
     });
-    let _ = hyper::server::conn::http1::Builder::new()
+    let conn = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(header_read_timeout)
         .keep_alive(false)
-        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-        .await;
+        .serve_connection(hyper_util::rt::TokioIo::new(stream), service);
+    let _ = tokio::time::timeout(header_read_timeout.saturating_mul(2), conn).await;
 }
 
 #[cfg(test)]
@@ -312,5 +328,39 @@ mod tests {
         .await
         .expect("gave up at the deadline");
         assert!(!answer);
+    }
+
+    /// Slowloris guard: a peer that sends a valid card request line and stalls
+    /// mid-headers must be disconnected once `header_read_timeout` elapses.
+    #[tokio::test]
+    async fn serve_closes_stalled_headers_at_header_read_timeout() {
+        use tokio::io::AsyncWriteExt;
+
+        let (mut client, server) = tokio::io::duplex(256);
+        client
+            .write_all(b"GET /.well-known/agent-card.json HTTP/1.1\r\nHost: x\r\n")
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            super::serve(
+                server,
+                None,
+                crate::handler::InboundTracePolicy::default(),
+                crate::rpc_span::CardConnection {
+                    peer: None,
+                    tls: false,
+                },
+                std::time::Duration::from_millis(80),
+            ),
+        )
+        .await
+        .expect("card::serve must enforce header_read_timeout on stalled headers");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
     }
 }

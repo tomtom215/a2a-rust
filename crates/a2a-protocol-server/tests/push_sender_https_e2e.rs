@@ -76,7 +76,7 @@ fn generate_test_certs(san: &str) -> TestCerts {
 /// The `ring`-backed provider, selected explicitly so the config builders do
 /// not panic under `--all-features` (where `aws-lc-rs` is also in the graph).
 fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    a2a_protocol_net::roots::ring_provider()
 }
 
 // ── Captured webhook request ─────────────────────────────────────────────────

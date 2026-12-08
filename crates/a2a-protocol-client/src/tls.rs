@@ -38,7 +38,8 @@
 /// own to hold one.
 pub use rustls::ClientConfig;
 
-use a2a_protocol_net::roots::{config_with_roots, ring_provider, root_cert_store};
+use a2a_protocol_net::roots::{config_with_roots, root_cert_store};
+pub use a2a_protocol_net::roots::{default_crypto_provider, ring_provider};
 
 pub use crate::https_client::{
     HttpsClient, build_https_client_with_config, build_https_client_with_connect_timeout,

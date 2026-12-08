@@ -83,7 +83,7 @@ impl ReloadingCertResolver {
         Self::with_provider(
             cert_path,
             key_path,
-            Arc::new(rustls::crypto::ring::default_provider()),
+            a2a_protocol_net::roots::ring_provider(),
         )
     }
 

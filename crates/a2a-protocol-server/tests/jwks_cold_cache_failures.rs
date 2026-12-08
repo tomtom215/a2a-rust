@@ -28,12 +28,14 @@ use tokio::net::TcpListener;
 mod vectors {
     include!("../src/auth/jwt_test_vectors.rs");
 }
-use vectors::{RS256_E, RS256_N, RS256_WRONG_KEY};
+use vectors::{RS256_E, RS256_N, RS256_UNKNOWN_KID, RS256_VALID, RS256_WRONG_KEY};
 
 /// What the provider does with a request.
 const FAIL: usize = 0;
 const STALL: usize = 1;
 const SERVE: usize = 2;
+const SERVE_OLD_KID: usize = 3;
+const SERVE_SLOW_ROTATED: usize = 4;
 
 struct Provider {
     url: String,
@@ -57,9 +59,21 @@ async fn provider(initial: usize) -> Provider {
                 f.fetch_add(1, Ordering::SeqCst);
                 let reply = match m.load(Ordering::SeqCst) {
                     STALL => std::future::pending().await,
-                    SERVE => {
+                    SERVE | SERVE_SLOW_ROTATED => {
+                        if m.load(Ordering::SeqCst) == SERVE_SLOW_ROTATED {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                        }
                         let body = format!(
                             r#"{{"keys":[{{"kty":"RSA","kid":"rk1","use":"sig","n":"{RS256_N}","e":"{RS256_E}"}}]}}"#
+                        );
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    }
+                    SERVE_OLD_KID => {
+                        let body = format!(
+                            r#"{{"keys":[{{"kty":"RSA","kid":"rk-old","use":"sig","n":"{RS256_N}","e":"{RS256_E}"}}]}}"#
                         );
                         format!(
                             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -92,6 +106,21 @@ fn ctx() -> CallContext {
         "authorization".to_owned(),
         format!("Bearer {RS256_WRONG_KEY}"),
     );
+    CallContext::new("SendMessage").with_http_headers(headers)
+}
+
+fn ctx_unknown_kid() -> CallContext {
+    let mut headers = std::collections::HashMap::new();
+    headers.insert(
+        "authorization".to_owned(),
+        format!("Bearer {RS256_UNKNOWN_KID}"),
+    );
+    CallContext::new("SendMessage").with_http_headers(headers)
+}
+
+fn ctx_valid() -> CallContext {
+    let mut headers = std::collections::HashMap::new();
+    headers.insert("authorization".to_owned(), format!("Bearer {RS256_VALID}"));
     CallContext::new("SendMessage").with_http_headers(headers)
 }
 
@@ -264,5 +293,107 @@ async fn with_no_cooldown_each_request_is_still_bounded_by_the_budget() {
         started.elapsed() < Duration::from_millis(3_500),
         "six requests behind stalled fetches took {:?}: queued one budget after another",
         started.elapsed()
+    );
+}
+
+/// Warm-cache unknown-`kid` flood against a stalled provider: `RemoteJwks::refetch`
+/// must enforce the same waiter cap (`<= 256`), timeout budget and failure cooldown
+/// as `get()` so an unauthenticated flood of unknown `kid` tokens cannot queue
+/// unbounded tasks behind a stalled IdP.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unknown_kid_refetch_flood_bounds_waiters_and_records_cooldown() {
+    let p = provider(SERVE).await;
+    let interceptor = Arc::new(
+        JwtAuthInterceptor::from_jwks_url(validator(), &p.url)
+            .with_jwks_refetch_interval(Duration::from_millis(100))
+            .with_jwks_fetch_budget(Duration::from_secs(2)),
+    );
+    // Warm the cache first with a real fetch (SERVE returns `kid = "rk1"`).
+    let warmup = interceptor.before(&ctx()).await.expect_err("wrong key");
+    assert!(
+        warmup.auth_rejection().is_some(),
+        "cache warmed; token refused as wrong key: {warmup:?}"
+    );
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+
+    // Wait past the refetch interval, then stall the provider so the next
+    // unknown-`kid` token triggers `refetch()`.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    p.mode.store(STALL, Ordering::SeqCst);
+
+    let started = Instant::now();
+    let early = Arc::new(AtomicUsize::new(0));
+    let calls: Vec<_> = (0..500)
+        .map(|_| {
+            let (interceptor, early) = (Arc::clone(&interceptor), Arc::clone(&early));
+            tokio::spawn(async move {
+                let res = interceptor.before(&ctx_unknown_kid()).await;
+                assert!(res.is_err(), "unknown kid must be rejected");
+                if started.elapsed() < Duration::from_millis(1_000) {
+                    early.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        })
+        .collect();
+
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let refused_early = early.load(Ordering::SeqCst);
+    assert!(
+        refused_early >= 200,
+        "only {refused_early} of 500 unknown-kid requests were rejected promptly; refetch queued without bound"
+    );
+    for call in calls {
+        call.await.unwrap();
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "500 unknown-kid requests took {:?} behind a 2s stalled refetch",
+        started.elapsed()
+    );
+    // Warmup fetch (1) + exactly 1 stalled refetch attempt.
+    let fetches = p.fetches.load(Ordering::SeqCst);
+    assert_eq!(
+        fetches, 2,
+        "expected warmup (1) + 1 stalled refetch (2 total), saw {fetches} fetches"
+    );
+}
+
+/// Concurrent valid callers arriving with a newly rotated `kid` while a
+/// refetch is in flight must wait for it (up to `MAX_REFRESH_WAITERS`) and
+/// validate against the newly fetched keys — not fail with spurious 401s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_rotated_key_requests_coalesce_onto_single_in_flight_refetch() {
+    let p = provider(SERVE_OLD_KID).await;
+    let interceptor = Arc::new(
+        JwtAuthInterceptor::from_jwks_url(validator(), &p.url)
+            .with_jwks_refetch_interval(Duration::from_millis(100))
+            .with_jwks_fetch_budget(Duration::from_secs(5)),
+    );
+    // Warm the cache with `kid = "rk-old"`.
+    let warmup = interceptor.before(&ctx_valid()).await;
+    assert!(warmup.is_err(), "old key does not cover rk1");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+
+    // Wait past refetch_interval, then rotate to `kid = "rk1"` with a 150ms
+    // provider delay so all 20 concurrent requests arrive while the single
+    // rotation refetch is in flight.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    p.mode.store(SERVE_SLOW_ROTATED, Ordering::SeqCst);
+
+    let calls: Vec<_> = (0..20)
+        .map(|_| {
+            let interceptor = Arc::clone(&interceptor);
+            tokio::spawn(async move { interceptor.before(&ctx_valid()).await })
+        })
+        .collect();
+    for call in calls {
+        call.await
+            .unwrap()
+            .expect("rotated-key caller must coalesce onto the in-flight refetch and succeed");
+    }
+    assert_eq!(
+        p.fetches.load(Ordering::SeqCst),
+        2,
+        "20 concurrent rotated-key callers must trigger exactly one refetch"
     );
 }

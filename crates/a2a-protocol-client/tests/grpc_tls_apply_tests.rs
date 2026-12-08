@@ -58,17 +58,16 @@ fn certs_for(san: &str) -> Certs {
 /// A TLS acceptor that records whether a handshake completed. It serves
 /// nothing afterwards: the question is only whether the client spoke TLS.
 async fn tls_listener(certs: &Certs) -> (std::net::SocketAddr, Arc<AtomicBool>) {
-    let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("protocol versions")
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![certs.server_cert_der.clone()],
-        certs.server_key_der.clone_key(),
-    )
-    .expect("server TLS config");
+    let server_config =
+        rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certs.server_cert_der.clone()],
+                certs.server_key_der.clone_key(),
+            )
+            .expect("server TLS config");
     let acceptor = TlsAcceptor::from(Arc::new(server_config));
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");

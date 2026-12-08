@@ -67,6 +67,12 @@ impl Unreadable {
         }
     }
 
+    /// Exposes the pre-built `400` response for unit tests verifying error bodies.
+    #[cfg(all(test, feature = "axum"))]
+    pub(super) fn into_response(self) -> HttpResponse {
+        self.response
+    }
+
     /// The answer to the call: the chain's refusal, when it does not admit
     /// the caller, and the `400` otherwise.
     pub async fn answer(

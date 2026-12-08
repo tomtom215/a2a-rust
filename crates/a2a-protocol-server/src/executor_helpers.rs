@@ -262,8 +262,13 @@ impl<'a> EventEmitter<'a> {
     /// # use a2a_protocol_server::EventEmitter;
     /// # use a2a_protocol_types::{approval::ApprovalRequest, error::A2aResult};
     /// # async fn run(emit: &EventEmitter<'_>) -> A2aResult<()> {
-    /// let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });
-    /// let digest = a2a_protocol_types::approval::action_digest(&action)?;
+    /// # #[cfg(feature = "signing")]
+    /// # let digest = {
+    /// #     let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });
+    /// #     a2a_protocol_types::approval::action_digest(&action)?
+    /// # };
+    /// # #[cfg(not(feature = "signing"))]
+    /// let digest = "sha256:..."; // with the `signing` feature: `approval::action_digest(&action)?`
     /// emit.request_approval(
     ///     ApprovalRequest::new(uuid::Uuid::new_v4().to_string(), "Refund EUR 40 to order 1182", digest),
     ///     "May I issue this refund?",

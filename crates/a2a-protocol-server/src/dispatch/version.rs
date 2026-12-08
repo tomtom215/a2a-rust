@@ -36,8 +36,9 @@ pub const A2A_VERSION_METADATA_KEY: &str = "a2a-version";
 /// are both defensible, which is why it is the caller's to make. §3.6.2 says a
 /// missing value MUST be read as protocol 0.3 — a version this server does not
 /// implement — so `true` rejects it, matching the reference Python SDK and this
-/// crate's own HTTP default. `false` accepts it, which is what the gRPC binding
-/// does for clients predating the parameter.
+/// crate's own HTTP and gRPC defaults (`GrpcConfig::default()` sets
+/// `require_version_header = true`). `false` is opt-in for clients predating
+/// the parameter.
 ///
 /// # Errors
 ///
@@ -127,21 +128,30 @@ pub fn validate_version_header(
 }
 
 /// Whether `version` names the protocol version this server implements: the
-/// `Major.Minor` of [`A2A_VERSION`](a2a_protocol_types::A2A_VERSION), with
-/// anything after the minor ignored (§3.6: patch numbers "MUST not be
-/// considered"). Both components must be decimal digits only, so `"1"`,
-/// `"v1.0"`, `"+1.0"` and `"1.0-rc"` name no `Major.Minor` and are refused.
+/// `Major.Minor` of [`A2A_VERSION`](a2a_protocol_types::A2A_VERSION), with an
+/// optional numeric `.Patch` ignored (§3.6: patch numbers "MUST not be
+/// considered"). Every present segment must be non-empty decimal digits with at
+/// most three segments (`Major.Minor` or `Major.Minor.Patch`), so `"1"`,
+/// `"v1.0"`, `"+1.0"`, `"1.0-rc"`, `"1.0."`, `"1.0.garbage"` and `"1.0.2.3"`
+/// are refused.
 fn is_served_version(version: &str) -> bool {
+    fn parse_digits(segment: &str) -> Option<u32> {
+        if segment.is_empty() || !segment.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        segment.parse().ok()
+    }
     fn major_minor(version: &str) -> Option<(u32, u32)> {
         let mut parts = version.split('.');
-        let mut number = || {
-            parts
-                .next()
-                .filter(|p| p.bytes().all(|b| b.is_ascii_digit()))?
-                .parse()
-                .ok()
-        };
-        Some((number()?, number()?))
+        let major = parse_digits(parts.next()?)?;
+        let minor = parse_digits(parts.next()?)?;
+        if let Some(patch) = parts.next() {
+            let _ = parse_digits(patch)?;
+            if parts.next().is_some() {
+                return None;
+            }
+        }
+        Some((major, minor))
     }
     major_minor(version).is_some_and(|v| Some(v) == major_minor(a2a_protocol_types::A2A_VERSION))
 }
@@ -196,7 +206,22 @@ mod tests {
     #[test]
     fn version_metadata_refuses_another_minor_or_no_minor() {
         for v in [
-            "1.1", "1.4", "1", "1.", "v1.0", "+1.0", "1.0-rc", "1.+0", "0.0", "2.0",
+            "1.1",
+            "1.4",
+            "1",
+            "1.",
+            "v1.0",
+            "+1.0",
+            "1.0-rc",
+            "1.+0",
+            "0.0",
+            "2.0",
+            "1.0.",
+            "1.0.garbage",
+            "1.0.2-rc",
+            "1.0.+2",
+            "1.0..2",
+            "1.0.2.3",
         ] {
             let mut md = std::collections::HashMap::new();
             md.insert("a2a-version".to_string(), v.to_string());

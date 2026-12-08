@@ -23,7 +23,6 @@ path = "src/main.rs"
 # see build.rs.
 
 serde_json     = { workspace = true }
-serde          = { workspace = true }
 tokio          = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
 hyper          = { workspace = true }
 hyper-util     = { workspace = true, features = ["client", "client-legacy", "http1", "http2", "tokio"] }

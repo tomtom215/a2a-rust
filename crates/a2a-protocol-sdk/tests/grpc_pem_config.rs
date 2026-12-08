@@ -71,7 +71,7 @@ fn pki() -> Pki {
 /// A gRPC agent over TLS; with `mutual`, one that requires a client
 /// certificate the CA signed.
 async fn serve(pki: &Pki, mutual: bool) -> SocketAddr {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = a2a_protocol_sdk::client::tls::default_crypto_provider().install_default();
     let handler = Arc::new(
         RequestHandlerBuilder::new(Completes)
             .without_agent_card()

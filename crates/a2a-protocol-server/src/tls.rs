@@ -95,7 +95,7 @@ pub fn config_from_pem(cert_chain: &[u8], key: &[u8]) -> std::io::Result<rustls:
     }
     let key = PrivateKeyDer::from_pem_slice(key)
         .map_err(|e| invalid(format!("the private key is not PEM: {e}")))?;
-    rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| invalid(e.to_string()))?
         .with_no_client_auth()

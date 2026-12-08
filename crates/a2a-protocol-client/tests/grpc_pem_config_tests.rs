@@ -65,7 +65,7 @@ fn pki() -> Pki {
 /// A TLS acceptor that records every handshake that completes; with `mutual`,
 /// one that requires a client certificate the CA signed.
 async fn acceptor(pki: &Pki, mutual: bool) -> (std::net::SocketAddr, Arc<AtomicBool>) {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = a2a_protocol_net::roots::ring_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .unwrap();

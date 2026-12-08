@@ -75,7 +75,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The lint jobs (this one's rustfmt, `clippy`, `features`) run the toolchain
+      # The lint and packaging jobs (this one's rustfmt, `clippy`, `features`,
+      # `doc`, `semver`, `package`, `slimrpc-binding`) run the toolchain
       # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
       # verdict is its version's, and `scripts/preflight.sh` refuses to run under
       # another, so a session and CI judge with one rustfmt and one clippy (FND-06,
@@ -889,6 +890,19 @@ jobs:
       - name: Doctests (no default features)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --no-default-features
+      # Per-crate doctests without workspace feature unification: a workspace-wide
+      # run unifies `a2a-protocol-server/signing` on through dev-dependencies and
+      # `book-tests`, hiding doctests that fail for standalone crates.io consumers.
+      - name: Doctests (per-crate default and no-default-features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client \
+                       a2a-protocol-server a2a-protocol-sdk; do
+            cargo test --doc -p "$crate"
+            cargo test --doc -p "$crate" --no-default-features
+          done
       # Every leg left its own report, of this commit, recording every test its
       # command selects, none failed (scripts/ci/check_leg_reports.py, which
       # reads the legs from this job). A failed leg already fails the job;
@@ -1117,9 +1131,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Rustdoc warnings under `RUSTDOCFLAGS=-D warnings` are version-dependent
+      # lint verdicts, so build docs with the pinned lint toolchain (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build docs (zero warnings)
         run: cargo doc --workspace --no-deps
@@ -1215,9 +1235,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Blocking API-lint gate: `cargo-semver-checks` parses rustdoc JSON from
+      # this toolchain under `RUSTFLAGS=-D warnings` / `RUSTDOCFLAGS=-D warnings`,
+      # so pin it to `.github/ci-stable.txt` (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check semver (types, client, server, sdk; all features)
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
@@ -1238,9 +1265,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Match release.yml's `package` and `publish-dry-run` jobs: validate `.crate`
+      # archives with the same pinned cargo/rustc version that builds the release.
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # `--locked`: the archives resolve what Cargo.lock approves, or the job
       # fails. Then the check release.yml runs on the archives it attests, and

@@ -336,13 +336,11 @@ fn a_collectors_reply_is_read_up_to_64_kib() {
 #[test]
 fn the_export_client_debugs_as_its_timeout() {
     let runtime = runtime::ExportRuntime::start().expect("start");
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("protocol versions")
-    .with_root_certificates(rustls::RootCertStore::empty())
-    .with_no_client_auth();
+    let tls = rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
     let client = http::ExportHttpClient::new(
         runtime.handle().clone(),
         &tls,

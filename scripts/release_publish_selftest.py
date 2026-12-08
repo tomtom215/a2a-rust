@@ -97,7 +97,7 @@ class Fake:
         self.registry = {c: dict(r) for c, r in (registry or {}).items()}  # crate -> {"bytes", "yanked", "checksum"?}
         self.modes = {c: list(m) for c, m in (modes or {}).items()}       # crate -> upload outcomes, in order
         self.api = {c: list(a) for c, a in (api or {}).items()}           # crate -> (status, body) answers first
-        self.static = dict(static or {})
+        self.static = {c: (list(v) if isinstance(v, list) else [v]) for c, v in (static or {}).items()}
         self.requests: list[dict] = []
         self.reads = 0
         self.logs: list[str] = []
@@ -106,8 +106,9 @@ class Fake:
         self.reads += 1
         if url.startswith(rp.STATIC):
             crate = url.split("/")[-2]
-            if crate in self.static:
-                return self.static[crate]
+            if self.static.get(crate):
+                answers = self.static[crate]
+                return answers.pop(0) if len(answers) > 1 else answers[0]
             rec = self.registry.get(crate)
             return (200, rec["bytes"]) if rec else (403, b"")
         crate, version = url.split("/")[-2:]
@@ -231,6 +232,8 @@ def cases():
     yield "an outage that passes is read through", {"api": {t: [(503, b""), (None, b"")]}}, {}, None, every
     yield "the right checksum over other served bytes is refused", {"registry": {t: rec[t]}, "static": {t: (200, OTHER)}}, {}, "crates.io serves", []
     yield "served bytes that cannot be read are refused", {"registry": {t: rec[t]}, "static": {t: (404, b"")}}, {}, "could not be read", []
+    yield "a transient static.crates.io outage is retried and passes", {"registry": rec, "static": {t: [(503, b""), (None, b""), (200, good[t])]}}, {}, None, []
+    yield "a persistent static.crates.io outage is refused", {"registry": {t: rec[t]}, "static": {t: [(503, b"")] * rp.TRANSIENT_TRIES}}, {}, "could not be read", []
     yield "an upload whose answer was lost but which landed counts as published", {"modes": {t: ["lands-drop"]}}, {}, None, every
     yield "an upload answered 500 that landed counts as published", {"modes": {t: ["lands-500"]}}, {}, None, every
     yield "a 503 is retried only after the registry shows the version absent", {"modes": {t: ["fails-503", "lands"]}}, {}, None, [t, t, n, s]

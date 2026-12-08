@@ -32,7 +32,7 @@ pub(super) async fn https_push() -> Check {
     // rustls needs a process-wide crypto provider before any config is built.
     // Installing it is idempotent-by-ignoring: a second call returns Err, which
     // only means someone got there first.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = a2a_protocol_client::tls::default_crypto_provider().install_default();
 
     let issued = match rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]) {
         Ok(issued) => issued,

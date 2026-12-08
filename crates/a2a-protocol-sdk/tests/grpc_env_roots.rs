@@ -66,7 +66,7 @@ fn pems() -> Pems {
 async fn tls_listener(pems: &Pems) -> SocketAddr {
     // The server fixture is ours to set up: this binary enables more than one
     // rustls provider, so there is no automatic default.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = a2a_protocol_sdk::client::tls::default_crypto_provider().install_default();
     let handler = Arc::new(
         RequestHandlerBuilder::new(Completes)
             .without_agent_card()

@@ -47,19 +47,18 @@ fn pki(name: &str) -> (Pki, Arc<rustls::ServerConfig>) {
         .unwrap()
         .signed_by(&key, &issuer)
         .unwrap();
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![cert.der().clone()],
-        rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
-            key.serialize_der(),
-        )),
-    )
-    .unwrap();
+    let server =
+        rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()),
+                ),
+            )
+            .unwrap();
     (
         Pki {
             ca: ca_cert.der().clone(),
@@ -73,13 +72,11 @@ fn pki(name: &str) -> (Pki, Arc<rustls::ServerConfig>) {
 fn sender(pki: &Pki, attempts: usize) -> HttpPushSender {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(pki.ca.clone()).unwrap();
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let tls = rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let rules = Arc::new(proxy::matcher(&|_| None, &ProxySetting::Environment));
     HttpPushSender {
         client: HttpsClient::with_rules(&tls, rules),

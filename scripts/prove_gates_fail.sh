@@ -472,6 +472,8 @@ injection_for() {
             echo "ignored_suite:$TURN_CLAIMS:the turn-claim suites" ;;
         # Doctests run in their own step since the matrix moved to nextest,
         # which does not run them.
+        *'cargo test --doc -p "$crate"'*)
+            echo "doctest:$TYPES_LIB" ;;
         "cargo test --doc"*)
             echo "doctest:$TYPES_LIB" ;;
         # `--check` before the run: both commands name the same script.

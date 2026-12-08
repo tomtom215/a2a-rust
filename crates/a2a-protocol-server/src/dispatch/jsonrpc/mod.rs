@@ -158,6 +158,10 @@ impl JsonRpcDispatcher {
             })
             .map(ServerError::Protocol);
 
+        if let Some(ref err) = refused {
+            return self.refuse_headers(started, req, err).await;
+        }
+
         // Extract HTTP headers BEFORE consuming the body.
         let mut headers = super::header_fields(req.headers());
         // What `PathSegmentTenantResolver` reads; a real header cannot carry
@@ -175,16 +179,8 @@ impl JsonRpcDispatcher {
         .await
         {
             Ok(bytes) => bytes,
-            Err(msg) => {
-                return refused.map_or_else(
-                    || self.refuse_unparsed(started, &msg),
-                    |err| self.refuse(started, &err),
-                );
-            }
+            Err(msg) => return self.refuse_unparsed(started, &msg),
         };
-        if let Some(err) = refused {
-            return self.refuse_with_ids(started, &body_bytes, &err);
-        }
 
         // JSON-RPC 2.0 §6.3: detect batch (array) vs single (object) request.
         //

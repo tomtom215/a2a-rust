@@ -84,7 +84,7 @@ fn pki() -> Pki {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    a2a_protocol_net::roots::ring_provider()
 }
 
 fn roots(ca: &CertificateDer<'static>) -> Arc<rustls::RootCertStore> {

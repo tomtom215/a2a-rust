@@ -33,7 +33,7 @@ use tokio_rustls::TlsAcceptor;
 async fn serve_idp(pki: &Pki, mutual: bool) -> u16 {
     use rustls_pki_types::pem::PemObject;
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = a2a_protocol_net::roots::ring_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .unwrap();

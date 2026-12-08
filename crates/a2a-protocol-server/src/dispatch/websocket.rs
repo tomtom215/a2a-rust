@@ -633,6 +633,7 @@ impl WebSocketDispatcher {
                     super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                     self.handler.inbound_trace_policy,
                     crate::rpc_span::CardConnection { peer, tls: true },
+                    self.handshake_timeout,
                 )
                 .await;
                 return Ok(());
@@ -648,6 +649,7 @@ impl WebSocketDispatcher {
                 super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                 self.handler.inbound_trace_policy,
                 crate::rpc_span::CardConnection { peer, tls: false },
+                self.handshake_timeout,
             )
             .await;
             return Ok(());

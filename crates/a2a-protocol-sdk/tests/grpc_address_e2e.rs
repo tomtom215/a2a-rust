@@ -281,7 +281,7 @@ mod tls {
         // there is no automatic default and an application serving TLS must
         // choose one. The client under test chooses for itself
         // (`GrpcTransport::apply_tls`); the server fixture is ours to set up.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = a2a_protocol_sdk::client::tls::default_crypto_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");

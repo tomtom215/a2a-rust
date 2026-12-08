@@ -127,7 +127,7 @@ impl Collector {
     }
 
     fn https_with(certs: &TestCerts, client_auth: bool) -> Self {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = a2a_protocol_net::roots::ring_provider();
         let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
             .with_safe_default_protocol_versions()
             .expect("protocol versions");
@@ -178,7 +178,7 @@ impl Collector {
         // binary links both `ring` and `aws-lc-rs`, so rustls refuses to
         // choose. The client side needs nothing: tonic picks `ring` itself
         // when no default is installed. Installing one twice is harmless.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = a2a_protocol_net::roots::default_crypto_provider().install_default();
         let mut tls = tonic::transport::ServerTlsConfig::new().identity(
             tonic::transport::Identity::from_pem(&certs.server_cert_pem, &certs.server_key_pem),
         );

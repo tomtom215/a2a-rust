@@ -102,14 +102,13 @@ async fn a_stalled_handshake_is_closed_at_the_header_read_timeout() {
 async fn a_configured_alpn_list_is_kept() {
     let certs = certs();
     let key = rustls_pki_types::PrivateKeyDer::try_from(certs.key_der.clone()).unwrap();
-    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![certs.cert_der.clone()], key)
-    .unwrap();
+    let mut config =
+        rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certs.cert_der.clone()], key)
+            .unwrap();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let server = Server::bind("127.0.0.1:0").await.unwrap().with_tls(config);
     let addr = start(server, Arc::default()).await;

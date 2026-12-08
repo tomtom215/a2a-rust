@@ -56,7 +56,7 @@ fn pki() -> Pki {
 /// The agent over TLS on `localhost`, asking for a client certificate the CA
 /// signed when `mutual`. Returns its base URL.
 async fn start_tls_agent(pki: &Pki, mutual: bool) -> String {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = a2a_protocol_client::tls::ring_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .unwrap();

@@ -75,7 +75,7 @@ fn generate_test_certs(san: &str) -> TestCerts {
 }
 
 fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    a2a_protocol_net::roots::ring_provider()
 }
 
 /// Serves the given JWKS body over TLS on loopback.

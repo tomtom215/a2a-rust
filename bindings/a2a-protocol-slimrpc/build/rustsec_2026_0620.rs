@@ -18,12 +18,9 @@
 //!
 //! Every package's build script sees the same `RUSTC`, `RUSTC_WRAPPER` and
 //! `CARGO_CFG_*` for one target, so this crate's build script reaches the same
-//! answer as curve25519-dalek's. The mirror is of [`MIRRORS`] only, in two
-//! places a build can take its version from: this repository's lockfile, which
-//! a test here reads, and every other resolution, a downstream crate's
-//! included, which this crate's manifest pins to `=` that version (a test here
-//! reads that too). A graph that needs another 4.x then fails to resolve rather
-//! than build with a backend selection this file does not mirror.
+//! answer as curve25519-dalek's. This repository's lockfile holds [`MIRRORS`]
+//! (checked by a test here); the manifest deliberately carries no exact `=`
+//! pin so downstream Cargo graphs can unify freely without resolver conflicts.
 
 /// The curve25519-dalek version whose `build.rs` this file mirrors.
 pub const MIRRORS: &str = "4.1.3";
@@ -138,19 +135,16 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_pins_the_version_this_mirrors() {
+    fn the_manifest_has_no_exact_pin_on_curve25519_dalek() {
         let manifest = include_str!("../Cargo.toml");
-        let pins: Vec<&str> = manifest
+        let exact_pins: Vec<&str> = manifest
             .lines()
-            .filter(|line| line.starts_with("curve25519-dalek "))
+            .filter(|line| line.starts_with("curve25519-dalek") && line.contains('='))
+            .filter(|line| line.contains("\"="))
             .collect();
-        assert_eq!(
-            pins,
-            [format!(
-                "curve25519-dalek = {{ version = \"={MIRRORS}\", default-features = false }}"
-            )],
-            "a downstream build resolves curve25519-dalek itself: the pin keeps it on the \
-             version build/rustsec_2026_0620.rs mirrors"
+        assert!(
+            exact_pins.is_empty(),
+            "published manifest must not carry an exact `=` pin on curve25519-dalek: {exact_pins:?}"
         );
     }
 
@@ -197,7 +191,7 @@ mod tests {
             assert_eq!(entries.len(), 1, "{file}: one RUSTSEC-2026-0620 entry");
             let entry = entries[0];
             for needed in [
-                format!("={MIRRORS}"),
+                MIRRORS.to_owned(),
                 "build/rustsec_2026_0620.rs".to_owned(),
                 format!("review by {EXCEPTION_REVIEW_BY}"),
             ] {

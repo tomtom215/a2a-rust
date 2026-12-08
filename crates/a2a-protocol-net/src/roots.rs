@@ -22,6 +22,18 @@ use rustls::ClientConfig;
 use rustls::crypto::CryptoProvider;
 use rustls_pki_types::CertificateDer;
 
+/// Returns the `ring`-backed [`CryptoProvider`] every TLS handshake here uses.
+///
+/// Centralized here so `rustls` 0.23.48's deprecation of the `ring` provider
+/// (in favour of post-quantum-capable providers such as `aws-lc-rs`) is
+/// isolated to one explicit compatibility seam while the workspace keeps its
+/// pure-Rust/no-`aws-lc-sys` root dependency graph.
+#[must_use]
+#[allow(deprecated)] // rustls 0.23.48 deprecates ring::default_provider; centralized compatibility seam
+pub fn default_crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Returns an [`Arc`] to the `ring`-backed [`CryptoProvider`] every TLS
 /// handshake here uses.
 ///
@@ -36,7 +48,7 @@ use rustls_pki_types::CertificateDer;
 /// configuration deterministic regardless of what else is in the graph.
 #[must_use]
 pub fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(default_crypto_provider())
 }
 
 /// A config with `store` as its roots and no client certificate.

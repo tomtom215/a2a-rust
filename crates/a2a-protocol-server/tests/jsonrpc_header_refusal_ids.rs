@@ -147,3 +147,29 @@ async fn without_an_id_the_refusal_keeps_a_null_one() {
         assert_eq!(v["id"], Value::Null, "{body}: {v}");
     }
 }
+
+/// A request already refused on `Content-Type` or `A2A-Version` whose body
+/// exceeds the 64 KiB ID-extraction cap is rejected immediately with `id: null`
+/// rather than buffering up to 4 MiB.
+#[tokio::test]
+async fn oversized_header_refusal_skips_buffering_and_returns_null_id() {
+    let filler = "x".repeat(128 * 1024);
+    let body = json!({"jsonrpc": "2.0", "id": 42, "method": "GetTask", "params": {"id": filler}})
+        .to_string();
+    let bad_ct = post(&body, "text/plain", Some("1.0"), DispatchConfig::default()).await;
+    assert_eq!(
+        bad_ct["error"]["code"], CONTENT_TYPE_NOT_SUPPORTED,
+        "{bad_ct}"
+    );
+    assert_eq!(bad_ct["id"], Value::Null, "{bad_ct}");
+
+    let bad_ver = post(
+        &body,
+        "application/json",
+        Some("9.9"),
+        DispatchConfig::default(),
+    )
+    .await;
+    assert_eq!(bad_ver["error"]["code"], VERSION_NOT_SUPPORTED, "{bad_ver}");
+    assert_eq!(bad_ver["id"], Value::Null, "{bad_ver}");
+}

@@ -69,7 +69,7 @@ agent_executor!(Echo, |ctx, queue| async {
 /// asking for a client certificate the CA signed when `mutual`. Returns the
 /// port.
 pub async fn serve_tls(pki: &Pki, mutual: bool) -> u16 {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = a2a_protocol_net::roots::ring_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .unwrap();

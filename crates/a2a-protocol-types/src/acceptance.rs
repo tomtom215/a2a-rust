@@ -347,6 +347,24 @@ mod tests {
     #[test]
     fn without_refusal_signals_drops_the_three_and_nothing_else() {
         let other = serde_json::json!({ "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "1s" });
+        // Each near-miss differs on exactly one predicate (`@type`, `domain`,
+        // `reason`) so mutating any single check in `without_refusal_signals`
+        // drops a detail it must keep.
+        let wrong_type = serde_json::json!({
+            "@type": "type.googleapis.com/example.OtherInfo",
+            "domain": A2A_RUST_ERROR_DOMAIN,
+            "reason": NOT_ACCEPTED_REASON
+        });
+        let wrong_domain = serde_json::json!({
+            "@type": ERROR_INFO,
+            "domain": "other.example.com",
+            "reason": NOT_ACCEPTED_REASON
+        });
+        let wrong_reason = serde_json::json!({
+            "@type": ERROR_INFO,
+            "domain": A2A_RUST_ERROR_DOMAIN,
+            "reason": "OTHER_REASON"
+        });
         let keys = crate::idempotency::keys_unsupported("x").data.unwrap()[0].clone();
         let all = A2aError::with_data(
             crate::error::ErrorCode::UnsupportedOperation,
@@ -355,17 +373,39 @@ mod tests {
                 not_accepted_detail(),
                 crate::halt::halted_detail(),
                 keys,
-                other
+                other,
+                wrong_type,
+                wrong_domain,
+                wrong_reason
             ]),
         );
         assert!(is_not_accepted(&all) && crate::halt::is_halted(&all));
         assert!(crate::idempotency::refuses_keys(&all));
         let left = without_refusal_signals(all);
-        assert_eq!(left.data, Some(serde_json::json!([other])));
-        for alone in [not_accepted_detail(), crate::halt::halted_detail()] {
+        assert_eq!(
+            left.data,
+            Some(serde_json::json!([
+                other,
+                wrong_type,
+                wrong_domain,
+                wrong_reason
+            ]))
+        );
+        // An array holding only refusal signals collapses to `None`, not `Some([])`.
+        let only_signals = A2aError::with_data(
+            crate::error::ErrorCode::InternalError,
+            "x",
+            serde_json::json!([not_accepted_detail(), crate::halt::halted_detail()]),
+        );
+        assert_eq!(without_refusal_signals(only_signals).data, None);
+        for alone in [not_accepted_detail(), crate::halt::halted_detail(), keys] {
             let e = A2aError::with_data(crate::error::ErrorCode::InternalError, "x", alone);
             assert_eq!(without_refusal_signals(e).data, None);
         }
+        // A single non-signal detail object stays untouched.
+        let single_other =
+            A2aError::with_data(crate::error::ErrorCode::InternalError, "x", other.clone());
+        assert_eq!(without_refusal_signals(single_other).data, Some(other));
         let plain = A2aError::internal("x");
         assert_eq!(without_refusal_signals(plain.clone()).data, plain.data);
     }

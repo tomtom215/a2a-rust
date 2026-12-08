@@ -205,13 +205,12 @@ mod tests {
                 .expect("server config");
         let mut roots = rustls::RootCertStore::empty();
         roots.add(ca.der().clone()).expect("root");
-        let client = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let client =
+            rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+                .with_safe_default_protocol_versions()
+                .expect("versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await

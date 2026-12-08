@@ -1135,7 +1135,7 @@ impl JwtAuthInterceptor {
                 .validate(token, jwks)
                 .map_err(ValidateOutcome::into_error),
             KeySource::Remote(remote) => {
-                let jwks = remote.get().await?;
+                let (jwks, seen_fetched_at) = remote.get().await?;
                 match self.validator.validate(token, &jwks) {
                     Ok(principal) => Ok(principal),
                     Err(ValidateOutcome::KeyMiss) => {
@@ -1143,7 +1143,7 @@ impl JwtAuthInterceptor {
                         // made too recently, and retry. A refetch that fails
                         // leaves a token the keys in hand do not cover:
                         // refused, as any such token is, not a server error.
-                        let Some(fresh) = remote.refetch().await else {
+                        let Some(fresh) = remote.refetch(seen_fetched_at).await else {
                             return Err(ValidateOutcome::KeyMiss.into_error());
                         };
                         self.validator
@@ -1240,9 +1240,9 @@ impl RemoteJwks {
     /// and no request waits through a queue of failing fetches. The wait itself
     /// is bounded, by the fetch budget and by [`MAX_REFRESH_WAITERS`]. Every
     /// path stays fail closed: no keys, no validation.
-    async fn get(&self) -> A2aResult<Jwks> {
-        if let Some(jwks) = self.cached_fresh() {
-            return Ok(jwks);
+    async fn get(&self) -> A2aResult<(Jwks, std::time::Instant)> {
+        if let Some(entry) = self.cached_fresh_entry() {
+            return Ok(entry);
         }
         let _waiting = WaitingGuard::enter(&self.waiting).ok_or_else(|| {
             A2aError::unavailable("too many requests are waiting for the identity provider's keys")
@@ -1254,17 +1254,14 @@ impl RemoteJwks {
             async {
                 let _guard = self.refresh_lock.lock().await;
                 // Re-check after acquiring the lock: another caller may have fetched.
-                if let Some(jwks) = self.cached_fresh() {
-                    return Ok(jwks);
+                if let Some(entry) = self.cached_fresh_entry() {
+                    return Ok(entry);
                 }
                 if let Some(error) = self.recent_failure() {
                     return Err(error);
                 }
                 match self.fetch_and_cache().await {
-                    // A success needs no bookkeeping: the cache is fresh for its
-                    // whole lifetime, which is longer than any cooldown, so a
-                    // failure recorded before it is never read again.
-                    Ok(jwks) => Ok(jwks),
+                    Ok(entry) => Ok(entry),
                     Err(error) => {
                         self.record_failure(&error);
                         Err(error)
@@ -1311,53 +1308,106 @@ impl RemoteJwks {
         });
     }
 
-    /// Fetches the key set again for a token whose key id the cached set
-    /// lacks, unless the last fetch began within `refetch_interval`; then,
-    /// or when the fetch fails, `None`. Callers queue on `refresh_lock`, so
-    /// those behind a refetch find it just made and fetch nothing.
-    async fn refetch(&self) -> Option<Jwks> {
-        let _guard = self.refresh_lock.lock().await;
-        let recent = self
-            .last_attempt
+    /// Whether a fetch began within `refetch_interval`.
+    fn attempted_recently(&self) -> bool {
+        self.last_attempt
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval));
-        if recent {
+            .is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval))
+    }
+
+    /// Fetches the key set again for a token whose key id the cached set
+    /// (fetched at `seen_fetched_at`) lacks, unless the last fetch began
+    /// within `refetch_interval` or a recent fetch failure is still in
+    /// cooldown; then, or when the fetch fails, `None`.
+    ///
+    /// Shares the same [`MAX_REFRESH_WAITERS`] bound, timeout budget and
+    /// failure cooldown as [`get`](Self::get), so an unauthenticated flood of
+    /// unknown `kid` tokens cannot queue unbounded waiters behind a slow or
+    /// unreachable identity provider, while concurrent callers arriving during
+    /// an in-flight rotation refetch wait for it (up to the waiter cap) and
+    /// receive the newly rotated keys.
+    async fn refetch(&self, seen_fetched_at: std::time::Instant) -> Option<Jwks> {
+        // Another caller may already have refreshed the cache after our `get()`.
+        if let Some((jwks, fetched_at)) = self.cached_fresh_entry()
+            && fetched_at != seen_fetched_at
+        {
+            return Some(jwks);
+        }
+        // Fast-path before taking a waiter slot or contending on `refresh_lock`:
+        // refuse immediately during failure cooldown, or after a completed fetch
+        // within `refetch_interval` when no refresh is currently in flight.
+        if self.recent_failure().is_some()
+            || (self.waiting.load(Ordering::Acquire) == 0 && self.attempted_recently())
+        {
             return None;
         }
-        self.fetch_and_cache()
-            .await
-            .inspect_err(|_e| {
-                trace_warn!(error = %_e, "JWKS refetch for an unknown key id failed");
-            })
-            .ok()
+        let waiting = WaitingGuard::enter(&self.waiting);
+        if waiting.is_none() {
+            trace_warn!(
+                "too many requests are waiting for a JWKS refetch; rejecting unknown key id"
+            );
+        }
+        let _waiting = waiting?;
+        let refreshed = tokio::time::timeout(
+            self.fetch_budget.saturating_add(Duration::from_secs(1)),
+            async {
+                let _guard = self.refresh_lock.lock().await;
+                if let Some((jwks, fetched_at)) = self.cached_fresh_entry()
+                    && fetched_at != seen_fetched_at
+                {
+                    return Some(jwks);
+                }
+                if self.recent_failure().is_some() || self.attempted_recently() {
+                    return None;
+                }
+                match self.fetch_and_cache().await {
+                    Ok((jwks, _)) => Some(jwks),
+                    Err(error) => {
+                        trace_warn!(error = %error, "JWKS refetch for an unknown key id failed");
+                        self.record_failure(&error);
+                        None
+                    }
+                }
+            },
+        )
+        .await;
+        if refreshed.is_err() {
+            trace_warn!("JWKS refetch for an unknown key id timed out waiting for keys");
+        }
+        refreshed.ok().flatten()
     }
 
     /// Fetches the key set and caches it; the caller holds `refresh_lock`.
-    async fn fetch_and_cache(&self) -> A2aResult<Jwks> {
+    async fn fetch_and_cache(&self) -> A2aResult<(Jwks, std::time::Instant)> {
         *self
             .last_attempt
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
         let jwks = self.fetch().await?;
+        let fetched_at = std::time::Instant::now();
         *self
             .cache
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedJwks {
             jwks: jwks.clone(),
-            fetched_at: std::time::Instant::now(),
+            fetched_at,
         });
-        Ok(jwks)
+        *self
+            .last_failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        Ok((jwks, fetched_at))
     }
 
-    fn cached_fresh(&self) -> Option<Jwks> {
+    fn cached_fresh_entry(&self) -> Option<(Jwks, std::time::Instant)> {
         let guard = self
             .cache
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.as_ref().and_then(|c| {
             if cache_is_fresh(c.fetched_at.elapsed(), self.ttl) {
-                Some(c.jwks.clone())
+                Some((c.jwks.clone(), c.fetched_at))
             } else {
                 None
             }

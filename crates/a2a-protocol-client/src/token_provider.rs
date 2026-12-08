@@ -761,9 +761,196 @@ async fn discover_using(
         ClientError::Transport(format!("OIDC discovery returned invalid JSON: {e}"))
     })?;
     check_issuer(doc.issuer.as_deref(), issuer)?;
-    doc.token_endpoint.ok_or_else(|| {
+    let endpoint = doc.token_endpoint.ok_or_else(|| {
         ClientError::Transport("OIDC discovery document has no token_endpoint".into())
-    })
+    })?;
+    validate_discovered_token_endpoint(&endpoint, issuer)?;
+    Ok(endpoint)
+}
+
+/// Validates a discovered OIDC `token_endpoint` before it is returned to the
+/// caller (where client credentials will be posted):
+/// - must parse as an `http://` or `https://` URL with a host;
+/// - must satisfy [`check_endpoint_secure`] (no plaintext `http://` to remote hosts);
+/// - must not target loopback unless the configured `issuer` is itself loopback;
+/// - must not target a private, link-local, cloud-metadata, CGNAT, unspecified,
+///   multicast/reserved IP (including IPv4-mapped/NAT64/6to4 IPv6 and C-style
+///   numeric IPv4 forms) or `.local`/`.internal`/`.home.arpa` hostname unless
+///   the caller's own `issuer` already targets that exact host.
+fn validate_discovered_token_endpoint(endpoint: &str, issuer: &str) -> ClientResult<()> {
+    let uri: hyper::Uri = endpoint.parse().map_err(|e| {
+        ClientError::InvalidEndpoint(format!("OIDC discovery token_endpoint is invalid: {e}"))
+    })?;
+    let Some(scheme) = uri.scheme_str() else {
+        return Err(ClientError::InvalidEndpoint(
+            "OIDC discovery token_endpoint is missing a scheme".into(),
+        ));
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "OIDC discovery token_endpoint has unsupported scheme {scheme:?}"
+        )));
+    }
+    let Some(raw_host) = uri.host().filter(|h| !h.is_empty()) else {
+        return Err(ClientError::InvalidEndpoint(
+            "OIDC discovery token_endpoint is missing a host".into(),
+        ));
+    };
+    if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
+        return Err(ClientError::InvalidEndpoint(
+            "OIDC discovery token_endpoint must not contain userinfo".into(),
+        ));
+    }
+    if raw_host.contains('%') {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "OIDC discovery token_endpoint {} carries a zone identifier or percent-encoded host",
+            crate::loopback::origin(endpoint)
+        )));
+    }
+    check_endpoint_secure(endpoint, "OIDC discovery token_endpoint", false)?;
+
+    let ep_host = normalize_host(raw_host);
+    let issuer_host = issuer
+        .parse::<hyper::Uri>()
+        .ok()
+        .and_then(|u| u.host().map(normalize_host));
+
+    // Loopback target is allowed only when the issuer itself is on loopback
+    // (local dev/tests). A remote issuer must never steer credentials to loopback.
+    if is_loopback_target(&ep_host) {
+        if issuer_host.as_deref().is_some_and(is_loopback_target) {
+            return Ok(());
+        }
+        return Err(ClientError::InvalidEndpoint(format!(
+            "OIDC discovery token_endpoint {} targets loopback from a non-loopback issuer",
+            crate::loopback::origin(endpoint)
+        )));
+    }
+
+    // Non-public IP or internal hostname is refused unless the caller already
+    // explicitly configured the exact same host as the issuer.
+    if is_private_or_internal_host(&ep_host) && issuer_host.as_deref() != Some(ep_host.as_str()) {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "OIDC discovery token_endpoint {} targets a private or internal host",
+            crate::loopback::origin(endpoint)
+        )));
+    }
+    Ok(())
+}
+
+fn normalize_host(host: &str) -> String {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn is_loopback_target(host: &str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return ip.to_canonical().is_loopback();
+    }
+    parse_numeric_ipv4(host).is_some_and(|ip| ip.is_loopback())
+}
+
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // `host` is already lowercased by `normalize_host`
+fn is_private_or_internal_host(host: &str) -> bool {
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_non_public_ip(ip);
+    }
+    if let Some(v4) = parse_numeric_ipv4(host) {
+        return is_non_public_v4(v4);
+    }
+    host.ends_with(".local") || host.ends_with(".internal") || host.ends_with(".home.arpa")
+}
+
+const fn is_non_public_v4(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || a == 0
+        || (a == 100 && (b & 0xC0) == 64)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b & 0xFE) == 18)
+        || a >= 224
+}
+
+const fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_non_public_v4(v4),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = embedded_v4(v6) {
+                return is_non_public_v4(v4);
+            }
+            let s = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] & 0xff00) == 0xff00
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001)
+                || (s[0] == 0x2001 && s[1] == 0)
+                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
+        }
+    }
+}
+
+const fn v4_from_hextets(hi: u16, lo: u16) -> std::net::Ipv4Addr {
+    let [o0, o1] = hi.to_be_bytes();
+    let [o2, o3] = lo.to_be_bytes();
+    std::net::Ipv4Addr::new(o0, o1, o2, o3)
+}
+
+const fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    match v6.segments() {
+        [0, 0, 0, 0, 0, 0, g, h] if g != 0 || h > 1 => Some(v4_from_hextets(g, h)),
+        [0x0064, 0xff9b, 0, 0, 0, 0, g, h] | [0x2002, g, h, ..] => Some(v4_from_hextets(g, h)),
+        _ => None,
+    }
+}
+
+fn parse_numeric_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(parts.len());
+    for p in &parts {
+        if p.is_empty() {
+            return None;
+        }
+        let val = if let Some(hex) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+            if hex.is_empty() {
+                return None;
+            }
+            u64::from_str_radix(hex, 16).ok()?
+        } else if let Some(oct) = p.strip_prefix('0').filter(|s| !s.is_empty()) {
+            u64::from_str_radix(oct, 8).ok()?
+        } else {
+            p.parse::<u64>().ok()?
+        };
+        vals.push(val);
+    }
+    let (last, head) = vals.split_last()?;
+    let mut octets = [0_u8; 4];
+    for (slot, part) in octets.iter_mut().zip(head) {
+        *slot = u8::try_from(*part).ok()?;
+    }
+    let tail_bytes = 4 - head.len();
+    if *last > (1_u64 << (8 * tail_bytes)) - 1 {
+        return None;
+    }
+    let last = u32::try_from(*last).ok()?;
+    octets[head.len()..].copy_from_slice(&last.to_be_bytes()[head.len()..]);
+    Some(std::net::Ipv4Addr::from(octets))
 }
 
 /// OIDC Discovery 4.3 and RFC 8414 3.3: the document's `issuer` must be the
@@ -1664,7 +1851,7 @@ mod tests {
         let addr = spawn_token_server(
             vec![(
                 200,
-                r#"{"issuer":"http://{ADDR}","token_endpoint":"http://i/oauth/token"}"#.to_owned(),
+                r#"{"issuer":"http://{ADDR}","token_endpoint":"https://i/oauth/token"}"#.to_owned(),
             )],
             Arc::clone(&captured),
             Arc::clone(&hits),
@@ -1674,13 +1861,13 @@ mod tests {
         let url = discover_token_endpoint(&format!("http://{addr}"))
             .await
             .unwrap();
-        assert_eq!(url, "http://i/oauth/token");
+        assert_eq!(url, "https://i/oauth/token");
 
         // Trailing slash on the issuer must not produce a double slash.
         let url = discover_token_endpoint(&format!("http://{addr}/"))
             .await
             .unwrap();
-        assert_eq!(url, "http://i/oauth/token");
+        assert_eq!(url, "https://i/oauth/token");
     }
 
     /// `from_oidc_issuer` builds a provider aimed at the endpoint the issuer's
@@ -1693,7 +1880,7 @@ mod tests {
         let addr = spawn_token_server(
             vec![(
                 200,
-                r#"{"issuer":"http://{ADDR}","token_endpoint":"http://i/oauth/token"}"#.to_owned(),
+                r#"{"issuer":"http://{ADDR}","token_endpoint":"https://i/oauth/token"}"#.to_owned(),
             )],
             Arc::clone(&captured),
             Arc::clone(&hits),
@@ -1704,8 +1891,84 @@ mod tests {
             OAuth2ClientCredentials::from_oidc_issuer(&format!("http://{addr}"), "cid", "csec")
                 .await
                 .expect("discovery succeeds");
-        assert_eq!(provider.token_url, "http://i/oauth/token");
+        assert_eq!(provider.token_url, "https://i/oauth/token");
         assert_eq!(hits.load(Ordering::SeqCst), 1, "one discovery request");
+    }
+
+    #[tokio::test]
+    async fn oidc_discovery_refuses_ssrf_and_insecure_token_endpoints() {
+        for bad in [
+            "http://idp.example.com/oauth/token",
+            "HTTP://idp.example.com/oauth/token",
+            "http://169.254.169.254/latest/meta-data/",
+            "https://169.254.169.254/token",
+            "https://2852039166/token",
+            "https://0xA9FEA9FE/token",
+            "https://10.0.0.1/token",
+            "https://192.168.1.5/token",
+            "https://[::ffff:169.254.169.254]/token",
+            "https://[fe80::1]/token",
+            "https://[fe80::1%25eth0]/token",
+            "https://[fc00::1]/token",
+            "https://metadata.google.internal/token",
+            "https://metadata.google.internal../token",
+            "https://printer.local/token",
+            "https://user:pass@idp.example.com/token",
+            "file:///etc/passwd",
+        ] {
+            let (addr, _) = discovery_server(&format!(
+                r#"{{"issuer":"http://{{ADDR}}","token_endpoint":"{bad}"}}"#
+            ))
+            .await;
+            let Err(err) = discover_token_endpoint(&format!("http://{addr}")).await else {
+                panic!("{bad} must be refused");
+            };
+            assert!(
+                matches!(err, ClientError::InvalidEndpoint(_)),
+                "{bad}: expected InvalidEndpoint, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn oidc_token_endpoint_loopback_and_same_host_rules() {
+        // A public issuer cannot steer client credentials to loopback.
+        for loopback in [
+            "https://127.0.0.1:8443/token",
+            "http://127.0.0.1:8080/token",
+            "https://localhost/token",
+            "https://localhost../token",
+            "https://[::1]/token",
+            "https://[::1%25lo]/token",
+            "https://[::ffff:127.0.0.1]/token",
+        ] {
+            let Err(err) = validate_discovered_token_endpoint(loopback, "https://idp.example.com")
+            else {
+                panic!("{loopback} from public issuer must be refused");
+            };
+            assert!(matches!(err, ClientError::InvalidEndpoint(_)), "{err:?}");
+        }
+
+        // Uppercase https to a public host is valid.
+        validate_discovered_token_endpoint(
+            "HTTPS://idp.example.com/oauth/token",
+            "https://idp.example.com",
+        )
+        .expect("uppercase HTTPS scheme is valid");
+
+        // An enterprise internal IdP may advertise its own exact host, but not another internal host.
+        validate_discovered_token_endpoint(
+            "https://idp.corp.internal/oauth/token",
+            "https://idp.corp.internal",
+        )
+        .expect("same-host internal IdP is permitted");
+        assert!(
+            validate_discovered_token_endpoint(
+                "https://169.254.169.254/token",
+                "https://idp.corp.internal",
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]

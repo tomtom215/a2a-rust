@@ -331,17 +331,22 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # Every non-MSRV row uses the toolchain ci.yml pins (.github/ci-stable.txt),
+          # matching `package`, `publish-dry-run`, and `cli-binaries`: this workflow
+          # runs under `RUSTFLAGS=-D warnings` and `RUSTDOCFLAGS=-D warnings`, so a
+          # newly released `stable` must not fail or diverge from the attested release
+          # build (ci.yml's `test` job keeps floating `stable`).
           - name: "test · Linux"
             os: ubuntu-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "test · macOS"
             os: macos-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "test · Windows"
             os: windows-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "clippy"
             os: ubuntu-latest
@@ -361,7 +366,7 @@ jobs:
             command: cargo fmt --all -- --check
           - name: "doc"
             os: ubuntu-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo doc --workspace --no-deps
           - name: "MSRV 1.94"
             os: ubuntu-latest
@@ -515,7 +520,7 @@ jobs:
       - name: Generate CycloneDX SBOMs
         shell: bash
         run: |
-          cargo install cargo-cyclonedx --version '^0.5' --locked
+          cargo install cargo-cyclonedx --version '=0.5.10' --locked
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
           # cargo-cyclonedx writes <crate>.cdx.json next to each Cargo.toml.
@@ -628,9 +633,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # protoc is bundled via the `protoc-bin-vendored` crate.
       - name: Verify packages are publishable
@@ -779,9 +788,13 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           targets: ${{ matrix.target }}
       # Cold, like the .crate archives: nothing restored from routine CI.
       - name: Build

@@ -296,6 +296,11 @@ impl GrpcDispatcher {
 #[cfg(feature = "grpc-tls")]
 fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[cfg(feature = "tls-rustls")]
+        let _ = a2a_protocol_net::roots::default_crypto_provider().install_default();
+        #[cfg(not(feature = "tls-rustls"))]
+        #[allow(deprecated)]
+        // rustls 0.23.48 deprecates ring::default_provider; fallback when net/tls-rustls is off
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }

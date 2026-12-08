@@ -209,7 +209,13 @@ def registry_state(get, sleep, crate: str, version: str, expected: str) -> tuple
         return REFUSED, f"the registry did not answer for {crate} {version}: {detail}"
     if state != MATCH:
         return state, detail
-    status, data = get(f"{STATIC}/{crate}/{crate}-{version}.crate")
+    status, data = None, b""
+    for attempt in range(1, TRANSIENT_TRIES + 1):
+        status, data = get(f"{STATIC}/{crate}/{crate}-{version}.crate")
+        if status == 200 or (status is not None and status != 429 and status < 500):
+            break
+        if attempt < TRANSIENT_TRIES:
+            sleep(2 ** attempt)
     if status != 200:
         return REFUSED, f"the archive crates.io serves for {crate} {version} could not be read (HTTP {status})"
     if sha256(data) != expected:
