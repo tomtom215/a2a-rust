@@ -25,7 +25,7 @@ impl RestTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
-        self.execute_streaming_request_with_query(method, params, extra_headers, &[])
+        self.execute_streaming_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
@@ -101,7 +101,7 @@ impl RestTransport {
     pub(super) async fn execute_streaming_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<EventStream> {
@@ -111,7 +111,7 @@ impl RestTransport {
         // the error body — see the JSON-RPC transport for why.
         let deadline = tokio::time::Instant::now() + self.inner.stream_connect_timeout;
         let resp = self
-            .open_stream_response(method, &params, extra_headers, query, deadline)
+            .open_stream_response(method, params, extra_headers, query, deadline)
             .await?;
 
         let status = resp.status();

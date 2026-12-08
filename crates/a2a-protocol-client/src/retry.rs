@@ -538,6 +538,30 @@ impl Transport for RetryTransport {
         self.send_streaming_request_with_query(method, params, extra_headers, &[])
     }
 
+    fn supports_borrowed_params(&self) -> bool {
+        self.inner.supports_borrowed_params()
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.run_borrowed_unary(method, params, extra_headers, query))
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(self.run_borrowed_streaming(method, params, extra_headers, query))
+    }
+
     // The retry loops live here, so the query reaches the wrapped transport
     // on every attempt (audit register R67); the trait's default would have
     // refused a query before the inner transport saw it.
@@ -549,68 +573,26 @@ impl Transport for RetryTransport {
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
         Box::pin(async move {
-            let mut last_err: Option<ClientError> = None;
-            let mut backoff = self.policy.initial_backoff;
             warn_if_unhonoured_idempotency_key(
                 method,
                 &params,
                 self.peer_honours_idempotency,
                 &self.warned_unhonoured_key,
             );
-            let idempotent = is_idempotent_method(method)
-                || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
-
-            // FIX(H7): Serialize params to bytes once and deserialize for each attempt,
-            // avoiding deep-clone of the serde_json::Value tree on every retry.
-            let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
-            let started = Instant::now();
-            let mut history = History::new(method, self.refusal_trust);
-            self.call_made();
-
-            for attempt in 0..=self.policy.max_retries {
-                if attempt > 0 {
-                    let Some(delay) = self.retry_in(started, backoff, last_err.as_ref()) else {
-                        return Err(history.ended(last_err.expect("a retry follows an error")));
-                    };
-                    trace_info!(method, attempt, ?delay, "retrying after backoff");
-                    tokio::time::sleep(delay).await;
-                    backoff = cap_backoff(
-                        backoff,
-                        self.policy.backoff_multiplier,
-                        self.policy.max_backoff,
-                    );
-                }
-
-                let attempt_params: serde_json::Value =
-                    serde_json::from_slice(&serialized).map_err(ClientError::Serialization)?;
-
-                match self
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
                     .inner
-                    .send_request_with_query(method, attempt_params, extra_headers, query)
-                    .await
-                {
-                    Ok(result) => return Ok(result),
-                    // Retry only when the error is transient AND either the
-                    // method is idempotent or the failure proves the request
-                    // was rejected without being processed (429/503, or a
-                    // RetryInfo delay). This
-                    // prevents silently re-sending a non-idempotent SendMessage
-                    // whose outcome is ambiguous (a timeout the server may have
-                    // already processed).
-                    Err(e)
-                        if e.is_retryable()
-                            && (idempotent
-                                || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
-                    {
-                        trace_warn!(method, attempt, error = %e, "transient error, will retry");
-                        history.retrying_after(&e);
-                        last_err = Some(e);
-                    }
-                    Err(e) => return Err(history.ended(e)),
-                }
+                    .send_request_with_query(method, params, extra_headers, query)
+                    .await;
             }
-
-            Err(history.ended(last_err.expect("at least one attempt was made")))
+            if self.inner.supports_borrowed_params() {
+                return self
+                    .run_borrowed_unary(method, &params, extra_headers, query)
+                    .await;
+            }
+            self.run_owned_unary(method, params, extra_headers, query)
+                .await
         })
     }
 
@@ -622,29 +604,167 @@ impl Transport for RetryTransport {
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(async move {
-            let mut last_err: Option<ClientError> = None;
-            let mut backoff = self.policy.initial_backoff;
             warn_if_unhonoured_idempotency_key(
                 method,
                 &params,
                 self.peer_honours_idempotency,
                 &self.warned_unhonoured_key,
             );
-            let idempotent = is_idempotent_method(method)
-                || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
+                    .inner
+                    .send_streaming_request_with_query(method, params, extra_headers, query)
+                    .await;
+            }
+            if self.inner.supports_borrowed_params() {
+                return self
+                    .run_borrowed_streaming(method, &params, extra_headers, query)
+                    .await;
+            }
+            self.run_owned_streaming(method, params, extra_headers, query)
+                .await
+        })
+    }
+}
 
-            // FIX(H7): Serialize params to bytes once and deserialize for each attempt,
-            // avoiding deep-clone of the serde_json::Value tree on every retry.
-            let serialized = serde_json::to_vec(&params).map_err(ClientError::Serialization)?;
-            let started = Instant::now();
-            let mut history = History::new(method, self.refusal_trust);
-            self.call_made();
+impl RetryTransport {
+    async fn run_borrowed_unary(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<serde_json::Value> {
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || carries_idempotency_key(method, params, self.peer_honours_idempotency);
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
 
-            for attempt in 0..=self.policy.max_retries {
-                if attempt > 0 {
-                    let Some(delay) = self.retry_in(started, backoff, last_err.as_ref()) else {
-                        return Err(history.ended(last_err.expect("a retry follows an error")));
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .inner
+                .send_borrowed_request_with_query(method, params, extra_headers, query)
+                .await
+            {
+                Ok(result) => return Ok(result),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
                     };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
+                    trace_info!(method, attempt, ?delay, "retrying after backoff");
+                    tokio::time::sleep(delay).await;
+                    backoff = cap_backoff(
+                        backoff,
+                        self.policy.backoff_multiplier,
+                        self.policy.max_backoff,
+                    );
+                }
+                Err(e) => return Err(history.ended(e)),
+            }
+        }
+    }
+
+    async fn run_owned_unary(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<serde_json::Value> {
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
+        // Serialize once to shared immutable `Arc<Bytes>` before moving `params`
+        // into attempt 0: attempt 0 pays zero `from_slice`, and only retries
+        // reconstruct a `Value` from the pre-serialized buffer.
+        let serialized = std::sync::Arc::new(hyper::body::Bytes::from(
+            serde_json::to_vec(&params).map_err(ClientError::Serialization)?,
+        ));
+        let mut first_params = Some(params);
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
+
+        let mut attempt = 0u32;
+        loop {
+            let attempt_params = match first_params.take() {
+                Some(p) => p,
+                None => serde_json::from_slice(&serialized).map_err(ClientError::Serialization)?,
+            };
+            match self
+                .inner
+                .send_request_with_query(method, attempt_params, extra_headers, query)
+                .await
+            {
+                Ok(result) => return Ok(result),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
+                    };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
+                    trace_info!(method, attempt, ?delay, "retrying after backoff");
+                    tokio::time::sleep(delay).await;
+                    backoff = cap_backoff(
+                        backoff,
+                        self.policy.backoff_multiplier,
+                        self.policy.max_backoff,
+                    );
+                }
+                Err(e) => return Err(history.ended(e)),
+            }
+        }
+    }
+
+    async fn run_borrowed_streaming(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || carries_idempotency_key(method, params, self.peer_honours_idempotency);
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
+
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .inner
+                .send_borrowed_streaming_request_with_query(method, params, extra_headers, query)
+                .await
+            {
+                Ok(stream) => return Ok(stream),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
+                    };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
                     trace_info!(
                         method,
                         attempt,
@@ -658,34 +778,68 @@ impl Transport for RetryTransport {
                         self.policy.max_backoff,
                     );
                 }
-
-                let attempt_params: serde_json::Value =
-                    serde_json::from_slice(&serialized).map_err(ClientError::Serialization)?;
-
-                match self
-                    .inner
-                    .send_streaming_request_with_query(method, attempt_params, extra_headers, query)
-                    .await
-                {
-                    Ok(stream) => return Ok(stream),
-                    // See the unary path: non-idempotent streaming starts
-                    // (SendStreamingMessage) are only retried when the server
-                    // rejected the request up front (429/503).
-                    Err(e)
-                        if e.is_retryable()
-                            && (idempotent
-                                || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
-                    {
-                        trace_warn!(method, attempt, error = %e, "transient error, will retry");
-                        history.retrying_after(&e);
-                        last_err = Some(e);
-                    }
-                    Err(e) => return Err(history.ended(e)),
-                }
+                Err(e) => return Err(history.ended(e)),
             }
+        }
+    }
 
-            Err(history.ended(last_err.expect("at least one attempt was made")))
-        })
+    async fn run_owned_streaming(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
+        let serialized = std::sync::Arc::new(hyper::body::Bytes::from(
+            serde_json::to_vec(&params).map_err(ClientError::Serialization)?,
+        ));
+        let mut first_params = Some(params);
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
+
+        let mut attempt = 0u32;
+        loop {
+            let attempt_params = match first_params.take() {
+                Some(p) => p,
+                None => serde_json::from_slice(&serialized).map_err(ClientError::Serialization)?,
+            };
+            match self
+                .inner
+                .send_streaming_request_with_query(method, attempt_params, extra_headers, query)
+                .await
+            {
+                Ok(stream) => return Ok(stream),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
+                    };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
+                    trace_info!(
+                        method,
+                        attempt,
+                        ?delay,
+                        "retrying stream connect after backoff"
+                    );
+                    tokio::time::sleep(delay).await;
+                    backoff = cap_backoff(
+                        backoff,
+                        self.policy.backoff_multiplier,
+                        self.policy.max_backoff,
+                    );
+                }
+                Err(e) => return Err(history.ended(e)),
+            }
+        }
     }
 }
 

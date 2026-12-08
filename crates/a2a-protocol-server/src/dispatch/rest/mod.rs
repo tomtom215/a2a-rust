@@ -513,7 +513,7 @@ impl RestDispatcher {
             "SendMessage"
         };
         let params: a2a_protocol_types::params::MessageSendParams =
-            match self.read_params(req, method, tenant, &[], headers).await {
+            match self.read_params(req, method, tenant, None, headers).await {
                 Ok(p) => p,
                 Err(resp) => return resp,
             };
@@ -587,7 +587,7 @@ impl RestDispatcher {
         // and — under the primary binding — the `tenant`. Until 2026-09-09
         // the body was never read, so both were dropped on this binding.
         let params: a2a_protocol_types::params::CancelTaskParams = match self
-            .read_params(req, "CancelTask", tenant, &[("id", id)], headers)
+            .read_params(req, "CancelTask", tenant, Some(id), headers)
             .await
         {
             Ok(p) => p,
@@ -612,7 +612,7 @@ impl RestDispatcher {
         // Request` under the primary binding); a GET has none and its
         // `?tenant=` was read by the caller.
         let params: a2a_protocol_types::params::TaskIdParams = match self
-            .read_params(req, "SubscribeToTask", tenant, &[("id", id)], headers)
+            .read_params(req, "SubscribeToTask", tenant, Some(id), headers)
             .await
         {
             Ok(p) => p,
@@ -648,7 +648,7 @@ impl RestDispatcher {
         // and the config lands in the caller's partition.
         let method = "CreateTaskPushNotificationConfig";
         let config: a2a_protocol_types::push::TaskPushNotificationConfig = match self
-            .read_params(req, method, tenant, &[("taskId", task_id)], headers)
+            .read_params(req, method, tenant, Some(task_id), headers)
             .await
         {
             Ok(c) => c,

@@ -29,7 +29,8 @@ use hyper::body::Incoming;
 
 use super::RestDispatcher;
 use super::error_response::{
-    bad_request_response, error_json_response, params_from_value, server_error_to_response,
+    bad_request_response, error_json_response, params_from_slice, params_from_value,
+    server_error_to_response,
 };
 use super::response::{read_body_limited, set_path_field};
 use crate::error::ServerError;
@@ -130,12 +131,12 @@ impl RestDispatcher {
     // The `Err` is the finished response, sent as-is by the one caller of
     // each route; boxing it would only add an allocation on the error path.
     #[allow(clippy::result_large_err)]
-    pub(super) async fn read_params<T: serde::de::DeserializeOwned>(
+    pub(super) async fn read_params<T: PathBindable>(
         &self,
         req: hyper::Request<Incoming>,
         method: &str,
         tenant: Option<&str>,
-        path_fields: &[(&str, &str)],
+        path_id: Option<&str>,
         headers: &HashMap<String, String>,
     ) -> Result<T, HttpResponse> {
         let body_bytes = read_body_limited(
@@ -145,7 +146,7 @@ impl RestDispatcher {
         )
         .await
         .map_err(|(status, msg)| error_json_response(status, &msg))?;
-        let parsed = body_params(&body_bytes, tenant, path_fields);
+        let parsed = T::from_rest_body(&body_bytes, tenant, path_id);
         match parsed {
             Ok(params) => Ok(params),
             Err(unreadable) => Err(unreadable.answer(&self.handler, method, headers).await),
@@ -166,9 +167,151 @@ impl RestDispatcher {
     }
 }
 
-/// The params in a body read in full, with the path's fields set over it.
+/// Direct typed REST body deserialization with path-variable binding and zero
+/// intermediate `serde_json::Value` DOM allocation on the happy path.
+pub(super) trait PathBindable: Sized {
+    #[allow(clippy::result_large_err)]
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        path_id: Option<&str>,
+    ) -> Result<Self, Unreadable>;
+}
+
+/// Returns `b"{}"` for an empty/whitespace body, or `body` as-is.
+fn body_or_empty_object(body: &[u8]) -> &[u8] {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        b"{}"
+    } else {
+        body
+    }
+}
+
+impl PathBindable for a2a_protocol_types::params::MessageSendParams {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        _path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        let slice = body_or_empty_object(body);
+        match params_from_slice::<Self>(slice) {
+            Ok(mut params) => {
+                if let Some(t) = tenant {
+                    params.tenant = Some(t.to_owned());
+                }
+                Ok(params)
+            }
+            // If the path supplied an authoritative `tenant` and the body had a
+            // malformed `tenant` field that path binding should override, fall
+            // back to the Value path so error parity stays identical.
+            Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[]),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+impl PathBindable for a2a_protocol_types::push::TaskPushNotificationConfig {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        let slice = body_or_empty_object(body);
+        match params_from_slice::<Self>(slice) {
+            Ok(mut cfg) => {
+                if let Some(task_id) = path_id {
+                    cfg.task_id = Some(task_id.to_owned());
+                }
+                if let Some(t) = tenant {
+                    cfg.tenant = Some(t.to_owned());
+                }
+                Ok(cfg)
+            }
+            Err(_) if path_id.is_some() || tenant.is_some() => {
+                let mut fields: [(&str, &str); 1] = [("", "")];
+                let slice_fields: &[(&str, &str)] = path_id.map_or(&[], |task_id| {
+                    fields[0] = ("taskId", task_id);
+                    &fields[..1]
+                });
+                body_params_via_value(body, tenant, slice_fields)
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
+impl PathBindable for a2a_protocol_types::params::CancelTaskParams {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        #[derive(serde::Deserialize)]
+        struct CancelTaskBody {
+            #[serde(default)]
+            tenant: Option<String>,
+            #[serde(default)]
+            metadata: Option<serde_json::Value>,
+        }
+
+        let Some(id) = path_id else {
+            return body_params_via_value(body, tenant, &[]);
+        };
+        if body.iter().all(u8::is_ascii_whitespace) {
+            let mut params = Self::new(id.to_owned());
+            params.tenant = tenant.map(str::to_owned);
+            return Ok(params);
+        }
+        match params_from_slice::<CancelTaskBody>(body) {
+            Ok(parsed) => {
+                let mut params = Self::new(id.to_owned());
+                params.tenant = tenant.map(str::to_owned).or(parsed.tenant);
+                params.metadata = parsed.metadata;
+                Ok(params)
+            }
+            Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[("id", id)]),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+impl PathBindable for a2a_protocol_types::params::TaskIdParams {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        #[derive(serde::Deserialize)]
+        struct TaskIdBody {
+            #[serde(default)]
+            tenant: Option<String>,
+        }
+
+        let Some(id) = path_id else {
+            return body_params_via_value(body, tenant, &[]);
+        };
+        if body.iter().all(u8::is_ascii_whitespace) {
+            let mut params = Self::new(id.to_owned());
+            params.tenant = tenant.map(str::to_owned);
+            return Ok(params);
+        }
+        match params_from_slice::<TaskIdBody>(body) {
+            Ok(parsed) => {
+                let mut params = Self::new(id.to_owned());
+                params.tenant = tenant.map(str::to_owned).or(parsed.tenant);
+                Ok(params)
+            }
+            Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[("id", id)]),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+/// Fallback path used only when a path-bound field overrides a malformed body
+/// field so `google.api.http` override semantics and `BadRequest` diagnostics
+/// remain 100% identical.
 #[allow(clippy::result_large_err)] // the error holds the response, answered once
-fn body_params<T: serde::de::DeserializeOwned>(
+fn body_params_via_value<T: serde::de::DeserializeOwned>(
     body: &[u8],
     tenant: Option<&str>,
     path_fields: &[(&str, &str)],
@@ -181,10 +324,6 @@ fn body_params<T: serde::de::DeserializeOwned>(
     for &(field, path_value) in path_fields {
         value = set_path_field(value, field, path_value);
     }
-    // The path form is authoritative: under `google.api.http` a variable
-    // bound from the path is the field's value, whatever the body says.
-    // (A body-only tenant was already applied by the caller, so `tenant`
-    // here is either the path's or the body's own.)
     if let Some(tenant) = tenant
         && let Some(obj) = value.as_object_mut()
     {

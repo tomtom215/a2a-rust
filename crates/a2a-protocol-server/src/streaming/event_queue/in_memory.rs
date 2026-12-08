@@ -542,6 +542,11 @@ impl Ticket<'_> {
         mut self,
         timeout: std::time::Duration,
     ) -> Option<super::terminal_gate::Verdict> {
+        match self.verdict.try_recv() {
+            Ok(verdict) => return Some(verdict),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => return None,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+        }
         tokio::time::timeout(timeout, &mut self.verdict)
             .await
             .ok()?

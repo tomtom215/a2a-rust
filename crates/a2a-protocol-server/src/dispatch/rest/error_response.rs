@@ -53,7 +53,6 @@ pub fn params_from_value<T: serde::de::DeserializeOwned>(
 /// Removes `serde_json`'s trailing ` at line L column C` suffix from a slice
 /// deserialization error so [`params_from_slice`] matches [`params_from_value`]
 /// without materializing a `serde_json::Value` DOM.
-#[cfg(feature = "axum")]
 fn strip_line_col(err: &serde_json::Error) -> String {
     let text = err.to_string();
     let line = err.line();
@@ -72,7 +71,6 @@ fn strip_line_col(err: &serde_json::Error) -> String {
 /// JSON (including trailing bytes) is [`Unreadable::not_json`]; well-formed
 /// JSON of the wrong shape is [`Unreadable::violation`] naming the offending
 /// field, matching [`params_from_value`] verbatim without `at line L column C`.
-#[cfg(feature = "axum")]
 #[allow(clippy::result_large_err)] // the error holds the response, as in `RestDispatcher::read_params`
 pub fn params_from_slice<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Unreadable> {
     let mut de = serde_json::Deserializer::from_slice(body);

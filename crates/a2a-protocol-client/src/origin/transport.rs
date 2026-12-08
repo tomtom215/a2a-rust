@@ -113,6 +113,50 @@ impl Transport for OriginTransport {
         })
     }
 
+    fn supports_borrowed_params(&self) -> bool {
+        self.inner.supports_borrowed_params()
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(async move {
+            let guard = self.admit()?;
+            unary(
+                guard,
+                self.inner
+                    .send_borrowed_request_with_query(method, params, extra_headers, query),
+            )
+            .await
+        })
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let guard = self.admit()?;
+            stream(
+                guard,
+                self.inner.send_borrowed_streaming_request_with_query(
+                    method,
+                    params,
+                    extra_headers,
+                    query,
+                ),
+            )
+            .await
+        })
+    }
+
     fn rpc_system(&self) -> Option<&'static str> {
         self.inner.rpc_system()
     }

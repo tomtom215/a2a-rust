@@ -19,6 +19,9 @@ pub type CollectedEvents = crate::streaming::event_queue::PersistenceRx;
 
 use super::super::RequestHandler;
 use super::end_status;
+#[cfg(test)]
+use super::reducer::revert_artifact_append;
+use super::reducer::{DropReason, Effect, Effects, ReducerLimits, TaskReducer, execute_persist};
 
 // ── &self methods (sync mode) ───────────────────────────────────────────────
 
@@ -98,34 +101,18 @@ fn store_failed(folded: &ServerResult<()>) -> bool {
             && crate::store::ClaimLost::from_error(e).is_none())
 }
 
-/// Restores an artifact to its pre-append state after a failed save.
-///
-/// Free function rather than inline in `process_event`, so the lookup it
-/// depends on can be tested. Inline, this ran only on the store-failure path,
-/// and both callers of `process_event` propagate with `?` — so the
-/// `CollectState` this repairs is dropped without ever being read, and
-/// whichever artifact the `find` selected was unobservable. That made
-/// `a.id == artifact_id` a provably equivalent mutant: correct code and code
-/// that reverts *the wrong artifact* were indistinguishable.
-///
-/// Extracting it does not make the revert reachable — it is still defensive,
-/// and still dead under today's control flow. It makes the revert *correct by
-/// test* instead of by inspection, so that if a caller ever handles a
-/// `process_event` error rather than propagating it, the behaviour this
-/// protects is already pinned.
-fn revert_artifact_append(
-    task: &mut Task,
-    artifact_id: &a2a_protocol_types::artifact::ArtifactId,
-    prev_parts_len: usize,
-    prev_metadata: Option<serde_json::Value>,
-) {
-    if let Some(existing) = task
-        .artifacts
-        .as_mut()
-        .and_then(|arts| arts.iter_mut().find(|a| a.id == *artifact_id))
-    {
-        existing.parts.truncate(prev_parts_len);
-        existing.metadata = prev_metadata;
+#[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+fn log_dropped_sync(task_id: &TaskId, reason: DropReason, max_artifacts: usize) {
+    match reason {
+        DropReason::EmptyArtifactParts => {
+            trace_warn!(task_id = %task_id, "dropping artifact with empty parts (spec violation)");
+        }
+        DropReason::ArtifactPartsCapExceeded => {
+            trace_warn!(task_id = %task_id, "dropping artifact append: would exceed max_parts_per_artifact");
+        }
+        DropReason::ArtifactCountCapExceeded => {
+            trace_warn!(task_id = %task_id, max = max_artifacts, "artifact limit reached; dropping artifact update");
+        }
     }
 }
 
@@ -997,238 +984,38 @@ impl SyncCollector {
         folded
     }
 
-    /// Folds one event into the collected task and stores it: the body of
-    /// [`process_event`](Self::process_event), which decides when it is
-    /// logged.
-    #[allow(clippy::too_many_lines)]
+    /// Folds one event into the collected task and stores it using the shared
+    /// [`TaskReducer`]: the body of [`process_event`](Self::process_event),
+    /// which decides when it is logged.
     async fn fold_event(
         &self,
         event: a2a_protocol_types::error::A2aResult<crate::streaming::StreamEvent>,
         task_id: &TaskId,
         state: &mut CollectState,
     ) -> ServerResult<()> {
-        if let Ok(crate::streaming::StreamEvent {
-            folded_message: true,
-            event: StreamResponse::StatusUpdate(ref update),
-            ..
-        }) = event
-        {
-            return self.fold_message(update, state).await;
-        }
-        let last_task = &mut state.task;
-        match event.map(|e| e.event) {
-            Ok(ref stream_resp @ StreamResponse::StatusUpdate(ref update)) => {
-                let current = last_task.status.state;
-                let next = update.status.state;
-                if !current.can_transition_to(next) {
-                    return self.fail_invalid(task_id, state, current, next).await;
-                }
-                last_task.status = {
-                    let mut built = TaskStatus::new(next);
-                    built.message.clone_from(&update.status.message);
-                    built.timestamp.clone_from(&update.status.timestamp);
-                    built
-                };
-                super::persisting(
-                    self.limits.store_write_retry,
-                    &*self.metrics,
-                    crate::metrics::persistence_operation::STATUS_UPDATE,
-                    || self.task_store.save_status_delta(last_task),
-                )
-                .await?;
-                state.saw_task_shaped_event = true;
-                state.record_for_push(self.push_sender.is_some(), stream_resp);
-            }
-            Ok(ref stream_resp @ StreamResponse::ArtifactUpdate(ref update)) => {
-                // a2a.proto `Artifact.parts`: at least one part, an appended
-                // chunk included (since 2026-10-14; appends were exempt).
-                if let Err(_e) = update.artifact.validate() {
-                    trace_warn!(
-                        task_id = %task_id,
-                        "dropping artifact with empty parts (spec violation)"
-                    );
-                    return Ok(());
-                }
-                let artifacts = last_task.artifacts.get_or_insert_with(Vec::new);
-
-                // When append=true, merge parts and metadata into the existing
-                // artifact with the same ID (Python #735, Java #615).
-                if update.append == Some(true)
-                    && let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id)
-                {
-                    let existing = &mut artifacts[index];
-                    // Bound cumulative per-artifact growth (see the matching
-                    // guard in the background processor): reject an append
-                    // that would push this artifact past the cap.
-                    if super::append_exceeds_parts_cap(
-                        existing.parts.len(),
-                        update.artifact.parts.len(),
-                        self.limits.max_parts_per_artifact,
-                    ) {
-                        trace_warn!(
-                            task_id = %task_id,
-                            "dropping artifact append: would exceed max_parts_per_artifact"
-                        );
-                        return Ok(());
-                    }
-                    // Snapshot before mutation for revert on save failure.
-                    let prev_parts_len = existing.parts.len();
-                    let prev_metadata = existing.metadata.clone();
-
-                    let appended = update.artifact.parts.len();
-                    let metadata_changed = super::merge_append(existing, &update.artifact);
-                    // A delta, not `save`: `save` clones the whole task, so each
-                    // chunk of a streamed artifact cost more than the last —
-                    // the background processor has saved deltas since 0.13.
-                    // Unless the metadata changed, which the delta does not carry.
-                    let delta = crate::store::ArtifactDelta::AppendedParts {
-                        index,
-                        count: appended,
-                    };
-                    let written = if metadata_changed {
-                        super::persisting(
-                            self.limits.store_write_retry,
-                            &*self.metrics,
-                            crate::metrics::persistence_operation::ARTIFACT_APPEND,
-                            || self.task_store.save(last_task),
-                        )
-                        .await
-                    } else {
-                        super::persisting(
-                            self.limits.store_write_retry,
-                            &*self.metrics,
-                            crate::metrics::persistence_operation::ARTIFACT_APPEND,
-                            || self.task_store.save_artifact_delta(last_task, delta),
-                        )
-                        .await
-                    };
-                    if let Err(e) = written {
-                        revert_artifact_append(
-                            last_task,
-                            &update.artifact.id,
-                            prev_parts_len,
-                            prev_metadata,
-                        );
-                        return Err(ServerError::from(e));
-                    }
-                    state.saw_task_shaped_event = true;
-                    state.record_for_push(self.push_sender.is_some(), stream_resp);
-                    return Ok(());
-                }
-                // A non-append update for an artifact the task already holds
-                // replaces it, as the background processor does: an artifact
-                // id is unique within a task (a2a.proto).
-                if update.append != Some(true)
-                    && let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id)
-                {
-                    let previous =
-                        std::mem::replace(&mut artifacts[index], update.artifact.clone());
-                    if let Err(e) = super::persisting(
-                        self.limits.store_write_retry,
-                        &*self.metrics,
-                        crate::metrics::persistence_operation::ARTIFACT_PUSH,
-                        || self.task_store.save(last_task),
-                    )
+        let reducer = TaskReducer::new(ReducerLimits::from(&self.limits));
+        match event {
+            Ok(crate::streaming::StreamEvent {
+                folded_message: true,
+                event: ref stream_resp @ StreamResponse::StatusUpdate(ref update),
+                ..
+            }) => self.fold_message(update, stream_resp, task_id, state).await,
+            Ok(queued) => {
+                let (effects, undo) = reducer.apply_with_undo(&mut state.task, &queued.event);
+                self.run_reduced_effects(effects, undo, &queued.event, task_id, state)
                     .await
-                    {
-                        if let Some(slot) = last_task
-                            .artifacts
-                            .as_mut()
-                            .and_then(|arts| arts.get_mut(index))
-                        {
-                            *slot = previous;
-                        }
-                        return Err(ServerError::from(e));
-                    }
-                    state.saw_task_shaped_event = true;
-                    state.record_for_push(self.push_sender.is_some(), stream_resp);
-                    return Ok(());
-                }
-                // Artifact ID not found — fall through to push as new.
-
-                if artifacts.len() >= self.limits.max_artifacts_per_task {
-                    trace_warn!(
-                        task_id = %task_id,
-                        max = self.limits.max_artifacts_per_task,
-                        "artifact limit reached; dropping artifact update"
-                    );
-                } else {
-                    artifacts.push(update.artifact.clone());
-                    let index = artifacts.len() - 1;
-                    let delta = crate::store::ArtifactDelta::Pushed { index };
-                    // Written again while the store is unavailable, and taken
-                    // back out of memory if it is not stored, as the background
-                    // processor's push is (until 2026-12-03 written once, and
-                    // kept in memory when it failed: X-10).
-                    if let Err(e) = super::persisting(
-                        self.limits.store_write_retry,
-                        &*self.metrics,
-                        crate::metrics::persistence_operation::ARTIFACT_PUSH,
-                        || self.task_store.save_artifact_delta(last_task, delta),
-                    )
-                    .await
-                    {
-                        if let Some(artifacts) = last_task.artifacts.as_mut() {
-                            artifacts.truncate(index);
-                        }
-                        return Err(ServerError::from(e));
-                    }
-                    state.saw_task_shaped_event = true;
-                    state.record_for_push(self.push_sender.is_some(), stream_resp);
-                }
-            }
-            Ok(StreamResponse::Task(task)) => {
-                // A snapshot that changes the task's state is a transition,
-                // refused as a status update's is (audit register R36(b));
-                // until 2026-10-14 it was stored as written.
-                let (current, next) = (last_task.status.state, task.status.state);
-                if current != next && !current.can_transition_to(next) {
-                    return self.fail_invalid(task_id, state, current, next).await;
-                }
-                *last_task = task;
-                super::persisting(
-                    self.limits.store_write_retry,
-                    &*self.metrics,
-                    crate::metrics::persistence_operation::TASK_SNAPSHOT,
-                    || self.task_store.save(last_task),
-                )
-                .await?;
-                state.saw_task_shaped_event = true;
-            }
-            Ok(StreamResponse::Message(msg)) => {
-                // Agent messages are part of the conversation record: append
-                // to Task.history (same cap as the send path) and persist.
-                // The first one is also a candidate direct response — see
-                // `Collected::direct_message`.
-                if state.first_message.is_none() {
-                    state.first_message = Some(msg.clone());
-                }
-                let history = last_task.history.get_or_insert_with(Vec::new);
-                history.push(msg);
-                // The same limit, by count and by bytes, as the send path.
-                crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
-                super::persisting(
-                    self.limits.store_write_retry,
-                    &*self.metrics,
-                    crate::metrics::persistence_operation::HISTORY_APPEND,
-                    || self.task_store.save(last_task),
-                )
-                .await?;
-            }
-            Ok(_) => {
-                // Future stream response variants — continue.
             }
             Err(e) => {
-                last_task.status = crate::handler::event_processing::end_status::failed_status(
+                state.task.status = crate::handler::event_processing::end_status::failed_status(
                     &crate::handler::event_processing::end_status::FailReason::Unexplained,
-                    &last_task.id,
-                    &last_task.context_id,
+                    &state.task.id,
+                    &state.task.context_id,
                 );
                 super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
                     crate::metrics::persistence_operation::FAILED_STATE,
-                    || self.task_store.save_status_delta(last_task),
+                    || self.task_store.save_status_delta(&state.task),
                 )
                 .await?;
                 state.saw_task_shaped_event = true;
@@ -1240,50 +1027,80 @@ impl SyncCollector {
                     state.task.status.clone(),
                 ));
                 self.end_here(task_id, &ending, None, state).await;
-                return Err(ServerError::Protocol(e));
+                Err(ServerError::Protocol(e))
             }
         }
-        Ok(())
     }
 
-    /// A status update the writer made of a `Message` the agent wrote during
-    /// its task (spec §3.1.2; `streaming::event_queue::message_fold`),
-    /// recorded as the background processor records it
-    /// (`process_folded_message`): appended to `history`, and the status
-    /// message, with the update's timestamp, while the task is not
-    /// finished. The state is not touched and no transition is checked.
+    /// Applies a mid-task `Message` folded into a `StatusUpdate` (spec §3.1.2)
+    /// via the shared [`TaskReducer::apply_folded_message_with_undo`].
     async fn fold_message(
         &self,
-        update: &a2a_protocol_types::events::TaskStatusUpdateEvent,
+        update: &TaskStatusUpdateEvent,
+        source_event: &StreamResponse,
+        task_id: &TaskId,
         state: &mut CollectState,
     ) -> ServerResult<()> {
-        let Some(message) = update.status.message.clone() else {
-            return Ok(());
-        };
-        let last_task = &mut state.task;
-        let open = !last_task.status.state.is_terminal();
-        if open {
-            last_task.status.message = Some(message.clone());
-            last_task
-                .status
-                .timestamp
-                .clone_from(&update.status.timestamp);
-        }
-        let history = last_task.history.get_or_insert_with(Vec::new);
-        history.push(message);
-        crate::store::task_store::TASK_HISTORY_LIMIT.trim(history);
-        super::persisting(
-            self.limits.store_write_retry,
-            &*self.metrics,
-            crate::metrics::persistence_operation::HISTORY_APPEND,
-            || self.task_store.save(last_task),
-        )
-        .await?;
-        if open {
-            state.record_for_push(
-                self.push_sender.is_some(),
-                &StreamResponse::StatusUpdate(update.clone()),
-            );
+        let (effects, undo) = TaskReducer::apply_folded_message_with_undo(&mut state.task, update);
+        self.run_reduced_effects(effects, undo, source_event, task_id, state)
+            .await
+    }
+
+    async fn run_reduced_effects(
+        &self,
+        effects: Effects,
+        undo: super::reducer::Undo,
+        source_event: &StreamResponse,
+        task_id: &TaskId,
+        state: &mut CollectState,
+    ) -> ServerResult<()> {
+        let mut undo = Some(undo);
+        let mut capture_direct_message = false;
+        for effect in effects.iter() {
+            match effect {
+                Effect::TerminalRepeat { state: cur } => {
+                    return self.fail_invalid(task_id, state, cur, cur).await;
+                }
+                Effect::AlreadyTerminalConflict { stored, attempted } => {
+                    return self.fail_invalid(task_id, state, stored, attempted).await;
+                }
+                Effect::InvalidTransition { from, to } => {
+                    return self.fail_invalid(task_id, state, from, to).await;
+                }
+                Effect::Dropped(reason) => {
+                    log_dropped_sync(task_id, reason, self.limits.max_artifacts_per_task);
+                    return Ok(());
+                }
+                Effect::RecordDirectMessage => capture_direct_message = true,
+                Effect::Persist(op) => {
+                    if let Err(e) = execute_persist(
+                        &op,
+                        &state.task,
+                        &*self.task_store,
+                        &*self.metrics,
+                        self.limits.store_write_retry,
+                    )
+                    .await
+                    {
+                        if let Some(u) = undo.take() {
+                            u.revert(&mut state.task);
+                        }
+                        return Err(ServerError::from(e));
+                    }
+                    undo = None;
+                    if capture_direct_message
+                        && state.first_message.is_none()
+                        && let StreamResponse::Message(msg) = source_event
+                    {
+                        state.first_message = Some(msg.clone());
+                    }
+                }
+                Effect::MarkTaskShaped => state.saw_task_shaped_event = true,
+                Effect::NotifyPush => {
+                    state.record_for_push(self.push_sender.is_some(), source_event);
+                }
+                Effect::SignalPersisted => {}
+            }
         }
         Ok(())
     }

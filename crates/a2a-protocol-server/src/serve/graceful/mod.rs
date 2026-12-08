@@ -124,13 +124,13 @@ pub(super) use idle::Serving;
 pub(super) use idle::ServingGuard;
 
 mod connection;
-use connection::{Accepted, spawn_connection};
-
 mod plaintext;
 mod production;
 pub mod start;
+mod timer;
 #[cfg(feature = "tls-rustls")]
 mod tls;
+use connection::{Accepted, spawn_connection};
 
 mod config;
 pub use config::{
@@ -342,6 +342,7 @@ impl Server {
         let connections = connections::Connections::for_dispatcher(&dispatcher);
         let dispatcher = Arc::new(dispatcher);
         let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+        let timer = timer::CoarseTimer::for_header_timeout(config.header_read_timeout);
         let accepted = AtomicU64::new(0);
         // `None` is unbounded: a permit count no accept loop can exhaust is
         // simpler, and keeps one code path rather than two.
@@ -406,6 +407,7 @@ impl Server {
                     stream,
                     peer,
                     listening: listener.local_addr().ok(),
+                    timer: timer.clone(),
                     #[cfg(feature = "tls-rustls")]
                     tls: tls.clone(),
                 },
@@ -489,11 +491,8 @@ async fn drain(
         }
     }
 }
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests;
-
 #[cfg(test)]
 #[path = "report_tests.rs"]
 mod report_tests;
+#[cfg(test)]
+mod tests;

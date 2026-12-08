@@ -42,15 +42,12 @@ mod streaming;
 
 pub use routing::SubscribeMethod;
 
+#[cfg(test)]
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::{ClientError, ClientResult};
-use crate::streaming::EventStream;
-use crate::transport::Transport;
 
 // ── Type aliases ──────────────────────────────────────────────────────────────
 
@@ -210,45 +207,8 @@ impl RestTransport {
     }
 }
 
-impl Transport for RestTransport {
-    fn send_request<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request(method, params, extra_headers))
-    }
-
-    fn send_streaming_request<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-        Box::pin(self.execute_streaming_request(method, params, extra_headers))
-    }
-
-    fn send_request_with_query<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-        query: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
-    }
-
-    fn send_streaming_request_with_query<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-        query: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-        Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
-    }
-}
+// `impl Transport for RestTransport` lives in `request.rs` to keep this file
+// below the 500-line module ceiling.
 
 #[cfg(test)]
 mod tests {

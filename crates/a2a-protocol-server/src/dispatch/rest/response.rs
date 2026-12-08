@@ -197,7 +197,22 @@ pub(super) async fn read_body_limited(
     // memory-amplification DoS bounded only by `read_timeout`. `Limited` aborts
     // the read as soon as the accumulated body would exceed `max_size`.
     let limited = Limited::new(body, max_size);
-    match tokio::time::timeout(read_timeout, limited.collect()).await {
+    let mut collect_fut = std::pin::pin!(limited.collect());
+    // Fast path: request bodies already buffered by hyper finish on the first
+    // poll without constructing or arming a Tokio timer entry.
+    let polled =
+        std::future::poll_fn(
+            |cx| match std::future::Future::poll(collect_fut.as_mut(), cx) {
+                std::task::Poll::Ready(res) => std::task::Poll::Ready(Some(res)),
+                std::task::Poll::Pending => std::task::Poll::Ready(None),
+            },
+        )
+        .await;
+    let res = match polled {
+        Some(res) => Ok(res),
+        None => tokio::time::timeout(read_timeout, collect_fut).await,
+    };
+    match res {
         Err(_) => Err((408, "request body read timed out".to_owned())),
         Ok(Ok(collected)) => Ok(collected.to_bytes()),
         Ok(Err(err)) => Err(if err.downcast_ref::<LengthLimitError>().is_some() {

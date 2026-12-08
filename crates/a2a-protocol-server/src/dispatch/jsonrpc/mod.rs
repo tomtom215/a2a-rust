@@ -24,7 +24,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 
 use a2a_protocol_types::error::ErrorCode;
-use a2a_protocol_types::jsonrpc::{JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcRequest};
+use a2a_protocol_types::jsonrpc::{JsonRpcError, JsonRpcErrorResponse, JsonRpcId};
 
 use crate::agent_card::StaticAgentCardHandler;
 use crate::dispatch::cors::CorsConfig;
@@ -34,8 +34,8 @@ use crate::serve::Dispatcher;
 use crate::streaming::build_sse_response;
 
 use response::{
-    error_response, error_response_bytes, json_response, read_body_limited, success_response,
-    success_response_bytes,
+    RawJsonRpcRequest, error_response, error_response_bytes, json_response, read_body_limited,
+    success_response, success_response_bytes,
 };
 
 /// JSON-RPC 2.0 request dispatcher.
@@ -184,94 +184,111 @@ impl JsonRpcDispatcher {
 
         // JSON-RPC 2.0 §6.3: detect batch (array) vs single (object) request.
         //
-        // A single request — nearly every request — parses straight into
-        // `JsonRpcRequest`. Building a `Value` tree first and converting it
-        // was a second pass over every field. Only when that fails is the
-        // body parsed the old way, so a body that is not JSON still answers
-        // Parse error and JSON that is not a Request still answers Invalid
-        // Request, with the same messages as before.
+        // Zero-DOM single-pass path: parse the outer envelope with `RawValue`
+        // for `params` (or `Vec<&RawValue>` for batches) so no `serde_json::Value`
+        // tree is materialized on valid requests. Only malformed bodies fall back
+        // to `serde_json::Value` to classify ParseError (-32700) vs InvalidRequest
+        // (-32600) with verbatim messages.
         let first = body_bytes.iter().find(|b| !b.is_ascii_whitespace());
         if first != Some(&b'[')
-            && let Ok(rpc_req) = serde_json::from_slice::<JsonRpcRequest>(&body_bytes)
+            && let Ok(rpc_req) = serde_json::from_slice::<RawJsonRpcRequest<'_>>(&body_bytes)
         {
             return self.dispatch_single_request_http(&rpc_req, &headers).await;
         }
-        let raw: serde_json::Value = match serde_json::from_slice(&body_bytes) {
-            Ok(v) => v,
-            Err(e) => return self.refuse_unparsed(started, &e.to_string()),
-        };
+        if first == Some(&b'[')
+            && let Ok(raw_items) =
+                serde_json::from_slice::<Vec<&serde_json::value::RawValue>>(&body_bytes)
+        {
+            return self.dispatch_batch(started, &raw_items, &headers).await;
+        }
+        if let Err(e) = serde_json::from_slice::<serde_json::Value>(&body_bytes) {
+            self.refuse_unparsed(started, &e.to_string())
+        } else {
+            // Valid JSON, not a Request object (nor a valid batch array).
+            let err = serde_json::from_slice::<RawJsonRpcRequest<'_>>(&body_bytes)
+                .err()
+                .map_or_else(|| "invalid JSON-RPC request".to_owned(), |e| e.to_string());
+            self.refuse_invalid(started, &err)
+        }
+    }
 
-        // Batch request: take ownership of the array to avoid per-item clones.
-        if let serde_json::Value::Array(items) = raw {
-            if items.is_empty() {
-                return self.refuse_invalid(started, "empty batch request");
-            }
-            // FIX(M8): Reject oversized batches to prevent resource exhaustion.
-            if items.len() > self.config.max_batch_size {
-                return self.refuse_invalid(
-                    started,
-                    &format!(
-                        "batch too large: {} requests exceeds {} limit",
-                        items.len(),
-                        self.config.max_batch_size
-                    ),
-                );
-            }
-            let mut responses: Vec<serde_json::Value> = Vec::with_capacity(items.len());
-            for item in items {
-                let rpc_req: JsonRpcRequest = match serde_json::from_value(item) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        // An item that is JSON but not a Request object:
-                        // Invalid Request (-32600), per JSON-RPC 2.0 §6's own
-                        // example `[1]`. Parse error (-32700) is for a body
-                        // that is not JSON, and this one parsed.
-                        self.record_unrouted(started, ErrorCode::InvalidRequest);
-                        let err_resp = JsonRpcErrorResponse::new(
-                            None,
-                            JsonRpcError::new(
-                                a2a_protocol_types::error::ErrorCode::InvalidRequest.as_i32(),
-                                format!("Invalid Request: {e}"),
-                            ),
-                        );
-                        if let Ok(v) = serde_json::to_value(&err_resp) {
-                            responses.push(v);
-                        }
-                        continue;
+    /// Dispatches a JSON-RPC 2.0 batch array without materializing intermediate
+    /// `serde_json::Value` DOMs for either request items or response payloads.
+    async fn dispatch_batch(
+        &self,
+        started: std::time::Instant,
+        items: &[&serde_json::value::RawValue],
+        headers: &HashMap<String, String>,
+    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        if items.is_empty() {
+            return self.refuse_invalid(started, "empty batch request");
+        }
+        if items.len() > self.config.max_batch_size {
+            return self.refuse_invalid(
+                started,
+                &format!(
+                    "batch too large: {} requests exceeds {} limit",
+                    items.len(),
+                    self.config.max_batch_size
+                ),
+            );
+        }
+        let mut responses: Vec<Vec<u8>> = Vec::with_capacity(items.len());
+        let mut total_bytes: usize = 2;
+        for item in items {
+            let rpc_req: RawJsonRpcRequest<'_> = match serde_json::from_str(item.get()) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.record_unrouted(started, ErrorCode::InvalidRequest);
+                    let err_resp = JsonRpcErrorResponse::new(
+                        None,
+                        JsonRpcError::new(
+                            ErrorCode::InvalidRequest.as_i32(),
+                            format!("Invalid Request: {e}"),
+                        ),
+                    );
+                    if let Ok(bytes) = serde_json::to_vec(&err_resp) {
+                        total_bytes = total_bytes.saturating_add(bytes.len() + 1);
+                        responses.push(bytes);
                     }
-                };
-                if rpc_req.id.is_absent() {
-                    self.notify(&rpc_req, &headers).await;
                     continue;
                 }
-                let resp_body = self.dispatch_single_request(&rpc_req, &headers).await;
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&resp_body) {
-                    responses.push(v);
-                }
-            }
-            if responses.is_empty() {
-                return notification::no_content();
-            }
-            json_response(200, serde_json::to_vec(&responses).unwrap_or_default())
-        } else {
-            // Single request.
-            let rpc_req: JsonRpcRequest = match serde_json::from_value(raw) {
-                Ok(r) => r,
-                // JSON, but not a Request object — no `method`, a number, a
-                // string: Invalid Request (ACTS CORE-ERR-006).
-                Err(e) => return self.refuse_invalid(started, &e.to_string()),
             };
-            self.dispatch_single_request_http(&rpc_req, &headers).await
+            if rpc_req.id.is_absent() {
+                self.notify(&rpc_req, headers).await;
+                continue;
+            }
+            let resp_body = self.dispatch_single_request(&rpc_req, headers).await;
+            total_bytes = total_bytes.saturating_add(resp_body.len() + 1);
+            responses.push(resp_body);
         }
+        if responses.is_empty() {
+            return notification::no_content();
+        }
+        let mut out = Vec::with_capacity(total_bytes);
+        out.push(b'[');
+        for (i, item) in responses.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(item);
+        }
+        out.push(b']');
+        json_response(200, out)
     }
 
     /// The span one JSON-RPC call runs in (ADR 0013).
     fn rpc_span(
         &self,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> crate::rpc_span::ServerSpan {
-        crate::rpc_span::ServerSpan::open_jsonrpc(&*self.handler, rpc_req, Some(headers))
+        crate::rpc_span::ServerSpan::open_jsonrpc_parts(
+            &*self.handler,
+            &rpc_req.method,
+            &rpc_req.id,
+            Some(headers),
+        )
     }
 
     /// Dispatches a single JSON-RPC request and returns an HTTP response.
@@ -280,7 +297,7 @@ impl JsonRpcDispatcher {
     #[allow(clippy::too_many_lines)]
     async fn dispatch_single_request_http(
         &self,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
         if rpc_req.id.is_absent() {
@@ -291,7 +308,7 @@ impl JsonRpcDispatcher {
         trace_debug!(method = %rpc_req.method, "dispatching JSON-RPC request");
 
         // Streaming methods return SSE, not JSON.
-        match rpc_req.method.as_str() {
+        match rpc_req.method.as_ref() {
             "SendStreamingMessage" => {
                 let call = async {
                     let params = self.params(rpc_req, Some(headers)).await?;
@@ -354,7 +371,7 @@ impl JsonRpcDispatcher {
     /// `SERVER` span and is recorded with the error code it answers with.
     async fn dispatch_single_request(
         &self,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> Vec<u8> {
         let id = rpc_req.id.to_response_id();
@@ -369,11 +386,11 @@ impl JsonRpcDispatcher {
     async fn call(
         &self,
         id: JsonRpcId,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> Result<Vec<u8>, ServerError> {
         let headers = Some(headers);
-        match rpc_req.method.as_str() {
+        match rpc_req.method.as_ref() {
             "SendMessage" => {
                 let params = self.params(rpc_req, headers).await?;
                 match self.handler.on_send_message(params, false, headers).await? {

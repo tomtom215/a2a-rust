@@ -42,15 +42,12 @@ use tokio::time::{Instant, Sleep};
 pub(super) struct IdleTimeout<T> {
     inner: T,
     /// `None` disables the timer entirely.
-    ///
-    /// Represented as an absence rather than as a very large `Duration`,
-    /// because the sentinel version of this shipped for exactly one test run
-    /// before panicking: `Instant::now() + Duration::MAX` overflows, and it
-    /// overflowed inside a spawned connection task where the panic surfaced
-    /// only as a reset peer. A disabled timeout is a different state from a
-    /// long one, and the type now says so.
     idle: Option<Duration>,
+    /// Deferred-rearm deadline: armed once per idle window and only reset when
+    /// it fires and `last_activity + idle` is still in the future, avoiding
+    /// per-read/per-write Tokio timer wheel mutations on active connections.
     deadline: Pin<Box<Sleep>>,
+    last_activity: Instant,
     /// The requests the connection's service is answering. While there is
     /// one, the quiet socket is the server at work, not an idle peer.
     serving: Serving,
@@ -103,12 +100,15 @@ impl<T> IdleTimeout<T> {
     /// `None` wraps without enforcing anything — the socket passes through and
     /// the deadline is never armed or consulted.
     pub(super) fn new(inner: T, idle: Option<Duration>) -> Self {
+        let now = Instant::now();
+        let initial_deadline = idle.and_then(|d| now.checked_add(d));
+        let idle = initial_deadline.map(|_| idle.unwrap_or(Duration::ZERO));
         Self {
             inner,
             idle,
-            // Parked in the far future when disabled. It is never polled in
-            // that case, but a `Sleep` must exist for the field to.
-            deadline: Box::pin(tokio::time::sleep(idle.unwrap_or(Duration::ZERO))),
+            // Parked when disabled; never polled in that case.
+            deadline: Box::pin(tokio::time::sleep_until(initial_deadline.unwrap_or(now))),
+            last_activity: now,
             serving: Serving::default(),
         }
     }
@@ -120,19 +120,10 @@ impl<T> IdleTimeout<T> {
         self
     }
 
-    /// Pushes the deadline out from now. Called whenever bytes move.
+    /// Records traffic activity without mutating Tokio's timer wheel.
     fn touch(&mut self) {
-        let Some(idle) = self.idle else {
-            return;
-        };
-        // `checked_add` rather than `+`: a caller is free to configure an idle
-        // window large enough to overflow the clock, and a panic in a
-        // connection task shows up as a reset peer rather than as an error.
-        // Saturating there means "effectively never", which is what was asked
-        // for.
-        match Instant::now().checked_add(idle) {
-            Some(next) => self.deadline.as_mut().reset(next),
-            None => self.idle = None,
+        if self.idle.is_some() {
+            self.last_activity = Instant::now();
         }
     }
 
@@ -172,18 +163,27 @@ impl<T: AsyncRead + Unpin> AsyncRead for IdleTimeout<T> {
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
             Poll::Pending => {
                 // Nothing to read *right now* — the one moment where "idle" is
-                // a meaningful question. Polling the deadline here also
-                // registers the waker that makes the timeout fire on a
-                // connection doing nothing at all, which would otherwise never
-                // be polled again.
-                if self.idle.is_some() {
+                // a meaningful question. Only when the current armed deadline
+                // expires do we re-arm to `last_activity + idle`, eliminating
+                // per-read/per-write `Sleep::reset()` churn on active sockets.
+                if let Some(idle) = self.idle {
                     if self.serving.any() {
                         // Waiting on the server, not on the peer: the window
                         // starts again from here, so it is measured from
                         // the last request's end, not its start.
-                        self.touch();
-                    } else if self.deadline.as_mut().poll(cx).is_ready() {
-                        return Poll::Ready(Err(self.timed_out()));
+                        self.last_activity = Instant::now();
+                    } else {
+                        while self.deadline.as_mut().poll(cx).is_ready() {
+                            let now = Instant::now();
+                            let Some(next) = self.last_activity.checked_add(idle) else {
+                                self.idle = None;
+                                return Poll::Pending;
+                            };
+                            if next <= now {
+                                return Poll::Ready(Err(self.timed_out()));
+                            }
+                            self.deadline.as_mut().reset(next);
+                        }
                     }
                 }
                 Poll::Pending

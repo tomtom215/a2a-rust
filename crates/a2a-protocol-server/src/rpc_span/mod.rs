@@ -219,33 +219,34 @@ impl ServerSpan {
         }
     }
 
-    /// [`open`](Self::open) for a JSON-RPC request — over HTTP or WebSocket —
-    /// adding what `docs/rpc/json-rpc.md` asks of its span:
-    /// `jsonrpc.protocol.version` `2.0` (Conditionally Required "if other
-    /// than the default version (`1.0`)"); `rpc.method_original`, the method
-    /// as sent (Conditionally Required "if and only if it's different than
-    /// `rpc.method`", which a served method's `SendMessage` always is); and
-    /// `jsonrpc.request.id` (Recommended; not for a notification or a `null`
-    /// id, which the conventions say not to capture). The two the peer
-    /// chooses are cut to 128 bytes.
+    /// [`open`](Self::open) for a JSON-RPC request — over HTTP or WebSocket.
+    #[cfg(any(feature = "websocket", test))]
     pub fn open_jsonrpc(
         handler: &dyn Served,
         request: &a2a_protocol_types::jsonrpc::JsonRpcRequest,
         headers: Option<&HashMap<String, String>>,
     ) -> Self {
-        let call = Self::open(handler, RpcSystem::JsonRpc, &request.method, headers);
+        Self::open_jsonrpc_parts(handler, &request.method, &request.id, headers)
+    }
+
+    /// [`open_jsonrpc`](Self::open_jsonrpc) from borrowed method and request id.
+    pub fn open_jsonrpc_parts(
+        handler: &dyn Served,
+        method: &str,
+        id: &a2a_protocol_types::jsonrpc::JsonRpcRequestId,
+        headers: Option<&HashMap<String, String>>,
+    ) -> Self {
+        let call = Self::open(handler, RpcSystem::JsonRpc, method, headers);
         #[cfg(feature = "tracing")]
         {
             call.span.record("jsonrpc.protocol.version", "2.0");
-            // `open` records it for `_OTHER`; a field recorded twice is
-            // exported twice (`a2a.rs`).
             if call.method != OTHER {
                 call.span.record(
                     "rpc.method_original",
-                    truncated(&request.method, METHOD_ORIGINAL_MAX),
+                    truncated(method, METHOD_ORIGINAL_MAX),
                 );
             }
-            match request.id.as_value() {
+            match id.as_value() {
                 Some(serde_json::Value::String(id)) => {
                     call.span
                         .record("jsonrpc.request.id", truncated(id, METHOD_ORIGINAL_MAX));

@@ -163,7 +163,7 @@ serde           = { workspace = true }
 # published by the cargo-mutants author; a regular dependency because
 # cargo-mutants builds the library outside `cfg(test)`.
 mutants         = { version = ">=0.0.4, <0.1" }
-serde_json     = { workspace = true }
+serde_json     = { workspace = true, features = ["raw_value"] }
 # The field path of a request that does not deserialize, for the
 # google.rpc.BadRequest detail §11.6 asks for. MIT OR Apache-2.0, by the
 # serde_json author; its own dependencies (itoa, serde_core) are already in

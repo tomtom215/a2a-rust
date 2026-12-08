@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::{Dispatcher, connections};
+use super::timer::CoarseTimer;
 use super::{IdleTimeout, ServeConfig};
 
 /// Serves one accepted socket on its own task, watched for graceful shutdown.
@@ -29,6 +30,7 @@ pub fn spawn_connection(
         stream,
         peer,
         listening,
+        timer,
         ..
     } = accepted;
     let host_guard = super::super::host_guard::HostGuard::for_connection(listening, config);
@@ -63,7 +65,7 @@ pub fn spawn_connection(
                         true,
                         host_guard,
                     );
-                    serve_io(io, service, watcher, header_read_timeout).await
+                    serve_io(io, service, watcher, header_read_timeout, timer).await
                 }
                 Err(_e) => {
                     trace_warn!(error = %_e, "TLS handshake failed");
@@ -85,7 +87,7 @@ pub fn spawn_connection(
             false,
             host_guard,
         );
-        let result = serve_io(io, service, watcher, header_read_timeout).await;
+        let result = serve_io(io, service, watcher, header_read_timeout, timer).await;
         if let Some(connection) = connection {
             connection.close(result.is_err());
         }
@@ -116,6 +118,8 @@ pub struct Accepted {
     pub peer: SocketAddr,
     /// The listener's own address: a loopback one gets the `Host` check.
     pub listening: Option<SocketAddr>,
+    /// Shared coarse timer for HTTP/1 header-read deadlines.
+    pub timer: CoarseTimer,
     #[cfg(feature = "tls-rustls")]
     pub tls: Option<super::tls::Tls>,
 }
@@ -127,6 +131,7 @@ async fn serve_io<IO, S>(
     service: S,
     watcher: hyper_util::server::graceful::Watcher,
     header_read_timeout: Option<Duration>,
+    timer: CoarseTimer,
 ) -> Result<(), ()>
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -144,17 +149,14 @@ where
     // it, and the connection future outlives the statement.
     let mut builder =
         hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-    // Installing the timer is what makes `header_read_timeout` real. Hyper
-    // defaults it to 30s but silently drops it without one — `Time::check`
-    // logs "has default, but no timer set" and returns `None` — so every
-    // server built this way, including `serve` until it moved onto
-    // `Server` (2026-10-18), ran with no header timeout at all while
-    // appearing to have hyper's.
+    // Installing a coarse shared timer keeps `header_read_timeout` enforced
+    // against slowloris peers while avoiding per-request Tokio timer wheel
+    // registrations and I/O driver wake-ups on active keep-alive connections.
     builder
         .http1()
-        .timer(hyper_util::rt::TokioTimer::new())
+        .timer(timer.clone())
         .header_read_timeout(header_read_timeout);
-    builder.http2().timer(hyper_util::rt::TokioTimer::new());
+    builder.http2().timer(timer);
     // With upgrades: a dispatcher may answer `101` and serve the socket as a
     // WebSocket (ADR 0055); hyper hands it over once this future has let go.
     let conn = builder.serve_connection_with_upgrades(io, service);

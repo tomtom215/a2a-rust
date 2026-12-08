@@ -27,7 +27,7 @@ use hyper::header;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use a2a_protocol_types::{JsonRpcRequest, JsonRpcResponse};
+use a2a_protocol_types::JsonRpcResponse;
 
 use crate::error::{ClientError, ClientResult};
 use crate::streaming::EventStream;
@@ -184,20 +184,35 @@ impl JsonRpcTransport {
     // ── internals ─────────────────────────────────────────────────────────────
 
     /// Builds the request, with `query` appended to the endpoint URL (audit
-    /// register R67).
+    /// register R67), serializing `&params` directly without owning or cloning
+    /// the JSON value tree.
     fn build_request(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         accept_sse: bool,
         query: &[(String, String)],
     ) -> ClientResult<(serde_json::Value, hyper::Request<Full<Bytes>>)> {
-        let id = serde_json::Value::String(Uuid::new_v4().to_string());
+        #[derive(serde::Serialize)]
+        struct JsonRpcRequestRef<'a> {
+            jsonrpc: a2a_protocol_types::jsonrpc::JsonRpcVersion,
+            id: &'a str,
+            method: &'a str,
+            params: &'a serde_json::Value,
+        }
+
+        let id_str = Uuid::new_v4().to_string();
+        let rpc_req = JsonRpcRequestRef {
+            jsonrpc: a2a_protocol_types::jsonrpc::JsonRpcVersion,
+            id: &id_str,
+            method,
+            params,
+        };
+        let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
+        let id = serde_json::Value::String(id_str);
         #[cfg(feature = "tracing")]
         crate::call_span::note_request_id(&id);
-        let rpc_req = JsonRpcRequest::with_params(id.clone(), method, params);
-        let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
 
         let accept = if accept_sse {
             "text/event-stream"
@@ -232,7 +247,7 @@ impl JsonRpcTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<serde_json::Value> {
-        self.execute_request_with_query(method, params, extra_headers, &[])
+        self.execute_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
@@ -240,13 +255,13 @@ impl JsonRpcTransport {
     async fn execute_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<serde_json::Value> {
         trace_debug!(method, endpoint = %self.inner.endpoint, "sending JSON-RPC request");
 
-        let waits = super::waits_for_turn(method, &params);
+        let waits = super::waits_for_turn(method, params);
         let budget = if waits {
             self.inner.send_timeout
         } else {
@@ -368,14 +383,14 @@ impl JsonRpcTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
-        self.execute_streaming_request_with_query(method, params, extra_headers, &[])
+        self.execute_streaming_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
     async fn execute_streaming_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<EventStream> {
@@ -521,13 +536,43 @@ impl Transport for JsonRpcTransport {
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
+        Box::pin(async move {
+            self.execute_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
     }
 
     fn send_streaming_request_with_query<'a>(
         &'a self,
         method: &'a str,
         params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            self.execute_streaming_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn supports_borrowed_params(&self) -> bool {
+        true
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {

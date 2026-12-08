@@ -28,8 +28,11 @@ use crate::agent_card::AgentCard;
 use crate::error::{A2aError, A2aResult};
 use crate::extensions::AgentCardSignature;
 
-pub(crate) mod keys;
+pub(crate) mod es_number;
+mod keys;
 mod presence;
+
+use es_number::write_es_number;
 
 pub use keys::{Jwk, Jwks, VerifyingKey};
 
@@ -173,111 +176,6 @@ fn write_canonical(value: &serde_json::Value, buf: &mut Vec<u8>, depth: usize) -
             }
             buf.push(b'}');
         }
-    }
-    Ok(())
-}
-
-/// ECMA-262 `Number::toString` note 2 (RFC 8785 Appendix B note 4): when two
-/// shortest digit strings both read back as the double and are equally close
-/// to it, the even one is chosen. Rust's shortest formatting picks the upper
-/// one, so an exact tie — the double lies precisely halfway between the two —
-/// is corrected here.
-///
-/// `digits` and `n` are the shortest form (value `0.digits × 10^n`); the
-/// exact decimal expansion of `abs` decides whether it was a tie.
-fn round_tie_to_even(abs: f64, digits: &mut Vec<u8>, n: i32) {
-    // 800 significant digits cover every double exactly: the longest exact
-    // expansion (of the smallest subnormal) has 751.
-    let exact = format!("{abs:.800e}");
-    let Some((mantissa, exp)) = exact.split_once('e') else {
-        return;
-    };
-    if exp.parse::<i32>().ok().map(|e| e + 1) != Some(n) {
-        return;
-    }
-    let all: Vec<u8> = mantissa.bytes().filter(|b| *b != b'.').collect();
-    let k = digits.len();
-    // A tie: the exact value is `a` followed by a 5 and nothing else, where
-    // `a` is the k-digit truncation, and the formatter chose `a + 1`.
-    if all.len() <= k || all[k] != b'5' || all[k + 1..].iter().any(|d| *d != b'0') {
-        return;
-    }
-    let a = &all[..k];
-    // ASCII digits have the parity of their values. An odd `a` makes `a + 1`
-    // the even one, which the formatter already chose.
-    if a[k - 1] % 2 == 1 {
-        return;
-    }
-    // Equally close is not enough: `a` must also read back as this double.
-    // Just above a power of two the double below is half as far away, so `a`
-    // can round to it instead — 2^-24 is `5.960464477539063e-8` in V8 for
-    // exactly that reason. (`a` cannot end in 0: that would make a shorter
-    // string that reads back, and the formatter's was the shortest.)
-    let text = format!("0.{}e{n}", String::from_utf8_lossy(a));
-    if text.parse::<f64>().ok() == Some(abs) {
-        *digits = a.to_vec();
-    }
-}
-
-/// Writes an `f64` using ECMAScript `Number::toString` formatting
-/// (ECMA-262 §7.1.12.1 / "`ToString` applied to the Number type"), as RFC 8785
-/// §3.2.2 requires for JSON doubles.
-///
-/// Rust's `LowerExp` produces the shortest digit string that round-trips, so
-/// it supplies the digits `s` and decimal exponent; the ECMAScript layout
-/// rules (plain integer, fixed-point, or exponential with an explicit `+`)
-/// are applied on top.
-fn write_es_number(f: f64, buf: &mut Vec<u8>) -> A2aResult<()> {
-    if f == 0.0 {
-        // Covers negative zero: ECMAScript renders -0 as "0".
-        buf.push(b'0');
-        return Ok(());
-    }
-    if f.is_sign_negative() {
-        buf.push(b'-');
-    }
-    let exp_form = format!("{:e}", f.abs()); // e.g. "9.007199254740994e15"
-    let (mantissa, exp) = exp_form
-        .split_once('e')
-        .ok_or_else(|| A2aError::internal("float LowerExp missing exponent"))?;
-    let exp: i32 = exp
-        .parse()
-        .map_err(|e| A2aError::internal(format!("float exponent parse: {e}")))?;
-    let mut digits: Vec<u8> = mantissa.bytes().filter(|b| *b != b'.').collect();
-    let n = exp + 1;
-    round_tie_to_even(f.abs(), &mut digits, n);
-    // Value = digits × 10^(n−k), with k digits and the decimal point
-    // logically after position n (ECMA-262 notation).
-    let k = i32::try_from(digits.len())
-        .map_err(|_| A2aError::internal("float digit count overflow"))?;
-
-    if k <= n && n <= 21 {
-        // Integer with (n−k) trailing zeros.
-        buf.extend_from_slice(&digits);
-        buf.extend(std::iter::repeat_n(b'0', (n - k).unsigned_abs() as usize));
-    } else if 0 < n && n <= 21 {
-        // Fixed-point with the decimal point inside the digit string.
-        buf.extend_from_slice(&digits[..n.unsigned_abs() as usize]);
-        buf.push(b'.');
-        buf.extend_from_slice(&digits[n.unsigned_abs() as usize..]);
-    } else if -6 < n && n <= 0 {
-        // Fixed-point with leading "0.000…" padding.
-        buf.extend_from_slice(b"0.");
-        buf.extend(std::iter::repeat_n(b'0', n.unsigned_abs() as usize));
-        buf.extend_from_slice(&digits);
-    } else {
-        // Exponential notation with an explicit sign on the exponent.
-        buf.push(digits[0]);
-        if digits.len() > 1 {
-            buf.push(b'.');
-            buf.extend_from_slice(&digits[1..]);
-        }
-        buf.push(b'e');
-        let e = n - 1;
-        if e >= 0 {
-            buf.push(b'+');
-        }
-        buf.extend_from_slice(e.to_string().as_bytes());
     }
     Ok(())
 }
