@@ -55,6 +55,14 @@ use crate::transport::Transport;
 #[cfg(feature = "grpc-tls")]
 pub use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 
+/// Failure to open the underlying gRPC channel: either a fail-closed
+/// unsupported proxy scheme or a `tonic` transport error.
+enum DialError {
+    #[cfg(feature = "tls-rustls")]
+    UnsupportedProxy(String),
+    Tonic(tonic::transport::Error),
+}
+
 // Include the generated tonic client glue for `lf.a2a.v1.A2AService`.
 // Message types live in `a2a_protocol_types::proto` via `extern_path`.
 mod proto {
@@ -408,16 +416,19 @@ impl GrpcTransport {
         let endpoint = Self::apply_tls(endpoint, &endpoint_str, &config)?;
         let channel = Self::dial(&endpoint, &endpoint_str, &config)
             .await
-            .map_err(|e| {
-                if tls_by_policy {
-                    ClientError::Transport(format!(
-                        "gRPC connect failed: {e} (`{raw}` was dialled with TLS by \
-                         {:?}; if this peer speaks plaintext, set \
-                         GrpcBareAddressScheme::Http)",
-                        config.bare_address_scheme
-                    ))
-                } else {
-                    ClientError::Transport(format!("gRPC connect failed: {e}"))
+            .map_err(|e| match e {
+                DialError::UnsupportedProxy(msg) => ClientError::Transport(msg),
+                DialError::Tonic(e) => {
+                    if tls_by_policy {
+                        ClientError::Transport(format!(
+                            "gRPC connect failed: {e} (`{raw}` was dialled with TLS by \
+                             {:?}; if this peer speaks plaintext, set \
+                             GrpcBareAddressScheme::Http)",
+                            config.bare_address_scheme
+                        ))
+                    } else {
+                        ClientError::Transport(format!("gRPC connect failed: {e}"))
+                    }
                 }
             })?;
 
@@ -637,17 +648,24 @@ impl GrpcTransport {
         endpoint: &tonic::transport::Endpoint,
         endpoint_str: &str,
         config: &GrpcTransportConfig,
-    ) -> Result<tonic::transport::Channel, tonic::transport::Error> {
+    ) -> Result<tonic::transport::Channel, DialError> {
         #[cfg(feature = "tls-rustls")]
         if let Ok(dst) = endpoint_str.parse::<hyper::Uri>() {
             let tcp = super::connector::http_connector(config.connect_timeout);
-            if let Some(tunnel) = crate::proxy::grpc_tunnel(&dst, tcp) {
-                return endpoint.connect_with_connector(tunnel).await;
+            match crate::proxy::grpc_tunnel(&dst, tcp) {
+                Ok(Some(tunnel)) => {
+                    return endpoint
+                        .connect_with_connector(tunnel)
+                        .await
+                        .map_err(DialError::Tonic);
+                }
+                Ok(None) => {}
+                Err(msg) => return Err(DialError::UnsupportedProxy(msg)),
             }
         }
         #[cfg(not(feature = "tls-rustls"))]
         let _ = (endpoint_str, config);
-        endpoint.connect().await
+        endpoint.connect().await.map_err(DialError::Tonic)
     }
 
     fn status_to_error(status: &tonic::Status) -> ClientError {

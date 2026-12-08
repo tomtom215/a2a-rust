@@ -154,9 +154,23 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
     }
 }
 
-/// A proxy of a kind this connector cannot use is named when the first
-/// connection is made, and not again: the warning is for the person who
-/// configured it, not one line per delivery.
+#[tokio::test]
+async fn an_unsupported_proxy_fails_closed_by_default() {
+    let mut connector =
+        PlainConnector::new(rules(&[("ALL_PROXY", "socks5://p:1080")]), system_tcp());
+    let err = connector
+        .call(uri("http://c:4318"))
+        .await
+        .err()
+        .expect("unsupported proxy must fail closed");
+    assert!(
+        err.to_string().contains("socks5://"),
+        "error should name the unsupported scheme: {err}"
+    );
+}
+
+/// With opt-in `allow_direct_on_unsupported_proxy`, an unsupported proxy is
+/// named when the first connection is made, and not again.
 #[cfg(feature = "tracing")]
 #[test]
 fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
@@ -166,7 +180,8 @@ fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
     let _guard =
         tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
     let mut connector =
-        PlainConnector::new(rules(&[("ALL_PROXY", "socks5://p:1080")]), system_tcp());
+        PlainConnector::new(rules(&[("ALL_PROXY", "socks5://p:1080")]), system_tcp())
+            .allow_direct_on_unsupported_proxy();
 
     // The warning is said by `call` itself; the future is never polled, so
     // nothing connects.

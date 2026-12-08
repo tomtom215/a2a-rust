@@ -4527,9 +4527,9 @@
     "crates/a2a-protocol-server/tests/file_url_ssrf.rs private_and_internal_targets_are_refused",
     "crates/a2a-protocol-server/tests/file_url_ssrf.rs a_literal_address_needs_no_lookup_and_a_private_one_is_refused_before_it",
     "crates/a2a-protocol-server/tests/file_url_ssrf.rs refuse_private_file_urls_refuses_a_message_pointing_inward",
-    "crates/a2a-protocol-server/tests/file_url_ssrf.rs by_default_file_references_are_not_checked"
+    "crates/a2a-protocol-server/tests/file_url_ssrf.rs by_default_private_file_references_are_refused_unless_opted_in"
    ],
-   "notes": "Re-examined 2026-10-18: the SDK never dereferences a Part's URL, so the fetch is the agent's; what it needs is now public. url_guard::check_public_url refuses private, loopback, link-local, CGNAT, ULA and IPv4-mapped addresses, numeric IPv4 spellings and internal names (the push sender's checks, moved here); url_guard::resolve_public_url also resolves the host under a timeout and refuses it if any address is private, returning the address to connect to. RequestHandlerBuilder::refuse_private_file_urls() refuses such a message before the executor runs (form only, no DNS). The check is opt-in, because an SDK that never fetches has no reference to protect by default; an executor that fetches must call resolve_public_url.",
+   "notes": "Re-examined 2026-10-18 and hardened 2026-12-08 (M1.4, F-018): url_guard::check_public_url refuses private, loopback, link-local, CGNAT, ULA and IPv4-mapped addresses, numeric IPv4 spellings and internal names; url_guard::resolve_public_url resolves hosts under a timeout and refuses private answers. RequestHandlerBuilder now defaults refuse_private_file_urls = true (fail-closed per §14) with opt-in allow_private_file_urls().",
    "auditor": "C",
    "source": "spec",
    "changed_by": "claude/charming-lamport-yp20d6 (2026-10-18)"

@@ -81,8 +81,20 @@ fn an_encrypted_or_loopback_endpoint_passes() {
 }
 
 #[test]
+fn default_guard_refuses_plaintext_credentials_to_remote_host() {
+    let mut guard = Guard::default();
+    guard.arm("http://agent.example/a2a");
+    let req = request(&["authorization"], &[]);
+    assert!(matches!(
+        guard.check(&req),
+        Err(ClientError::InsecureTransport(_))
+    ));
+}
+
+#[test]
 fn without_refuse_the_call_goes_and_is_logged_once() {
     let mut guard = Guard::default();
+    guard.allow_plaintext();
     guard.arm("ws://agent.example");
     let req = request(&["authorization"], &[]);
     assert!(guard.check(&req).is_ok());
@@ -112,6 +124,7 @@ fn without_refuse_the_call_goes_and_is_logged_once() {
 fn the_warning_is_logged_once_per_client() {
     let warnings = crate::test_tracing::warnings_in(|| {
         let mut guard = Guard::default();
+        guard.allow_plaintext();
         guard.arm("http://agent.example");
         let req = request(&["authorization"], &[]);
         for _ in 0..3 {

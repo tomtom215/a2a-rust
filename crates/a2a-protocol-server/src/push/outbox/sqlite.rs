@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! [`PushOutbox`] in SQLite (feature `sqlite`).
-//!
-//! The clock is the database's (`julianday('now')`, in milliseconds), which
-//! is the same for every statement step, so a claim's "due" and its lease are
-//! read from one instant. A claim is one `UPDATE ... RETURNING` statement, so
-//! two processes sharing the file cannot both claim a row.
+//! [`PushOutbox`] in SQLite (feature `sqlite`). Uses DB clock (`julianday('now')`)
+//! and atomic `UPDATE ... RETURNING` claims across processes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -97,9 +93,7 @@ impl SqlitePushOutbox {
         Self::from_pool(crate::sqlite_pool::sqlite_pool(url).await?).await
     }
 
-    /// The outbox on `pool`, creating its table. It keeps
-    /// [`OutboxQuota::default`](super::OutboxQuota) per tenant unless told
-    /// otherwise ([`with_quota`](Self::with_quota)).
+    /// The outbox on `pool`, creating its table with default [`OutboxQuota`](super::OutboxQuota).
     ///
     /// # Errors
     ///
@@ -128,8 +122,30 @@ impl SqlitePushOutbox {
         self
     }
 
-    /// The reservations `rows` name, their events opened; one that does not open
-    /// is left in place and said so.
+    async fn decode_or_quarantine(
+        &self,
+        seq: i64,
+        raw: &str,
+        ctx: &[u8],
+        task_id: &str,
+    ) -> Option<a2a_protocol_types::events::StreamResponse> {
+        match self.body.decode(raw, ctx).await {
+            Ok(event) => Some(event),
+            Err(DecodeError::Poison(err)) => {
+                self.quarantine(seq, task_id, &err.to_string()).await;
+                None
+            }
+            Err(_err) => {
+                trace_warn!(
+                    task_id = %task_id,
+                    error = %_err,
+                    "push outbox: a row's event could not be read; it is skipped"
+                );
+                None
+            }
+        }
+    }
+
     async fn read_held(&self, rows: &[sqlx::sqlite::SqliteRow]) -> Vec<Held> {
         let mut held = Vec::with_capacity(rows.len());
         for row in rows {
@@ -140,11 +156,10 @@ impl SqlitePushOutbox {
                 row.get("delivery_id"),
             );
             let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-            let Ok(event) = self.body.decode(row.get::<&str, _>("event"), &ctx).await else {
-                trace_warn!(
-                    task_id = %task_id,
-                    "push outbox: a reserved row's event could not be read; it is left"
-                );
+            let Some(event) = self
+                .decode_or_quarantine(row.get("seq"), row.get("event"), &ctx, &task_id)
+                .await
+            else {
                 continue;
             };
             held.push(Held {
@@ -159,8 +174,6 @@ impl SqlitePushOutbox {
         held
     }
 
-    /// One claimed row, read; `None`, said so, for a row whose event does
-    /// not open.
     async fn read(&self, row: &sqlx::sqlite::SqliteRow) -> Option<ClaimedDelivery> {
         let (tenant, caller, task_id, delivery_id): (String, Option<String>, String, String) = (
             row.get("tenant"),
@@ -170,21 +183,9 @@ impl SqlitePushOutbox {
         );
         let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
         let seq: i64 = row.get("seq");
-        let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
-            Ok(event) => event,
-            Err(DecodeError::Poison(err)) => {
-                self.quarantine(seq, &task_id, &err.to_string()).await;
-                return None;
-            }
-            Err(_err) => {
-                trace_warn!(
-                    task_id = %task_id,
-                    error = %_err,
-                    "push outbox: a row's event could not be read; it is skipped"
-                );
-                return None;
-            }
-        };
+        let event = self
+            .decode_or_quarantine(seq, row.get("event"), &ctx, &task_id)
+            .await?;
         Some(ClaimedDelivery {
             seq,
             attempts: u32::try_from(row.get::<i64, _>("attempts")).unwrap_or(u32::MAX),
@@ -331,11 +332,11 @@ impl PushOutbox for SqlitePushOutbox {
     fn held(&self, limit: usize) -> OutboxFuture<'_, Vec<Held>> {
         Box::pin(async move {
             let rows = sqlx::query(concat!(
-                "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                  FROM a2a_push_outbox
                  WHERE seq IN (
                     SELECT MIN(seq) FROM a2a_push_outbox
-                    WHERE armed = 0 AND hold_ms <= ",
+                    WHERE armed = 0 AND dead_lettered_ms IS NULL AND hold_ms <= ",
                 now_ms!(),
                 "
                     GROUP BY reservation ORDER BY MIN(seq) LIMIT ?1)
@@ -357,11 +358,12 @@ impl PushOutbox for SqlitePushOutbox {
     ) -> OutboxFuture<'a, Vec<Held>> {
         Box::pin(async move {
             let rows = sqlx::query(
-                "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                  FROM a2a_push_outbox
                  WHERE seq IN (
                     SELECT MIN(seq) FROM a2a_push_outbox
-                    WHERE armed = 0 AND tenant = ?1 AND caller IS ?2 AND task_id = ?3
+                    WHERE armed = 0 AND dead_lettered_ms IS NULL
+                      AND tenant = ?1 AND caller IS ?2 AND task_id = ?3
                     GROUP BY reservation)
                  ORDER BY seq",
             )

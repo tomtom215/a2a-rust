@@ -148,7 +148,7 @@ impl Binding {
             Self::Jsonrpc => a2a_protocol_client::config::BINDING_JSONRPC,
             Self::Rest => a2a_protocol_client::config::BINDING_HTTP_JSON,
             Self::Grpc => a2a_protocol_client::config::BINDING_GRPC,
-            Self::Websocket => "WEBSOCKET",
+            Self::Websocket => a2a_protocol_types::WEBSOCKET_BINDING_URI,
         }
     }
 }
@@ -421,7 +421,8 @@ mod tests {
         assert_eq!(Binding::Jsonrpc.label(), "JSONRPC");
         assert_eq!(Binding::Rest.label(), "HTTP+JSON");
         assert_eq!(Binding::Grpc.label(), "GRPC");
-        assert_eq!(Binding::Websocket.label(), "WEBSOCKET");
+        let ws = a2a_protocol_types::WEBSOCKET_BINDING_URI;
+        assert_eq!(Binding::Websocket.label(), ws);
     }
 
     #[test]
@@ -484,11 +485,7 @@ mod tests {
         cli.global.merge_header_env();
         assert_eq!(cli.global.headers_env.len(), 0);
         let names: Vec<_> = cli.global.headers.iter().map(|h| h.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["A", "X-Path"],
-            "the environment comes last, so it wins"
-        );
+        assert_eq!(names, ["A", "X-Path"], "env comes last, so it wins");
     }
 
     #[test]

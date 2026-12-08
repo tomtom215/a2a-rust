@@ -310,29 +310,73 @@ impl fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+#[derive(Debug, Clone)]
+enum DraftTx {
+    Bounded(tokio::sync::mpsc::Sender<(usize, String)>),
+    Unbounded(tokio::sync::mpsc::UnboundedSender<(usize, String)>),
+}
+
 /// Where a streaming turn sends its text as it arrives: see
 /// [`ToolModel::complete_streaming`]. Cheap to call for every piece; a piece
 /// sent after the run ended is dropped.
 #[derive(Debug, Clone)]
 pub struct TextSink {
     turn: usize,
-    tx: tokio::sync::mpsc::UnboundedSender<(usize, String)>,
+    tx: DraftTx,
 }
 
 impl TextSink {
-    /// A sink for `turn`'s pieces, sent on `tx` with the turn number: what
-    /// the loop hands a streaming turn, and what a test of a model's
-    /// [`complete_streaming`](ToolModel::complete_streaming) can build.
+    /// A sink for `turn`'s pieces, sent on an unbounded `tx` with the turn
+    /// number: kept for tests and callers constructing an unbounded channel.
     #[must_use]
     pub const fn new(turn: usize, tx: tokio::sync::mpsc::UnboundedSender<(usize, String)>) -> Self {
-        Self { turn, tx }
+        Self {
+            turn,
+            tx: DraftTx::Unbounded(tx),
+        }
     }
 
-    /// Hands on `piece`, the next stretch of the turn's answer text. An
-    /// empty piece is ignored.
+    /// A sink for `turn`'s pieces backed by a bounded channel, applying
+    /// backpressure when [`send`](Self::send) is awaited.
+    #[must_use]
+    pub const fn new_bounded(turn: usize, tx: tokio::sync::mpsc::Sender<(usize, String)>) -> Self {
+        Self {
+            turn,
+            tx: DraftTx::Bounded(tx),
+        }
+    }
+
+    /// Hands on `piece`, the next stretch of the turn's answer text, without
+    /// awaiting. On a bounded sink this uses non-blocking `try_send`; prefer
+    /// [`send`](Self::send) in async callers to preserve backpressure.
     pub fn push(&self, piece: &str) {
-        if !piece.is_empty() {
-            let _ = self.tx.send((self.turn, piece.to_owned()));
+        if piece.is_empty() {
+            return;
+        }
+        match &self.tx {
+            DraftTx::Bounded(tx) => {
+                let _ = tx.try_send((self.turn, piece.to_owned()));
+            }
+            DraftTx::Unbounded(tx) => {
+                let _ = tx.send((self.turn, piece.to_owned()));
+            }
+        }
+    }
+
+    /// Hands on `piece` asynchronously, awaiting capacity when backed by a
+    /// bounded channel so streaming producers apply backpressure instead of
+    /// buffering unboundedly or dropping chunks. An empty piece is ignored.
+    pub async fn send(&self, piece: &str) {
+        if piece.is_empty() {
+            return;
+        }
+        match &self.tx {
+            DraftTx::Bounded(tx) => {
+                let _ = tx.send((self.turn, piece.to_owned())).await;
+            }
+            DraftTx::Unbounded(tx) => {
+                let _ = tx.send((self.turn, piece.to_owned()));
+            }
         }
     }
 }

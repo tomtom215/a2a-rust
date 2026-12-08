@@ -33,6 +33,10 @@ pub const ANSWER_ARTIFACT_ID: &str = "answer";
 /// made up.
 pub const TRACE_ARTIFACT_ID: &str = "tool-trace";
 
+/// Bounded draft streaming channel capacity (F-026) so a fast streaming model
+/// cannot accumulate unbounded chunks in memory ahead of a slow event queue.
+const DRAFT_CHANNEL_CAPACITY: usize = 64;
+
 /// An [`AgentExecutor`] that answers each message by running a [`ToolLoop`].
 ///
 /// The loop is wholly inside one A2A task: the caller sees `Working`, the
@@ -163,7 +167,7 @@ impl ToolLoopExecutor {
                 .run_drafting(&scope, prompt, cancel, ctx.budget(), side)
                 .await);
         }
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(DRAFT_CHANNEL_CAPACITY);
         let side = Side {
             drafts: Some(&tx),
             inbox,

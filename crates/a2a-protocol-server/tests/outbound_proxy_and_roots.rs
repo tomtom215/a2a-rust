@@ -268,7 +268,9 @@ fn push_oidc_and_the_model_client_follow_ssl_cert_file_and_the_proxy_variables()
         assert!(found.is_ok(), "oidc discovery: {:?}", found.err());
 
         // The tool loop's model client.
-        let model = OpenAiChatModel::new(&format!("https://localhost:{port}/v1"), "m").unwrap();
+        let model = OpenAiChatModel::new(&format!("https://localhost:{port}/v1"), "m")
+            .unwrap()
+            .allow_private_urls();
         let messages = [ChatMessage::User("ping".to_owned())];
         let turn = model
             .complete(ChatRequest::new("", &messages, &[]))

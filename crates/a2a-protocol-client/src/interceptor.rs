@@ -307,9 +307,15 @@ impl InterceptorChain {
         self.plaintext.arm(endpoint);
     }
 
-    /// Makes the spec §13.4 check refuse rather than warn.
+    /// Makes the spec §13.4 check refuse rather than warn (the default).
     pub(crate) const fn refuse_plaintext_credentials(&mut self) {
         self.plaintext.refuse();
+    }
+
+    /// Opts in to allowing credentials over plaintext remote endpoints with a
+    /// one-shot warning.
+    pub(crate) const fn allow_plaintext_credentials(&mut self) {
+        self.plaintext.allow_plaintext();
     }
 
     /// An empty chain that checks each request's credentials against the

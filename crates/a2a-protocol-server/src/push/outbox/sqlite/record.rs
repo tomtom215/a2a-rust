@@ -103,22 +103,30 @@ macro_rules! count {
 /// The counts the quota reads (X4-4), kept by triggers in the transaction
 /// that changes a row, so they never differ from the rows, a replica of an
 /// earlier build included.
-const USAGE: [&str; 3] = [
+const USAGE: [&str; 4] = [
     concat!(
-        "CREATE TRIGGER a2a_push_outbox_usage_insert AFTER INSERT ON a2a_push_outbox BEGIN ",
+        "CREATE TRIGGER a2a_push_outbox_usage_insert AFTER INSERT ON a2a_push_outbox ",
+        "WHEN NEW.dead_lettered_ms IS NULL BEGIN ",
         count!("NEW", "1"),
         " END"
     ),
     concat!(
-        "CREATE TRIGGER a2a_push_outbox_usage_delete AFTER DELETE ON a2a_push_outbox BEGIN ",
+        "CREATE TRIGGER a2a_push_outbox_usage_delete AFTER DELETE ON a2a_push_outbox ",
+        "WHEN OLD.dead_lettered_ms IS NULL BEGIN ",
         count!("OLD", "-1"),
         " END"
     ),
     concat!(
-        "CREATE TRIGGER a2a_push_outbox_usage_update AFTER UPDATE OF tenant, bytes, event ",
-        "ON a2a_push_outbox BEGIN ",
+        "CREATE TRIGGER a2a_push_outbox_usage_update_old ",
+        "AFTER UPDATE OF tenant, bytes, event, dead_lettered_ms ON a2a_push_outbox ",
+        "WHEN OLD.dead_lettered_ms IS NULL BEGIN ",
         count!("OLD", "-1"),
-        " ",
+        " END"
+    ),
+    concat!(
+        "CREATE TRIGGER a2a_push_outbox_usage_update_new ",
+        "AFTER UPDATE OF tenant, bytes, event, dead_lettered_ms ON a2a_push_outbox ",
+        "WHEN NEW.dead_lettered_ms IS NULL BEGIN ",
         count!("NEW", "1"),
         " END"
     ),
@@ -128,13 +136,13 @@ const USAGE: [&str; 3] = [
 /// write lock (`BEGIN IMMEDIATE`) keeps every writer out until it commits.
 pub(super) async fn add_usage(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = crate::sqlite_pool::begin_immediate(pool).await?;
-    let made: i64 = sqlx::query_scalar(
+    let up_to_date: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master
-         WHERE type = 'trigger' AND name = 'a2a_push_outbox_usage_insert'",
+         WHERE type = 'trigger' AND name = 'a2a_push_outbox_usage_update_new'",
     )
     .fetch_one(&mut *tx)
     .await?;
-    if made == 0 {
+    if up_to_date == 0 {
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS a2a_push_outbox_usage (
                 scope TEXT    PRIMARY KEY,
@@ -144,6 +152,15 @@ pub(super) async fn add_usage(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error
         )
         .execute(&mut *tx)
         .await?;
+        for drop_stmt in [
+            "DROP TRIGGER IF EXISTS a2a_push_outbox_usage_insert",
+            "DROP TRIGGER IF EXISTS a2a_push_outbox_usage_delete",
+            "DROP TRIGGER IF EXISTS a2a_push_outbox_usage_update",
+            "DROP TRIGGER IF EXISTS a2a_push_outbox_usage_update_old",
+            "DROP TRIGGER IF EXISTS a2a_push_outbox_usage_update_new",
+        ] {
+            sqlx::query(drop_stmt).execute(&mut *tx).await?;
+        }
         sqlx::query("DELETE FROM a2a_push_outbox_usage")
             .execute(&mut *tx)
             .await?;
@@ -154,11 +171,11 @@ pub(super) async fn add_usage(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error
             "INSERT INTO a2a_push_outbox_usage (scope, rows, bytes)
              SELECT '*', COUNT(*), COALESCE(SUM(",
             row_bytes!("o"),
-            "), 0) FROM a2a_push_outbox o
+            "), 0) FROM a2a_push_outbox o WHERE o.dead_lettered_ms IS NULL
              UNION ALL
              SELECT 't:' || o.tenant, COUNT(*), COALESCE(SUM(",
             row_bytes!("o"),
-            "), 0) FROM a2a_push_outbox o GROUP BY o.tenant"
+            "), 0) FROM a2a_push_outbox o WHERE o.dead_lettered_ms IS NULL GROUP BY o.tenant"
         ))
         .execute(&mut *tx)
         .await?;

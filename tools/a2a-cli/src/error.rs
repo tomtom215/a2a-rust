@@ -180,7 +180,9 @@ fn binding_flag(binding: &str) -> String {
         "rest"
     } else if binding.eq_ignore_ascii_case(a2a_protocol_client::config::BINDING_GRPC) {
         "grpc"
-    } else if binding.eq_ignore_ascii_case("WEBSOCKET") {
+    } else if binding.eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
+        || binding.eq_ignore_ascii_case("WEBSOCKET")
+    {
         "websocket"
     } else {
         return format!("<{}>", plain(binding));
@@ -297,6 +299,10 @@ mod tests {
             ("jsonrpc", "--binding jsonrpc "),
             ("GRPC", "--binding grpc "),
             ("WEBSOCKET", "--binding websocket "),
+            (
+                a2a_protocol_types::WEBSOCKET_BINDING_URI,
+                "--binding websocket ",
+            ),
             ("SLIMRPC", "--binding <SLIMRPC> "),
         ] {
             assert!(e(card).contains(flag), "{card}: {}", e(card));

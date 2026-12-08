@@ -28,9 +28,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use a2a_protocol_types::security::{ApiKeyLocation, ApiKeySecurityScheme};
+use zeroize::Zeroizing;
 
 use crate::error::{ClientError, ClientResult};
 use crate::interceptor::{CallInterceptor, ClientRequest, ClientResponse};
@@ -92,16 +93,17 @@ pub trait CredentialsStore: Send + Sync + 'static {
 
 /// An in-memory [`CredentialsStore`] backed by an `RwLock<HashMap>`.
 ///
-/// Suitable for single-process deployments. Credentials are lost when the
-/// process exits.
+/// Suitable for single-process deployments. Stored credential strings are
+/// wrapped in [`Zeroizing`] so memory is scrubbed when overwritten, removed, or
+/// dropped, and empty session maps are pruned on [`remove`](CredentialsStore::remove).
 ///
 /// # Lock poisoning
 ///
-/// If a thread panics while holding the lock, subsequent operations will
-/// also panic (fail-fast) rather than silently returning `None`. This
-/// surfaces bugs early instead of masking them.
+/// Operations recover the inner map via [`PoisonError::into_inner`] instead of
+/// panicking so an unrelated thread panic never aborts auth lookups; `Debug`
+/// still reports a poisoned lock without exposing secrets.
 pub struct InMemoryCredentialsStore {
-    inner: RwLock<HashMap<SessionId, HashMap<String, String>>>,
+    inner: RwLock<HashMap<SessionId, HashMap<String, Zeroizing<String>>>>,
 }
 
 impl InMemoryCredentialsStore {
@@ -147,23 +149,26 @@ impl fmt::Debug for InMemoryCredentialsStore {
 
 impl CredentialsStore for InMemoryCredentialsStore {
     fn get(&self, session: &SessionId, scheme: &str) -> Option<String> {
-        // Propagate lock poisoning (fail-fast) rather than silently returning None.
-        let guard = self.inner.read().expect("credentials store lock poisoned");
-        guard.get(session)?.get(scheme).cloned()
+        let guard = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        guard.get(session)?.get(scheme).map(|s| (**s).clone())
     }
 
     fn set(&self, session: SessionId, scheme: &str, credential: String) {
-        let mut guard = self.inner.write().expect("credentials store lock poisoned");
+        let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
         guard
             .entry(session)
             .or_default()
-            .insert(scheme.to_owned(), credential);
+            .insert(scheme.to_owned(), Zeroizing::new(credential));
     }
 
     fn remove(&self, session: &SessionId, scheme: &str) {
-        let mut guard = self.inner.write().expect("credentials store lock poisoned");
-        if let Some(schemes) = guard.get_mut(session) {
+        let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        let remove_session = guard.get_mut(session).is_some_and(|schemes| {
             schemes.remove(scheme);
+            schemes.is_empty()
+        });
+        if remove_session {
+            guard.remove(session);
         }
     }
 }

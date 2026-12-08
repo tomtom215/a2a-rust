@@ -62,10 +62,13 @@ pub struct OpenAiChatModel {
     model: String,
     api_key: Option<String>,
     timeout: Duration,
+    dns_timeout: Duration,
     max_response_bytes: usize,
     extra: Map<String, Value>,
-    /// Whether a streamed turn asks for its connection to be closed after it.
+    /// Whether streamed turns send `Connection: close` (default: `false`).
     close_after_stream: bool,
+    /// Whether private/loopback model endpoints are allowed (default: `false`).
+    allow_private_urls: bool,
 }
 
 impl fmt::Debug for OpenAiChatModel {
@@ -77,6 +80,7 @@ impl fmt::Debug for OpenAiChatModel {
             .field("timeout", &self.timeout)
             .field("max_response_bytes", &self.max_response_bytes)
             .field("close_after_stream", &self.close_after_stream)
+            .field("allow_private_urls", &self.allow_private_urls)
             .finish_non_exhaustive()
     }
 }
@@ -121,8 +125,10 @@ impl OpenAiChatModel {
             model: model.into(),
             api_key: None,
             timeout: DEFAULT_TIMEOUT,
+            dns_timeout: Duration::from_secs(5),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
-            close_after_stream: true,
+            close_after_stream: false,
+            allow_private_urls: false,
             extra: Map::new(),
         })
     }
@@ -163,22 +169,27 @@ impl OpenAiChatModel {
         self
     }
 
-    /// Lets a streamed turn's connection be reused for the next turn.
-    ///
-    /// By default each streamed turn asks for its connection to be closed
-    /// after it (`Connection: close`): llama.cpp's llama-server says
-    /// `keep-alive` and then closes the connection just after a streamed
-    /// answer (seen on llama.cpp `9daa0aa`, 2026-11-13: three of three
-    /// attempts to reuse the connection found it closed), and a pooled
-    /// connection would carry the next turn into that close ("connection
-    /// closed before message completed"). An endpoint that keeps its
-    /// connections (a hosted provider, a proxy) gains a handshake per turn
-    /// from this, which over TLS and a remote network is not free: call
-    /// this for such an endpoint (adversarial review N16, 2026-11-13). The
-    /// cost was not measured here: the only endpoint at hand was a local one.
+    /// Reuses streamed connections (default). Call
+    /// [`with_close_after_stream`](Self::with_close_after_stream) to opt into
+    /// `Connection: close` for servers such as older `llama-server` builds.
     #[must_use]
     pub const fn with_stream_connection_reuse(mut self) -> Self {
         self.close_after_stream = false;
+        self
+    }
+
+    /// Configures whether streamed turns send `Connection: close` (default: `false`).
+    #[must_use]
+    pub const fn with_close_after_stream(mut self, close: bool) -> Self {
+        self.close_after_stream = close;
+        self
+    }
+
+    /// Opts in to private/loopback model endpoints (default: SSRF-guarded via
+    /// [`crate::url_guard`] with DNS pinning).
+    #[must_use]
+    pub const fn allow_private_urls(mut self) -> Self {
+        self.allow_private_urls = true;
         self
     }
 
@@ -229,6 +240,18 @@ impl OpenAiChatModel {
         body: Bytes,
         accept: &'static str,
     ) -> Result<hyper::Response<hyper::body::Incoming>, ModelError> {
+        let _pin = if self.allow_private_urls {
+            None
+        } else {
+            let url = self.endpoint.to_string();
+            let addrs = crate::url_guard::resolve(&url, "model endpoint URL", self.dns_timeout)
+                .await
+                .map_err(|e| ModelError::Config(e.message))?;
+            match (addrs, self.endpoint.host()) {
+                (Some(addrs), Some(host)) => Some(self.client.pin(host, addrs)),
+                _ => None,
+            }
+        };
         let mut builder = hyper::Request::post(self.endpoint.clone())
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .header(hyper::header::ACCEPT, accept);
@@ -318,7 +341,7 @@ impl OpenAiChatModel {
                 .await;
         }
         let turn = self.whole(response).await?;
-        sink.push(&turn.text);
+        sink.send(&turn.text).await;
         Ok(turn)
     }
 }

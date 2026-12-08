@@ -295,14 +295,9 @@ pub(crate) fn is_idempotent_method(method: &str) -> bool {
 ///
 /// The key is validated rather than merely found, so this answers "this send
 /// will be deduplicated" and not "something is present under that name".
-pub(crate) fn carries_idempotency_key(
-    method: &str,
-    params: &serde_json::Value,
-    peer_honours_idempotency: bool,
-) -> bool {
-    if !peer_honours_idempotency {
-        return false;
-    }
+/// Returns `true` when `method` is `SendMessage`/`SendStreamingMessage` and
+/// `params` carries a syntactically valid idempotency key.
+pub(crate) fn has_valid_idempotency_key(method: &str, params: &serde_json::Value) -> bool {
     if !matches!(method, "SendMessage" | "SendStreamingMessage") {
         return false;
     }
@@ -312,6 +307,38 @@ pub(crate) fn carries_idempotency_key(
         .and_then(|metadata| metadata.get(IDEMPOTENCY_METADATA_KEY))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|key| validate_key(key).is_ok())
+}
+
+pub(crate) fn carries_idempotency_key(
+    method: &str,
+    params: &serde_json::Value,
+    peer_honours_idempotency: bool,
+) -> bool {
+    peer_honours_idempotency && has_valid_idempotency_key(method, params)
+}
+
+/// Logs a one-shot warning when a caller attaches an idempotency key to a
+/// `SendMessage` / `SendStreamingMessage` call while `peer_honours_idempotency`
+/// is `false` (typically because the client was built with `ClientBuilder::new`
+/// instead of `ClientBuilder::connect` / `from_card`).
+pub(crate) fn warn_if_unhonoured_idempotency_key(
+    method: &str,
+    params: &serde_json::Value,
+    peer_honours_idempotency: bool,
+    warned: &std::sync::atomic::AtomicBool,
+) {
+    if !peer_honours_idempotency
+        && has_valid_idempotency_key(method, params)
+        && !warned.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        trace_warn!(
+            method,
+            "idempotency key is present on send, but peer_honours_idempotency is false so \
+             ambiguous retries/hedges are disabled; construct the client via \
+             ClientBuilder::connect(url) / from_card(&card) or call \
+             with_peer_honouring_idempotency()"
+        );
+    }
 }
 
 /// Returns `true` if a retryable `error` is safe to retry even for a
@@ -385,6 +412,8 @@ pub(crate) struct RetryTransport {
     /// The pool's budget for this client's origin, shared by every client of
     /// the pool (ADR 0050 decision 6); a retry needs both.
     shared: Option<std::sync::Arc<crate::origin::OriginState>>,
+    /// One-shot warning latch when a keyed send hits `peer_honours_idempotency == false`.
+    warned_unhonoured_key: std::sync::atomic::AtomicBool,
 }
 
 impl RetryTransport {
@@ -398,6 +427,7 @@ impl RetryTransport {
             refusal_trust: crate::RefusalTrust::PeerMarked,
             ledger,
             shared: None,
+            warned_unhonoured_key: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -521,6 +551,12 @@ impl Transport for RetryTransport {
         Box::pin(async move {
             let mut last_err: Option<ClientError> = None;
             let mut backoff = self.policy.initial_backoff;
+            warn_if_unhonoured_idempotency_key(
+                method,
+                &params,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
             let idempotent = is_idempotent_method(method)
                 || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
 
@@ -588,6 +624,12 @@ impl Transport for RetryTransport {
         Box::pin(async move {
             let mut last_err: Option<ClientError> = None;
             let mut backoff = self.policy.initial_backoff;
+            warn_if_unhonoured_idempotency_key(
+                method,
+                &params,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
             let idempotent = is_idempotent_method(method)
                 || carries_idempotency_key(method, &params, self.peer_honours_idempotency);
 

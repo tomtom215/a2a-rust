@@ -82,7 +82,9 @@ fn completion(message: &Value) -> Vec<u8> {
 }
 
 fn model(mock: &Mock) -> OpenAiChatModel {
-    OpenAiChatModel::new(&mock.base, "qwen3:1.7b").unwrap()
+    OpenAiChatModel::new(&mock.base, "qwen3:1.7b")
+        .unwrap()
+        .allow_private_urls()
 }
 
 async fn one_turn(
@@ -398,10 +400,13 @@ async fn a_chunked_body_over_the_cap_is_refused() {
     );
 }
 
-/// An error body is read only as far as it is kept: a server that sends
-/// the kept bytes and then holds the connection open gets its status back,
-/// not a timeout. The mutation gate found the bound untested: reading one
-/// more frame survived.
+fn local_model(base: &str) -> OpenAiChatModel {
+    OpenAiChatModel::new(base, "m")
+        .unwrap()
+        .allow_private_urls()
+}
+
+/// An error body is read only as far as it is kept.
 #[tokio::test]
 async fn an_error_body_is_not_read_past_what_is_kept() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -419,9 +424,7 @@ async fn an_error_body_is_not_read_past_what_is_kept() {
         tokio::time::sleep(Duration::from_secs(30)).await;
         drop(stream);
     });
-    let model = OpenAiChatModel::new(&base, "m")
-        .unwrap()
-        .with_timeout(Duration::from_secs(2));
+    let model = local_model(&base).with_timeout(Duration::from_secs(2));
     let ModelError::Status { status, body } = one_turn(&model).await.unwrap_err() else {
         panic!("not a status error");
     };
@@ -438,9 +441,7 @@ async fn a_server_that_never_answers_times_out_at_the_bound() {
         tokio::time::sleep(Duration::from_secs(30)).await;
         drop(stream);
     });
-    let model = OpenAiChatModel::new(&base, "m")
-        .unwrap()
-        .with_timeout(Duration::from_millis(200));
+    let model = local_model(&base).with_timeout(Duration::from_millis(200));
     let started = Instant::now();
     assert_eq!(
         one_turn(&model).await.unwrap_err(),
@@ -458,9 +459,7 @@ async fn an_unreachable_server_is_a_transport_error() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     drop(listener);
-    let err = one_turn(&OpenAiChatModel::new(&base, "m").unwrap())
-        .await
-        .unwrap_err();
+    let err = one_turn(&local_model(&base)).await.unwrap_err();
     assert!(matches!(err, ModelError::Transport(_)), "{err:?}");
     assert_eq!(err.error_type(), "transport");
 }

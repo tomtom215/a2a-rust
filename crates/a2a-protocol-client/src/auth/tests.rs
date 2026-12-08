@@ -56,6 +56,29 @@ fn credentials_store_set_get_remove() {
 
     store.remove(&session, "bearer");
     assert!(store.get(&session, "bearer").is_none());
+    assert!(
+        store.inner.read().unwrap().is_empty(),
+        "empty outer session map entry must be pruned on remove"
+    );
+}
+
+#[test]
+fn credentials_store_recovers_from_poisoned_lock_without_panicking() {
+    let store = Arc::new(InMemoryCredentialsStore::new());
+    let session = SessionId::new("poison-sess");
+    store.set(session.clone(), "bearer", "tok".into());
+    let poisoner = Arc::clone(&store);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = poisoner.inner.write().expect("uncontended");
+        panic!("poison");
+    }));
+    assert!(store.inner.is_poisoned());
+    assert_eq!(store.get(&session, "bearer").as_deref(), Some("tok"));
+    store.set(session.clone(), "api-key", "k2".into());
+    assert_eq!(store.get(&session, "api-key").as_deref(), Some("k2"));
+    store.remove(&session, "bearer");
+    store.remove(&session, "api-key");
+    assert!(store.get(&session, "api-key").is_none());
 }
 
 #[tokio::test]

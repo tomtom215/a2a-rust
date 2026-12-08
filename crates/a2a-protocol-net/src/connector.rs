@@ -12,7 +12,9 @@
 //!   ([`Conn::Forwarded`]), which tells hyper to write the absolute URI; the
 //!   caller adds `Proxy-Authorization` from the proxy URL's userinfo.
 //! - A proxy URL that is not `http://` (`https://`, `socks5://`): not
-//!   supported; the connection goes direct and says so once per connector.
+//!   supported; refused with an error by default (fail-closed), or connects
+//!   directly with a one-shot warning when opted in via
+//!   [`ProxyConnector::allow_direct_on_unsupported_proxy`].
 //!
 //! The connector is generic over the resolver of its TCP connector
 //! (`HttpConnector<R>`). The server's resolves through pins, so a webhook's
@@ -116,6 +118,7 @@ pub struct ProxyConnector<R> {
     direct: hyper_rustls::HttpsConnector<HttpConnector<R>>,
     tcp: HttpConnector<R>,
     rules: Arc<Matcher>,
+    allow_direct_on_unsupported_proxy: bool,
     said_unsupported: Arc<AtomicBool>,
 }
 
@@ -137,8 +140,21 @@ impl<R: Clone> ProxyConnector<R> {
             direct,
             tcp,
             rules,
+            allow_direct_on_unsupported_proxy: false,
             said_unsupported: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Opts in to falling back to a direct connection (with a one-shot
+    /// warning) when an environment proxy rule names an unsupported scheme
+    /// such as `https://` or `socks5://`.
+    ///
+    /// By default [`ProxyConnector`] fails closed and returns an error so a
+    /// misconfigured or unsupported corporate proxy is never silently bypassed.
+    #[must_use]
+    pub const fn allow_direct_on_unsupported_proxy(mut self) -> Self {
+        self.allow_direct_on_unsupported_proxy = true;
+        self
     }
 
     /// TLS to the destination over a `CONNECT` tunnel through `proxy`.
@@ -188,13 +204,24 @@ where
         let https = dst.scheme_str() == Some("https");
         match (intercept(&self.rules, &dst), https) {
             (None, _) => {
-                if let Some(_scheme) = unsupported(&self.rules, &dst)
-                    && !self.said_unsupported.swap(true, Ordering::Relaxed)
-                {
-                    trace_warn!(
-                        "the proxy for {dst} is `{_scheme}://`, which is not supported \
-                         (only `http://` proxies are); connecting directly"
-                    );
+                if let Some(scheme) = unsupported(&self.rules, &dst) {
+                    if !self.allow_direct_on_unsupported_proxy {
+                        let msg = format!(
+                            "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+                             (only `http://` proxies are supported); refusing to bypass proxy"
+                        );
+                        return Box::pin(std::future::ready(Err(std::io::Error::new(
+                            std::io::ErrorKind::Unsupported,
+                            msg,
+                        )
+                        .into())));
+                    }
+                    if !self.said_unsupported.swap(true, Ordering::Relaxed) {
+                        trace_warn!(
+                            "the proxy for {dst} is `{scheme}://`, which is not supported \
+                             (only `http://` proxies are); connecting directly"
+                        );
+                    }
                 }
                 let mut direct = self.direct.clone();
                 Box::pin(async move {

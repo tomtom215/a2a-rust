@@ -67,6 +67,13 @@ pub fn default_tls_config() -> ClientConfig {
     a2a_protocol_net::roots::default_tls_config()
 }
 
+/// Async counterpart of [`default_tls_config`] that offloads `SSL_CERT_FILE` /
+/// `SSL_CERT_DIR` reads to Tokio's blocking pool.
+#[must_use]
+pub async fn default_tls_config_async() -> ClientConfig {
+    a2a_protocol_net::roots::default_tls_config_async().await
+}
+
 /// Builds a [`ClientConfig`] with extra CA certificates added to the
 /// roots [`default_tls_config`] trusts.
 ///

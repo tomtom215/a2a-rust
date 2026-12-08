@@ -84,6 +84,25 @@ pub fn default_tls_config() -> ClientConfig {
     DEFAULT.clone()
 }
 
+/// Async counterpart of [`default_tls_config`] that loads `SSL_CERT_FILE` /
+/// `SSL_CERT_DIR` on Tokio's blocking thread pool so async worker threads never
+/// execute blocking `std::fs` calls.
+#[must_use]
+pub async fn default_tls_config_async() -> ClientConfig {
+    tokio::task::spawn_blocking(default_tls_config)
+        .await
+        .unwrap_or_else(|_| default_tls_config())
+}
+
+/// Async counterpart of [`env_roots`] that offloads the one-time
+/// `SSL_CERT_FILE` / `SSL_CERT_DIR` disk read onto Tokio's blocking pool.
+#[must_use]
+pub async fn env_roots_async() -> &'static [CertificateDer<'static>] {
+    tokio::task::spawn_blocking(env_roots)
+        .await
+        .unwrap_or_else(|_| env_roots())
+}
+
 /// Mozilla's roots, plus those the environment names (module docs).
 #[must_use]
 pub fn root_cert_store() -> rustls::RootCertStore {

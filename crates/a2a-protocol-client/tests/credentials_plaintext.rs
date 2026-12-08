@@ -96,6 +96,8 @@ fn client(endpoint: &str, cred: &Cred, refuse: bool, recorder: &Recorder) -> A2a
     };
     if refuse {
         builder = builder.require_https_credentials();
+    } else {
+        builder = builder.allow_plaintext_credentials();
     }
     builder.build().expect("client")
 }
@@ -147,4 +149,18 @@ async fn the_call_goes_when_it_is_safe_or_not_refused() {
     goes("http://127.0.0.1:8080", Cred::Bearer, true).await;
     goes("http://agent.example", Cred::None, true).await;
     goes("http://agent.example", Cred::Bearer, false).await;
+
+    // Default builder (without explicit require_https_credentials) also refuses
+    // non-loopback plaintext credentials (fail-closed).
+    let recorder = Recorder::default();
+    let default_client = ClientBuilder::new("http://agent.example/a2a")
+        .with_custom_transport(recorder.clone())
+        .with_interceptor(AuthInterceptor::new(store(), SessionId::new("s")))
+        .build()
+        .expect("default client");
+    assert!(matches!(
+        get_task(&default_client).await,
+        Err(ClientError::InsecureTransport(_))
+    ));
+    assert!(recorder.0.lock().expect("lock").is_empty());
 }

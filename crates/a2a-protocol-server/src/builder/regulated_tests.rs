@@ -179,7 +179,8 @@ mod complete {
                 .with_interceptor(authenticated())
                 .share_tasks_across_callers()
                 .with_audit(log(true, true))
-                .with_task_store(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher())),
+                .with_task_store(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher()))
+                .allow_private_file_urls(),
         );
         assert!(refusal(open_files).contains("refuse_private_file_urls"));
         let why = refusal(

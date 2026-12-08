@@ -225,9 +225,34 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
     }
 }
 
-/// A proxy of a kind not supported is named when the first connection is
-/// made, and not again: the warning is for the person who configured it, not
-/// one line per connection. The connector's `Debug` says what it is.
+/// By default an unsupported proxy scheme fails closed with an error rather
+/// than silently connecting directly.
+#[tokio::test]
+async fn an_unsupported_proxy_fails_closed_by_default() {
+    let tls = crate::roots::config_with_roots(rustls::RootCertStore::empty());
+    let mut connector = ProxyConnector::new(
+        tls,
+        rules(&[
+            ("HTTPS_PROXY", "socks5://proxy:1080"),
+            ("ALL_PROXY", "https://p:443"),
+        ]),
+        system_tcp(),
+    );
+    let err = connector
+        .call(uri("https://agent.example/"))
+        .await
+        .err()
+        .expect("unsupported proxy must fail closed");
+    assert!(
+        err.to_string().contains("socks5://"),
+        "error should name the unsupported scheme: {err}"
+    );
+}
+
+/// With opt-in `allow_direct_on_unsupported_proxy`, an unsupported proxy is
+/// named when the first connection is made, and not again: the warning is for
+/// the person who configured it, not one line per connection. The connector's
+/// `Debug` says what it is.
 #[cfg(feature = "tracing")]
 #[test]
 fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
@@ -245,7 +270,8 @@ fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
             ("ALL_PROXY", "https://p:443"),
         ]),
         system_tcp(),
-    );
+    )
+    .allow_direct_on_unsupported_proxy();
     assert!(format!("{connector:?}").starts_with("ProxyConnector"));
 
     // The warning is said by `call` itself; the future is never polled, so

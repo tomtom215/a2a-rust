@@ -215,6 +215,24 @@ impl ClientBuilder {
         }
     }
 
+    /// Discovers the agent's [`AgentCard`] at `base_url` (fetching
+    /// `/.well-known/agent-card.json`) and returns a [`ClientBuilder`]
+    /// pre-configured from that card via [`from_card`](Self::from_card).
+    ///
+    /// Prefer this over [`new`](Self::new) when pointing at an agent URL:
+    /// card discovery automatically configures binding selection, capability
+    /// checks, security preflight, and idempotency-key support
+    /// (`peer_honours_idempotency`) so keyed `SendMessage` retries work safely.
+    ///
+    /// # Errors
+    ///
+    /// Returns any card-fetch or validation error from
+    /// [`crate::discovery::resolve_agent_card`] or [`Self::from_card`].
+    pub async fn connect(base_url: impl AsRef<str>) -> ClientResult<Self> {
+        let card = crate::discovery::resolve_agent_card(base_url.as_ref()).await?;
+        Self::from_card(&card)
+    }
+
     /// Creates a builder pre-configured from an [`AgentCard`], using the
     /// first interface the card lists that this client supports.
     ///
@@ -811,15 +829,27 @@ impl ClientBuilder {
     /// §13.4: "Credentials SHOULD be transmitted only over encrypted
     /// connections").
     ///
-    /// A credential is an `Authorization`, `Proxy-Authorization` or `Cookie`
-    /// header, whichever interceptor wrote it, or the header or query
-    /// parameter an [`AuthInterceptor::api_key`](crate::auth::AuthInterceptor::api_key)
-    /// writes. Without this such a call is sent and a warning logged, once
-    /// per client. Loopback (`localhost`, `127.0.0.0/8`, `::1`) is allowed
+    /// This is now the default fail-closed behavior; call
+    /// [`allow_plaintext_credentials`](Self::allow_plaintext_credentials) to
+    /// explicitly opt in to warn-once plaintext credentials on non-loopback
+    /// endpoints. Loopback (`localhost`, `127.0.0.0/8`, `::1`) is allowed
     /// either way.
     #[must_use]
     pub const fn require_https_credentials(mut self) -> Self {
         self.interceptors.refuse_plaintext_credentials();
+        self
+    }
+
+    /// Explicitly opts in to sending credentials over `http://` or `ws://` to
+    /// non-loopback hosts, logging a warning once per client instead of
+    /// returning [`ClientError::InsecureTransport`].
+    ///
+    /// By default the client refuses non-loopback plaintext credentials
+    /// (spec §13.4). Use this only in trusted private networks or local lab
+    /// setups where TLS terminates outside the client.
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.interceptors.allow_plaintext_credentials();
         self
     }
 

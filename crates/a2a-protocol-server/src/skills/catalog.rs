@@ -194,6 +194,23 @@ impl SkillCatalog {
         }
     }
 
+    /// Async counterpart of [`discover`](Self::discover) that runs filesystem
+    /// scanning on Tokio's blocking thread pool so async worker threads never
+    /// perform blocking `std::fs` I/O.
+    #[must_use]
+    pub async fn discover_async(config: SkillsConfig) -> Self {
+        let fallback_max = config.max_resource_bytes;
+        tokio::task::spawn_blocking(move || Self::discover(&config))
+            .await
+            .unwrap_or_else(|_| Self {
+                inner: Arc::new(Inner {
+                    skills: Vec::new(),
+                    diagnostics: Vec::new(),
+                    max_resource_bytes: fallback_max,
+                }),
+            })
+    }
+
     /// The skills, operator directories first, each directory's in name order.
     #[must_use]
     pub fn skills(&self) -> &[Skill] {

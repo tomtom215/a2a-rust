@@ -180,16 +180,25 @@ async fn watch_loop(weak: Weak<ReloadingCertResolver>, every: Duration) {
         let Some(resolver) = weak.upgrade() else {
             return;
         };
-        match resolver.reload() {
-            Ok(true) => {
-                trace_info!(cert = %resolver.cert_path.display(), "server certificate reloaded");
+        let cert_path = resolver.cert_path.clone();
+        let reloaded = tokio::task::spawn_blocking(move || resolver.reload()).await;
+        match reloaded {
+            Ok(Ok(true)) => {
+                trace_info!(cert = %cert_path.display(), "server certificate reloaded");
             }
-            Ok(false) => {}
-            Err(_e) => {
+            Ok(Ok(false)) => {}
+            Ok(Err(_e)) => {
                 trace_warn!(
-                    cert = %resolver.cert_path.display(),
+                    cert = %cert_path.display(),
                     error = %_e,
                     "server certificate not reloaded; the one already served is kept"
+                );
+            }
+            Err(_join) => {
+                trace_warn!(
+                    cert = %cert_path.display(),
+                    error = %_join,
+                    "server certificate reload blocking task failed; the one already served is kept"
                 );
             }
         }

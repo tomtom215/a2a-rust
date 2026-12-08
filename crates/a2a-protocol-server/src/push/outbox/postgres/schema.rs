@@ -4,7 +4,7 @@
 //! The PostgreSQL outbox's table, and what an earlier build's table is missing.
 
 /// Applied in order, under the crate's schema lock.
-pub(super) const SCHEMA: [&str; 17] = [
+pub(super) const SCHEMA: [&str; 18] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq                BIGSERIAL   PRIMARY KEY,
         delivery_id        TEXT        NOT NULL UNIQUE,
@@ -63,9 +63,11 @@ pub(super) const SCHEMA: [&str; 17] = [
          INSERT INTO a2a_push_outbox_usage AS u (scope, rows, bytes)
          SELECT scope, sign * COUNT(*), sign * COALESCE(SUM(b), 0)
          FROM (SELECT 's:' || (hashtext(tenant) & 15) AS scope,
-                      COALESCE(bytes, octet_length(event))::BIGINT AS b FROM changed
+                      COALESCE(bytes, octet_length(event))::BIGINT AS b
+               FROM changed WHERE dead_lettered_at IS NULL
                UNION ALL
-               SELECT 't:' || tenant, COALESCE(bytes, octet_length(event))::BIGINT FROM changed) x
+               SELECT 't:' || tenant, COALESCE(bytes, octet_length(event))::BIGINT
+               FROM changed WHERE dead_lettered_at IS NULL) x
          GROUP BY scope ORDER BY scope
          ON CONFLICT (scope) DO UPDATE
              SET rows = u.rows + EXCLUDED.rows, bytes = u.bytes + EXCLUDED.bytes;
@@ -74,15 +76,22 @@ pub(super) const SCHEMA: [&str; 17] = [
     "CREATE OR REPLACE FUNCTION a2a_push_outbox_usage_move() RETURNS trigger
      LANGUAGE plpgsql AS $fn$
      DECLARE
-         was BIGINT := COALESCE(OLD.bytes, octet_length(OLD.event));
-         now_ BIGINT := COALESCE(NEW.bytes, octet_length(NEW.event));
+         old_n BIGINT := CASE WHEN OLD.dead_lettered_at IS NULL THEN -1 ELSE 0 END;
+         new_n BIGINT := CASE WHEN NEW.dead_lettered_at IS NULL THEN 1 ELSE 0 END;
+         was BIGINT := CASE WHEN OLD.dead_lettered_at IS NULL
+                            THEN COALESCE(OLD.bytes, octet_length(OLD.event)) ELSE 0 END;
+         now_ BIGINT := CASE WHEN NEW.dead_lettered_at IS NULL
+                             THEN COALESCE(NEW.bytes, octet_length(NEW.event)) ELSE 0 END;
      BEGIN
+         IF old_n = 0 AND new_n = 0 THEN
+             RETURN NULL;
+         END IF;
          INSERT INTO a2a_push_outbox_usage AS u (scope, rows, bytes)
          SELECT scope, SUM(n), SUM(b)
-         FROM (VALUES ('s:' || (hashtext(OLD.tenant) & 15), -1, -was),
-                      ('t:' || OLD.tenant, -1, -was),
-                      ('s:' || (hashtext(NEW.tenant) & 15), 1, now_),
-                      ('t:' || NEW.tenant, 1, now_)) v(scope, n, b)
+         FROM (VALUES ('s:' || (hashtext(OLD.tenant) & 15), old_n, -was),
+                      ('t:' || OLD.tenant, old_n, -was),
+                      ('s:' || (hashtext(NEW.tenant) & 15), new_n, now_),
+                      ('t:' || NEW.tenant, new_n, now_)) v(scope, n, b)
          GROUP BY scope ORDER BY scope
          ON CONFLICT (scope) DO UPDATE
              SET rows = u.rows + EXCLUDED.rows, bytes = u.bytes + EXCLUDED.bytes;
@@ -117,18 +126,26 @@ pub(super) const SCHEMA: [&str; 17] = [
              REFERENCING OLD TABLE AS changed
              FOR EACH STATEMENT EXECUTE FUNCTION a2a_push_outbox_usage_count();
          CREATE TRIGGER a2a_push_outbox_usage_update
-             AFTER UPDATE OF tenant, bytes, event ON a2a_push_outbox
+             AFTER UPDATE OF tenant, bytes, event, dead_lettered_at ON a2a_push_outbox
              FOR EACH ROW EXECUTE FUNCTION a2a_push_outbox_usage_move();
          CREATE TRIGGER a2a_push_outbox_usage_truncate AFTER TRUNCATE ON a2a_push_outbox
              FOR EACH STATEMENT EXECUTE FUNCTION a2a_push_outbox_usage_clear();
          INSERT INTO a2a_push_outbox_usage (scope, rows, bytes)
          SELECT scope, COUNT(*), COALESCE(SUM(b), 0)
          FROM (SELECT 's:' || (hashtext(tenant) & 15) AS scope,
-                      COALESCE(bytes, octet_length(event))::BIGINT AS b FROM a2a_push_outbox
+                      COALESCE(bytes, octet_length(event))::BIGINT AS b
+               FROM a2a_push_outbox WHERE dead_lettered_at IS NULL
                UNION ALL
                SELECT 't:' || tenant, COALESCE(bytes, octet_length(event))::BIGINT
-               FROM a2a_push_outbox) x
+               FROM a2a_push_outbox WHERE dead_lettered_at IS NULL) x
          GROUP BY scope;
      END IF;
      END $usage$",
+    // Upgrade existing DBs so dead-lettering decrements outbox quota usage.
+    "DO $dl_trig$ BEGIN
+     DROP TRIGGER IF EXISTS a2a_push_outbox_usage_update ON a2a_push_outbox;
+     CREATE TRIGGER a2a_push_outbox_usage_update
+         AFTER UPDATE OF tenant, bytes, event, dead_lettered_at ON a2a_push_outbox
+         FOR EACH ROW EXECUTE FUNCTION a2a_push_outbox_usage_move();
+     END $dl_trig$",
 ];

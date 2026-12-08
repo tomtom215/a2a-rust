@@ -685,10 +685,11 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         // upgrade inside it (`crate::proxy::tunnelled_tcp`).
         #[cfg(feature = "tls-rustls")]
         let connect = async {
-            let connector = tokio_tungstenite::Connector::Rustls(config.tls.as_ref().map_or_else(
-                || Arc::new(crate::tls::default_tls_config()),
-                |tls| Arc::clone(&tls.0),
-            ));
+            let tls_cfg = match &config.tls {
+                Some(tls) => Arc::clone(&tls.0),
+                None => Arc::new(crate::tls::default_tls_config_async().await),
+            };
+            let connector = tokio_tungstenite::Connector::Rustls(tls_cfg);
             let dst: hyper::Uri = endpoint.parse().map_err(|e| {
                 tokio_tungstenite::tungstenite::Error::Url(
                     tokio_tungstenite::tungstenite::error::UrlError::UnableToConnect(format!(

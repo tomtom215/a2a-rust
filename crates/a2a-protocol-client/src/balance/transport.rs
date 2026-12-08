@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -33,6 +33,7 @@ pub struct BalancedTransport {
     hedge: Option<(Duration, Ledger)>,
     peer_honours_idempotency: bool,
     picks: AtomicU64,
+    warned_unhonoured_key: AtomicBool,
 }
 
 impl BalancedTransport {
@@ -50,6 +51,7 @@ impl BalancedTransport {
             hedge: policy.hedge.map(|h| (h.delay, Ledger::new(h.budget))),
             peer_honours_idempotency,
             picks: AtomicU64::new(0),
+            warned_unhonoured_key: AtomicBool::new(false),
         }
     }
 
@@ -76,6 +78,12 @@ impl BalancedTransport {
 
     /// Whether a call of `method` with `params` may be sent twice.
     fn hedgeable(&self, method: &str, params: &serde_json::Value) -> bool {
+        crate::retry::warn_if_unhonoured_idempotency_key(
+            method,
+            params,
+            self.peer_honours_idempotency,
+            &self.warned_unhonoured_key,
+        );
         crate::retry::is_idempotent_method(method)
             || crate::retry::carries_idempotency_key(method, params, self.peer_honours_idempotency)
     }

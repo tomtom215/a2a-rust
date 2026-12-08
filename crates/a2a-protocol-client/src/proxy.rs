@@ -20,7 +20,8 @@
 //!   the request line and `Proxy-Authorization` from the proxy URL's userinfo
 //!   (added by [`HttpsClient::request`](crate::tls::HttpsClient::request)).
 //! - A proxy URL that is not `http://` (`https://`, `socks5://`): not
-//!   supported; the call goes direct and says so once.
+//!   supported; refused with an error (fail-closed) so a configured proxy is
+//!   never silently bypassed.
 //!
 //! The WebSocket and gRPC transports take the same rules from the
 //! environment (audit B-02's remainder, 2026-10-30): when a proxy applies,
@@ -80,23 +81,29 @@ pub fn http_equivalent(dst: &http::Uri) -> http::Uri {
 
 /// A TCP stream to `dst`'s host and port through a `CONNECT` tunnel, when
 /// the environment's proxy rules name an `http://` proxy for it; `None`
-/// when the connection should go direct. A proxy of a kind not supported
-/// is said once per call and the connection goes direct.
+/// when no proxy applies and the connection should go direct. An unsupported
+/// proxy scheme (such as `https://` or `socks5://`) fails closed with
+/// `Some(Err(...))`.
 ///
 /// # Errors
 ///
-/// The proxy's refusal (`CONNECT` answered other than `200`, a `407`
-/// included) or the connection to it failing.
+/// An unsupported proxy scheme, the proxy's refusal (`CONNECT` answered other
+/// than `200`, a `407` included), or the connection to it failing.
 #[cfg(feature = "websocket")]
 pub async fn tunnelled_tcp(dst: &http::Uri) -> Option<Result<TcpStream, BoxError>> {
     let dst = http_equivalent(dst);
     let rules = matcher_from_env();
     let Some(proxy) = intercept(&rules, &dst) else {
-        if let Some(_scheme) = unsupported(&rules, &dst) {
-            trace_warn!(
-                "the proxy for {dst} is `{_scheme}://`, which is not supported (only `http://` \
-                 proxies are); connecting directly"
+        if let Some(scheme) = unsupported(&rules, &dst) {
+            let msg = format!(
+                "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+                 (only `http://` proxies are supported); refusing to bypass proxy"
             );
+            return Some(Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                msg,
+            )
+            .into()));
         }
         return None;
     };
@@ -113,22 +120,31 @@ pub async fn tunnelled_tcp(dst: &http::Uri) -> Option<Result<TcpStream, BoxError
 
 /// A connector for tonic's `Endpoint::connect_with_connector` that reaches
 /// every destination through `CONNECT` tunnels to the proxy the environment
-/// names for `dst`, with `tcp`'s settings toward the proxy; `None` when no
-/// supported proxy applies. Tonic layers its own TLS over what this returns.
+/// names for `dst`, with `tcp`'s settings toward the proxy; `Ok(None)` when no
+/// proxy applies, or `Err(reason)` when an unsupported proxy scheme applies
+/// (fail-closed). Tonic layers its own TLS over what this returns.
+///
+/// # Errors
+///
+/// Returns an error description when the environment proxy rules select a
+/// non-`http://` proxy scheme (e.g. `https://` or `socks5://`).
 #[cfg(feature = "grpc")]
-pub fn grpc_tunnel(dst: &hyper::http::Uri, mut tcp: TcpConnector) -> Option<Tunnel<TcpConnector>> {
+pub fn grpc_tunnel(
+    dst: &hyper::http::Uri,
+    mut tcp: TcpConnector,
+) -> Result<Option<Tunnel<TcpConnector>>, String> {
     let rules = matcher_from_env();
     let proxy = intercept(&rules, dst);
     if proxy.is_none()
-        && let Some(_scheme) = unsupported(&rules, dst)
+        && let Some(scheme) = unsupported(&rules, dst)
     {
-        trace_warn!(
-            "the proxy for {dst} is `{_scheme}://`, which is not supported (only `http://` \
-             proxies are); connecting directly"
-        );
+        return Err(format!(
+            "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+             (only `http://` proxies are supported); refusing to bypass proxy"
+        ));
     }
     tcp.enforce_http(false);
-    proxy.map(|p| tunnel(&p, tcp))
+    Ok(proxy.map(|p| tunnel(&p, tcp)))
 }
 
 #[cfg(test)]

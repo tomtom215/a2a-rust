@@ -276,7 +276,7 @@ impl RequestHandlerBuilder {
                 upstream: false,
             },
             allow_undeclared_input_modes: false,
-            refuse_private_file_urls: false,
+            refuse_private_file_urls: true,
             approval_gate: None,
             admission: None,
             load_reporting: false,
@@ -1149,20 +1149,32 @@ impl RequestHandlerBuilder {
 
     /// Refuses a message carrying a file reference (a part whose content is
     /// a `url`) that points into a private, loopback, link-local or internal
-    /// network, with `InvalidParams` naming the part. Default: accepted.
+    /// network, with `InvalidParams` naming the part. Default: refused
+    /// (fail-closed per spec §14).
     ///
     /// Spec §14: "File references within A2A messages MUST be validated to
-    /// prevent SSRF". The SDK never fetches a file reference; an agent that
-    /// does fetches whatever a caller names, from inside the deployment's
-    /// network. This applies [`url_guard::check_public_url`](crate::url_guard::check_public_url)
-    /// to every one on arrival, with no DNS lookup: an agent should still
-    /// connect through [`url_guard::resolve_public_url`](crate::url_guard::resolve_public_url),
-    /// since a public name can resolve inward. Off by default because an
-    /// agent on a private network may be meant to read internal files.
-    /// Since 2026-10-18.
+    /// prevent SSRF". This applies
+    /// [`url_guard::check_public_url`](crate::url_guard::check_public_url)
+    /// to every file reference on arrival, with no DNS lookup; an executor that
+    /// fetches should also connect through
+    /// [`url_guard::resolve_public_url`](crate::url_guard::resolve_public_url).
+    /// Call [`allow_private_file_urls`](Self::allow_private_file_urls) to opt
+    /// in to private/internal file URLs on a trusted private network.
     #[must_use]
     pub const fn refuse_private_file_urls(mut self) -> Self {
         self.refuse_private_file_urls = true;
+        self
+    }
+
+    /// Opts in to accepting file references (`Part` URLs) pointing to private,
+    /// loopback, link-local, or internal hosts.
+    ///
+    /// By default [`RequestHandlerBuilder`] refuses private file URLs
+    /// (fail-closed per spec §14). Use this only when the agent runs on a
+    /// trusted private network and is intended to read internal files.
+    #[must_use]
+    pub const fn allow_private_file_urls(mut self) -> Self {
+        self.refuse_private_file_urls = false;
         self
     }
 

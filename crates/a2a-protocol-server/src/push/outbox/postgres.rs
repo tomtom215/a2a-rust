@@ -121,12 +121,21 @@ impl PostgresPushOutbox {
                 row.get("delivery_id"),
             );
             let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-            let Ok(event) = self.body.decode(row.get::<&str, _>("event"), &ctx).await else {
-                trace_warn!(
-                    task_id = %task_id,
-                    "push outbox: a reserved row's event could not be read; it is left"
-                );
-                continue;
+            let seq: i64 = row.get("seq");
+            let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
+                Ok(event) => event,
+                Err(super::body::DecodeError::Poison(err)) => {
+                    self.quarantine(seq, &task_id, &err.to_string()).await;
+                    continue;
+                }
+                Err(_err) => {
+                    trace_warn!(
+                        task_id = %task_id,
+                        error = %_err,
+                        "push outbox: a reserved row's event could not be read; it is left"
+                    );
+                    continue;
+                }
             };
             held.push(Held {
                 reservation: row.get("reservation"),
@@ -309,11 +318,11 @@ impl PushOutbox for PostgresPushOutbox {
         Box::pin(async move {
             let rows = pg_retry::retry(self.metrics.as_ref(), || {
                 sqlx::query(
-                    "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                    "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                      FROM a2a_push_outbox
                      WHERE seq IN (
                         SELECT MIN(seq) FROM a2a_push_outbox
-                        WHERE NOT armed AND hold_until <= now()
+                        WHERE NOT armed AND dead_lettered_at IS NULL AND hold_until <= now()
                         GROUP BY reservation ORDER BY MIN(seq) LIMIT $1)
                      ORDER BY seq",
                 )
@@ -335,11 +344,11 @@ impl PushOutbox for PostgresPushOutbox {
         Box::pin(async move {
             let rows = pg_retry::retry(self.metrics.as_ref(), || {
                 sqlx::query(
-                    "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                    "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                      FROM a2a_push_outbox
                      WHERE seq IN (
                         SELECT MIN(seq) FROM a2a_push_outbox
-                        WHERE NOT armed AND tenant = $1
+                        WHERE NOT armed AND dead_lettered_at IS NULL AND tenant = $1
                           AND caller IS NOT DISTINCT FROM $2 AND task_id = $3
                         GROUP BY reservation)
                      ORDER BY seq",

@@ -98,15 +98,30 @@ async fn refuse_private_file_urls_refuses_a_message_pointing_inward() {
 }
 
 #[tokio::test]
-async fn by_default_file_references_are_not_checked() {
-    let handler = RequestHandlerBuilder::new(Done)
+async fn by_default_private_file_references_are_refused_unless_opted_in() {
+    let default_handler = RequestHandlerBuilder::new(Done)
         .without_agent_card()
         .build()
         .expect("handler");
-    handler
+    assert!(
+        matches!(
+            default_handler
+                .on_send_message(with_file("http://10.0.0.5/internal.csv"), false, None)
+                .await,
+            Err(ServerError::InvalidField { ref field, .. }) if field == "message.parts[1].url"
+        ),
+        "default builder must fail closed on private file URLs"
+    );
+
+    let open_handler = RequestHandlerBuilder::new(Done)
+        .without_agent_card()
+        .allow_private_file_urls()
+        .build()
+        .expect("handler");
+    open_handler
         .on_send_message(with_file("http://10.0.0.5/internal.csv"), false, None)
         .await
-        .expect("an agent on a private network may read internal files");
+        .expect("an agent opting into allow_private_file_urls may read internal files");
 }
 
 /// The builder refuses a card that would disclose a credential (spec §14).

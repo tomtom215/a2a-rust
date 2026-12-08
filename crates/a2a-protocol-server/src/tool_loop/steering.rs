@@ -15,8 +15,8 @@ use crate::steering::Inbox;
 /// the inbox it reads from and the sink its trace lines are copied to.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Side<'a> {
-    /// Each turn's text, as it arrives, with the turn's number.
-    pub(super) drafts: Option<&'a tokio::sync::mpsc::UnboundedSender<(usize, String)>>,
+    /// Each turn's text, as it arrives, with the turn's number (bounded channel).
+    pub(super) drafts: Option<&'a tokio::sync::mpsc::Sender<(usize, String)>>,
     /// Where steering messages wait; `None` reads none.
     pub(super) inbox: Option<&'a Inbox>,
     /// Where each trace line is also put as it is made, for a run that fails.
@@ -30,7 +30,8 @@ pub(super) struct Side<'a> {
 impl Side<'_> {
     /// The sink for the text of turn number `turn`, when drafts are on.
     pub(super) fn sink(&self, turn: usize) -> Option<TextSink> {
-        self.drafts.map(|tx| TextSink::new(turn, tx.clone()))
+        self.drafts
+            .map(|tx| TextSink::new_bounded(turn, tx.clone()))
     }
 }
 
@@ -277,7 +278,7 @@ mod tests {
     #[test]
     fn a_sink_is_made_for_the_turn_only_when_drafts_are_on() {
         assert!(Side::default().sink(3).is_none());
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let side = Side {
             drafts: Some(&tx),
             inbox: None,
