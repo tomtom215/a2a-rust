@@ -38,6 +38,11 @@ pub struct GrpcConfig {
     /// WebSocket bindings. Set `false` only to admit versionless legacy
     /// clients. Default: `true`.
     pub require_version_header: bool,
+    /// Protocol versions this gRPC dispatcher accepts and threads into
+    /// [`CallContext::protocol_version`](crate::CallContext::protocol_version)
+    /// (`F-019`). Default: `[ProtocolVersion::V1_0]` (strict A2A v1.0.x
+    /// conformance).
+    pub supported_versions: Vec<a2a_protocol_types::ProtocolVersion>,
 }
 
 impl Default for GrpcConfig {
@@ -47,6 +52,7 @@ impl Default for GrpcConfig {
             concurrency_limit: 256,
             stream_channel_capacity: 64,
             require_version_header: true,
+            supported_versions: vec![a2a_protocol_types::ProtocolVersion::V1_0],
         }
     }
 }
@@ -79,6 +85,19 @@ impl GrpcConfig {
         self.require_version_header = require;
         self
     }
+
+    /// Sets the A2A protocol versions this gRPC dispatcher accepts (`F-019`).
+    ///
+    /// Deduplicates while preserving order; an empty iterator falls back to
+    /// `[ProtocolVersion::V1_0]`.
+    #[must_use]
+    pub fn with_supported_versions(
+        mut self,
+        versions: impl IntoIterator<Item = a2a_protocol_types::ProtocolVersion>,
+    ) -> Self {
+        self.supported_versions = crate::dispatch::normalize_supported_versions(versions);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -91,16 +110,26 @@ mod tests {
         assert_eq!(config.max_message_size, 4 * 1024 * 1024);
         assert_eq!(config.concurrency_limit, 256);
         assert_eq!(config.stream_channel_capacity, 64);
+        assert_eq!(
+            config.supported_versions,
+            vec![a2a_protocol_types::ProtocolVersion::V1_0]
+        );
     }
 
     #[test]
     fn grpc_config_builders() {
+        use a2a_protocol_types::ProtocolVersion;
         let config = GrpcConfig::default()
             .with_max_message_size(8 * 1024 * 1024)
             .with_concurrency_limit(128)
-            .with_stream_channel_capacity(32);
+            .with_stream_channel_capacity(32)
+            .with_supported_versions([ProtocolVersion::V1_0, ProtocolVersion::V1_1]);
         assert_eq!(config.max_message_size, 8 * 1024 * 1024);
         assert_eq!(config.concurrency_limit, 128);
         assert_eq!(config.stream_channel_capacity, 32);
+        assert_eq!(
+            config.supported_versions,
+            vec![ProtocolVersion::V1_0, ProtocolVersion::V1_1]
+        );
     }
 }

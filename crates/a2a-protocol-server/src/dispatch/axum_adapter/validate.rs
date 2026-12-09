@@ -26,47 +26,60 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 /// 2026-10-20 neither was recorded.
 pub(super) async fn validate_a2a_request(
     State(state): State<A2aState>,
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let started = Instant::now();
-    let mut resp = if let Some(resp) = refusal(&req, state.config.require_version_header) {
-        refused(resp)
-    } else {
-        let requested_ext = if matches!(
-            req.uri().path(),
-            "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
-        ) {
-            None
-        } else {
-            super::super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER)
-        };
-        let mut resp = next.run(req).await;
-        if let Some(hval) = state
-            .handler
-            .activated_extensions_header_value(requested_ext.as_deref())
-            && let Ok(v) = axum::http::HeaderValue::from_str(&hval)
-        {
-            resp.headers_mut()
-                .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
+    let mut resp = match check_request(
+        &req,
+        state.config.require_version_header,
+        &state.config.supported_versions,
+    ) {
+        Err(resp) => refused(*resp),
+        Ok(version) => {
+            if let Some(v) = version {
+                req.extensions_mut().insert(v);
+            }
+            let requested_ext = if matches!(
+                req.uri().path(),
+                "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
+            ) {
+                None
+            } else {
+                super::super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER)
+            };
+            let mut resp = next.run(req).await;
+            if let Some(v) = version {
+                super::super::stamp_response_version(resp.headers_mut(), v);
+            }
+            if let Some(hval) = state
+                .handler
+                .activated_extensions_header_value(requested_ext.as_deref())
+                && let Ok(v) = axum::http::HeaderValue::from_str(&hval)
+            {
+                resp.headers_mut()
+                    .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
+            }
+            resp
         }
-        resp
     };
     record_if_refused(&*state.handler, RpcSystem::HttpJson, started, &mut resp);
     resp
 }
 
-/// The response refusing `req` before routing, if it is refused.
-fn refusal(
+/// Validates `req` before routing, returning the negotiated `ProtocolVersion`
+/// (`None` for versionless discovery/probe routes) or the refusal response.
+fn check_request(
     req: &axum::extract::Request,
     require_version: bool,
-) -> Option<axum::response::Response> {
+    supported_versions: &[a2a_protocol_types::ProtocolVersion],
+) -> Result<Option<a2a_protocol_types::ProtocolVersion>, Box<axum::response::Response>> {
     let path = req.uri().path();
     if super::super::rest::query::contains_path_traversal(path) {
-        return Some(super::plain_error(
+        return Err(Box::new(super::plain_error(
             400,
             "invalid path: path traversal not allowed",
-        ));
+        )));
     }
     // The card's path is versionless for every method, so a method it does
     // not perform is its `405` with `Allow`, as on the other listeners, not a
@@ -77,15 +90,19 @@ fn refusal(
             axum::http::Method::GET | axum::http::Method::HEAD
         ) && matches!(path, "/health" | "/ready" | "/load");
     if versionless {
-        return None;
+        return Ok(None);
     }
     if let Err(err) = super::super::check_request_content_type(req.method(), req.headers()) {
-        return Some(handler_error_to_response(
+        return Err(Box::new(handler_error_to_response(
             &crate::error::ServerError::Protocol(err),
-        ));
+        )));
     }
     let version = super::super::requested_version(req.headers(), req.uri());
-    super::super::validate_version_header(version.as_deref(), require_version)
-        .err()
-        .map(|err| handler_error_to_response(&crate::error::ServerError::Protocol(err)))
+    super::super::negotiate_version_header(version.as_deref(), require_version, supported_versions)
+        .map(Some)
+        .map_err(|err| {
+            Box::new(handler_error_to_response(
+                &crate::error::ServerError::Protocol(err),
+            ))
+        })
 }

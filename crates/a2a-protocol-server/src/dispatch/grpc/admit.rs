@@ -41,7 +41,11 @@ impl A2aServiceImpl {
         decode: impl FnOnce(T) -> Result<P, ConvertError>,
     ) -> Result<(HashMap<String, String>, P), Status> {
         let started = Instant::now();
-        let admitted = match request_headers(&request, self.config.require_version_header) {
+        let admitted = match request_headers(
+            &request,
+            self.config.require_version_header,
+            &self.config.supported_versions,
+        ) {
             Err(status) => Err(self.stamp_load_status(status)),
             Ok(headers) => match decode(request.into_inner()) {
                 Ok(params) => Ok((headers, params)),

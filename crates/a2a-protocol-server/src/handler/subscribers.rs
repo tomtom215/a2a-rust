@@ -5,24 +5,43 @@
 //! count kept in [`crate::streaming::subscribers`], which the stream's reader
 //! holds its slot from.
 
+use std::collections::BTreeMap;
+
+use a2a_protocol_types::ProtocolVersion;
 use a2a_protocol_types::task::TaskId;
 
 use crate::error::ServerError;
 use crate::streaming::subscribers::SubscriberSlot;
 
 impl super::RequestHandler {
-    /// A slot for one more subscription to `task` in the current tenant,
-    /// against this handler's two bounds.
+    /// A slot for one more subscription to `task` in the current tenant at
+    /// `version`, against this handler's two bounds.
     ///
     /// # Errors
     ///
     /// [`ServerError::Overloaded`] past either bound.
-    pub(crate) fn subscriber_slot(&self, task: &TaskId) -> Result<SubscriberSlot, ServerError> {
+    pub(crate) fn subscriber_slot(
+        &self,
+        task: &TaskId,
+        version: ProtocolVersion,
+    ) -> Result<SubscriberSlot, ServerError> {
         self.subscribers.take(
             crate::store::tenant::TenantContext::current(),
             task.clone(),
+            version,
             self.limits.max_subscribers_per_task,
             self.limits.max_subscribers,
         )
+    }
+
+    /// Returns active `SubscribeToTask` subscriber counts grouped by
+    /// negotiated [`ProtocolVersion`] for `task` in `tenant` (`F-019`).
+    #[must_use]
+    pub fn active_subscriber_versions(
+        &self,
+        tenant: &str,
+        task: &TaskId,
+    ) -> BTreeMap<ProtocolVersion, usize> {
+        self.subscribers.versions_for(tenant, task)
     }
 }

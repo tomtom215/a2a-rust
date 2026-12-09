@@ -3,8 +3,24 @@
 
 //! Protocol version negotiation (spec §3.6): which `A2A-Version` a request
 //! asks for, and whether this server serves it. Every built-in binding checks
-//! through [`validate_version_header`]; a binding outside this crate checks
-//! through [`validate_version_metadata`].
+//! through [`negotiate_version_header`]; a binding outside this crate checks
+//! through [`negotiate_version_metadata`] / [`validate_version_metadata`].
+
+use std::collections::HashMap;
+
+use a2a_protocol_types::ProtocolVersion;
+use a2a_protocol_types::error::A2aError;
+
+/// The headers-map key under which a dispatcher records the strictly parsed
+/// [`ProtocolVersion`] negotiated for a call (`F-019`).
+///
+/// Uses a leading colon (like `":path"` and `":peer-addr"`), which is illegal
+/// in HTTP field names and gRPC metadata keys, so a peer cannot spoof it.
+const PROTOCOL_VERSION_KEY: &str = ":protocol-version";
+
+/// Default supported protocol versions: strict A2A v1.0 conformance until
+/// upstream tags final A2A `v1.1.0`.
+pub const DEFAULT_SUPPORTED_VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V1_0];
 
 /// The service parameter naming the A2A protocol version, spelled the way a
 /// non-HTTP binding carries it.
@@ -61,14 +77,52 @@ pub const A2A_VERSION_METADATA_KEY: &str = "a2a-version";
 ///
 /// [`A2aError::version_not_supported`]: a2a_protocol_types::error::A2aError::version_not_supported
 pub fn validate_version_metadata<S: std::hash::BuildHasher>(
-    metadata: &std::collections::HashMap<String, String, S>,
+    metadata: &HashMap<String, String, S>,
     require: bool,
-) -> Result<(), a2a_protocol_types::error::A2aError> {
+) -> Result<(), A2aError> {
     let value = metadata
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(A2A_VERSION_METADATA_KEY))
         .map(|(_, v)| v.as_str());
     validate_version_header(value, require)
+}
+
+/// Validates an `A2A-Version` header value against the default v1.0 server
+/// version (`DEFAULT_SUPPORTED_VERSIONS`) per spec §3.6.2.
+///
+/// Built-in dispatchers call [`negotiate_version_header`] with their configured
+/// `supported_versions` set; this wrapper enforces the strict v1.0 default.
+///
+/// # Errors
+///
+/// [`A2aError::version_not_supported`] when the version is malformed,
+/// unsupported, or absent/empty while `require` is `true`.
+pub fn validate_version_header(value: Option<&str>, require: bool) -> Result<(), A2aError> {
+    negotiate_version_header(value, require, DEFAULT_SUPPORTED_VERSIONS).map(|_| ())
+}
+
+/// Validates and parses the `A2A-Version` parameter from binding request
+/// metadata against `supported`, returning the strictly parsed
+/// [`ProtocolVersion`] (`F-019`).
+///
+/// Key lookup is case-insensitive. An empty `supported` slice defaults to
+/// `[ProtocolVersion::V1_0]`. When the version key is absent or empty and
+/// `require` is `false`, returns the first version in `supported`.
+///
+/// # Errors
+///
+/// [`A2aError::version_not_supported`] when the version is malformed, not in
+/// `supported`, or absent while `require` is `true`.
+pub fn negotiate_version_metadata<S: std::hash::BuildHasher>(
+    metadata: &HashMap<String, String, S>,
+    require: bool,
+    supported: &[ProtocolVersion],
+) -> Result<ProtocolVersion, A2aError> {
+    let value = metadata
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(A2A_VERSION_METADATA_KEY))
+        .map(|(_, v)| v.as_str());
+    negotiate_version_header(value, require, supported)
 }
 
 /// The `A2A-Version` a request asks for: its header, or else the
@@ -93,67 +147,128 @@ pub fn requested_version(headers: &hyper::HeaderMap, uri: &hyper::Uri) -> Option
     })
 }
 
-/// Validates an `A2A-Version` header value per spec §3.6.2.
+/// Validates and parses an `A2A-Version` header value against `supported` per
+/// spec §3.6.2, returning the negotiated [`ProtocolVersion`] (`F-019`).
 ///
 /// `value` is the raw header value (`None` when the header is absent).
 /// Absent or empty MUST be interpreted as protocol 0.3; when `require` is
 /// set (the strict default) that yields the same `VersionNotSupported`
-/// rejection the reference Python SDK produces. Otherwise the value must
-/// name this server's `Major.Minor` ([`is_served_version`]): §3.6.2 says a
-/// request is processed with the semantics of the version it asks for, and
-/// this server has only 1.0's. Until 0.15 any `1.x` was accepted and served
-/// as 1.0, as the Python SDK still does.
-pub fn validate_version_header(
+/// rejection the reference Python SDK produces. An empty `supported` slice
+/// defaults to `[ProtocolVersion::V1_0]`.
+///
+/// # Errors
+///
+/// [`A2aError::version_not_supported`] when the version is malformed, not in
+/// `supported`, or absent/empty while `require` is `true`.
+pub fn negotiate_version_header(
     value: Option<&str>,
     require: bool,
-) -> Result<(), a2a_protocol_types::error::A2aError> {
+    supported: &[ProtocolVersion],
+) -> Result<ProtocolVersion, A2aError> {
+    let supported = if supported.is_empty() {
+        DEFAULT_SUPPORTED_VERSIONS
+    } else {
+        supported
+    };
     let v = value.unwrap_or("").trim();
     if v.is_empty() {
         if require {
-            return Err(a2a_protocol_types::error::A2aError::version_not_supported(
-                "A2A version '0.3' is not supported by this server; expected '1.0' (send the A2A-Version header)",
-            ));
+            if supported == DEFAULT_SUPPORTED_VERSIONS {
+                return Err(A2aError::version_not_supported(
+                    "A2A version '0.3' is not supported by this server; expected '1.0' (send the A2A-Version header)",
+                ));
+            }
+            let allowed = format_supported_versions(supported);
+            return Err(A2aError::version_not_supported(format!(
+                "A2A version '0.3' is not supported by this server; expected one of {allowed} (send the A2A-Version header)"
+            )));
         }
-        return Ok(());
+        return Ok(supported.first().copied().unwrap_or(ProtocolVersion::V1_0));
     }
-    if is_served_version(v) {
-        return Ok(());
+    if let Some(parsed) = is_served_version(v, supported) {
+        return Ok(parsed);
     }
-    Err(a2a_protocol_types::error::A2aError::version_not_supported(
-        format!(
-            "unsupported A2A version: {v}; this server supports {}",
-            a2a_protocol_types::A2A_VERSION
-        ),
-    ))
+    let allowed = format_supported_versions(supported);
+    Err(A2aError::version_not_supported(format!(
+        "unsupported A2A version: {v}; this server supports {allowed}"
+    )))
 }
 
-/// Whether `version` names the protocol version this server implements: the
-/// `Major.Minor` of [`A2A_VERSION`](a2a_protocol_types::A2A_VERSION), with an
-/// optional numeric `.Patch` ignored (§3.6: patch numbers "MUST not be
-/// considered"). Every present segment must be non-empty decimal digits with at
-/// most three segments (`Major.Minor` or `Major.Minor.Patch`), so `"1"`,
-/// `"v1.0"`, `"+1.0"`, `"1.0-rc"`, `"1.0."`, `"1.0.garbage"` and `"1.0.2.3"`
-/// are refused.
-fn is_served_version(version: &str) -> bool {
-    fn parse_digits(segment: &str) -> Option<u32> {
-        if segment.is_empty() || !segment.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        segment.parse().ok()
+/// Formats `supported` as a comma-separated list of wire version strings.
+fn format_supported_versions(supported: &[ProtocolVersion]) -> String {
+    supported
+        .iter()
+        .copied()
+        .map(ProtocolVersion::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Returns the parsed [`ProtocolVersion`] if `version` matches one of the
+/// `Major.Minor` versions in `supported` (spec §3.6: optional numeric patch
+/// segments are ignored).
+fn is_served_version(version: &str, supported: &[ProtocolVersion]) -> Option<ProtocolVersion> {
+    ProtocolVersion::parse(version).filter(|parsed| supported.contains(parsed))
+}
+
+/// Records the dispatcher-negotiated [`ProtocolVersion`] in `headers` under
+/// [`PROTOCOL_VERSION_KEY`].
+pub fn record_protocol_version(headers: &mut HashMap<String, String>, version: ProtocolVersion) {
+    let value = version.as_str().to_owned();
+    headers.insert(PROTOCOL_VERSION_KEY.to_owned(), value);
+}
+
+/// Updates an existing `A2A-Version` response header to echo the negotiated
+/// [`ProtocolVersion`] (`F-019`).
+pub fn stamp_response_version(headers: &mut hyper::HeaderMap, version: ProtocolVersion) {
+    if headers.contains_key(a2a_protocol_types::A2A_VERSION_HEADER) {
+        headers.insert(
+            a2a_protocol_types::A2A_VERSION_HEADER,
+            hyper::header::HeaderValue::from_static(version.as_str()),
+        );
     }
-    fn major_minor(version: &str) -> Option<(u32, u32)> {
-        let mut parts = version.split('.');
-        let major = parse_digits(parts.next()?)?;
-        let minor = parse_digits(parts.next()?)?;
-        if let Some(patch) = parts.next() {
-            let _ = parse_digits(patch)?;
-            if parts.next().is_some() {
-                return None;
-            }
-        }
-        Some((major, minor))
+}
+
+/// Resolves the [`ProtocolVersion`] for a call from its headers map.
+///
+/// Prefers the unspoofable [`PROTOCOL_VERSION_KEY`] stamped by a dispatcher,
+/// falling back to `"a2a-version"` for direct handler calls and custom
+/// bindings, and defaulting to [`ProtocolVersion::V1_0`].
+#[must_use]
+pub fn protocol_version_from_headers(headers: Option<&HashMap<String, String>>) -> ProtocolVersion {
+    let Some(h) = headers else {
+        return ProtocolVersion::V1_0;
+    };
+    if let Some(v) = h
+        .get(PROTOCOL_VERSION_KEY)
+        .and_then(|raw| ProtocolVersion::parse(raw))
+    {
+        return v;
     }
-    major_minor(version).is_some_and(|v| Some(v) == major_minor(a2a_protocol_types::A2A_VERSION))
+    h.get(A2A_VERSION_METADATA_KEY)
+        .or_else(|| {
+            h.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(A2A_VERSION_METADATA_KEY))
+                .map(|(_, v)| v)
+        })
+        .and_then(|raw| ProtocolVersion::parse(raw))
+        .unwrap_or(ProtocolVersion::V1_0)
+}
+
+/// Deduplicates `versions` while preserving order; returns `[V1_0]` if empty.
+pub fn normalize_supported_versions(
+    versions: impl IntoIterator<Item = ProtocolVersion>,
+) -> Vec<ProtocolVersion> {
+    let mut out = Vec::new();
+    for version in versions {
+        if !out.contains(&version) {
+            out.push(version);
+        }
+    }
+    if out.is_empty() {
+        out.push(ProtocolVersion::V1_0);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -267,5 +382,54 @@ mod tests {
             validate_version_metadata(&md, false).is_ok(),
             "no version key present, and require=false accepts that"
         );
+    }
+
+    #[test]
+    fn negotiate_supports_dual_version_when_opted_in() {
+        let dual = [ProtocolVersion::V1_0, ProtocolVersion::V1_1];
+        assert_eq!(
+            negotiate_version_header(Some("1.0"), true, &dual).unwrap(),
+            ProtocolVersion::V1_0
+        );
+        assert_eq!(
+            negotiate_version_header(Some("1.0.9"), true, &dual).unwrap(),
+            ProtocolVersion::V1_0
+        );
+        assert_eq!(
+            negotiate_version_header(Some("1.1"), true, &dual).unwrap(),
+            ProtocolVersion::V1_1
+        );
+        assert_eq!(
+            negotiate_version_header(Some("1.1.3"), true, &dual).unwrap(),
+            ProtocolVersion::V1_1
+        );
+        let err = negotiate_version_header(Some("2.0"), true, &dual).unwrap_err();
+        assert_eq!(
+            err.code,
+            a2a_protocol_types::error::ErrorCode::VersionNotSupported
+        );
+        assert!(err.message.contains("supports 1.0, 1.1"), "{}", err.message);
+        let absent = negotiate_version_header(None, true, &dual).unwrap_err();
+        assert!(
+            absent.message.contains("1.0, 1.1"),
+            "missing header error on dual-version server should name supported versions: {}",
+            absent.message
+        );
+    }
+
+    #[test]
+    fn protocol_version_from_headers_prefers_recorded_key() {
+        let mut headers = HashMap::new();
+        headers.insert("A2A-Version".to_owned(), "1.1".to_owned());
+        assert_eq!(
+            protocol_version_from_headers(Some(&headers)),
+            ProtocolVersion::V1_1
+        );
+        record_protocol_version(&mut headers, ProtocolVersion::V1_0);
+        assert_eq!(
+            protocol_version_from_headers(Some(&headers)),
+            ProtocolVersion::V1_0
+        );
+        assert_eq!(protocol_version_from_headers(None), ProtocolVersion::V1_0);
     }
 }

@@ -213,7 +213,8 @@ pub use call_context::{
 pub use dispatch::axum_adapter::{A2aRouter, RestRouter};
 pub use dispatch::{
     A2A_VERSION_METADATA_KEY, AdminControlPlane, AdminDispatcher, CombinedDispatcher, CorsConfig,
-    DispatchConfig, JsonRpcDispatcher, RestDispatcher, validate_version_metadata,
+    DispatchConfig, JsonRpcDispatcher, RestDispatcher, negotiate_version_metadata,
+    validate_version_metadata,
 };
 #[cfg(feature = "grpc")]
 pub use dispatch::{GrpcConfig, GrpcDispatcher};
@@ -272,7 +273,7 @@ pub use push::{PostgresPushConfigStore, TenantAwarePostgresPushConfigStore};
 pub use store::{PgMigration, PgMigrationRunner, PostgresTaskStore, TenantAwarePostgresTaskStore};
 pub use streaming::{
     EventQueueManager, EventQueueReader, EventQueueWriter, InMemoryQueueReader,
-    InMemoryQueueWriter, StreamEvent,
+    InMemoryQueueWriter, StreamEvent, Subscriber,
 };
 pub use tenant_config::{PerTenantConfig, TenantLimits};
 pub use tenant_resolver::{

@@ -373,6 +373,12 @@ fn nothing_is_sent_when_off_or_without_per_request_headers() {
     let custom = Peer::new("CUSTOM", "ws://a:1", None);
     let (headers, _) = with_otel(|| propagated(&custom, true));
     assert!(headers.is_empty(), "{headers:?}");
+    let ws = Peer::custom(Some("jsonrpc"), Some("ws://a:1"), None).with_trace_propagation(true);
+    assert!(!ws.carries_headers);
+    let (headers, sc) = with_otel(|| propagated(&ws, true));
+    let sent = traceparent(&headers);
+    assert_eq!(sent.trace_id(), sc.trace_id().to_string());
+    assert_eq!(sent.span_id(), sc.span_id().to_string());
 }
 
 /// A `CurrentTrace` scope is the call's parent when no recorded span is

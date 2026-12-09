@@ -27,6 +27,10 @@ use super::query::{build_query_string, encode_query_value};
 use super::routing::{HttpMethod, Route, route_for};
 
 impl Transport for RestTransport {
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,

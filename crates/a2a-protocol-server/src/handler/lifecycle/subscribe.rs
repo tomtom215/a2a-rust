@@ -698,7 +698,8 @@ impl RequestHandler {
 
                     // Bounded, per task and in all (audit H5): refused, retryably,
                     // before the stream is built.
-                    let slot = self.subscriber_slot(&task_id)?;
+                    let version = call_ctx.protocol_version();
+                    let slot = self.subscriber_slot(&task_id, version)?;
 
                     // SPEC: The first event in a SubscribeToTask stream MUST be a Task
                     // snapshot representing the current state (Go #231, JS #323).
@@ -706,7 +707,7 @@ impl RequestHandler {
                     // last frame it saw, and resumes from exactly there.
                     self.subscription(&task_id, task, |_| {}, last_event_id(headers))
                         .await
-                        .map(|reader| reader.with_subscriber(slot))
+                        .map(|reader| reader.with_subscriber(slot).with_protocol_version(version))
                 }
                 .await;
                 call.finish(result).await

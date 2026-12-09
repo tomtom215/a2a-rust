@@ -120,7 +120,9 @@ fn unrecognized_raw_params<'a>(
             while let Some((key, _)) =
                 map.next_entry::<std::borrow::Cow<'de, str>, serde::de::IgnoredAny>()?
             {
-                if self.accepted.binary_search(&key.as_ref()).is_err() {
+                if key.as_ref() != a2a_protocol_types::trace_context::metadata::JSONRPC_META_KEY
+                    && self.accepted.binary_search(&key.as_ref()).is_err()
+                {
                     self.out.push(key);
                 }
             }

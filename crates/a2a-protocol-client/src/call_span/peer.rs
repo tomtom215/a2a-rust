@@ -16,16 +16,20 @@ pub struct Peer {
     pub(crate) port: Option<u16>,
     /// Name, description and version, from the card.
     pub(crate) agent: Option<Arc<(String, String, String)>>,
-    /// Whether the transport carries per-request headers, so a
-    /// `traceparent` set for one call reaches the agent with that call.
+    /// Whether the transport carries per-request HTTP/gRPC headers (such as
+    /// W3C `baggage`) to the agent with each call.
     #[cfg_attr(not(feature = "otel"), allow(dead_code))]
     pub(crate) carries_headers: bool,
+    /// Whether the transport propagates per-request W3C Trace Context
+    /// (`traceparent` / `tracestate`), either via per-request headers or
+    /// in-band JSON-RPC metadata (such as WebSocket `params._meta`).
+    #[cfg_attr(not(feature = "otel"), allow(dead_code))]
+    pub(crate) carries_trace_context: bool,
 }
 
 impl Peer {
     /// The peer of a client given a transport of its own: the system and the
-    /// URL the transport names, and the agent from the card, if any. No
-    /// `traceparent` is set, since such a transport may carry no headers.
+    /// URL the transport names, and the agent from the card, if any.
     pub(crate) fn custom(
         system: Option<&'static str>,
         url: Option<&str>,
@@ -38,7 +42,16 @@ impl Peer {
             port,
             agent,
             carries_headers: false,
+            carries_trace_context: false,
         }
+    }
+
+    /// Marks whether this peer's transport propagates per-request W3C Trace
+    /// Context (`traceparent` / `tracestate`).
+    #[must_use]
+    pub(crate) const fn with_trace_propagation(mut self, propagates: bool) -> Self {
+        self.carries_trace_context = propagates;
+        self
     }
 
     /// The peer of a client this crate built a transport for.
@@ -60,6 +73,7 @@ impl Peer {
             port,
             agent,
             carries_headers: system.is_some(),
+            carries_trace_context: system.is_some(),
         }
     }
 }

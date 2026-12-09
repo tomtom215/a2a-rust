@@ -26,6 +26,7 @@
 //! | [`push`] | [`push::TaskPushNotificationConfig`] |
 //! | [`extensions`] | [`extensions::AgentExtension`], [`extensions::AgentCardSignature`] |
 //! | [`responses`] | [`responses::SendMessageResponse`], [`responses::TaskListResponse`] |
+//! | [`version`] | [`version::ProtocolVersion`], [`version::ParseProtocolVersionError`] |
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
@@ -138,6 +139,7 @@ pub mod serde_helpers;
 pub mod signing;
 pub mod task;
 pub mod trace_context;
+pub mod version;
 mod wire_builders;
 mod wire_builders_requests;
 mod wire_builders_security;
@@ -176,6 +178,7 @@ pub use security::{
 };
 pub use serde_helpers::{SerBuffer, deser_from_slice, deser_from_str};
 pub use task::{ContextId, Task, TaskId, TaskState, TaskStatus, TaskVersion};
+pub use version::{ParseProtocolVersionError, ProtocolVersion};
 
 // ── Utilities ─────────────────────────────────────────────────────────────
 

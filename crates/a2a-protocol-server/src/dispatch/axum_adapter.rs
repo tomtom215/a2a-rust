@@ -493,6 +493,12 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for CallHeaders {
     ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
         let mut headers = super::header_fields(&parts.headers);
         headers.insert(":path".to_owned(), parts.uri.path().to_owned());
+        if let Some(&version) = parts
+            .extensions
+            .get::<a2a_protocol_types::ProtocolVersion>()
+        {
+            super::record_protocol_version(&mut headers, version);
+        }
         let peer = super::peer_of(&parts.extensions).or_else(|| {
             parts
                 .extensions

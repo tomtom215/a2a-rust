@@ -185,6 +185,7 @@ impl ClientBuilder {
 
         let custom = self.transport_override.as_ref().map(|t| {
             crate::call_span::Peer::custom(t.rpc_system(), t.server_url(), self.agent.clone())
+                .with_trace_propagation(t.propagates_trace_context())
         });
         let transport: Box<dyn Transport> = if let Some(t) = self.transport_override.take() {
             t
@@ -418,6 +419,7 @@ impl ClientBuilder {
 
         let peer = if let Some(t) = &self.transport_override {
             crate::call_span::Peer::custom(t.rpc_system(), t.server_url(), self.agent.clone())
+                .with_trace_propagation(t.propagates_trace_context())
         } else {
             crate::call_span::Peer::new("GRPC", &self.endpoint, self.agent.clone())
         };

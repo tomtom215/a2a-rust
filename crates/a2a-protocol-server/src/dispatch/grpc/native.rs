@@ -110,6 +110,7 @@ fn reader_to_native_stream(
 ) -> NativeStream {
     use crate::streaming::EventQueueReader;
     let (tx, rx) = mpsc::channel(capacity);
+    let subscriber = crate::streaming::subscribers::Subscriber::new(reader.protocol_version(), tx);
     tokio::spawn(crate::rpc_span::spanning_stream(async move {
         loop {
             // Also watch for the client going away: a send is the only other
@@ -119,19 +120,24 @@ fn reader_to_native_stream(
             // Safe to drop `read()` here: it is cancel-safe (N25).
             let next = tokio::select! {
                 biased;
-                () = tx.closed() => break StreamOutcome::Abandoned,
+                () = subscriber.tx.closed() => break StreamOutcome::Abandoned,
                 next = reader.read() => next,
             };
             let (status, failed) = match next {
-                Some(Ok(event)) => match apb::StreamResponse::try_from(event.event) {
-                    Ok(item) => {
-                        if tx.send(Ok(item)).await.is_err() {
-                            break StreamOutcome::Abandoned;
-                        }
+                Some(Ok(event)) => {
+                    if !subscriber.accepts(&event.event) {
                         continue;
                     }
-                    Err(e) => (bad_response(e), None),
-                },
+                    match apb::StreamResponse::try_from(event.event) {
+                        Ok(item) => {
+                            if subscriber.tx.send(Ok(item)).await.is_err() {
+                                break StreamOutcome::Abandoned;
+                            }
+                            continue;
+                        }
+                        Err(e) => (bad_response(e), None),
+                    }
+                }
                 // The error as a unary call answers it, `streamLagged`
                 // marker included (§5.1); it was a bare internal error.
                 Some(Err(e)) => (
@@ -141,7 +147,7 @@ fn reader_to_native_stream(
                 None => break StreamOutcome::Completed,
             };
             let failed = failed.unwrap_or_else(|| A2aError::internal(status.message()));
-            let _ = tx.send(Err(status)).await;
+            let _ = subscriber.tx.send(Err(status)).await;
             break StreamOutcome::Failed(failed);
         }
     }));
@@ -171,14 +177,19 @@ impl A2aServiceImpl {
         }
     }
 
-    /// Attaches response metadata shared by every gRPC RPC: activated
-    /// `a2a-extensions` (spec §4.6) and, when load reporting is enabled,
-    /// `endpoint-load-metrics` (ADR 0046).
+    /// Attaches response metadata shared by every gRPC RPC: negotiated
+    /// `a2a-version` (`F-019`), activated `a2a-extensions` (spec §4.6), and,
+    /// when load reporting is enabled, `endpoint-load-metrics` (ADR 0046).
     fn attach_response_metadata(
         &self,
         headers: &std::collections::HashMap<String, String>,
         meta: &mut tonic::metadata::MetadataMap,
     ) {
+        let version = crate::dispatch::protocol_version_from_headers(Some(headers));
+        meta.insert(
+            tonic::metadata::MetadataKey::from_static(crate::dispatch::A2A_VERSION_METADATA_KEY),
+            tonic::metadata::MetadataValue::from_static(version.as_str()),
+        );
         if let Some(hval) = self
             .handler
             .activated_extensions_header_value(headers.get("a2a-extensions").map(String::as_str))

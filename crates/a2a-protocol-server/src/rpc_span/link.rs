@@ -31,7 +31,6 @@ impl ServerSpan {
         not(feature = "otel"),
         allow(unused_variables, clippy::missing_const_for_fn)
     )]
-    #[cfg_attr(not(feature = "websocket"), allow(dead_code))]
     pub fn with_link(
         self,
         handler: &dyn Served,

@@ -40,21 +40,43 @@ pub(super) fn validated_metadata(
     metadata: &tonic::metadata::MetadataMap,
     require_version: bool,
 ) -> Result<HashMap<String, String>, Status> {
-    let headers = extract_metadata(metadata);
-    crate::dispatch::validate_version_metadata(&headers, require_version)
+    validated_metadata_for(
+        metadata,
+        require_version,
+        crate::dispatch::DEFAULT_SUPPORTED_VERSIONS,
+    )
+}
+
+/// Extracts gRPC metadata into headers, validates `a2a-version` against
+/// `supported`, and stamps the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+/// into the headers map (`F-019`).
+#[allow(clippy::result_large_err)]
+pub(super) fn validated_metadata_for(
+    metadata: &tonic::metadata::MetadataMap,
+    require_version: bool,
+    supported: &[a2a_protocol_types::ProtocolVersion],
+) -> Result<HashMap<String, String>, Status> {
+    let mut headers = extract_metadata(metadata);
+    let version = crate::dispatch::negotiate_version_metadata(&headers, require_version, supported)
         .map_err(|e| server_error_to_status(&ServerError::Protocol(e)))?;
+    crate::dispatch::record_protocol_version(&mut headers, version);
     Ok(headers)
 }
 
-/// [`validated_metadata`] for a request, with the address of the connection
+/// [`validated_metadata_for`] for a request, with the address of the connection
 /// it arrived on recorded as [`CallContext::peer_addr`](crate::CallContext::peer_addr)
 /// reads it, when tonic knows it.
 #[allow(clippy::result_large_err)]
 pub(super) fn request_headers<T>(
     request: &tonic::Request<T>,
     require_version: bool,
+    supported: &[a2a_protocol_types::ProtocolVersion],
 ) -> Result<HashMap<String, String>, Status> {
-    let mut headers = validated_metadata(request.metadata(), require_version)?;
+    let mut headers = if supported == crate::dispatch::DEFAULT_SUPPORTED_VERSIONS {
+        validated_metadata(request.metadata(), require_version)?
+    } else {
+        validated_metadata_for(request.metadata(), require_version, supported)?
+    };
     crate::dispatch::record_peer_addr(&mut headers, request.remote_addr());
     // The client's mutual-TLS certificate, the leaf of its chain, when the
     // listener serves TLS and the client presented one.

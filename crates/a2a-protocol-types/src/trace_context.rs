@@ -48,6 +48,7 @@
 //! ```
 
 pub mod baggage;
+pub mod metadata;
 use std::fmt;
 
 /// The inbound/outbound header carrying the trace identity.
@@ -195,15 +196,10 @@ fn truncate_tracestate(members: &mut Vec<&str>) {
             .iter()
             .rposition(|m| m.len() > MAX_TRACESTATE_MEMBER_LEN)
             .or_else(|| members.len().checked_sub(1));
-        match victim {
-            Some(i) => {
-                members.remove(i);
-            }
-            // Unreachable: an empty list satisfies both bounds. Written as a
-            // `break` rather than an index so the loop cannot spin or panic
-            // whatever the constants are set to.
-            None => break,
-        }
+        let Some(i) = victim else {
+            break;
+        };
+        members.remove(i);
     }
 }
 

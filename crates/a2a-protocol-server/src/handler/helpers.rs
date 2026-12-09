@@ -77,7 +77,8 @@ pub(super) fn build_call_context(
     headers: Option<&HashMap<String, String>>,
     inbound_trace_policy: InboundTracePolicy,
 ) -> CallContext {
-    let mut ctx = CallContext::new(method);
+    let version = crate::dispatch::protocol_version_from_headers(headers);
+    let mut ctx = CallContext::new(method).with_protocol_version(version);
     if let Some(h) = headers {
         // Spec §14.2.2: the A2A-Extensions header carries a comma-separated
         // list of extension URIs the client opts into for this request.

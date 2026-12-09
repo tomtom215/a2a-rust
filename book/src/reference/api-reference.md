@@ -64,7 +64,8 @@ are rustdoc's job.
 | `signing` | Agent card signing and verification (spec §8.4) (`signing` feature) |
 | `steering` | The steering extension: `declare` marks a message as a message to a running task, `Receipt` and `Delivery` say where the server put it (ADR 0036) |
 | `task` | Task types for the A2A protocol |
-| `trace_context` | W3C `traceparent` / `tracestate`: parse, validate, derive a child |
+| `trace_context` | W3C `traceparent` / `tracestate`: parse, validate, derive a child, and in-band JSON-RPC `trace_context::metadata` helpers |
+| `version` | Strictly parsed A2A protocol version (`ProtocolVersion`, `ParseProtocolVersionError`) |
 
 ### Protocol Constants
 
@@ -87,6 +88,8 @@ are rustdoc's job.
 | `TaskStatus` | State + optional message + timestamp |
 | `TaskVersion` | Monotonically increasing version number |
 | `ContextId` | Conversation context identifier |
+| `ProtocolVersion` | Strictly parsed A2A `Major.Minor` protocol version (`V1_0`, future `V1_1`) |
+| `ParseProtocolVersionError` | Error returned when parsing an unrecognized or malformed `A2A-Version` string |
 
 ### Messages
 
@@ -475,6 +478,7 @@ are rustdoc's job.
 | `DispatchConfig` | Configuration for dispatch-layer limits shared by both JSON-RPC and REST dispatchers; `with_base_path` names a reverse proxy's path prefix |
 | `GrpcConfig` | Configuration for the gRPC dispatcher (`grpc` feature) |
 | `validate_version_metadata(metadata, required)` | Validates the A2A version carried in a binding's request metadata |
+| `negotiate_version_metadata(metadata, required, supported)` | Validates and parses the A2A version carried in a binding's request metadata against a set of `ProtocolVersion` values |
 
 ### Executor Helpers
 
@@ -583,6 +587,7 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `InMemoryQueueWriter` | struct | Bounded-channel `EventQueueWriter` implementation |
 | `InMemoryQueueReader` | struct | Bounded-channel `EventQueueReader` implementation |
 | `StreamEvent` | struct | One queued event and its position in the task's event log (the SSE `id:`) |
+| `Subscriber` | struct | Version-tagged stream subscriber pairing a negotiated `ProtocolVersion` with its delivery channel |
 
 ### Configuration
 

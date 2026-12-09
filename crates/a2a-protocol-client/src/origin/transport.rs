@@ -164,4 +164,8 @@ impl Transport for OriginTransport {
     fn server_url(&self) -> Option<&str> {
         self.inner.server_url()
     }
+
+    fn propagates_trace_context(&self) -> bool {
+        self.inner.propagates_trace_context()
+    }
 }

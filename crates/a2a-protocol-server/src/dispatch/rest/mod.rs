@@ -229,14 +229,18 @@ impl RestDispatcher {
         // produce the real VersionNotSupportedError (with its ErrorInfo
         // detail), not an anonymous 400.
         let version_value = super::requested_version(req.headers(), req.uri());
-        if let Err(err) = super::validate_version_header(
+        let protocol_version = match super::negotiate_version_header(
             version_value.as_deref(),
             self.config.require_version_header,
+            &self.config.supported_versions,
         ) {
-            return refused(server_error_to_response(
-                &crate::error::ServerError::Protocol(err),
-            ));
-        }
+            Ok(version) => version,
+            Err(err) => {
+                return refused(server_error_to_response(
+                    &crate::error::ServerError::Protocol(err),
+                ));
+            }
+        };
 
         // Strip the optional tenant prefix — `/{tenant}/...` from the proto's
         // `additional_bindings`, or this SDK's explicit `/tenants/{tenant}/`.
@@ -255,6 +259,7 @@ impl RestDispatcher {
         // this name, so a client cannot supply it (the WebSocket dispatcher
         // inserts it the same way).
         headers.insert(":path".to_owned(), path.clone());
+        super::record_protocol_version(&mut headers, protocol_version);
         super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
         super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
@@ -265,6 +270,7 @@ impl RestDispatcher {
         let mut resp =
             Box::pin(self.dispatch_rest(req, method.as_str(), rest_path, &query, tenant, &headers))
                 .await;
+        super::stamp_response_version(resp.headers_mut(), protocol_version);
         // Echo the activated extension set (requested ∩ card-declared) so
         // clients see which requested extensions the agent honored
         // (official-SDK convention).

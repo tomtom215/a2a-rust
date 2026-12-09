@@ -9,6 +9,7 @@
 //! them to the appropriate [`RequestHandler`] method, and serializes the
 //! response (or streams SSE for streaming methods).
 
+mod batch_trace;
 mod front;
 mod notification;
 mod params;
@@ -148,25 +149,26 @@ impl JsonRpcDispatcher {
         // An unsupported media type is -32005 (§5.4), not -32700: the body
         // was never parsed.
         let version_value = super::requested_version(req.headers(), req.uri());
+        let negotiated = super::negotiate_version_header(
+            version_value.as_deref(),
+            self.config.require_version_header,
+            &self.config.supported_versions,
+        );
         let refused = super::unsupported_content_type(req.headers())
-            .or_else(|| {
-                super::validate_version_header(
-                    version_value.as_deref(),
-                    self.config.require_version_header,
-                )
-                .err()
-            })
+            .or_else(|| negotiated.as_ref().err().cloned())
             .map(ServerError::Protocol);
 
         if let Some(ref err) = refused {
             return self.refuse_headers(started, req, err).await;
         }
+        let protocol_version = negotiated.unwrap_or_default();
 
         // Extract HTTP headers BEFORE consuming the body.
         let mut headers = super::header_fields(req.headers());
         // What `PathSegmentTenantResolver` reads; a real header cannot carry
         // this name, so a client cannot supply it.
         headers.insert(":path".to_owned(), req.uri().path().to_owned());
+        super::record_protocol_version(&mut headers, protocol_version);
         super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
         super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
@@ -179,7 +181,11 @@ impl JsonRpcDispatcher {
         .await
         {
             Ok(bytes) => bytes,
-            Err(msg) => return self.refuse_unparsed(started, &msg),
+            Err(msg) => {
+                let mut resp = self.refuse_unparsed(started, &msg);
+                super::stamp_response_version(resp.headers_mut(), protocol_version);
+                return resp;
+            }
         };
 
         // JSON-RPC 2.0 §6.3: detect batch (array) vs single (object) request.
@@ -190,18 +196,16 @@ impl JsonRpcDispatcher {
         // to `serde_json::Value` to classify ParseError (-32700) vs InvalidRequest
         // (-32600) with verbatim messages.
         let first = body_bytes.iter().find(|b| !b.is_ascii_whitespace());
-        if first != Some(&b'[')
+        let mut resp = if first != Some(&b'[')
             && let Ok(rpc_req) = serde_json::from_slice::<RawJsonRpcRequest<'_>>(&body_bytes)
         {
-            return self.dispatch_single_request_http(&rpc_req, &headers).await;
-        }
-        if first == Some(&b'[')
+            self.dispatch_single_request_http(&rpc_req, &headers).await
+        } else if first == Some(&b'[')
             && let Ok(raw_items) =
                 serde_json::from_slice::<Vec<&serde_json::value::RawValue>>(&body_bytes)
         {
-            return self.dispatch_batch(started, &raw_items, &headers).await;
-        }
-        if let Err(e) = serde_json::from_slice::<serde_json::Value>(&body_bytes) {
+            self.dispatch_batch(started, &raw_items, &headers).await
+        } else if let Err(e) = serde_json::from_slice::<serde_json::Value>(&body_bytes) {
             self.refuse_unparsed(started, &e.to_string())
         } else {
             // Valid JSON, not a Request object (nor a valid batch array).
@@ -209,7 +213,9 @@ impl JsonRpcDispatcher {
                 .err()
                 .map_or_else(|| "invalid JSON-RPC request".to_owned(), |e| e.to_string());
             self.refuse_invalid(started, &err)
-        }
+        };
+        super::stamp_response_version(resp.headers_mut(), protocol_version);
+        resp
     }
 
     /// Dispatches a JSON-RPC 2.0 batch array without materializing intermediate
@@ -254,11 +260,12 @@ impl JsonRpcDispatcher {
                     continue;
                 }
             };
+            let item_headers = batch_trace::overlay_item_trace(headers, rpc_req.params);
             if rpc_req.id.is_absent() {
-                self.notify(&rpc_req, headers).await;
+                self.notify(&rpc_req, &item_headers).await;
                 continue;
             }
-            let resp_body = self.dispatch_single_request(&rpc_req, headers).await;
+            let resp_body = self.dispatch_single_request(&rpc_req, &item_headers).await;
             total_bytes = total_bytes.saturating_add(resp_body.len() + 1);
             responses.push(resp_body);
         }
@@ -283,12 +290,7 @@ impl JsonRpcDispatcher {
         rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> crate::rpc_span::ServerSpan {
-        crate::rpc_span::ServerSpan::open_jsonrpc_parts(
-            &*self.handler,
-            &rpc_req.method,
-            &rpc_req.id,
-            Some(headers),
-        )
+        batch_trace::open_span(&self.handler, rpc_req, headers)
     }
 
     /// Dispatches a single JSON-RPC request and returns an HTTP response.

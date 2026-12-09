@@ -183,7 +183,8 @@ impl ServerSpan {
                 } else {
                     qualified
                 };
-                let span = call_span(name, system, qualified);
+                let version = crate::dispatch::protocol_version_from_headers(headers);
+                let span = a2a::call_span(name, system, qualified, version);
                 a2a::record_agent(&span, handler.agent_card());
                 if let Some(headers) = headers {
                     address::record(&span, headers);
@@ -424,42 +425,6 @@ impl std::fmt::Debug for ServerSpan {
             .field("method", &self.method)
             .finish_non_exhaustive()
     }
-}
-
-/// The `SERVER` span for one call, every field declared up front: `tracing`
-/// records only fields a span declared when it opened.
-#[cfg(feature = "tracing")]
-fn call_span(name: &str, system: RpcSystem, qualified: &'static str) -> tracing::Span {
-    tracing::info_span!(
-        target: "a2a_protocol_server::rpc",
-        "a2a.rpc",
-        otel.name = name,
-        otel.kind = "server",
-        otel.status_code = tracing::field::Empty,
-        rpc.system.name = system.name(),
-        rpc.method = qualified,
-        rpc.method_original = tracing::field::Empty,
-        rpc.status_code = tracing::field::Empty,
-        jsonrpc.protocol.version = tracing::field::Empty,
-        jsonrpc.request.id = tracing::field::Empty,
-        error.type = tracing::field::Empty,
-        http.request.method = tracing::field::Empty,
-        http.route = tracing::field::Empty,
-        server.address = tracing::field::Empty,
-        server.port = tracing::field::Empty,
-        network.peer.address = tracing::field::Empty,
-        network.peer.port = tracing::field::Empty,
-        a2a.method.name = a2a::method_name(qualified),
-        a2a.protocol.version = a2a_protocol_types::A2A_VERSION,
-        a2a.tenant = tracing::field::Empty,
-        a2a.message.id = tracing::field::Empty,
-        a2a.task.id = tracing::field::Empty,
-        a2a.task.state = tracing::field::Empty,
-        gen_ai.conversation.id = tracing::field::Empty,
-        gen_ai.agent.name = tracing::field::Empty,
-        gen_ai.agent.description = tracing::field::Empty,
-        gen_ai.agent.version = tracing::field::Empty,
-    )
 }
 
 /// The wire status of a call that returned `Err`, `None` for `Ok`.

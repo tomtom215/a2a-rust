@@ -129,10 +129,9 @@ impl CurrentTrace {
 /// which **appends** rather than replaces — so the peer would receive two
 /// `traceparent` fields and pick whichever its own parser happened to.
 ///
-/// One transport is outside its reach, and says so in its own module docs:
-/// `WebSocketTransport` (behind the `websocket` feature) cannot carry a
-/// per-request header at all, so nothing this interceptor writes reaches the
-/// wire on an established WebSocket connection.
+/// On `WebSocketTransport` (behind the `websocket` feature), per-request
+/// `traceparent` and `tracestate` written by this interceptor are propagated
+/// in-band inside each JSON-RPC frame's `params._meta` object (`F-027`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TracePropagationInterceptor;
 

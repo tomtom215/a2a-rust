@@ -532,6 +532,10 @@ impl JsonRpcTransport {
 }
 
 impl Transport for JsonRpcTransport {
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,

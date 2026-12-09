@@ -1015,6 +1015,11 @@ impl Transport for GrpcTransport {
         Some(&self.inner.endpoint)
     }
 
+    /// Propagates per-request W3C trace context as gRPC metadata.
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,

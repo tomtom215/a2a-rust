@@ -368,6 +368,19 @@ impl RequestContext {
             .map_or(&[] as &[String], CallContext::extensions)
     }
 
+    /// The strictly parsed [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+    /// negotiated for this call (`F-019`).
+    ///
+    /// Defaults to [`ProtocolVersion::V1_0`](a2a_protocol_types::ProtocolVersion::V1_0)
+    /// when the executor is invoked directly without a [`CallContext`].
+    #[must_use]
+    pub fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.call_context.as_ref().map_or(
+            a2a_protocol_types::ProtocolVersion::V1_0,
+            CallContext::protocol_version,
+        )
+    }
+
     /// The W3C trace this execution belongs to, when the caller sent a
     /// `traceparent`.
     ///

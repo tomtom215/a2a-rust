@@ -442,6 +442,17 @@ pub trait Transport: Send + Sync + 'static {
     fn server_url(&self) -> Option<&str> {
         None
     }
+
+    /// Whether this transport delivers per-request W3C Trace Context
+    /// (`traceparent` / `tracestate`) from `extra_headers` to the peer —
+    /// either via HTTP/gRPC metadata or in-band (such as WebSocket
+    /// `params._meta`, `F-027`).
+    ///
+    /// Defaults to `false` so custom transports that ignore `extra_headers`
+    /// are not given unused trace headers from client OpenTelemetry spans.
+    fn propagates_trace_context(&self) -> bool {
+        false
+    }
 }
 
 /// The refusal of a transport that cannot put parameters in a query string.

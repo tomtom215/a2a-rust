@@ -196,6 +196,12 @@ impl RequestHandler {
             // Committed: an error from here on follows work, and carries no
             // proof of a refusal before it (R-012).
             .map_err(crate::error::ServerError::after_acceptance)?;
+            let response = match response {
+                SendMessageResult::Stream(reader) => SendMessageResult::Stream(
+                    reader.with_protocol_version(call_ctx.protocol_version()),
+                ),
+                other @ SendMessageResult::Response(_) => other,
+            };
             Ok(response)
         }
         .await;
