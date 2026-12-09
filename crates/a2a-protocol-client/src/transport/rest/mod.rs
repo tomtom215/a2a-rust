@@ -74,6 +74,7 @@ pub(super) struct Inner {
     pub(super) stream_connect_timeout: Duration,
     pub(super) max_response_size: usize,
     pub(super) subscribe_method: SubscribeMethod,
+    pub(super) load_origin: Option<Arc<crate::origin::OriginState>>,
 }
 
 /// The one place a REST base URL is validated and normalised, for every way a
@@ -176,6 +177,7 @@ impl RestTransport {
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 subscribe_method: SubscribeMethod::default(),
+                load_origin: None,
             }),
         })
     }
@@ -198,6 +200,22 @@ impl RestTransport {
     pub fn with_max_response_size(mut self, max_bytes: usize) -> Self {
         Arc::make_mut(&mut self.inner).max_response_size = max_bytes;
         self
+    }
+
+    /// Feeds observed server `endpoint-load-metrics` headers into `origin`
+    /// for load-aware EWMA P2C routing (`F-016`).
+    pub(crate) fn with_load_origin(
+        mut self,
+        origin: Option<Arc<crate::origin::OriginState>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.inner).load_origin = origin;
+        self
+    }
+
+    pub(super) fn record_load(&self, headers: &hyper::HeaderMap) {
+        if let Some(origin) = &self.inner.load_origin {
+            origin.record_http_load(headers);
+        }
     }
 
     /// Returns the base URL this transport targets.

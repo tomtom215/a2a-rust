@@ -10,11 +10,11 @@ use a2a_protocol_types::error::A2aResult;
 use sqlx::sqlite::SqlitePool;
 
 use super::sql::{
-    GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_DEADLINES_SQL, NEXT_GENERATION_SQL,
-    RELEASE_FENCED_SQL, RENEW_GROUP_SQL, SWEEP_GROUPS_SQL, UPSERT_GROUP_SQL,
+    GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_DEADLINES_SQL, LIST_LEASES_SQL,
+    NEXT_GENERATION_SQL, RELEASE_FENCED_SQL, RENEW_GROUP_SQL, SWEEP_GROUPS_SQL, UPSERT_GROUP_SQL,
 };
 use super::{SqliteLeaseStore, failed};
-use crate::store::lease::{LapsedLeases, deadline_lapsed, now_unix_ms};
+use crate::store::lease::{LapsedLeases, LeaseInfo, deadline_lapsed, now_unix_ms};
 
 /// Idempotently adds the `group_id` column to a pre-existing `a2a_leases` table.
 pub(super) async fn add_group_id(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -168,5 +168,37 @@ impl SqliteLeaseStore {
             .await
             .map_err(|e| failed("sweep groups", &e))?;
         Ok(())
+    }
+
+    pub(super) async fn list_leases_impl(
+        &self,
+        tenant: Option<&str>,
+        limit: usize,
+    ) -> A2aResult<Vec<LeaseInfo>> {
+        type Row = (String, String, i64, i64, i64, Option<String>, bool);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<Row> = sqlx::query_as(LIST_LEASES_SQL)
+            .bind(tenant)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| failed("list leases", &e))?;
+        let now = now_unix_ms();
+        Ok(rows
+            .into_iter()
+            .map(
+                |(tenant, task_id, ttl_ms, deadline_ms, generation, group_id, expired)| LeaseInfo {
+                    tenant,
+                    task_id,
+                    ttl_ms,
+                    deadline_ms,
+                    generation: u64::try_from(generation).unwrap_or(0),
+                    group_id,
+                    lapsed: expired || deadline_lapsed(deadline_ms, now),
+                },
+            )
+            .collect())
     }
 }

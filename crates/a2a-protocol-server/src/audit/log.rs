@@ -78,9 +78,9 @@ pub struct AuditLog {
     locks: ChainLocks,
     runs: StdMutex<Runs>,
     failures: AtomicU64,
+    pub(super) replica_id: Option<String>,
     /// Records a required log holds for a store that refused them.
     pub(super) outcomes: super::outcomes::Outcomes,
-    /// Protects what records say about people; see [`super::AuditPrivacy`].
     #[cfg(feature = "encryption")]
     pub(super) privacy: Option<Arc<super::AuditPrivacy>>,
 }
@@ -92,6 +92,7 @@ impl std::fmt::Debug for AuditLog {
             .field("retired", &self.retired)
             .field("checkpoint_every", &self.checkpoint_every)
             .field("require_record", &self.require_record)
+            .field("replica_id", &self.replica_id)
             .field("failures", &self.failures.load(Ordering::Relaxed))
             .field("pending_outcomes", &self.pending_outcomes())
             .finish_non_exhaustive()
@@ -111,6 +112,7 @@ impl AuditLog {
             locks: StdMutex::new(HashMap::new()),
             runs: StdMutex::new(Runs::default()),
             failures: AtomicU64::new(0),
+            replica_id: None,
             outcomes: super::outcomes::Outcomes::default(),
             #[cfg(feature = "encryption")]
             privacy: None,
@@ -128,11 +130,7 @@ impl AuditLog {
     }
 
     /// Makes the log *required*: a call whose admission cannot be recorded is
-    /// refused rather than served unrecorded.
-    ///
-    /// Off by default, because it turns an outage of the audit store into an
-    /// outage of the agent. Turn it on where serving an unrecorded call is
-    /// the worse failure.
+    /// refused rather than served unrecorded (off by default).
     #[must_use]
     pub const fn require_record(mut self, required: bool) -> Self {
         self.require_record = required;
@@ -146,8 +144,7 @@ impl AuditLog {
     }
 
     /// Whether what records say about people is sealed
-    /// ([`with_privacy`](Self::with_privacy), feature `encryption`). Always
-    /// `false` without the feature.
+    /// ([`with_privacy`](Self::with_privacy), feature `encryption`).
     #[must_use]
     pub const fn is_private(&self) -> bool {
         #[cfg(feature = "encryption")]
@@ -170,6 +167,10 @@ impl AuditLog {
     #[must_use]
     pub fn trusted_key(&self) -> Option<TrustedKey> {
         self.signer.as_ref().map(CheckpointSigner::public_key)
+    }
+
+    pub(super) const fn has_signer(&self) -> bool {
+        self.signer.is_some()
     }
 
     /// Also trusts `key` when verifying: the public key of a checkpoint
@@ -246,15 +247,14 @@ impl AuditLog {
     /// sealed.
     ///
     /// Cancellation: the chain lock is held across the store calls, and is
-    /// released if this future is dropped. A drop after the store accepted
-    /// the record but before this returned leaves the record stored and the
-    /// chain consistent; nothing is half-written by this function.
+    /// released if this future is dropped.
     ///
     /// # Errors
     ///
     /// Returns an error when the store fails, or when the record lost the
     /// race for a position eight times in a row.
-    pub async fn append(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
+    pub async fn append(&self, mut record: AuditRecord) -> A2aResult<AuditRecord> {
+        record.chain = self.stream_chain(&record.chain);
         let _guard = self.lock_chain(&record.chain).await;
         self.append_locked(record).await
     }
@@ -436,8 +436,7 @@ impl AuditLog {
         Ok(cp)
     }
 
-    /// Signs a checkpoint at the current head of `chain`, now. Call it before
-    /// exporting, and on shutdown, so the export's tail is covered.
+    /// Signs a checkpoint at the current head of `chain`, now.
     ///
     /// # Errors
     ///
@@ -449,13 +448,14 @@ impl AuditLog {
                 "no checkpoint signer is configured",
             ));
         }
-        let _guard = self.lock_chain(chain).await;
+        let chain = self.stream_chain(chain);
+        let _guard = self.lock_chain(&chain).await;
         let (seq, hash) = self
             .store
-            .head(chain)
+            .head(&chain)
             .await?
             .ok_or_else(|| A2aError::invalid_params(format!("chain {chain:?} is empty")))?;
-        self.sign_checkpoint("checkpoint", chain, seq, &hash).await
+        self.sign_checkpoint("checkpoint", &chain, seq, &hash).await
     }
 
     /// Every record of `chain`, in order.
@@ -477,18 +477,13 @@ impl AuditLog {
         Ok(out)
     }
 
-    /// Reads `chain` and its checkpoints back from the store and verifies
-    /// them, trusting this log's signing key and its
-    /// [retired](Self::with_retired_key) ones.
-    ///
-    /// This checks the store against itself and the key this process holds.
-    /// An auditor should verify an export with keys they hold, off this
-    /// machine: `a2a audit verify`.
+    /// Reads `chain` and its checkpoints back from the store and verifies them
+    /// against this log's signing key and retired keys.
     ///
     /// # Errors
     ///
-    /// Returns an error when the store fails; a broken chain is a report,
-    /// not an error.
+    /// Returns an error when the store fails; a broken chain is reported in
+    /// [`ChainReport::failure`], not as an error.
     pub async fn verify(&self, chain: &str) -> A2aResult<ChainReport> {
         let records = self.export(chain).await?;
         let checkpoints = self.store.checkpoints(chain).await?;

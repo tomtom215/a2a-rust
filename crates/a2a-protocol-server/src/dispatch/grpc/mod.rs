@@ -94,6 +94,7 @@ pub use dispatcher::{
     DEFAULT_GRPC_KEEPALIVE_INTERVAL, DEFAULT_GRPC_KEEPALIVE_TIMEOUT, GrpcDispatcher,
 };
 pub(crate) use helpers::grpc_status_name;
+pub(super) use helpers::{extract_metadata, server_error_to_status};
 pub use native::A2aServiceImpl;
 pub use pb::a2a_service_server::A2aServiceServer;
 /// The TLS types [`GrpcDispatcher::with_tls`] takes, re-exported so a server

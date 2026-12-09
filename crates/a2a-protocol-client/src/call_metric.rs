@@ -20,13 +20,74 @@
 //! `rpc.system.name` ([`Transport::rpc_system`](crate::transport::Transport::rpc_system))
 //! records nothing, since that attribute is required.
 
-use std::sync::{Arc, RwLock};
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Histogram, MeterProvider};
 
 use crate::call_span::{Peer, Status};
+
+/// Maximum distinct `server.address` values recorded on
+/// `rpc.client.call.duration` before overflow collapses to `_OTHER` (`F-027`).
+const MAX_SERVER_ADDRESSES: usize = 64;
+
+/// Maximum distinct `(server.address, server.port)` pairs recorded before
+/// `server.port` is omitted to prevent single-host ephemeral port fan-out.
+const MAX_SERVER_ENDPOINTS: usize = 64;
+
+/// Maximum byte length of a `server.address` label recorded verbatim; longer
+/// values collapse to `_OTHER`.
+const MAX_SERVER_ADDRESS_LEN: usize = 128;
+
+/// Process-wide `server.address` cardinality budget shared by every
+/// [`CallMetric::global`] client so ephemeral 10k+ pod fleets cannot explode
+/// metric series across separate client instances.
+static GLOBAL_ADDRESSES: LazyLock<Arc<BoundedAddresses>> =
+    LazyLock::new(|| Arc::new(BoundedAddresses::default()));
+
+#[derive(Default)]
+struct BoundedAddresses {
+    state: Mutex<AddressState>,
+}
+
+#[derive(Default)]
+struct AddressState {
+    addresses: HashSet<String>,
+    endpoints: HashSet<(String, u16)>,
+}
+
+impl BoundedAddresses {
+    /// Returns `(address_label, bounded_port)`. When `address` overflows the
+    /// cardinality or byte-length cap, returns `("_OTHER", None)`. When the
+    /// `(address, port)` pair overflows [`MAX_SERVER_ENDPOINTS`], `server.port`
+    /// is omitted so ephemeral ports on one host cannot explode cardinality.
+    fn record(&self, raw: &str, port: Option<u16>) -> (String, Option<u16>) {
+        if raw.len() > MAX_SERVER_ADDRESS_LEN {
+            return ("_OTHER".to_owned(), None);
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let addr_ok = state.addresses.contains(raw)
+            || (state.addresses.len() < MAX_SERVER_ADDRESSES
+                && state.addresses.insert(raw.to_owned()));
+        let keep_port = if addr_ok {
+            port.filter(|&p| {
+                state.endpoints.iter().any(|(h, ep)| h == raw && *ep == p)
+                    || (state.endpoints.len() < MAX_SERVER_ENDPOINTS
+                        && state.endpoints.insert((raw.to_owned(), p)))
+            })
+        } else {
+            None
+        };
+        drop(state);
+        if addr_ok {
+            (raw.to_owned(), keep_port)
+        } else {
+            ("_OTHER".to_owned(), None)
+        }
+    }
+}
 
 /// The conventions' advisory buckets for both call-duration histograms
 /// (`docs/rpc/rpc-metrics.md` at `55c98cf`): 0.1 ms to 100 s, as the
@@ -44,6 +105,7 @@ type Bound = (Arc<dyn MeterProvider + Send + Sync>, Histogram<f64>);
 #[derive(Clone)]
 pub struct CallMetric {
     bound: Arc<RwLock<Option<Bound>>>,
+    addresses: Arc<BoundedAddresses>,
     /// A histogram a test gave, recorded to instead of the global's.
     #[cfg(test)]
     fixed: Option<Histogram<f64>>,
@@ -71,17 +133,20 @@ impl CallMetric {
     pub(crate) fn global() -> Self {
         Self {
             bound: Arc::new(RwLock::new(None)),
+            addresses: Arc::clone(&GLOBAL_ADDRESSES),
             #[cfg(test)]
             fixed: None,
         }
     }
 
-    /// The histogram, from `meter`, for a test.
+    /// The histogram, from `meter`, for a test (with an isolated cardinality
+    /// budget so parallel tests do not contend on `GLOBAL_ADDRESSES`).
     #[cfg(test)]
     pub(crate) fn from_meter(meter: &opentelemetry::metrics::Meter) -> Self {
         Self {
+            bound: Arc::new(RwLock::new(None)),
+            addresses: Arc::new(BoundedAddresses::default()),
             fixed: Some(histogram(meter)),
-            ..Self::global()
         }
     }
 
@@ -128,8 +193,9 @@ impl CallMetric {
             attributes.push(KeyValue::new("error.type", error.clone()));
         }
         if let Some(address) = &peer.address {
-            attributes.push(KeyValue::new("server.address", address.clone()));
-            if let Some(port) = peer.port {
+            let (bounded, bounded_port) = self.addresses.record(address, peer.port);
+            attributes.push(KeyValue::new("server.address", bounded));
+            if let Some(port) = bounded_port {
                 attributes.push(KeyValue::new("server.port", i64::from(port)));
             }
         }
@@ -138,5 +204,7 @@ impl CallMetric {
     }
 }
 
+#[cfg(test)]
+mod cardinality_tests;
 #[cfg(test)]
 mod tests;

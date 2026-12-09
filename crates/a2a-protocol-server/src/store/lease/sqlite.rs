@@ -476,4 +476,12 @@ impl LeaseStore for SqliteLeaseStore {
     ) -> Fut<'a, ()> {
         Box::pin(async move { self.release_fenced_many_impl(releases).await })
     }
+
+    fn list_leases<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        limit: usize,
+    ) -> Fut<'a, Vec<super::LeaseInfo>> {
+        Box::pin(async move { self.list_leases_impl(tenant, limit).await })
+    }
 }

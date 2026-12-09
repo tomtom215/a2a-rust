@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::members::{Member, Members, Set, next_pick};
-use super::selection::choose;
+use super::selection::choose_with_seed;
 use super::{BalancePolicy, EndpointSource};
 use crate::error::ClientResult;
 use crate::origin::{CallGuard, transport as origin_calls};
@@ -33,6 +33,7 @@ pub struct BalancedTransport {
     hedge: Option<(Duration, Ledger)>,
     peer_honours_idempotency: bool,
     picks: AtomicU64,
+    p2c_seed: AtomicU64,
     warned_unhonoured_key: AtomicBool,
 }
 
@@ -51,6 +52,7 @@ impl BalancedTransport {
             hedge: policy.hedge.map(|h| (h.delay, Ledger::new(h.budget))),
             peer_honours_idempotency,
             picks: AtomicU64::new(0),
+            p2c_seed: AtomicU64::new(0),
             warned_unhonoured_key: AtomicBool::new(false),
         }
     }
@@ -61,12 +63,14 @@ impl BalancedTransport {
         set: &Set,
         exclude: Option<&Arc<Member>>,
     ) -> ClientResult<(Arc<Member>, CallGuard)> {
-        let choice = choose(
+        let seed = self.p2c_seed.fetch_add(1, Ordering::Relaxed);
+        let choice = choose_with_seed(
             set,
             exclude,
             self.max_ejected_percent,
             &self.name,
             Instant::now(),
+            seed,
         )?;
         let guard = choice.member.state.enter(choice.ticket)?;
         choice

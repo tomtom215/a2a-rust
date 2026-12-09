@@ -122,6 +122,7 @@ mod single_flight;
 #[cfg(test)]
 mod test_tracing;
 
+pub mod admin;
 pub mod auth;
 pub mod balance;
 pub mod builder;

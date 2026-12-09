@@ -75,6 +75,10 @@ pub mod persistence_operation {
     /// gap shows in the chain only as a missing record, so this is how it
     /// is noticed.
     pub const AUDIT_APPEND: &str = "audit_append";
+    /// Incrementing the shared rate-limit counter (`F-025`).
+    pub const RATE_LIMIT_STORE: &str = "rate_limit_store";
+    /// Acquiring a lease from the distributed quota backend (`F-025`).
+    pub const QUOTA_STORE: &str = "quota_store";
 }
 
 /// Error kinds passed to [`Metrics::on_persistence_error`](crate::metrics::Metrics::on_persistence_error) for
@@ -194,6 +198,10 @@ pub mod control {
         pub const EVENT_LOG: &str = "event_log";
         /// The halt store could not be read.
         pub const HALT_STORE: &str = "halt_store";
+        /// The shared rate-limit counter failed in fail-closed mode (`F-025`).
+        pub const RATE_LIMIT_STORE: &str = "rate_limit_store";
+        /// The distributed quota backend failed in fail-closed mode (`F-025`).
+        pub const QUOTA_STORE: &str = "quota_store";
     }
 
     /// Task lease events, as

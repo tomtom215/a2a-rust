@@ -26,6 +26,7 @@
 mod chain;
 mod checkpoint;
 mod record;
+mod sharded;
 #[cfg(test)]
 mod tests;
 
@@ -36,4 +37,9 @@ pub use checkpoint::{
 pub use record::{
     Actor, AuditRecord, MAX_SEQ, Outcome, SCHEMA, TraceRef, digest_bytes, digest_of, digest_value,
     kind,
+};
+pub use sharded::{
+    LogicalChainReport, MAX_REPLICA_ID_LEN, MERKLE_CHECKPOINT_KIND, REPLICA_CHAIN_SEPARATOR,
+    StreamHead, belongs_to_logical_chain, merkle_root, parse_replica_chain, replica_chain,
+    resolve_replica_chain, validate_replica_id, verify_logical_chains,
 };

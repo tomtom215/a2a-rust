@@ -31,7 +31,7 @@ mod tests;
 pub use clock::{deadline_lapsed, now_unix_ms};
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 use listing::lapsed_rows;
-pub use listing::{LapsedGrants, LapsedLease, LapsedLeases};
+pub use listing::{LapsedGrants, LapsedLease, LapsedLeases, LeaseInfo};
 pub use memory::InMemoryLeaseStore;
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresLeaseStore;
@@ -454,5 +454,20 @@ pub trait LeaseStore: Send + Sync + 'static {
             }
             Ok(())
         })
+    }
+
+    /// Lists up to `limit` leases for operator inspection (`GET /admin/v1/leases`),
+    /// optionally filtered to `tenant`, ordered by `(tenant, task_id)`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    #[mutants::skip]
+    fn list_leases<'a>(
+        &'a self,
+        _tenant: Option<&'a str>,
+        _limit: usize,
+    ) -> LeaseFut<'a, Vec<LeaseInfo>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }

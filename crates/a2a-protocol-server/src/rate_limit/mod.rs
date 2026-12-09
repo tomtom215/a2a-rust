@@ -149,13 +149,15 @@ use crate::interceptor::ServerInterceptor;
 mod config;
 mod forwarded;
 pub(crate) mod identity;
+mod quota;
 mod shared;
 mod trusted;
 mod unwind_safety;
 mod window;
 pub(crate) use config::untrusted_hops_warning;
-pub use config::{DEFAULT_MAX_BUCKETS, RateLimitConfig};
+pub use config::{DEFAULT_MAX_BUCKETS, RateLimitConfig, RateLimitFailureMode};
 pub use forwarded::ForwardedHeader;
+pub use quota::{InMemoryQuotaBackend, QuotaBackend, QuotaDecision, QuotaGuard, QuotaPermit};
 #[cfg(feature = "postgres")]
 pub use shared::PostgresRateLimitCounter;
 pub use shared::RateLimitCounter;
@@ -190,6 +192,9 @@ pub struct RateLimitInterceptor {
     /// Requests charged to the overflow bucket since this limiter was made;
     /// see [`overflowed`](Self::overflowed).
     overflowed: AtomicU64,
+    /// Shared counter errors observed since this limiter was made; see
+    /// [`shared_errors`](Self::shared_errors).
+    shared_errors: AtomicU64,
     /// The deployment-wide counter, when one is configured.
     ///
     /// `None` keeps the process-local map as the only authority, which is the
@@ -202,6 +207,9 @@ pub struct RateLimitInterceptor {
     /// `None` leaves the caller limit as the only one, which is what every
     /// caller before this had.
     tenant_config: Option<crate::tenant_config::PerTenantConfig>,
+    /// Optional metrics hook notified on shared counter outages and fail-closed
+    /// refusals (`F-025`).
+    metrics: Option<std::sync::Arc<dyn crate::metrics::Metrics>>,
 }
 
 /// Number of `check()` calls between stale-bucket cleanup sweeps.
@@ -254,8 +262,10 @@ impl RateLimitInterceptor {
             buckets: RwLock::new(HashMap::new()),
             shared: None,
             tenant_config: None,
+            metrics: None,
             check_count: AtomicU64::new(0),
             overflowed: AtomicU64::new(0),
+            shared_errors: AtomicU64::new(0),
         })
     }
 
@@ -267,6 +277,32 @@ impl RateLimitInterceptor {
     #[must_use]
     pub fn overflowed(&self) -> u64 {
         self.overflowed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How many times the configured shared [`RateLimitCounter`] returned an
+    /// error since this limiter was constructed.
+    #[must_use]
+    pub fn shared_errors(&self) -> u64 {
+        self.shared_errors
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Configures failure handling when a shared [`RateLimitCounter`] returns
+    /// an error (`F-025`). Equivalent to setting
+    /// [`RateLimitConfig::failure_mode`].
+    #[must_use]
+    pub const fn with_failure_mode(mut self, mode: RateLimitFailureMode) -> Self {
+        self.config.failure_mode = mode;
+        self
+    }
+
+    /// Attaches a [`Metrics`](crate::metrics::Metrics) observer notified via
+    /// `on_persistence_error` (and `on_refusal` in fail-closed mode) whenever
+    /// the shared [`RateLimitCounter`] fails (`F-025`).
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: std::sync::Arc<dyn crate::metrics::Metrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Counts against a deployment-wide counter instead of this process's map.
@@ -403,6 +439,8 @@ mod forwarded_tests;
 mod keying_tests;
 #[cfg(test)]
 mod overflow_warning_tests;
+#[cfg(test)]
+mod quota_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]

@@ -72,8 +72,10 @@ mod outcomes;
 #[cfg(feature = "encryption")]
 mod privacy;
 mod retention;
+mod sharded;
 mod store;
 mod task_store;
+mod wal;
 
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -89,6 +91,8 @@ mod chain_lock_tests;
 #[cfg(test)]
 mod executor_detail_tests;
 #[cfg(test)]
+mod sharded_wal_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 pub use a2a_protocol_extensions::audit as record;
@@ -103,6 +107,7 @@ pub use store::{
     Appended, AuditStore, BoxFuture, InMemoryAuditStore, LegalHold, NamedAppend,
     SEALED_VALUE_PREFIX, Sealer, SubjectKey, sid_marker,
 };
+pub use wal::{AuditWalConfig, AuditWalSpool, DEFAULT_WAL_MAX_BYTES, DEFAULT_WAL_MAX_RECORDS};
 
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresAuditStore;

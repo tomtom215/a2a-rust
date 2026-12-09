@@ -57,6 +57,7 @@ struct Inner {
     send_timeout: Duration,
     stream_connect_timeout: Duration,
     max_response_size: usize,
+    load_origin: Option<Arc<crate::origin::OriginState>>,
 }
 
 impl JsonRpcTransport {
@@ -130,6 +131,7 @@ impl JsonRpcTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                load_origin: None,
             }),
         })
     }
@@ -151,6 +153,7 @@ impl JsonRpcTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                load_origin: None,
             }),
         })
     }
@@ -173,6 +176,22 @@ impl JsonRpcTransport {
     pub fn with_max_response_size(mut self, max_bytes: usize) -> Self {
         Arc::make_mut(&mut self.inner).max_response_size = max_bytes;
         self
+    }
+
+    /// Feeds observed server `endpoint-load-metrics` headers into `origin`
+    /// for load-aware EWMA P2C routing (`F-016`).
+    pub(crate) fn with_load_origin(
+        mut self,
+        origin: Option<Arc<crate::origin::OriginState>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.inner).load_origin = origin;
+        self
+    }
+
+    fn record_load(&self, headers: &hyper::HeaderMap) {
+        if let Some(origin) = &self.inner.load_origin {
+            origin.record_http_load(headers);
+        }
     }
 
     /// Returns the endpoint URL this transport targets.
@@ -288,6 +307,7 @@ impl JsonRpcTransport {
 
         let status = resp.status();
         trace_debug!(method, %status, "received response");
+        self.record_load(resp.headers());
 
         // Capture Retry-After before the response is consumed, so the retry
         // layer can honor a rate-limiter's requested delay.
@@ -416,6 +436,7 @@ impl JsonRpcTransport {
             })?;
 
         let status = resp.status();
+        self.record_load(resp.headers());
         if !status.is_success() {
             // Capture Retry-After before the body is consumed, matching the
             // unary path — a rate-limited stream start must honor the

@@ -132,3 +132,18 @@ pub(super) const SWEEP_GROUPS_SQL: &str = concat!(
           WHERE l.tenant = g.tenant AND l.group_id = g.group_id
       )"
 );
+
+/// Lists leases for operator inspection (`GET /admin/v1/leases`), evaluating
+/// `lapsed` against PostgreSQL's shared clock.
+pub(super) const LIST_LEASES_SQL: &str = concat!(
+    "SELECT l.tenant, l.task_id, l.ttl_ms,
+            GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR ",
+    now_ms!(),
+    " > GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)))
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE ($1::text IS NULL OR l.tenant = $1)
+    ORDER BY l.tenant, l.task_id LIMIT $2"
+);

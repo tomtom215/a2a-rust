@@ -131,23 +131,26 @@ impl ClientBuilder {
         #[cfg(not(feature = "tls-rustls"))]
         let pool = self.pool;
         let factory = Arc::new(move |endpoint: &Endpoint| {
-            if scheme_of(endpoint.url()) != scheme {
+            let url = endpoint.url();
+            if scheme_of(url) != scheme {
                 return Err(ClientError::Config(format!(
                     "{} is not used: its scheme is not the client endpoint's ({scheme}://), \
                      which the plaintext check is made against",
-                    crate::redact::without_userinfo(endpoint.url())
+                    crate::redact::without_userinfo(url)
                 )));
             }
-            let key = origin_key(endpoint.url(), endpoint.addr()).ok_or_else(|| {
+            let key = origin_key(url, endpoint.addr()).ok_or_else(|| {
                 ClientError::InvalidEndpoint(format!(
                     "{} has no host",
-                    crate::redact::without_userinfo(endpoint.url())
+                    crate::redact::without_userinfo(url)
                 ))
             })?;
-            let transport = build_http_transport(&config, &binding, endpoint.url(), || {
-                endpoint_client(&config, pool.as_ref(), endpoint)
-            })?;
-            Ok((transport, origins.get(&key)))
+            let origin = origins.get(&key);
+            let transport =
+                build_http_transport(&config, &binding, url, Some(Arc::clone(&origin)), || {
+                    endpoint_client(&config, pool.as_ref(), endpoint)
+                })?;
+            Ok((transport, origin))
         });
         Ok(Box::new(BalancedTransport::new(
             self.endpoint.clone(),

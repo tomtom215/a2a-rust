@@ -41,6 +41,7 @@ pub struct GrpcDispatcher {
     /// [`with_serve_config`](Self::with_serve_config).
     pub(super) serve: crate::serve::ServeConfig,
     agent_card_max_age: u32,
+    admin: Option<crate::dispatch::AdminControlPlane>,
     #[cfg(feature = "grpc-tls")]
     tls: Option<tonic::transport::ServerTlsConfig>,
     #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -61,6 +62,7 @@ impl GrpcDispatcher {
             max_connection_age: None,
             serve: crate::serve::ServeConfig::defaults(),
             agent_card_max_age: crate::dispatch::DEFAULT_AGENT_CARD_MAX_AGE,
+            admin: None,
             #[cfg(feature = "grpc-tls")]
             tls: None,
             #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -76,6 +78,14 @@ impl GrpcDispatcher {
     #[must_use]
     pub const fn with_agent_card_max_age(mut self, seconds: u32) -> Self {
         self.agent_card_max_age = seconds;
+        self
+    }
+
+    /// Opts into serving the authenticated admin control plane on this gRPC
+    /// listener (`a2a.admin.v1.AdminService` plus HTTP `/admin/v1/*`, `F-016`).
+    #[must_use]
+    pub fn with_admin(mut self, admin: crate::dispatch::AdminControlPlane) -> Self {
+        self.admin = Some(admin);
         self
     }
 
@@ -252,7 +262,7 @@ impl GrpcDispatcher {
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
         let mut server = tonic::transport::Server::builder()
             .concurrency_limit_per_connection(self.config.concurrency_limit)
-            .accept_http1(card.is_some());
+            .accept_http1(card.is_some() || self.admin.is_some());
         if let Some((interval, timeout)) = self.keepalive {
             server = server
                 .http2_keepalive_interval(Some(interval))
@@ -268,15 +278,24 @@ impl GrpcDispatcher {
                 std::io::Error::other(format!("gRPC TLS configuration rejected: {e}"))
             })?;
         }
-        let router = server.add_service(self.into_service());
-        Ok(match card {
-            Some(card) => router.add_service(super::well_known::WellKnownCard {
+        let mut router = server.add_service(self.into_service());
+        if let Some(card) = card {
+            router = router.add_service(super::well_known::WellKnownCard {
                 card,
                 policy: self.handler.inbound_trace_policy,
                 tls: self.serves_tls(),
-            }),
-            None => router,
-        })
+            });
+        }
+        if let Some(admin) = &self.admin {
+            router = router
+                .add_service(crate::dispatch::admin::grpc::AdminGrpcService::new(
+                    admin.clone(),
+                ))
+                .add_service(crate::dispatch::admin::grpc::AdminHttpService::new(
+                    admin.clone(),
+                ));
+        }
+        Ok(router)
     }
 }
 

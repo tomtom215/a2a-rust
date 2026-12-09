@@ -46,6 +46,27 @@ pub(super) fn lapsed_rows(
         .collect()
 }
 
+/// One lease entry returned by [`LeaseStore::list_leases`](super::LeaseStore::list_leases)
+/// for operator inspection (`GET /admin/v1/leases`, `a2a leases`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LeaseInfo {
+    /// Partition key (`tenant`, or tenant + caller when callers are isolated).
+    pub tenant: String,
+    /// Task identifier holding the lease.
+    pub task_id: String,
+    /// Configured lease TTL in milliseconds.
+    pub ttl_ms: i64,
+    /// Effective deadline in Unix milliseconds (including any parent lease group).
+    pub deadline_ms: i64,
+    /// Monotonic grant generation.
+    pub generation: u64,
+    /// Parent lease group identifier, if granted under a lease group.
+    pub group_id: Option<String>,
+    /// Whether the lease is currently lapsed or marked expired.
+    pub lapsed: bool,
+}
+
 impl LapsedLease {
     /// Where this lease sorts in [`LeaseStore::lapsed_leases`](super::LeaseStore::lapsed_leases)'s order: the
     /// most recently lapsed first, then by tenant and task.

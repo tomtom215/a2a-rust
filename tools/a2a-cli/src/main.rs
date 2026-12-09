@@ -32,6 +32,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::all, clippy::pedantic)]
 
+mod admin;
 mod cli;
 mod commands;
 mod connect;
@@ -81,6 +82,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 commands::task_subscribe(global, &url, &task_id, from.as_deref()).await
             }
         },
+        Command::Halt(args) => admin::halt(global, &args).await,
+        Command::Resume(args) => admin::resume(global, &args).await,
+        Command::Leases(args) => admin::leases(global, &args).await,
     }
 }
 

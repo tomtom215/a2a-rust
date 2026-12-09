@@ -23,10 +23,10 @@ pub(crate) use error_response::{error_json_response, server_error_to_response};
 pub(crate) use error_response::{params_from_slice, params_from_value};
 #[cfg(feature = "axum")]
 pub(crate) use params::Unreadable;
-pub(super) use response::probe;
 #[cfg(feature = "axum")]
 pub(crate) use response::ready_body;
 pub(crate) use response::{extended_card_response, json_ok_response};
+pub(super) use response::{probe, read_body_limited};
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -60,6 +60,7 @@ pub struct RestDispatcher {
     card_handler: Option<StaticAgentCardHandler>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
+    admin: Option<super::AdminControlPlane>,
 }
 
 impl RestDispatcher {
@@ -82,7 +83,16 @@ impl RestDispatcher {
             card_handler,
             cors: None,
             config,
+            admin: None,
         }
+    }
+
+    /// Opts into serving the authenticated admin control plane
+    /// (`/admin/v1/halts`, `/admin/v1/leases`) on this dispatcher (`F-016`).
+    #[must_use]
+    pub fn with_admin(mut self, admin: super::AdminControlPlane) -> Self {
+        self.admin = Some(admin);
+        self
     }
 
     /// Sets CORS configuration for this dispatcher.
@@ -158,6 +168,17 @@ impl RestDispatcher {
         // on `CombinedDispatcher`), though it was documented as probing the
         // task store: a replica whose database was gone stayed in rotation.
         if let Some(mut resp) = probe(&self.handler, &method, &path).await {
+            if let Some(ref cors) = self.cors {
+                cors.apply_headers(&mut resp);
+            }
+            return resp;
+        }
+
+        if super::AdminControlPlane::matches_path(&path) {
+            let mut resp = match &self.admin {
+                Some(admin) => admin.dispatch_http(req).await,
+                None => refused(not_found_response()),
+            };
             if let Some(ref cors) = self.cors {
                 cors.apply_headers(&mut resp);
             }

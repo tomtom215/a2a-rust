@@ -3,10 +3,13 @@
 
 //! The HTTP bindings' transports, and the HTTP client each sends through.
 
+use std::sync::Arc;
+
 use super::{GRPC_NOT_SYNC, PoolHandle};
 use crate::builder::selection::canonical_binding;
 use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON, BINDING_JSONRPC, ClientConfig};
 use crate::error::{ClientError, ClientResult};
+use crate::origin::OriginState;
 use crate::transport::{JsonRpcTransport, RestTransport, Transport};
 
 /// Constructs the HTTP transport for `binding` at `endpoint`.
@@ -21,7 +24,7 @@ pub(super) fn http_transport(
     binding: &str,
     endpoint: &str,
 ) -> ClientResult<Box<dyn Transport>> {
-    build_http_transport(config, binding, endpoint, || {
+    build_http_transport(config, binding, endpoint, None, || {
         http_client(config, pool, endpoint)
     })
 }
@@ -32,6 +35,7 @@ pub(super) fn build_http_transport(
     config: &ClientConfig,
     binding: &str,
     endpoint: &str,
+    load_origin: Option<Arc<OriginState>>,
     client: impl FnOnce() -> ClientResult<crate::transport::HttpClient>,
 ) -> ClientResult<Box<dyn Transport>> {
     match canonical_binding(binding) {
@@ -43,7 +47,8 @@ pub(super) fn build_http_transport(
                 config.stream_connect_timeout,
             )?
             .with_max_response_size(config.max_response_size)
-            .with_send_timeout(config.send_timeout),
+            .with_send_timeout(config.send_timeout)
+            .with_load_origin(load_origin),
         )),
         Some(BINDING_HTTP_JSON) => Ok(Box::new(
             RestTransport::from_client(
@@ -54,7 +59,8 @@ pub(super) fn build_http_transport(
             )?
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
-            .with_subscribe_method(config.subscribe_method),
+            .with_subscribe_method(config.subscribe_method)
+            .with_load_origin(load_origin),
         )),
         Some(BINDING_GRPC) => Err(ClientError::Config(GRPC_NOT_SYNC.into())),
         _ => Err(ClientError::Config(format!(

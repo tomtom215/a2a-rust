@@ -11,6 +11,7 @@ mod distribution;
 mod ejection;
 mod harness;
 mod hedging;
+mod load_routing;
 #[cfg(feature = "tls-rustls")]
 mod pinning;
 #[cfg(feature = "tls-rustls")]

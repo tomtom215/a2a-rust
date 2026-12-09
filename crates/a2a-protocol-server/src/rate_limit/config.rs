@@ -13,6 +13,25 @@ use super::forwarded::ForwardedHeader;
 use super::identity::ProxyChain;
 use super::trusted::TrustedProxy;
 
+/// How [`RateLimitInterceptor`](super::RateLimitInterceptor) and
+/// [`QuotaGuard`](super::QuotaGuard) behave when their shared/distributed
+/// backend returns an error (`F-025`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum RateLimitFailureMode {
+    /// Degrade to process-local counting when the shared backend is
+    /// unreachable. Preserves availability at the cost of enforcing the limit
+    /// per replica rather than fleet-wide.
+    #[default]
+    FallbackLocal,
+
+    /// Reject requests with a retryable rate-limit refusal (`429` /
+    /// `RESOURCE_EXHAUSTED`) when the shared backend returns an error.
+    /// Prevents a store outage from multiplying effective limits across
+    /// replicas in security-sensitive deployments.
+    FailClosed,
+}
+
 /// Configuration for [`RateLimitInterceptor`](super::RateLimitInterceptor).
 ///
 /// `#[non_exhaustive]`: build it with [`Default`] and the `with_*` setters,
@@ -81,6 +100,16 @@ pub struct RateLimitConfig {
     /// other caller out for as long as they stayed active (audit H16).
     /// Must be non-zero.
     pub max_buckets: usize,
+
+    /// Behaviour when a configured shared [`RateLimitCounter`](super::RateLimitCounter)
+    /// returns an error (`F-025`).
+    ///
+    /// Defaults to [`RateLimitFailureMode::FallbackLocal`] to preserve
+    /// existing availability semantics; set to [`RateLimitFailureMode::FailClosed`]
+    /// via [`with_failure_mode`](Self::with_failure_mode) or
+    /// [`fail_closed`](Self::fail_closed) to refuse traffic whenever the
+    /// shared counter cannot be reached.
+    pub failure_mode: RateLimitFailureMode,
 }
 
 /// Default cap on the number of tracked caller buckets.
@@ -95,6 +124,7 @@ impl Default for RateLimitConfig {
             trusted_proxies: Vec::new(),
             forwarded_header: ForwardedHeader::XForwardedFor,
             max_buckets: DEFAULT_MAX_BUCKETS,
+            failure_mode: RateLimitFailureMode::FallbackLocal,
         }
     }
 }
@@ -170,6 +200,19 @@ impl RateLimitConfig {
         self
     }
 
+    /// Sets how the limiter behaves when a shared counter returns an error.
+    #[must_use]
+    pub const fn with_failure_mode(mut self, mode: RateLimitFailureMode) -> Self {
+        self.failure_mode = mode;
+        self
+    }
+
+    /// Convenience for `.with_failure_mode(RateLimitFailureMode::FailClosed)`.
+    #[must_use]
+    pub const fn fail_closed(self) -> Self {
+        self.with_failure_mode(RateLimitFailureMode::FailClosed)
+    }
+
     /// The proxies this configuration trusts, as the keying reads them.
     pub(super) fn proxy_chain(&self) -> ProxyChain<'_> {
         ProxyChain::new(self.trusted_proxy_hops, &self.trusted_proxies)
@@ -197,7 +240,7 @@ pub const fn untrusted_hops_warning(hops: usize, trusted: &[TrustedProxy]) -> Op
 mod tests {
     use std::time::Duration;
 
-    use super::{RateLimitConfig, TrustedProxy};
+    use super::{RateLimitConfig, RateLimitFailureMode, TrustedProxy};
 
     /// Every setter writes its own field, against values that differ from
     /// the defaults, so a setter reduced to `Default::default()` fails here.
@@ -211,7 +254,8 @@ mod tests {
             .with_trusted_proxy_hops(d.trusted_proxy_hops + 1)
             .with_trusted_proxies([proxy])
             .with_forwarded_header(super::ForwardedHeader::Forwarded)
-            .with_max_buckets(d.max_buckets + 1);
+            .with_max_buckets(d.max_buckets + 1)
+            .with_failure_mode(RateLimitFailureMode::FailClosed);
         assert_eq!(cfg.requests_per_window, d.requests_per_window + 1);
         assert_eq!(cfg.window_secs, d.window_secs + 1);
         assert_eq!(cfg.trusted_proxy_hops, d.trusted_proxy_hops + 1);
@@ -220,6 +264,12 @@ mod tests {
         assert_eq!(cfg.forwarded_header, super::ForwardedHeader::Forwarded);
         assert_eq!(d.forwarded_header, super::ForwardedHeader::XForwardedFor);
         assert_eq!(cfg.max_buckets, d.max_buckets + 1);
+        assert_eq!(d.failure_mode, RateLimitFailureMode::FallbackLocal);
+        assert_eq!(cfg.failure_mode, RateLimitFailureMode::FailClosed);
+        assert_eq!(
+            RateLimitConfig::default().fail_closed().failure_mode,
+            RateLimitFailureMode::FailClosed
+        );
     }
 
     /// The window is whole seconds, rounded up, so no non-zero duration

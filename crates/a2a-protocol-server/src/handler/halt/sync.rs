@@ -115,10 +115,10 @@ impl HaltSync {
         }
         let mut next = Halts::default();
         for halt in self.store.load().await? {
-            next.set(&halt.scope, halt.reason);
+            next.set_entry(halt);
         }
         for halt in self.unpersisted().values() {
-            next.set(&halt.scope, halt.reason.clone());
+            next.set_entry(halt.clone());
         }
         let newly: Vec<HaltScope> = {
             let mut current = halts.write().unwrap_or_else(PoisonError::into_inner);

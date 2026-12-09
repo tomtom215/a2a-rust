@@ -6,6 +6,7 @@
 //! HTTP dispatch layer — JSON-RPC and REST routing, apart or on one listener
 //! ([`CombinedDispatcher`]).
 
+pub mod admin;
 #[cfg(feature = "axum")]
 pub mod axum_adapter;
 pub mod combined;
@@ -24,6 +25,7 @@ pub mod websocket;
 #[cfg(any(feature = "websocket", feature = "grpc"))]
 mod well_known;
 
+pub use admin::{AdminControlPlane, AdminDispatcher};
 pub use combined::CombinedDispatcher;
 pub use cors::CorsConfig;
 #[cfg(feature = "grpc")]

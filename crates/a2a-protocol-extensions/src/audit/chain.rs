@@ -181,7 +181,7 @@ fn check_checkpoints(
     let (first, last) = report.range.unwrap_or((1, 0));
     for c in checkpoints
         .iter()
-        .filter(|c| c.chain == report.chain && c.kind != "anchor")
+        .filter(|c| c.chain == report.chain && c.kind != "anchor" && c.kind != "merkle")
     {
         if c.seq > last {
             return Some(failure(

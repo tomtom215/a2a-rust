@@ -332,6 +332,7 @@ impl RestTransport {
 
         let status = resp.status();
         trace_debug!(method, %status, "received response");
+        self.record_load(resp.headers());
 
         let retry_after = crate::error::parse_retry_after(resp.headers());
 

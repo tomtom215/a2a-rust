@@ -352,6 +352,28 @@ impl RequestHandler {
         }
         Ok(false)
     }
+
+    /// Lists up to `limit` leases from this handler's [`LeaseStore`],
+    /// optionally filtered to `tenant` (`F-016`). Returns an empty list when
+    /// no lease store is configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Internal`] when the lease store cannot be read.
+    pub async fn list_leases(
+        &self,
+        tenant: Option<&str>,
+        limit: usize,
+    ) -> ServerResult<Vec<crate::store::lease::LeaseInfo>> {
+        let Some(leases) = &self.leases else {
+            return Ok(Vec::new());
+        };
+        leases
+            .store
+            .list_leases(tenant, limit)
+            .await
+            .map_err(|e| ServerError::Internal(format!("lease store list failed: {e}")))
+    }
 }
 
 /// The answer to a renewal that asked for the lease alone: the task's id,

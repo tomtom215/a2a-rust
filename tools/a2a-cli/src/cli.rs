@@ -61,10 +61,7 @@ pub struct GlobalOpts {
     )]
     pub timeout: u64,
 
-    /// How long `send` waits for the agent to finish its turn, in seconds. A
-    /// blocking send is answered only when the turn ends, which for an agent
-    /// calling a model takes as long as the model does; `stream` shows the
-    /// turn as it happens instead.
+    /// How long `send` waits for the agent to finish its turn, in seconds.
     #[arg(
         long,
         global = true,
@@ -74,22 +71,11 @@ pub struct GlobalOpts {
     )]
     pub send_timeout: u64,
 
-    /// Extra HTTP header sent with every request, e.g. `--header
-    /// "Authorization=Bearer TOKEN"`. Repeatable; a repeated name, in any
-    /// case, keeps the last. Over gRPC these become request metadata; over
-    /// WebSocket they are sent on the upgrade request. A value given here is
-    /// visible to other users of the machine in the process list: for a
-    /// credential, use `--header-env`.
+    /// Extra HTTP header (`K=V`), repeatable. For credentials prefer `--header-env`.
     #[arg(long = "header", global = true, value_name = "K=V", value_parser = parse_header)]
     pub headers: Vec<Header>,
 
-    /// Like `--header`, but the value is read from the environment variable
-    /// named after the `=`, e.g. `--header-env Authorization=A2A_AUTH` with
-    /// `A2A_AUTH='Bearer TOKEN'` exported. The value is the whole header
-    /// value, so it includes any `Bearer ` prefix. It never appears in the
-    /// process list. An unset or empty variable is a usage error. Wins over a
-    /// `--header` of the same name; the same host rules apply as for
-    /// `--header` (see `--follow-card-origin`).
+    /// Like `--header`, reading the value from environment variable `VAR` (`K=VAR`).
     #[arg(long = "header-env", global = true, value_name = "K=VAR", value_parser = parse_header_env)]
     pub headers_env: Vec<Header>,
 
@@ -222,10 +208,6 @@ impl GlobalOpts {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Fetch the agent card and print it; or sign or verify a card.
-    ///
-    /// `a2a card URL`: `URL` is the agent's base URL; the card is read from
-    /// `URL`/.well-known/agent-card.json. A `URL` that already ends in
-    /// `agent-card.json` is fetched as-is.
     Card(CardArgs),
 
     /// Verify an exported audit chain (offline).
@@ -242,6 +224,15 @@ pub enum Command {
     /// Inspect, cancel or list tasks.
     #[command(subcommand)]
     Task(TaskCommand),
+
+    /// Halt work on an agent (`POST /admin/v1/halts`) or list active halts (`--list`).
+    Halt(crate::admin::HaltArgs),
+
+    /// Lift an active halt on an agent (`DELETE /admin/v1/halts`).
+    Resume(crate::admin::ResumeArgs),
+
+    /// Inspect active and lapsed task leases (`GET /admin/v1/leases`).
+    Leases(crate::admin::LeasesArgs),
 }
 
 /// `a2a card URL`, or `a2a card sign|verify ...`.

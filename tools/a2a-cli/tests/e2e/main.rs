@@ -300,6 +300,7 @@ async fn task_cancel_stops_a_running_task() {
     assert_eq!(json(&out)["status"]["state"], "TASK_STATE_CANCELED");
 }
 
+mod admin;
 mod card_origin;
 mod header_sources;
 mod interface_fallback;

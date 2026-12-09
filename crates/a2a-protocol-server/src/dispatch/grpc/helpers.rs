@@ -14,7 +14,9 @@ use crate::error::ServerError;
 
 /// Extracts gRPC metadata into a `HashMap` matching the HTTP headers
 /// interface used by `RequestHandler`.
-pub(super) fn extract_metadata(metadata: &tonic::metadata::MetadataMap) -> HashMap<String, String> {
+pub(in crate::dispatch) fn extract_metadata(
+    metadata: &tonic::metadata::MetadataMap,
+) -> HashMap<String, String> {
     // Binary (`-bin`) entries are not text; the handler reads none.
     let mut map = crate::dispatch::header_fields(metadata.as_ref());
     map.retain(|key, _| !key.ends_with("-bin"));
@@ -83,7 +85,7 @@ pub(super) fn request_headers<T>(
 /// challenge and name the scheme). Until 2026-10-13 it was dropped. One a
 /// metadata value cannot carry is sent as the bare `Bearer`, as the HTTP
 /// bindings send it.
-pub(super) fn server_error_to_status(err: &ServerError) -> Status {
+pub(in crate::dispatch) fn server_error_to_status(err: &ServerError) -> Status {
     let mut status = status_without_challenge(err);
     if let Some(challenge) = err.challenge() {
         let value = challenge

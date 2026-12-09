@@ -36,6 +36,7 @@ pub struct Replica {
     hosts: Mutex<Vec<String>>,
     /// The JSON-RPC method of every request (or the HTTP method and path).
     methods: Mutex<Vec<String>>,
+    load_header: Mutex<Option<String>>,
     stall: Semaphore,
 }
 
@@ -55,6 +56,7 @@ impl Replica {
             mode: Mutex::new(Mode::Ok),
             hosts: Mutex::new(Vec::new()),
             methods: Mutex::new(Vec::new()),
+            load_header: Mutex::new(None),
             stall: Semaphore::new(0),
         });
         let seen = Arc::clone(&replica);
@@ -133,14 +135,22 @@ impl Replica {
         } else {
             serde_json::json!({"jsonrpc": "2.0", "id": rpc.get("id").cloned(), "result": task})
         };
-        Ok(hyper::Response::builder()
-            .header("content-type", "application/json")
+        let mut builder = hyper::Response::builder().header("content-type", "application/json");
+        let load = self.load_header.lock().unwrap().clone();
+        if let Some(load) = load {
+            builder = builder.header(a2a_protocol_client::balance::LOAD_HEADER, load);
+        }
+        Ok(builder
             .body(Full::new(Bytes::from(body.to_string())))
             .unwrap())
     }
 
     pub fn set(&self, mode: Mode) {
         *self.mode.lock().unwrap() = mode;
+    }
+
+    pub fn set_load_header(&self, header: Option<&str>) {
+        *self.load_header.lock().unwrap() = header.map(str::to_owned);
     }
 
     pub fn requests(&self) -> usize {

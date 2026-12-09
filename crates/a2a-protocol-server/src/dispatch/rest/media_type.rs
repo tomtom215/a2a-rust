@@ -104,13 +104,13 @@ impl ResponseMediaType {
 
 /// Paths whose responses are not HTTP+JSON operation payloads, so §11.1 does
 /// not govern them and their handlers' own `Content-Type` stands: the agent
-/// card, a §8.2 well-known resource served by `StaticAgentCardHandler`, and
-/// the health probes.
+/// card, a §8.2 well-known resource served by `StaticAgentCardHandler`,
+/// the health probes, and the admin control plane.
 pub fn is_negotiable_path(path: &str) -> bool {
     !matches!(
         path,
         "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
-    )
+    ) && !path.starts_with("/admin/v1/")
 }
 
 /// The `type/subtype` of a media type, without parameters or whitespace.
@@ -364,6 +364,8 @@ mod tests {
         assert!(!is_negotiable_path("/.well-known/agent-card.json"));
         assert!(!is_negotiable_path("/health"));
         assert!(!is_negotiable_path("/ready"));
+        assert!(!is_negotiable_path("/admin/v1/halts"));
+        assert!(!is_negotiable_path("/admin/v1/leases"));
         assert!(is_negotiable_path("/message:send"));
         assert!(is_negotiable_path("/acme/tasks/t1"));
     }

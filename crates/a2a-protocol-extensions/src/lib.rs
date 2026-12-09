@@ -12,6 +12,7 @@
 //! | Module | Contents |
 //! |---|---|
 //! | [`acceptance`] | Structured refusal details and `is_not_accepted` |
+//! | [`admin`] | Opt-in authenticated admin control-plane DTOs (`/admin/v1/halts`, `/admin/v1/leases`) |
 //! | [`approval`] | Approval requests, decisions, and canonical action digests |
 //! | `audit` (`audit` feature) | Tamper-evident hash-chained audit records and checkpoints |
 //! | [`budget`] | Multi-meter delegation budgets and consumption handles |
@@ -36,6 +37,7 @@
 struct ReadmeDoctests;
 
 pub mod acceptance;
+pub mod admin;
 pub mod approval;
 #[cfg(feature = "audit")]
 pub mod audit;

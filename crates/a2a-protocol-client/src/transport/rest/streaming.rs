@@ -115,6 +115,7 @@ impl RestTransport {
             .await?;
 
         let status = resp.status();
+        self.record_load(resp.headers());
         if !status.is_success() {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             return Err(self.stream_error_status(status, resp, remaining).await);

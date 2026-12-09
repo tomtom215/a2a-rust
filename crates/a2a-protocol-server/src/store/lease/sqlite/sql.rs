@@ -184,3 +184,12 @@ pub(super) const LAPSED_AFTER_SQL: &str = "SELECT l.tenant, l.task_id, l.deadlin
            OR g.deadline_ms IS NULL OR g.deadline_ms < ?6)
       AND (l.deadline_ms < ?2 OR l.tenant > ?3 OR (l.tenant = ?3 AND l.task_id > ?4))
     ORDER BY l.deadline_ms DESC, l.tenant, l.task_id LIMIT ?5";
+
+pub(super) const LIST_LEASES_SQL: &str = "SELECT l.tenant, l.task_id, l.ttl_ms,
+            MAX(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT NULL AND l.expired_deadline_ms = l.deadline_ms)
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE (?1 IS NULL OR l.tenant = ?1)
+    ORDER BY l.tenant, l.task_id LIMIT ?2";

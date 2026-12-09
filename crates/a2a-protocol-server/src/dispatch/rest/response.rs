@@ -144,7 +144,7 @@ pub(super) fn load_response(
 /// `application/a2a+json` on the way out unless the request asked for
 /// `application/json` or for an event stream (§11.1; see
 /// `dispatch::rest::media_type` for the rule and why it is not unconditional).
-pub(super) fn build_json_response(
+pub(in crate::dispatch) fn build_json_response(
     status: u16,
     body: Vec<u8>,
 ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
@@ -171,7 +171,7 @@ pub(super) fn build_json_response(
 /// over `max_size`, `408` for one not received within `read_timeout` (RFC
 /// 9110 §15.5.9, as the axum router answers it), `400` for a body stream
 /// hyper could not read. Until 2026-10-13 all three were `413`.
-pub(super) async fn read_body_limited(
+pub(in crate::dispatch) async fn read_body_limited(
     body: Incoming,
     max_size: usize,
     read_timeout: std::time::Duration,

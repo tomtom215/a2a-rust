@@ -9,11 +9,11 @@
 use a2a_protocol_types::error::A2aResult;
 
 use super::group_sql::{
-    GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_LAPSED_MANY_SQL, RELEASE_FENCED_MANY_SQL,
-    RENEW_GROUP_SQL, SWEEP_GROUPS_SQL,
+    GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_LAPSED_MANY_SQL, LIST_LEASES_SQL,
+    RELEASE_FENCED_MANY_SQL, RENEW_GROUP_SQL, SWEEP_GROUPS_SQL,
 };
 use super::{PostgresLeaseStore, failed};
-use crate::store::lease::LapsedLeases;
+use crate::store::lease::{LapsedLeases, LeaseInfo};
 
 impl PostgresLeaseStore {
     pub(super) async fn grant_grouped_fenced_impl(
@@ -134,5 +134,39 @@ impl PostgresLeaseStore {
         .await
         .map_err(|e| failed("sweep groups", &e))?;
         Ok(())
+    }
+
+    pub(super) async fn list_leases_impl(
+        &self,
+        tenant: Option<&str>,
+        limit: usize,
+    ) -> A2aResult<Vec<LeaseInfo>> {
+        type Row = (String, String, i64, i64, i64, Option<String>, bool);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows: Vec<Row> = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+            sqlx::query_as(LIST_LEASES_SQL)
+                .bind(tenant)
+                .bind(limit_i64)
+                .fetch_all(&self.pool)
+        })
+        .await
+        .map_err(|e| failed("list leases", &e))?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(tenant, task_id, ttl_ms, deadline_ms, generation, group_id, lapsed)| LeaseInfo {
+                    tenant,
+                    task_id,
+                    ttl_ms,
+                    deadline_ms,
+                    generation: u64::try_from(generation).unwrap_or(0),
+                    group_id,
+                    lapsed,
+                },
+            )
+            .collect())
     }
 }

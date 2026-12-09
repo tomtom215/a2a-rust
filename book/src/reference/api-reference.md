@@ -229,6 +229,7 @@ are rustdoc's job.
 
 | Module | Contents |
 |--------|----------|
+| `admin` | Authenticated HTTP (`AdminClient`) and gRPC (`AdminGrpcClient`, `grpc` feature) client for `/admin/v1/halts` and `/admin/v1/leases` |
 | `auth` | Authentication interceptor and credential storage |
 | `balance` | Calls spread over the endpoints of one agent (`EndpointSource`, `StaticEndpoints`, `DnsEndpoints`), with ejection and opt-in hedging (`BalancePolicy`, `Ejection`, `Hedge`; `ClientBuilder::with_balancing`, ADR 0050) |
 | `builder` | Fluent builder for `A2aClient` |
@@ -442,6 +443,7 @@ are rustdoc's job.
 | `Metrics` | Pluggable metrics observer (requests, latency, errors) |
 | `TenantResolver` | Extracts tenant from request context |
 | `RateLimitCounter` | A request counter every replica shares |
+| `QuotaBackend` | Distributed lease-backed quota backend trait (`acquire` / `release`) shared across replicas |
 | `ToolModel` | One completion turn of a model that can call tools: preamble, conversation and tool specs in, text and tool calls out, with the usage, model, id and finish reason the provider reported; `server()` says where it is served, for the spans (`tool-loop` feature) |
 | `Tool` | Something a model may call: a name, a description, a JSON Schema, `read_only` (default `false`) and `call(invocation)`, given the arguments and an idempotency key (`tool-loop` feature, ADR 0026) |
 
@@ -457,6 +459,8 @@ are rustdoc's job.
 | `GrpcDispatcher` | gRPC dispatcher (`grpc` feature); `with_serve_config(ServeConfig)` takes the listener settings `Server` takes, and `serve_with_shutdown(listener, signal)` serves (ADR 0052); `with_rustls(rustls::ServerConfig)` serves TLS through this crate's handshake, so a `ReloadingCertResolver` rotates it (`grpc-tls` and `tls-rustls`) |
 | `RestRouter` | Axum framework adapter (`axum` feature): an axum `Router` for the HTTP+JSON binding (`into_router`), and a `Dispatcher` that `Server` serves; `A2aRouter` is the same type under its original name (ADR 0053) |
 | `A2aRouter` | The type `RestRouter` names (`axum` feature), under its original name; not deprecated (ADR 0053) |
+| `AdminControlPlane` | Opt-in authenticated control plane for `/admin/v1/halts`, `/admin/v1/leases`, and gRPC `a2a.admin.v1.AdminService` (fail-closed without an authenticating `ServerInterceptor`) |
+| `AdminDispatcher` | Standalone HTTP `Dispatcher` serving an `AdminControlPlane` on an internal or loopback listener |
 
 ### Server Startup
 
@@ -547,6 +551,9 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `PathSegmentTenantResolver` | `TenantResolver` that parses tenant from a configurable path segment |
 | `RateLimitInterceptor` | Per-caller rate limiting interceptor |
 | `PostgresRateLimitCounter` | A `RateLimitCounter` backed by a PostgreSQL table (`postgres` feature) |
+| `InMemoryQuotaBackend` | Atomic TTL-bounded in-memory `QuotaBackend` implementation |
+| `QuotaGuard` | Fail-closed-by-default distributed quota enforcer wrapping a `QuotaBackend` |
+| `QuotaPermit` | Active quota reservation returned by `QuotaGuard::try_acquire` |
 | `ApiKeyAuthInterceptor` | Rejects requests whose API-key header is absent or not in the allowed set |
 | `BearerTokenAuthInterceptor` | Rejects requests whose bearer token is absent or not in the allowed set |
 | `AuthFailureThrottle` | Refuses a peer whose credentials were refused too often, until its window ends |
@@ -588,6 +595,8 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `PerTenantConfig` | Per-tenant configuration for timeouts, capacity limits, and executor selection |
 | `TenantLimits` | Resource limits declared for a single tenant |
 | `RateLimitConfig` | Configuration for `RateLimitInterceptor` |
+| `RateLimitFailureMode` | Behaviour when a shared `RateLimitCounter` or `QuotaBackend` errors: `FallbackLocal` or `FailClosed` |
+| `QuotaDecision` | Outcome of `QuotaBackend::acquire`: `Granted` or `Denied` |
 | `TrustedProxy` | An address range (`10.0.0.0/8`) of reverse proxies whose forwarded header is believed; set on `RateLimitConfig` and `AuthFailureThrottleConfig`, and on `ForwardedClientCert` |
 | `ForwardedHeader` | The header the trusted proxies write the client address into: `XForwardedFor` (default) or RFC 7239 `Forwarded`; `with_forwarded_header` on `RateLimitConfig` and `AuthFailureThrottleConfig` |
 | `InvalidTrustedProxy` | Why a string is not a `TrustedProxy` |

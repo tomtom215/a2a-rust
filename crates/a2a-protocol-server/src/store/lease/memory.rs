@@ -405,4 +405,35 @@ impl LeaseStore for InMemoryLeaseStore {
         drop(state);
         Box::pin(async move { Ok(released) })
     }
+
+    fn list_leases<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        limit: usize,
+    ) -> Fut<'a, Vec<super::LeaseInfo>> {
+        let now = super::now_unix_ms();
+        let state = self.state();
+        let mut out: Vec<super::LeaseInfo> = state
+            .leases
+            .iter()
+            .filter(|((t, _), _)| tenant.is_none_or(|want| t == want))
+            .map(|((t, task_id), lease)| super::LeaseInfo {
+                tenant: t.clone(),
+                task_id: task_id.clone(),
+                ttl_ms: lease.ttl_ms,
+                deadline_ms: state.effective_deadline(t, lease),
+                generation: lease.generation,
+                group_id: lease.group_id.clone(),
+                lapsed: state.is_entry_lapsed(t, lease, now),
+            })
+            .collect();
+        drop(state);
+        out.sort_unstable_by(|a, b| {
+            a.tenant
+                .cmp(&b.tenant)
+                .then_with(|| a.task_id.cmp(&b.task_id))
+        });
+        out.truncate(limit);
+        Box::pin(async move { Ok(out) })
+    }
 }
