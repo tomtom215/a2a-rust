@@ -21,8 +21,14 @@ use sqlx::postgres::PgPool;
 
 use super::{LapsedLeases, LeaseStore};
 
+mod group;
+mod group_sql;
 mod sql;
 
+use group_sql::{
+    ADD_GROUP_ID_SQL, CREATE_GROUP_INDEX_SQL, CREATE_GROUPS_DEADLINE_INDEX_SQL,
+    CREATE_GROUPS_TABLE_SQL,
+};
 use sql::{
     ADD_EXPIRED_SQL, ADD_GENERATION_SQL, ADD_KEY_VERSION_SQL, CLAIMS_HERE_SQL,
     CREATE_GENERATION_SEQUENCE_SQL, CREATE_INDEX_SQL, CREATE_PRE_PARTITION_INDEX_SQL,
@@ -55,12 +61,16 @@ impl PostgresLeaseStore {
             &pool,
             &[
                 CREATE_TABLE_SQL,
+                CREATE_GROUPS_TABLE_SQL,
                 ADD_EXPIRED_SQL,
                 ADD_KEY_VERSION_SQL,
                 ADD_GENERATION_SQL,
+                ADD_GROUP_ID_SQL,
                 CREATE_GENERATION_SEQUENCE_SQL,
                 CREATE_INDEX_SQL,
                 CREATE_PRE_PARTITION_INDEX_SQL,
+                CREATE_GROUP_INDEX_SQL,
+                CREATE_GROUPS_DEADLINE_INDEX_SQL,
             ],
         )
         .await
@@ -103,6 +113,8 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
     A2aError::internal(format!("lease store {what}: {e}"))
 }
 
+type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
+
 impl LeaseStore for PostgresLeaseStore {
     fn serves_the_reaper(&self) -> bool {
         true
@@ -117,6 +129,10 @@ impl LeaseStore for PostgresLeaseStore {
         true
     }
 
+    fn supports_lease_groups(&self) -> bool {
+        true
+    }
+
     /// The identity beside the claims in this database, read when opened.
     fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
         self.claim_authority.clone()
@@ -128,7 +144,7 @@ impl LeaseStore for PostgresLeaseStore {
         task: &'a str,
         ttl_ms: i64,
         deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+    ) -> Fut<'a, ()> {
         Box::pin(async move {
             self.grant_fenced(tenant, task, ttl_ms, deadline_ms).await?;
             Ok(())
@@ -141,7 +157,7 @@ impl LeaseStore for PostgresLeaseStore {
         task: &'a str,
         ttl_ms: i64,
         _deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+    ) -> Fut<'a, Option<u64>> {
         Box::pin(async move {
             // Checked, not retried: a second run after a renewal landed would set
             // the deadline back over it.
@@ -185,7 +201,7 @@ impl LeaseStore for PostgresLeaseStore {
         tenant: &'a str,
         task: &'a str,
         generation: u64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> Fut<'a, bool> {
         Box::pin(async move {
             // Retried: a second run deletes nothing the first did not. Its
             // answer can then be `false` for a row the first deleted; the
@@ -203,12 +219,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn renew<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        _now_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    fn renew<'a>(&'a self, tenant: &'a str, task: &'a str, _now_ms: i64) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
                 sqlx::query(RENEW_SQL)
@@ -222,16 +233,16 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn deadline<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<i64>>> + Send + 'a>> {
+    fn deadline<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, Option<i64>> {
         Box::pin(async move {
             let row: Option<(i64,)> =
                 crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
                     sqlx::query_as(
-                        "SELECT deadline_ms FROM a2a_leases WHERE tenant = $1 AND task_id = $2",
+                        "SELECT GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms))
+                         FROM a2a_leases l
+                         LEFT JOIN a2a_lease_groups g
+                           ON g.tenant = l.tenant AND g.group_id = l.group_id
+                         WHERE l.tenant = $1 AND l.task_id = $2",
                     )
                     .bind(tenant)
                     .bind(task)
@@ -243,11 +254,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn lapsed<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<bool>>> + Send + 'a>> {
+    fn lapsed<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, Option<bool>> {
         Box::pin(async move {
             let row: Option<(bool,)> =
                 crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
@@ -262,10 +269,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn lapsed_many<'a>(
-        &'a self,
-        leases: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = A2aResult<LapsedLeases>> + Send + 'a>> {
+    fn lapsed_many<'a>(&'a self, leases: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
         Box::pin(async move {
             let (tenants, tasks): (Vec<&str>, Vec<&str>) = leases
                 .iter()
@@ -287,11 +291,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn release<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+    fn release<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, ()> {
         Box::pin(async move {
             // Checked, not retried: a second run would delete a lease granted
             // since, by the task's next turn.
@@ -307,11 +307,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn sweep(
-        &self,
-        _now_ms: i64,
-        lapsed_for_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + '_>> {
+    fn sweep(&self, _now_ms: i64, lapsed_for_ms: i64) -> Fut<'_, u64> {
         Box::pin(async move {
             // Retried: a second run deletes only rows that are just as old,
             // and the count is a log line's.
@@ -322,16 +318,12 @@ impl LeaseStore for PostgresLeaseStore {
             })
             .await
             .map_err(|e| failed("sweep", &e))?;
+            self.sweep_groups_impl(lapsed_for_ms).await?;
             Ok(done.rows_affected())
         })
     }
 
-    fn expire<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    fn expire<'a>(&'a self, tenant: &'a str, task: &'a str, deadline_ms: i64) -> Fut<'a, bool> {
         Box::pin(async move {
             // Retried: marking the same deadline again changes nothing.
             let done = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
@@ -347,9 +339,7 @@ impl LeaseStore for PostgresLeaseStore {
         })
     }
 
-    fn pre_partition_leases(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+    fn pre_partition_leases(&self) -> Fut<'_, Option<u64>> {
         Box::pin(async move {
             // Retried: a read.
             let (count,): (i64,) =
@@ -453,5 +443,39 @@ impl LeaseStore for PostgresLeaseStore {
             .map_err(|e| failed("release", &e))?;
             Ok(done.rows_affected() > 0)
         })
+    }
+
+    fn grant_grouped_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        group_id: &'a str,
+        ttl_ms: i64,
+        _deadline_ms: i64,
+    ) -> Fut<'a, Option<u64>> {
+        Box::pin(async move {
+            self.grant_grouped_fenced_impl(tenant, task, group_id, ttl_ms)
+                .await
+        })
+    }
+
+    fn renew_group<'a>(
+        &'a self,
+        tenant: &'a str,
+        group_id: &'a str,
+        _now_ms: i64,
+    ) -> Fut<'a, bool> {
+        Box::pin(async move { self.renew_group_impl(tenant, group_id).await })
+    }
+
+    fn group_lapsed_many<'a>(&'a self, groups: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
+        Box::pin(async move { self.group_lapsed_many_impl(groups).await })
+    }
+
+    fn release_fenced_many<'a>(
+        &'a self,
+        releases: &'a [(String, String, Option<u64>)],
+    ) -> Fut<'a, ()> {
+        Box::pin(async move { self.release_fenced_many_impl(releases).await })
     }
 }

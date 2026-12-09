@@ -52,6 +52,12 @@ use serde::{Deserialize, Serialize};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::message::Message;
 
+mod group;
+pub use group::{
+    LEASE_GROUP_EXTENSION_URI, LEASE_GROUP_METADATA_KEY, LEASE_GROUP_TASK_PREFIX, LeaseGroupGrant,
+    MAX_LEASE_GROUP_ID_LEN, group_task_id, validate_group_id,
+};
+
 /// The extension URI a card declares, a message names in `extensions`, and a
 /// renewing `GetTask` activates.
 pub const LEASE_EXTENSION_URI: &str = "https://a2a-rust.com/extensions/lease/v1";

@@ -1369,7 +1369,7 @@ impl RequestHandlerBuilder {
                         .with_required(false),
                 );
             }
-            if self.lease_store.is_some() {
+            if let Some(lease_store) = &self.lease_store {
                 wanted.push(
                     AgentExtension::new(
                         a2a_protocol_extensions::lease::LEASE_EXTENSION_URI.to_owned(),
@@ -1381,6 +1381,19 @@ impl RequestHandlerBuilder {
                     )
                     .with_required(false),
                 );
+                if lease_store.supports_lease_groups() {
+                    wanted.push(
+                        AgentExtension::new(
+                            a2a_protocol_extensions::lease::LEASE_GROUP_EXTENSION_URI.to_owned(),
+                        )
+                        .with_description(
+                            "Hierarchical lease groups: one GetTask heartbeat renews every \
+                             child task bound to the group in O(1) RPCs."
+                                .to_owned(),
+                        )
+                        .with_required(false),
+                    );
+                }
             }
             if self.approval_gate.is_some() {
                 wanted.push(
@@ -1732,6 +1745,7 @@ impl RequestHandlerBuilder {
                 max_ttl: self.max_lease_ttl,
                 watch: Arc::default(),
                 strict: crate::handler::lease::strict_drain(&self.profiles),
+                pre_partition_drained: std::sync::atomic::AtomicBool::new(false),
             }),
             halt_sync: self.halt_store.map(|store| {
                 Arc::new(crate::handler::halt::sync::HaltSync::new(

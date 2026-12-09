@@ -89,6 +89,8 @@ impl Delegation {
             continued: 0,
             hand_off_policy: HandOffPolicy::default(),
             journal: None,
+            capture: super::capture::CapturedTask::default(),
+            drain: None,
         })
     }
 }

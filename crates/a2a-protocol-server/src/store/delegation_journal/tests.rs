@@ -5,7 +5,9 @@
 //! `a2a_protocol_extensions::delegation_journal`), run against PostgreSQL and
 //! SQLite.
 
-use a2a_protocol_extensions::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::delegation_journal::{
+    DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
+};
 
 use super::*;
 

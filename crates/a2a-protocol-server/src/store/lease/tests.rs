@@ -15,6 +15,7 @@ mod commit;
 mod fenced;
 mod generation;
 mod generation_upgrade;
+mod group;
 mod lapsed;
 #[cfg(feature = "postgres")]
 #[cfg(test)]

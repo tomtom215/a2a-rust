@@ -38,6 +38,9 @@ pub use postgres::PostgresLeaseStore;
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteLeaseStore;
 
+/// Boxed future returned by [`LeaseStore`] methods.
+type LeaseFut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
+
 /// Where leases are kept: a time to live and a deadline per task, keyed by
 /// tenant (`""` without one) and task id.
 ///
@@ -133,28 +136,12 @@ pub trait LeaseStore: Send + Sync + 'static {
         deadline_ms: i64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;
 
-    /// [`grant`](Self::grant), and the generation of the grant made: a number
-    /// the store raises with every grant of the key, in the same statement,
-    /// so a turn holding it can release its own grant and no later one
-    /// ([`release_fenced`](Self::release_fenced), ENG07-D8). A renewal keeps
-    /// the generation.
-    ///
-    /// Under a turn's claim (`claim::current_fence`), the stores this crate
-    /// ships grant nothing unless that claim still holds, in the grant's own
-    /// statement, and answer a [`ClaimLost`](crate::store::ClaimLost) error:
-    /// a send that read its task under its claim and stalled past the claim's
-    /// time to live must not replace the lease of the send that took the
-    /// claim over (FUP-05). They can only where the claims are in their
-    /// database, as when the lease store is built on the task store's pool;
-    /// elsewhere they grant as before, and the production profiles refuse it.
-    ///
-    /// The default grants and answers `None`: the store has no generation,
-    /// and the turn's end releases by key, as before, which can delete the
-    /// grant of a replica that took the task over. The stores this crate
-    /// ships override it, with [`release_fenced`](Self::release_fenced) and
-    /// [`fences_grants`](Self::fences_grants);
-    /// [`Profile::Production`](crate::profile::Profile::Production) refuses a
-    /// store that does not fence its grants.
+    /// [`grant`](Self::grant), returning a monotonically increasing generation
+    /// so a turn can release only its own grant via
+    /// [`release_fenced`](Self::release_fenced) (ENG07-D8). Under a turn's
+    /// claim (`claim::current_fence`), built-in stores verify the claim holds
+    /// in the same statement and return [`ClaimLost`](crate::store::ClaimLost)
+    /// otherwise (FUP-05).
     ///
     /// # Errors
     ///
@@ -165,7 +152,7 @@ pub trait LeaseStore: Send + Sync + 'static {
         task: &'a str,
         ttl_ms: i64,
         deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+    ) -> LeaseFut<'a, Option<u64>> {
         Box::pin(async move {
             self.grant(tenant, task, ttl_ms, deadline_ms).await?;
             Ok(None)
@@ -173,13 +160,7 @@ pub trait LeaseStore: Send + Sync + 'static {
     }
 
     /// Deletes `task`'s lease if it is still the grant of `generation`, in one
-    /// statement; whether it did. A lease granted since, by any replica of
-    /// this release, has another generation and is left as it is.
-    ///
-    /// The default deletes nothing and answers `false`: it is called only
-    /// with a generation [`grant_fenced`](Self::grant_fenced) gave, and a
-    /// store that gives one implements this too. A lease it leaves is deleted
-    /// by the reaper once its task is finished.
+    /// statement; returns whether it did.
     ///
     /// # Errors
     ///
@@ -189,7 +170,7 @@ pub trait LeaseStore: Send + Sync + 'static {
         tenant: &'a str,
         task: &'a str,
         generation: u64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> LeaseFut<'a, bool> {
         let _ = (tenant, task, generation);
         Box::pin(async { Ok(false) })
     }
@@ -294,52 +275,19 @@ pub trait LeaseStore: Send + Sync + 'static {
         task: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;
 
-    /// Deletes every lease, in every tenant, whose deadline passed more than
-    /// `lapsed_for_ms` before `now_ms`; how many it deleted.
-    ///
-    /// A lease is released by the watcher of the replica that ran its turn,
-    /// or by the reaper for a task it ends. A replica that died after its
-    /// terminal write and before its watcher released, or a child parked at
-    /// `input-required` that its parent never continued, kept its row for
-    /// good (audit NEW-h-s0-6). The reaper no longer calls this: it deletes a
-    /// row lapsed longer than its margin only once it has read the row's task
-    /// and found it finished or gone, so a parked task's lease is not deleted
-    /// before the task is ended ([`lapsed_leases`](Self::lapsed_leases)). It
-    /// stays for an operator who wants the rows gone at once.
-    ///
-    /// The default deletes nothing: a store that does not sweep keeps every
-    /// row, as before. A store that keeps its own clock ignores `now_ms`, as
-    /// it does in the other methods.
+    /// Deletes every lease whose deadline passed more than `lapsed_for_ms`
+    /// before `now_ms`; returns how many were deleted.
     ///
     /// # Errors
     ///
     /// When the store cannot be written.
-    fn sweep(
-        &self,
-        _now_ms: i64,
-        _lapsed_for_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + '_>> {
+    fn sweep(&self, _now_ms: i64, _lapsed_for_ms: i64) -> LeaseFut<'_, u64> {
         Box::pin(async { Ok(0) })
     }
 
     /// Marks `task`'s lease expired if its deadline is still `deadline_ms`
-    /// and has passed: the claim reaper's commit point before it cancels a
-    /// parked task whose lease lapsed (COR-08). Whether the lease is now
-    /// expired at that deadline, which it already was if an earlier look
-    /// marked it and did not finish the ending.
-    ///
-    /// The mark is tied to the deadline it expired, so it decides a race
-    /// with a renewal one way or the other: a renewal before it moves the
-    /// deadline, and this answers `false`; a renewal after it answers `false`
-    /// and moves nothing. A grant moves the deadline, so a lease granted
-    /// again (a continuation's) is not expired. An expired lease still reads
-    /// lapsed, is still listed by [`lapsed_leases`](Self::lapsed_leases) and
-    /// is deleted by [`release`](Self::release), once the ending is durable.
-    ///
-    /// The default has no commit point: it answers whether the lease has
-    /// lapsed, [`lapsed`](Self::lapsed), and marks nothing, so a renewal that
-    /// races the reaper can report success for a child the reaper then
-    /// cancels. The stores this crate ships override it.
+    /// and has passed: the reaper's commit point before cancelling a parked
+    /// task whose lease lapsed (COR-08).
     ///
     /// # Errors
     ///
@@ -349,86 +297,40 @@ pub trait LeaseStore: Send + Sync + 'static {
         tenant: &'a str,
         task: &'a str,
         deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> LeaseFut<'a, bool> {
         let _ = deadline_ms;
         Box::pin(async move { Ok(self.lapsed(tenant, task).await? == Some(true)) })
     }
 
-    /// How many leases this store holds that were granted before leases
-    /// were kept under the task's partition (2026-11-26): `None` when the
-    /// store cannot tell, which is the default.
-    ///
-    /// Such a lease is keyed by the tenant alone. On a handler that does not
-    /// isolate callers the two keys are the same and nothing changed; on one
-    /// that does, the lease is under a key no request now asks for, and its
-    /// task's partition cannot be read from it. So the handler's
-    /// [`readiness`](crate::RequestHandler::readiness) answers
-    /// `"pre_partition_leases"` while this is above zero, and the leases must
-    /// be drained before the upgrade (see ADR 0020's amendment). A store that
-    /// answers `None` is not checked, and the handler says so once.
+    /// Counts leases granted before leases were keyed by partition; `None`
+    /// when the store cannot tell.
     ///
     /// # Errors
     ///
     /// When the store cannot be read.
-    fn pre_partition_leases(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+    fn pre_partition_leases(&self) -> LeaseFut<'_, Option<u64>> {
         Box::pin(async { Ok(None) })
     }
 
-    /// Up to `limit` leases, in every tenant, whose deadline has passed at
-    /// `now_ms`, in a fixed order: the most recently lapsed first, then by
-    /// tenant and task. With `after`, the list starts after that lease in this
-    /// order, so a caller can page through every lapsed lease, however many
-    /// share a deadline, without seeing one twice.
-    ///
-    /// The reaper asks this on every look, to end a task parked at
-    /// `input-required` or `auth-required` whose parent stopped renewing it
-    /// (COR-08): a parked task has no running turn, so the watcher that stops
-    /// a running one never reads its deadline. It reads the first page, so a
-    /// lease that has just lapsed is seen at once, and, while that page is
-    /// full, one more page after where its last look stopped, so every lapsed
-    /// lease is read in turn however many there are. A store that takes the
-    /// default lists nothing, and such a child stays parked until its parent
-    /// continues it, a caller cancels it, or a retention policy's
-    /// `parked_max_age` deletes it. A store that keeps its own clock ignores
-    /// `now_ms` and judges on that clock, as [`lapsed`](Self::lapsed) does.
+    /// Up to `limit` leases whose deadline has passed at `now_ms`, ordered by
+    /// most recently lapsed first, then tenant and task.
     ///
     /// # Errors
     ///
     /// When the store cannot be read.
-    // Equivalent mutant: the default body is a future that is ready with an
-    // empty list, and cargo-mutants' replacement,
-    // `Box::pin(async move { Ok(Default::default()) })`, is the same future:
-    // `<Vec<_> as Default>::default()` is `Vec::new()`, and the block captures
-    // nothing, so `move` changes nothing. No test can distinguish the two
-    // (ADR 0006). Writing the body as the replacement text would remove the
-    // mutant, but `clippy::default_trait_access` refuses that text. The
-    // stores this crate ships override the method, and each override is
-    // tested.
+    // Equivalent mutant: default body returns an empty Vec (ADR 0006).
     #[mutants::skip]
     fn lapsed_leases<'a>(
         &'a self,
         _now_ms: i64,
         _after: Option<&'a LapsedLease>,
         _limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<LapsedLease>>> + Send + 'a>> {
+    ) -> LeaseFut<'a, Vec<LapsedLease>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// [`lapsed_leases`](Self::lapsed_leases), with each lease's generation
-    /// ([`grant_fenced`](Self::grant_fenced)) read in the same statement as
-    /// its deadline: the identity of the grant the reaper decides about,
-    /// which it hands back to [`expire_grant`](Self::expire_grant) and
-    /// [`release_lapsed`](Self::release_lapsed) (R-032). The order, paging
-    /// and clock are `lapsed_leases`'s.
-    ///
-    /// The default lists [`lapsed_leases`](Self::lapsed_leases) with no
-    /// generation. What that costs: the reaper's commit point and its
-    /// cleanup then tell grants apart by deadline alone, so a grant made
-    /// after the list was read with the same deadline (a clock that stepped
-    /// back by the lease's time to live) is expired or deleted as if it were
-    /// the lapsed one. The stores this crate ships override it.
+    /// [`lapsed_leases`](Self::lapsed_leases) paired with each grant's
+    /// generation read in the same statement (R-032).
     ///
     /// # Errors
     ///
@@ -438,22 +340,14 @@ pub trait LeaseStore: Send + Sync + 'static {
         now_ms: i64,
         after: Option<&'a LapsedLease>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<LapsedGrants>> + Send + 'a>> {
+    ) -> LeaseFut<'a, LapsedGrants> {
         Box::pin(async move {
             let listed = self.lapsed_leases(now_ms, after, limit).await?;
             Ok(listed.into_iter().map(|lease| (lease, None)).collect())
         })
     }
 
-    /// [`expire`](Self::expire), and only while the lease is still the
-    /// grant of `generation`: one conditional statement on the deadline and
-    /// the generation the caller read together
-    /// ([`lapsed_grants`](Self::lapsed_grants)). A grant made since, even at
-    /// the same deadline, has another generation and is not expired (R-032).
-    ///
-    /// The default is [`expire`](Self::expire), which ignores `generation`.
-    /// What that costs: a grant with the same deadline as the lapsed one is
-    /// expired in its place. The stores this crate ships override it.
+    /// [`expire`](Self::expire) fenced by `generation` (R-032).
     ///
     /// # Errors
     ///
@@ -464,22 +358,14 @@ pub trait LeaseStore: Send + Sync + 'static {
         task: &'a str,
         deadline_ms: i64,
         generation: u64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> LeaseFut<'a, bool> {
         let _ = generation;
         self.expire(tenant, task, deadline_ms)
     }
 
     /// Deletes `task`'s lease if its deadline is still `deadline_ms` and,
     /// given `generation`, it is still that grant, in one statement; whether
-    /// it did. The reaper's cleanup of a lapsed lease it read
-    /// ([`lapsed_grants`](Self::lapsed_grants)) and found nothing owed to:
-    /// a renewal or a grant since moved the deadline or the generation, and
-    /// the row is left (R-032).
-    ///
-    /// The default is [`release`](Self::release), by key, and answers
-    /// `true`. What that costs: a grant made after the list was read is
-    /// deleted with the lapsed one, as the reaper did before R-032. The
-    /// stores this crate ships override it.
+    /// it did.
     ///
     /// # Errors
     ///
@@ -490,11 +376,83 @@ pub trait LeaseStore: Send + Sync + 'static {
         task: &'a str,
         deadline_ms: i64,
         generation: Option<u64>,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> LeaseFut<'a, bool> {
         let _ = (deadline_ms, generation);
         Box::pin(async move {
             self.release(tenant, task).await?;
             Ok(true)
+        })
+    }
+
+    /// Whether this store implements hierarchical lease groups
+    /// (`grant_grouped_fenced`, `renew_group`, `group_lapsed_many`).
+    fn supports_lease_groups(&self) -> bool {
+        false
+    }
+
+    /// Grants `task` a fenced lease bound to parent lease group `group_id`.
+    /// Renewing `group_id` via [`renew_group`](Self::renew_group) extends the
+    /// effective deadline of every member task in O(1) writes (`F-010`).
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written or the turn claim was lost.
+    fn grant_grouped_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        _group_id: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> LeaseFut<'a, Option<u64>> {
+        self.grant_fenced(tenant, task, ttl_ms, deadline_ms)
+    }
+
+    /// Renews every lease belonging to `(tenant, group_id)` in one O(1) write;
+    /// returns `true` when the group exists.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn renew_group<'a>(
+        &'a self,
+        _tenant: &'a str,
+        _group_id: &'a str,
+        _now_ms: i64,
+    ) -> LeaseFut<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Checks whether each `(tenant, group_id)` pair has lapsed in one batch.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    fn group_lapsed_many<'a>(
+        &'a self,
+        _groups: &'a [(String, String)],
+    ) -> LeaseFut<'a, LapsedLeases> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+
+    /// Releases a batch of `(tenant, task, optional_generation)` leases.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn release_fenced_many<'a>(
+        &'a self,
+        releases: &'a [(String, String, Option<u64>)],
+    ) -> LeaseFut<'a, ()> {
+        Box::pin(async move {
+            for (tenant, task, generation) in releases {
+                if let Some(g) = generation {
+                    let _ = self.release_fenced(tenant, task, *g).await?;
+                } else {
+                    self.release(tenant, task).await?;
+                }
+            }
+            Ok(())
         })
     }
 }

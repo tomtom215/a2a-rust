@@ -315,7 +315,7 @@ impl SlimRpcTransport {
     /// Kept separate so the no-connection path never touches an async
     /// executor. Wrapping the async constructor in `block_on` instead would be
     /// safe only for as long as nobody added an `await` before this point.
-    fn open_channel(
+    pub(crate) fn open_channel(
         app: Arc<SlimApp<AuthProvider, AuthVerifier>>,
         remote: SlimName,
         connection_id: Option<u64>,
@@ -352,7 +352,7 @@ impl SlimRpcTransport {
     }
 
     #[must_use]
-    fn with_timeout_opt(mut self, timeout: Option<Duration>) -> Self {
+    pub(crate) const fn with_timeout_opt(mut self, timeout: Option<Duration>) -> Self {
         self.timeout = timeout;
         self
     }

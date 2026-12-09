@@ -55,6 +55,41 @@ impl A2aClient {
         .await
     }
 
+    /// Sends one hierarchical lease-group heartbeat renewing every child task
+    /// bound to `group_id` in O(1) RPCs (`F-010`).
+    ///
+    /// Addresses `GetTask` to `a2a-lease-group--<group_id>` while activating
+    /// `LEASE_EXTENSION_URI`, `LEASE_RENEWAL_ONLY_URI`, and
+    /// `LEASE_GROUP_EXTENSION_URI`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Protocol`] if `group_id` is invalid or the server
+    /// reports no live lease group in this partition, or any transport error.
+    pub async fn renew_lease_group(
+        &self,
+        group_id: impl AsRef<str> + Send,
+        tenant: Option<String>,
+    ) -> ClientResult<Task> {
+        let task_id = {
+            let id = group_id.as_ref();
+            a2a_protocol_extensions::lease::validate_group_id(id).map_err(ClientError::Protocol)?;
+            a2a_protocol_extensions::lease::group_task_id(id)
+        };
+        drop(group_id);
+        let mut params = TaskQueryParams::new(task_id);
+        params.tenant = tenant;
+        self.read_task(
+            params,
+            &[
+                a2a_protocol_extensions::lease::LEASE_EXTENSION_URI,
+                a2a_protocol_extensions::lease::LEASE_RENEWAL_ONLY_URI,
+                a2a_protocol_extensions::lease::LEASE_GROUP_EXTENSION_URI,
+            ],
+        )
+        .await
+    }
+
     /// `GetTask`, activating each of `extensions` beside any an interceptor
     /// asked for.
     pub(super) async fn read_task(

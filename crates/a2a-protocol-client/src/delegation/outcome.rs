@@ -5,7 +5,7 @@
 
 use a2a_protocol_extensions::cancel_cause::{CancelCause, cause_of};
 use a2a_protocol_extensions::failure::{FailureClass, class_of};
-use a2a_protocol_types::{Message, TaskState, TaskStatus};
+use a2a_protocol_types::{Artifact, Message, Task, TaskState, TaskStatus};
 
 use crate::error::ClientError;
 
@@ -84,8 +84,9 @@ impl Outcome {
     }
 }
 
-/// A delegation that has ended: the child's id, if it was learned, and its
-/// outcome.
+/// A delegation that has ended: the child's id, its outcome, and the full
+/// final [`Task`] and [`Artifact`]s observed on its stream (or fetched on
+/// reattach/cancel) so the caller needs no extra `GetTask` RPC (`F-016`).
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Delegated {
@@ -93,6 +94,33 @@ pub struct Delegated {
     pub task_id: Option<String>,
     /// What became of it.
     pub outcome: Outcome,
+    /// Full final [`Task`] snapshot assembled from the stream (or from
+    /// `GetTask`/`CancelTask` when settled out-of-band); `None` for direct
+    /// message replies or streams that never named a task.
+    pub task: Option<Task>,
+    /// Artifacts produced by the child, in arrival order (with streamed
+    /// `append: true` chunks already folded).
+    pub artifacts: Vec<Artifact>,
+}
+
+impl Delegated {
+    /// Returns the captured final [`Task`], if any.
+    #[must_use]
+    pub const fn task(&self) -> Option<&Task> {
+        self.task.as_ref()
+    }
+
+    /// Returns all artifacts captured from the child.
+    #[must_use]
+    pub fn artifacts(&self) -> &[Artifact] {
+        &self.artifacts
+    }
+
+    /// Returns `true` when the child succeeded (`Completed` or direct `Message`).
+    #[must_use]
+    pub const fn is_success(&self) -> bool {
+        matches!(self.outcome, Outcome::Completed(_) | Outcome::Message(_))
+    }
 }
 
 #[cfg(test)]

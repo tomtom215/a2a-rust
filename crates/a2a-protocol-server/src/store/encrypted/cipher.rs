@@ -299,3 +299,13 @@ impl PushConfigCipher for Aes256GcmCipher {
         Box::pin(async move { self.open_now(sealed, context) })
     }
 }
+
+impl a2a_protocol_extensions::delegation_journal::JournalCipher for Aes256GcmCipher {
+    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
+        Box::pin(async move { self.seal_now(plaintext, context) })
+    }
+
+    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
+        Box::pin(async move { self.open_now(sealed, context) })
+    }
+}

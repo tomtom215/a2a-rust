@@ -99,8 +99,10 @@ async fn no_options_is_a_plain_start() {
 fn what_the_options_hold_is_printed_and_what_they_carry_is_not() {
     assert_eq!(
         format!("{:?}", DelegationOptions::new()),
-        "DelegationOptions { lease: None, budget: false, journal: false, resume: None, \
-         id_wait: None, lineage: None, hand_off: None }"
+        "DelegationOptions { lease: None, lease_group: None, renewal_wheel: false, \
+         drain: false, budget: false, journal: false, journal_group_id: None, \
+         persist_params: false, persist_budget: false, journal_cipher: false, \
+         resume: None, id_wait: None, lineage: None, hand_off: None }"
     );
     let full = DelegationOptions::new()
         .with_lease(Duration::from_secs(2))
@@ -111,7 +113,9 @@ fn what_the_options_hold_is_printed_and_what_they_carry_is_not() {
         .with_hand_off(HandOffPolicy::never());
     assert_eq!(
         format!("{full:?}"),
-        "DelegationOptions { lease: Some(2s), budget: true, journal: true, \
+        "DelegationOptions { lease: Some(2s), lease_group: None, renewal_wheel: false, \
+         drain: false, budget: true, journal: true, journal_group_id: None, \
+         persist_params: false, persist_budget: false, journal_cipher: false, \
          resume: Some(ResumePolicy { attempts: 0, backoff: 0ns, max_backoff: 0ns, \
          deadline: 0ns, healthy_after: 0ns, jitter: false }), id_wait: Some(500ms), \
          lineage: None, hand_off: Some(HandOffPolicy { continuations: 0, backoff: 0ns, max_backoff: 0ns }) }"
