@@ -9,29 +9,22 @@ use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::super::TurnClaims;
 use super::{REASON, Reaper};
+use crate::store::ClaimedAbandoned;
 use crate::store::tenant::TenantContext;
 
 impl Reaper {
-    /// Ends one task under a claim of its own. Whether it ended it.
-    pub(super) async fn end(&self, claims: &TurnClaims, scope: &str, task_id: &str) -> bool {
-        let token = uuid::Uuid::new_v4().to_string();
-        match claims
-            .store
-            .claim(scope, task_id, &claims.owner, &token, claims.ttl)
-            .await
-        {
-            Ok(true) => {}
-            // Someone holds it: a send took it over, or another replica's
-            // reaper got there first.
-            Ok(false) => return false,
-            Err(_e) => {
-                trace_warn!(task_id, error = %_e, "abandoned task not claimed");
-                return false;
-            }
-        }
-        let (ended, owed) = TenantContext::scope_partition(scope, &token, async {
-            self.settle_reservations(task_id).await;
-            self.fail(task_id).await
+    /// Ends one task already claimed by
+    /// [`TurnClaimStore::take_abandoned_batch`](crate::store::TurnClaimStore::take_abandoned_batch).
+    /// Returns whether the task was transitioned to failed.
+    pub(super) async fn end_claimed(&self, claims: &TurnClaims, claimed: ClaimedAbandoned) -> bool {
+        let ClaimedAbandoned {
+            scope,
+            task_id,
+            token,
+        } = claimed;
+        let (ended, owed) = TenantContext::scope_partition(&scope, &token, async {
+            self.settle_reservations(&task_id).await;
+            self.fail(&task_id).await
         })
         .await;
         // Ended, and its ending not durable: the claim stays, and the next

@@ -54,11 +54,12 @@
 //! the cause `lease-lapsed`, through the executor's `cancel` hook (`lapsed`,
 //! COR-08).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-
 use a2a_protocol_types::task::{TaskId, TaskState};
+use futures_util::StreamExt as _;
 
 use super::TurnClaims;
 use crate::executor::AgentExecutor;
@@ -69,12 +70,17 @@ use crate::store::tenant::TenantContext;
 use crate::store::{LeaseStore, TaskStore};
 use crate::streaming::EventQueueManager;
 
-/// The tasks one look ends at most; the next look takes the rest.
-const BATCH: usize = 32;
+/// The tasks one look ends at most; when a full batch is reaped, [`Reaper::run`]
+/// drains back-to-back batches immediately without waiting a full TTL (`F-011`).
+const BATCH: usize = 256;
 
-/// The parked tasks one pass ends at once (`lapsed`): a hook that hangs
-/// holds up its own task, not the others of its page.
-const CONCURRENCY: usize = 8;
+/// Concurrent reap workers per batch across abandoned, ended-unreleased,
+/// lapsed-lease, and halted passes (`F-011`).
+const CONCURRENCY: usize = 32;
+
+/// Maximum consecutive full batches drained per tick in [`Reaper::run`] before
+/// yielding back to the interval timer.
+const MAX_DRAIN_BATCHES: usize = 64;
 
 /// How many claim times to live a parked task's `cancel` hook may take
 /// (`lapsed`). The claim is renewed while the hook runs, so this bounds the
@@ -131,54 +137,79 @@ pub struct Reaper {
 
 impl Reaper {
     /// Looks every claim time to live, until the handler is dropped: the
-    /// abandoned-task pass ([`look`](Self::look)) and the parked pass
-    /// ([`look_parked`](Self::look_parked)) on loops of their own, so a hook
-    /// the parked pass waits on does not delay the other.
+    /// abandoned-task pass ([`drain_abandoned`](Self::drain_abandoned)) and the
+    /// parked pass ([`look_parked`](Self::look_parked)) on loops of their own,
+    /// so a hook the parked pass waits on does not delay the other.
     pub async fn run(self) {
         let Some(every) = self.claims.upgrade().map(|c| c.ttl) else {
             return;
         };
         tokio::join!(
-            every_tick(every, || async { self.look().await.map(|_| ()) }),
+            every_tick(every, || self.drain_abandoned()),
             every_tick(every, || self.look_parked()),
             every_tick(every, || self.look_halted()),
         );
     }
 
-    /// One look: ends what it finds. `None` once the handler is gone.
-    pub async fn look(&self) -> Option<usize> {
-        let claims = self.claims.upgrade()?;
-        let found = match claims
-            .store
-            .abandoned_except_handed_off(claims.ttl, self.limits.hand_off_window, BATCH)
-            .await
-        {
-            Ok(found) => found,
-            Err(_e) => {
-                trace_warn!(error = %_e, "abandoned tasks not looked for; retrying next interval");
-                return Some(0);
-            }
-        };
-        let mut ended = 0;
-        for (scope, task_id) in found {
-            // A task this replica itself holds a claim on is not abandoned
-            // here, whatever the table says. After a database outage longer
-            // than the time to live every claim has expired and every quiet
-            // turn's row is older than one, so the owner's own reaper would
-            // race its own renewals and end a turn that is still running
-            // (audit NEW-e-1). If the claim has really lapsed, the turn stops
-            // itself and ends transient (`lapse_overdue`); once it ends the
-            // claim is released and the next look finds the task if nothing
-            // else has.
-            if claims.holds_task(&task_id) {
-                continue;
-            }
-            if self.end(&claims, &scope, &task_id).await {
-                ended += 1;
+    /// Drains back-to-back full batches while abandoned tasks remain so a
+    /// killed replica holding thousands of tasks recovers in seconds rather
+    /// than waiting a full claim TTL between batches (`F-011`).
+    async fn drain_abandoned(&self) -> Option<()> {
+        for _ in 0..MAX_DRAIN_BATCHES {
+            let (ended, full_batch) = self.look_batch().await?;
+            if !full_batch || ended == 0 {
+                break;
             }
         }
+        Some(())
+    }
+
+    /// One look: ends up to [`BATCH`] abandoned tasks concurrently across
+    /// [`CONCURRENCY`] workers, then completes ended-unreleased claims.
+    /// Returns `None` once the handler is gone.
+    #[cfg(all(test, any(feature = "sqlite", feature = "postgres")))]
+    pub async fn look(&self) -> Option<usize> {
+        self.look_batch().await.map(|(ended, _)| ended)
+    }
+
+    /// Runs one abandoned-task batch and one ended-unreleased pass, returning
+    /// `(ended_count, full_batch)` (`None` once the handler is gone).
+    async fn look_batch(&self) -> Option<(usize, bool)> {
+        let claims = self.claims.upgrade()?;
+        let exclude = claims.held_task_ids();
+        let taken = match claims
+            .store
+            .take_abandoned_batch(
+                &claims.owner,
+                claims.ttl,
+                claims.ttl,
+                self.limits.hand_off_window,
+                &exclude,
+                BATCH,
+            )
+            .await
+        {
+            Ok(taken) => taken,
+            Err(_e) => {
+                trace_warn!(error = %_e, "abandoned tasks not looked for; retrying next interval");
+                return Some((0, false));
+            }
+        };
+        let full_batch = taken.len() >= BATCH;
+        let ended = AtomicUsize::new(0);
+        futures_util::stream::iter(taken)
+            .for_each_concurrent(CONCURRENCY, |item| {
+                let claims = Arc::clone(&claims);
+                let ended = &ended;
+                async move {
+                    if self.end_claimed(&claims, item).await {
+                        ended.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+            .await;
         self.finish_ended(&claims).await;
-        Some(ended)
+        Some((ended.load(Ordering::Relaxed), full_batch))
     }
 
     /// Completes the ending of each finished task whose claim expired with
@@ -191,14 +222,16 @@ impl Reaper {
                 return;
             }
         };
-        for (scope, task_id) in found {
-            // As for an abandoned task: a claim this handler itself holds is
-            // not stale, whatever the table says.
-            if claims.holds_task(&task_id) {
-                continue;
-            }
-            self.finish(claims, &scope, &task_id).await;
-        }
+        futures_util::stream::iter(found)
+            .for_each_concurrent(CONCURRENCY, |(scope, task_id)| async move {
+                // As for an abandoned task: a claim this handler itself holds is
+                // not stale, whatever the table says.
+                if claims.holds_task(&task_id) {
+                    return;
+                }
+                self.finish(claims, &scope, &task_id).await;
+            })
+            .await;
     }
 
     /// Takes the stale claim of one finished task, completes its ending, and

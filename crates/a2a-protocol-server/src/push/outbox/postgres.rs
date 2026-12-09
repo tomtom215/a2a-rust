@@ -27,20 +27,23 @@ use crate::metrics::{Metrics, NoopMetrics};
 use crate::push::PushConfigCipher;
 use crate::store::pg_retry;
 
+mod lease;
 mod record;
 use record::Reserve;
 #[cfg(test)]
 pub(super) use record::USAGE_READ;
 mod schema;
 use schema::SCHEMA;
+mod tracker;
 
 /// A [`PushOutbox`] in a PostgreSQL database; see the module documentation.
 #[derive(Clone)]
 pub struct PostgresPushOutbox {
     pub(super) pool: PgPool,
-    body: Body,
+    pub(super) body: Body,
     pub(super) metrics: Arc<dyn Metrics>,
-    quota: Option<super::OutboxQuota>,
+    pub(super) quota: Option<super::OutboxQuota>,
+    lease: Arc<lease::LeaseState>,
 }
 
 impl std::fmt::Debug for PostgresPushOutbox {
@@ -90,6 +93,7 @@ impl PostgresPushOutbox {
             body: Body::default(),
             metrics: Arc::new(NoopMetrics),
             quota: Some(super::OutboxQuota::default()),
+            lease: Arc::new(lease::LeaseState::new()),
         })
     }
 
@@ -189,43 +193,6 @@ impl PostgresPushOutbox {
                 ends_turn: row.get("ends_turn"),
             },
         })
-    }
-}
-
-impl PostgresPushOutbox {
-    /// Records `deliveries` in one transaction, reserved when `reserve` is
-    /// given; how many were dropped for the bound.
-    async fn insert(
-        &self,
-        deliveries: Vec<NewDelivery>,
-        per_webhook: usize,
-        reserve: Option<Reserve<'_>>,
-    ) -> a2a_protocol_types::error::A2aResult<usize> {
-        let mut bodies = Vec::with_capacity(deliveries.len());
-        for d in &deliveries {
-            let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
-            bodies.push(self.body.encode(&d.event, &ctx).await?);
-        }
-        let recorded = pg_retry::checked(async {
-            let mut tx = self.pool.begin().await?;
-            let recorded = Self::record_in(
-                &mut tx,
-                &deliveries,
-                &bodies,
-                per_webhook,
-                reserve.as_ref(),
-                self.quota,
-            )
-            .await?;
-            // Past the quota `tx` drops, rolled back: nothing is kept.
-            if recorded.is_ok() {
-                tx.commit().await?;
-            }
-            Ok::<_, sqlx::Error>(recorded)
-        })
-        .await
-        .map_err(|e| to_a2a_error(&e))?;
-        recorded.map_err(|(tenant, verdict)| super::quota::refusal_for(&tenant, verdict))
     }
 }
 

@@ -220,7 +220,7 @@ impl ServerSpan {
     }
 
     /// [`open`](Self::open) for a JSON-RPC request — over HTTP or WebSocket.
-    #[cfg(feature = "websocket")]
+    #[cfg(any(feature = "websocket", all(test, feature = "tracing")))]
     pub fn open_jsonrpc(
         handler: &dyn Served,
         request: &a2a_protocol_types::jsonrpc::JsonRpcRequest,
@@ -229,7 +229,7 @@ impl ServerSpan {
         Self::open_jsonrpc_parts(handler, &request.method, &request.id, headers)
     }
 
-    /// [`open_jsonrpc`](Self::open_jsonrpc) from borrowed method and request id.
+    /// [`open`](Self::open) for a JSON-RPC request from borrowed method and request id.
     #[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
     pub fn open_jsonrpc_parts(
         handler: &dyn Served,

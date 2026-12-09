@@ -110,13 +110,16 @@ impl PostgresTaskStore {
     /// Off by default: a store without it behaves exactly as it did, and its
     /// streams poll.
     ///
-    /// With it, each `append_event` also runs `pg_notify` (channel
-    /// [`LOG_NOTIFY_CHANNEL`](crate::store::LOG_NOTIFY_CHANNEL), payload the task
-    /// and its partition), in the same statement, and a listener on every
-    /// replica turns what it hears into wakes of the streams waiting here. The
-    /// listener starts with the first stream that waits and holds one
-    /// connection: one of this store's own pool ([`LogListen::Pool`](crate::store::LogListen::Pool); size the
-    /// pool one larger), or one of its own ([`LogListen::Direct`](crate::store::LogListen::Direct)). **Behind a
+    /// With it, each `append_event` (and each terminal status write, including
+    /// remote cancels and reaper endings) also runs `pg_notify` on one of 64
+    /// sharded channels (`{LOG_NOTIFY_CHANNEL}_0`..`{LOG_NOTIFY_CHANNEL}_63`,
+    /// deterministic FNV-1a hash of the task's partition+id key), in the same
+    /// statement, and a lazy per-shard listener on every replica turns what it
+    /// hears into wakes of the streams waiting here (`F-012`). The listener
+    /// starts with the first stream that waits and holds one connection: one of
+    /// this store's own pool ([`LogListen::Pool`](crate::store::LogListen::Pool);
+    /// size the pool one larger), or one of its own
+    /// ([`LogListen::Direct`](crate::store::LogListen::Direct)). **Behind a
     /// connection pooler in transaction mode use `Direct`**, with the URL of
     /// `PostgreSQL` itself: `LISTEN` through such a pooler corrupts other
     /// clients' statements (see [`LogListen`](crate::store::LogListen)).
@@ -125,14 +128,10 @@ impl PostgresTaskStore {
     /// appends nor hears others': its events reach another replica's streams at
     /// their next poll, and its own streams poll, which is the behaviour before
     /// this existed. A wake is a hint to read, so a lost notification (a
-    /// listener reconnecting wakes every stream to look) costs one wait, and
-    /// the poll stays as the fallback at `subscribe_reattach_max_interval`.
-    ///
-    /// What it does not wake: a task made terminal, or cancelled, without an
-    /// event in the log (a `CancelTask` of a parked task on another replica, a
-    /// task the claim reaper ends). Those reach a waiting stream at its next
-    /// poll. The call itself needs no runtime: the listener starts later, from
-    /// the first stream that waits.
+    /// listener reconnecting wakes every active shard with staggered resync)
+    /// costs one wait, and the poll stays as the fallback at
+    /// `subscribe_reattach_max_interval`. The call itself needs no runtime: the
+    /// listener starts later, from the first stream that waits.
     #[must_use]
     pub fn with_log_notifications(mut self, listen: super::LogListen) -> Self {
         self.log = Some(super::log_notify::LogNotify::new(self.pool.clone(), listen));
@@ -273,9 +272,14 @@ impl PostgresTaskStore {
                 // (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC, id DESC)",
                 // Read by the fence in every task write (`crate::store::claim`);
-                // the other half of pg migration 8.
+                // the other half of pg migration 8 and 13 (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,
                 crate::store::claim::postgres::CREATE_OWNER_INDEX_SQL,
+                crate::store::claim::postgres::CREATE_HEARTBEATS_TABLE_SQL,
+                crate::store::claim::postgres::ADD_HEARTBEAT_MANAGED_SQL,
+                crate::store::claim::postgres::CREATE_EXPIRES_INDEX_SQL,
+                crate::store::claim::postgres::ADD_HAND_OFF_PLAIN_SQL,
+                crate::store::claim::postgres::CREATE_HAND_OFF_PLAIN_INDEX_SQL,
                 // What keeps a replica of an earlier release off a task a
                 // replica of this one runs, during a rolling upgrade
                 // (`crate::store::claim::upgrade`); the other half of pg

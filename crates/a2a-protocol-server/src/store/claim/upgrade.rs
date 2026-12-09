@@ -72,14 +72,34 @@ macro_rules! check_function {
 LANGUAGE plpgsql AS $fn$
 DECLARE
     task text;
+    rec record;
+    v_live boolean;
 BEGIN
     IF current_setting('a2a.claims', true) = 'on' THEN
         RETURN NEW;
     END IF;
     task := to_jsonb(NEW) ->> TG_ARGV[0];
     PERFORM pg_advisory_xact_lock(hashtextextended('a2a.turn:' || task, 0));
-    DELETE FROM a2a_task_claims
-        WHERE task_id = task AND scope <> 'a2a.legacy' AND expires_at < now();
+    FOR rec IN
+        SELECT scope, owner, expires_at, heartbeat_managed
+          FROM a2a_task_claims
+         WHERE task_id = task AND scope <> 'a2a.legacy'
+         ORDER BY scope
+           FOR UPDATE
+    LOOP
+        IF rec.heartbeat_managed THEN
+            SELECT EXISTS (
+                SELECT 1 FROM a2a_replica_heartbeats h
+                 WHERE h.owner = rec.owner AND h.expires_at >= now()
+            ) INTO v_live;
+        ELSE
+            v_live := rec.expires_at >= now();
+        END IF;
+        IF NOT v_live THEN
+            DELETE FROM a2a_task_claims
+             WHERE scope = rec.scope AND task_id = task;
+        END IF;
+    END LOOP;
     IF EXISTS (SELECT 1 FROM a2a_task_claims
                WHERE task_id = task AND scope <> 'a2a.legacy') THEN
         IF (to_jsonb(NEW) ->> 'state') = 'TASK_STATE_CANCELED' THEN
@@ -101,6 +121,7 @@ $fn$"
 /// are the other functions, so a fix here reaches a database without a
 /// migration, and an earlier release's start never puts its body back.
 pub const CHECK_FUNCTION_SQL: &str = check_function!();
+pub(crate) use check_function;
 
 macro_rules! record_function {
     () => {
@@ -143,6 +164,11 @@ macro_rules! claim_function {
     p_scope text, p_task text, p_owner text, p_token text, p_ttl_ms bigint
 ) RETURNS text
 LANGUAGE plpgsql AS $fn$
+DECLARE
+    v_owner text;
+    v_expires timestamptz;
+    v_managed boolean;
+    v_live boolean;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('a2a.turn:' || p_task, 0));
     IF EXISTS (SELECT 1 FROM a2a_task_claims
@@ -153,17 +179,49 @@ BEGIN
                WHERE scope = 'a2a.legacy' AND task_id = p_task AND expires_at >= now()) THEN
         RETURN 'legacy';
     END IF;
-    INSERT INTO a2a_task_claims (scope, task_id, owner, token, cancel_requested, expires_at)
+    INSERT INTO a2a_task_claims
+        (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
         VALUES (p_scope, p_task, p_owner, p_token, FALSE,
-                now() + p_ttl_ms * interval '1 millisecond')
-        ON CONFLICT (scope, task_id) DO UPDATE
-        SET owner = EXCLUDED.owner, token = EXCLUDED.token,
-            cancel_requested = FALSE, expires_at = EXCLUDED.expires_at
-        WHERE a2a_task_claims.expires_at < now();
+                now() + p_ttl_ms * interval '1 millisecond', FALSE)
+        ON CONFLICT (scope, task_id) DO NOTHING;
     IF FOUND THEN
         RETURN 'claimed';
     END IF;
-    RETURN 'held';
+    SELECT owner, expires_at, heartbeat_managed
+      INTO v_owner, v_expires, v_managed
+      FROM a2a_task_claims
+     WHERE scope = p_scope AND task_id = p_task
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        INSERT INTO a2a_task_claims
+            (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
+            VALUES (p_scope, p_task, p_owner, p_token, FALSE,
+                    now() + p_ttl_ms * interval '1 millisecond', FALSE)
+            ON CONFLICT (scope, task_id) DO NOTHING;
+        IF FOUND THEN
+            RETURN 'claimed';
+        END IF;
+        RETURN 'held';
+    END IF;
+    IF v_managed THEN
+        SELECT EXISTS (
+            SELECT 1 FROM a2a_replica_heartbeats h
+             WHERE h.owner = v_owner AND h.expires_at >= now()
+        ) INTO v_live;
+    ELSE
+        v_live := v_expires >= now();
+    END IF;
+    IF v_live THEN
+        RETURN 'held';
+    END IF;
+    UPDATE a2a_task_claims
+       SET owner = p_owner,
+           token = p_token,
+           cancel_requested = FALSE,
+           expires_at = now() + p_ttl_ms * interval '1 millisecond',
+           heartbeat_managed = FALSE
+     WHERE scope = p_scope AND task_id = p_task;
+    RETURN 'claimed';
 END
 $fn$"
     };
@@ -178,6 +236,7 @@ $fn$"
 /// connection. A second run is how `pg_retry` recovers from that, and
 /// answered `'held'` it would leave the turn waiting on itself.
 pub const CLAIM_FUNCTION_SQL: &str = claim_function!();
+pub(crate) use claim_function;
 
 /// The two triggers on `$table`, whose task id is in `$id`; `$kind` is
 /// `task` or `event`. Created once: `CREATE TRIGGER` has no `IF NOT EXISTS`.

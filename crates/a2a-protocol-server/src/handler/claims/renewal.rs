@@ -69,6 +69,13 @@ impl TurnClaims {
     pub(super) fn holds_task(&self, task_id: &str) -> bool {
         self.held().values().any(|h| h.task_id.0 == task_id)
     }
+
+    /// Snapshot of task ids this handler currently holds claims on, excluded
+    /// from reaper batch takeovers so a replica never reaps its own turns
+    /// after a database outage (`NEW-e-1`, `F-011`).
+    pub(super) fn held_task_ids(&self) -> Vec<String> {
+        self.held().values().map(|h| h.task_id.0.clone()).collect()
+    }
 }
 
 impl TurnClaims {

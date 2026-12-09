@@ -4,7 +4,7 @@
 //! The PostgreSQL outbox's table, and what an earlier build's table is missing.
 
 /// Applied in order, under the crate's schema lock.
-pub(super) const SCHEMA: [&str; 18] = [
+pub(super) const SCHEMA: [&str; 19] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq                BIGSERIAL   PRIMARY KEY,
         delivery_id        TEXT        NOT NULL UNIQUE,
@@ -49,6 +49,14 @@ pub(super) const SCHEMA: [&str; 18] = [
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
         ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_due ON a2a_push_outbox (due_at)",
+    // Pre-allocated replica global-quota leases (F-005): one row per active
+    // replica so normal writes take only per-tenant advisory locks.
+    "CREATE TABLE IF NOT EXISTS a2a_push_outbox_leases (
+        replica_id TEXT        PRIMARY KEY,
+        rows       BIGINT      NOT NULL,
+        bytes      BIGINT      NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL
+    )",
     // What the quota reads (X4-4): each tenant's rows and bytes (`t:tenant`),
     // and the total in 16 shards (`s:0` to `s:15`, a tenant's shard fixed by
     // its name), kept by the triggers below in the transaction that changes a
@@ -97,11 +105,12 @@ pub(super) const SCHEMA: [&str; 18] = [
              SET rows = u.rows + EXCLUDED.rows, bytes = u.bytes + EXCLUDED.bytes;
          RETURN NULL;
      END $fn$",
-    // `TRUNCATE` fires no delete trigger: it clears the counts with the rows.
+    // `TRUNCATE` fires no delete trigger: it clears the counts and leases with the rows.
     "CREATE OR REPLACE FUNCTION a2a_push_outbox_usage_clear() RETURNS trigger
      LANGUAGE plpgsql AS $fn$
      BEGIN
          DELETE FROM a2a_push_outbox_usage;
+         DELETE FROM a2a_push_outbox_leases;
          RETURN NULL;
      END $fn$",
     // Made once, with the counts of the rows there then: the table is locked

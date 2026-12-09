@@ -8,9 +8,7 @@
 //! isolation, orphan cleanup, and flat O(1) 1,400-post continuation latency.
 
 use super::*;
-use crate::store::{
-    ClaimLost, HistoryLimit, RetentionPolicy, TaskStore, TenantContext, TerminalStateConflict,
-};
+use crate::store::{ClaimLost, HistoryLimit, TaskStore, TenantContext, TerminalStateConflict};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
@@ -296,6 +294,7 @@ async fn sqlite_tenant_history_is_strictly_isolated_across_tenants() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_orphan_messages_are_reclaimed_when_foreign_keys_off() {
+    use crate::store::RetentionPolicy;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
 

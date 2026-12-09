@@ -65,6 +65,23 @@ async fn watch_when_listening(store: &impl TaskStore, id: &str) -> LogWatch {
     store.watch_event_log(&id).expect("watching")
 }
 
+/// A watch on `id`, past the initial `Resynced` emitted when `id`'s shard
+/// transitions from idle to listening (skipped when `already_listening_id`
+/// shares the same shard and is currently watched).
+async fn watch_on_ready_shard(
+    store: &impl TaskStore,
+    id: &str,
+    already_listening_id: &str,
+) -> LogWatch {
+    if super::shard_for_key(&format!("0:{id}"))
+        == super::shard_for_key(&format!("0:{already_listening_id}"))
+    {
+        store.watch_event_log(&TaskId::new(id)).expect("watching")
+    } else {
+        watch_when_listening(store, id).await
+    }
+}
+
 /// What a store reports when an append lands on a position it holds.
 #[derive(Default)]
 struct Conflicts(Mutex<u32>);
@@ -94,7 +111,7 @@ async fn an_append_wakes_the_watch_of_its_task_on_another_store() {
         a.save(&task(id)).await.unwrap();
     }
     let t1 = watch_when_listening(&b, "t1").await;
-    let t2 = b.watch_event_log(&TaskId::new("t2")).expect("watching");
+    let t2 = watch_on_ready_shard(&b, "t2", "t1").await;
     a.append_event(&TaskId::new("t2"), 1, &event("t2", TaskState::Working))
         .await
         .unwrap();
@@ -124,7 +141,7 @@ async fn an_append_that_wrote_nothing_is_not_announced_and_is_still_seen_as_such
         .await
         .unwrap();
     let again = watch_when_listening(&b, "t1").await;
-    let barrier = b.watch_event_log(&TaskId::new("t2")).expect("watching");
+    let barrier = watch_on_ready_shard(&b, "t2", "t1").await;
 
     a.append_event(&t1, 1, &event("t1", TaskState::Working))
         .await
@@ -230,8 +247,9 @@ async fn only_an_opted_in_store_notifies_and_the_payload_is_the_key() {
     for id in ["quiet", "loud"] {
         plain.save(&task(id)).await.unwrap();
     }
+    let loud_channel = super::channel_for_key("0:loud");
     let mut raw = PgListener::connect(&db.url).await.unwrap();
-    raw.listen(LOG_NOTIFY_CHANNEL).await.unwrap();
+    raw.listen(loud_channel).await.unwrap();
 
     plain
         .append_event(
@@ -249,7 +267,7 @@ async fn only_an_opted_in_store_notifies_and_the_payload_is_the_key() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(first.channel(), LOG_NOTIFY_CHANNEL);
+    assert_eq!(first.channel(), loud_channel);
     assert_eq!(first.payload(), "0:loud", "the plain store sent nothing");
     db.drop_database().await;
 }
@@ -356,7 +374,7 @@ async fn the_listener_ends_with_the_last_store_clone() {
 /// listener's two forms are named.
 #[test]
 fn a_listen_setting_prints_without_its_url() {
-    // The channel is named in the book for operators who watch it.
+    // The channel prefix is named in the book for operators who watch it.
     assert_eq!(LOG_NOTIFY_CHANNEL, "a2a_task_log");
     assert_eq!(format!("{:?}", LogListen::Pool), "Pool");
     assert_eq!(
@@ -386,4 +404,5 @@ async fn a_watch_needs_a_runtime_to_listen_in() {
     db.drop_database().await;
 }
 
+mod sharding;
 mod tenant;

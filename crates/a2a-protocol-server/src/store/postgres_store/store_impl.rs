@@ -32,6 +32,38 @@ use super::{event_log, idempotency};
 use crate::store::log_notify;
 use crate::store::terminal::{refusal, sql_write_allowed};
 
+const STATUS_DELTA_SQL: &str = concat!(
+    sql_write_allowed!(
+        "UPDATE tasks
+    SET data = jsonb_set(data, ARRAY['status'], $1),
+        state = $2,
+        updated_at = COALESCE(($3)::timestamptz, now()),
+        applied_seq = COALESCE($5, applied_seq)
+  WHERE id = $4 AND ",
+        "state",
+        "$2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!(postgres "$6::text", "$4")
+);
+
+const STATUS_DELTA_NOTIFY_SQL: &str = concat!(
+    "WITH upd AS (",
+    sql_write_allowed!(
+        "UPDATE tasks
+    SET data = jsonb_set(data, ARRAY['status'], $1),
+        state = $2,
+        updated_at = COALESCE(($3)::timestamptz, now()),
+        applied_seq = COALESCE($5, applied_seq)
+  WHERE id = $4 AND ",
+        "state",
+        "$2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!(postgres "$6::text", "$4"),
+    " RETURNING 1) SELECT pg_notify($7, $8) FROM upd"
+);
+
 #[allow(clippy::manual_async_fn)]
 impl TaskStore for PostgresTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
@@ -167,6 +199,12 @@ impl TaskStore for PostgresTaskStore {
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
             let fence = crate::store::claim::current_fence();
+            let terminal_notify = task
+                .status
+                .state
+                .is_terminal()
+                .then(|| log_notify::channel_and_key(self.log.as_ref(), "", &task.id.0))
+                .flatten();
             let written = crate::store::task_messages::postgres::save_cte(
                 &self.pool,
                 &*self.metrics,
@@ -176,6 +214,7 @@ impl TaskStore for PostgresTaskStore {
                 status_ts.as_deref(),
                 fence.as_deref(),
                 history_msgs,
+                terminal_notify.as_ref().map(|(ch, k)| (*ch, k.as_str())),
             )
             .await?;
 
@@ -363,29 +402,33 @@ impl TaskStore for PostgresTaskStore {
 
             // Guarded on the state column (see `crate::store::terminal`). Zero
             // rows means absent *or* refused; `save` tells the two apart,
-            // inserting the one and reporting the other.
+            // inserting the one and reporting the other. Terminal transitions
+            // also emit a sharded `pg_notify` in the same CTE so waiting
+            // subscribers wake immediately on remote cancels and reaper endings
+            // (`F-012`).
+            let terminal_notify = task
+                .status
+                .state
+                .is_terminal()
+                .then(|| log_notify::channel_and_key(self.log.as_ref(), "", &task.id.0))
+                .flatten();
             let affected = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(concat!(
-                    sql_write_allowed!(
-                        "UPDATE tasks
-                    SET data = jsonb_set(data, ARRAY['status'], $1),
-                        state = $2,
-                        updated_at = COALESCE(($3)::timestamptz, now()),
-                        applied_seq = COALESCE($5, applied_seq)
-                  WHERE id = $4 AND ",
-                        "state",
-                        "$2",
-                        " AND "
-                    ),
-                    crate::store::claim::fence_sql!(postgres "$6::text", "$4")
-                ))
-                .bind(&status)
-                .bind(&state)
-                .bind(&status_ts)
-                .bind(task.id.0.as_str())
-                .bind(crate::store::applied::current_for_sql())
-                .bind(crate::store::claim::current_fence())
-                .execute(&self.pool)
+                let sql = if terminal_notify.is_some() {
+                    STATUS_DELTA_NOTIFY_SQL
+                } else {
+                    STATUS_DELTA_SQL
+                };
+                let mut query = sqlx::query(sql)
+                    .bind(&status)
+                    .bind(&state)
+                    .bind(&status_ts)
+                    .bind(task.id.0.as_str())
+                    .bind(crate::store::applied::current_for_sql())
+                    .bind(crate::store::claim::current_fence());
+                if let Some((ch, key)) = &terminal_notify {
+                    query = query.bind(*ch).bind(key.as_str());
+                }
+                query.execute(&self.pool)
             })
             .await
             .map_err(to_a2a_error)?

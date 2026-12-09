@@ -42,7 +42,10 @@ pub(super) const PLAIN_SAVE_CTE: &str = concat!(
              cum_bytes = EXCLUDED.cum_bytes, \
              message_json = EXCLUDED.message_json \
      ) \
-     SELECT COUNT(*) FROM upserted"
+     SELECT COUNT(*) FROM upserted \
+     LEFT JOIN LATERAL ( \
+         SELECT pg_notify($13, $14) WHERE $13::text IS NOT NULL AND $14::text IS NOT NULL \
+     ) _n ON TRUE"
 );
 
 /// Single-statement `save` CTE for `tenant_tasks` + `a2a_tenant_task_messages`.
@@ -81,7 +84,10 @@ pub(super) const TENANT_SAVE_CTE: &str = concat!(
              cum_bytes = EXCLUDED.cum_bytes, \
              message_json = EXCLUDED.message_json \
      ) \
-     SELECT COUNT(*) FROM upserted"
+     SELECT COUNT(*) FROM upserted \
+     LEFT JOIN LATERAL ( \
+         SELECT pg_notify($14, $15) WHERE $14::text IS NOT NULL AND $15::text IS NOT NULL \
+     ) _n ON TRUE"
 );
 
 /// Single-statement `insert_if_absent` CTE for `tasks` + `a2a_task_messages`.

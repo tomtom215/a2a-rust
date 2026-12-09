@@ -87,67 +87,18 @@ pub(crate) mod upgrade;
 pub(crate) mod authority;
 mod lost;
 mod memory;
+mod types;
 pub use lost::{CLAIM_LOST_MARKER, ClaimLost};
 pub use memory::InMemoryTurnClaims;
-
-/// What [`TurnClaimStore::release_unless_ended`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ClaimRelease {
-    /// The claim is gone: released now, or it held no claim.
-    Released,
-    /// Its task is stored ended: the claim is kept, to expire.
-    KeptEnded,
-    /// The store cannot decide; nothing was changed.
-    Unsupported,
-}
 #[cfg(test)]
 use memory::{live, swept};
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresTurnClaims;
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteTurnClaims;
+pub use types::{ClaimRelease, ClaimedAbandoned, Handed, HeldClaim, PendingSteering};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
-
-/// A claim the owner still holds, as a renewal reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldClaim {
-    /// The turn's token.
-    pub token: String,
-    /// A replica not running the task asked for it to be cancelled.
-    pub cancel_requested: bool,
-}
-
-/// What [`TurnClaimStore::hand_steering`] did with a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Handed {
-    /// Stored for the replica that holds the claim, to move into the turn's
-    /// inbox.
-    Queued,
-    /// The claim's queue already holds as many messages as the capacity
-    /// allows; nothing was stored.
-    Full,
-    /// No live claim names the task: no replica runs it. Nothing was stored.
-    NoClaim,
-    /// This claim store cannot hand a message to another replica.
-    Unsupported,
-}
-
-/// A steering message stored for the turn that holds `token`, as
-/// [`TurnClaimStore::peek_steering`] reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct PendingSteering {
-    /// Orders the messages of one claim, oldest first, and names this one to
-    /// [`TurnClaimStore::ack_steering`].
-    pub seq: i64,
-    /// The claim of the turn the message is for.
-    pub token: String,
-    /// The message, as the handler wrote it (JSON).
-    pub message: String,
-}
 
 /// Where turn claims are kept. See the [module documentation](self).
 ///
@@ -282,6 +233,53 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     ) -> Fut<'_, Vec<(String, String)>> {
         let _ = hand_off_window;
         self.abandoned(quiet, limit)
+    }
+
+    /// Atomically selects up to `limit` abandoned tasks (excluding any task id
+    /// in `exclude_task_ids` that this replica holds locally) and claims them
+    /// for `owner` with `ttl` (`F-011`).
+    ///
+    /// PostgreSQL overrides this with a single-CTE `FOR UPDATE OF t SKIP LOCKED`
+    /// statement so multiple surviving replicas partition dead-replica recovery
+    /// in parallel without contending on the same rows or issuing per-task
+    /// claim round trips.
+    ///
+    /// # Errors
+    ///
+    /// The storage's.
+    fn take_abandoned_batch<'a>(
+        &'a self,
+        owner: &'a str,
+        ttl: Duration,
+        quiet: Duration,
+        hand_off_window: Duration,
+        exclude_task_ids: &'a [String],
+        limit: usize,
+    ) -> Fut<'a, Vec<ClaimedAbandoned>> {
+        Box::pin(async move {
+            let found = self
+                .abandoned_except_handed_off(quiet, hand_off_window, limit)
+                .await?;
+            let mut taken = Vec::with_capacity(found.len());
+            for (scope, task_id) in found {
+                if exclude_task_ids.iter().any(|id| id == &task_id) {
+                    continue;
+                }
+                let token = uuid::Uuid::new_v4().to_string();
+                match self.claim(&scope, &task_id, owner, &token, ttl).await {
+                    Ok(true) => taken.push(ClaimedAbandoned {
+                        scope,
+                        task_id,
+                        token,
+                    }),
+                    Ok(false) => {}
+                    Err(_e) => {
+                        trace_warn!(task_id, error = %_e, "abandoned task not claimed");
+                    }
+                }
+            }
+            Ok(taken)
+        })
     }
 
     /// Tasks that are **finished** whose claim is still there and expired for

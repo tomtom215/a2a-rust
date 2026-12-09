@@ -24,19 +24,32 @@ async fn the_tenant_store_announces_its_partition() {
             .await
             .unwrap();
     }
+    let acme_channel = super::super::channel_for_key("4:acmeshared");
     let mut raw = PgListener::connect(&db.url).await.unwrap();
-    raw.listen(LOG_NOTIFY_CHANNEL).await.unwrap();
+    raw.listen(acme_channel).await.unwrap();
 
-    let starting = TenantContext::scope("acme", async { b.watch_event_log(&id) })
+    let starting_acme = TenantContext::scope("acme", async { b.watch_event_log(&id) })
         .await
         .expect("watching");
-    assert_eq!(woken(starting).await, LogWake::Resynced);
+    assert_eq!(woken(starting_acme).await, LogWake::Resynced);
     let acme = TenantContext::scope("acme", async { b.watch_event_log(&id) })
         .await
         .expect("watching");
-    let globex = TenantContext::scope("globex", async { b.watch_event_log(&id) })
-        .await
-        .expect("watching");
+    let globex = if super::super::shard_for_key("4:acmeshared")
+        == super::super::shard_for_key("6:globexshared")
+    {
+        TenantContext::scope("globex", async { b.watch_event_log(&id) })
+            .await
+            .expect("watching")
+    } else {
+        let starting_globex = TenantContext::scope("globex", async { b.watch_event_log(&id) })
+            .await
+            .expect("watching");
+        assert_eq!(woken(starting_globex).await, LogWake::Resynced);
+        TenantContext::scope("globex", async { b.watch_event_log(&id) })
+            .await
+            .expect("watching")
+    };
     TenantContext::scope(
         "acme",
         a.append_event(&id, 1, &event("shared", TaskState::Working)),
@@ -85,7 +98,9 @@ async fn the_tenant_stores_appends_that_wrote_nothing_are_not_announced() {
     .await
     .unwrap();
     let mut raw = PgListener::connect(&db.url).await.unwrap();
-    raw.listen(LOG_NOTIFY_CHANNEL).await.unwrap();
+    for k in ["4:acmeshared", "6:globexshared"] {
+        raw.listen(super::super::channel_for_key(k)).await.unwrap();
+    }
     let starting = TenantContext::scope("acme", async { b.watch_event_log(&id) })
         .await
         .expect("watching");

@@ -80,7 +80,8 @@ mod tenant_event_log;
 pub use applied::AppliedPosition;
 pub use capability::Durability;
 pub use claim::{
-    ClaimLost, ClaimRelease, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
+    ClaimLost, ClaimRelease, ClaimedAbandoned, Handed, HeldClaim, InMemoryTurnClaims,
+    PendingSteering, TurnClaimStore,
 };
 pub use database::StoreDatabase;
 pub use halt::{HaltSignal, HaltStore, InMemoryHaltStore, StoredHalt};

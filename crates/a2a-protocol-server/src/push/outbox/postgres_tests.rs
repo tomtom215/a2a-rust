@@ -222,6 +222,8 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     quota::recorders_at_once_admit_exactly_the_quota(&url, emptied(&url).await).await;
     quota::recorders_of_many_tenants_admit_exactly_the_total(&url, emptied(&url).await).await;
     quota::a_recorder_waits_for_the_quotas_lock(&url, emptied(&url).await).await;
+    quota::thirty_two_tenants_scale_concurrently_without_global_lock(&url, emptied(&url).await)
+        .await;
     quota::a_row_an_earlier_build_wrote_counts_its_body(emptied(&url).await).await;
     quota::the_quota_holds_across_a_restart(&url, emptied(&url).await).await;
     quota::a_large_backlog_is_counted_and_never_scanned(emptied(&url).await, 20_000).await;

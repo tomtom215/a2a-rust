@@ -202,9 +202,15 @@ impl TenantAwarePostgresTaskStore {
                 // Supports per-tenant most-recently-updated-first ordering and
                 // the composite (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
-                // Read by the fence in every task write (`crate::store::claim`).
+                // Read by the fence in every task write (`crate::store::claim`),
+                // plus O(R) replica heartbeats and indexed `hand_off_until` (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,
                 crate::store::claim::postgres::CREATE_OWNER_INDEX_SQL,
+                crate::store::claim::postgres::CREATE_HEARTBEATS_TABLE_SQL,
+                crate::store::claim::postgres::ADD_HEARTBEAT_MANAGED_SQL,
+                crate::store::claim::postgres::CREATE_EXPIRES_INDEX_SQL,
+                crate::store::claim::postgres::ADD_HAND_OFF_TENANT_SQL,
+                crate::store::claim::postgres::CREATE_HAND_OFF_TENANT_INDEX_SQL,
                 // What keeps a replica of an earlier release off a task a
                 // replica of this one runs, during a rolling upgrade
                 // (`crate::store::claim::upgrade`).

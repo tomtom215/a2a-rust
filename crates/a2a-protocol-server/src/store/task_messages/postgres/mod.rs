@@ -84,6 +84,7 @@ pub async fn save_cte(
     status_ts: Option<&str>,
     fence: Option<&str>,
     messages: Option<&[Message]>,
+    notify: Option<(&str, &str)>,
 ) -> A2aResult<i64> {
     let cols = match messages {
         Some(msgs) if !msgs.is_empty() => MessageColumns::from_encoded(encode_messages(msgs)?)?,
@@ -91,6 +92,7 @@ pub async fn save_cte(
     };
     let state = task.status.state.to_string();
     let applied = crate::store::applied::current_for_sql();
+    let (notify_channel, notify_key) = notify.unzip();
     let (written,): (i64,) = pg_retry::retry(metrics, || {
         tenant.map_or_else(
             || {
@@ -107,6 +109,8 @@ pub async fn save_cte(
                     .bind(&cols.rel_cums)
                     .bind(&cols.jsons)
                     .bind(cols.len)
+                    .bind(notify_channel)
+                    .bind(notify_key)
                     .fetch_one(pool)
             },
             |t| {
@@ -124,6 +128,8 @@ pub async fn save_cte(
                     .bind(&cols.rel_cums)
                     .bind(&cols.jsons)
                     .bind(cols.len)
+                    .bind(notify_channel)
+                    .bind(notify_key)
                     .fetch_one(pool)
             },
         )
@@ -230,6 +236,7 @@ pub async fn save_appending_history_cte(
             status_ts.as_deref(),
             fence,
             Some(&combined),
+            None,
         )
         .await;
     }

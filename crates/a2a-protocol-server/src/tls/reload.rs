@@ -180,6 +180,7 @@ async fn watch_loop(weak: Weak<ReloadingCertResolver>, every: Duration) {
         let Some(resolver) = weak.upgrade() else {
             return;
         };
+        #[cfg(feature = "tracing")]
         let cert_path = resolver.cert_path.clone();
         let reloaded = tokio::task::spawn_blocking(move || resolver.reload()).await;
         match reloaded {

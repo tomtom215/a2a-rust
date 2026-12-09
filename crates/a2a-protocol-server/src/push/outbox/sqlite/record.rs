@@ -219,7 +219,7 @@ impl SqlitePushOutbox {
     /// Atomically quarantines an undecryptable / corrupt poison-pill row so it
     /// is never re-claimed and never head-of-line blocks subsequent deliveries
     /// for the same webhook (F-008).
-    pub(super) async fn quarantine(&self, seq: i64, task_id: &str, reason: &str) {
+    pub(super) async fn quarantine(&self, seq: i64, _task_id: &str, reason: &str) {
         let res = sqlx::query(concat!(
             "UPDATE a2a_push_outbox
              SET dead_lettered_ms = ",
@@ -239,7 +239,7 @@ impl SqlitePushOutbox {
                 }
                 trace_warn!(
                     seq,
-                    task_id = %task_id,
+                    task_id = %_task_id,
                     reason = %reason,
                     "push outbox: poison-pill row dead-lettered"
                 );
@@ -247,7 +247,7 @@ impl SqlitePushOutbox {
             Err(_err) => {
                 trace_warn!(
                     seq,
-                    task_id = %task_id,
+                    task_id = %_task_id,
                     error = %_err,
                     "push outbox: failed to dead-letter poison-pill row"
                 );

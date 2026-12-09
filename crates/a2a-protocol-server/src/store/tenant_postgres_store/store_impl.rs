@@ -157,6 +157,12 @@ impl TaskStore for TenantAwarePostgresTaskStore {
             let status_ts =
                 crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
             let fence = crate::store::claim::current_fence();
+            let notify = task
+                .status
+                .state
+                .is_terminal()
+                .then(|| log_notify::channel_and_key(self.log.as_ref(), &tenant, &task.id.0))
+                .flatten();
             let written = crate::store::task_messages::postgres::save_cte(
                 &self.pool,
                 &*self.metrics,
@@ -166,6 +172,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
                 status_ts.as_deref(),
                 fence.as_deref(),
                 history_msgs,
+                notify.as_ref().map(|(ch, k)| (*ch, k.as_str())),
             )
             .await?;
 

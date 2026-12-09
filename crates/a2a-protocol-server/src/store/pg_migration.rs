@@ -25,6 +25,7 @@
 //! | 10 | Add `fingerprint` to `idempotency_keys` — what the send that claimed a key asked for |
 //! | 11 | Add `pending_until` to `idempotency_keys` — lease expiry for uncommitted pre-save claims (F-015) |
 //! | 12 | Add `a2a_task_messages` — normalized per-task history table for O(1) continuation appends (F-014) |
+//! | 13 | Add `a2a_replica_heartbeats`, `heartbeat_managed`, and indexed `tasks.hand_off_until` for O(R) renewal and zero-TOAST parallel reaping (F-011) |
 //!
 //! This table listed 1 and 2 while five existed. [`BUILTIN_PG_MIGRATIONS`] is
 //! the list; the test below fails if the two stop agreeing on how many there
@@ -174,6 +175,14 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)",
         // Pre-Migration-12 rows with embedded `tasks.data->'history'` stay readable and migrate
         // lazily on their next `save_appending_history` or `save`.
         sql: super::task_messages::PG_PLAIN_CREATE_TABLE_SQL,
+    },
+    PgMigration {
+        version: 13,
+        description: "Add replica heartbeats, heartbeat_managed claims, and indexed hand_off_until (F-011)",
+        // Shared with `from_pool`'s inline DDL (`store::claim::postgres::MIGRATION_13_SQL`).
+        // Pre-Migration-13 claims stay valid with `heartbeat_managed = FALSE` and upgrade
+        // seamlessly on their first renewal.
+        sql: super::claim::postgres::MIGRATION_13_SQL,
     },
 ];
 
