@@ -8,29 +8,28 @@
 # practices are non-negotiable. — Tom F.
 """Generate book/static/sitemap.xml from book/src/SUMMARY.md.
 
-The sitemap used to be hand-maintained, with a header asking a human to "keep
-this in sync with SUMMARY.md". It drifted: 16 pages were missing and one URL
-(`reference/benchmark-dashboard.html`) no longer existed. This regenerates it
-from the single source of truth so the two cannot disagree again.
-
-Policy (SEO hints, deliberately simple and consistent):
-  * one common lastmod date (Google/Bing accept a single date as a crawl hint);
-  * priority 1.0 for the site root, 0.9 for the introduction and the API
-    reference pages, 0.8 for a section's top-level page, 0.7 for an indented
-    sub-page and for examples;
-  * changefreq `weekly` for the root, introduction, changelog, and the
-    reference dashboards/histories that regenerate on every CI run; `monthly`
-    for the rest.
+Modern sitemap standards (Google Search Central / Bing / sitemaps.org 0.9):
+  * Lists canonical URLs only (`introduction.html` shares canonical `/` and is
+    omitted; `print.html` and `404.html` are `noindex` and omitted).
+  * Emits genuine per-page `<lastmod>` dates derived from git commit history of
+    each source file (`book/src/<path>`), so search engines treat `<lastmod>`
+    as a trustworthy freshness signal (and `scripts/seo_postprocess.py` reads
+    these exact dates for `TechArticle.dateModified` and `article:modified_time`).
+  * Omits `<changefreq>` and `<priority>`, which Google explicitly ignores.
 
 Usage:
-    python3 scripts/gen_sitemap.py                 # lastmod = today (UTC)
-    python3 scripts/gen_sitemap.py --date 2026-08-27
-    python3 scripts/gen_sitemap.py --check         # exit 1 if out of date
+    python3 scripts/gen_sitemap.py                 # per-page git lastmod dates
+    python3 scripts/gen_sitemap.py --date 2026-12-10
+    python3 scripts/gen_sitemap.py --check         # exit 1 if out of sync
 """
+
+from __future__ import annotations
+
 import argparse
 import datetime
 import os
 import re
+import subprocess
 import sys
 
 BASE = "https://a2a-rust.com"
@@ -38,40 +37,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUMMARY = os.path.join(ROOT, "book", "src", "SUMMARY.md")
 SITEMAP = os.path.join(ROOT, "book", "static", "sitemap.xml")
 
-# Pages that regenerate frequently (benchmark dashboards, histories, changelog).
-WEEKLY = {
-    "introduction.html",
-    "reference/changelog.html",
-    "reference/benchmarks.html",
-    "reference/dashboard.html",
-    "reference/regression-gate.html",
-    "reference/mutation-history.html",
-    "reference/conformance-history.html",
-}
-HIGH_PRIORITY = {  # 0.9 — high-value landing/reference pages
-    "introduction.html",
-    "reference/api-reference.html",
-    "reference/api-docs.html",
-}
-
 # Real, crawlable pages that are NOT chapters in SUMMARY.md — standalone HTML
-# artifacts linked from a chapter. Deriving the sitemap from the table of
-# contents alone would silently drop these, so they are listed explicitly.
-# (url, changefreq, priority)
+# artifacts linked from a chapter. Each entry is (url_path, repo_relative_src).
 EXTRA_PAGES = [
-    ("reference/benchmark-dashboard.html", "weekly", "0.6"),  # linked from dashboard.md
+    ("reference/benchmark-dashboard.html", "book/src/reference/benchmark-dashboard.html"),
 ]
 
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-def parse_summary():
-    """Return (sections, pages).
 
-    sections: list of (section_title | None, [ (url, depth), ... ]) in file
-    order. `None` is the pre-section preamble (the Introduction link).
-    """
-    sections = []
-    current_title = None
-    current = []
+def parse_summary() -> list[tuple[str | None, list[tuple[str, str]]]]:
+    """Return sections as [(section_title | None, [(url_path, repo_src_path), ...])]."""
+    sections: list[tuple[str | None, list[tuple[str, str]]]] = []
+    current_title: str | None = None
+    current: list[tuple[str, str]] = []
     link_re = re.compile(r"^(\s*)(?:[-*]\s+)?\[[^\]]+\]\(\./([^)]+\.md)\)")
     header_re = re.compile(r"^#\s+(.*\S)\s*$")
     with open(SUMMARY, encoding="utf-8") as f:
@@ -85,117 +64,163 @@ def parse_summary():
                 continue
             lm = link_re.match(line)
             if lm:
-                indent, path = lm.group(1), lm.group(2)
-                depth = len(indent) // 4  # SUMMARY indents sub-pages by 4 spaces
-                url = path[:-3] + ".html"  # foo/bar.md -> foo/bar.html
+                rel_md = lm.group(2)
+                url = rel_md[:-3] + ".html"
                 # mdBook copies the first chapter to index.html, so the
                 # introduction is the site root under a second URL; its
                 # canonical is the root (seo_postprocess.py), and a sitemap
                 # lists canonical URLs only.
                 if url == "introduction.html":
                     continue
-                current.append((url, depth))
+                current.append((url, f"book/src/{rel_md}"))
     if current:
         sections.append((current_title, current))
     return sections
 
 
-def priority(url, depth):
-    if url in HIGH_PRIORITY:
-        return "0.9"
-    if url.startswith("examples/"):
-        return "0.7"
-    return "0.7" if depth >= 1 else "0.8"
+def git_last_modified_map() -> dict[str, str]:
+    """Return {repo_relative_path: YYYY-MM-DD} in one fast git log pass."""
+    dates: dict[str, str] = {}
+    try:
+        proc = subprocess.run(
+            ["git", "log", "--format=__DATE__%cs", "--name-only", "--", "book/src"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return dates
+    cur_date: str | None = None
+    for raw in proc.stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("__DATE__"):
+            candidate = line[len("__DATE__") :]
+            cur_date = candidate if ISO_DATE.match(candidate) else None
+        elif cur_date and line not in dates:
+            dates[line] = cur_date
+    return dates
 
 
-def changefreq(url):
-    return "weekly" if url in WEEKLY else "monthly"
+def entry(loc: str, lastmod: str) -> str:
+    return f"  <url><loc>{loc}</loc><lastmod>{lastmod}</lastmod></url>"
 
 
-def entry(loc, lastmod, freq, prio):
-    return ('  <url><loc>%s</loc><lastmod>%s</lastmod>'
-            '<changefreq>%s</changefreq><priority>%s</priority></url>'
-            % (loc, lastmod, freq, prio))
-
-
-def render(lastmod):
+def render(dates_by_src: dict[str, str], fallback_date: str) -> str:
     sections = parse_summary()
+    root_date = dates_by_src.get("book/src/introduction.md", fallback_date)
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         "<!--",
         "  a2a-rust documentation sitemap.",
         "",
         "  GENERATED from book/src/SUMMARY.md by scripts/gen_sitemap.py — do not",
-        "  edit by hand. Regenerate after adding or renaming a book page:",
+        "  edit by hand. Regenerate after adding, renaming, or updating pages:",
         "      python3 scripts/gen_sitemap.py",
         "",
-        "  One common lastmod date is intentional: per-page dates would require",
-        "  wiring a generator to git history, and Google/Bing both accept a",
-        "  single date as a crawl hint. See book/static/robots.txt for the",
-        "  advertised path.",
+        "  Per-page <lastmod> dates are derived from git commit history and",
+        "  synchronized with TechArticle.dateModified by scripts/seo_postprocess.py.",
+        "  Deprecated <changefreq> and <priority> elements are intentionally omitted.",
         "-->",
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-        entry(BASE + "/", lastmod, "weekly", "1.0"),
+        entry(BASE + "/", root_date),
     ]
     for title, pages in sections:
         if title:
             lines.append("")
             lines.append("  <!-- %s -->" % title.replace("&", "&amp;"))
-        for url, depth in pages:
-            lines.append(entry("%s/%s" % (BASE, url), lastmod, changefreq(url),
-                               priority(url, depth)))
+        for url, src in pages:
+            lines.append(entry(f"{BASE}/{url}", dates_by_src.get(src, fallback_date)))
     if EXTRA_PAGES:
         lines.append("")
-        lines.append("  <!-- Standalone pages (linked from a chapter, "
-                     "not in the table of contents) -->")
-        for url, freq, prio in EXTRA_PAGES:
-            lines.append(entry("%s/%s" % (BASE, url), lastmod, freq, prio))
+        lines.append(
+            "  <!-- Standalone pages (linked from a chapter, not in the table of contents) -->"
+        )
+        for url, src in EXTRA_PAGES:
+            lines.append(entry(f"{BASE}/{url}", dates_by_src.get(src, fallback_date)))
     lines.append("</urlset>")
     return "\n".join(lines) + "\n"
 
 
-def current_lastmod():
-    """The lastmod already in the file, so --check does not churn on the date."""
+def existing_dates_by_url() -> dict[str, str]:
+    """Parse existing <loc> -> <lastmod> dates from sitemap.xml for --check."""
+    found: dict[str, str] = {}
     try:
-        with open(SITEMAP, encoding="utf-8") as f:
-            m = re.search(r"<lastmod>(\d{4}-\d{2}-\d{2})</lastmod>", f.read())
-            return m.group(1) if m else None
+        text = open(SITEMAP, encoding="utf-8").read()
     except FileNotFoundError:
-        return None
+        return found
+    for loc, date in re.findall(r"<loc>([^<]+)</loc><lastmod>([^<]+)</lastmod>", text):
+        if ISO_DATE.match(date):
+            found[loc] = date
+    return found
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--date", help="lastmod date YYYY-MM-DD (default: today, UTC)")
-    ap.add_argument("--check", action="store_true",
-                    help="exit 1 if the sitemap is not what this would generate "
-                         "(ignoring the lastmod date)")
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--date",
+        help="override lastmod date YYYY-MM-DD for every URL (default: per-page git history)",
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if the sitemap URL set/structure disagrees with SUMMARY.md",
+    )
     args = ap.parse_args()
 
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
     if args.check:
-        # Compare structure only; hold the date constant so a stale date is not
-        # reported as a content drift (that is a separate, softer concern).
-        held = current_lastmod() or "2026-01-01"
-        want = render(held)
         try:
-            with open(SITEMAP, encoding="utf-8") as f:
-                have = f.read()
+            have = open(SITEMAP, encoding="utf-8").read()
         except FileNotFoundError:
             have = ""
+        existing = existing_dates_by_url()
+        # Preserve existing valid per-page dates so --check tests structural
+        # synchronization with SUMMARY.md without churning on unrelated commits.
+        held_by_src: dict[str, str] = {}
+        if f"{BASE}/" in existing:
+            held_by_src["book/src/introduction.md"] = existing[f"{BASE}/"]
+        for _, pages in parse_summary():
+            for url, src in pages:
+                loc = f"{BASE}/{url}"
+                if loc in existing:
+                    held_by_src[src] = existing[loc]
+        for url, src in EXTRA_PAGES:
+            loc = f"{BASE}/{url}"
+            if loc in existing:
+                held_by_src[src] = existing[loc]
+        want = render(held_by_src, today)
         if want != have:
-            print("gen_sitemap --check: book/static/sitemap.xml is out of sync "
-                  "with SUMMARY.md; run python3 scripts/gen_sitemap.py",
-                  file=sys.stderr)
+            print(
+                "gen_sitemap --check: book/static/sitemap.xml is out of sync "
+                "with SUMMARY.md; run python3 scripts/gen_sitemap.py",
+                file=sys.stderr,
+            )
             return 1
         print("gen_sitemap --check: sitemap matches SUMMARY.md")
         return 0
 
-    lastmod = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if args.date:
+        if not ISO_DATE.match(args.date):
+            print(f"error: --date must be YYYY-MM-DD, got {args.date!r}", file=sys.stderr)
+            return 2
+        content = render({}, args.date)
+        note = f"fixed date {args.date}"
+    else:
+        dates = git_last_modified_map()
+        content = render(dates, today)
+        distinct = len(set(re.findall(r"<lastmod>([^<]+)</lastmod>", content)))
+        note = f"per-page git lastmod ({distinct} distinct date(s))"
+
     with open(SITEMAP, "w", encoding="utf-8") as f:
-        f.write(render(lastmod))
-    n = render(lastmod).count("<url>")
-    print("wrote %s (%d urls, lastmod %s)" % (SITEMAP, n, lastmod))
+        f.write(content)
+    n = content.count("<url>")
+    print(f"wrote {SITEMAP} ({n} urls, {note})")
     return 0
 
 

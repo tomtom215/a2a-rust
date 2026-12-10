@@ -123,9 +123,13 @@ jobs:
           # --no-preserve=mode because the runner's umask flips some bits that
           # `cp -a` otherwise preserves and trips GitHub Pages permission checks.
           cp -r --no-preserve=mode book/static/. book/book/
+          python3 scripts/gen_llms_txt.py --check
+          python3 scripts/gen_llms_txt.py --full book/book/llms-full.txt
           # Sanity-check the critical files landed where they are expected.
           test -f book/book/robots.txt
           test -f book/book/sitemap.xml
+          test -f book/book/llms.txt
+          test -f book/book/llms-full.txt
           test -f book/book/vendor/chart.umd.min.js
           test -f book/book/reference/benchmark-dashboard.html
 

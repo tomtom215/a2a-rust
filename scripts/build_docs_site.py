@@ -59,6 +59,9 @@ API_CRATES = (
 )
 # Root-only files: crawlers read them at the host root and nowhere else.
 ROOT_ONLY = ("robots.txt", "sitemap.xml")
+# Root-only AI discovery files: served at host root (copied from latest release
+# or from dev until the latest release ships them), never duplicated under /vX.Y/ or /dev/.
+ROOT_ONLY_OPTIONAL = ("llms.txt", "llms-full.txt")
 API_404_MARKER = "a2a-api-redirect"
 # Identifiers this project mints on its own domain, each with the chapter
 # that specifies it. An identifier that is a URL should lead to its
@@ -202,8 +205,11 @@ def assemble(dev: Path, builds: list[tuple[Line, Path]], out: Path) -> None:
         shutil.copytree(built, out / f"v{line.label}")
         roles[f"v{line.label}"] = line.label
     shutil.copytree(dev, out / "dev")
+    for name in ROOT_ONLY_OPTIONAL:
+        if not (out / name).is_file() and (dev / name).is_file():
+            shutil.copyfile(dev / name, out / name)
     for sub in roles:
-        for name in ROOT_ONLY:
+        for name in (*ROOT_ONLY, *ROOT_ONLY_OPTIONAL):
             (out / sub / name).unlink(missing_ok=True)
 
     for page in sorted(out.rglob("*.html")):
@@ -268,6 +274,10 @@ def check(site: Path) -> list[str]:
     for name in ROOT_ONLY:
         if not (site / name).is_file():
             faults.append(f"/{name} is missing")
+        for sub in roles:
+            if (site / sub / name).exists():
+                faults.append(f"/{sub}/{name} exists; crawlers read it only at the root")
+    for name in ROOT_ONLY_OPTIONAL:
         for sub in roles:
             if (site / sub / name).exists():
                 faults.append(f"/{sub}/{name} exists; crawlers read it only at the root")

@@ -1,50 +1,62 @@
 <!--
   SPDX-License-Identifier: Apache-2.0
-  SEO, Open Graph, Twitter Card and schema.org metadata for a2a-rust docs.
+  SEO, Open Graph, Twitter Card, AI-discovery, font-preload, and Schema.org
+  JSON-LD metadata for a2a-rust docs (a2a-rust.com).
 
   Notes on choices:
-  - The canonical link, og:url, twitter:url, the og/twitter titles and the
-    description are site-wide seeds here. scripts/seo_postprocess.py rewrites
-    them per page in the built HTML, before deploy (docs.yml), because
-    mdBook's Handlebars has no string helpers to derive a page URL. Until
-    2026-09-25 a script in the page did this after load, which left every
-    served page declaring the site root as its canonical, the cause of
-    Search Console's "Duplicate without user-selected canonical"; Google
-    advises against changing a canonical with JavaScript.
-  - Twitter card is `summary_large_image` so cards render with the full
-    preview image on X/Twitter, LinkedIn, Slack, and Discord.
-  - JSON-LD describes the project as a whole and legitimately uses the site
-    root as its `url`, so it is NOT rewritten per-page.
-  - `robots` meta includes `max-snippet:-1, max-image-preview:large,
-    max-video-preview:-1` to permit full descriptions and large preview
-    cards in SERPs.
+  - The canonical link, og:type, og:url, twitter:url, og/twitter titles,
+    meta description, article:* tags, and #a2a-jsonld @graph are site-wide
+    seeds here. scripts/seo_postprocess.py rewrites them per page in the built
+    HTML before deploy (docs.yml) without JavaScript:
+      * Homepage emits Person + WebSite + SoftwareSourceCode @graph.
+      * Chapters emit TechArticle + BreadcrumbList @graph synchronized with
+        SUMMARY.md hierarchy and per-page sitemap.xml lastmod dates.
+      * print.html and 404.html are marked `noindex` with no canonical.
+  - Twitter card is `summary_large_image` (1200x630 PNG) for full preview
+    cards on X/Twitter, LinkedIn, Slack, Discord, and Bluesky.
+  - `robots` includes `max-snippet:-1, max-image-preview:large,
+    max-video-preview:-1` to permit rich descriptions, code snippets, and
+    large previews in search results and AI overviews.
+  - Vendored WOFF2 fonts are preloaded to eliminate late font-swap CLS/LCP.
+  - `<link rel="describedby" type="text/markdown">` advertises `/llms.txt`
+    for coding agents and LLM documentation indexers.
 -->
 
-<meta name="description" id="a2a-desc" content="a2a-rust: Rust SDK for the Agent2Agent (A2A) protocol, built to the v1.0.1 spec. Build interoperable AI agents with type-safe, async Rust.">
-<meta name="keywords" content="A2A, Agent2Agent, Agent-to-Agent, Rust, SDK, protocol, AI agents, interoperability, async, tokio, crates.io, multi-agent, agentic, LLM, gRPC, JSON-RPC, REST, SSE, WebSocket">
+<meta name="description" id="a2a-desc" content="a2a-rust: Rust SDK for the Agent2Agent (A2A) protocol v1.0.1 — JSON-RPC, REST, WebSocket, and gRPC transports, multi-agent orchestration, and production hardening.">
 <meta name="author" content="Tom F.">
 <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1">
-<meta name="googlebot" content="index,follow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#D97706" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f2630" media="(prefers-color-scheme: dark)">
+
+<!-- Preload primary vendored fonts to minimize LCP / layout shift -->
+<link rel="preload" href="/fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/JetBrainsMono.woff2" as="font" type="font/woff2" crossorigin>
+
+<!-- Machine-readable documentation index for AI agents & coding assistants (llmstxt.org) -->
+<link rel="describedby" type="text/markdown" title="a2a-rust LLM documentation index" href="https://a2a-rust.com/llms.txt">
 
 <!-- Apple touch icon (the standard favicon.svg / favicon.png come from the mdBook theme) -->
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 
-<!-- Open Graph (Facebook, LinkedIn, Slack, Discord) -->
-<meta property="og:type" content="website">
+<!-- Open Graph (LinkedIn, Slack, Discord, Facebook, Bluesky) -->
+<meta property="og:type" id="a2a-og-type" content="website">
 <meta property="og:title" id="a2a-og-title" content="a2a-rust — Agent2Agent (A2A) Protocol SDK for Rust">
-<meta property="og:description" id="a2a-og-desc" content="Rust SDK for the Agent2Agent (A2A) protocol, built to the v1.0.1 spec. Build interoperable AI agents with type-safe, async Rust.">
+<meta property="og:description" id="a2a-og-desc" content="Rust SDK for the Agent2Agent (A2A) protocol v1.0.1 — JSON-RPC, REST, WebSocket, and gRPC transports, multi-agent orchestration, and production hardening.">
 <meta property="og:url" id="a2a-og-url" content="https://a2a-rust.com/">
 <meta property="og:site_name" content="a2a-rust">
 <meta property="og:image" content="https://a2a-rust.com/og-image.png">
+<meta property="og:image:secure_url" content="https://a2a-rust.com/og-image.png">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="a2a-rust — Rust SDK for the Agent2Agent (A2A) protocol">
 <meta property="og:locale" content="en_US">
 
-<!-- Twitter Card -->
+<!-- Twitter / X Card -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" id="a2a-tw-title" content="a2a-rust — Agent2Agent (A2A) Protocol SDK for Rust">
-<meta name="twitter:description" id="a2a-tw-desc" content="Rust SDK for the Agent2Agent (A2A) protocol, built to the v1.0.1 spec. Build interoperable AI agents with type-safe, async Rust.">
+<meta name="twitter:description" id="a2a-tw-desc" content="Rust SDK for the Agent2Agent (A2A) protocol v1.0.1 — JSON-RPC, REST, WebSocket, and gRPC transports, multi-agent orchestration, and production hardening.">
 <meta name="twitter:url" id="a2a-twitter-url" content="https://a2a-rust.com/">
 <meta name="twitter:image" content="https://a2a-rust.com/og-image.png">
 <meta name="twitter:image:alt" content="a2a-rust — Rust SDK for the Agent2Agent (A2A) protocol">
@@ -52,39 +64,64 @@
 <!-- Canonical URL. Set per page by scripts/seo_postprocess.py after the build. -->
 <link rel="canonical" id="a2a-canonical" href="https://a2a-rust.com/">
 
-
-<!-- Structured Data (JSON-LD) for search engines. Describes the project as a
-     whole; `url` legitimately points to the root and is NOT rewritten. -->
-<script type="application/ld+json">
+<!-- Structured Data (JSON-LD). Replaced per page by scripts/seo_postprocess.py
+     with homepage WebSite+SoftwareSourceCode or chapter TechArticle+BreadcrumbList. -->
+<script type="application/ld+json" id="a2a-jsonld">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareSourceCode",
-  "name": "a2a-rust",
-  "alternateName": "a2a-protocol-sdk",
-  "description": "Rust SDK for the Agent2Agent (A2A) protocol v1.0, providing wire types, control-plane extensions, telemetry, client library, and server framework for building interoperable AI agent systems.",
-  "url": "https://a2a-rust.com/",
-  "codeRepository": "https://github.com/tomtom215/a2a-rust",
-  "programmingLanguage": {
-    "@type": "ComputerLanguage",
-    "name": "Rust"
-  },
-  "license": "https://opensource.org/licenses/Apache-2.0",
-  "runtimePlatform": "Rust __A2A_MSRV__+",
-  "applicationCategory": "DeveloperApplication",
-  "operatingSystem": "Linux, macOS, Windows",
-  "author": {
-    "@type": "Person",
-    "name": "Tom F.",
-    "url": "https://github.com/tomtom215"
-  },
-  "keywords": [
-    "agent2agent",
-    "agent-to-agent",
-    "a2a-protocol",
-    "rust",
-    "sdk",
-    "multi-agent",
-    "agentic"
+  "@graph": [
+    {
+      "@type": "Person",
+      "@id": "https://a2a-rust.com/#author",
+      "name": "Tom F.",
+      "url": "https://github.com/tomtom215"
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://a2a-rust.com/#website",
+      "name": "a2a-rust",
+      "url": "https://a2a-rust.com/",
+      "description": "Rust SDK documentation for the Agent2Agent (A2A) protocol v1.0.1.",
+      "inLanguage": "en",
+      "author": { "@id": "https://a2a-rust.com/#author" },
+      "about": { "@id": "https://a2a-rust.com/#software" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://a2a-rust.com/#software",
+      "name": "a2a-rust",
+      "alternateName": "a2a-protocol-sdk",
+      "description": "Rust SDK for the Agent2Agent (A2A) protocol v1.0.1, providing wire types, control-plane extensions, telemetry, client library, and server framework for building interoperable AI agent systems.",
+      "url": "https://a2a-rust.com/",
+      "codeRepository": "https://github.com/tomtom215/a2a-rust",
+      "softwareHelp": {
+        "@type": "CreativeWork",
+        "url": "https://a2a-rust.com/"
+      },
+      "programmingLanguage": {
+        "@type": "ComputerLanguage",
+        "name": "Rust"
+      },
+      "license": "https://opensource.org/licenses/Apache-2.0",
+      "runtimePlatform": "Rust __A2A_MSRV__+",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "author": { "@id": "https://a2a-rust.com/#author" },
+      "sameAs": [
+        "https://github.com/tomtom215/a2a-rust",
+        "https://crates.io/crates/a2a-protocol-sdk",
+        "https://docs.rs/a2a-protocol-sdk"
+      ],
+      "keywords": [
+        "agent2agent",
+        "agent-to-agent",
+        "a2a-protocol",
+        "rust",
+        "sdk",
+        "multi-agent",
+        "agentic"
+      ]
+    }
   ]
 }
 </script>

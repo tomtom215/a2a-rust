@@ -49,6 +49,8 @@ GATE_INPUTS: list[tuple[str, list[str]]] = [
                                    "crates/*/src/**/*.rs"]),
     (r"gen_sitemap\.py", ["book/src/SUMMARY.md", "book/static/sitemap.xml",
                           "book/static/robots.txt"]),
+    (r"gen_llms_txt\.py", ["book/src/SUMMARY.md", "book/src/**/*.md",
+                           "book/static/llms.txt"]),
     (r"check_api_reference\.py", ["book/src/reference/api-reference.md",
                                   "crates/**/*.rs"]),
     (r"check_otel_metrics_coverage\.py", ["crates/**/*.rs"]),
