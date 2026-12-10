@@ -90,8 +90,8 @@ pub struct CreateHaltRequest {
     pub scope: AdminHaltScope,
     /// Human-readable reason included in halt refusals and audit records.
     pub reason: String,
-    /// Optional operator actor name; defaults to the authenticated caller
-    /// identity when omitted.
+    /// Optional fallback operator actor label used only when the server's
+    /// authenticating interceptor does not assign a verified caller identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
 }
@@ -107,7 +107,8 @@ impl CreateHaltRequest {
         }
     }
 
-    /// Sets the operator actor name recorded on the halt.
+    /// Sets the fallback operator actor label used when the authenticating
+    /// interceptor does not assign a verified caller identity.
     #[must_use]
     pub fn with_by(mut self, by: impl Into<String>) -> Self {
         self.by = Some(by.into());
@@ -149,8 +150,8 @@ impl HaltActionResponse {
 pub struct ResumeHaltRequest {
     /// Exact scope whose halt should be lifted.
     pub scope: AdminHaltScope,
-    /// Optional operator actor name; defaults to the authenticated caller
-    /// identity when omitted.
+    /// Optional fallback operator actor label used only when the server's
+    /// authenticating interceptor does not assign a verified caller identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
 }
@@ -162,7 +163,8 @@ impl ResumeHaltRequest {
         Self { scope, by: None }
     }
 
-    /// Sets the operator actor name recorded on the resume.
+    /// Sets the fallback operator actor label used when the authenticating
+    /// interceptor does not assign a verified caller identity.
     #[must_use]
     pub fn with_by(mut self, by: impl Into<String>) -> Self {
         self.by = Some(by.into());

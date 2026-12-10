@@ -247,3 +247,92 @@ async fn renewal_wheel_jitters_two_hundred_renewals_and_stops_on_permanent_error
         "permanent TaskNotFound must stop renewal after first attempt"
     );
 }
+
+/// Dropping a `RenewalWheel` (whether empty or waiting on a far-future deadline)
+/// must wake and terminate its background `drive_wheel` task immediately
+/// instead of leaking the Tokio task forever.
+#[tokio::test(start_paused = true)]
+async fn dropping_renewal_wheel_terminates_background_driver_task() {
+    let origin = super::origin::Origin::current();
+
+    // Case 1: driver parked on `None` (all handles dropped before wheel drop).
+    let wheel_empty = Arc::new(RenewalWheel::with_config(false, 4, 1));
+    let wakeup_empty = wheel_empty.wakeup_handle();
+    let stub1 = HeartbeatStub::ok();
+    let guard1 = Renewal::spawn_on_wheel(
+        Some(Arc::clone(&wheel_empty)),
+        stub1.client,
+        None,
+        Duration::from_secs(3_600),
+        &origin,
+        Some("t-empty".into()),
+    );
+    yield_ticks().await;
+    drop(guard1);
+    yield_ticks().await;
+    // `wheel_empty` + `wakeup_empty` + `drive_wheel` hold the wakeup Arc.
+    assert!(Arc::strong_count(&wakeup_empty) >= 2);
+    drop(wheel_empty);
+    yield_ticks().await;
+    assert_eq!(
+        Arc::strong_count(&wakeup_empty),
+        1,
+        "empty RenewalWheel drop must terminate drive_wheel immediately"
+    );
+
+    // Case 2: driver sleeping on a far-future `Some(due)` deadline when wheel drops.
+    let wheel_sleeping = Arc::new(RenewalWheel::with_config(false, 4, 2));
+    let wakeup_sleeping = wheel_sleeping.wakeup_handle();
+    let stub2 = HeartbeatStub::ok();
+    let _guard2 = Renewal::spawn_on_wheel(
+        Some(Arc::clone(&wheel_sleeping)),
+        stub2.client,
+        None,
+        Duration::from_secs(3_600),
+        &origin,
+        Some("t-sleep".into()),
+    );
+    yield_ticks().await;
+    drop(wheel_sleeping);
+    yield_ticks().await;
+    assert_eq!(
+        Arc::strong_count(&wakeup_sleeping),
+        1,
+        "sleeping RenewalWheel drop must wake and exit drive_wheel without waiting for TTL"
+    );
+}
+
+/// Repeatedly registering and dropping entries while one live entry remains
+/// must compact dead slots out of `WheelState::heap` instead of growing without bound.
+#[tokio::test(start_paused = true)]
+async fn renewal_wheel_compacts_dead_heap_slots_under_churn() {
+    let wheel = Arc::new(RenewalWheel::with_config(false, 4, 7));
+    let stub = HeartbeatStub::ok();
+    let origin = super::origin::Origin::current();
+
+    let _anchor = Renewal::spawn_on_wheel(
+        Some(Arc::clone(&wheel)),
+        Arc::clone(&stub.client),
+        None,
+        Duration::from_secs(3_600),
+        &origin,
+        Some("anchor".into()),
+    );
+    for i in 0..1_000_usize {
+        let g = Renewal::spawn_on_wheel(
+            Some(Arc::clone(&wheel)),
+            Arc::clone(&stub.client),
+            None,
+            Duration::from_secs(3_600),
+            &origin,
+            Some(format!("ephemeral-{i}")),
+        );
+        drop(g);
+    }
+    assert_eq!(wheel.active_count(), 1);
+    assert!(
+        wheel.heap_len() <= 256,
+        "dead heap slots must be compacted (got {})",
+        wheel.heap_len()
+    );
+}

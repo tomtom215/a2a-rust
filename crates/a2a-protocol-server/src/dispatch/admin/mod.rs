@@ -297,11 +297,18 @@ impl AdminControlPlane {
     }
 }
 
+/// Resolves the recorded actor for a halt or resume action.
+///
+/// Prefers the server-verified [`CallContext::caller_identity`] set by the
+/// authenticating interceptor so an authenticated admin cannot spoof another
+/// operator's identity via a caller-supplied `by` field. Falls back to the
+/// caller-supplied `explicit` label only when the authenticator does not assign
+/// a caller identity, and finally to `"admin"`.
 fn resolve_actor(explicit: Option<&str>, ctx: &CallContext) -> String {
-    explicit
+    ctx.caller_identity()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| ctx.caller_identity())
+        .or_else(|| explicit.map(str::trim).filter(|s| !s.is_empty()))
         .unwrap_or("admin")
         .to_owned()
 }

@@ -265,3 +265,63 @@ async fn quota_guard_fail_closed_and_fallback_local_on_backend_error() {
     assert!(!p2.is_fallback());
     p2.release().await.expect("release");
 }
+
+#[tokio::test(start_paused = true)]
+async fn in_memory_quota_backend_sweeps_expired_ephemeral_scopes() {
+    let backend = InMemoryQuotaBackend::new();
+
+    // Populate 300 ephemeral scopes that expire by TTL without explicit release.
+    for i in 0..300_usize {
+        let decision = backend
+            .acquire(&format!("ephemeral:{i}"), 1, 5, Duration::from_secs(10))
+            .await
+            .expect("acquire");
+        assert!(matches!(decision, QuotaDecision::Granted { .. }));
+    }
+    assert!(backend.tracked_scope_count() >= 45);
+
+    // Advance past their TTL, then run enough acquires on an active scope to
+    // trigger the amortized sweep (CLEANUP_INTERVAL = 256).
+    tokio::time::advance(Duration::from_secs(15)).await;
+    for _ in 0..256 {
+        let _ = backend
+            .acquire("active", 0, 5, Duration::from_secs(10))
+            .await
+            .expect("probe");
+    }
+    assert_eq!(
+        backend.tracked_scope_count(),
+        0,
+        "expired ephemeral scopes must be reclaimed by amortized sweep"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_memory_quota_backend_saturates_overflowing_ttl_instead_of_expiring_immediately() {
+    let backend = InMemoryQuotaBackend::new();
+
+    // Non-zero overflowing TTL must stay active (never expire immediately).
+    let granted = backend
+        .acquire("tenant:long", 1, 1, Duration::MAX)
+        .await
+        .expect("acquire");
+    assert!(matches!(granted, QuotaDecision::Granted { .. }));
+    assert_eq!(backend.active_units("tenant:long"), 1);
+
+    let denied = backend
+        .acquire("tenant:long", 1, 1, Duration::from_secs(10))
+        .await
+        .expect("second acquire");
+    assert!(
+        matches!(denied, QuotaDecision::Denied { .. }),
+        "overflowing TTL must still enforce limit, got {denied:?}"
+    );
+
+    // Zero TTL still expires immediately.
+    let zero = backend
+        .acquire("tenant:zero", 1, 1, Duration::ZERO)
+        .await
+        .expect("zero ttl acquire");
+    assert!(matches!(zero, QuotaDecision::Granted { .. }));
+    assert_eq!(backend.active_units("tenant:zero"), 0);
+}

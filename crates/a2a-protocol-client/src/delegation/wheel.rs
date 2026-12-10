@@ -97,6 +97,17 @@ impl WheelState {
         }
         None
     }
+
+    fn compact_if_needed(&mut self) {
+        if self.heap.len() > 256 && self.heap.len() > self.entries.len().saturating_mul(4) {
+            let entries = &self.entries;
+            self.heap.retain(|Reverse(slot)| {
+                entries
+                    .get(&slot.entry_id)
+                    .is_some_and(|e| e.seq == slot.seq && e.active.load(Ordering::Acquire))
+            });
+        }
+    }
 }
 
 struct WheelInner {
@@ -105,6 +116,14 @@ struct WheelInner {
     concurrency: Arc<Semaphore>,
     jitter: bool,
     rng: AtomicU64,
+}
+
+impl Drop for WheelInner {
+    fn drop(&mut self) {
+        // Wake the detached `drive_wheel` task immediately so it observes the
+        // dead `Weak<WheelInner>` and exits instead of parking indefinitely.
+        self.wakeup.notify_one();
+    }
 }
 
 impl WheelInner {
@@ -214,6 +233,16 @@ impl RenewalWheel {
         self.inner.state().entries.len()
     }
 
+    #[cfg(test)]
+    pub(super) fn wakeup_handle(&self) -> Arc<Notify> {
+        Arc::clone(&self.inner.wakeup)
+    }
+
+    #[cfg(test)]
+    pub(super) fn heap_len(&self) -> usize {
+        self.inner.state().heap.len()
+    }
+
     pub(super) fn register(
         &self,
         client: Arc<A2aClient>,
@@ -249,6 +278,7 @@ impl RenewalWheel {
                 },
             );
             st.heap.push(Reverse(Slot { due, entry_id, seq }));
+            st.compact_if_needed();
             let start = !st.started && runtime.is_some();
             if start {
                 st.started = true;
@@ -290,7 +320,9 @@ impl Drop for RenewalHandle {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
         if let Some(inner) = self.inner.upgrade() {
-            inner.state().entries.remove(&self.entry_id);
+            let mut st = inner.state();
+            st.entries.remove(&self.entry_id);
+            st.compact_if_needed();
         }
     }
 }
@@ -326,6 +358,8 @@ async fn drive_wheel(wheel: Weak<WheelInner>) {
         match next {
             None => {
                 let notified = wakeup.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if wheel.upgrade().is_none() {
                     return;
                 }
@@ -335,9 +369,15 @@ async fn drive_wheel(wheel: Weak<WheelInner>) {
             Some(due) => {
                 let now = Instant::now();
                 if due > now {
+                    let notified = wakeup.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if wheel.upgrade().is_none() {
+                        return;
+                    }
                     tokio::select! {
                         () = tokio::time::sleep_until(due) => {}
-                        () = wakeup.notified() => continue,
+                        () = notified => continue,
                     }
                 }
             }

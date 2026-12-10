@@ -28,6 +28,32 @@ use crate::metrics::{Metrics, control, persistence_operation};
 /// Default retry hint attached to quota refusals when the backend supplies none.
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(1);
 
+/// Amortized cadence (in `acquire` calls) for sweeping expired ephemeral scopes
+/// out of [`InMemoryQuotaBackend`].
+const CLEANUP_INTERVAL: u64 = 256;
+
+/// Far-future fallback offsets (seconds) used when `now + ttl` overflows the
+/// platform monotonic clock for a non-zero `ttl`.
+const SATURATING_TTL_FALLBACKS_SECS: [u64; 4] = [
+    10 * 365 * 86_400, // 10 years
+    365 * 86_400,      // 1 year
+    86_400,            // 1 day
+    3_600,             // 1 hour
+];
+
+fn deadline_for(now: tokio::time::Instant, ttl: Duration) -> tokio::time::Instant {
+    if ttl.is_zero() {
+        return now;
+    }
+    now.checked_add(ttl)
+        .or_else(|| {
+            SATURATING_TTL_FALLBACKS_SECS
+                .into_iter()
+                .find_map(|secs| now.checked_add(Duration::from_secs(secs)))
+        })
+        .unwrap_or(now)
+}
+
 /// Outcome of a single [`QuotaBackend::acquire`] call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -102,6 +128,7 @@ struct MemoryLease {
 pub struct InMemoryQuotaBackend {
     scopes: Mutex<HashMap<String, Vec<MemoryLease>>>,
     next_id: AtomicU64,
+    acquires: AtomicU64,
 }
 
 impl InMemoryQuotaBackend {
@@ -130,9 +157,24 @@ impl InMemoryQuotaBackend {
         total
     }
 
+    #[cfg(test)]
+    pub(crate) fn tracked_scope_count(&self) -> usize {
+        self.scopes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     fn acquire_sync(&self, scope: &str, units: u64, limit: u64, ttl: Duration) -> QuotaDecision {
         let now = tokio::time::Instant::now();
+        let count = self.acquires.fetch_add(1, Ordering::Relaxed);
         let mut map = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
+        if count > 0 && count.is_multiple_of(CLEANUP_INTERVAL) {
+            map.retain(|_, leases| {
+                leases.retain(|entry| entry.expires_at > now);
+                !leases.is_empty()
+            });
+        }
         let entries = map.entry(scope.to_owned()).or_default();
         entries.retain(|entry| entry.expires_at > now);
 
@@ -164,7 +206,7 @@ impl InMemoryQuotaBackend {
         }
         let seq = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let lease_id = format!("mem-q-{seq}");
-        let expires_at = now.checked_add(ttl).unwrap_or(now);
+        let expires_at = deadline_for(now, ttl);
         entries.push(MemoryLease {
             id: lease_id.clone(),
             units,

@@ -326,6 +326,56 @@ async fn admin_mounted_on_rest_and_combined_plus_require_caller_identity() {
     assert!(resp.resumed);
 }
 
+#[tokio::test]
+async fn admin_verified_caller_identity_cannot_be_spoofed_by_request_by_field() {
+    let handler = make_handler(InstantWorker);
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (addr, _stop) = spawn_http(AdminDispatcher::new(admin)).await;
+
+    let spoofed = serde_json::to_vec(
+        &CreateHaltRequest::new(AdminHaltScope::tenant("acme"), "audit-test")
+            .with_by("spoofed-operator"),
+    )
+    .expect("json");
+    let (status, _, _) = send_ops(addr, "POST", ADMIN_HALTS_PATH, Some(&spoofed)).await;
+    assert_eq!(status, 200);
+
+    let (status, _, bytes) = send_ops(addr, "GET", ADMIN_HALTS_PATH, None).await;
+    assert_eq!(status, 200);
+    let listed: ListHaltsResponse = serde_json::from_slice(&bytes).expect("list");
+    assert_eq!(listed.halts.len(), 1);
+    assert_eq!(
+        listed.halts[0].by, "bearer:ops",
+        "verified caller identity must win over untrusted request `by`"
+    );
+
+    // Without a verified caller identity (unlabelled token + non-strict plane),
+    // caller-supplied `by` is used as fallback.
+    let handler2 = make_handler(InstantWorker);
+    let unlabelled = BearerTokenAuthInterceptor::new(["anon-admin"]);
+    let relaxed = AdminControlPlane::new(handler2, unlabelled).expect("relaxed");
+    let (addr2, _stop2) = spawn_http(AdminDispatcher::new(relaxed)).await;
+    let fallback_req = serde_json::to_vec(
+        &CreateHaltRequest::new(AdminHaltScope::tenant("globex"), "fallback-test")
+            .with_by("oncall-bob"),
+    )
+    .expect("json");
+    let (status, _, _) = send_http(
+        addr2,
+        "POST",
+        ADMIN_HALTS_PATH,
+        Some("anon-admin"),
+        Some(&fallback_req),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _, bytes) =
+        send_http(addr2, "GET", ADMIN_HALTS_PATH, Some("anon-admin"), None).await;
+    assert_eq!(status, 200);
+    let listed2: ListHaltsResponse = serde_json::from_slice(&bytes).expect("list2");
+    assert_eq!(listed2.halts[0].by, "oncall-bob");
+}
+
 async fn verify_lease_listing_over_http(store: impl LeaseStore + Clone) {
     let now_ms = a2a_protocol_server::store::lease::now_unix_ms();
     store

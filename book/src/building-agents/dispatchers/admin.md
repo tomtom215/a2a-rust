@@ -129,6 +129,10 @@ Key validation rules:
 
 - `POST /admin/v1/halts` requires a JSON body (`CreateHaltRequest`) with a
   non-empty `reason` (whitespace-only reasons return `InvalidParams` / `400`).
+  When the authenticating interceptor assigns a verified caller identity (such
+  as `BearerTokenAuthInterceptor::with_labelled_tokens`), that identity is
+  always recorded as the halt/resume actor — a caller-supplied `by` field is
+  only used as a fallback when no verified caller identity is present.
   Its response (`HaltActionResponse`) reports the `scope`, the `stopped` task
   IDs cancelled on this replica, and `persisted` (`Some(true)` when written to
   a configured `HaltStore`, such as `PostgresHaltStore` under feature
