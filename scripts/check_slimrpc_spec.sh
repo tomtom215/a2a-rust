@@ -72,6 +72,29 @@ KNOWN_BRANCH_SPECS=(
     "feat/slimrpc-multicast-spec:spec/slimrpc-multicast.md:pre-versioning layout of the multicast spec, superseded by spec/v1/ on main."
     "feat/slimrpc-multicast-spec:spec/slimrpc.md:pre-versioning layout of the base spec, superseded by spec/v1/ on main."
     "fix/slimrpc-spec-myorg-to-mydomain:spec/slimrpc.md:pre-versioning layout; a naming fix against the superseded path."
+    # Upstream 7a10fde (PR #24, 2026-12-09) moved the two transport-independent
+    # collaborative-task documents out of `main` into
+    # `a2aproject/experimental-ext-collaborative-task`. These pre-split branches
+    # still carry the pre-7a10fde copies (all previously triaged when on main:
+    # A2A 1.1 TimelineEntry / transport-independent, not implemented here).
+    "feat/a2a-collaborate-plugin:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/a2a-collaborate-plugin:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/ecommerce-collab-scenario-and-prettier-output:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/ecommerce-collab-scenario-and-prettier-output:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-dotnet-sdk:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-dotnet-sdk:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-go-sdk:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-go-sdk:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-java-sdk:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-java-sdk:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-node-sdk:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-node-sdk:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-python-sdk:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/import-python-sdk:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/slimrpc-collaborative-channel:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "feat/slimrpc-collaborative-channel:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "fix/collaborative-task-artifact-relay-a2av11:spec/v1/a2a-collaborative-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
+    "fix/collaborative-task-artifact-relay-a2av11:spec/v1/a2a-shared-task.md:pre-7a10fde copy moved to experimental-ext-collaborative-task; transport-independent / A2A 1.1, not implemented here."
 )
 
 UPDATE=0
