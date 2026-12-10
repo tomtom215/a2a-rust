@@ -227,7 +227,7 @@ deterministic fault script to every call (`ScriptedPeer::new().<script>().on(bin
 
 Point your client or delegation orchestrator at `peer.url()` and assert that
 its retry, timeout, or fallback logic behaves as expected without relying on
-sleep-based network timing hacks. (See `crates/a2a-protocol-client/tests/scripted_peer_tests.rs`
+sleep-based network timing hacks. (See `crates/a2a-protocol-client/tests/http_and_streams/scripted_peer_tests.rs`
 for complete multi-binding examples.)
 
 ## Testing streaming

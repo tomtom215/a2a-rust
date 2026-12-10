@@ -44,11 +44,12 @@ env:
   RUSTFLAGS: "-D warnings"
   RUSTDOCFLAGS: "-D warnings"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # No debuginfo in CI test builds: the 9-combination test matrix shares one
-  # target dir per runner, and full debuginfo pushed linker memory/disk far
-  # enough that `ld` died with SIGBUS on the MSRV leg after rig-core joined
-  # the workspace. Tests don't need debuginfo to pass or to report failures.
+  # No debuginfo or incremental artifacts in CI test builds: the 16-leg matrix
+  # shares one target dir per runner, and full debuginfo / incremental caches
+  # pushed linker memory/disk far enough that `ld` died with SIGBUS on the MSRV
+  # leg after rig-core joined the workspace.
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 
 jobs:
   # ── Static checks ────────────────────────────────────────────────────────

@@ -53,8 +53,26 @@ rm -f "$junit"
 status=$?
 
 [ -f "$junit" ] && cp "$junit" "$out/junit.xml"
-list=("${args[@]}")
-list[2]=list
+# Strip `nextest run`-only flags that `nextest list` does not accept (e.g.
+# `--test-threads` when someone runs a leg locally) so `list.json` and the
+# post-leg binary pruner still succeed.
+list=(cargo nextest list)
+i=3
+while [ "$i" -lt "${#args[@]}" ]; do
+    a="${args[i]}"
+    case "$a" in
+        --test-threads|-j|--retries|--status-level|--final-status-level|--failure-output|--success-output|--max-fail)
+            i=$((i + 2))
+            continue
+            ;;
+        --test-threads=*|-j=*|--retries=*|--status-level=*|--final-status-level=*|--failure-output=*|--success-output=*|--max-fail=*|--no-fail-fast|--fail-fast)
+            i=$((i + 1))
+            continue
+            ;;
+    esac
+    list+=("$a")
+    i=$((i + 1))
+done
 "${list[@]}" --message-format json >"$out/list.json" 2>"$out/list.err" || rm -f "$out/list.json"
 
 # Outside a runner, the OS as check_leg_reports.py names it (`this_os`), so

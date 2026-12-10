@@ -226,7 +226,7 @@
       "crates/a2a-protocol-server/src/auth/jwt.rs Jwks::from_json"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_cannot_answer_with_anything_else"
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs a_key_server_cannot_answer_with_anything_else"
      ],
      "mutant_evidence": [],
      "notes": "No verifier dereferences a jku (the client's jwks.rs and CardFetchOptions::with_signature_keys say why: the card cannot vouch for its own keys). The nearest equivalents, a caller-chosen key-set URL (client fetch_jwks) and the server's configured JWKS URL, both parse a JWK Set and refuse any other body (HTML asserted)."
@@ -252,7 +252,7 @@
      ],
      "test_evidence": [
       "crates/a2a-protocol-client/src/jwks.rs only_https_or_loopback_http_is_fetched",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
       "crates/a2a-protocol-server/src/auth/jwt.rs keys_are_fetched_over_https_or_from_loopback_only",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_plaintext_jwks_url_is_refused_at_fetch",
       "crates/a2a-protocol-types/tests/signing_jku.rs a_jku_that_is_not_https_is_refused"
@@ -841,9 +841,9 @@
      ],
      "test_evidence": [
       "crates/a2a-protocol-types/src/signing/keys/tests.rs a_card_verifies_when_any_of_its_signatures_does",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_card_whose_signatures_were_removed_is_refused_when_keys_are_supplied",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_client_built_from_a_signed_card_verifies_it",
+      "crates/a2a-protocol-client/tests/transports_and_delegation/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
+      "crates/a2a-protocol-client/tests/transports_and_delegation/card_signature_verification.rs a_card_whose_signatures_were_removed_is_refused_when_keys_are_supplied",
+      "crates/a2a-protocol-client/tests/transports_and_delegation/card_signature_verification.rs a_client_built_from_a_signed_card_verifies_it",
       "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
       "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
@@ -918,7 +918,7 @@
       "crates/a2a-protocol-types/src/signing.rs verify_rejects_tampered_card",
       "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_wrong_public_key",
       "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_modified_protected_header",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
+      "crates/a2a-protocol-client/tests/transports_and_delegation/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied",
       "crates/a2a-protocol-server/src/auth/jwt.rs hs256_valid_and_rejections",
       "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
@@ -1225,7 +1225,7 @@
       "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::fetch"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs jwks_fetched_over_real_tls_validates_tokens"
+      "crates/a2a-protocol-server/tests/auth_and_security/jwks_https_e2e.rs jwks_fetched_over_real_tls_validates_tokens"
      ],
      "mutant_evidence": [],
      "notes": "Applied by analogy to the SDK's own key-set retrieval, not to a jku. The server's JWKS and OIDC discovery fetches use rustls with the ring provider (rustls offers AEAD suites only) and the client's fetch_jwks uses rustls too (tls-rustls feature, on by default in both crates; without it an https URL cannot be fetched, which fails closed); no cipher suite is configured by this code. The test completes a real TLS handshake and fetches keys over it; it does not assert the negotiated suite."
@@ -1248,8 +1248,8 @@
       "crates/a2a-protocol-server/src/auth/jwt.rs RemoteJwks::fetch"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs jwks_from_untrusted_certificate_fails_closed",
-      "crates/a2a-protocol-server/tests/jwks_https_e2e.rs oidc_discovery_behind_a_private_ca_takes_the_tls_configuration"
+      "crates/a2a-protocol-server/tests/auth_and_security/jwks_https_e2e.rs jwks_from_untrusted_certificate_fails_closed",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwks_https_e2e.rs oidc_discovery_behind_a_private_ca_takes_the_tls_configuration"
      ],
      "mutant_evidence": [],
      "notes": "Key-set fetches use rustls's standard verifier (ClientConfig built with with_root_certificates: webpki-roots plus SSL_CERT_FILE/SSL_CERT_DIR roots, in both the server's net/roots.rs and the client's tls.rs; a search of crates/ found no dangerous() or custom ServerCertVerifier). Tests assert a certificate from an untrusted CA fails closed and that discovery behind a private CA works only with that CA configured. No test presents a certificate for the wrong host name, so name matching rests on rustls."
@@ -1569,7 +1569,7 @@
       "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_validated_token_records_its_subject_as_the_caller",
       "crates/a2a-protocol-server/src/auth/caller_id.rs an_issuer_with_a_colon_cannot_borrow_part_of_the_subject"
      ],
@@ -1592,8 +1592,8 @@
       "crates/a2a-protocol-server/src/auth/mod.rs AuthenticatedPrincipal"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share"
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share"
      ],
      "mutant_evidence": [],
      "notes": "sub is Option<String>: a token without sub authenticates but before() sets no caller identity (only 'if let Some(subject)'). a_jwt_with_no_sub_is_refused_under_caller_isolation asserts the handler then answers PermissionDenied naming sub under the default caller isolation; a_jwt_with_no_sub_is_served_when_callers_share asserts it is served when callers share tasks. A sub of another JSON type makes the whole claims parse fail, so the token is refused (not asserted by any test). sub is compared nowhere else; case sensitivity of sub is not asserted."
@@ -2237,7 +2237,7 @@
      "test_evidence": [
       "crates/a2a-protocol-server/src/auth/jwt.rs a_token_that_marks_an_extension_critical_is_refused",
       "crates/a2a-protocol-server/src/auth/jwt.rs alg_none_is_rejected",
-      "crates/a2a-protocol-server/tests/jwt_required_scope.rs a_valid_token_without_the_scope_is_refused_403_naming_it",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_required_scope.rs a_valid_token_without_the_scope_is_refused_403_naming_it",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_rejected_token_records_no_caller",
       "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections"
      ],
@@ -2797,7 +2797,7 @@
       "crates/a2a-protocol-server/src/fuzzing.rs forwards_the_token",
       "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_tampered_signature_bytes",
       "crates/a2a-protocol-types/tests/signing_tests.rs verify_rejects_modified_protected_header",
-      "crates/a2a-protocol-client/tests/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied"
+      "crates/a2a-protocol-client/tests/transports_and_delegation/card_signature_verification.rs a_signed_card_is_verified_when_keys_are_supplied"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED trace of the one operation a (non-nested) JWT has: validate() (jwt.rs:538-613) decodes the header, applies the crit and typ refusals, decodes the signature (any base64 failure is Rejected), verifies it (HS256 via ring::hmac::verify, constant time; RS256/ES256 via candidates.iter().any(verify_asymmetric)), and only then decodes the claims (598). Every verification failure returns before claims are read, so no claim of an unverified token is ever used. There is no second operation: JWE and nested JWTs are unsupported (see 346). Card path (a JWS, not a JWT): with keys supplied, ONE valid signature among several suffices (verify_any, signing.rs:700; spec 8.4.3 rotation) and invalid siblings are ignored, a deliberate any-of rule that the JWT compact form, which has one signature, never meets; with NO signature keys configured (the default) nothing is verified at all (discovery.rs:989-991). Tests: HS256 wrong secret, RS256 wrong key, matching-kid bad signature, and a signature computed over a different header (no_kid_bad_signature...) are refused; the fuzz harness unit test forwards_the_token asserts a signature with an extra char and a two-part token are refused. NOT asserted: a bad ES256 signature (es256_valid_and_expired has only a valid and an expired token), a valid signature over a tampered payload on the JWT path, a five-part token, an invalid base64 signature, or that claims are not read before the signature (the order). The fuzz target jwt_token.rs asserts no random input is accepted but runs only under cargo fuzz, not in the test suite."
@@ -2943,7 +2943,7 @@
      "test_evidence": [
       "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_binds_the_issuer_to_a_validator_that_names_none",
       "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_naming_another_issuer_is_refused",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers"
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers"
      ],
      "mutant_evidence": [],
      "notes": "CONFIRMED. One JwtValidator holds one key source (static Jwks, HS256 secret or one JWKS URL) and a SET of accepted issuers (with_issuer may be called repeatedly; `issuers: HashSet`). The signature is checked against the key source, then iss must be in the set (check_claims_at 657-666): there is no issuer-to-key mapping. Single issuer: the binding holds by construction, and from_oidc_issuer strengthens it (discovery document's issuer must equal the configured one, the validator is bound to it, jwks_uri must be https or loopback). Several issuers (jwt_caller_identity.rs builds exactly that: two issuers, one shared secret) or an HS256 secret next to a JWKS: any holder of any key can mint a token claiming any accepted iss; the with_issuer docs do not say so. For static Jwks and from_jwks_url the application asserts the key/issuer binding by what it installs (app-specific, as the RFC allows). Tests assert the single-issuer binding; none shows that keys are bound per issuer, and one_sub_from_two_issuers_is_two_callers shows the shared-key multi-issuer shape."
@@ -2986,9 +2986,9 @@
       "crates/a2a-protocol-server/src/auth/jwt.rs JwtValidator::validate"
      ],
      "test_evidence": [
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs one_sub_from_two_issuers_is_two_callers",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation",
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs a_jwt_with_no_sub_is_served_when_callers_share",
       "crates/a2a-protocol-server/src/auth/jwt.rs a_validated_token_records_its_subject_as_the_caller"
      ],
      "mutant_evidence": [],
@@ -3009,7 +3009,7 @@
      ],
      "test_evidence": [
       "crates/a2a-protocol-server/src/auth/jwt.rs rs256_valid_and_rejections",
-      "crates/a2a-protocol-server/tests/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation"
+      "crates/a2a-protocol-server/tests/auth_and_security/jwt_caller_identity.rs a_jwt_with_no_sub_is_refused_under_caller_isolation"
      ],
      "mutant_evidence": [],
      "notes": "The issuer half is enforced by the SDK (an unaccepted or missing iss is Rejected, see the 397 row, which carries that status). The subject and the pair are the application's: the SDK has no notion of an invalid subject, so a token whose sub the application does not know is accepted unless a custom interceptor or per-task authorizer refuses it (see the 408 row). The only subject-based refusal the SDK makes is the one under caller isolation for a token with no sub at all."
@@ -3083,12 +3083,12 @@
       "crates/a2a-protocol-server/src/auth/jwt.rs a_plaintext_jwks_url_is_refused_at_fetch",
       "crates/a2a-protocol-server/tests/auth_jwt_e2e/main.rs oidc_discovery_with_a_plaintext_jwks_uri_is_refused",
       "crates/a2a-protocol-server/tests/auth_jwt_e2e/remote_jwks.rs forged_key_ids_do_not_each_fetch_the_key_set",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs a_set_is_never_fetched_in_the_clear_from_a_remote_host",
       "crates/a2a-protocol-client/src/jwks.rs only_https_or_loopback_http_is_fetched",
       "crates/a2a-protocol-types/src/signing.rs signature_header_reads_jku_from_a_foreign_signer",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_is_never_sent_the_headers_set_for_the_card",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs a_key_server_is_sent_the_headers_set_for_it",
-      "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs jwks_headers_are_kept_apart_from_the_cards_and_never_printed"
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs a_key_server_is_never_sent_the_headers_set_for_the_card",
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs a_key_server_is_sent_the_headers_set_for_it",
+      "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs jwks_headers_are_kept_apart_from_the_cards_and_never_printed"
      ],
      "mutant_evidence": [
       "fetch_jwks: the loop over the card fetch's headers instead of the key fetch's own -> a_key_server_is_never_sent_the_headers_set_for_the_card and a_key_server_is_sent_the_headers_set_for_it fail; sending the card's headers as well as its own -> a_key_server_is_never_sent_the_headers_set_for_the_card fails; sending none -> a_key_server_is_sent_the_headers_set_for_it fails",

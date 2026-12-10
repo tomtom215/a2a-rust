@@ -249,7 +249,7 @@ time in proportion to its size.
   read paths. This shows the formats are standard AES-256-GCM, HKDF-SHA-256 and
   HMAC-SHA-256 over the stated associated data; it says nothing about nonce
   uniqueness or key handling.
-* **Against NIST.** `crates/a2a-protocol-server/tests/crypto_nist_gcm.rs` runs
+* **Against NIST.** `crates/a2a-protocol-server/tests/auth_and_security/crypto_nist_gcm.rs` runs
   37 AES-256-GCM cases from NIST CAVP (`gcmEncryptExtIV256.rsp`,
   `gcmDecrypt256.rsp`; 96-bit IV, 128-bit tag, six that must fail) through the
   cipher's open path and the `ring` calls its seal makes.

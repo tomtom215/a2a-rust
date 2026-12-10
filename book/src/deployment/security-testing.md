@@ -273,7 +273,7 @@ each handler thread died before it ran and every mode behaved as a silent
 hang. A run there exercised the hang case only. The status-not-body and
 no-redirect properties are now also pinned in Rust, by
 `a_flooding_response_body_is_not_read` and `a_redirect_is_not_followed` in
-`crates/a2a-protocol-server/tests/push_sender_tests.rs`.
+`crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs`.
 
 ### The finding: sync delivery blocked the response
 
@@ -311,9 +311,9 @@ deployments behind a shared store, nor a formal throughput/latency benchmark
 Subsequent CI hardening closed several of these verification surfaces in
 deterministic Rust regression suites: concurrent JWKS refresh coalescing and
 key-rotation contention against a loopback provider
-(`crates/a2a-protocol-server/tests/jwks_cold_cache_failures.rs`), 400-level
+(`crates/a2a-protocol-server/tests/auth_and_security/jwks_cold_cache_failures.rs`), 400-level
 nested `RawValue` depth DoS across JSON-RPC, REST, WebSocket, and Axum
-(`crates/a2a-protocol-server/tests/raw_value_depth_dos.rs`), and full
+(`crates/a2a-protocol-server/tests/auth_and_security/raw_value_depth_dos.rs`), and full
 multi-certificate `x5c` X.509 chain validation
 (`crates/a2a-protocol-types/src/signing/keys/x5c/chain_tests.rs`). The
 remaining boundaries stay open surfaces; see

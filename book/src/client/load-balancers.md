@@ -111,7 +111,7 @@ There are four remedies. Use whichever your deployment allows:
    Tested against this repository's server behind a proxy that closes a
    connection after 600 ms of silence: the plain blocking send is cut, on
    both HTTP bindings, and the carried one is not
-   (`crates/a2a-protocol-client/tests/blocking_over_stream_e2e.rs`).
+   (`crates/a2a-protocol-client/tests/http_and_streams/blocking_over_stream_e2e.rs`).
 
 4. **Raise the balancer's idle timeout** above the longest turn you expect
    (`idle_timeout.timeout_seconds` on an ALB, `proxy_read_timeout` in nginx).

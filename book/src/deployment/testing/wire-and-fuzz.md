@@ -38,7 +38,7 @@ additional wire-compatibility surfaces in CI:
   verified both in Rust (`a2a-protocol-extensions` vector tests) and via
   `python3 scripts/check_extension_vectors.py`.
 - **Protocol-version and forward-compatible streaming tests** —
-  `crates/a2a-protocol-client/tests/stream_forward_compat.rs` exercises
+  `crates/a2a-protocol-client/tests/http_and_streams/stream_forward_compat.rs` exercises
   `ProtocolVersion` negotiation and verifies that `EventStream` skips unknown
   future `StreamResponse` variants fail-open across REST/SSE, JSON-RPC/SSE, and
   WebSocket while still surfacing malformed JSON, broken envelopes, and

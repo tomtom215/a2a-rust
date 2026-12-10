@@ -88,12 +88,12 @@ level = "MUST"
 upstream = "Tagged NOT_AUTOMATABLE in tck/requirements/auth.py; also backlog task-27 (To Do)."
 scope = "A deployment requirement, so the evidence is capability, not enforcement: the SDK serves HTTPS (HTTP/1.1 and HTTP/2), wss:// and gRPC over TLS, answers nothing to plaintext on a TLS listener, its client connects over TLS, and a client built with `require_https_credentials` refuses to send a credential over plaintext to a non-loopback host. The SDK cannot know whether a deployment is production: it serves plaintext when configured to, and by default the client warns rather than refuses."
 tests = [
-  "crates/a2a-protocol-server/tests/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::a_plaintext_request_gets_no_http_answer",
-  "crates/a2a-protocol-server/tests/websocket_tls_origin.rs::a_request_is_served_over_wss",
-  "crates/a2a-protocol-sdk/tests/grpc_server_tls_e2e.rs::tls_client_round_trips_through_the_tls_dispatcher",
-  "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_connects_to_tls_server_with_custom_ca",
-  "crates/a2a-protocol-client/tests/credentials_plaintext.rs::a_credential_to_a_plaintext_remote_agent_is_refused_before_sending",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::a_plaintext_request_gets_no_http_answer",
+  "crates/a2a-protocol-server/tests/http_and_transports/websocket_tls_origin.rs::a_request_is_served_over_wss",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_server_tls_e2e.rs::tls_client_round_trips_through_the_tls_dispatcher",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs::tls_client_connects_to_tls_server_with_custom_ca",
+  "crates/a2a-protocol-client/tests/http_and_streams/credentials_plaintext.rs::a_credential_to_a_plaintext_remote_agent_is_refused_before_sending",
 ]
 
 [[requirement]]
@@ -104,9 +104,9 @@ level = "MUST"
 upstream = "No tag; tck/requirements/binding_grpc.py carries the comment `# Not tested: TLS is a production deployment concern.`"
 scope = "This SDK's client and server complete A2A calls over gRPC with TLS (and mutual TLS), and a TLS listener refuses a plaintext client. gRPC runs over HTTP/2 by construction (tonic). As with AUTH-TLS-001, plaintext gRPC is still served when a deployment configures no TLS."
 tests = [
-  "crates/a2a-protocol-sdk/tests/grpc_server_tls_e2e.rs::tls_client_round_trips_through_the_tls_dispatcher",
-  "crates/a2a-protocol-sdk/tests/grpc_server_tls_e2e.rs::plaintext_client_is_refused_by_the_tls_dispatcher",
-  "crates/a2a-protocol-sdk/tests/grpc_server_tls_e2e.rs::mutual_tls_admits_a_client_the_ca_signed",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_server_tls_e2e.rs::tls_client_round_trips_through_the_tls_dispatcher",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_server_tls_e2e.rs::plaintext_client_is_refused_by_the_tls_dispatcher",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_server_tls_e2e.rs::mutual_tls_admits_a_client_the_ca_signed",
 ]
 
 [[requirement]]
@@ -156,7 +156,7 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "With a card requiring a bearer token, every method is refused with 401 without a credential and with a wrong one, on all four bindings, and served with the right one."
 tests = [
-  "crates/a2a-protocol-server/tests/auth_every_method.rs::every_method_is_refused_without_a_valid_credential_on_both_http_bindings",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_every_method.rs::every_method_is_refused_without_a_valid_credential_on_both_http_bindings",
   "crates/a2a-protocol-sdk/tests/binding_equivalence/auth.rs::bind_equiv_004_every_binding_enforces_the_cards_scheme_on_every_operation",
 ]
 
@@ -168,8 +168,8 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "An agent asking for authorization answers with a Task, its own or relayed from a downstream agent."
 tests = [
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
 ]
 
 [[requirement]]
@@ -180,9 +180,9 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "The task is at TASK_STATE_AUTH_REQUIRED, on a blocking send, on a stream, and when relayed."
 tests = [
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::the_stream_stays_open_across_auth_required_until_the_task_ends",
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::the_stream_stays_open_across_auth_required_until_the_task_ends",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
 ]
 
 [[requirement]]
@@ -193,8 +193,8 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "The status message carries the explanation text and the task's ids; a relayed request carries the downstream explanation in a message of the task's own."
 tests = [
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::auth_required_parks_the_task_with_its_explanation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::a_downstream_auth_request_is_relayed_with_its_explanation",
 ]
 
 [[requirement]]
@@ -205,11 +205,11 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "The credential reaches the executor outside A2A (a test signal stands in for the out-of-band channel) and the task resumes to COMPLETED with no further client message: on the open stream, after a blocking send, and over the wire by subscription and by polling. The task's state grants no in-band authorization. The out-of-band channel itself is the agent author's; the SDK's part is keeping the task resumable."
 tests = [
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::the_stream_stays_open_across_auth_required_until_the_task_ends",
-  "crates/a2a-protocol-server/tests/auth_required_in_task.rs::a_blocking_send_answered_at_auth_required_still_records_the_rest",
-  "crates/a2a-protocol-client/tests/follow_task_e2e.rs::a_streaming_agents_task_is_followed_by_subscription",
-  "crates/a2a-protocol-client/tests/follow_task_e2e.rs::a_non_streaming_agents_task_is_followed_by_polling",
-  "crates/a2a-protocol-server/tests/auth_required_state_tests.rs::auth_required_state_does_not_authorize_the_continuation",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::the_stream_stays_open_across_auth_required_until_the_task_ends",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_in_task.rs::a_blocking_send_answered_at_auth_required_still_records_the_rest",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/follow_task_e2e.rs::a_streaming_agents_task_is_followed_by_subscription",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/follow_task_e2e.rs::a_non_streaming_agents_task_is_followed_by_polling",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_required_state_tests.rs::auth_required_state_does_not_authorize_the_continuation",
 ]
 
 [[requirement]]
@@ -220,7 +220,7 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "An authorizing interceptor sees the task each of the eleven methods names, on both HTTP bindings, and can refuse it with 403. The authorization model is the deployer's; the SDK supplies the check point on every operation."
 tests = [
-  "crates/a2a-protocol-server/tests/authorization_per_task.rs::an_authorizer_sees_the_task_every_method_names_and_can_refuse_it",
+  "crates/a2a-protocol-server/tests/auth_and_security/authorization_per_task.rs::an_authorizer_sees_the_task_every_method_names_and_can_refuse_it",
 ]
 
 [[requirement]]
@@ -231,9 +231,9 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "With caller isolation (the default for identified callers), lists hold only the caller's tasks and push configs, and another caller's task and config cannot be read, changed, cancelled or continued."
 tests = [
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
-  "crates/a2a-protocol-server/tests/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
 ]
 
 [[requirement]]
@@ -244,8 +244,8 @@ level = "MUST"
 upstream = "Backlog task-27 (To Do)."
 scope = "Another caller's task, and its push config, are answered TaskNotFound by every operation that names them, exactly as an unknown id is."
 tests = [
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
 ]
 
 [[requirement]]
