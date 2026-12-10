@@ -71,7 +71,7 @@ RUN --mount=type=secret,id=cacert,required=false \
     if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
     && if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
         if [ ! -f examples/deploy-agent/Cargo.lock ] && [ -f Cargo.lock ]; then cp Cargo.lock examples/deploy-agent/Cargo.lock; fi \
-        && cargo build --release --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN" \
+        && cargo build --release --locked --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN" \
         && cp "examples/deploy-agent/target/release/$BIN" /src/agent; \
     else \
         cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \

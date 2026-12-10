@@ -578,6 +578,8 @@ injection_for() {
             echo "test:$CLIENT_LIB:grpc" ;;
         "cargo test"*"--features auth-jwt,tls-rustls"*|"cargo test"*"--features auth-jwt"*)
             echo "test:$SERVER_LIB:auth-jwt" ;;
+        "cargo test"*"--manifest-path examples/deploy-agent/Cargo.toml"*)
+            echo "test_always:examples/deploy-agent/src/main.rs" ;;
         "cargo test --workspace")
             echo "test_always:$TYPES_LIB" ;;
         *)

@@ -827,6 +827,19 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
         run: scripts/ci/leg.sh tracing cargo nextest run --profile ci --workspace --features tracing
+      # Dedicated websocket/grpc legs: --all-features also compiles these,
+      # but a feature-specific regression (missing gate, dep drift) only
+      # surfaces when the feature is built in isolation. Placed right after
+      # `default`/`signing`/`tracing` so their shared workspace test binaries
+      # stay warm without redundant relinking.
+      - name: Test (websocket feature)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
+      - name: Test (grpc feature)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (tls-rustls feature)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
@@ -855,17 +868,6 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
         run: scripts/ci/leg.sh skills cargo nextest run --profile ci -p a2a-protocol-server --features skills
-      # Dedicated websocket/grpc legs: --all-features also compiles these,
-      # but a feature-specific regression (missing gate, dep drift) only
-      # surfaces when the feature is built in isolation.
-      - name: Test (websocket feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
-      - name: Test (grpc feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (auth-jwt feature)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
@@ -882,6 +884,14 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         shell: bash
         run: scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features
+      # Standalone example outside the root workspace (M2.3): runs its own
+      # 13 unit/wiring tests (including R-016 closing test A27) on all three
+      # platforms and MSRV 1.94 using its locked manifest while sharing
+      # `$CARGO_TARGET_DIR` via `leg.sh`.
+      - name: Test (deploy-agent, standalone)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh deploy-agent cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
       - name: Doctests (default features)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace
