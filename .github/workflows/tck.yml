@@ -260,11 +260,21 @@ jobs:
             setup: |
               # Compile in the foreground, run in the background (see `go`).
               # Dependencies first, retried: Maven Central's 429 failed this
-              # suite on main (N26-09). The compile and the run are not.
+              # suite on main (N26-09). Use explicit GAV coordinates rather
+              # than bare `dependency:`/`exec:` prefixes so Maven never has to
+              # fetch plugin-group `maven-metadata.xml`, and pin IPv4 + bounded
+              # Aether timeouts so a broken IPv6 path fails fast instead of
+              # stalling 7+ minutes behind `-q` and throwing
+              # NoPluginFoundForPrefixException (PR #250).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
               cd itk/agents/java-agent
-              ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins
-              mvn -q -B compile
-              mvn -q exec:java &
+              ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                -Daether.connector.connectTimeout=30000 \
+                -Daether.connector.requestTimeout=60000 \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+              mvn -q -B -ntp compile
+              mvn -q -B -ntp org.codehaus.mojo:exec-maven-plugin:3.6.4:java &
               sleep 5
             port: 9103
           # ── Agents built on the OFFICIAL SDKs — the runs that prove real
@@ -317,9 +327,15 @@ jobs:
               # Build in a subshell so the `java -jar` below runs from the
               # repo root with the repo-root-relative jar path (a plain `cd`
               # would double the prefix and fail with "Unable to access jarfile").
+              # Explicit plugin GAV + IPv4 + bounded Aether timeouts (see `java`).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
               ( cd itk/agents/java-sdk \
-                && ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins \
-                && mvn -q -B package -DskipTests )
+                && ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                  -Daether.connector.connectTimeout=30000 \
+                  -Daether.connector.requestTimeout=60000 \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins \
+                && mvn -q -B -ntp package -DskipTests )
               PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
               sleep 5
             port: 9113
