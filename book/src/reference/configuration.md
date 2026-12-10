@@ -137,6 +137,7 @@ Shared configuration for JSON-RPC, REST, and Axum dispatchers. Pass to
 | `require_version_header` | `bool` | true | Reject a data-plane request with no `A2A-Version` header as `VersionNotSupported` (spec §3.6.2: absent means 0.3) |
 | `agent_card_max_age` | `u32` | 3600 | `Cache-Control: max-age`, in seconds, for the public agent card; set it to how often the card changes (spec §8.6.1) |
 | `base_path` | `Option<String>` | none | `with_base_path("/agents/billing")`: a path prefix a reverse proxy keeps, taken off a request's path before routing (the card is then under the prefix, a tenant segment after it); a request outside it is routed as before |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
 
 ### GrpcConfig
 
@@ -148,6 +149,7 @@ Configuration for the gRPC dispatcher (requires `grpc` feature).
 | `concurrency_limit` | `usize` | 256 | Max concurrent gRPC requests per connection |
 | `stream_channel_capacity` | `usize` | 64 | Bounded channel for streaming responses |
 | `require_version_header` | `bool` | true | Reject a call with no `a2a-version` metadata as `VersionNotSupported` |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this gRPC dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
 
 ### PushRetryPolicy
 
@@ -169,6 +171,7 @@ Configurable retry policy for `HttpPushSender`. Pass via
 | `trusted_proxies` | `Vec<TrustedProxy>` | `[]` | Address ranges the proxies connect from; when set, XFF is believed only from a peer in one (no effect while `trusted_proxy_hops` is 0). `RateLimitInterceptor::new` logs a warning when hops are set and this is empty |
 | `forwarded_header` | `ForwardedHeader` | `XForwardedFor` | The header the proxies write the client address into: `X-Forwarded-For` or RFC 7239 `Forwarded` (its `for=` parameter); only that one is read |
 | `max_buckets` | `usize` | 10,000 | Bound on tracked caller buckets. When full of live buckets, callers without one share a single `overflow` bucket holding one caller's limit (`RateLimitInterceptor::overflowed()` counts its requests); they used to be refused outright, which locked every new caller out while `max_buckets` callers stayed active |
+| `failure_mode` | `RateLimitFailureMode` | `FallbackLocal` | Behaviour when a shared `RateLimitCounter` returns an error: `FallbackLocal` degrades to process-local counting; `FailClosed` (`with_failure_mode` / `fail_closed`) refuses traffic with `429` / `RESOURCE_EXHAUSTED` |
 
 ### ServeConfig
 

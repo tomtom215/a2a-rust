@@ -25,7 +25,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 
 use a2a_protocol_types::error::ErrorCode;
-use a2a_protocol_types::jsonrpc::{JsonRpcError, JsonRpcErrorResponse, JsonRpcId};
+use a2a_protocol_types::jsonrpc::JsonRpcId;
 
 use crate::agent_card::StaticAgentCardHandler;
 use crate::dispatch::cors::CorsConfig;
@@ -205,14 +205,15 @@ impl JsonRpcDispatcher {
                 serde_json::from_slice::<Vec<&serde_json::value::RawValue>>(&body_bytes)
         {
             self.dispatch_batch(started, &raw_items, &headers).await
-        } else if let Err(e) = serde_json::from_slice::<serde_json::Value>(&body_bytes) {
-            self.refuse_unparsed(started, &e.to_string())
         } else {
-            // Valid JSON, not a Request object (nor a valid batch array).
-            let err = serde_json::from_slice::<RawJsonRpcRequest<'_>>(&body_bytes)
-                .err()
-                .map_or_else(|| "invalid JSON-RPC request".to_owned(), |e| e.to_string());
-            self.refuse_invalid(started, &err)
+            match response::fallback_single_request(&body_bytes) {
+                Ok(deduped) => match serde_json::from_slice::<RawJsonRpcRequest<'_>>(&deduped) {
+                    Ok(rpc_req) => self.dispatch_single_request_http(&rpc_req, &headers).await,
+                    Err(e) => self.refuse_invalid(started, &e.to_string()),
+                },
+                Err(response::FallbackError::Parse(msg)) => self.refuse_unparsed(started, &msg),
+                Err(response::FallbackError::Invalid(msg)) => self.refuse_invalid(started, &msg),
+            }
         };
         super::stamp_response_version(resp.headers_mut(), protocol_version);
         resp
@@ -242,18 +243,12 @@ impl JsonRpcDispatcher {
         let mut responses: Vec<Vec<u8>> = Vec::with_capacity(items.len());
         let mut total_bytes: usize = 2;
         for item in items {
-            let rpc_req: RawJsonRpcRequest<'_> = match serde_json::from_str(item.get()) {
+            let mut deduped = None;
+            let rpc_req = match response::parse_batch_item(item.get(), &mut deduped) {
                 Ok(r) => r,
                 Err(e) => {
                     self.record_unrouted(started, ErrorCode::InvalidRequest);
-                    let err_resp = JsonRpcErrorResponse::new(
-                        None,
-                        JsonRpcError::new(
-                            ErrorCode::InvalidRequest.as_i32(),
-                            format!("Invalid Request: {e}"),
-                        ),
-                    );
-                    if let Ok(bytes) = serde_json::to_vec(&err_resp) {
+                    if let Some(bytes) = response::invalid_batch_item_bytes(&e) {
                         total_bytes = total_bytes.saturating_add(bytes.len() + 1);
                         responses.push(bytes);
                     }

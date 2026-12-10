@@ -424,6 +424,43 @@ async fn a_duplicated_key_is_still_accepted_with_the_last_value_winning() {
     assert_eq!(error_code(&resp), -32001, "{resp}");
 }
 
+/// Duplicate keys inside `params` (with no top-level duplicate) and inside
+/// batch items both resolve with the last value winning: the first `"id": 123`
+/// would be InvalidParams (-32602), so -32001 proves the second `"id"` won.
+#[tokio::test]
+async fn a_duplicated_key_in_params_and_batch_uses_last_value() {
+    let addr = start_jsonrpc_server().await;
+    let (_, single) = post_jsonrpc(
+        addr,
+        r#"{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":123,"id":"absent"}}"#,
+    )
+    .await;
+    assert_eq!(error_code(&single), -32001, "{single}");
+
+    let (_, batch) = post_jsonrpc(
+        addr,
+        r#"[{"jsonrpc":"2.0","id":1,"method":"NoSuchMethod","method":"GetTask","params":{"id":"absent"}},{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":123,"id":"absent"}}]"#,
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&batch).expect("a batch response");
+    assert_eq!(v[0]["error"]["code"], -32001, "{batch}");
+    assert_eq!(v[1]["error"]["code"], -32001, "{batch}");
+}
+
+/// An out-of-range JSON number in `params` (valid token syntax for `RawValue`
+/// but invalid for `serde_json::Value`) must fail with InvalidParams (-32602),
+/// never fall back to an empty `{}` object for all-optional parameter structs.
+#[tokio::test]
+async fn out_of_range_number_in_optional_params_is_invalid_params() {
+    let addr = start_jsonrpc_server().await;
+    let (_, resp) = post_jsonrpc(
+        addr,
+        r#"{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":{"pageSize":1e400}}"#,
+    )
+    .await;
+    assert_eq!(error_code(&resp), -32602, "{resp}");
+}
+
 /// Batch detection reads the first non-whitespace byte, so leading
 /// whitespace still makes an array a batch.
 #[tokio::test]
@@ -451,4 +488,10 @@ async fn a_positional_array_is_a_batch_and_not_one_request() {
     let items = v.as_array().expect("a batch response is an array");
     assert_eq!(items.len(), 4, "{resp}");
     assert!(items.iter().all(|i| i["error"]["code"] == -32600), "{resp}");
+
+    let (_, nested) = post_jsonrpc(addr, r#"[["2.0",1,"GetTask",{"id":"a"}]]"#).await;
+    let nv: serde_json::Value = serde_json::from_str(&nested).expect("a batch response");
+    let nitems = nv.as_array().expect("a batch response is an array");
+    assert_eq!(nitems.len(), 1, "{nested}");
+    assert_eq!(nitems[0]["error"]["code"], -32600, "{nested}");
 }

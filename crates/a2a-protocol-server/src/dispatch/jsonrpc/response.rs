@@ -12,10 +12,9 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 
-#[cfg(test)]
-use a2a_protocol_types::jsonrpc::JsonRpcRequest;
+use a2a_protocol_types::error::ErrorCode;
 use a2a_protocol_types::jsonrpc::{
-    JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcRequestId, JsonRpcVersion,
+    JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcRequest, JsonRpcRequestId, JsonRpcVersion,
 };
 
 use crate::error::ServerError;
@@ -69,6 +68,81 @@ pub(super) fn error_response_bytes(id: JsonRpcId, err: &ServerError) -> Vec<u8> 
     serde_json::to_vec(&resp).unwrap_or_default()
 }
 
+/// Error classification from the cold-path `Value` fallback when zero-DOM
+/// `RawJsonRpcRequest` parsing failed.
+pub(super) enum FallbackError {
+    /// Body is not valid JSON (`-32700` Parse Error).
+    Parse(String),
+    /// Body is valid JSON, but not a JSON-RPC 2.0 Request object (`-32600`).
+    Invalid(String),
+}
+
+/// Cold-path fallback when zero-DOM `RawJsonRpcRequest` parsing fails.
+///
+/// Parses `body` into a `serde_json::Value` to distinguish Parse Error (`-32700`)
+/// from Invalid Request (`-32600`). When `body` is a valid JSON object (for
+/// example, carrying duplicate keys where `serde_json::Value` keeps the last
+/// value), returns the re-serialized deduplicated object bytes so the caller
+/// can retry `RawJsonRpcRequest` cleanly.
+pub(super) fn fallback_single_request(body: &[u8]) -> Result<Vec<u8>, FallbackError> {
+    let raw = serde_json::from_slice::<serde_json::Value>(body)
+        .map_err(|e| FallbackError::Parse(e.to_string()))?;
+    if raw.is_object()
+        && let Ok(deduped) = serde_json::to_vec(&raw)
+    {
+        return Ok(deduped);
+    }
+    let err = serde_json::from_value::<JsonRpcRequest>(raw)
+        .err()
+        .map_or_else(|| "invalid JSON-RPC request".to_owned(), |e| e.to_string());
+    Err(FallbackError::Invalid(err))
+}
+
+/// Parses a JSON-RPC batch item without a `Value` DOM on the happy path.
+///
+/// Rejects non-object JSON values up front so `serde_derive`'s positional
+/// sequence deserializer cannot accept an array as a Request object. When
+/// direct parsing fails on a JSON object (for example, duplicate keys where
+/// `serde_json::Value` keeps the last value), collapses the object into
+/// `deduped` and retries parsing from that buffer.
+pub(super) fn parse_batch_item<'a>(
+    raw_json: &'a str,
+    deduped: &'a mut Option<Vec<u8>>,
+) -> Result<RawJsonRpcRequest<'a>, serde_json::Error> {
+    if !raw_json.trim_ascii_start().starts_with('{') {
+        return Err(serde::de::Error::custom(
+            "JSON-RPC request must be a JSON object",
+        ));
+    }
+    match serde_json::from_str::<RawJsonRpcRequest<'a>>(raw_json) {
+        Ok(req) => Ok(req),
+        Err(err) => {
+            let Some(buf) = dedupe_object_bytes(raw_json) else {
+                return Err(err);
+            };
+            serde_json::from_slice(deduped.insert(buf))
+        }
+    }
+}
+
+/// Re-serializes a JSON object with duplicate keys collapsed (last value wins).
+fn dedupe_object_bytes(raw_json: &str) -> Option<Vec<u8>> {
+    let val = serde_json::from_str::<serde_json::Value>(raw_json).ok()?;
+    serde_json::to_vec(&val).ok()
+}
+
+/// Serializes an Invalid Request (`-32600`) error object for a malformed batch item.
+pub(super) fn invalid_batch_item_bytes(err: &dyn std::fmt::Display) -> Option<Vec<u8>> {
+    let err_resp = JsonRpcErrorResponse::new(
+        None,
+        JsonRpcError::new(
+            ErrorCode::InvalidRequest.as_i32(),
+            format!("Invalid Request: {err}"),
+        ),
+    );
+    serde_json::to_vec(&err_resp).ok()
+}
+
 /// Deserializes typed method parameters directly from raw JSON bytes without
 /// building an intermediate `serde_json::Value` DOM on the happy path.
 pub(super) fn parse_raw_params<T>(rpc_req: &RawJsonRpcRequest<'_>) -> Result<T, ServerError>
@@ -87,8 +161,24 @@ where
         Err(e) => {
             // Only materialize a `Value` on the error path so `invalid_params_for`
             // produces the exact spec-compliant `BadRequest` field violation.
-            let val = serde_json::from_str::<serde_json::Value>(raw)
-                .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+            // A JSON object with duplicate keys fails direct struct parsing but
+            // succeeds once `Value` collapses duplicates (last value wins).
+            // Never deserialize the synthetic empty-object fallback when `raw`
+            // itself fails `Value` parsing (e.g. out-of-range numbers like
+            // `1e400`), or all-optional param structs would silently succeed.
+            let val = match serde_json::from_str::<serde_json::Value>(raw) {
+                Ok(val) => {
+                    if val.is_object()
+                        && let Ok(parsed) = T::deserialize(&val)
+                    {
+                        #[cfg(feature = "tracing")]
+                        warn_unrecognized_raw_params::<T>(&rpc_req.method, raw);
+                        return Ok(parsed);
+                    }
+                    val
+                }
+                Err(_) => serde_json::Value::Object(serde_json::Map::new()),
+            };
             Err(crate::streaming::sse::invalid_params_for::<T>(&val, &e))
         }
     }
@@ -544,6 +634,64 @@ mod tests {
                 .get(a2a_protocol_types::A2A_VERSION_HEADER)
                 .is_some()
         );
+    }
+
+    // ── parse_batch_item ─────────────────────────────────────────────────
+
+    #[test]
+    fn parse_batch_item_rejects_positional_array_and_scalars() {
+        for raw in [
+            r#"["2.0",1,"GetTask",{"id":"a"}]"#,
+            r#"["2.0",1,"ListTasks",null]"#,
+            "1",
+            "null",
+            r#""not a request""#,
+        ] {
+            let mut deduped = None;
+            assert!(
+                parse_batch_item(raw, &mut deduped).is_err(),
+                "non-object batch item must be rejected: {raw}"
+            );
+            assert!(deduped.is_none());
+        }
+    }
+
+    #[test]
+    fn parse_batch_item_dedupes_duplicate_keys_last_value_wins() {
+        let raw = r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"X","method":"Ok","params":{}}"#;
+        let mut deduped = None;
+        {
+            let req = parse_batch_item(raw, &mut deduped).expect("deduped");
+            let id = req.id.to_response_id();
+            let params = req.params.map(serde_json::value::RawValue::get);
+            assert_eq!(req.method, "Ok");
+            assert_eq!(id, Some(serde_json::json!(2)));
+            assert_eq!(params, Some("{}"));
+        }
+        assert!(deduped.is_some());
+    }
+
+    #[test]
+    fn parse_batch_item_preserves_notification_and_null_id_after_dedupe() {
+        let raw_notif = r#"{"jsonrpc":"2.0","method":"X","method":"ListTasks"}"#;
+        let mut buf1 = None;
+        let notif = parse_batch_item(raw_notif, &mut buf1).expect("notif");
+        assert!(notif.id.is_absent());
+        assert_eq!(notif.method, "ListTasks");
+
+        let raw_null = r#"{"jsonrpc":"2.0","id":null,"method":"X","method":"ListTasks"}"#;
+        let mut buf2 = None;
+        let call = parse_batch_item(raw_null, &mut buf2).expect("call");
+        assert!(!call.id.is_absent());
+        assert_eq!(call.id.to_response_id(), None);
+    }
+
+    #[test]
+    fn parse_batch_item_rejects_out_of_range_number_without_deduping() {
+        let raw = r#"{"jsonrpc":"2.0","id":1e400,"method":"GetTask"}"#;
+        let mut deduped = None;
+        assert!(parse_batch_item(raw, &mut deduped).is_err());
+        assert!(deduped.is_none());
     }
 }
 

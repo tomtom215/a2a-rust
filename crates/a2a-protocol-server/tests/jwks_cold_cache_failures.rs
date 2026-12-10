@@ -36,6 +36,7 @@ const STALL: usize = 1;
 const SERVE: usize = 2;
 const SERVE_OLD_KID: usize = 3;
 const SERVE_SLOW_ROTATED: usize = 4;
+const SERVE_FAST_ROTATED: usize = 5;
 
 struct Provider {
     url: String,
@@ -54,14 +55,24 @@ async fn provider(initial: usize) -> Provider {
         while let Ok((mut sock, _)) = listener.accept().await {
             let (m, f) = (Arc::clone(&m), Arc::clone(&f));
             tokio::spawn(async move {
-                let mut buf = [0_u8; 2048];
-                let _ = sock.read(&mut buf).await;
+                // Drain the full HTTP/1.1 request headers before replying so
+                // dropping `sock` cannot send TCP RST over unread request bytes.
+                let mut req = Vec::with_capacity(256);
+                let mut buf = [0_u8; 512];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 8192 {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
                 f.fetch_add(1, Ordering::SeqCst);
                 let reply = match m.load(Ordering::SeqCst) {
                     STALL => std::future::pending().await,
-                    SERVE | SERVE_SLOW_ROTATED => {
-                        if m.load(Ordering::SeqCst) == SERVE_SLOW_ROTATED {
+                    mode @ (SERVE | SERVE_SLOW_ROTATED | SERVE_FAST_ROTATED) => {
+                        if mode == SERVE_SLOW_ROTATED {
                             tokio::time::sleep(Duration::from_millis(150)).await;
+                        } else if mode == SERVE_FAST_ROTATED {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
                         }
                         let body = format!(
                             r#"{{"keys":[{{"kty":"RSA","kid":"rk1","use":"sig","n":"{RS256_N}","e":"{RS256_E}"}}]}}"#
@@ -370,8 +381,14 @@ async fn concurrent_rotated_key_requests_coalesce_onto_single_in_flight_refetch(
             .with_jwks_fetch_budget(Duration::from_secs(5)),
     );
     // Warm the cache with `kid = "rk-old"`.
-    let warmup = interceptor.before(&ctx_valid()).await;
-    assert!(warmup.is_err(), "old key does not cover rk1");
+    let warmup = interceptor
+        .before(&ctx_valid())
+        .await
+        .expect_err("old key does not cover rk1");
+    assert!(
+        warmup.auth_rejection().is_some(),
+        "warmup must warm the cache and fail on key miss, not transport: {warmup:?}"
+    );
     assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
 
     // Wait past refetch_interval, then rotate to `kid = "rk1"` with a 150ms
@@ -396,4 +413,41 @@ async fn concurrent_rotated_key_requests_coalesce_onto_single_in_flight_refetch(
         2,
         "20 concurrent rotated-key callers must trigger exactly one refetch"
     );
+}
+
+/// Regression for the `RefreshState` TOCTOU when a rotation fetch completes
+/// faster than `refetch_interval` (the normal production case): concurrent
+/// callers that observed the old cache generation must never get a spurious
+/// 401 when the refresh finishes and resets `in_flight` while `last_attempt`
+/// is still within `refetch_interval`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fast_rotated_key_refetch_coalesces_without_spurious_401() {
+    let p = provider(SERVE_OLD_KID).await;
+    let interceptor = Arc::new(
+        JwtAuthInterceptor::from_jwks_url(validator(), &p.url)
+            .with_jwks_refetch_interval(Duration::from_millis(200))
+            .with_jwks_fetch_budget(Duration::from_secs(5)),
+    );
+    let warmup = interceptor
+        .before(&ctx_valid())
+        .await
+        .expect_err("old key does not cover rk1");
+    assert!(warmup.auth_rejection().is_some(), "{warmup:?}");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    p.mode.store(SERVE_FAST_ROTATED, Ordering::SeqCst);
+
+    let calls: Vec<_> = (0..40)
+        .map(|_| {
+            let interceptor = Arc::clone(&interceptor);
+            tokio::spawn(async move { interceptor.before(&ctx_valid()).await })
+        })
+        .collect();
+    for call in calls {
+        call.await
+            .unwrap()
+            .expect("fast rotated-key caller must never get a spurious 401");
+    }
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 2);
 }

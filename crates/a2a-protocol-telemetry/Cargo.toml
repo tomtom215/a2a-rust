@@ -58,6 +58,7 @@ serde_json       = { workspace = true }
 uuid             = { workspace = true }
 
 # RustSec advisory floors (see `scripts/check_advisory_floors.py`).
+anyhow        = { version = ">=1.0.103, <2", default-features = false }  # RUSTSEC-2026-0190
 h2            = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
 rand          = { version = ">=0.9.3, <0.10", default-features = false }  # RUSTSEC-2026-0097
 ring          = { version = ">=0.17.12, <0.18", default-features = false }  # RUSTSEC-2025-0009

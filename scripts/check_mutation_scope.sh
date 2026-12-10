@@ -40,6 +40,9 @@
 # not, 2 the rule could not be located (the plan was renamed or restructured).
 
 set -Eeuo pipefail
+# Byte-order collation so `sort` and `comm` agree across GNU coreutils and
+# Ubuntu's uutils coreutils regardless of the host's locale.
+export LC_ALL=C
 
 REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"

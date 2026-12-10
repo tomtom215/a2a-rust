@@ -52,8 +52,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
-MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-sdk",
-                  "a2a-protocol-discovery", "a2a-protocol-server")
+MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-extensions", "a2a-protocol-net", "a2a-protocol-telemetry",
+                  "a2a-protocol-client", "a2a-protocol-sdk", "a2a-protocol-discovery", "a2a-protocol-server")
 
 SRC = re.compile(r"^crates/([^/]+)/src/(.+)$")
 TEST_MODULE = re.compile(r"(^|/)(tests\.rs$|[^/]+_tests\.rs$|tests/|[^/]+_tests/)")
