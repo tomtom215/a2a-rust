@@ -8,10 +8,17 @@ on one person, holding and retaining records, halting work, rotating keys, losin
 backup, and upgrading. The alert-by-alert runbooks are in [Alerts and runbooks](./observability/alerts.md); this page is
 for operations someone starts on purpose.
 
-Each step names the call that does it. The SDK has no admin endpoint and no command that runs these for you: call
-them from an internal route, a job or a tool you already guard, so that who may run them is your access control's
-decision. Steps marked **(record it)** are calls made outside any request, which the audit trail does not see unless
-you report them.
+Each step names the call or command that performs it. For **halts and lease
+inspection**, the SDK ships an opt-in, fail-closed authenticated HTTP and gRPC
+admin control plane (`AdminControlPlane` / `AdminDispatcher`, mountable on a
+dedicated internal listener or via `RestDispatcher::with_admin`,
+`CombinedDispatcher::with_admin`, or `GrpcDispatcher::with_admin`) along with
+matching client wrappers (`AdminClient`, `AdminGrpcClient`) and CLI
+subcommands (`a2a halt`, `a2a resume`, `a2a leases`). Erasure, access export,
+retention, key rotation, and audit reconciliation remain library calls that you
+wire into your own protected jobs or internal routes so access control stays
+under your authority. Steps marked **(record it)** are calls made outside any
+request, which the audit trail does not see unless you report them.
 
 ## Before you need any of this
 
@@ -65,9 +72,14 @@ What the SDK gives here is partial; [GDPR](../compliance/gdpr.md#what-the-sdk-gi
   methods, with its own credential. The SDK has no operator call that lists one caller's tasks.
 - **Step journal:** `journal.runs_of(principal, tenant)` lists the person's runs (key, revision, owner, whether it
   completed, when it was last written), without their content.
-- **Audit trail:** `log.export(chain)` gives the chain's records; with `with_privacy`, `log.reveal(&record)`
-  opens what a record says about people, and its `erased` field names what was erased. Verify the chain first
-  (`log.verify(chain)`): `reveal` does not check a record against the chain.
+- **Audit trail:** `log.export(chain)` gives a single chain's records, or
+  `log.export_logical(base_chain)` when replicas write per-replica sharded
+  streams (`AuditLog::with_replica_id`) to merge the legacy chain and all
+  `#replica/*` streams deterministically by `(time, chain, seq)`. With
+  `with_privacy`, `log.reveal(&record)` opens what a record says about people,
+  and its `erased` field names what was erased. Verify first (`log.verify(chain)`
+  or `log.verify_logical(base_chain)`): `reveal` does not check a record against
+  the chain.
 
 ## Legal hold
 
@@ -103,6 +115,34 @@ run from several replicas.
 [Audit Trail](./audit.md#retention-and-legal-holds) have the details.
 
 ## Halt a tenant or a job
+
+### Using the authenticated admin control plane and CLI
+
+When `AdminControlPlane` is mounted (on a dedicated internal `AdminDispatcher`
+listener, or opted in on `RestDispatcher::with_admin`,
+`CombinedDispatcher::with_admin`, or `GrpcDispatcher::with_admin`), operators
+can manage halts and inspect leases over HTTP (`/admin/v1/halts`,
+`/admin/v1/leases`) or gRPC (`a2a.admin.v1.AdminService`) via `AdminClient`,
+`AdminGrpcClient`, or the `a2a` CLI:
+
+```bash
+# List active halts and leases (add --binding grpc for gRPC endpoints)
+a2a halt https://admin.internal:9090 --list
+a2a leases https://admin.internal:9090 --limit 100
+
+# Halt a tenant, a single delegation root, or the whole fleet (omit --tenant/--root)
+a2a halt https://admin.internal:9090 --tenant acme --reason "investigating runaway loop"
+a2a halt https://admin.internal:9090 --tenant acme --root task-root-42 --reason "stuck job"
+
+# Lift the halt
+a2a resume https://admin.internal:9090 --tenant acme
+```
+
+`AdminControlPlane::new` fails closed if its `ServerInterceptor` does not
+authenticate (`authenticates() == false`), and every request is authenticated
+before any body is buffered or handler state is touched.
+
+### Using the in-process handler API
 
 1. See what would stop: `handler.running_in_root(tenant, root)` for one job.
 2. `handler.halt(HaltScope::Tenant(tenant), by, reason)`, `HaltScope::root(tenant, root)` for one job, or
@@ -140,9 +180,11 @@ keys made under it may exist; without it, `erase_subject` cannot find them and r
 **The checkpoint key:**
 
 1. Make the new key ([Audit Trail](./audit.md#the-checkpoint-key)) under a new `kid`.
-2. Sign one last checkpoint under the old key (`log.checkpoint(chain)` for each chain), then restart with
-   `with_signer(new_signer, every)`.
-3. Give the log the old public key: `.with_retired_key(old_public_key)`. Without it, `log.verify` reports the
+2. Sign one last checkpoint under the old key (`log.checkpoint(chain)` for each
+   chain, or `log.merkle_checkpoint(base_chain)` for each logical tenant when
+   using per-replica sharded streams via `AuditLog::with_replica_id`), then
+   restart with `with_signer(new_signer, every)`.
+3. Give the log the old public key: `.with_retired_key(old_public_key)`. Without it, `log.verify` (and `log.verify_logical`) reports the
    chain's earlier checkpoints as unverifiable, since each names the old `kid`.
 4. Give auditors both public keys: `a2a audit verify --keys` reads a JWK Set, which can hold both.
 
@@ -153,18 +195,25 @@ What happens depends on whether the log is required (`require_record(true)`):
 - **Not required:** calls are served unrecorded. Each failed append is counted in `log.failures()` and reported as a
   persistence error on `audit_append` (alert `A2APersistenceErrors`). The records are not recovered.
 - **Required:** a call whose `call.started` cannot be written is refused, so the outage of the audit store is an
-  outage of the agent. Records refused after a call is admitted are held in memory and written when the store
-  answers, oldest first.
+  outage of the agent. Records refused after a call is admitted are spooled and replayed when the store
+  answers, oldest first. By default the spool is in memory; attach a bounded checksummed NDJSON disk WAL with
+  `AuditLog::with_wal_spool(AuditWalSpool::open(path, AuditWalConfig::default())?)` (defaults: `10_000` records,
+  `16 MiB`, `fsync = true`) so spooled records survive a process crash or restart and replay automatically on startup
+  via `AuditLog::flush_pending()` and the background retry loop.
 
 Then:
 
 1. Watch `log.pending_outcomes()` (records waiting) and `log.outcomes_lost()` (records that did not fit the
-   1,024-record wait, or were refused eight times). Any non-zero `outcomes_lost` is a record that does not exist.
-2. Do not restart a process with records waiting unless you accept losing them: the wait is memory.
-3. When the store is back, run `log.reconcile_unresolved(chain, 0, older_than)` for every chain
-   (`log.store().chains()`), with `older_than` longer than your longest request. Each call started and never
-   closed gets a `call.unresolved` record. It is safe to run twice and from several replicas.
-4. Verify the chains (`log.verify(chain)`).
+   spool bound, or were refused eight times). Any non-zero `outcomes_lost` is a record that does not exist.
+2. Without a disk WAL spool (`!log.has_wal_spool()`), do not restart a process with records waiting unless you
+   accept losing them: the default wait lives only in memory. With `AuditWalSpool` attached, a restart recovers
+   every intact WAL record into `pending_outcomes()` and compacts any torn tail line.
+3. When the store is back, flush pending records (`log.flush_pending().await`) and run
+   `log.reconcile_unresolved(chain, 0, older_than)` for every chain (`log.store().chains()`), with `older_than`
+   longer than your longest request. Each call started and never closed gets a `call.unresolved` record. It is
+   safe to run twice and from several replicas.
+4. Verify the chains: `log.verify(chain)` for single-chain deployments, or `log.verify_logical(base_chain)` for
+   per-replica sharded deployments (`with_replica_id`).
 
 [Audit Trail](./audit.md#required-mode) explains the mode.
 
@@ -183,7 +232,8 @@ After the restore, before serving:
 
 3. **Re-apply erasures** made since the backup was taken, from your own record of them: the restored databases,
    the audit chain included, no longer show them.
-4. **Verify each audit chain** against checkpoints kept off the machine. A restored chain that ends before a
+4. **Verify each audit chain** (`log.verify(chain)`, or `log.verify_logical(base_chain)`
+   when using per-replica sharded streams) against checkpoints kept off the machine. A restored chain that ends before a
    checkpoint you hold is reported as a tail removed, which is what happened; the records written after the
    backup are gone.
 5. **Reconcile** unresolved calls (`reconcile_unresolved`), as after an audit outage.
@@ -209,26 +259,35 @@ neither is a rolling upgrade from 0.16.
 3. **Back up** every database, with nothing writing it: a copy of each SQLite file made with `sqlite3 FILE ".backup
    COPY"` (a plain copy needs the `-wal` file too), and a `pg_dump` of each PostgreSQL database.
 4. **Migrate**: start one 0.17 process. Each store brings its schema up to date as it opens: the task stores' numbered
-   migrations go from version 9 to 10 on SQLite and PostgreSQL (recorded in `schema_versions` when opened with
-   `with_migrations`), adding the idempotency key's request fingerprint; PostgreSQL's lease table gains a grant `generation`
-   (`SqliteLeaseStore` is new in 0.17);
-   the push outbox gains a `bytes` column and the `a2a_push_outbox_usage` counts, which its first start fills from the
-   rows already there while it holds writers off; and the first task or claim store to open a database writes its
-   identity to `a2a_claim_authority`.
-5. **Validate** before any traffic: `SELECT max(version) FROM schema_versions` answers 10 for the task stores opened
-   with `with_migrations`; `profile_report()` lists what you expect; `/ready` answers ready (`readiness()` reports no
-   `pre_partition_leases`); with `PostgresLeaseStore` and callers isolated, `SELECT count(*) FROM a2a_leases WHERE
-   key_version IS NULL` answers 0 (ADR 0020's amendment of 2026-11-29 has the procedure for a row the reaper reports
-   `UNRESOLVED`); each audit chain verifies (`AuditLog::verify`); known tasks read back. Then start the other replicas on
-   0.17 and route traffic to them.
+   migrations advance from version 9 to **12** on SQLite and **13** on PostgreSQL (recorded in `schema_versions` when
+   opened with `with_migrations`):
+   - **Migration 10:** adds the idempotency key's request `fingerprint`.
+   - **Migration 11:** adds `pending_until` for fenced uncommitted idempotency claims.
+   - **Migration 12:** creates normalized message history tables (`a2a_task_messages` / `a2a_tenant_task_messages`) for
+     `O(1)` continuation appends (pre-Migration-12 embedded history remains readable and migrates lazily on the next write).
+   - **Migration 13 (PostgreSQL):** adds `a2a_replica_heartbeats`, `heartbeat_managed` turn claims, and indexed
+     `hand_off_until` for amortized replica heartbeats.
+
+   Alongside the task store migrations, PostgreSQL's lease table gains a grant `generation` (`SqliteLeaseStore` is new
+   in 0.17); the push outboxes gain `bytes`, `a2a_push_outbox_usage` (filled on first start while holding writers off),
+   dead-letter quarantine columns (`dead_lettered_at` / `dead_lettered_ms`, `dead_letter_reason`), and on PostgreSQL
+   `a2a_push_outbox_leases` for replica-local global quota leases; and the first task or claim store to open a database
+   writes its identity to `a2a_claim_authority`.
+5. **Validate** before any traffic: `SELECT max(version) FROM schema_versions` answers **12** on SQLite and **13** on
+   PostgreSQL for task stores opened with `with_migrations`; `profile_report()` lists what you expect; `/ready` answers
+   ready (`readiness()` reports no `pre_partition_leases`); with `PostgresLeaseStore` and callers isolated,
+   `SELECT count(*) FROM a2a_leases WHERE key_version IS NULL` answers 0 (ADR 0020's amendment has the procedure for a
+   row the reaper reports `UNRESOLVED`); each audit chain verifies (`AuditLog::verify` or `AuditLog::verify_logical`);
+   known tasks read back. Then start the other replicas on 0.17 and route traffic to them.
 
 **Rollback.** Until step 4, start 0.16 again. After it, the supported rollback is to stop every 0.17 process, restore
 the step 3 backup and start 0.16; everything written after the backup is lost (tasks, their events, outbox deliveries
-and audit records). A 0.16.0 binary opens a version-10 database without refusing it, since it runs only migrations
+and audit records). A 0.16.0 binary opens a migrated database without refusing it, since it runs only migrations
 numbered above the recorded version, but 0.16 on 0.17's schema is not qualified. Tests replay 0.16's own lease and
 idempotency statements against the new columns (`store/lease/tests/generation_upgrade.rs`, rollback included, and
 `tests/idempotency_fingerprint.rs`). Steps 1 to 5 and the restore were also rehearsed once, on 2026-12-06, outside the
-test suite, with the 0.16.0 crates from crates.io and this release, on a SQLite file and on PostgreSQL 16: 0.16.0 wrote
+test suite (at the initial 0.17 schema-10 cut, before Migrations 11–13 landed), with the 0.16.0 crates from crates.io
+and this release, on a SQLite file and on PostgreSQL 16: 0.16.0 wrote
 tasks (one of them parked), idempotency keys and a webhook ending it could not deliver; 0.17 under `DurableProduction`
 migrated the database to version 10, read the tasks back, answered each 0.16 key by its message id and left it without a
 fingerprint, bound a new key to its request, continued the parked task, delivered the owed ending under the delivery id

@@ -2,10 +2,14 @@
 
 The `examples/` directory holds sixteen crates: fifteen runnable examples
 that show the a2a-rust SDK doing real work, and `harness`, the library several
-of them share to score their coverage. Each is a workspace member that
-depends on the SDK by path, so run it from the repository root. Use this page
-to pick one: the table says what each shows and what it needs, and the
-learning path below it says what order to read them in.
+of them share to score their coverage. Thirteen are root workspace members that
+depend on the SDK by path and run from the repository root with
+`cargo run -p <pkg>`; three (`examples/deploy-agent`, `examples/genai-agent`,
+and `examples/incident-response`) use standalone manifests outside the root
+workspace so their extra dependencies do not unify into workspace builds, and
+run with `cargo run --manifest-path examples/<dir>/Cargo.toml` (or from inside
+their directory). Use this page to pick one: the table says what each shows and
+what it needs, and the learning path below it says what order to read them in.
 
 ## Choose an example
 
@@ -24,7 +28,7 @@ the exact command.
 | [Genai Agent](./genai-agent.md) | An LLM-backed agent through genai (OpenAI, Anthropic, Gemini, local servers and others), on all four bindings with the coverage matrix | Nothing for the self-check, which labels its answers as fallbacks; a local model server or an API key for real answers | Intermediate |
 | [Rig Agent](./rig-agent.md) | A rig-core agent with a bounded tool loop behind A2A, showing where tool calling sits relative to the protocol | Nothing for the conformance run; a tool-capable model, local or hosted, to see a tool call | Intermediate |
 | [Tool-Loop Agent](./tool-loop-agent.md) | Tool calling from the SDK alone: `ToolLoopExecutor` over `OpenAiChatModel`, no loop written | An OpenAI-compatible model server (`cargo test` needs none) | Intermediate |
-| [Live Model](./live-model.md) | The SDK end to end against a real model: ten checks across four bindings, provenance, idempotency, a budget, a halt and a two-approver quorum | An OpenAI-compatible model server | Advanced |
+| [Live Model](./live-model.md) | The SDK end to end against a real model: eleven checks across four bindings, streamed drafts, provenance, idempotency, a budget, budgeted delegation, a halt and a two-approver quorum | An OpenAI-compatible model server | Advanced |
 | [MCP Agent](./mcp-agent.md) | An agent whose tools come from an MCP server it discovers at startup | Nothing; a tool-capable model to exercise the MCP leg | Intermediate |
 | [A2A → MCP Bridge](./mcp-bridge.md) | A remote A2A agent exposed as an MCP server, callable as a tool | Nothing | Intermediate |
 | [Langfuse Agent](./langfuse-agent.md) | Two agents in one Langfuse trace, exported by the SDK's own `Telemetry` with no tracing code in either agent | A Langfuse: self-hosted with Docker Compose, or a Langfuse Cloud project's keys | Intermediate |
@@ -67,7 +71,11 @@ Every example binary that runs A2A code starts the SDK's `Telemetry` from the
 `OTEL_*` environment: with `OTEL_EXPORTER_OTLP_ENDPOINT` set it exports
 traces, metrics and logs over OTLP, and without it nothing is built, so a
 plain `cargo run` needs no collector. `OTEL_TRACES_EXPORTER=console` (and the
-metrics and logs equivalents) prints the signal instead.
+metrics and logs equivalents) prints the signal instead. Because `Telemetry`
+and the OTLP exporter stack are gated behind the opt-in `otlp` feature on
+`a2a-protocol-sdk` (kept out of default features so minimal builds stay lean),
+each example enables `features = ["otlp"]` in its own `Cargo.toml` — copy that
+feature if you adopt the same startup pattern.
 [`examples/README.md`](https://github.com/tomtom215/a2a-rust/blob/main/examples/README.md)
 describes every example from the repository's side.
 

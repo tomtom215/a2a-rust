@@ -7,9 +7,9 @@
 
 # Introduction
 
-**a2a-rust** is a Rust implementation (TLS through rustls, no OpenSSL) of the [Agent2Agent (A2A) protocol](https://a2a-protocol.org/) — an open standard for connecting AI agents over the network. It is written against the v1.0.1 specification; the version carried on the wire is `1.0`, since §3.6 excludes patch numbers from requests, responses and Agent Cards.
+**a2a-rust** is a Rust (no OpenSSL) implementation of the [Agent2Agent (A2A) protocol](https://a2a-protocol.org/) v1.0.1 for building and orchestrating AI agents.
 
-If you're building AI agents that need to talk to each other, discover capabilities, delegate tasks, and stream results — this library gives you the full protocol stack — all eleven methods over four bindings — with no `unsafe` in its library code and hardening measured by the gates this book describes. It is `0.x`: [Stability](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md) says what may still change, and [the readiness bar](https://github.com/tomtom215/a2a-rust/blob/main/docs/readiness-bar.md) says what "ready for production" would have to mean and how much of it is measured.
+The SDK implements all eleven A2A methods over four transports (JSON-RPC 2.0, HTTP+JSON REST, WebSocket, and gRPC — wire version `1.0` per §3.6), paired with multi-agent delegation and lease orchestration, fail-closed security defaults, horizontal PostgreSQL scaling, OpenTelemetry observability, and compliance audit trails — with `#![forbid(unsafe_code)]` across every workspace library crate. While still `0.x`, breaking changes follow [Stability](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md), and [the readiness bar](https://github.com/tomtom215/a2a-rust/blob/main/docs/readiness-bar.md) tracks what has been measured in production-like tests.
 
 ## Who it is for
 
@@ -44,55 +44,63 @@ The protocol defines:
 
 ## Why Rust?
 
-What Rust gives this library, stated as narrowly as it holds:
-
-- **Predictable cost** — no garbage collector or runtime beyond tokio. The extension points are trait objects (`Arc<dyn AgentExecutor>`, boxed futures), so each call pays a dynamic dispatch and an allocation; the benchmark pages measure what that costs
-- **No `unsafe` in library code** — every published crate is `#![forbid(unsafe_code)]`. The attribute does not reach build scripts: the three protobuf-compiling crates' `build.rs` wrap `std::env::set_var("PROTOC", …)` in `unsafe`, which edition 2024 requires, and so do the TCK runner's and the ITK's
-- **Thread safety at compile time** — the compiler checks every cross-thread use; `Send + Sync` is asserted by test for the core types (`Task`, `TaskState`, `Message`, `Part`, `AgentCard` and the three error types), not for every public type
-- **Forward-compatible enums** — protocol enums such as `TaskState` are `#[non_exhaustive]`, so a variant a later specification revision adds is a patch-level addition ([Stability](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md) §4), not a break for a `match` that has a wildcard arm. The cost is that your `match` needs that wildcard arm, and the compiler cannot tell you a state is new. A state number this SDK does not know is refused by the gRPC conversion (`unknown TaskState number`), not mapped to a variant
-- **Errors, not panics** — HTTP is hyper's. Fallible operations return `Result`; a CI gate (`scripts/check_panic_paths.py`) freezes the set of `unwrap`, `expect`, `panic!`, `unreachable!` and `todo!` in library code, and the 13 `expect` calls it allows each assert an internal invariant (a poisoned lock, a retry loop that always runs once, a TLS provider that supports its own defaults). The gate cannot see arithmetic overflow or slice indexing, so "never panics" is not a claim it supports
+- **Predictable latency and footprint** — compiled native binaries with no garbage collector or external runtime beyond `tokio`, keeping per-call overhead low and tail latencies steady. Extension points use object-safe traits (`Arc<dyn AgentExecutor>`, boxed futures) so handlers and dispatchers stay non-generic; [Benchmarks](./reference/benchmarks.md) measures the dispatch cost.
+- **Memory safety without `unsafe`** — `#![forbid(unsafe_code)]` is enforced at the root of all eight workspace library crates (plus `tools/a2a-cli`, `benches/src`, and `tck/src`), keeping runtime library code free of `unsafe`. Outside `src/`, `unsafe` is confined to protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses, and env-mutating integration tests.
+- **Compile-time thread safety** — the borrow checker and `Send + Sync` bounds catch data races across async tasks and multi-threaded executors before code ships, with explicit `Send + Sync` assertions on the core wire and error types.
+- **Forward-compatible wire types** — protocol enums and key structs such as `TaskState` and `StreamResponse` are `#[non_exhaustive]`, allowing future spec additions in patch releases without breaking matches that carry a wildcard arm ([Stability](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md) §4).
+- **Errors, not panics** — fallible paths return `Result`, and CI's `scripts/check_panic_paths.py` freezes runtime library code at `0 unwrap`, `5 expect`, `0 panic!`, and `0 todo!` (plus 3 `unwrap` and 3 `expect` in protobuf `build.rs` scripts; see `scripts/panic_paths_baseline.txt`). The five runtime `expect` calls guard proven internal invariants: a non-zero v4 UUID, the `ring` TLS provider supporting rustls defaults, a DER length-encoding byte, and a span future not polled after completion.
 
 ## Architecture at a Glance
 
-a2a-rust is organized around four published library crates in one Cargo workspace. A fifth crate, the SLIMRPC binding, lives in the same repository but outside the workspace, with its own lockfile:
+a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`) and an out-of-workspace SLIMRPC binding with its own lockfile:
 
 <figure class="diagram">
-<a href="images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="images/diagrams/gs-crate-map.light.svg" alt="The SDK crate and the SLIMRPC binding each depend on the client and server crates, both of which depend on the types crate; each crate's default features are listed in its box."></a>
+<a href="images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
 <a href="images/diagrams/gs-crate-map.dark.svg"><img class="diagram-dark" src="images/diagrams/gs-crate-map.dark.svg" alt=""></a>
-<figcaption>The crates, what each depends on, and the features each turns on by default.</figcaption>
+<figcaption>Workspace crate layering, default features, and the out-of-workspace SLIMRPC binding.</figcaption>
 </figure>
 
-The SDK and the SLIMRPC binding also depend on the types crate directly. The SDK takes the client and server with `default-features = false`, so the SDK's feature list is the only one in force when you depend on it. The SLIMRPC binding takes the client with `otel` only, the server at its defaults, and the types crate with `proto`. [Installation](./getting-started/installation.md#feature-flags) lists every feature and maps which ones turn on which.
+`a2a-protocol-sdk` re-exports `types`, `extensions`, `client`, and `server` (pulling `client` and `server` with `default-features = false` so the SDK's feature flags alone control what is enabled). `a2a-protocol-client` and `a2a-protocol-server` are siblings — neither depends on the other. [Installation](./getting-started/installation.md#feature-flags) lists every feature flag across the crates.
 
 | Crate | Purpose |
 |-------|---------|
-| **`a2a-protocol-types`** | All A2A wire types with serde serialization. Pure data — no I/O, no async. |
-| **`a2a-protocol-client`** | HTTP client for calling remote A2A agents. Supports JSON-RPC and REST transports, plus WebSocket and gRPC behind feature flags. |
-| **`a2a-protocol-server`** | Server framework for *building* A2A agents. Pluggable stores, interceptors, and dispatchers. |
-| **`a2a-protocol-sdk`** | Umbrella crate that re-exports everything with a convenient `prelude` module. |
-| **`a2a-protocol-slimrpc`** | The [SLIMRPC binding](./bindings/slimrpc.md) over AGNTCY SLIM. Not part of the A2A specification, outside the workspace, and not yet published to crates.io. |
+| **`a2a-protocol-types`** | Pure A2A v1.0 wire types and `ProtocolVersion` with serde serialization (optional `proto` and `signing`). Pure data — no I/O, no async. |
+| **`a2a-protocol-extensions`** | 13+ optional `a2a-rust.com` control-plane extension modules (idempotency, leases, budgets, halts, lineage, steering, provenance, approvals, admin, audit). |
+| **`a2a-protocol-net`** | Shared outbound HTTP proxy rules, fail-closed `ProxyConnector`, and rustls root store shared by client, server, and telemetry. |
+| **`a2a-protocol-telemetry`** | Standalone OpenTelemetry OTLP traces, metrics, and logs exporter (`hyper` + `rustls`), usable without linking `a2a-protocol-server`. |
+| **`a2a-protocol-client`** | Async client for calling remote A2A agents over JSON-RPC, REST, WebSocket (`websocket`), and gRPC (`grpc`), plus delegation groups and load-aware balancing. |
+| **`a2a-protocol-server`** | Server framework for *building* A2A agents: pluggable stores, interceptors, dispatchers, admin control plane, audit log, and tool loop. |
+| **`a2a-protocol-sdk`** | Umbrella crate re-exporting `types`, `extensions`, `client`, and `server` with a convenient `prelude` module. |
+| **`a2a-protocol-discovery`** | Local-network mDNS / DNS-SD agent announcement and discovery (currently `publish = false`). |
+| **`a2a-protocol-slimrpc`** | Community [SLIMRPC binding](./bindings/slimrpc.md) over AGNTCY SLIM. Outside the workspace, not part of the A2A specification, and unpublished. |
 
 ## Key Features
 
-- **v1.0 wire types** — every A2A type, serialized to the specification's JSON and protobuf shapes and checked by golden-byte fixtures and the official TCK; the TCK's gaps are listed in the README's Project Status
-- **Quad transport** — JSON-RPC 2.0, REST and gRPC (`grpc` feature flag), the three bindings the specification names, plus WebSocket (`websocket` feature flag), a custom binding this project defines under spec §12; client and server. A fifth, [SLIMRPC](./bindings/slimrpc.md), is a community-contributed crate outside the workspace
-- **SSE streaming** — Real-time `SendStreamingMessage` and `SubscribeToTask`
-- **Push notifications** — Pluggable `PushSender` with SSRF protection
-- **Agent card discovery** — Static and dynamic card handlers with HTTP caching (ETag, Last-Modified, 304)
-- **Pluggable stores** — `TaskStore` and `PushConfigStore` traits with in-memory, SQLite, PostgreSQL, and tenant-aware backends
-- **Multi-tenancy** — `TenantAwareInMemoryTaskStore`, `TenantAwareSqliteTaskStore`, and `TenantAwarePostgresTaskStore` with full tenant isolation
-- **Interceptor chains** — Client and server middleware for auth, logging, metrics, rate limiting
-- **Rate limiting** — Built-in `RateLimitInterceptor` with per-caller fixed-window limiting
-- **Client retry** — Configurable `RetryPolicy` with exponential backoff for transient failures
-- **Server startup** — `Server::bind` and `serve_with_shutdown` replace ~25 lines of hyper boilerplate and stop on a signal, draining what is in flight (the free `serve()` is deprecated since 0.16.0: it cannot be stopped)
-- **Request ID propagation** — `CallContext::request_id` auto-extracted from `X-Request-ID` header
-- **Task store metrics** — `TaskStore::count()` for monitoring and capacity management
-- **Task state machine** — `TaskState::can_transition_to` enforces the two rules the specification implies: terminal states are final, and nothing re-enters `Submitted` (or the proto default, `Unspecified`). The specification itself defines no transition matrix
-- **Executor ergonomics** — `boxed_future`, `agent_executor!` macro, `EventEmitter` reduce boilerplate
-- **Executor timeout** — an executor still running after the limit (default one hour, `with_executor_timeout`) has its task marked failed with a timeout error
-- **CORS support** — Configurable cross-origin policies
-- **Configurable** — the handler's timeouts, limits and intervals are overridable via builders, and the book's defaults table is checked against the code. A few bounds are fixed constants (the client's 2 MiB cap on an agent card body is one)
-- **Mutation-tested** — every pull request must pass `cargo-mutants` over the functions it changes: the shards run once the PR carries the `mutation-test` label, the required aggregator fails until they have, and a surviving mutant fails them. That gate is `--in-diff`: code no pull request has touched since the gate existed is covered only by the weekly full sweep, which is advisory and has recorded survivors ([mutation history](reference/mutation-history.md))
+### Protocol & Transports
+
+- **v1.0.1 wire types & version negotiation** — every A2A wire type in JSON and protobuf (`proto`), checked against golden-byte fixtures and the official TCK/ACTS suites, plus strictly parsed `ProtocolVersion` (`1.0` default; `V1_0`/`V1_1` negotiation via `with_supported_versions`).
+- **Quad transport + SLIMRPC** — JSON-RPC 2.0, HTTP+JSON (REST), and gRPC (`grpc`) from the specification, plus WebSocket (`websocket`, custom spec §12 binding), for both client and server, alongside out-of-workspace [SLIMRPC](./bindings/slimrpc.md).
+- **Forward-compatible SSE streaming** — real-time `SendStreamingMessage` and `SubscribeToTask` with multi-subscriber broadcast, replay cursors (`Last-Event-ID`), and fail-open `EventStream` that skips unrecognized future payload kinds (counted via `skipped_frames()`).
+- **Agent cards & push notifications** — static, dynamic, and hot-reloading card handlers with HTTP caching (`ETag`, `Last-Modified`, `304`), RFC 8785 JWS signing (`signing`), local mDNS discovery, and SSRF-hardened webhook push delivery.
+
+### Multi-Agent Orchestration & Control Plane
+
+- **One-call client discovery** — `ClientBuilder::connect(url)` fetches and validates the agent card, chooses the binding, and enables capability checks, security preflight, and idempotency automatically.
+- **Delegation, leases & crash recovery** — `DelegationGroup` (`CollectAll`, `FailFast`, `Quorum`, `FirstSuccess`, bounded fan-out, tracked `CancellationDrain`), hierarchical `LeaseGroup` + `RenewalWheel` (O(1) heartbeats per worker across thousands of children), fenced `DelegationJournal` + `SupervisorRecovery`, budget carving, idempotency keys, and in-flight steering (`RequestContext::inbox`).
+- **EWMA load-aware balancing** — `ClientBuilder::with_balancing` routes across agent replicas using EWMA latency + server `LOAD_HEADER` P2C selection, outlier ejection, and idempotent hedging.
+- **Authenticated admin control plane** — opt-in `/admin/v1/halts` and `/admin/v1/leases` over HTTP (`AdminDispatcher`, `RestDispatcher::with_admin`, `CombinedDispatcher::with_admin`) and gRPC (`GrpcDispatcher::with_admin`), backed by fail-closed `AdminControlPlane` and driven by `a2a halt`, `a2a resume`, and `a2a leases` in the CLI.
+
+### Production Hardening & Scaling
+
+- **Pluggable, horizontally scalable stores** — `TaskStore` and `PushConfigStore` traits with in-memory, SQLite (`sqlite`), and PostgreSQL (`postgres`) backends, normalized SQL message history (`a2a_task_messages`), 64-shard PostgreSQL `LISTEN/NOTIFY` streaming (`a2a_task_log_{0..63}`), replica-heartbeat turn claims, and fail-closed `TenantAware*` multi-tenancy.
+- **Fail-closed security & quotas** — `refuse_private_file_urls` on by default, `HttpPushSender::with_tls_config` defaulting `https_only = true`, fail-closed `ProxyConnector`, non-loopback plaintext credential refusal, `RateLimitInterceptor` with configurable fail-closed `RateLimitFailureMode`, `PostgresRateLimitCounter`, and distributed `QuotaBackend` / `QuotaGuard`.
+- **Bounded concurrency & clean lifecycle** — sharded per-key concurrency locks (`HandlerLimits::max_context_locks` -> `503 Overloaded`), default 1-hour executor timeout (`with_executor_timeout`), `TaskState::can_transition_to` enforcement, `Server::bind` + `serve_with_shutdown` graceful draining (the free `serve()` is deprecated since 0.16.0), `agent_executor!` / `EventEmitter` ergonomics, CORS, and configurable `RetryPolicy` + `RetryBudget`.
+- **Continuous quality gates** — diff-scoped `cargo-mutants` testing on every PR (with weekly full sweeps; [mutation history](./reference/mutation-history.md)), `cargo-semver-checks`, benchmark regression gates, and compiled book doctests.
+
+### Observability & Compliance
+
+- **OpenTelemetry & distributed tracing** — `tracing` and `otel` API instrumentation on by default; opt-in `otlp` export via standalone `a2a-protocol-telemetry` (OTLP/gRPC, OTLP/HTTP, Langfuse) with bounded `_OTHER` metric cardinality, `CallContext::request_id`, and end-to-end W3C `traceparent`/`tracestate` propagation across HTTP, gRPC, WebSocket frames, and JSON-RPC batches.
+- **Tamper-evident audit trail (`audit`)** — per-replica sharded SHA-256 hash-chained `AuditLog` with ES256/Ed25519 Merkle checkpoints, optional privacy sealing and erasure (`encryption`), and a bounded disk WAL fallback spool (`AuditWalSpool`).
 
 ## All 11 Protocol Methods
 

@@ -37,12 +37,16 @@ backend has. No propagation code is needed in either agent: the
 across two agents built this way.
 
 `ClientBuilder::with_trace_propagation(false)` turns sending off for a client
-calling agents that should not learn your trace ids. It applies to the
-transports the client builds for JSON-RPC, HTTP+JSON and gRPC, not to one
-supplied through `with_custom_transport`. Such a transport names the
-`rpc.system.name` its calls' spans carry through `Transport::rpc_system`
-(`jsonrpc` for `WebSocketTransport`, `slimrpc` for `SlimRpcTransport`); the
-span keeps the agent from the card either way.
+calling agents that should not learn your trace ids. It applies to the built-in
+transports for JSON-RPC, HTTP+JSON, and gRPC, as well as any custom transport
+supplied through `with_custom_transport` whose
+`Transport::propagates_trace_context()` returns `true` (including
+`WebSocketTransport`). Custom transports that leave
+`propagates_trace_context()` at its default `false` do not receive automatic
+trace context. A custom transport names the `rpc.system.name` its calls' spans
+carry through `Transport::rpc_system` (`jsonrpc` for `WebSocketTransport`,
+`slimrpc` for `SlimRpcTransport`); the span keeps the agent from the card
+either way.
 
 ## Without a recording layer
 
@@ -89,15 +93,38 @@ current.
 
 ## WebSocket
 
-Not over the `websocket` transport, which has no per-request header channel —
-it carries headers only on the HTTP upgrade, and a `traceparent` fixed there
-would report every request on the connection as one span, which W3C §3.4
-forbids. The interceptor is silently ineffective on an established WebSocket
-connection; the transport warns once per connection when it drops one. Send
-traced calls over one of the other three. On the server, for the same reason,
-a WebSocket call's span is not a child of the upgrade request's
-`traceparent`: each call is a root span of its own, with a span link to the
-upgrade's trace (under `InboundTracePolicy::Continue`).
+A WebSocket connection carries HTTP headers only on the initial upgrade
+handshake, so pinning every call to that header would report every request on
+the connection as one span (which W3C §3.4 forbids). Instead, the `websocket`
+transport propagates per-request W3C `traceparent` and `tracestate` in-band
+inside each JSON-RPC frame's `params._meta` object:
+
+* **Client side.** `WebSocketTransport` overrides
+  `Transport::propagates_trace_context()` to return `true`, so both automatic
+  OpenTelemetry `CallSpan` propagation and `TracePropagationInterceptor` inject
+  the call's advancing `traceparent` / `tracestate` into `params._meta`. If a
+  frame carries trace headers that cannot be attached (for example, a malformed
+  `traceparent` or non-object `params`), the transport logs a one-shot warning
+  per connection.
+* **Server side.** `WebSocketDispatcher` extracts per-frame `traceparent` and
+  `tracestate` from `params._meta` (or `params.metadata`), parenting the call's
+  `SERVER` span on that trace (subject to `InboundTracePolicy`) while keeping a
+  span link to the HTTP upgrade request's trace (`:upgrade-traceparent` /
+  `:upgrade-tracestate`). When a frame carries no trace metadata, the call
+  falls back to a root span linked to the upgrade trace (under `Continue`).
+* **Baggage.** W3C Baggage still requires per-request HTTP or gRPC headers and
+  does not cross WebSocket.
+
+## JSON-RPC batches
+
+A JSON-RPC 2.0 batch sends several independent logical calls inside a single
+HTTP `POST`. When an individual batch item carries W3C `traceparent` /
+`tracestate` in `params._meta` (or `params.metadata`), the JSON-RPC dispatcher
+parents that item's `SERVER` span on the item's own trace (subject to
+`InboundTracePolicy`) and adds a span link back to the outer HTTP batch trace
+(`:batch-traceparent` / `:batch-tracestate`) whenever the two traces differ.
+Items without per-item trace metadata inherit the outer HTTP request's trace
+with zero extra allocation.
 
 ## Trusting the caller's trace
 
@@ -122,7 +149,7 @@ The agent card's span follows the same policy.
 ## Baggage, opt-in by key
 
 W3C Baggage crosses the A2A wire only where an operator says so, on each side
-separately (audit C-10). Baggage is a data channel to whoever the next hop is,
+separately. Baggage is a data channel to whoever the next hop is,
 and an A2A peer is often another organisation's agent: forwarding every entry
 would hand it whatever an upstream service put there (`user.id`, `tenant`, a
 session id). So both sides default to `BaggagePolicy::Off`, and name the keys

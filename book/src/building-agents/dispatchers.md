@@ -1,6 +1,6 @@
 # Dispatchers (JSON-RPC, REST, WebSocket, Axum & gRPC)
 
-Dispatchers translate HTTP/gRPC requests into handler calls. a2a-rust provides five built-in dispatchers: `JsonRpcDispatcher`, `RestDispatcher`, `RestRouter` (`axum` feature), `WebSocketDispatcher` (`websocket` feature), and `GrpcDispatcher` (`grpc` feature). `CombinedDispatcher` puts the first two on one listener ([JSON-RPC and REST on one port](./dispatchers/serving.md#json-rpc-and-rest-on-one-port)).
+Dispatchers translate HTTP/gRPC requests into handler calls. a2a-rust provides five data-plane dispatchers — `JsonRpcDispatcher`, `RestDispatcher`, `RestRouter` (`axum` feature), `WebSocketDispatcher` (`websocket` feature), and `GrpcDispatcher` (`grpc` feature) — plus `CombinedDispatcher` to put JSON-RPC and REST on one listener ([JSON-RPC and REST on one port](./dispatchers/serving.md#json-rpc-and-rest-on-one-port)), and the opt-in authenticated `AdminControlPlane` / `AdminDispatcher` for fleet halts and lease inspection.
 
 Every dispatcher feeds the same `RequestHandler`, so one handler can serve
 several bindings at once and they share its tasks, push configs and executor.
@@ -17,6 +17,14 @@ What happens after the dispatcher hands a request on is on
 | `RestRouter` | HTTP+JSON as an `axum::Router` | `axum` | [Axum router](./dispatchers/axum.md) |
 | `WebSocketDispatcher` | JSON-RPC 2.0 over WebSocket | `websocket` | [Below](#websocketdispatcher), and [TLS and limits](./dispatchers/websocket.md) |
 | `GrpcDispatcher` | gRPC, `lf.a2a.v1.A2AService` | `grpc`, `grpc-tls` | [gRPC dispatcher](./dispatchers/grpc.md) |
+| `AdminDispatcher` (`AdminControlPlane`) | Authenticated admin HTTP (`/admin/v1/halts`, `/admin/v1/leases`) and gRPC (`a2a.admin.v1.AdminService`) | none (`grpc` for gRPC) | [Admin control plane](./dispatchers/admin.md) (standalone, or opt-in via `with_admin` on [REST](./dispatchers/rest.md), [Combined](./dispatchers/serving.md#json-rpc-and-rest-on-one-port), and [gRPC](./dispatchers/grpc.md)) |
+
+`AdminControlPlane::new(handler, auth)` fails closed: it refuses any
+`ServerInterceptor` whose `authenticates()` returns `false`, and authenticates
+every request before buffering the body or touching handler state. Run it on an
+internal listener with `AdminDispatcher`, or mount it on an existing listener
+with `RestDispatcher::with_admin`, `CombinedDispatcher::with_admin`, or
+`GrpcDispatcher::with_admin`.
 
 The rest of the chapter:
 
@@ -94,9 +102,14 @@ the whole connection — except that a refused credential is answered only in
 the JSON-RPC body (-32600), since interceptors run per message after the
 upgrade; see [Authentication](./authentication.md#error-mapping-important).
 An upgrade request with no `A2A-Version` (header or `?A2A-Version=`
-parameter), or one naming a version other than 1.0 (a patch number is
-ignored), is rejected during the handshake with HTTP 400
-(`accept_missing_version_header()` admits the former).
+parameter), or one naming a version not in the server's supported versions
+(`[ProtocolVersion::V1_0]` by default; configurable via
+`with_supported_versions`, for example to opt into `ProtocolVersion::V1_1`; a
+patch number is ignored), is rejected during the handshake with HTTP 400
+(`accept_missing_version_header()` admits headerless upgrades). While HTTP
+service parameters stay fixed for the connection, per-request W3C Trace Context
+(`traceparent` / `tracestate`) propagates per frame inside `params._meta` (or
+`params.metadata`).
 
 Serving `wss://`, refusing other sites' pages, and bounding connections are on
 [WebSocket: TLS and limits](./dispatchers/websocket.md).

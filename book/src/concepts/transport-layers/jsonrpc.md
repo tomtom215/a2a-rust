@@ -77,8 +77,34 @@ server runs it and sends no reply, alone (`204 No Content`) or in a batch
 method sent as a notification is not run. `"id": null` is a call and is
 answered.
 
+**Per-item batch tracing:** Because a single HTTP `POST` carries several
+independent logical calls, individual batch items may carry their own W3C
+`traceparent` / `tracestate` in `params._meta` (or `params.metadata`; clients
+can populate this via
+`a2a_protocol_types::trace_context::metadata::inject_into_jsonrpc_request`).
+The server overlays each item's trace onto that item's call span and links back
+to any distinct outer HTTP batch trace.
+
 ## ID handling
 
-JSON-RPC request IDs can be strings, numbers (including 0 and floats), or `null`. The server preserves the exact ID type in the response.
+JSON-RPC request IDs must be strings, numbers (including `0` and floats), or
+`null`; other JSON types (objects, arrays, booleans) are rejected as invalid
+requests. The server preserves the exact ID type in the response.
+
+When a request is refused on its HTTP headers (`Content-Type` or `A2A-Version`),
+the dispatcher peeks at most `min(max_request_body_size, 64 KiB)` of the body
+within 5 seconds so ordinary single requests and batches still echo their
+request `id`s per JSON-RPC 2.0 §5 without buffering a full 4 MiB body.
+
+## Headers and HTTP status codes
+
+- **Version and extension echo** — `A2A-Version` negotiates `ProtocolVersion`
+  (strict `1.0` default; configure `DispatchConfig::with_supported_versions` for
+  multi-version dispatch), and responses echo the negotiated `A2A-Version` and
+  activated `A2A-Extensions` headers.
+- **Auth and throttling statuses** — while application errors return HTTP `200`
+  with a JSON-RPC error object, refused credentials return HTTP `401` (with
+  `WWW-Authenticate`) or `403`, and throttled or overloaded responses include an
+  HTTP `Retry-After` header (whole seconds) alongside the JSON-RPC error body.
 
 Streaming methods answer with SSE; see [Streaming with SSE](../streaming.md).

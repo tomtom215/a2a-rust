@@ -21,6 +21,15 @@ let response = client.send_message(params).await?;
 # }
 ```
 
+> **Timeouts, retries, and proxies:** Blocking `send_message` turns
+> (`return_immediately(false)`, the default) are bounded by
+> `ClientBuilder::with_send_timeout` (**10 minutes** by default) rather than
+> `with_timeout` (30 seconds, which applies to unary RPCs and
+> `return_immediately(true)` sends). To make sends safely retryable across
+> network interruptions, attach an idempotency key ([Idempotent Sends](./idempotency.md)).
+> If a load balancer with a short idle timeout sits in front of the agent, see
+> [Behind a load balancer](./load-balancers.md).
+
 ## Handling the Response
 
 `SendMessageResponse` is an enum with two variants:
@@ -168,8 +177,15 @@ let message = Message::user(
 );
 ```
 
+> **SSRF protection on file URLs:** Servers built with `a2a-protocol-server`
+> reject loopback, private, link-local, and cloud-metadata `Part::url` targets
+> by default (`refuse_private_file_urls` is on) with `InvalidParams`, so file
+> references must point to public URLs unless the server explicitly opted out.
+
 ## Next Steps
 
+- **[Idempotent Sends](./idempotency.md)** — Safely retrying sends without duplicate tasks
 - **[Streaming Responses](./streaming.md)** — Real-time event streams
 - **[Task Management](./task-management.md)** — Querying and canceling tasks
+- **[Why a Task Failed](./failure-classes.md)** — Acting on structured failure classes
 - **[Error Handling](./error-handling.md)** — Handling failures gracefully

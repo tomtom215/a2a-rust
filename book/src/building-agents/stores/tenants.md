@@ -58,9 +58,16 @@ let count = store.tenant_count().await;
 
 The `TenantContext::scope()` pattern uses `tokio::task_local!` to thread the tenant ID through the async call stack without passing it as a parameter. The `RequestHandler` sets the tenant scope for every request from `params.tenant`, or from the `TenantResolver` when one is configured (the resolver's tenant wins, and a different `params.tenant` is refused).
 
+Configure capacity bounds across partitions with `TenantStoreConfig` (passed to
+`TenantAwareInMemoryTaskStore::with_config`): `max_tenants` caps the number of
+distinct partitions (default 1,000), `max_total_tasks` caps tasks held across
+every partition together (default `None`), `with_tenant_override` customizes
+`TaskStoreConfig` for a specific tenant, and `prune_empty_tenants()` reclaims
+partitions whose task count has dropped to zero.
+
 ## `TenantAwareSqliteTaskStore` (`sqlite` feature)
 
-For persistent multi-tenant storage, enable the `sqlite` feature:
+For persistent multi-tenant storage on a single host, enable the `sqlite` feature:
 
 ```rust,no_run
 # #[tokio::main]
@@ -72,7 +79,42 @@ let store = TenantAwareSqliteTaskStore::new("sqlite:tasks.db").await?;
 # }
 ```
 
-This variant reads the tenant from the same `TenantContext` and stores it in a `tenant_id` column (under caller isolation, the tenant and the caller), so its data lives in the database rather than in process memory, which suits production deployments where tenants may span multiple server instances.
+This variant reads the tenant from `TenantContext` and stores it in a
+`tenant_id` column (under caller isolation, both tenant and caller), keeping
+data in a local SQLite database file so tenant state survives restarts on a
+single host. Because SQLite is a local-file database (avoid network filesystems
+such as NFS), multi-instance or multi-host deployments should use
+`TenantAwarePostgresTaskStore` below.
+
+## `TenantAwarePostgresTaskStore` (`postgres` feature)
+
+For multi-tenant production fleets spanning multiple server instances, enable
+the `postgres` feature and pair `TenantAwarePostgresTaskStore` (storing rows in
+`tenant_tasks` and normalized history in `a2a_tenant_task_messages`) with
+`TenantAwarePostgresPushConfigStore`:
+
+```rust,no_run
+# #[tokio::main]
+# async fn main() -> Result<(), Box<dyn std::error::Error>> {
+use a2a_protocol_server::push::TenantAwarePostgresPushConfigStore;
+use a2a_protocol_server::store::{LogListen, TenantAwarePostgresTaskStore};
+
+let url = "postgres://user:pass@localhost/a2a";
+let task_store = TenantAwarePostgresTaskStore::new_with_pool_size(url, 11)
+    .await?
+    .with_log_notifications(LogListen::Pool);
+let push_store = TenantAwarePostgresPushConfigStore::new(url).await?;
+# let _ = (task_store, push_store);
+# Ok(())
+# }
+```
+
+Use `TenantAwarePostgresTaskStore::new(url)` for the default 10-connection pool
+or `new_with_pool_size(url, size)` to tune pool capacity. Calling
+`with_log_notifications` enables partition-scoped 64-shard `LISTEN`/`NOTIFY`
+wakeups for `SubscribeToTask` (use `LogListen::Direct(direct_pg_url)` behind a
+transaction-mode pooler such as PgBouncer; see
+[Event-log notifications](./postgres.md#event-log-notifications)).
 
 > **Note:** Corresponding `TenantAwareInMemoryPushConfigStore`, `TenantAwareSqlitePushConfigStore` and `TenantAwarePostgresPushConfigStore` variants exist for push notification config storage.
 

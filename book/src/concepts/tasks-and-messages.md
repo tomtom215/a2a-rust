@@ -117,9 +117,18 @@ Tasks in terminal states enforce strict invariants:
 
 Two more rules apply to a `SendMessage` that names a task, whatever its state:
 
-- **One run at a time** — a `SendMessage` naming a task whose executor is still
-  running returns `UnsupportedOperation`; wait for `INPUT_REQUIRED`,
-  `AUTH_REQUIRED` or a terminal state.
+- **One run at a time** — by default, a `SendMessage` naming a task whose
+  executor is still running returns `UnsupportedOperation`; wait for
+  `INPUT_REQUIRED`, `AUTH_REQUIRED`, or a terminal state. Two explicit patterns
+  handle concurrent follow-ups cleanly:
+  1. **In-flight steering** — when `RequestHandlerBuilder::with_steering` is
+     enabled, a steering `SendMessage` targeting a running `Working` task is
+     delivered to `RequestContext::inbox()` instead of being refused (see
+     [Steering a Running Task](../building-agents/steering.md)).
+  2. **Auth-wait yielding** — an executor waiting in `AuthRequired` via
+     `EventEmitter::wait_for_auth_or_yield` wakes with
+     `AuthWaitOutcome::ContinuationRequested` when a follow-up `SendMessage`
+     arrives, letting it yield so the continuation turn starts immediately.
 - **Context must match** — a message whose `contextId` differs from the named
   task's returns `InvalidParams`.
 
@@ -242,6 +251,14 @@ let part = Part::url("https://example.com/document.pdf");
 
 Wire format: `{"url": "https://example.com/document.pdf"}`
 
+**SSRF protection (fail-closed by default):** `RequestHandlerBuilder` defaults
+to `refuse_private_file_urls = true` (spec §14), rejecting incoming `Part::url`
+values that target loopback, private, link-local, or internal hosts with
+`InvalidParams`. Call `RequestHandlerBuilder::allow_private_file_urls()` only
+on trusted private networks where agents are meant to fetch internal URLs; an
+executor that dereferences URL parts should also connect through
+`url_guard::resolve_public_url`.
+
 ### Structured Data
 
 ```rust
@@ -360,7 +377,7 @@ a2a-rust uses newtype wrappers for type safety:
 | `TaskId` | `String` | `TaskId::new("task-abc")` |
 | `ContextId` | `String` | `ContextId::new("ctx-123")` |
 | `MessageId` | `String` | `MessageId::new("msg-456")` |
-| `ArtifactId` | `String` | Constructed inside `Artifact::new` |
+| `ArtifactId` | `String` | `ArtifactId::new("result-1")` (or constructed via `Artifact::new`) |
 
 These prevent accidentally passing a task ID where a context ID is expected.
 

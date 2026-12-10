@@ -56,8 +56,11 @@ same database should avoid it.
 ## A schema of its own
 
 The stores create unprefixed tables (`tasks`, `task_events`,
-`idempotency_keys`, `push_configs`, `schema_versions`) beside prefixed ones
-(`a2a_task_claims`, `a2a_delegations`, ...), in the first schema of the
+`idempotency_keys` including `pending_until`, `push_configs`,
+`schema_versions`) beside prefixed ones (`a2a_task_claims`,
+`a2a_task_messages`, `a2a_tenant_task_messages`, `a2a_replica_heartbeats`,
+`a2a_delegations`, `a2a_push_outbox`, `a2a_push_outbox_leases`,
+`a2a_push_outbox_usage`, ...), in the first schema of the
 connection's `search_path` that exists. In a database another application
 uses too, give the agent a schema of its own and name it in the URL; nothing
 else changes:
@@ -76,7 +79,7 @@ start makes before it creates a table, an index, a column or a function looks
 in `current_schema()`, the schema it would create the object in. Until then
 the table and index checks searched the whole path, found the other
 application's `tasks`, skipped creating the store's own, and the start failed
-on the foreign key from `task_events` (audit NEW-a-l-2; both forms are pinned
+on the foreign key from `task_events` (both forms are pinned
 by `store::pg_schema::search_path_tests` against a live PostgreSQL). A schema
 per deployment is also how two A2A deployments share one database. There is no
 `with_schema` option and no table prefix: the URL is the one place this is set
@@ -90,24 +93,47 @@ size)`; a halt store's listener holds one more, the audit and shared
 rate-limit stores have pools of their own too, and each SQL task store keeps a
 pool of two for turn-claim renewals (opened at the first renewal, so a replica
 that runs no turn never opens it), so that a replica busy with requests does
-not starve its own claims of a connection (audit E-F7). Every replica opens all of
+not starve its own claims of a connection. Every replica opens all of
 them, so what a replica can use is the sum of its pools, and what the
 database must allow is that sum times the replicas, plus one more replica's
 worth while a rolling update surges a pod. PostgreSQL's default
 `max_connections` is 100, with 3 reserved for superusers: at 10 for tasks
-and 10 for push configs, five replicas already ask for 100 (audit E-F6,
-D-17), and the sixth connection a new pod asks for is refused (`53300`),
+and 10 for push configs, five replicas already ask for 100,
+and the sixth connection a new pod asks for is refused (`53300`),
 which the stores answer as unavailable and retry until their bound.
 
 So size the pools to what the work needs rather than to the default. A
 send makes a handful of statements on the task store's pool, and the push
 config store reads a task's configs once per delivery: `examples/deploy-agent`
+(a standalone Cargo workspace built with
+`--manifest-path examples/deploy-agent/Cargo.toml`)
 opens `DATABASE_POOL_SIZE` (10 by default) for tasks and 2 for push configs,
 and logs the sum at startup. A pool built by hand and passed to `from_pool`
 can be shared by the plain and tenant-aware task stores
 (`PostgresTaskStore::pool_options()`), and the push-config, audit and
 rate-limit stores can share one built with sqlx's defaults. Behind
 PgBouncer the arithmetic is the pooler's, not the database's (below).
+
+### Multi-replica audit streams and push outbox
+
+Two additional shared stores have dedicated multi-replica scaling mechanisms:
+
+- **Sharded audit streams and WAL fallback.** On a shared `PostgresAuditStore`,
+  configure `AuditLog::with_replica_id` so each replica writes into its own
+  physical stream (`{chain}#replica/{replica_id}`) instead of contending on one
+  chain head lock across the fleet, while signing cross-stream
+  `merkle_checkpoint` snapshots and verifying the logical tenant chain via
+  `AuditLog::verify_logical`. Pair with `AuditWalSpool` to buffer records into a
+  bounded, checksummed NDJSON disk write-ahead log whenever the database is
+  temporarily unreachable ([Audit Trail](../audit.md)).
+- **Push outbox quota leases and dead-letter quarantine.** `PostgresPushOutbox`
+  uses per-tenant advisory locks together with pre-allocated replica
+  global-quota leases (`a2a_push_outbox_leases`) so concurrent replicas record
+  deliveries without serializing behind one global lock on every write. Rows
+  that cannot be decrypted or parsed are quarantined in-place via
+  `dead_lettered_at` / `dead_letter_reason` rather than head-of-line blocking
+  healthy deliveries
+  ([Delivery and retries](../../building-agents/push-notifications/delivery.md)).
 
 ## When a connection drops
 
@@ -136,14 +162,24 @@ let limits = HandlerLimits::default().with_store_write_retry(Duration::from_secs
 Hand it to the handler with `RequestHandlerBuilder::with_handler_limits`.
 
 Every retry is counted in `a2a.server.store_retries`, labelled by
-`operation` and `cause`: `cause="unavailable"` for a turn's event write the
-store refused for now (counted by the handler's metrics), and
-`operation="statement"`, `cause="connection_lost"` for a statement run again
-on a fresh connection (counted by the store's own metrics, which
-`PostgresTaskStore::with_metrics` sets; a store you construct reports to
-nothing until you do). A retry that succeeded lost nothing, so these are not
-persistence errors; a rising rate is the database degrading before it starts
-losing data.
+`operation` and `cause`:
+
+- `cause="unavailable"` — a turn's event write the store refused temporarily
+  (counted by the handler's metrics);
+- `operation="statement"`, `cause="connection_lost"` — a statement run again on
+  a fresh connection after its backend or socket closed (counted by the store's
+  own metrics);
+- `operation="statement"`, `cause="read_only"` — a write refused with PostgreSQL
+  SQLSTATE `25006` (`read_only_sql_transaction`), typical right after a primary
+  is demoted to standby during failover. `store::pg_retry` records the sighting
+  so every pool opened with `pool_options()` (or `recycling_after_failover`)
+  discards older connections at acquire and retries the unexecuted write on a
+  fresh connection resolved to the new primary.
+
+Store-level retries require `PostgresTaskStore::with_metrics` (a store you
+construct reports to nothing until you attach metrics). A retry that succeeded
+lost nothing, so these are not persistence errors; a rising rate is an early
+signal that the database is degrading or failing over before data is lost.
 
 A pool you build yourself and pass to `from_pool` keeps its own settings:
 with sqlx's defaults it pings each connection before every statement, one

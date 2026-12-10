@@ -45,29 +45,26 @@ Features:
 
 ### What capacity eviction will and will not take
 
-In order: terminal tasks, oldest first; then, if that is not enough, the oldest tasks that are **working**. A task in `input-required` or `auth-required` is a person's pending decision and is **never** evicted, however old. Two things follow, and the second is the one to plan for:
+In order: terminal tasks, oldest first; then, if that is not enough, the oldest tasks that are **working**. A task in `input-required` or `auth-required` is a person's pending decision and is **never** evicted by default, however old. Two things follow, and the second is the one to plan for:
 
 - A working task evicted for room answers `GetTask` with task-not-found until its next event is saved. Each such eviction logs a warning (with the `tracing` feature) and is counted by `InMemoryTaskStore::live_evictions()`; a non-zero count means `max_capacity` is below the number of tasks in flight at once.
-- When the store is at `max_capacity` and **every** task in it is parked, a new task is refused with a temporary error (HTTP `503`, gRPC `UNAVAILABLE`, "task store full: every task is waiting for input or authorization") instead of an old one being evicted. `task_ttl` expires only terminal tasks, so a parked task whose client never comes back stays until it is answered, cancelled or deleted, and enough of them stop the store taking work until they are. Size `max_capacity` above the number of tasks that can be parked at once, cancel or delete tasks that were abandoned, or use `SqliteTaskStore` or `PostgresTaskStore`, which hold what is written to them.
+- When the store is at `max_capacity` and **every** task in it is parked, a new task is refused with a temporary error (HTTP `503`, gRPC `UNAVAILABLE`, "task store full: every task is waiting for input or authorization") instead of an old one being evicted. `task_ttl` expires only terminal tasks, so by default a parked task whose client never comes back stays until it is answered, cancelled or deleted, and enough of them stop the store taking work until they are. If you prefer expiring abandoned parked tasks over refusing new work, opt in with `TaskStoreConfig::with_parked_task_ttl(ttl)`: once a parked task's last write is older than `ttl`, TTL sweeps remove it (and capacity eviction treats it like an expired terminal task), counting each removal in `InMemoryTaskStore::parked_evictions()`. Otherwise size `max_capacity` above the number of tasks that can be parked at once, cancel or delete abandoned tasks explicitly, or use `SqliteTaskStore` or `PostgresTaskStore`, which hold what is written to them.
 
 ## `TaskStoreConfig` fields
 
 **`TaskStoreConfig` configures `InMemoryTaskStore` only.** The SQL stores take
-a connection URL, not a config — `max_capacity`, `task_ttl` and
-`eviction_interval` have no meaning for them (the database holds the rows, and
-retention is `purge_expired`; see
-[Retention, Erasure and Audit](./retention.md)), and each carries
-its own page-size cap via
-`with_max_page_size`. Until 2026-08-19 that cap was a hardcoded `1000` that
-happened to equal this table's default, so setting `max_page_size` to something
-tighter changed the in-memory store and nothing else: measured with the cap at
-10 and a client asking for 100, the in-memory store returned 10 and SQLite
-returned all 60 rows it held.
+a connection URL, not a config — `max_capacity`, `task_ttl`, `parked_task_ttl`
+and `eviction_interval` have no meaning for them (the database holds the rows,
+and retention is `purge_expired`; see
+[Retention, Erasure and Audit](./retention.md)). Each SQL store configures its
+own page-size cap via `with_max_page_size` (default `DEFAULT_MAX_PAGE_SIZE`,
+1,000).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `max_capacity` | `Option<usize>` | `Some(10_000)` | Max tasks in store; oldest terminal, then oldest working, evicted when exceeded; parked tasks never are (see above) |
+| `max_capacity` | `Option<usize>` | `Some(10_000)` | Max tasks in store; oldest terminal, then oldest working, evicted when exceeded; unexpired parked tasks never are (see above) |
 | `task_ttl` | `Option<Duration>` | `Some(1 hour)` | TTL for terminal-state tasks; `None` disables eviction |
+| `parked_task_ttl` | `Option<Duration>` | `None` | Opt-in TTL for parked (`input-required` / `auth-required`) tasks via `with_parked_task_ttl(ttl)`; `None` never evicts parked tasks (removals counted by `parked_evictions()`) |
 | `eviction_interval` | `u64` | 64 | Writes between automatic eviction sweeps (amortizes the sweep's cost) — see the note below |
 | `max_page_size` | `u32` | 1000 | Maximum allowed page size for list queries |
 | `max_events_per_task` | `Option<usize>` | `Some(512)` | Events one task's log keeps for stream resumption; `None` removes the bound |
@@ -81,11 +78,11 @@ The TTL sweep is not spawned: it is awaited inside `save`, and it holds the
 store's write lock for its whole duration, so the write that triggers it pays
 for it and every concurrent writer waits.
 
-The sweep walks only the tasks last written at least `task_ttl` ago (an index
-ordered by write time) and every held idempotency key (`idempotency_key_ttl`),
-so what it costs grows with the expired tasks and the held keys, not with the
-store size. The interval keeps it off most writes. The cost of one sweep has
-not been measured on this code.
+The sweep walks only the tasks last written at least `task_ttl` (or
+`parked_task_ttl`) ago via an index ordered by write time, plus every held
+idempotency key (`idempotency_key_ttl`), so sweep duration scales with expired
+tasks and held keys rather than with total store size. Raising
+`eviction_interval` keeps sweeps off most writes.
 
 If p99.9 write latency matters to you, raise `eviction_interval` and drive
 cleanup yourself with `run_eviction()` on your own schedule, so the stall lands

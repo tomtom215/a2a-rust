@@ -1,7 +1,8 @@
 # Hello Agent
 
 The smallest complete A2A agent: one screen of code above its tests, one
-dependency, no feature flags. Start here if you are new to A2A.
+SDK dependency, and no crate feature flags of its own. Start here if you are new
+to A2A.
 
 **Source:** [`examples/hello-agent/src/main.rs`](https://github.com/tomtom215/a2a-rust/blob/main/examples/hello-agent/src/main.rs)
 
@@ -49,12 +50,14 @@ Two details the JSON-RPC binding will not let you omit, and both answer with a
 structured error rather than misbehaving quietly:
 
 - **`A2A-Version: 1.0`.** It is required by default, as a header or as an
-  `A2A-Version` query parameter. Without it, or with any other major.minor
-  than `1.0`, the server answers `VERSION_NOT_SUPPORTED` (`-32009`) rather
-  than guessing which revision you meant: a client pinned to an older spec
-  gets a clear error instead of subtly wrong parsing.
-  `DispatchConfig::accept_missing_version_header()` lifts the requirement for
-  trusted callers.
+  `A2A-Version` query parameter. Without it, or with any major.minor not
+  accepted by the dispatcher (`1.0` by default), the server answers
+  `VERSION_NOT_SUPPORTED` (`-32009`) rather than guessing which revision you
+  meant: a client pinned to an older spec gets a clear error instead of subtly
+  wrong parsing. `DispatchConfig::accept_missing_version_header()` lifts the
+  requirement for trusted callers, and
+  `DispatchConfig::with_supported_versions(...)` opts into additional versions
+  such as `ProtocolVersion::V1_1`.
 - **`parts`, not `content`.** That is the field name on the wire. The wrong
   one parses as a message with no parts and is rejected with `-32602` and
   `message must contain at least one part` (naming the field `message.parts`).
@@ -103,21 +106,26 @@ async fn main() -> std::io::Result<()> {
     let server = Server::bind("127.0.0.1:3000").await?;
     println!("hello-agent listening on {url}");
     // Returns on SIGTERM or Ctrl-C, once in-flight work has ended.
+    // `into_result()` surfaces a startup refusal instead of dropping the report.
     server
         .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-        .await;
+        .await
+        .into_result()?;
     Ok(())
 }
 ```
 
-The file's `main` also starts the SDK's `Telemetry` from the `OTEL_*`
-environment (a `Telemetry::builder()` chain and `install_subscriber()`, left
-out above): with `OTEL_EXPORTER_OTLP_ENDPOINT` set, traces, metrics and logs go
+The snippet above compiles with default features of `a2a-protocol-sdk` alone.
+The checked-in `examples/hello-agent/src/main.rs` also starts the SDK's
+`Telemetry` from the `OTEL_*` environment (a `Telemetry::builder()` chain and
+`install_subscriber()`, omitted above), which is why
+`examples/hello-agent/Cargo.toml` enables `a2a-protocol-sdk`'s opt-in `otlp`
+feature: with `OTEL_EXPORTER_OTLP_ENDPOINT` set, traces, metrics and logs go
 there; without it nothing is built, and a line on standard error says so
-(`OTEL_TRACES_EXPORTER=console` prints spans instead). That is why the server
-stops on a signal rather than running forever: `serve(..)` never returns, so
-a signal would end the process before `Telemetry` flushed. The file's comments
-and its longer `expect` messages are left out too.
+(`OTEL_TRACES_EXPORTER=console` prints spans instead). That is also why the
+server stops on a signal rather than running forever: `serve(..)` never returns,
+so a signal would end the process before `Telemetry` flushed. The file's
+comments and its longer `expect` messages are left out above too.
 
 ## How it fits together
 
@@ -128,21 +136,23 @@ and its longer `expect` messages are left out too.
 | `ctx.message.text()` | The first text part, or `None`. Non-text parts are skipped, not treated as the end of the search — a message that leads with a file attachment still yields its text. |
 | `Server::bind` and `serve_with_shutdown` | Bind the listener, then accept until the shutdown future resolves: stop accepting, end the tasks in flight, drain connections. `shutdown_signal()` resolves on `SIGTERM` or Ctrl-C. |
 | `RequestHandlerBuilder` | Everything the agent does not configure gets a default: an in-memory task store, no auth, no push notifications. |
-| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a` CLI) and `ClientBuilder::from_card` work against this agent. |
+| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a` CLI), `ClientBuilder::from_card`, and the one-step `ClientBuilder::connect(url)` shortcut work against this agent. |
 
 Two rules keep it small:
 
-1. **One dependency** — `a2a-protocol-sdk` and nothing else (plus `tokio` for a
-   runtime). If saying hello ever needs a second crate or a fully-qualified
-   path, that is a gap in the prelude worth closing rather than working around
-   here. This is not decoration: it is why the example exists as a workspace
-   member. The README Quick Start tells you to depend on exactly these two
-   crates, so `cargo build -p hello-agent` fails if that instruction stops
-   being true.
+1. **One SDK dependency** — `a2a-protocol-sdk` and nothing else (plus `tokio`
+   for a runtime). If saying hello ever needs a second crate or a
+   fully-qualified path, that is a gap in the prelude worth closing rather than
+   working around here. This is not decoration: it is why the example exists as
+   a workspace member. The minimal agent in `Key code` (and the README Quick
+   Start) needs only default features of `a2a-protocol-sdk`; the checked-in
+   `examples/hello-agent/Cargo.toml` adds `features = ["otlp"]` solely so
+   `main` can wire `Telemetry` from `OTEL_*`.
 
-2. **No feature flags** — what you read is what `cargo run -p hello-agent`
-   runs. The sibling `echo-agent` makes its transports hard dependencies for
-   the same reason: a feature-gated demo can quietly shrink and still print a
+2. **No crate feature flags of its own** — `hello-agent` defines no `[features]`
+   section, so what you read is what `cargo run -p hello-agent` runs. The
+   sibling `echo-agent` makes its transports hard dependencies for the same
+   reason: a feature-gated demo can quietly shrink and still print a
    full-looking report.
 
 ## Tests
@@ -161,7 +171,9 @@ an ephemeral port and drives it through a real `A2aClient`:
 - `publishes_a_card_a_client_can_discover_and_connect_with` — `resolve_agent_card`
   gets the card from the well-known path, `ClientBuilder::from_card` builds a
   client from it, and that client is greeted — so the interface the card
-  advertises is the one the agent is listening on.
+  advertises is the one the agent is listening on. (In application code,
+  `ClientBuilder::connect(url)` performs both discovery and builder setup in a
+  single call.)
 
 ```bash
 cargo test -p hello-agent

@@ -36,11 +36,15 @@ error frame. Either way it never blocks other readers or the writer; after a
 > the answer is a plain `application/json` error response (see
 > [Errors on the wire](./client.md#errors-on-the-wire)).
 
-> **Parked tasks:** Subscribing to a task that is waiting in `INPUT_REQUIRED`
-> or `AUTH_REQUIRED` keeps the stream open. By default the server sets no idle
-> bound (`HandlerLimits::with_subscribe_max_idle` sets one). When the next
-> turn starts, the stream carries that turn's events, replayed from the event
-> log if the turn ran before the stream noticed it.
+> **Parked tasks & cross-replica wakeups:** Subscribing to a task that is
+> waiting in `INPUT_REQUIRED` or `AUTH_REQUIRED` keeps the stream open. By
+> default the server sets no idle bound (`HandlerLimits::with_subscribe_max_idle`
+> sets one). When the next turn starts, the stream carries that turn's events,
+> replayed from the event log if the turn ran before the stream noticed it. On
+> PostgreSQL (`PostgresTaskStore`), cross-replica subscribers wake immediately
+> via 64-shard `LISTEN/NOTIFY` (`a2a_task_log_{0..63}` with lazy
+> `LISTEN`/`UNLISTEN` and terminal-status notifications); see
+> [Streaming across replicas](../../deployment/horizontal-scaling/streaming.md).
 
 ## Resuming from where you left off
 
@@ -73,6 +77,10 @@ POST /tasks/task-abc:subscribe
 Last-Event-ID: 7
 ```
 
+The HTTP+JSON (REST) binding accepts both `POST` and `GET` on
+`/tasks/{id}:subscribe`, so spec-prose `POST` clients, `grpc-gateway`
+transcoders, and browser `EventSource` clients all interoperate.
+
 <figure class="diagram">
 <a href="../../images/diagrams/con-stream-resume.light.svg"><img class="diagram-light" src="../../images/diagrams/con-stream-resume.light.svg" alt="Sequence diagram: the server has sent frames with ids 6 and 7 when the body ends early and the client gets IncompleteStream carrying last id 7; the client calls SubscribeToTask with Last-Event-ID 7; the server sends a Task snapshot with no id, reads the log after position 7 from the task store one page of subscribe_replay_limit events at a time, sends ids 8, 9 and on until it has caught up, then sends live frames."></a>
 <a href="../../images/diagrams/con-stream-resume.dark.svg"><img class="diagram-dark" src="../../images/diagrams/con-stream-resume.dark.svg" alt=""></a>
@@ -102,9 +110,10 @@ Details worth knowing:
 ## The terminal frame is the stored one
 
 Every frame but the last is broadcast as soon as the agent emits it, without
-waiting for the store. The frame carrying a terminal state is held until the
-server has persisted it (bounded by the queue's write timeout, 5 s by
-default), and it goes out as the store ruled: the agent's own frame when it
+waiting for store confirmation. The frame carrying a terminal state is held
+until the server has persisted it (bounded by the queue's write timeout:
+`max(5 s, HandlerLimits::store_write_retry)`, which is 30 s by default), and it
+goes out as the store ruled: the agent's own frame when it
 persisted, or the state the store already holds when another writer finished
 the task first — a `CancelTask` handled by another replica, typically. The
 log records the same frame at that position, so a resumed stream ends the way

@@ -46,15 +46,17 @@ left out: every status A2A §5.4 maps to a 4xx, so on JSON-RPC every code but
 4xx, and every gRPC code outside `UNKNOWN`, `DEADLINE_EXCEEDED`,
 `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE` and `DATA_LOSS`. Until 0.16.0 the
 JSON-RPC codes counted: a client polling for tasks the retention reaper had
-removed paged the on-call over JSON-RPC, and not over HTTP+JSON or gRPC
-(audit NEW-c-1). Caller mistakes are `a2a:rpc_server_caller_errors:rate5m`,
+removed paged the on-call over JSON-RPC, and not over HTTP+JSON or gRPC.
+Caller mistakes are `a2a:rpc_server_caller_errors:rate5m`,
 the server dashboard's *Caller errors* panel. `scripts/check_stack.py`
 derives the list from the crates' error codes and fails CI when a code is
 added and the rules do not place it.
 
 One case stays mixed: A2A has no throttling code, so on JSON-RPC an
-overloaded server and a rate-limited caller both answer `-32603` and count
-as failures, while over gRPC they are `RESOURCE_EXHAUSTED`, which does not.
+overloaded server and a rate-limited caller both answer JSON-RPC error `-32603`
+(alongside an HTTP `Retry-After` header so clients know when to back off) and
+count as server failures, while over gRPC they are `RESOURCE_EXHAUSTED`, which
+does not.
 
 Each ratio alert also needs traffic (a floor in calls a second): one failure
 in two calls an hour is 50% and nobody's problem. A job under the floor that
@@ -75,8 +77,8 @@ status `error`.
 job and operation. A streaming client already received those events, so the
 stored task and what clients saw have diverged; a later `GetTask` returns the
 wrong answer. It stays firing for an hour after the failure so it is seen,
-rather than paging for five minutes and resolving as it did before 0.16.0
-(audit C-14). Look at the `operation` and `error` labels on
+rather than paging for five minutes and resolving as it did before 0.16.0.
+Look at the `operation` and `error` labels on
 `a2a_server_persistence_errors_total` (the [metrics
 reference](./metrics.md#attribute-values) lists them) and the store's own
 logs at that time. The rule also catches a failure on a counter whose first
@@ -113,10 +115,13 @@ it.
 
 ## `A2APushDeliveryFailing`
 
-**warning.** Over 20% of push deliveries failed, timed out or were truncated
-for 15 minutes. Split by outcome with `a2a:push_deliveries:rate5m`; `failed`
-and `timeout` point at the receiver, `suspended` and `gone` at the policy that
-stopped delivering to it.
+**warning.** Over 20% of push deliveries failed, timed out or were not
+delivered for 15 minutes (`outcome!="delivered"`). Split by outcome with
+`a2a:push_deliveries:rate5m`: `failed` and `timeout` point at the receiver,
+`suspended` and `gone` at the policy that stopped delivering to it,
+`dead_lettered` at poison-pill payloads quarantined by the push outbox
+(undecryptable or undecodable rows), and `oversized` at events exceeding the
+outbox's `OutboxQuota`.
 
 ## `A2AUnaryLatencyHigh`
 
@@ -125,7 +130,7 @@ stopped delivering to it.
 5 s bucket bound itself (`a2a:rpc_server_unary_over_5s:ratio_rate5m`), so the
 share is exact. Until 0.16.0 it compared an interpolated p99 with 2.5 s,
 which sits inside the (1 s, 5 s] bucket of the default boundaries: 98 calls
-under 1 s and 2 at 1.1 s read as a p99 of 3.0 s and paged (audit C-14). The
+under 1 s and 2 at 1.1 s read as a p99 of 3.0 s and paged. The
 dashboard's quantiles are still interpolated. A blocking `SendMessage`
 includes the executor's work; set the threshold per method if your agents
 run long turns, or alert on another bound (`le` 1, 10, 50, 100).
@@ -191,9 +196,9 @@ Check the container (`docker compose ps`, its logs, an out-of-memory kill).
 **warning.** One of the Collector's exporters gave up on items (its retries
 ran out) in every five-minute window for 10 minutes: that backend (Prometheus,
 Tempo or Loki) is down, refusing, or unreachable. What it gave up on is lost.
-On 2026-11-04, with Loki stopped, `otelcol_exporter_send_failed_log_records`
-appeared about four and a half minutes later, once the retries had run out;
-the queue (`OTelCollectorQueueFilling`) grows first.
+Check `OTelCollectorQueueFilling` (queues build up before retries exhaust,
+typically ~4–5 minutes into a backend outage) and verify the named exporter's
+backend health and connectivity.
 
 ## `OTelCollectorRefusing`
 
@@ -213,9 +218,9 @@ refuses new items. The compose stack keeps the queues on disk
 
 **warning.** Rules in a group failed to evaluate for 10 minutes. An alert
 whose rule cannot evaluate never fires, so the alerts in that group are blind
-until this is fixed. The rule's `lastError` is on Prometheus's *Rules* page.
-This one fired live on 2026-11-04 on a first draft of `OTelCollectorRefusing`
-whose single selector over several metric names gave duplicate series.
+until this is fixed. Inspect the rule's `lastError` on Prometheus's *Rules*
+page — a common cause is a selector matching duplicate label sets across
+multiple metric names after an exporter upgrade.
 
 ## `PrometheusNotificationsFailing`
 

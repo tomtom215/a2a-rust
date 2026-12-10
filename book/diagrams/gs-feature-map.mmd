@@ -1,15 +1,16 @@
 %% SPDX-License-Identifier: Apache-2.0
 %% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 flowchart TB
-    prom["otel-prometheus"] --> otlp
+    prom["otel-prometheus"] --> otlp["otlp"]
     json["otlp-json"] --> otlp
+    otlp --> otel
     subgraph def["SDK defaults"]
-        otlp["otlp"] --> otel["otel"] --> tracing["tracing"]
+        otel["otel"] --> tracing["tracing"]
         tls["tls-rustls"]
         webhook["webhook"]
     end
     grpctls["grpc-tls"] --> grpc["grpc"] --> proto["types: proto"]
     grpctls --> tls
-    audit["audit"] --> signing["types: signing"]
+    audit["audit"] --> extaudit["extensions: audit"] --> signing["types: signing"]
     tracing ~~~ grpctls
     proto ~~~ audit

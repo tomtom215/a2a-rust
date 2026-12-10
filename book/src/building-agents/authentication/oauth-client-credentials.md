@@ -32,6 +32,11 @@ let client = ClientBuilder::new("https://agent.example.com")
 # }
 ```
 
+When pointing at an agent URL whose card you have not fetched yet, prefer
+`ClientBuilder::connect("https://agent.example.com").await?` over `new` so card
+discovery enables binding selection, capability checks, security preflight, and
+idempotency support automatically.
+
 ## From the agent card
 
 An agent that advertises an OAuth2 client-credentials
@@ -108,9 +113,6 @@ let provider = OAuth2ClientCredentials::new(
 # Ok(())
 # }
 ```
-
-Until 2026-11-01 the provider took no TLS configuration at all, though every
-other outbound path of the client did.
 
 ## Plaintext endpoints are refused
 

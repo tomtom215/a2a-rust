@@ -15,7 +15,7 @@ to, and how a run that produces no answer fails.
 ```rust,no_run
 # use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-# let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+# let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?.allow_private_urls();
 # let tools = ToolSet::new();
 let tool_loop = ToolLoop::new(model, tools)
     .with_preamble("You are an operations agent. Call the tools yourself to answer.")
@@ -37,10 +37,11 @@ let tool_loop = ToolLoop::new(model, tools)
 | `with_argument_check(ArgumentCheck)` | `Off` | Whether a call's arguments are checked against the tool's JSON Schema before the policy is asked and the tool runs: `Off` (an object is enough, as before), `Checked` (a violation is answered to the model as an error it can correct, and the tool does not run; a keyword the loop does not implement is ignored) or `Strict` (as `Checked`, and a tool whose schema uses a keyword the loop cannot check is refused by name). Checked: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minProperties`, `maxProperties`, `anyOf`, `oneOf`, `allOf`, `not`. Not implemented: `$ref`, `pattern`, `patternProperties`, `multipleOf`, `if`/`then`/`else`, `contains`, `prefixItems`, `propertyNames`, `dependentRequired`, `unevaluated*`, a list-form `items`. A tool that needs one of those validates it itself |
 | `with_policy(ToolPolicy)` | none | Asked before **every** call runs (native, recovered from text, repeated after a retry) with the tool, the arguments and the request's tenant and authenticated caller, and able to refuse it; the reason is the call's result as the model sees it. With the `audit` feature, `AuditedPolicy::new(log)` (optionally `.wrapping(your_policy)`) writes a `tool.action` record (tool, call id, verdict, a digest of the arguments, caller, task) to the audit log *before* an allowed call runs and does not run a call it cannot record ([Audit trail](../../deployment/audit.md#required-mode)) |
 | `with_journal(Arc<dyn StepJournal>)` | none | Keeps each run's progress (sealed with `with_journal_cipher`), so a run begun again under the same key (the task and message it answers) **resumes** instead of starting over, and a call a policy says needs approval can wait for it ([Resuming a run, and approving a call](#resuming-a-run-and-approving-a-call)) |
+| `with_journal_cipher(Arc<dyn ContentCipher>)` | none | Seals each step-journal checkpoint body at rest (`encryption` feature), bound to the run's key and revision |
 | `with_pin(name, value)` | none | Adds a pin to every checkpoint (a policy version, a skill bundle digest): a run whose checkpoint carries other pins is refused on resume |
-| `with_idempotency_secret([u8; 32])` | random per loop | The secret call keys are derived under. Set it, to the same value on every replica, if a journaled call may be in flight when a replica dies |
+| `with_model_retry(ModelRetry)` | none (off) | Retries `ModelError::RateLimited` (HTTP 429) turns honoring `Retry-After` and exponential backoff inside the caller's budget (`ModelRetry::new()` defaults to 3 retries, 500 ms base, 30 s max delay) |
+| `with_idempotency_secret([u8; 32])` | random per loop | The secret call keys are derived under ([Idempotency keys](./tools.md#idempotency-keys)). Set it to the same value across replicas so retried or resumed journaled calls produce matching keys |
 | `ToolLoop::strict(model, tools)` | — | `new` with `TextCallRecovery::Off`, `TraceContent::Receipt` and `ArgumentCheck::Strict`: for a deployment that takes a tool call to be an action with consequences |
-| `with_idempotency_secret([u8; 32])` | drawn per loop | The secret call keys are derived under; see [Idempotency keys](./tools.md#idempotency-keys) |
 | `with_agent_name(name)` | none | Recorded as `gen_ai.agent.name` on the run's metrics |
 | `with_meter(&Meter)` | the global meter provider | Where the loop's metrics go (`otel` feature); see [Spans and metrics](./telemetry.md) |
 
@@ -57,8 +58,7 @@ stops calling tools fails in seconds rather than at the executor timeout.
 
 ## How many bytes a run holds
 
-Turns and calls per turn are bounded; so are bytes (adversarial review N09,
-2026-11-13):
+Turns and calls per turn are bounded; so are bytes:
 
 | Setting | Default | What happens past it |
 |---|---|---|
@@ -253,7 +253,10 @@ turn ends, which is why the text does not stream into `answer` itself: a
 turn that goes on to call tools would already have written there. A client
 that reads only `answer` and `tool-trace` sees nothing change.
 
-Pieces are coalesced: an append carries at least 256 bytes (`FLUSH_BYTES`),
+Pieces flow from the model through a bounded channel (capacity 64,
+`DRAFT_CHANNEL_CAPACITY`) so a fast streaming model applies backpressure against
+a slow event queue instead of buffering unboundedly in memory, and are
+coalesced: an append carries at least 256 bytes (`FLUSH_BYTES`),
 or whatever arrived once 250 ms (`FLUSH_AFTER`) have passed, so an answer is
 tens of appends rather than one per token. Drafts need a model that streams
 (`ToolModel::complete_streaming`); `OpenAiChatModel` does, and with a model
@@ -270,7 +273,8 @@ use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 
 # #[tokio::main]
 # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?
+    .allow_private_urls(); // opt in for local loopback endpoints
 let tool_loop = ToolLoop::new(model, ToolSet::new()).with_max_turns(4);
 
 let answer = tool_loop.run("Say hello.", &CancellationToken::new()).await?;
@@ -350,6 +354,12 @@ to the operator's log.
 | `EmptyAnswer` | The final reply had no text, with `finish_reason` `length` | `budget-exhausted` | `the model stopped at its output limit before it wrote any text` |
 | `EmptyAnswer` | The final reply had no text, with `finish_reason` `content_filter` | `policy-refusal` | `the model provider withheld the answer (content filter)` |
 | `EmptyAnswer` | The final reply had no text, any other reason or none | `internal` | `the model returned an empty answer` |
+| `TooLarge` | The next model request exceeds `with_request_limit` | `budget-exhausted` | `the next model request is <bytes> bytes, past the loop's request limit of <limit>; it was not sent` |
+| `AmbiguousCalls` | The model reply named two tool calls with the same id | `internal` | `the model's reply named two tool calls with the id "<id>"; none of its calls was run` |
+| `PinMismatch` | A resumed checkpoint's pins do not match this loop's model, tools, modes, or `with_pin` labels | `internal` | The mismatch description naming which pin differed |
+| `Indeterminate` | A resumed call had receipt `Started` with no explicit `with_idempotency_secret` | `internal` | `the call <call_id> to '<tool>' may have run before the replica stopped, and its idempotency key is not the same on every replica; set with_idempotency_secret to resume it` |
+| `Journal` | The step journal could not be read or written, or lost its revision fence | `internal` | `the run journal: <reason>` |
+| `AwaitingApproval` | A `ToolPolicy` returned `RequireApproval` and the run parked in its journal | — (not a failure; executor parks task at `INPUT_REQUIRED`) | `ApprovalRequest` status message with the policy summary (direct `run()` callers receive `Err(LoopError::AwaitingApproval(_))`) |
 | `Cancelled` | The cancellation token fired | — | Nothing: the cancel path writes `Canceled` |
 
 None of these is retried by the loop, except a `Model(RateLimited)` turn when

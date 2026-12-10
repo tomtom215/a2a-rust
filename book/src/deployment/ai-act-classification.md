@@ -56,10 +56,18 @@ and nothing here is a conformity assessment.
 
 | Obligation | What the SDK provides | Chapter |
 |---|---|---|
-| Article 12, record-keeping | With the `audit` feature, a tamper-evident audit trail of every call, task transition and oversight action | [Audit Trail](./audit.md) |
-| Article 14, human oversight | Halting a tenant or server, approval before an action, a quorum of approvers (14(5)), cascading cancellation | [Human Oversight](./oversight.md) |
+| Article 12, record-keeping | With the `audit` feature, a tamper-evident audit trail of every call, task transition and oversight action (single-chain or per-replica sharded with signed Merkle checkpoints and optional disk WAL spooling), enforceable at build time via `Profile::Auditable` | [Audit Trail](./audit.md) |
+| Article 14, human oversight | Halting a single job (`HaltScope::Root`), tenant or server (in-process or via the opt-in authenticated `/admin/v1/halts` and `/admin/v1/leases` control plane and `a2a halt` / `resume` / `leases`), mid-turn steering of a running task (`with_steering`), approval gates and quorum (14(5)), and cascading cancellation (`Delegation`, `DelegationGroup`, `LeaseGroup`) | [Human Oversight](./oversight.md), [Steering](../building-agents/steering.md) |
 | Article 50(2), marking output (whatever the risk class) | A machine-readable AI-generated marker in A2A metadata, and signed content; not a watermark, and it does not travel with a saved file | [Provenance and Signatures](./provenance.md) |
 | Article 15, accuracy, robustness and cybersecurity | Authentication, limits, refusal of malformed input, signed cards | [Security](./security.md) |
+
+To prevent high-risk controls from being left off by mistake, combine
+`Profile::Auditable` (enforcing required audit logging, signed checkpoints,
+authentication and an approval gate) with `Profile::RegulatedData` (adding
+audit subject privacy, sealed storage, fail-closed egress and declared external
+controls) on `RequestHandlerBuilder::with_profile`. `build()` refuses to start
+until every required setting is present, and `RequestHandler::profile_report()`
+emits what was verified alongside what the deployment declared.
 
 Article 50(2) binds providers of systems that generate synthetic audio,
 image, video or text whether or not they are high-risk, from 2 August 2026

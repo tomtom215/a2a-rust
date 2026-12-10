@@ -461,7 +461,7 @@ walk, and extended agent card round-trip.
 End-to-end latency through a **5-hop in-process coordinator chain** as the
 links between hops are made progressively less reliable. Unlike every other
 benchmark on this page, this one does not measure SDK-layer overhead — it
-measures the characteristic an agent-harness reviewer actually wants:
+measures the characteristic production agent-harness operators rely on:
 "what is the end-to-end latency of an agent chain when the network
 between agents is unreliable, and how well do per-hop retries absorb it?"
 
@@ -491,7 +491,7 @@ probability.
   network loss."
 - **One topology.** Sequential delegation is the simplest multi-agent
   shape. Critic loops, parallel fan-out with deadline propagation, and
-  plan-and-execute with replanning would be more rubric-relevant — this
+  plan-and-execute with replanning would better reflect production workloads — this
   benchmark does not claim to cover those.
 - **One benchmark does not retroactively make the other suites
   agent-level.** It is deliberately additive: the first concrete data
@@ -641,14 +641,17 @@ converge as the payload grows: 360.9 µs against 302.9 µs at 1 MiB.
 
 ### History depth scaling
 
-History depth scales roughly linearly: `memory_history_scaling` records
-982 ns to deserialize at 1 turn and 16597 ns at 50 turns
-(352 ns and 6004 ns to serialize), so a store that parses the
-stored task on every `get()` (the SQL stores) pays that growth per read;
-`InMemoryTaskStore::get` clones instead. The `serde_helpers` module
-provides optimized paths; for maximum throughput on deep histories, consider
-storing pre-serialized bytes alongside parsed structs to avoid re-parsing on
-every read.
+History depth scales roughly linearly on full-task deserialization:
+`memory_history_scaling` records 982 ns to deserialize at 1 turn and
+16597 ns at 50 turns (352 ns and 6004 ns to serialize). On the write path,
+SQL task stores normalize message history into `a2a_task_messages` /
+`a2a_tenant_task_messages` (Migration 12) so continuation appends via
+`save_appending_history` are **O(1)** in history length instead of rewriting
+the full history JSON blob on every turn, while full-history `get()` reads
+still deserialize the requested messages (`InMemoryTaskStore::get` clones
+instead). For reads on deep histories, request only the needed tail via
+`historyLength`, or use the `serde_helpers` module when building custom
+stores.
 
 ### Artifact accumulation clone cost
 

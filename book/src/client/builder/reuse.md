@@ -3,9 +3,16 @@
 
 # Reusing and sharing a client
 
-Create clients once and reuse them across requests. Each `A2aClient` holds
-a connection pool internally (via hyper), so reuse avoids repeated DNS
-resolution, TCP handshakes, and TLS negotiation on every call.
+Create clients once and reuse them across requests. Each `A2aClient` holds its
+underlying transport state internally — hyper's HTTP connection pool for
+JSON-RPC and HTTP+JSON, tonic's multiplexed HTTP/2 `Channel` for gRPC, or a
+persistent socket for WebSocket — so reuse avoids repeated DNS resolution, TCP
+handshakes, and TLS negotiation on every call.
+
+Prefer `ClientBuilder::connect(url).await?` when starting from an agent URL so
+binding selection, capabilities, and idempotency support are configured from the
+agent's card (or use `ClientBuilder::new(url)` if you do not want card
+discovery):
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
@@ -16,14 +23,11 @@ struct MyOrchestrator {
 }
 
 impl MyOrchestrator {
-    fn new(analyzer_url: &str, builder_url: &str) -> Self {
-        Self {
-            analyzer: ClientBuilder::new(analyzer_url).build().unwrap(),
-            builder: ClientBuilder::new(builder_url)
-                .with_protocol_binding("HTTP+JSON")
-                .build()
-                .unwrap(),
-        }
+    async fn connect(analyzer_url: &str, builder_url: &str) -> ClientResult<Self> {
+        Ok(Self {
+            analyzer: ClientBuilder::connect(analyzer_url).await?.build()?,
+            builder: ClientBuilder::connect(builder_url).await?.build()?,
+        })
     }
 
     async fn run(&self, params: MessageSendParams) {
@@ -33,6 +37,12 @@ impl MyOrchestrator {
     }
 }
 ```
+
+When an orchestrator talks to many agents — or holds separate `A2aClient`
+instances per tenant, credential, or HTTP binding — pass a shared `HttpPool` via
+`ClientBuilder::with_pool(&pool)`. That avoids duplicating connection pools, DNS
+caches, per-origin in-flight caps, retry budgets, and circuit breakers across
+clients; see [Sharing connections: `HttpPool`](./pool.md).
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
@@ -52,7 +62,7 @@ async fn bad_pattern(url: &str, params: MessageSendParams) {
 # use a2a_protocol_sdk::prelude::*;
 # #[tokio::main]
 # async fn main() {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 # let params = MessageSendParams::new(Message::new("m", MessageRole::User, vec![Part::text("hi")]));
 # let (params1, params2) = (params.clone(), params);
 use std::sync::Arc;

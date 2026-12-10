@@ -22,7 +22,11 @@ book: one `AgentExecutor`, one model call, no tools.
 ## Run it
 
 `GENAI_MODEL` picks the model and, through its name, the provider. It defaults
-to `qwen3.5:0.8b`, a local model.
+to `qwen3.5:0.8b`, a local model. Because `examples/genai-agent` uses a
+standalone manifest outside the root workspace (so `genai`'s
+`serde_json/preserve_order` feature does not unify into workspace builds), pass
+`--manifest-path` from the repository root (or run inside
+`examples/genai-agent/`).
 
 | Provider | Model example (check the provider for current names) | Env var |
 |----------|--------------|---------|
@@ -36,14 +40,14 @@ to `qwen3.5:0.8b`, a local model.
 ```bash
 # Hosted provider:
 export OPENAI_API_KEY=sk-...
-GENAI_MODEL=gpt-4o-mini cargo run -p genai-a2a-agent
+GENAI_MODEL=gpt-4o-mini cargo run --manifest-path examples/genai-agent/Cargo.toml
 
 # Fully local, no API key, with llama.cpp's llama-server:
 curl -L -o model.gguf \
   'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf'
 llama-server -m model.gguf --port 11434 --alias qwen3.5:0.8b \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
-GENAI_MODEL=qwen3.5:0.8b cargo run -p genai-a2a-agent
+GENAI_MODEL=qwen3.5:0.8b cargo run --manifest-path examples/genai-agent/Cargo.toml
 ```
 
 Model names that don't match a hosted provider go to the OpenAI-compatible API
@@ -92,7 +96,7 @@ is on.
 | Variable | Effect |
 |---|---|
 | `A2A_BIND_ADDR` | Serve JSON-RPC here, until Ctrl+C |
-| `A2A_PUBLIC_URL` | The URL the agent card advertises, for callers elsewhere (a container, a proxy). Unset, the card names the bound address, and `http://localhost:<port>` for `0.0.0.0` or `[::]`; until 0.16.0 it named `0.0.0.0`, which a client dials as its own loopback (audit NEW-a-l-5) |
+| `A2A_PUBLIC_URL` | The URL the agent card advertises, for callers elsewhere (a container, a proxy). Unset, the card names the bound address, or `http://localhost:<port>` for `0.0.0.0` or `[::]` so clients do not dial a wildcard address as their own loopback |
 | `A2A_GRPC_ADDR`, `A2A_WS_ADDR` | Also serve gRPC, WebSocket on the same handler (`echo-agent` names these `A2A_GRPC_BIND_ADDR` and `A2A_WS_BIND_ADDR`) |
 | `A2A_ALLOW_PRIVATE_WEBHOOKS=1` | Permit push-notification URLs on loopback, private or link-local addresses |
 | `A2A_ALLOW_FALLBACK=1` | Complete a task with a labelled mechanical answer when no model is reachable, instead of failing it |

@@ -26,7 +26,8 @@ the TCK is unaffected.
 ## Reading it
 
 ```rust
-# use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _, set_class};
+use a2a_protocol_sdk::extensions::failure::{FailureClass, TaskFailureExt as _};
+# use a2a_protocol_extensions::failure::set_class;
 # use a2a_protocol_types::message::Message;
 # use a2a_protocol_types::task::{ContextId, Task, TaskState, TaskStatus};
 # fn decide(task: &Task) -> &'static str {
@@ -46,6 +47,10 @@ match task.failure_class() {
 # let task = Task::new("t1", ContextId::new("c1"), status);
 # assert_eq!(decide(&task), "back off and try the same request again");
 ```
+
+`task.failure_class()` is provided by the `TaskFailureExt` extension trait in
+`a2a-protocol-extensions` (also re-exported in `a2a_protocol_sdk::prelude::*`).
+Import the trait (or the prelude) so the method is in scope on `Task`.
 
 `None` means the agent said nothing, not that the task succeeded — the state
 says that. An unrecognised class from a newer peer reads as `Internal` rather
@@ -106,6 +111,9 @@ themselves keeps their own entry, `required` flag included.
 
 ## Next Steps
 
-- **[Idempotent Sends](./idempotency.md)** — the other declared extension
+- **[Idempotent Sends](./idempotency.md)** — another declared extension in
+  `a2a-protocol-extensions` (see
+  [Swarm Extensions: the Wire Contract](../reference/swarm-extensions.md) for
+  the full set)
 - **[Error Handling](./error-handling.md)** — transport and protocol errors,
   which are a different thing from a task that ran and failed

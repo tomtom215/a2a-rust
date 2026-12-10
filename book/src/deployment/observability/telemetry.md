@@ -12,10 +12,10 @@ setting wins — is [Environment variables](./environment.md).
 ## Turning them on
 
 ```toml
-a2a-protocol-sdk = "0.17"   # `tracing`, `otel` and `otlp` are default features
+a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }   # `tracing` and `otel` are defaults; `otlp` is opt-in
 ```
 
-* **`tracing`** — on by default in all three crates; with
+* **`tracing`** — on by default in the client, the server and the SDK; with
   `default-features = false` the logging calls and spans compile to nothing.
   With it, your binary still has to install a subscriber; the library emits
   events and spans and does not decide where they go.
@@ -25,16 +25,22 @@ a2a-protocol-sdk = "0.17"   # `tracing`, `otel` and `otlp` are default features
   call's `traceparent` names the call's own span (see
   [Spans reference](./spans.md)). The OpenTelemetry API only: recorded to the
   provider your process installs, or to nothing.
-* **`otlp`** — makes `Telemetry` available: OTLP export of traces, metrics and
-  logs, configured by the standard `OTEL_*` environment. On by default in the
-  SDK only; on `a2a-protocol-server` directly, ask for it
-  (`features = ["otlp"]`).
-* **`otel-prometheus`** — off by default, in the SDK as well: serves the
+* **`otlp`** — opt-in on both `a2a-protocol-sdk` and `a2a-protocol-server`
+  (`features = ["otlp"]`): makes `Telemetry` available for OTLP export of
+  traces, metrics and logs, configured by the standard `OTEL_*` environment.
+* **`otel-prometheus`** — off by default (implies `otlp`): serves the
   metrics at `/metrics` for a Prometheus that scrapes
   (`OTEL_METRICS_EXPORTER=prometheus`; see
   [Prometheus](./prometheus.md#scrape-the-agent-no-collector)).
-* **`otlp-json`** — off by default: OTLP/HTTP with JSON bodies
+* **`otlp-json`** — off by default (implies `otlp`): OTLP/HTTP with JSON bodies
   ([below](#json-bodies)).
+
+> **Standalone telemetry crate.** Client-only applications and CLIs (such as
+> `a2a-cli`) that want `Telemetry`, Langfuse, or Prometheus scraping without
+> depending on `a2a-protocol-server` can depend directly on
+> `a2a-protocol-telemetry = "0.17"` (with optional `prometheus` and `otlp-json`
+> features). `a2a-protocol-server`'s `otlp` feature wraps
+> `a2a-protocol-telemetry` and adds `Telemetry::otel_metrics()`.
 
 ## Building it and installing the subscriber
 
@@ -45,10 +51,12 @@ and returns a guard whose drop — or explicit `shutdown` — flushes all three.
 `telemetry.layer()` is the `tracing` layer that turns spans into OpenTelemetry
 spans and events into OpenTelemetry log records; add it next to whatever other
 layers you run, or call `telemetry.install_subscriber()` to install it as the
-process's only subscriber (it never replaces one already set, and returns
-`false` when one was). The subscriber it installs also prints warnings and
-errors to standard error and logs `telemetry.describe()` once; an application
-with a subscriber of its own gets the same two things from
+process's global subscriber (returns `()`, never replacing one already set;
+call `telemetry.try_install_subscriber()` to get a `bool` reporting whether it
+was installed). The subscriber it installs also prints warnings and
+errors to standard error, `INFO` lines from your own crate (named after
+`with_default_service_name`), and `telemetry.describe()` once; an application
+with a subscriber of its own gets the same diagnostics from
 `telemetry.describe()` and `telemetry.notices()`.
 
 A binary that must run as well without a collector as with one builds it with
@@ -105,9 +113,9 @@ above has none; see [Debugging telemetry](./debugging.md#when-something-is-wrong
 specification's defaults, `localhost` included, kept so a deployment with a
 collector beside it (a sidecar) and no `OTEL_*` variable goes on exporting.
 `Telemetry::init_where_configured()` is `builder().with_export_where_configured().build()`,
-for a binary that must run as well without a collector as with one (audit
-G-14). `Telemetry` is `#[must_use]`: `Telemetry::init()?;` on its own line drops
-the guard at once, which shuts every exporter down, and is now a warning.
+for a binary that must run as well without a collector as with one.
+`Telemetry` is `#[must_use]`: `Telemetry::init()?;` on its own line drops
+the guard at once, which shuts every exporter down, and emits a compiler warning.
 
 Each process also reports a `service.instance.id`, a random UUID unless
 `OTEL_RESOURCE_ATTRIBUTES` names one: it is what tells replicas of one service
@@ -129,12 +137,13 @@ says which one wins.
 | `with_traces(bool)`, `with_metrics(bool)`, `with_logs(bool)` | Whether the signal is exported when its `OTEL_*_EXPORTER` is unset | On; metrics and logs off with `with_langfuse` |
 | `with_export_where_configured()` | Builds a signal only where an endpoint is configured for it | Off: every signal is built |
 | `with_log_level(Level)` | The least severe event exported as a log record; spans are not filtered by it | `INFO` |
+| `with_span_level(Level)` | The least severe span exported, and event recorded on a span | `INFO` |
 | `with_otlp_endpoint(url)` | The collector's base URL for every signal; OTLP/HTTP appends `/v1/traces`, `/v1/metrics`, `/v1/logs` | From the environment, else `localhost` |
 | `with_otlp_protocol(OtlpProtocol)` | `Grpc`, `HttpProtobuf`, or `HttpJson` with `otlp-json` | From the environment, else `HttpProtobuf` |
 | `with_otlp_header(name, value)` | A header sent with every export, alongside `OTEL_EXPORTER_OTLP_HEADERS` | None |
 | `with_compression(OtlpCompression::Gzip)` | gzip every export body | From the environment, else none |
 | `with_proxy(url)`, `without_proxy()` | One `http://` proxy for every destination, ignoring `NO_PROXY`; or no proxy at all | The `*_PROXY` variables, as curl reads them |
-| `with_ca_certificate_pem(pem)` | CA certificates trusted alongside the bundled Mozilla roots | Mozilla roots only |
+| `with_ca_certificate_pem(pem)` | CA certificates trusted alongside the default roots | Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR` |
 | `with_client_certificate_pem(chain, key)` | A client certificate and key for mutual TLS | None |
 | `without_resource_detection()` | Leaves `host.*`, `os.type` and `process.*` out of the resource | Detected |
 | `without_startup_summary()` | Leaves the startup line out of what `install_subscriber` logs; warnings still print | Logged |
@@ -253,8 +262,9 @@ the code), except the one that `deny.toml` enforces:
   any extra CA explicitly.
 * **The exporter's own stack is never exported.** Spans and events from
   `opentelemetry`, `opentelemetry_sdk`, `opentelemetry_otlp`, `opentelemetry_http`,
-  `hyper`, `hyper_util`, `h2`, `tonic`, `tower`, `rustls` and this crate's own
-  `otel::telemetry` module are filtered out of the layer, so an export cannot
+  `hyper`, `hyper_util`, `h2`, `tonic`, `tower`, `rustls`,
+  `a2a_protocol_telemetry`, and `a2a_protocol_server::otel::telemetry` are
+  filtered out of the layer, so an export cannot
   produce telemetry that needs exporting. They still reach your other layers,
   so a `fmt` layer still shows an export error.
 * **A lost export is reported, on either transport.** `opentelemetry-otlp`
@@ -264,8 +274,11 @@ the code), except the one that `deny.toml` enforces:
   `Telemetry` counts each export its exporter gave up on, and `shutdown` and
   `force_flush` return `TelemetryError::Export` naming the signal and the
   count. An export refused once and delivered on retry is not counted.
-* **Log records are `INFO` and above** by default (`with_log_level` changes
-  it); spans are not filtered by level here. See [Logs](./logs.md).
+* **Both log records and spans default to `INFO` and above.**
+  `with_log_level(Level)` sets the minimum exported log record level, and
+  `with_span_level(Level)` sets the minimum exported span (and span event)
+  level — so `DEBUG` and `TRACE` events from dependencies inside a span are not
+  exported unless you explicitly lower `with_span_level`. See [Logs](./logs.md).
 
 ## JSON bodies
 
@@ -278,15 +291,16 @@ exporters.
 ## Older API: `init_otlp_pipeline` (deprecated in 0.16.0)
 
 `init_otlp_pipeline` and `init_otlp_pipeline_with_endpoint` predate
-`Telemetry` and are deprecated since 0.16.0; they are removed no earlier than
-0.17.0 (`STABILITY.md` §3). They export **metrics only**, over **gRPC only**
+`Telemetry` and were deprecated in 0.16.0; they remain deprecated in 0.17 for
+compatibility and should be migrated to `Telemetry`. They export **metrics only**,
+over **gRPC only**
 (`OTEL_EXPORTER_OTLP_PROTOCOL` has no effect on them), with no TLS of their own
 (an `https://` collector is not reachable), must be called from inside a Tokio
 runtime — outside one they panic with `there is no reactor running` — and do
 none of what `Telemetry` does since: no `service.instance.id` (two replicas
 with one service name write one series), no `OTEL_SDK_DISABLED` or
 `OTEL_METRICS_EXPORTER`, no percent-decoding of `OTEL_RESOURCE_ATTRIBUTES`, no
-proxy, no count of lost exports (audit C-12). Calling one twice replaces the
+proxy, and no count of lost exports. Calling one twice replaces the
 first provider and silently orphans it.
 
 The same metrics, with all of that, from `Telemetry`:

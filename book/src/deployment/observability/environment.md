@@ -12,8 +12,8 @@ A value it cannot use is reported, not fatal, as the OpenTelemetry
 specification asks (until 2026-11-01 these stopped the process, and a fleet that
 sets one `OTEL_*` preset for every SDK it runs lost every agent to a name only
 one of them lacked). An exporter name it does not have, a protocol, a
-compression, a timeout or a Prometheus port it cannot read, an
-`OTEL_PROPAGATORS` name it does not have and a proxy kind it does not speak are
+compression, a timeout or a Prometheus port it cannot read, and an
+`OTEL_PROPAGATORS` name it does not have are
 each noted in `Telemetry::notices`, which `install_subscriber` prints at
 `WARN`, with what was used instead. Three variables are read by the
 OpenTelemetry crates themselves, which fall back on their own and warn before
@@ -24,10 +24,10 @@ trace) and `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` (anything but
 `cumulative`, `delta` or `lowmemory` is `cumulative`). Since 0.16.0
 `Telemetry` checks those values by the crates' own rules and notes each it
 falls back on, as it does `OTEL_METRIC_EXPORT_INTERVAL` when that is not a
-number (audit NEW-c-3); the sampler only when traces are built, the
+number; the sampler only when traces are built, the
 temporality only when metrics go over OTLP. `OTEL_METRICS_EXEMPLAR_FILTER`
 set to anything but `always_off` is noted as well: the pinned OpenTelemetry SDK
-(0.33.1) records no exemplars, whatever it says (audit C-05). What stays an error naming the variable, and `build`
+(0.33.1) records no exemplars, whatever it says. What stays an error naming the variable, and `build`
 fails, is what it cannot do without: an OTLP/HTTP endpoint with no scheme or
 that is not a URL, a certificate or key file that cannot be read or is not PEM,
 a client certificate without its key, a header name that is not one, a
@@ -42,7 +42,7 @@ signal's own form wins over the general one.
 
 | Variable | Per signal | Builder method | Which wins | Default | Effect |
 |---|---|---|---|---|---|
-| `OTEL_SDK_DISABLED` | — | — | — | unset | `true` (in any case) builds no providers and no exporters, the layer records nothing; `install_subscriber` still installs the layer that prints warnings and errors to standard error, because the variable turns off the SDK and not the process's own diagnostics (until 2026-10-31 it installed nothing); the W3C propagators are still installed. `1` does not disable |
+| `OTEL_SDK_DISABLED` | — | — | — | unset | `true` (in any case) builds no providers and no exporters, the layer records nothing; `install_subscriber` still installs the layer that prints warnings and errors to standard error, because the variable turns off the SDK and not the process's own diagnostics; the W3C propagators are still installed. Non-boolean values (such as `1` or `yes`) do not disable the SDK and emit a notice in `Telemetry::notices` |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | each is one signal's | `with_traces`, `with_metrics`, `with_logs` | **The variable** | `otlp` (metrics and logs off with `with_langfuse`) | A comma list: `otlp`, `console` (print to standard output) and, for metrics with the `otel-prometheus` feature, `prometheus` (serve `/metrics`); `none` anywhere turns the signal off. Any other name (`zipkin`, `jaeger`, …) is dropped with a notice naming it; with none left, the variable counts as unset and the default applies |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | yes | `with_otlp_endpoint` | **The code** | `http://localhost:4318` (HTTP), `http://localhost:4317` (gRPC) | The collector. OTLP/HTTP appends `/v1/traces`, `/v1/metrics` or `/v1/logs` to the general variable and to the code's URL; a per-signal variable is used as given. Over OTLP/HTTP it needs its scheme |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | yes | `with_otlp_protocol` | **The code** | `http/protobuf` | `grpc`, `http/protobuf` or, with the `otlp-json` feature, `http/json` (in any case); anything else, and `http/json` without the feature, is noted and `http/protobuf` used |
@@ -50,9 +50,11 @@ signal's own form wins over the general one.
 | `OTEL_EXPORTER_OTLP_HEADERS` | yes | `with_otlp_header` | **The variable**, for a header of the same name; headers with different names are all sent | none | Sent with every export |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | yes | — | — | 10 s | Milliseconds, per export; a value that is not a number is noted and 10 s used |
 | `OTEL_EXPORTER_OTLP_COMPRESSION` | yes | `with_compression` | **The code**, but code cannot turn off what the variable turned on | none | `gzip` or `none`; `zstd` (it needs a C library) and anything else is noted and the export is not compressed |
-| `OTEL_EXPORTER_OTLP_CERTIFICATE` | yes | `with_ca_certificate_pem` | **Both**: the code's CAs are added to the file's | Mozilla roots | A PEM file of CA certificates trusted alongside the bundled Mozilla roots |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | yes | `with_ca_certificate_pem` | **Both**: the code's CAs are added to the file's | Mozilla roots + `SSL_CERT_FILE` / `SSL_CERT_DIR` | A PEM file of CA certificates trusted alongside the default roots (Mozilla roots plus any PEM bundles loaded via `SSL_CERT_FILE` / `SSL_CERT_DIR`) |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | — | — | Additive with `OTEL_EXPORTER_OTLP_CERTIFICATE` and `with_ca_certificate_pem` | unset | PEM files or directories (`:`-separated on Unix, `;`-separated on Windows) loaded once per process alongside Mozilla roots for all outbound TLS including OTLP export |
 | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `OTEL_EXPORTER_OTLP_CLIENT_KEY` | yes | `with_client_certificate_pem` | **The variables** | none | PEM files of the client certificate chain and its key, for a collector that requires mutual TLS; one without the other is an error |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (either case) | — | `with_proxy`, `without_proxy` | **The code** | direct | Export goes through an `http://` proxy, as curl reads them; see [TLS, proxies and compression](./tls-proxies.md#proxies) |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (either case) | — | `with_proxy`, `without_proxy` | **The code** | direct | Export goes through an `http://` proxy. Unsupported proxy schemes (`https://`, `socks5://`) are **not** listed in `Telemetry::notices`; on OTLP/HTTP they fail closed at connection time rather than bypassing the proxy. See [TLS, proxies and compression](./tls-proxies.md#proxies) |
+| `A2A_PROXY_LOOPBACK` | — | — | — | unset (loopback bypasses env proxies) | Set to `1`, `true`, `yes` or `on` to route loopback destinations through `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` (explicit `with_proxy` always proxies loopback) |
 | `OTEL_EXPORTER_PROMETHEUS_HOST`, `OTEL_EXPORTER_PROMETHEUS_PORT` | — | — | — | `localhost`, 9464 | Where `prometheus` serves `/metrics`; port `0` lets the operating system choose (`Telemetry::prometheus_addr` returns it); a port that is not a number is noted and 9464 used |
 | `OTEL_PROPAGATORS` | — | `with_propagators` (client and server builders) | **The code** | `tracecontext,baggage` | `tracecontext`, `baggage`, `none`, in a list; another name (`b3`, `jaeger`, …) is reported and skipped (`Telemetry::notices`, a warning from the client and the server), not an error. Also decides what the A2A wire carries: without `tracecontext` no `traceparent` is sent or continued, without `baggage` none is read or written ([Trace context](./trace-context.md#baggage-opt-in-by-key)) |
 | `OTEL_SERVICE_NAME` | — | `with_default_service_name` | **The variable** | `unknown_service` | `service.name`; see [Resource attributes](./resource.md) |
@@ -63,7 +65,7 @@ signal's own form wins over the general one.
 | `OTEL_SPAN_*_LIMIT` | — | — | — | the SDK's | Span attribute, event and link limits, read by the OpenTelemetry SDK |
 | `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | metrics only | — | — | cumulative | `delta` for a backend that wants it, read by `opentelemetry-otlp`. **Prometheus refuses delta** unless it converts it: without `--enable-feature=otlp-deltatocumulative` its OTLP receiver answers HTTP 500 ("invalid temporality and type combination") and the series never appear, so every shipped panel and rule goes empty. The compose stack enables the conversion; [Prometheus](./prometheus.md#delta-temporality) has the details |
 | `A2A_LOG_FORMAT` | — | `with_console_format` | **The code** | `text` | `json` prints one JSON object per line with `trace_id`, `span_id`, `trace_flags`; see [Logs](./logs.md#json-lines-with-the-trace-context) |
-| `RUST_LOG` | — | — | — | `warn` | What `install_subscriber` prints to standard error, in `target=level` form, not what is exported; see [Logs](./logs.md#what-is-exported-and-what-is-printed) |
+| `RUST_LOG` | — | — | — | `warn` everywhere, plus `info` for telemetry startup and the application's crate (`with_default_service_name`) | What `install_subscriber` prints to standard error, in `target=level` form, not what is exported; see [Logs](./logs.md#what-is-exported-and-what-is-printed) |
 | `NO_COLOR` | — | — | — | unset | Any non-empty value turns off colour in what `install_subscriber` prints; colour is used only on a terminal anyway |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | — | `Langfuse::new` | — | base URL `http://localhost:3000` | Read by `Langfuse::from_env()`; see [Langfuse](../langfuse.md) |
 

@@ -4,10 +4,11 @@
 # The `a2a` command-line client
 
 `a2a` talks to an A2A agent from a shell: fetch its agent card, send a
-message, follow a stream, get, cancel or list tasks. It also signs and
+message, follow a stream, get, cancel, subscribe to or list tasks, and operate
+the admin control plane (`halt`, `resume`, `leases`). It also signs and
 verifies agent cards and verifies an exported audit chain, with no agent
 needed. Use it to try an agent, or this SDK, before writing any Rust, and to
-script checks in CI.
+script checks and incident response in CI.
 
 It is built on `a2a-protocol-client` and uses only that crate's public API, so
 it chooses a binding, sends headers and reports errors the way an application
@@ -116,9 +117,44 @@ a2a stream http://127.0.0.1:3111 "stream me"
 - `task list` without `--page-size` takes the agent's default. Pass
   `--page-token` with the previous page's `nextPageToken` to read the next.
 
-`a2a card <URL>` fetches the card with the client library's defaults:
-`--header` and `--timeout` do not apply to it. They do apply to the card
-fetch that the other commands make to choose a binding, and to `card verify`.
+`a2a card <URL>` honours `--header`, `--header-env`, `--timeout`, and the TLS
+flags (`--cacert`, `--client-cert`, `--client-key`), just like card discovery
+on the other commands and `a2a card verify`.
+
+## Admin control-plane commands
+
+Operate an agent's authenticated admin control plane over HTTP (`/admin/v1/halts`,
+`/admin/v1/leases`) or over gRPC (`a2a.admin.v1.AdminService`) when
+`--binding grpc` is set:
+
+| Command | Endpoint / RPC | Prints |
+|---|---|---|
+| `a2a halt <URL> --reason <TEXT> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `POST /admin/v1/halts` | The created halt action response. Without `--tenant` or `--root`, halts the whole server; with `--tenant`, halts that tenant; with `--root` (optionally scoped by `--tenant`), halts one delegation root. |
+| `a2a halt <URL> --list` | `GET /admin/v1/halts` | Active halts (`--list` cannot be combined with `--reason`, `--root`, or `--by`). |
+| `a2a resume <URL> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `DELETE /admin/v1/halts` | The lifted halt response for the matching scope. |
+| `a2a leases <URL> [--limit <N>] [--tenant <ID>]` | `GET /admin/v1/leases` | Active and lapsed task leases (`--limit` must be at least 1). |
+
+Admin endpoints require authentication on the server. Prefer passing admin
+credentials from the environment with `--header-env` over `https://` (or over
+gRPC TLS with `--binding grpc`). Admin commands honour `--timeout`, `--header`
+/ `--header-env`, `--cacert`, `--client-cert`, `--client-key`, and
+`--grpc-plaintext` (when using `--binding grpc` with a bare `host:port`):
+
+```bash
+export ADMIN_AUTH="Bearer $OPERATOR_TOKEN"
+
+# Halt a single tenant during an incident, then inspect active halts
+a2a halt https://agent.example.com --tenant acme --reason "runaway tool loop" \
+  --header-env Authorization=ADMIN_AUTH
+a2a halt https://agent.example.com --list \
+  --header-env Authorization=ADMIN_AUTH
+
+# Inspect active leases and resume the tenant once mitigated
+a2a leases https://agent.example.com --tenant acme --limit 50 \
+  --header-env Authorization=ADMIN_AUTH
+a2a resume https://agent.example.com --tenant acme \
+  --header-env Authorization=ADMIN_AUTH
+```
 
 ## Commands that need no agent
 
@@ -164,17 +200,28 @@ Accepted before or after the command.
 
 | Flag | Meaning |
 |---|---|
-| `--binding jsonrpc\|rest\|grpc\|websocket` | Skip discovery and speak this binding to `<URL>` (above). |
-| `--timeout <SECS>` | Per-request timeout, which also bounds establishing a stream. Default 30; 0 is refused. The TCP connect timeout stays at the library's 10 s unless this is shorter. |
-| `--header K=V` | Extra header on every request; repeatable. Split at the first `=`, so `--header "Authorization=Bearer abc=="` keeps the padding. Over gRPC the headers are request metadata; over WebSocket they go on the upgrade request. |
-| `--follow-card-origin` | Send `--header` values to the host the agent card names, even when it is not the host you typed. By default they go only to the host in the URL you gave: a card is the agent's own word, and a card naming another host would otherwise receive your credentials on every call, so with `--header` set the command fails and says so. Also lets `card verify` send them to a JWK Set on another host than the card's (without it the keys are still fetched, without the header, and a note goes to stderr). A card read from a file has no host, so a JWK Set URL given with one gets the header. |
-| `--tenant <ID>` | Tenant for a multi-tenant agent. Overrides the tenant the card gives for the chosen interface. |
+| `--binding jsonrpc\|rest\|grpc\|websocket` | Skip discovery and speak this binding to `<URL>` (above). For admin commands (`halt`, `resume`, `leases`), `--binding grpc` selects `a2a.admin.v1.AdminService` over gRPC instead of HTTP. |
+| `--timeout <SECS>` | Per-request timeout for unary calls, `--no-wait` sends, admin commands, and establishing a stream. Default `30`; `0` is refused. The TCP connect timeout stays at the library's 10 s unless this is shorter. Blocking `a2a send` waits up to `--send-timeout`, not `--timeout`. |
+| `--send-timeout <SECS>` | How long blocking `a2a send` (without `--no-wait`) waits for the agent to finish its turn. Default `600` (10 minutes); `0` is refused. |
+| `--header K=V` | Extra header on every request; repeatable. Split at the first `=`, so `--header "Authorization=Bearer abc=="` keeps the padding. Over gRPC the headers are request metadata; over WebSocket they go on the upgrade request. For credentials, prefer `--header-env` so secrets stay out of shell history and process listings. |
+| `--header-env K=VAR` | Like `--header`, reading the header value from environment variable `VAR`; repeatable. Preferred for secrets (`Authorization`, API keys). Applied after `--header`, so `--header-env` overrides a `--header` of the same name. An unset, empty, or non-UTF-8 variable is a usage error (exit 2). |
+| `--cacert <FILE>` | PEM file of extra CA certificates (or a self-signed server certificate) to trust alongside bundled Mozilla roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`; repeatable. Applies to all four bindings, card/JWKS fetches, and admin commands. |
+| `--client-cert <FILE>` | PEM file holding the client certificate chain for mutual TLS. Must be paired with `--client-key`. |
+| `--client-key <FILE>` | PEM file holding the private key for `--client-cert`. Must be paired with `--client-cert`; read once and never printed. |
+| `--follow-card-origin` | Send `--header` / `--header-env` values to the host the agent card names, even when it is not the host you typed. By default they go only to the host in the URL you gave: a card is the agent's own word, and a card naming another host would otherwise receive your credentials on every call, so with headers set the command fails and says so (and disables interface fallback). Also lets `card verify` send them to a JWK Set on another host than the card's (without it the keys are still fetched, without the header, and a note goes to stderr). A card read from a file has no host, so a JWK Set URL given with one gets the header. |
+| `--tenant <ID>` | Tenant for a multi-tenant agent. Overrides the tenant the card gives for the chosen interface, and scopes `halt`, `resume`, and `leases`. |
 | `--grpc-plaintext` | Dial a bare `host:port` gRPC address without TLS. By default, as in the client library, every host except loopback is dialled over TLS. No effect on an address with a scheme. |
 | `--no-capability-check` | Send even when the agent card does not declare the capability the call needs. By default a client built from a card refuses, before sending anything, a stream to an agent whose card does not set `capabilities.streaming` (spec §3.3.4). No effect with `--binding`, which fetches no card. |
 
-There is no flag to turn TLS verification off. TLS is the client library's,
-against its bundled roots, and `http://` URLs are accepted as they are by the
-library.
+There is no flag to turn TLS verification off. Supply private CA roots (or a
+self-signed certificate) with `--cacert` and a client identity for mTLS with
+`--client-cert` / `--client-key` (or set `SSL_CERT_FILE` / `SSL_CERT_DIR`).
+Following the client library's fail-closed default (spec §13.4), data-plane
+commands refuse to send credentials (`Authorization`, `Proxy-Authorization`,
+`Cookie`) over non-loopback `http://` or `ws://` endpoints
+(`ClientError::InsecureTransport`): use `https://` (or `wss://`) for remote
+authenticated agents. Loopback addresses (`127.0.0.1`, `localhost`, `::1`)
+remain allowed for local development.
 
 ## Exit codes
 
@@ -182,7 +229,7 @@ library.
 |---|---|
 | `0` | Success. |
 | `1` | A protocol or transport error, or a failed offline check. An `error: …` line on standard error. When the agent answered with a structured error, the next line carries it as JSON, `{"error":{"code":…,"message":…}}`, so a script can read the code. The SDK's own log line for the same failure (`WARN a2a_protocol_client::transport::jsonrpc: JSON-RPC error response …`) may come before them, because the CLI installs the SDK's subscriber: read the last line, or the last two, and not the first. A network command prints nothing on standard output; an offline command still prints its report. |
-| `2` | A usage error: unknown flag or command, missing argument, or a value that does not parse (`--timeout 0`, `--header` without `=`). Reported before any network call. Also returned when the `OTEL_*` environment names a telemetry configuration the SDK cannot use. |
+| `2` | A usage error: unknown flag or command, missing argument, a value that does not parse (`--timeout 0`, `--send-timeout 0`, `--header` without `=`), an unset, empty, or non-UTF-8 `--header-env` variable, or an unreadable, empty, unpaired, or invalid `--cacert` / `--client-cert` / `--client-key` PEM file. Reported before any network call. Also returned when the `OTEL_*` environment names a telemetry configuration the SDK cannot use. |
 
 From the recorded session, a task that does not exist:
 
@@ -220,21 +267,28 @@ a2a card verify https://agent.example.com --jwks https://keys.example.com/jwks.j
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` set (or a signal's own
 `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`), `a2a` exports each call's `CLIENT`
-span and `rpc.client.call.duration` there through the SDK's `Telemetry`,
-configured by the standard `OTEL_*` environment, with service name `a2a`
-unless `OTEL_SERVICE_NAME` says otherwise. It flushes before it exits.
-Without an endpoint no exporter is built and nothing is sent. Warnings and
-errors print on standard error either way; the startup line a server logs is
-left out. [Observability](../deployment/observability.md) describes the
-variables.
+span and `rpc.client.call.duration` there through the standalone
+`a2a-protocol-telemetry` crate (`Telemetry`), with zero normal dependency on
+`a2a-protocol-server`. Configuration follows the standard `OTEL_*` environment
+variables, using service name `a2a` unless `OTEL_SERVICE_NAME` says otherwise,
+and flushes before exit. Without an endpoint no exporter is built and nothing
+is sent. Warnings and errors print on standard error either way; the startup
+line a server logs is left out. [Observability](../deployment/observability.md)
+describes the variables.
 
 ## Tests
 
-`cargo test -p a2a-cli` runs unit tests for the grammar, the header parser,
-the binding choice and the terminal-event rule, and two integration tests.
-`tests/e2e/` starts the SDK's own server in-process, JSON-RPC and HTTP+JSON
-on one loopback port, and runs the built binary against it, asserting exit
-codes and the JSON it prints. `tests/offline.rs` signs a card and verifies it
-(and a changed copy, which fails), and verifies an exported audit chain (and
-an edited one, which fails). gRPC and WebSocket are reachable with
-`--binding`, but neither test serves them.
+`cargo test -p a2a-cli` runs unit tests for the grammar, header/env parsing,
+TLS flags, binding selection, and terminal-event rules alongside two
+integration test suites:
+
+- `tests/e2e/` starts the SDK's server in-process on loopback and drives the
+  compiled `a2a` binary as a child process, asserting exit codes, stdout JSON,
+  and stderr errors across data-plane calls and OTLP export (`main.rs`), admin
+  control-plane commands (`admin.rs`), TLS/mTLS flags (`tls_flags.rs`),
+  `--header` / `--header-env` sources (`header_sources.rs`), cross-origin
+  credential protection (`card_origin.rs`), interface-fallback pinning
+  (`interface_fallback.rs`), and `task subscribe --from` resumption
+  (`subscribe.rs`).
+- `tests/offline.rs` exercises `card sign`, `card verify` (including tampered
+  cards), and `audit verify` (including tampered chains).

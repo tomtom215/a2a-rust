@@ -11,7 +11,7 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md). Each of these was a defect
 
 Write-up: [Bug 37](../../deployment/dogfooding-bugs/passes-7-10.md#bug-37-sse-parser-unbounded-error-queue-oom-risk).
 
-A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix bounds the queue in frames (`with_max_queued_frames`, at least one) and in the bytes of text its frames hold (`with_max_queued_bytes`). Since AA22-C20 a full queue drops nothing: parsing pauses, the input waits, and only input fed past what may wait while nothing is taken is discarded, reported as `SseParseError::Overflow`. (Until then the oldest frame was dropped when the queue was full.)
+A malicious SSE stream sending many oversized events could fill the parser's internal frame queue without bound. The fix bounds the queue in frames (`with_max_queued_frames`, at least one) and in the bytes of text its frames hold (`with_max_queued_bytes`). In current releases, a full queue drops nothing: parsing pauses, the input waits, and only input fed past what may wait while nothing is taken is discarded, reported as `SseParseError::Overflow`. (Until then the oldest frame was dropped when the queue was full.)
 
 ### Retry backoff can overflow to infinity (fixed)
 
@@ -35,7 +35,7 @@ Write-up: [Bug 41](../../deployment/dogfooding-bugs/passes-7-10.md#bug-41-event-
 
 Write-up: [Bug 42](../../deployment/dogfooding-bugs/passes-7-10.md#bug-42-capacity-eviction-fails-when-insufficient-terminal-tasks).
 
-`InMemoryTaskStore` capacity eviction only targeted terminal tasks. If the store was full of non-terminal (Working/Submitted) tasks, eviction found nothing to remove and silently gave up — leaving the store permanently over capacity. The fix adds a fallback path that evicts the oldest non-terminal tasks when there aren't enough terminal tasks.
+`InMemoryTaskStore` capacity eviction only targeted terminal tasks. If the store was full of non-terminal (Working/Submitted) tasks, eviction found nothing to remove and silently gave up — leaving the store permanently over capacity. The fix adds a fallback path that evicts the oldest non-terminal tasks when there aren't enough terminal tasks. Subsequently (ADR 0056), *parked* tasks (`input-required` / `auth-required`) were exempted from capacity eviction unless `parked_task_ttl` is configured and elapsed: only *working* or *submitted* tasks are live-evicted, and a store full of parked tasks refuses new tasks (`503`) rather than evicting a human's pending decision.
 
 ### Lagged event queue reader drops diagnostic count (fixed)
 
@@ -59,7 +59,7 @@ The SSE parser's internal line buffer grew without limit for lines without newli
 
 ### A stream's resume cursor passes an event it did not deliver (fixed)
 
-`EventStream::last_event_id` moved to a frame's `id:` before the frame was decoded, so a frame that failed to decode left the cursor on itself, and a resume from it never replayed that event. The cursor now moves only with an event delivered, or one of an unknown kind skipped; a frame returned as an error leaves it where it was (R-010). After a terminal event or an error frame, frames buffered behind it are no longer returned.
+`EventStream::last_event_id` moved to a frame's `id:` before the frame was decoded, so a frame that failed to decode left the cursor on itself, and a resume from it never replayed that event. The cursor now moves only with an event delivered, or one of an unknown kind skipped; a frame returned as an error leaves it where it was. After a terminal event or an error frame, frames buffered behind it are no longer returned.
 
 ### REST path parameters are not percent-encoded (fixed)
 

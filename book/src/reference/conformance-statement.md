@@ -12,16 +12,18 @@ What this release claims about the A2A specification, what each claim rests on, 
   The WebSocket binding (§12 custom binding, `websocket`) is this SDK's own and no external suite grades it. It is graded by
   the in-repo `a2a-tck` and the cross-binding equivalence checks.
 * **Protocol version 1.0.** The client sends `A2A-Version: 1.0` and selects only interfaces whose `protocolVersion` is
-  `1.0`, with the patch ignored (§3.6).
+  `1.0`, with the patch ignored (§3.6). Servers default to `ProtocolVersion::V1_0` while supporting dual-version routing
+  when opted in (`DispatchConfig::supported_versions` / `GrpcConfig::supported_versions`, including `ProtocolVersion::V1_1`),
+  and clients skip unrecognized future `StreamResponse` frames fail-open (`EventStream::skipped_frames()`).
 * **Requirements:** every keyword line of the v1.0.1 specification has a row in `docs/compliance/spec-ledger.json`.
   `python3 scripts/check_spec_ledger.py` prints:
 
   | Status | Rows | Meaning |
   |---|---|---|
-  | TESTED | 455 | A test that exists is cited for it |
+  | TESTED | 456 | A test that exists is cited for it |
   | APPLICATION | 32 | It binds the application built on the SDK, not the SDK |
   | NOT_APPLICABLE | 19 | It binds a role this SDK does not play |
-  | PARTIAL | 4 | Part is tested and the row says which part is not |
+  | PARTIAL | 3 | Part is tested and the row says which part is not |
   | **Total** | **510** | |
 
   The ledger is the maintainer's own reading. It is checked mechanically for coverage and for citations that exist, not
@@ -69,9 +71,8 @@ and 32 SHOULD, and 13 MAY on each. Those counts are the reviewer's; this page di
 * **The WebSocket binding** is outside both external suites.
 * **Deployment.** Conformance is measured against `tck/sut` with in-memory stores on one process. Durability, multiple
   replicas and load are qualified separately ([Readiness bar](https://github.com/tomtom215/a2a-rust/blob/main/docs/readiness-bar.md)), and only in part.
-* **Open findings.** The adversarial-review registers under `docs/audits/` list every open and partial row. `CI1`, two macOS
-  discovery tests that failed on `main` on 2026-11-13, was closed on 2026-11-26 because it did not recur; its cause was not
-  found. They are not part of the protocol surface. The release workflow refuses a tag until `main`'s CI is green.
+* **Open findings.** The authoritative open and closed findings register lives in `docs/backlog/register.json`
+  (checked mechanically by `python3 scripts/check_backlog.py`). The release workflow refuses a tag until `main`'s CI is green.
 
 How each suite is run, and what CI gates on, is in [Conformance Testing](./conformance-testing.md). Every run's history is in
 [Conformance History](./conformance-history.md).

@@ -144,9 +144,12 @@ renamed test fails loudly rather than selecting nothing.
 
 Two numbers need care when you quote a result. The suite's MUST compatibility
 percentage is computed over the requirements it tested, so it says nothing
-about the ones it skipped or has no test for. And the suite floats: CI runs
-upstream `main`, so two runs are comparable only at the same `a2a-tck`
-commit. [`docs/official-tck-findings.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/official-tck-findings.md)
+about the ones it skipped or has no test for. And while pull requests, pushes
+to `main`, and manual runs are pinned to `A2A_TCK_PIN`
+(`5e6f37c2d38eb3d7684686243c34d365c83df49b`) for reproducible gating, the
+nightly `schedule` job floats on upstream `main` as an early drift alarm — so
+two runs are comparable only at the same `a2a-tck` commit.
+[`docs/official-tck-findings.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/official-tck-findings.md)
 §6 has every reproduction command, including the wire capture.
 
 ## ACTS

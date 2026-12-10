@@ -53,8 +53,7 @@ let report = dispatcher
 
 ## On the HTTP port
 
-Since 0.16.0 the binding can share the port of the HTTP bindings (audit B-25,
-[ADR 0055](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0055-websocket-on-the-http-port.md)):
+Since 0.16.0 the binding can share the port of the HTTP bindings ([ADR 0055](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0055-websocket-on-the-http-port.md)):
 `CombinedDispatcher::with_websocket` upgrades an HTTP/1.1 `GET` with
 `Upgrade: websocket` at the JSON-RPC path and serves the connection with the
 `WebSocketDispatcher`'s settings. Declare it in the card at the same URL,
@@ -120,8 +119,13 @@ not know upgraded connections, close them in the application's shutdown with
 | **Concurrent tasks per connection** | 64 | Per-connection `Semaphore(64)` prevents unbounded task spawning |
 | **Incoming message size** | 4 MiB | Oversized WebSocket frames are rejected at the protocol level |
 | **Handshake timeout** | 10 s (configurable via `with_handshake_timeout`) | A peer that never completes the upgrade is disconnected instead of pinning a connection |
+| **Frame write timeout** | 30 s (`DEFAULT_WS_WRITE_TIMEOUT`, configurable via `with_write_timeout`) | Closes a connection when writing one outbound frame stalls past the bound (slow-reading peer) |
 | **Concurrent connections** | unbounded (`ServeConfig::max_connections`, through `with_serve_config`) | The permit is taken before `accept()`, so load past the ceiling waits in the kernel's listen backlog rather than as spawned tasks |
 | **Idle connection** | 75 s, pinging at half (`ServeConfig::idle_timeout`, or `with_idle_timeout` / `without_idle_timeout`, which set the same field) | Closes a connection that answers nothing for the given period; off until 0.16.0 |
+
+Protocol version negotiation defaults to `[ProtocolVersion::V1_0]` and can be
+expanded with `with_supported_versions` (for example to accept
+`ProtocolVersion::V1_1` alongside `V1_0`).
 
 `with_serve_config` takes the `ServeConfig` `Server` takes: the ceiling, the
 idle bound, the shutdown's graces, drain and `drain_delay`, and `production`
@@ -141,7 +145,8 @@ as the HTTP serve path.
 
 The handshake timeout only covers the part before the upgrade completes. A
 peer that completes it and then goes silent held a task, a socket and a file
-descriptor for the life of the process. Two knobs bound that, both opt-in:
+descriptor for the life of the process. Two knobs bound that — the idle timeout
+is on by default (75 s), while `max_connections` is opt-in:
 
 ```rust,no_run
 # fn card() -> a2a_protocol_types::agent_card::AgentCard {
@@ -159,10 +164,14 @@ descriptor for the life of the process. Two knobs bound that, both opt-in:
 # agent_executor!(MyAgent, |_ctx, _queue| async { Ok(()) });
 # fn main() {
 # let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card()).build().expect("handler"));
+use a2a_protocol_server::serve::ServeConfig;
+
 let dispatcher = Arc::new(
-    WebSocketDispatcher::new(handler)
-        .with_max_connections(1024)
-        .with_idle_timeout(Duration::from_secs(75)),
+    WebSocketDispatcher::new(handler).with_serve_config(
+        ServeConfig::new()
+            .with_max_connections(1024)
+            .with_idle_timeout(Some(Duration::from_secs(75))),
+    ),
 );
 # }
 ```

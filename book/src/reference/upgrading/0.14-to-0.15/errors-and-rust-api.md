@@ -65,8 +65,9 @@ Build a `ConvertError` with `ConvertError::new(field, reason)`, and give a
 
 ## `serve::Server` is no longer `UnwindSafe`
 
-With `tls-rustls` (a default feature of the SDK, not of `a2a-protocol-server`
-alone), `Server` holds the TLS acceptor that `Server::with_tls` sets, built on
+With `tls-rustls` (a default feature of the SDK in 0.15, and of
+`a2a-protocol-server` too from 0.16), `Server` holds the TLS acceptor that
+`Server::with_tls` sets, built on
 rustls' server configuration, which implements neither `UnwindSafe` nor
 `RefUnwindSafe`; neither does `Server` now. `cargo-semver-checks` reports it
 as `auto_trait_impl_removed`. Only code that moved a `Server` across

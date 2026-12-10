@@ -58,7 +58,7 @@ answer health checks on 13133 (`GET /` is 200 once the pipelines run). The
 compose file gives the Collector a 1 GiB limit, so the limiter refuses above
 819 MiB (its startup log said so on 2026-11-04); until 0.16.0 only the
 production overlay set one, and without it the limiter takes its share of the
-host's memory (audit C-15). Its exporters keep their queues on disk
+host's memory. Its exporters keep their queues on disk
 (`file_storage`), so a restart sends what was queued.
 
 ### The Collector watches itself
@@ -69,9 +69,10 @@ received, refused and failed items per receiver, sent and failed items and
 the queue's size and capacity per exporter. `rules/stack-alerts.yml` alerts on
 a Collector that cannot be scraped, an exporter that gives up on items, a
 receiver that refuses, and a queue over 80% full ([Alerts and
-runbooks](./alerts.md#otelcollectordown)). otelcol-contrib 0.163.2 names
-these counters without `_total` (`otelcol_receiver_refused_spans`,
-`otelcol_exporter_send_failed_log_records`); the rules accept both spellings.
+runbooks](./alerts.md#otelcollectordown)). The compose stack currently pins
+`otelcol-contrib 0.166.0`; since `0.163.2` it has named these counters without
+`_total` (`otelcol_receiver_refused_spans`,
+`otelcol_exporter_send_failed_log_records`), and the rules accept both spellings.
 The compose Prometheus also scrapes Alertmanager, Tempo and Loki.
 
 ## Scrape a Collector
@@ -100,7 +101,11 @@ your trace and log backends.
 
 ## Scrape the agent, no collector
 
-With the `otel-prometheus` feature, `OTEL_METRICS_EXPORTER=prometheus` serves
+With the `otel-prometheus` feature on `a2a-protocol-sdk` or
+`a2a-protocol-server` (which implies `otlp`; for standalone use without the
+server crate, depend on
+`a2a-protocol-telemetry = { version = "0.17", features = ["prometheus"] }`),
+`OTEL_METRICS_EXPORTER=prometheus` serves
 the metrics at `/metrics` in the Prometheus text format, for a Prometheus that
 scrapes this process with no collector between them. It listens on
 `OTEL_EXPORTER_PROMETHEUS_HOST` (`localhost`) and `_PORT` (9464), the
@@ -129,7 +134,7 @@ The listener serves at most 16 connections at once (a further one waits in the
 listen backlog), one request per connection (`Connection: close`), and closes
 any connection after 30 seconds however far it got, with 10 seconds for the
 request's headers; until 2026-11-04 it took every connection and kept each
-open as long as the client liked (audit C-16).
+open as long as the client liked.
 
 ### On the application's own port
 
@@ -187,7 +192,7 @@ rule_files:
   retries; this accepts samples up to 30 minutes late rather than dropping
   them.
 * **`retention`.** Seven days or 5 GB of blocks, whichever comes first; the
-  size bound keeps a burst of new series from filling the disk (audit C-19).
+  size bound keeps a burst of new series from filling the disk.
   Until 0.16.0 the compose stack set only `--storage.tsdb.retention.time=7d`,
   a flag Prometheus 3.15 marks deprecated in favour of this block.
 * **`rule_files`** loads the recording and alerting rules
@@ -208,8 +213,8 @@ Prometheus for the same behaviour:
   two samples, `0` at its start and its count at exit, so `rate()` sees it.
   Measured on 2026-11-04: 69 one-shot `a2a` CLI runs, each its own
   `instance`, showed as 0.3 calls a second on the client dashboard; without
-  the flag each series is a single sample and the rate panels stay empty
-  (audit L11). Each run is still a new series; see
+  the flag each series is a single sample and the rate panels stay empty.
+  Each run is still a new set of series; see
   [Dashboards](./dashboards.md#a2a-client).
 * **`exemplar-storage`** keeps exemplars: the trace id of one measurement
   behind a point. Tempo's span metrics carry them (remote-written, hence
@@ -224,7 +229,7 @@ send each export's change instead of the running total. Prometheus stores
 cumulative series only: measured on Prometheus 3.15.1, a delta sum sent to
 its OTLP receiver without `otlp-deltatocumulative` is refused with HTTP 500
 and the log line `invalid temporality and type combination`, so the series
-never appear and every shipped panel and rule is empty (audit C-21). With the
+never appear and every shipped panel and rule is empty. With the
 flag three delta points of 2 were stored as 2, 4, 6, and five CLI runs with
 the variable set showed as five series. For the scrape path
 (`otel-collector/config.yaml`), the Collector's `deltatocumulative` processor

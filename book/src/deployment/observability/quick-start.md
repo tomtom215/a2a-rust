@@ -4,7 +4,10 @@
 # Quick start by environment
 
 This page gets an agent's telemetry to where you can read it, for each place
-an agent runs. The code is the same everywhere — the `hello-agent` block in
+an agent runs. With the opt-in `otlp` feature enabled
+(`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`, or
+`a2a-protocol-telemetry = "0.17"` standalone), the code is the same everywhere
+— the `hello-agent` block in
 the [chapter's quick start](../observability.md#quick-start-pick-your-deployment):
 `Telemetry::builder().with_export_where_configured().build()`, then
 `install_subscriber()`, then serve with `shutdown_signal()`. Only the
@@ -79,11 +82,12 @@ block, commented out.
 ## HTTPS
 
 `OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example:4318`. A certificate
-from a public CA needs nothing more: the exporter trusts Mozilla's roots and
-never reads the operating system's store, so a CA added to `/etc/ssl/certs`
-changes nothing. For a private CA, mount its PEM file and name it:
+from a public CA needs nothing more: the exporter trusts Mozilla's bundled
+roots plus any PEM certificates pointed to by `SSL_CERT_FILE` or `SSL_CERT_DIR`
+(it does not scan `/etc/ssl/certs` automatically unless one of those variables
+names it). For an OTLP-specific private CA, mount its PEM file and name it:
 `OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/otel/ca.pem` (trusted in addition to the
-Mozilla roots). A collector that requires a client certificate takes
+default roots). A collector that requires a client certificate takes
 `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` and `OTEL_EXPORTER_OTLP_CLIENT_KEY`,
 also PEM files. [TLS, proxies and compression](./tls-proxies.md#tls) has the
 rest: the errors each mistake produces, self-signed certificates, and an
@@ -148,11 +152,13 @@ Tempo returned each service's traces, and the dashboard checker found the same p
 without (they need model calls, push deliveries or failures, which that script does not make), as its recorded
 run on the earlier images.
 
-On 2026-11-22 the images moved again, to Collector 0.165.0, Alertmanager 0.35.0, Loki 3.7.10 and Grafana
-13.3.1. CI's `observability.yml` checks the Prometheus rules and the Alertmanager configuration with promtool 3.16.0
-and amtool 0.35.0 and that every image is pinned by digest; it starts no container, and the live script above has
-not been run against these images. On 2026-12-06 Grafana moved to 13.3.2, for two security fixes (CVE-2026-107561,
-CVE-2026-88960); not run live either.
+The compose stack currently pins Collector 0.166.0, Prometheus 3.16.0,
+Alertmanager 0.35.1, Tempo 3.1.1, Loki 3.7.11 and Grafana 13.3.2 (upgraded for
+CVE-2026-107561 and CVE-2026-88960). CI's `observability.yml` checks the
+Prometheus rules and the Alertmanager configuration with `promtool 3.16.0` and
+`amtool 0.35.1` and verifies that every image is pinned by digest; it starts no
+container, and the live script above has not been re-run against these newer
+patch pins.
 
 Not run: Kubernetes (the manifest was parsed as YAML and its `$(NAME)`
 references checked, nothing more; a cluster could not be started where this

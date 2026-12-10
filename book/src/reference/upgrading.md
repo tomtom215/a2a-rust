@@ -45,12 +45,16 @@ A patch such as 0.14.1 breaks no API, so it has no section of its own. Two
 patches still ask something of some deployments:
 
 - **0.14.1** is a security fix with one migration: `PathSegmentTenantResolver`
-  now reads only the request URL, so on gRPC and the Axum adapter, which carry
-  no tenant in the URL, it resolves none, and the request is served from the
-  default tenant or, under `require_resolved_tenant()`, refused. Use
-  `BearerTokenTenantResolver`, or `HeaderTenantResolver` behind a proxy that
-  sets the header and strips any inbound copy; the `[0.14.1]` entry in
-  CHANGELOG.md has the advisory.
+  reads only the request URL, so on gRPC — and, from 0.14.1 through 0.16, on
+  the Axum adapter, which carried no tenant in the URL — it resolved none, and
+  the request was served from the default tenant or, under
+  `require_resolved_tenant()`, refused. Use `BearerTokenTenantResolver`, or
+  `HeaderTenantResolver` behind a proxy that sets the header and strips any
+  inbound copy; the `[0.14.1]` entry in CHANGELOG.md has the advisory. (From
+  0.17, `A2aRouter` / `RestRouter` mounts `/{tenant}/...` and
+  `/tenants/{tenant}/...` routes and sets `:path` from the real URI, so
+  `PathSegmentTenantResolver` works on Axum as well; only gRPC still carries no
+  tenant in the URL.)
 - **There is no 0.15.1.** One was prepared on 2026-10-26 and never tagged or
   published (neither crates.io nor the GitHub releases has one); what it held
   ships in 0.16.0, and its two `Telemetry` behaviour changes are in
@@ -62,10 +66,10 @@ patches still ask something of some deployments:
 (adopted 2026-09-09) is the commitment. What it says, condensed:
 
 - **SemVer 2.0.0, in the `0.y.z` sense.** A minor release may contain
-  breaking changes; a patch release may not. The published
-  crates (`a2a-protocol-types`, `-net`, `-client`, `-server`, `-sdk`) are
-  versioned in lockstep and released together, so you bump every one you
-  name in `Cargo.toml` at once.
+  breaking changes; a patch release may not. The seven publishable lockstep
+  crates (`a2a-protocol-types`, `-extensions`, `-net`, `-telemetry`, `-client`,
+  `-server`, `-sdk`) are versioned in lockstep and released together, so you
+  bump every one you name in `Cargo.toml` at once.
 - **What counts as breaking:** whatever `cargo-semver-checks` says, plus any
   change to the JSON, gRPC or WebSocket bytes produced for a given input, or
   to which requests are rejected. Removing or renaming a public item, adding a
@@ -163,21 +167,23 @@ compile error:
 
 - A struct marked `#[non_exhaustive]` cannot be built with a struct literal
   from outside its crate — not even with `..Default::default()`. You build it
-  from `Default` and set fields with `with_*` methods. When such a struct
-  gains a field, your code does not change. `GrpcTransportConfig` becomes one
-  in 0.12; `ServeConfig` already is.
-- A struct that is *not* `#[non_exhaustive]` breaks any literal that names
-  every field the moment a field is added. A literal that ends in
-  `..Default::default()` keeps compiling, and so does the `with_*` form.
-  Since 0.12 no configuration struct is in this group: STABILITY.md §4 lists
-  the seventeen that carry the attribute (`RetentionPolicy` joined them in
-  0.13). What remains here is most of the spec's wire types in
-  `a2a-protocol-types`, which are deliberately built with literals.
+  from `::new(...)` or `Default::default()` and set fields with `with_*`
+  methods. When such a struct gains a field, your code does not change.
+  `GrpcTransportConfig` became one in 0.12; `ServeConfig` already was.
+- Both configuration structs and the protocol's wire types now follow this
+  rule: STABILITY.md §4 lists the seventeen configuration structs marked
+  `#[non_exhaustive]` (in 0.12 and 0.13) and all forty spec wire structs in
+  `a2a-protocol-types` (`AgentCard`, `Task`, `Message`, `Part`, `Artifact`,
+  method params and responses, security schemes, and flows), which became
+  `#[non_exhaustive]` in 0.16 (`E0639` on any external struct literal).
+- For the few remaining exhaustive helper structs outside those sets, a struct
+  literal that names every field breaks if a field is added, whereas
+  `..Default::default()` or constructor/setter helpers keep compiling.
 
 So the habit that costs nothing today and saves a compile error later: build
-configuration with `Default::default()` and `with_*` setters, and never with
-a literal that names every field. Every setter on this page exists in the
-current source.
+configuration and protocol wire types with `::new(...)` / `Default::default()`
+and `with_*` setters, and never rely on exhaustive struct literals. Every
+setter on this page exists in the current source.
 
 Enums follow the same rule: `ClientError`, and the protocol enums that can
 grow with the specification, are `#[non_exhaustive]`, so a `match` on one
@@ -185,23 +191,59 @@ already carries a wildcard arm and a new variant does not break it.
 
 ## 0.16 → 0.17
 
-No Rust API break `cargo-semver-checks` reports; the deployment profiles refuse
-more at `build()` (stores must declare their durability, fence lease grants,
-bind idempotency keys to the request, and give the push outbox a quota); an
-idempotency key reused with another request is refused; the push outbox has
-quotas; leases are kept per caller; the client resends fewer sends; and
-durable writers of 0.16 and 0.17 must not share a database, so the upgrade is
-offline. [Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) has each,
-with what to change.
+0.17.0 carries both compile-time API and feature-default breaks — extracting
+thirteen extension modules and `TaskFailureExt` into `a2a-protocol-extensions`,
+adding standalone `a2a-protocol-telemetry`, and making `otlp` opt-in on
+`a2a-protocol-sdk` — and silent runtime, security, wire, and persistence
+changes: fail-closed security defaults across server and client, fail-closed
+`max_context_locks`, stricter deployment profiles, hard push-outbox quotas,
+SQL migrations 10–13 and 64-shard PostgreSQL `LISTEN`/`NOTIFY`, an offline
+upgrade requirement, `LEASE_GROUP_EXTENSION_URI` on pre-signed cards, `_OTHER`
+metric cardinality caps, JSON-RPC/REST conformance fixes, and fail-open
+`EventStream`. [Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) has:
+
+- [Control-plane extensions moved to `a2a-protocol-extensions`](./upgrading/0.16-to-0.17.md#control-plane-extensions-moved-to-a2a-protocol-extensions)
+- [`otlp` is opt-in on `a2a-protocol-sdk`, and `a2a-protocol-telemetry` is standalone](./upgrading/0.16-to-0.17.md#otlp-is-opt-in-on-a2a-protocol-sdk-and-a2a-protocol-telemetry-is-standalone)
+- [Fail-closed security defaults on server and client](./upgrading/0.16-to-0.17.md#fail-closed-security-defaults-on-server-and-client)
+- [One version of durable writers at a time](./upgrading/0.16-to-0.17.md#one-version-of-durable-writers-at-a-time)
+- [The deployment profiles refuse more at `build()`](./upgrading/0.16-to-0.17.md#the-deployment-profiles-refuse-more-at-build)
+- [Signed agent cards with bundled lease stores must declare lease groups](./upgrading/0.16-to-0.17.md#signed-agent-cards-with-bundled-lease-stores-must-declare-lease-groups)
+- [What a running server answers differently](./upgrading/0.16-to-0.17.md#what-a-running-server-answers-differently)
+- [What the client does differently](./upgrading/0.16-to-0.17.md#what-the-client-does-differently)
+- [Observability, rate limiting, and protocol version negotiation](./upgrading/0.16-to-0.17.md#observability-rate-limiting-and-protocol-version-negotiation)
 
 ## 0.15 → 0.16
 
-The WebSocket listener refuses browser origins it was not told to allow; a
-`JwtValidator` checks `iss` and `aud` unless told not to; an internal error's
-text is withheld from callers; configuration errors are `ServerError::Config`
-and `ClientError::Config`; `ServeReport` is `#[must_use]`; `TlsConfig` is
-`#[non_exhaustive]`. [Upgrading from 0.15 to 0.16](./upgrading/0.15-to-0.16.md)
-has each, with the code to change.
+0.16.0 makes all forty protocol wire structs `#[non_exhaustive]`, changes
+`RequestContext.context_id` to `ContextId`, enables `tls-rustls` by default in
+`a2a-protocol-server`, removes `sign_agent_card`, hashes default
+`BearerTokenTenantResolver` tenant keys, and tightens WebSocket origins,
+`JwtValidator`, internal error redaction, outbound proxy/CA handling,
+`Telemetry`, signed cards (`LINEAGE_EXTENSION_URI`), alert rules,
+`ModelError::RateLimited`, and client `1.0`-only selection plus signed
+extended-card verification. [Upgrading from 0.15 to 0.16](./upgrading/0.15-to-0.16.md)
+has:
+
+- [The WebSocket listener refuses browsers by default](./upgrading/0.15-to-0.16.md#the-websocket-listener-refuses-browsers-by-default)
+- [A `JwtValidator` checks `iss` and `aud` by default](./upgrading/0.15-to-0.16.md#a-jwtvalidator-checks-iss-and-aud-by-default)
+- [An internal error's text is withheld from callers](./upgrading/0.15-to-0.16.md#an-internal-errors-text-is-withheld-from-callers)
+- [Configuration errors have a variant of their own](./upgrading/0.15-to-0.16.md#configuration-errors-have-a-variant-of-their-own)
+- [`ServeReport` is `#[must_use]`](./upgrading/0.15-to-0.16.md#servereport-is-must_use)
+- [TLS configuration types (client)](./upgrading/0.15-to-0.16.md#tls-configuration-types-client)
+- [`fetch_jwks` no longer sends the card fetch's headers](./upgrading/0.15-to-0.16.md#fetch_jwks-no-longer-sends-the-card-fetchs-headers)
+- [The server's outbound HTTP follows the proxy and CA variables](./upgrading/0.15-to-0.16.md#the-servers-outbound-http-follows-the-proxy-and-ca-variables)
+- [Protocol structs are `#[non_exhaustive]`](./upgrading/0.15-to-0.16.md#protocol-structs-are-non_exhaustive)
+- [`RequestContext.context_id` is a `ContextId`](./upgrading/0.15-to-0.16.md#requestcontextcontext_id-is-a-contextid)
+- [`AgentCard::new` declares streaming](./upgrading/0.15-to-0.16.md#agentcardnew-declares-streaming)
+- [`tls-rustls` is on by default in the server crate](./upgrading/0.15-to-0.16.md#tls-rustls-is-on-by-default-in-the-server-crate)
+- [`sign_agent_card` is removed](./upgrading/0.15-to-0.16.md#sign_agent_card-is-removed)
+- [`Telemetry` installs a subscriber and reads the proxy variables](./upgrading/0.15-to-0.16.md#telemetry-installs-a-subscriber-and-reads-the-proxy-variables)
+- [The default bearer-token tenant is a digest, not the token](./upgrading/0.15-to-0.16.md#the-default-bearer-token-tenant-is-a-digest-not-the-token)
+- [Every card declares the lineage extension, and a halt can name one job](./upgrading/0.15-to-0.16.md#every-card-declares-the-lineage-extension-and-a-halt-can-name-one-job)
+- [The shipped alert rules no longer count a caller's mistake](./upgrading/0.15-to-0.16.md#the-shipped-alert-rules-no-longer-count-a-callers-mistake)
+- [A 429 from `OpenAiChatModel` is `ModelError::RateLimited`](./upgrading/0.15-to-0.16.md#a-429-from-openaichatmodel-is-modelerrorratelimited)
+- [A client selects only `1.0` interfaces, and verifies a signed card's extended card](./upgrading/0.15-to-0.16.md#a-client-selects-only-10-interfaces-and-verifies-a-signed-cards-extended-card)
+- [Names deprecated in 0.16](./upgrading/0.15-to-0.16.md#names-deprecated-in-016)
 
 ## 0.14 → 0.15
 

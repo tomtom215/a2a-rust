@@ -152,6 +152,16 @@ the fact of failure.
   tasks. [Resilient Agent](./resilient-agent.md) covers restarts.
 - **More than one machine.** The latency figures are the SDK's overhead, not a
   network's.
+- **Higher-level fleet orchestration primitives.** `swarm` intentionally
+  benchmarks raw `Delegation` overhead using a manual `JoinSet` + `Semaphore`
+  fan-out and static round-robin worker assignment. Production orchestrators
+  can instead use the SDK's built-in orchestration layer: `DelegationGroup`
+  (`CollectAll`, `FailFast`, `Quorum`, and `FirstSuccess` policies, bounded
+  concurrency, and tracked `CancellationDrain`), hierarchical `LeaseGroup`
+  heartbeats (O(1) periodic renewals per worker target), fenced
+  `DelegationJournal` + `SupervisorRecovery` for crash failover, and EWMA
+  load-aware routing over server ORCA `endpoint-load-metrics` headers in
+  `BalancedTransport`.
 - **The orchestration above A2A:** planning, judging a result, escalating to a
   person.
 
@@ -159,7 +169,10 @@ the fact of failure.
 
 - [`docs/swarm-orchestration.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/swarm-orchestration.md)
   is the analysis these runs feed.
-- [Delegating to Another Agent](../client/delegation.md) covers `Delegation`.
+- [Delegating to Another Agent](../client/delegation.md) covers `Delegation`,
+  `DelegationGroup`, `LeaseGroup`, and `SupervisorRecovery`.
+- [Behind a load balancer](../client/load-balancers.md) covers
+  `BalancedTransport` and EWMA `endpoint-load-metrics` load-aware routing.
 - [Benchmark Results](../reference/benchmarks.md) reports measured figures.
 - The example's
   [README](https://github.com/tomtom215/a2a-rust/blob/main/examples/swarm/README.md)

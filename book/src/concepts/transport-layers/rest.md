@@ -50,7 +50,9 @@ this order of precedence:
 A path tenant is injected into a POST body that omits it, so
 `POST /acme/message:send` with no `tenant` in the JSON lands in `acme`. When
 the path and the body disagree the path wins, as a path variable does under
-`google.api.http`.
+`google.api.http`. The Axum adapter (`A2aRouter` / `RestRouter`, `axum`
+feature) matches `RestDispatcher` on all of these canonical `/{tenant}/…`,
+`/tenants/{tenant}/…`, query, and body tenant forms.
 
 ## Content types
 
@@ -70,17 +72,32 @@ without breaking clients that cannot read it:
 - anything else, including no `Accept` at all, gets `application/a2a+json`.
 
 Successes and errors are labelled alike. The agent card (a §8.2 well-known
-resource, not an HTTP+JSON operation) and `/health` and `/ready` keep their
-own `application/json`. The event-stream rule is for released a2a-go
+resource, not an HTTP+JSON operation) and `/health`, `/ready`, and `/load` keep
+their own `application/json`. The event-stream rule is for released a2a-go
 (v2.6.0): its streaming calls send `Accept: text/event-stream` and nothing
 else, and it decodes an error body only under `application/json`, so a
 refused Go stream would otherwise lose its error. Its unary calls send
 `Accept: application/json`.
+
+## Headers, probes, and admin routes
+
+- **Version and extension echo** — `A2A-Version` negotiates `ProtocolVersion`
+  (strict `1.0` default; configurable via
+  `DispatchConfig::with_supported_versions`), and responses echo the negotiated
+  `A2A-Version` and activated `A2A-Extensions` headers.
+- **Built-in probes** — `GET /health` (liveness), `GET /ready` (readiness,
+  probing the task store), and `GET /load` (when load reporting is enabled) are
+  served on `RestDispatcher`, `CombinedDispatcher`, and Axum
+  `RestRouter`/`A2aRouter`.
+- **Opt-in admin control plane** — call `RestDispatcher::with_admin` (or
+  `CombinedDispatcher::with_admin`, or mount `AdminDispatcher` on a separate
+  internal listener) to expose authenticated `/admin/v1/halts` and
+  `/admin/v1/leases` endpoints.
 
 ## Security
 
 The REST dispatcher includes built-in protections:
 
 - **Path traversal rejection** — a `.` or `..` path segment, raw or percent-encoded at any depth (`%2E%2E`, `%252E%252E`; a `\` counts as a separator), returns 400; an id that merely contains `..` (`v1..prod`) is served
-- **Query string limits** — Query strings over 4 KiB return 414
+- **Query string limits** — Query strings over 4 KiB (`DispatchConfig::max_query_string_length`) return 414 on `RestDispatcher` (Axum's `Query` extractor in `RestRouter`/`A2aRouter` does not enforce this cap; bound URI length in your proxy or tower middleware if needed)
 - **Body size limits** — Request bodies over 4 MiB return 413

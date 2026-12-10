@@ -372,6 +372,7 @@ pub mod pages_building_agents_handler {}
 #[doc = include_str!("../../book/src/building-agents/dispatchers/websocket.md")]
 #[doc = include_str!("../../book/src/building-agents/dispatchers/grpc.md")]
 #[doc = include_str!("../../book/src/building-agents/dispatchers/axum.md")]
+#[doc = include_str!("../../book/src/building-agents/dispatchers/admin.md")]
 #[doc = include_str!("../../book/src/building-agents/dispatchers/cors.md")]
 pub mod pages_building_agents_dispatchers {}
 

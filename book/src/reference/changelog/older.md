@@ -32,8 +32,7 @@ Part of the [Changelog](../changelog.md). Summaries of the releases before 0.7; 
 - **TCK test 20: `a2a_media_type_accepted`** — servers must accept the
   registered `application/a2a+json` media type that real clients send.
 - **PostgreSQL integration suite** — live-database tests for all five
-  Postgres store files, run in CI against a `postgres:16` service (from
-  `ci.yml`'s `test-postgres` job; not in CHANGELOG.md).
+  Postgres store files, run in CI against a `postgres:16` service.
 
 ### Security
 
@@ -201,7 +200,7 @@ first shipped as part of v0.4.0 (2026-03-31).
 - **`TenantResolver` trait** — `HeaderTenantResolver`, `BearerTokenTenantResolver`, `PathSegmentTenantResolver`
 - **Agent card signing E2E** — test 79 in agent-team suite (`signing` feature)
 
-### Bug Fixes (Passes 7–10)
+### Bug Fixes
 
 - Event queue serialization error swallowing fixed with proper error propagation
 - Capacity eviction now falls back to non-terminal tasks when terminal tasks are insufficient
@@ -213,40 +212,40 @@ first shipped as part of v0.4.0 (2026-03-31).
 - Rate limiter TOCTOU race fixed with CAS loop
 - Push config store now enforces global limits (DoS prevention)
 
-### Concurrency, Security & Robustness Fixes (Session 2026-03-19, Pass 15)
+### Concurrency, Security & Robustness Fixes
 
 **Streaming reliability:**
-- **H5: Separate persistence channel** — The background event processor now uses a dedicated mpsc persistence channel instead of subscribing to the broadcast channel after executor start. This eliminates the race where fast executors could emit events before the subscription was active, causing the task store to miss updates.
+- **Separate persistence channel** — The background event processor now uses a dedicated mpsc persistence channel instead of subscribing to the broadcast channel after executor start. This eliminates the race where fast executors could emit events before the subscription was active, causing the task store to miss updates.
 
 **Transport concurrency fixes:**
-- **C1: gRPC Mutex removed** — gRPC transport no longer serializes concurrent requests through a Mutex. The tonic `Channel` (internally multiplexed, cheap to clone) is now cloned per request, enabling full concurrent throughput.
-- **C2: WebSocket transport redesigned** — Replaced reader Mutex with a dedicated background reader task and `HashMap<RequestId, PendingRequest>` message routing, eliminating the deadlock where holding the reader lock blocked all other requests.
-- **C3: WebSocket auth headers** — Extra headers (including auth interceptor headers) are now applied to the WebSocket upgrade HTTP request via the tungstenite `IntoClientRequest` trait.
+- **gRPC Mutex removed** — gRPC transport no longer serializes concurrent requests through a Mutex. The tonic `Channel` (internally multiplexed, cheap to clone) is now cloned per request, enabling full concurrent throughput.
+- **WebSocket transport redesigned** — Replaced reader Mutex with a dedicated background reader task and `HashMap<RequestId, PendingRequest>` message routing, eliminating the deadlock where holding the reader lock blocked all other requests.
+- **WebSocket auth headers** — Extra headers (including auth interceptor headers) are now applied to the WebSocket upgrade HTTP request via the tungstenite `IntoClientRequest` trait.
 
 **Security hardening:**
-- **H6: SSRF DNS rebinding prevention** — Added `validate_webhook_url_with_dns()` that resolves DNS before IP validation, preventing DNS rebinding attacks where a hostname resolves to a public IP during validation but a private IP during the actual request.
-- **H8: Agent card body size limit** — Added a 2 MiB body size limit on agent card fetch responses to prevent OOM from malicious or misconfigured card endpoints.
+- **SSRF DNS rebinding prevention** — Added `validate_webhook_url_with_dns()` that resolves DNS before IP validation, preventing DNS rebinding attacks where a hostname resolves to a public IP during validation but a private IP during the actual request.
+- **Agent card body size limit** — Added a 2 MiB body size limit on agent card fetch responses to prevent OOM from malicious or misconfigured card endpoints.
 
 **Performance:**
-- **H7: Retry transport optimization** — Params are now serialized to bytes once before the retry loop, then deserialized for each attempt, avoiding deep-clone of the `serde_json::Value` tree on every retry.
-- **L4: Shutdown polling improvement** — Reduced shutdown polling interval from 50ms to 10ms with deadline-aware sleep for faster graceful shutdown.
+- **Retry transport optimization** — Params are now serialized to bytes once before the retry loop, then deserialized for each attempt, avoiding deep-clone of the `serde_json::Value` tree on every retry.
+- **Shutdown polling improvement** — Reduced shutdown polling interval from 50ms to 10ms with deadline-aware sleep for faster graceful shutdown.
 
 **Error handling & validation:**
-- **M3: `find_task_by_context` error propagation** — Changed from silently swallowing errors to propagating them via `?`.
-- **M13: TaskId/ContextId TryFrom** — Added `TryFrom<String>` and `TryFrom<&str>` impls that reject empty and whitespace-only strings.
-- **M14: CachingCardResolver error handling** — `new()` and `with_path()` now return `ClientResult<Self>` instead of silently producing empty URLs on invalid input.
-- **M16: REST tenant passthrough** — Fixed REST dispatch handlers to pass the extracted tenant from the URL path through to all handler methods.
-- **M17: FileContent validation** — Added `validate()` method that checks at least one of `bytes`/`uri` is set.
-- **M19: Push URL validation** — Added `validate()` method on `TaskPushNotificationConfig` for URL format validation.
-- **L14: Timestamp validation** — Added `has_valid_timestamp()` method to `TaskStatus` for RFC 3339 timestamp validation.
+- **`find_task_by_context` error propagation** — Changed from silently swallowing errors to propagating them via `?`.
+- **TaskId/ContextId TryFrom** — Added `TryFrom<String>` and `TryFrom<&str>` impls that reject empty and whitespace-only strings.
+- **CachingCardResolver error handling** — `new()` and `with_path()` now return `ClientResult<Self>` instead of silently producing empty URLs on invalid input.
+- **REST tenant passthrough** — Fixed REST dispatch handlers to pass the extracted tenant from the URL path through to all handler methods.
+- **FileContent validation** — Added `validate()` method that checks at least one of `bytes`/`uri` is set.
+- **Push URL validation** — Added `validate()` method on `TaskPushNotificationConfig` for URL format validation.
+- **Timestamp validation** — Added `has_valid_timestamp()` method to `TaskStatus` for RFC 3339 timestamp validation.
 
 **Resource limits:**
-- **M9: WebSocket concurrency limit** — Added per-connection `Semaphore(64)` to limit concurrent spawned tasks per WebSocket connection, preventing resource exhaustion from a single client.
-- **M10: WebSocket message size limit** — Added 4 MiB message size check for incoming WebSocket frames.
-- **M8: JSON-RPC batch size limit** — Confirmed existing `max_batch_size` in `DispatchConfig`.
+- **WebSocket concurrency limit** — Added per-connection `Semaphore(64)` to limit concurrent spawned tasks per WebSocket connection, preventing resource exhaustion from a single client.
+- **WebSocket message size limit** — Added 4 MiB message size check for incoming WebSocket frames.
+- **JSON-RPC batch size limit** — Confirmed existing `max_batch_size` in `DispatchConfig`.
 
 **Database safety:**
-- **L7: SQLite parameterized queries** — Changed `LIMIT` from `format!` string interpolation to parameterized queries, preventing potential SQL injection.
+- **SQLite parameterized queries** — Changed `LIMIT` from `format!` string interpolation to parameterized queries, preventing potential SQL injection.
 
 ## v0.2.0 (2026-03-15)
 

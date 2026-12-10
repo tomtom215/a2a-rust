@@ -60,6 +60,24 @@ The SSE parser includes safety limits:
 - **Idle timeout** — After the first frame, a stream that receives nothing at all (keep-alive comments count) for 5 minutes by default ends with `ClientError::Timeout`; resubscribe to continue
 - **Partial line buffering** — Handles TCP frame boundaries correctly (CRLF, LF, and bare-CR line endings per the SSE spec)
 
+## Forward compatibility
+
+`EventStream` is fail-open for future protocol additions without hiding real
+wire failures:
+
+- **Unknown event kinds are skipped** — If a newer peer emits a `StreamResponse`
+  payload member this client does not yet recognize (for example, a future
+  A2A v1.1 event kind), `EventStream` skips the frame, logs it at `debug`,
+  increments `EventStream::skipped_frames()`, and still advances
+  `last_event_id()` so subsequent events and resumption cursors keep moving.
+- **Unknown enum values inside known events are reported** — If a known event
+  kind carries an unrecognized enum variant (such as a future `TaskState`),
+  `next()` returns `Err(ClientError::UnrecognizedValue(...))` without advancing
+  the cursor so the caller can decide whether to continue or abort.
+- **Errors and malformed envelopes are never silently skipped** — Explicit
+  `event: error` frames, objects carrying an `"error"` field, and malformed
+  JSON-RPC envelopes always surface as `Err(...)`.
+
 ## Errors on the wire
 
 A streaming call can fail before its stream starts (unknown task, invalid

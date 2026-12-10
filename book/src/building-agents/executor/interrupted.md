@@ -36,26 +36,56 @@ new task in that context and leaves this one waiting for input.
 
 When the agent needs a credential it does not have, spec §7.6.1 has it park
 the task at `AUTH_REQUIRED` with a message saying what to authorize, and
-take the credential out of band. `auth_required` does the first two. The
-executor can then return, and continue on the client's next message, or
-wait for the credential on the same run: the stream stays open across
-`AUTH_REQUIRED` until the task ends, and after a blocking send, which answers
-at `AUTH_REQUIRED`, what the executor emits next is still stored, so a client
-polling `GetTask` sees the task finish. The two ways differ in what a
-message to the task does while it waits: spec §7.6.1 asks an agent to keep
-the stream open across `AUTH_REQUIRED` and also to accept messages to the
-task meanwhile, and one run cannot do both. A message sent while the
-executor is still running waits up to
-`HandlerLimits::executor_drain_timeout` (5 s by default) for the run to
-return, then is refused with `UnsupportedOperation` ("already being
-processed"). An executor that should accept the client's next message,
-the credential included, returns after `auth_required`. On the client side,
-`A2aClient::follow_task(id, poll_every)` follows such a task, by subscription
-when the agent can stream and by polling when it cannot (spec §7.6.2). A
-subscription that is cut is reopened from the last event id under a
-`ResumePolicy` (five attempts by default; `TaskFollow::with_resume` sets it),
-and when that does not work, or the task has ended meanwhile, following goes
-on by polling, so a follow ends when the task does.
+take the credential out of band. `auth_required` handles the state transition
+and explanation. From there, an executor can return immediately and resume when
+the client sends its next message, **or** keep the active stream open while
+awaiting an out-of-band credential callback on the same run: the stream stays
+open across `AUTH_REQUIRED` until the task ends, and after a blocking send
+(which answers at `AUTH_REQUIRED`) anything the executor emits next is still
+persisted so a client polling `GetTask` sees the task finish.
+
+To keep the stream open for an out-of-band credential **and** still accept a
+follow-up `SendMessage` targeting the parked task (as spec §7.6.1 expects),
+call `EventEmitter::wait_for_auth_or_yield(credential)` (or observe
+`ctx.continuation_requested()` directly). It races the credential future
+against both cancellation and incoming continuations, returning an
+`AuthWaitOutcome<T>`:
+
+- `AuthWaitOutcome::Authorized(value)` — the out-of-band credential arrived
+  first; transition back to `Working` and continue on the open stream.
+- `AuthWaitOutcome::ContinuationRequested` — a client sent a follow-up
+  `SendMessage` while parked; return `Ok(())` without writing a terminal state
+  so the handler admits the continuation turn immediately.
+- `AuthWaitOutcome::Cancelled` — the task's cancellation token fired while
+  waiting.
+
+```rust
+# use a2a_protocol_sdk::prelude::*;
+use a2a_protocol_server::executor_helpers::{AuthWaitOutcome, EventEmitter};
+# async fn wait_for_oauth_callback() -> String { String::new() }
+# async fn run_with_callback(ctx: &RequestContext, queue: &dyn EventQueueWriter) -> A2aResult<()> {
+
+let emit = EventEmitter::new(ctx, queue);
+emit.auth_required("Connect your calendar at https://cal.example/connect").await?;
+
+match emit.wait_for_auth_or_yield(wait_for_oauth_callback()).await {
+    AuthWaitOutcome::Authorized(_token) => {
+        emit.status(TaskState::Working).await?;
+        emit.complete_with_text("Calendar synced.").await
+    }
+    AuthWaitOutcome::ContinuationRequested => Ok(()),
+    AuthWaitOutcome::Cancelled => emit.status(TaskState::Canceled).await,
+}
+# }
+```
+
+If an executor stays running across `AUTH_REQUIRED` *without* observing
+`continuation_requested` (or `wait_for_auth_or_yield`), a follow-up message
+waits up to `HandlerLimits::executor_drain_timeout` (5 s by default) for the
+run to exit and is then refused with `UnsupportedOperation` ("already being
+processed"). When you do not need to hold the stream open for an out-of-band
+callback, simply return after `auth_required` and handle the continuation on
+the next turn:
 
 ```rust
 # use a2a_protocol_sdk::prelude::*;
@@ -73,6 +103,13 @@ agent_executor!(Calendar, |ctx, queue| async {
     emit.status(TaskState::Completed).await
 });
 ```
+
+On the client side, `A2aClient::follow_task(id, poll_every)` follows such a
+task, by subscription when the agent can stream and by polling when it cannot
+(spec §7.6.2). A subscription that is cut is reopened from the last event id
+under a `ResumePolicy` (five attempts by default; `TaskFollow::with_resume`
+sets it), and when that does not work, or the task has ended meanwhile,
+following goes on by polling, so a follow ends when the task does.
 
 ## Supporting cancellation
 

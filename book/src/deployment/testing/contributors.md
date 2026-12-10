@@ -85,7 +85,7 @@ export A2A_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgre
 # measurement, which asserts nothing and, at the then 45s test kill, scored
 # mutants as caught without the suite having run. Until then this page held
 # its own copy of the filter, which had fallen behind the workflow's.
-cargo mutants -p a2a-protocol-server --test-tool=nextest --profile=mutants --all-features \
+cargo mutants -p a2a-protocol-server --no-config --test-tool=nextest --profile=mutants --all-features \
   -- --profile mutation --run-ignored all
 
 # Test a specific file
@@ -134,10 +134,17 @@ name the mutant that established this and the measurement behind the numbers.
 - **On-demand**: the same full sweep can also be triggered via
   `workflow_dispatch`, e.g. to re-run it against `main` outside the weekly
   schedule.
-- **Every pull request** is gated on the incremental job (`--in-diff`). Once
-  the PR carries the `mutation-test` label, only changed source lines are
-  mutated and any missed mutant fails the PR. Without the label the required
-  `Mutation Testing (incremental)` check fails as not run.
+- **Pull requests (opt-in incremental gate)**: incremental mutation testing is
+  opt-in via the `mutation-test` label — without the label, the plan, shard, and
+  `Mutation Testing (incremental)` aggregator jobs are skipped (a skipped check
+  is not a mutation pass). Adding the label runs `mutants-incremental-plan`,
+  which uses `scripts/mutants/impact.py` for impact-based mutant selection
+  (covering changed source lines, deletions, tests, fixtures, features, and
+  dependencies), quotes runner-minutes against the hosted allowance, and prints
+  a per-head/plan authorization token. Shards run only from a
+  `workflow_dispatch` on the PR branch carrying that token, and the aggregator
+  fails closed on missed mutants, timeouts, ungraded or duplicate mutants, or
+  failed baselines.
 
 ### Interpreting results
 
@@ -171,7 +178,7 @@ When a mutant survives, `cargo mutants` prints the exact source location and
 mutation. For example:
 
 ```text
-MISSED: crates/a2a-protocol-types/src/task.rs:42: replace TaskState::is_terminal -> bool with false
+MISSED: crates/a2a-protocol-types/src/task.rs:223: replace TaskState::is_terminal -> bool with false
 ```
 
 This tells you that replacing the body of `is_terminal()` with `false` did not
@@ -197,7 +204,7 @@ cargo test -p a2a-protocol-server
 cargo test --workspace -- --nocapture
 
 # Specific test
-cargo test test_calculator_executor
+cargo test is_terminal_all_variants
 ```
 
 ## Benchmarks

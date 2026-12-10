@@ -74,10 +74,9 @@ caller reads `internal error (reference 3f9c0a1b2d4e)`, and the text is
 logged under that reference with the task id (feature `tracing`). That text
 is whatever the failure wrote, often a URL with its API key, a database's
 table names or a downstream agent's address, and every later `GetTask`
-returns it (audit SEC-07; before 2026-10-30 it was sent as it was). What
-`emit.fail` writes is sent as written: it is what you chose to tell the
-caller. `RequestHandlerBuilder::expose_internal_errors()` sends internal
-errors' text too, for development or an agent whose callers are its
+returns it. What `emit.fail` writes is sent as written: it is what you chose
+to tell the caller. `RequestHandlerBuilder::expose_internal_errors()` sends
+internal errors' text too, for development or an agent whose callers are its
 operators. The same rule holds for an internal error a store, an
 interceptor or a database returns to any call; the SDK's own messages (an
 executor's deadline, a refused configuration) are sent as written.

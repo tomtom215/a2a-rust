@@ -23,9 +23,12 @@ ages out. It was deprecated in 0.14.0. Units of counts are brace-annotated
 On `a2a-protocol-server` directly, `Telemetry`, the `Langfuse` preset and
 `init_otlp_pipeline` need `features = ["otlp"]`; `otel` now means the
 instrumentation alone (`OtelMetrics`, the span bridge) and is a default
-feature of the server and the client. On `a2a-protocol-sdk` both are default
-and nothing changes. A build that must not link the OpenTelemetry API sets
-`default-features = false`.
+feature of the server and the client. In 0.15, both were default on
+`a2a-protocol-sdk` so nothing changed there (from 0.17, `otlp` is opt-in on
+`a2a-protocol-sdk` too, and standalone OTLP export is also available directly
+in `a2a-protocol-telemetry` — see
+[Upgrading from 0.16 to 0.17](../0.16-to-0.17.md#otlp-is-opt-in-on-a2a-protocol-sdk-and-a2a-protocol-telemetry-is-standalone)).
+A build that must not link the OpenTelemetry API sets `default-features = false`.
 
 ## `init_otlp_pipeline` and `init_otlp_pipeline_with_endpoint` take `Option<&str>`
 

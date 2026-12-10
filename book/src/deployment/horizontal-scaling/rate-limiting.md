@@ -137,13 +137,103 @@ earlier release gains the column when the counter starts, and the rows that
 record no width are removed by the first sweep, which forgets a window or two of
 counts once.
 
-The `Retry-After` on a refusal is still computed from the replica's own clock,
-so with a skewed replica it can be off by the skew.
+The HTTP `Retry-After` header on a refusal (sent on both REST and JSON-RPC
+throttling responses) is still computed from the replica's own clock, so with a
+skewed replica it can be off by the skew.
 
 ## When the counter is down
 
-The request is counted locally instead. The failure mode is exactly the
-per-replica behaviour you had before adopting a shared counter — not an outage,
-and not an open door. Failing closed would make adding a shared limiter a
-reliability regression; failing open would remove the limit at the moment an
-attacker with database access most wants it gone.
+`RateLimitConfig` lets you choose how `RateLimitInterceptor` reacts when the
+shared counter returns an error via `RateLimitFailureMode`:
+
+- **`RateLimitFailureMode::FallbackLocal` (default).** The request is counted
+  in the replica's process-local map instead. Availability is preserved and the
+  limit still applies per replica rather than failing open, at the cost of
+  temporarily enforcing the limit per replica (up to N× fleet-wide) during the
+  store outage.
+- **`RateLimitFailureMode::FailClosed`.** Requests are rejected with a
+  retryable `429` / `RESOURCE_EXHAUSTED` refusal whenever the shared counter
+  cannot be reached. Choose this for security-sensitive or hard-budget
+  deployments where a store outage must never multiply effective limits across
+  replicas.
+
+Enable fail-closed mode on `RateLimitConfig` with `.fail_closed()` (or
+`.with_failure_mode(RateLimitFailureMode::FailClosed)`), or directly on
+`RateLimitInterceptor::with_failure_mode`, and attach metrics with
+`with_metrics`:
+
+```rust
+# use std::sync::Arc;
+# use a2a_protocol_server::{
+#     Metrics, PostgresRateLimitCounter, RateLimitConfig, RateLimitFailureMode,
+#     RateLimitInterceptor,
+# };
+# async fn example(
+#     database_url: String,
+#     metrics: Arc<dyn Metrics>,
+# ) -> Result<(), Box<dyn std::error::Error>> {
+let counter = Arc::new(PostgresRateLimitCounter::new(&database_url).await?);
+let limiter = RateLimitInterceptor::new(
+    RateLimitConfig::default()
+        .with_requests_per_window(100)
+        .with_failure_mode(RateLimitFailureMode::FailClosed), // shorthand: .fail_closed()
+)?
+.with_shared_counter(counter)
+.with_metrics(metrics);
+# let _ = limiter;
+# Ok(())
+# }
+```
+
+Shared-counter errors are tracked on the interceptor via
+`RateLimitInterceptor::shared_errors()`. When `with_metrics` is wired, every
+counter error increments
+`a2a.server.persistence_errors{operation="rate_limit_store"}`, and every
+fail-closed rejection increments
+`a2a.server.refusals{cause="rate_limit_store"}`.
+
+## Distributed quotas (`QuotaBackend` and `QuotaGuard`)
+
+`RateLimitCounter` enforces fixed-window request volume. For lease-backed
+distributed quotas — concurrent tasks per tenant, fleet-wide tool or model
+execution slots, or budgeted token/cost reservations — use `QuotaBackend` and
+`QuotaGuard`:
+
+- **`QuotaBackend`** defines atomic TTL-bounded reservations (`acquire`
+  returning `QuotaDecision::{Granted, Denied}` and optional early `release`
+  when work completes). Implement it against Redis, PostgreSQL, DynamoDB, or
+  etcd, or use the bundled `InMemoryQuotaBackend` for single-process
+  deployments and tests.
+- **`QuotaGuard`** wraps an `Arc<dyn QuotaBackend>` and returns RAII
+  `QuotaPermit` handles (which release early on `permit.release().await` and
+  attempt best-effort cleanup on drop). Unlike `RateLimitInterceptor`,
+  `QuotaGuard::new(backend)` **defaults to `RateLimitFailureMode::FailClosed`**
+  so a quota-store outage cannot oversubscribe concurrency or cost budgets; opt
+  into process-local fallback with
+  `.with_failure_mode(RateLimitFailureMode::FallbackLocal)`.
+
+```rust
+# use std::sync::Arc;
+# use std::time::Duration;
+# use a2a_protocol_server::{
+#     InMemoryQuotaBackend, QuotaBackend, QuotaGuard, RateLimitFailureMode,
+# };
+# async fn example() -> a2a_protocol_types::error::A2aResult<()> {
+let backend: Arc<dyn QuotaBackend> = Arc::new(InMemoryQuotaBackend::new());
+// Defaults to RateLimitFailureMode::FailClosed; override if local fallback is preferred.
+let guard = QuotaGuard::new(backend)
+    .with_failure_mode(RateLimitFailureMode::FailClosed);
+
+let permit = guard
+    .try_acquire("tenant:acme:model-slots", 1, 10, Duration::from_secs(30))
+    .await?;
+// ... run bounded work ...
+permit.release().await?;
+# Ok(())
+# }
+```
+
+Inspect backend outage counts with `QuotaGuard::backend_errors()`, and wire
+`QuotaGuard::with_metrics` to record backend failures on
+`a2a.server.persistence_errors{operation="quota_store"}` and fail-closed
+rejections on `a2a.server.refusals{cause="quota_store"}`.

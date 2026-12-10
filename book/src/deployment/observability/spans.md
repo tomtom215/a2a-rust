@@ -47,6 +47,7 @@ named for its binding (`jsonrpc`), with `rpc.method` `_OTHER`; the v0.3
 | `error.type` | When the call failed by its binding's rule ([Metrics reference](./metrics.md#rpcservercallduration)); the span's status is then error |
 | `jsonrpc.protocol.version` | `2.0`, on JSON-RPC over HTTP or WebSocket |
 | `jsonrpc.request.id` | The request's id, on JSON-RPC (not for a notification or a `null` id) |
+| `http.request.method`, `http.route` | On HTTP+JSON/REST calls: the HTTP method and route template (for example `/tasks/{id}`) |
 | `network.peer.address`, `network.peer.port` | The connection the call arrived on, when the binding knows it (what `CallContext::peer_addr` returns) |
 | `server.address`, `server.port` | The address the client used: the request's `Host`, with the port only when `Host` names one. Unset on gRPC, whose metadata does not carry `:authority`, and for a `Host` that is not a valid authority |
 
@@ -65,7 +66,7 @@ names may still change:
 | Attribute | Value |
 |---|---|
 | `a2a.method.name` | `SendMessage`, `GetTask`, … |
-| `a2a.protocol.version` | `1.0` |
+| `a2a.protocol.version` | The negotiated `ProtocolVersion` (`1.0`, `1.1`, …; client spans currently record `1.0`) |
 | `a2a.tenant` | The request's `tenant`, when set |
 | `a2a.message.id` | The request's message, when it carries one |
 | `a2a.message.reference_task_ids` | Its `referenceTaskIds` (string array; `otel` feature) |
@@ -79,9 +80,15 @@ keeps one name per call on every binding (ADR 0013), as its gRPC rule does.
 
 The span's parent is the caller's `traceparent` under the default
 `InboundTracePolicy::Continue`; `Restart` makes it a new root and `Drop`
-records no span at all (the call's metric is still recorded). A WebSocket
-call is a root of its own with a span link to the upgrade's trace
-([Distributed tracing across agents](./trace-context.md#websocket)).
+records no span at all (the call's metric is still recorded). On WebSocket, if
+a JSON-RPC frame carries W3C `traceparent`/`tracestate` in `params._meta` (or
+`params.metadata`), the `SERVER` span parents on that frame's trace (subject to
+`InboundTracePolicy`) and adds a span link to the upgrade request's trace; a
+frame with no trace metadata starts a root span linked to the upgrade's trace
+([Distributed tracing across agents](./trace-context.md#websocket)). Similarly,
+in a JSON-RPC 2.0 batch request, individual items carrying per-item
+`params._meta` (or `params.metadata`) trace context parent on that item's trace
+and add a span link back to the outer HTTP batch trace when distinct.
 
 **A binding outside `a2a-protocol-server`** records the same span and metric
 through `BindingSpan`: it names itself with a `CustomBinding` — its own
@@ -161,7 +168,10 @@ which for `ToolLoopExecutor` is `invoke_agent`.
 | `gen_ai.response.finish_reasons` | Why the model stopped; `["error"]` for a turn that ends without a reply |
 | `error.type` | On failure, `ModelError::error_type`; `cancelled` when abandoned |
 
-**A tool call** is an `INTERNAL` span named `execute_tool {gen_ai.tool.name}`:
+**A tool call** is an `INTERNAL` span named `execute_tool {gen_ai.tool.name}`
+(or `execute_tool _OTHER` for an unknown tool outside the agent's catalogue,
+keeping span-name cardinality bounded while preserving the raw name in
+`gen_ai.tool.name`):
 
 | Attribute | Value |
 |---|---|

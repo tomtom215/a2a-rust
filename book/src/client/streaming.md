@@ -1,6 +1,8 @@
 # Streaming Responses
 
-For long-running tasks or when you want real-time progress, use `stream_message` to receive SSE events as the agent works.
+For long-running tasks or when you want real-time progress, use `stream_message`
+to receive real-time events as the agent works (over SSE on JSON-RPC and
+HTTP+JSON, server-streaming RPC on gRPC, or frames on WebSocket).
 
 This page is the client's side: the calls, the loop that reads a stream, and how to resume and bound one. What each event means, how an agent writes them and how SSE carries them is in [Streaming with SSE](../concepts/streaming.md).
 
@@ -149,6 +151,42 @@ while let Some(event) = stream.next().await {
 # }
 ```
 
+On the REST (`HTTP+JSON`) binding, `subscribe_to_task` defaults to
+`SubscribeMethod::PostWithGetFallback`: it sends `POST /tasks/{id}:subscribe`
+per spec §11.3.2 prose and automatically retries once with `GET` on HTTP `405
+Method Not Allowed` so grpc-gateway and `a2a.proto`-generated peers work out of
+the box. Override this strategy with `ClientBuilder::with_subscribe_method`
+([Timeouts, retries and delivery](./builder/options.md)).
+
+### High-level resilient following (`follow_task`)
+
+If you do not want to manage reconnection loops or streaming-vs-polling fallback
+by hand, use `A2aClient::follow_task(task_id, poll_every)`. It opens
+`SubscribeToTask` when the agent declares streaming, automatically reopens from
+`last_event_id` on transient disconnects (configurable via
+`TaskFollow::with_resume`), and transparently falls back to polling `GetTask`
+every `poll_every` when the agent cannot stream or the subscription cannot be
+re-established:
+
+```rust,no_run
+# use a2a_protocol_sdk::prelude::*;
+# use std::time::Duration;
+# async fn f(client: A2aClient) -> ClientResult<()> {
+let mut follow = client
+    .follow_task("task-abc", Duration::from_secs(2))
+    .await?;
+
+while let Some(event) = follow.next().await {
+    match event? {
+        StreamResponse::StatusUpdate(ev) => println!("Status: {:?}", ev.status.state),
+        StreamResponse::Task(task) => println!("Task snapshot: {:?}", task.status.state),
+        _ => {}
+    }
+}
+# Ok(())
+# }
+```
+
 ## How a Stream Ends
 
 `next()` returns `None` only when the stream has finished: after a `Message`,
@@ -187,6 +225,25 @@ event again, or call `next()` again to skip it, and the id moves past it with
 the next event. gRPC and WebSocket streams carry no ids, so there it is always
 `None` and a resubscribe starts from the `Task` snapshot.
 
+### Forward compatibility
+
+When a newer peer adds a future `StreamResponse` event kind that this build
+does not recognize (a JSON object containing none of `task`, `message`,
+`statusUpdate`/`status_update`, `artifactUpdate`/`artifact_update`, or `error`),
+`EventStream` **fails open**:
+
+- The unrecognized frame is skipped and logged at `debug` level rather than
+  terminating the stream.
+- `stream.last_event_id()` advances past the skipped frame so a later reconnect
+  does not stall on it.
+- `stream.skipped_frames()` increments by one so callers can monitor or alert
+  on protocol drift.
+
+By contrast, an unrecognized enum variant inside a *known* payload (such as a
+future `TaskState` or `MessageRole`) still surfaces as
+`ClientError::UnrecognizedValue`, and malformed JSON still surfaces as
+`ClientError::Serialization` — neither advances `last_event_id()`.
+
 A reader that falls too far behind is cut off: over SSE when it lags the
 server's broadcast queue further than the task's event log can make up, and
 over WebSocket once 64 frames are waiting unread.
@@ -199,10 +256,10 @@ continue.
 
 A stream has three bounds, one per phase:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
 # fn main() -> Result<(), ClientError> {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 use std::time::Duration;
 
 let client = ClientBuilder::new(url)
@@ -210,6 +267,7 @@ let client = ClientBuilder::new(url)
     .with_stream_first_event_timeout(Duration::from_secs(120))   // first data
     .with_stream_idle_timeout(Some(Duration::from_secs(300)))    // between data
     .build()?;
+# drop(client);
 # Ok(())
 # }
 ```

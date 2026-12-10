@@ -19,16 +19,16 @@ which articles it does and does not help with is in the
 
 | Record | When | Carries |
 |---|---|---|
-| `call` | every RPC ends — including ones authentication refused | method, outcome, the call's id, the caller and how they authenticated, the trace |
-| `run.started` | an executor starts working on a task | task, context and message ids, digests of the message and each part, the caller, the trace |
+| `call` | every RPC ends — including ones authentication refused | method, outcome, the call's id, the caller and how they authenticated, the trace, and RFC 8693 `actors` when delegation claims are present |
+| `run.started` | an executor starts working on a task | task, context and message ids, digests of the message and each part, the caller, the trace, and RFC 8693 `actors` when present |
 | `task.event` | the agent emits an event and it is stored | its position in the task's event log, the new state, a digest, and which `run.started` it belongs to |
 | `task.cancel_requested` | `CancelTask` reaches a running task | task, the caller, the trace |
 | `task.steered` | a message is accepted into a running task's inbox (ADR 0036) | task and context, the message id, a digest of the message, `delivery` (`inbox` or `handed-off`), the caller, the trace. Not written for a refused message or a replayed retry |
 | `call.started` | a call is admitted, only in [required](#required-mode) mode | method, the call's id, trace |
 | `call.unresolved` | [`reconcile_unresolved`](#required-mode) finds a call that was admitted and never ended | the call's id and the `call.started` it closes. The outcome is unknown, not failed |
 | `tool.action` | a tool call is put to an `AuditedPolicy`, before it runs; again, as `approved`, immediately before a call a person approved runs | the tool, the tool call's id, the decision (`allow`, `deny`, `approval_required` or `approved`, with `approvedBy` naming the approver), a digest of the arguments, the caller, the task. Never the arguments |
-| `approval` | the approval gate admits a decision | task, the approver, a digest of the action, `requestId`, `decision`, who asked (`requestedBy`); under a quorum, also `required`, `approvedBy`, `reachedExecutor` |
-| `halt` | an operator halts or resumes | the operator, `action`, `scope` (`all` or `tenant`) and, for a halt, `reason` and the ids of the tasks stopped |
+| `approval` | the approval gate admits a decision | task, the approver, a digest of the action, `requestId`, `decision`, who asked (`requestedBy`), `reviewFor` when answered via a review grant; under a quorum, also `required`, `approvedBy`, `reachedExecutor` |
+| `halt` | an operator halts or resumes | the operator, `action`, `scope` (`all`, `tenant`, or `root`, plus `root` id when scoping a single job) and, for a halt, `reason` and the ids of the tasks stopped |
 | `subject.erased` | `erase_subject` destroys a person's key | the operator and the records' random handles (`sids`) |
 | `subject.erasure_refused` | a legal hold was placed by another replica after an erasure's `subject.erased` record and before its keys were deleted; nothing was erased | the operator, the same `sids`, and the `seq` of the `subject.erased` record (`erasedSeq`) |
 | `task.deleted`, `erasure`, `hold.placed`, `hold.released` | see [Erasure of tasks](#erasure-of-tasks-is-on-record-too) and [Retention and legal holds](#retention-and-legal-holds) | the task and its context for `task.deleted`; the operator for the others, with the scope and counts of an `erasure` and the reason of a `hold.placed`. Never content |
@@ -102,15 +102,18 @@ operation (spec §3.3.2), and otherwise the A2A error's own label
 
 Stores: `InMemoryAuditStore` (tests, or a deployment that ships records
 elsewhere), `SqliteAuditStore` with `sqlite`, `PostgresAuditStore` with
-`postgres`. Replicas can share one PostgreSQL store, and they append to a
-tenant's chain one at a time: each append takes a per-chain advisory lock in
-the database, reads the head and stores the next record in one transaction, so
-replicas queue for a chain and none loses a position and retries. An append
-holds one connection for its length and reads nothing else while it does: the
-keys and the anchor a record needs are read first, so appends to different
-chains cannot wait on each other for a connection (adversarial review A2).
-Records are timed by the database's clock, so a chain's times do not run
-backwards when its writers' clocks differ. A store of your own keeps the
+`postgres`. Replicas can share one PostgreSQL store. By default (when no
+replica id is set), they append to a tenant's single chain one at a time: each
+append takes a per-chain advisory lock in the database, reads the head and
+stores the next record in one transaction, so replicas queue for a chain and
+none loses a position and retries. An append holds one connection for its length
+and reads nothing else while it does: the keys and the anchor a record needs are
+read first, so appends to different chains cannot wait on each other for a
+connection. Records are timed by the database's clock, so a chain's times do not
+run backwards when its writers' clocks differ. For high-throughput multi-replica
+fleets, give each replica its own stream with `with_replica_id` (see
+[Per-replica sharded streams and Merkle checkpoints](#per-replica-sharded-streams-and-merkle-checkpoints))
+to eliminate cross-replica lock contention. A store of your own keeps the
 optimistic protocol unless it overrides `AuditStore::append_next`.
 
 ### Or as one profile
@@ -124,9 +127,11 @@ missing:
   without trace;
 - no authenticating interceptor, which leaves the records naming no caller;
 - tasks isolated by caller, the default with an authenticating interceptor,
-  which would keep the gate's approver from the requester's task. Call
+  which would keep the gate's approver from the requester's task. Give the
+  approvers a narrow review grant (`ApprovalGate::with_review_grants()`), call
   `share_tasks_across_callers()`, or set a gate that allows self-approval
-  (see [Human oversight](./oversight.md#the-gate)).
+  (`ApprovalGate::allowing_self_approval()`; see
+  [Human oversight](./oversight.md#the-gate)).
 
 ```rust,no_run
 # fn card() -> a2a_protocol_types::agent_card::AgentCard {
@@ -241,6 +246,56 @@ For P-256 the key is `"kty":"EC","crv":"P-256"` with `x` and `y` the two
 32-byte halves of the point after its `0x04` prefix, each base64url without
 padding.
 
+### Per-replica sharded streams and Merkle checkpoints
+
+When several replicas share one PostgreSQL or SQLite audit store and append
+heavily to the same tenant, single-chain serialization becomes a per-tenant
+bottleneck. Calling `AuditLog::with_replica_id(id)` routes every append and
+per-stream checkpoint from that process into `{base_chain}#replica/{id}`
+(`REPLICA_CHAIN_SEPARATOR`, with `id` validated as 1–128 ASCII letters, digits,
+`.`, `_`, or `-`), removing cross-replica head lock contention completely.
+
+To bind all streams belonging to a logical tenant into one tamper-evident
+commitment, call `AuditLog::merkle_checkpoint(base_chain)` periodically: it
+computes a domain-separated SHA-256 `merkle_root` over the current heads of
+every stream belonging to `base_chain` and signs a checkpoint of kind
+`MERKLE_CHECKPOINT_KIND` (`"merkle"`). Use `logical_chains`, `export_logical`
+(deterministically merged by `(time, chain, seq)`), and `verify_logical`—or
+offline `a2a_protocol_extensions::audit::verify_logical_chains`—to inspect and
+verify a logical tenant across both legacy single-chain records and all
+`#replica/*` streams together. Existing legacy single-chain tenants remain
+fully backwards compatible, and each individual stream export remains a
+standard chain verifiable by `verify_chain` or `a2a audit verify`.
+
+```rust,no_run
+use std::sync::Arc;
+use a2a_protocol_server::audit::{AuditLog, PostgresAuditStore};
+use a2a_protocol_server::audit::record::{CheckpointSigner, SigningAlg};
+# async fn run(database_url: &str, key: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+let store = PostgresAuditStore::new(database_url).await?;
+let signer = CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "audit-2026-10", key)?;
+
+// Route this replica's writes to `{tenant}#replica/pod-1`.
+let log = Arc::new(
+    AuditLog::new(Arc::new(store))
+        .with_signer(signer, 1_000)
+        .with_replica_id("pod-1")?,
+);
+
+// Periodically commit every stream head for tenant "acme" under one signed Merkle root.
+log.merkle_checkpoint("acme").await?;
+
+// Verify all streams (legacy + `#replica/*`) and Merkle checkpoints together.
+let report = log.verify_logical("acme").await?;
+assert!(report.is_intact(), "{:?}", report.failure);
+
+// Or export the merged timeline ordered by `(time, chain, seq)`.
+let records = log.export_logical("acme").await?;
+println!("{} records across {} stream(s)", records.len(), report.streams.len());
+# Ok(())
+# }
+```
+
 ## Following one task across agents
 
 The `call`, `call.started`, `run.started`, `task.cancel_requested`, `task.steered` and
@@ -251,7 +306,10 @@ record carries it; the records an operator writes (`halt`, `erasure`,
 none. This SDK's client propagates `traceparent` when the `otel` feature and a
 recording `tracing-opentelemetry` layer are present (unless it is built with
 `with_trace_propagation(false)`), or when it carries
-`TracePropagationInterceptor`; neither sends it over WebSocket. The server
+`TracePropagationInterceptor`—over HTTP and gRPC headers, and on WebSocket
+in-band inside each JSON-RPC frame's `params._meta` (including JSON-RPC batch
+items), which the server extracts onto the call context so audited WebSocket
+calls carry the trace id too. The server
 keeps the caller's trace id under the default `InboundTracePolicy::Continue`
 (see [Trace context](./observability/trace-context.md)). With both agents
 audited that way, the records for one user request are the records with one
@@ -436,8 +494,49 @@ a healthy deployment, and any other value is a record that does not exist.
 A record written late sits after records that came later in time; each says
 what it describes.
 
-The wait is memory. A process that dies with records in it loses them, and a
-chain proves the records it holds are intact, not that none is missing. So run
+Without a disk WAL spool, the wait is memory-only (capped at 1,024 records): a
+process that dies with records in it loses them. To survive restarts during a
+primary store outage, attach a bounded disk WAL fallback spool with
+`AuditLog::with_wal_spool(AuditWalSpool::open(path, AuditWalConfig::default())?)`
+(defaults: `DEFAULT_WAL_MAX_RECORDS = 10_000`,
+`DEFAULT_WAL_MAX_BYTES = 16 MiB`, `fsync = true`):
+
+```rust,no_run
+use std::sync::Arc;
+use a2a_protocol_server::audit::{AuditLog, AuditWalConfig, AuditWalSpool, PostgresAuditStore};
+# async fn run(database_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+let store = PostgresAuditStore::new(database_url).await?;
+let spool = AuditWalSpool::open("/var/lib/a2a/audit-wal.ndjson", AuditWalConfig::default())?;
+let recovered = spool.recovered_count();
+let corrupt = spool.corrupt_lines_skipped();
+
+let log = Arc::new(
+    AuditLog::new(Arc::new(store))
+        .require_record(true)
+        .with_wal_spool(spool),
+);
+if recovered > 0 || corrupt > 0 {
+    println!("recovered {recovered} spooled audit record(s) ({corrupt} corrupt line(s) skipped)");
+    let remaining = log.flush_pending().await;
+    println!("{remaining} record(s) still awaiting store recovery");
+}
+# Ok(())
+# }
+```
+
+With a WAL spool attached, failed store writes are appended as
+SHA-256-checksummed NDJSON lines to local disk—even when `require_record` is
+`false`—so queued records survive process restarts. On startup,
+`AuditWalSpool::open` recovers intact lines (`recovered_count()`), skips and
+counts any torn or corrupted tail lines (`corrupt_lines_skipped()`), and
+atomically compacts the file; `with_wal_spool` immediately queues recovered
+records into `pending_outcomes()`, and `flush_pending()` (or the background
+retry task) replays them oldest-first and atomically compacts the WAL once the
+store answers again.
+
+Even with a WAL spool, a full spool, local disk loss, or a crash before spooling
+can still leave a `call.started` without a closing `call`, and a chain proves
+only that the records it holds are intact, not that none is missing. Run
 reconciliation at start-up and on a schedule:
 
 ```rust,no_run
@@ -468,7 +567,9 @@ copy them off the machine that signs them.
 
 ## Limits
 
-- Record times come from the server's clock, not a trusted time source.
+- Record times come from the application server's clock (or the database
+  server's `clock_timestamp()` on PostgreSQL), not a trusted timestamping
+  authority.
 - A run's link from its events to its caller is kept in memory; a restart
   while a task runs leaves that task's later events without a `runSeq`, and so
   does a run forgotten because more than 65,536 runs were tracked at once. The
@@ -478,8 +579,10 @@ copy them off the machine that signs them.
   event of a cancel on a parked task) carries no `runSeq`. It would otherwise
   name the caller of a turn that is over, and on a fleet, of a turn that is not
   the task's last. The event that ends a turn is still attributed to it.
-- Appends to one tenant's chain are serialised, across replicas too on
-  PostgreSQL, so a chain's throughput is bounded by one transaction per append.
-  ADR 0015 gives the measured cost: about 9 µs per record in memory and 270 µs
-  on a SQLite file on the machine measured. Throughput at several replicas on
-  PostgreSQL is not yet measured.
+- By default, appends to one tenant's chain are serialised, across replicas too
+  on PostgreSQL, so a single unsharded chain's throughput is bounded by one
+  transaction per append. ADR 0015 gives the measured single-chain cost: about
+  9 µs per record in memory and 270 µs on a SQLite file on the machine measured.
+  To scale across replicas on a shared store without per-tenant head lock
+  contention, enable per-replica sharded streams (`AuditLog::with_replica_id`)
+  and bind stream heads periodically with `AuditLog::merkle_checkpoint`.

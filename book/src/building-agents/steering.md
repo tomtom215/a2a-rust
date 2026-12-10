@@ -92,7 +92,8 @@ use a2a_protocol_server::tool_loop::{OpenAiChatModel, ToolLoop, ToolLoopExecutor
 use a2a_protocol_server::{RequestHandlerBuilder, SteeringConfig};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?
+    .allow_private_urls(); // required for local loopback model servers
 let executor = ToolLoopExecutor::new(ToolLoop::new(model, ToolSet::new())).with_steering();
 let handler = RequestHandlerBuilder::new(executor)
     .without_agent_card()
@@ -185,8 +186,8 @@ its first write) and a turn runs it.
 
 | Refusal | Status | When |
 |---|---|---|
-| Inbox full | `503` with `Retry-After` (JSON-RPC: internal error with `RetryInfo`) | The turn's inbox, or the store's queue for another replica's turn, holds its capacity. Nothing is queued; the call does not wait |
-| Turn ended | `503` with `Retry-After` | The executor returned, or the claim lapsed, before delivery. Nothing was delivered: retry, and see what the task became |
+| Inbox full | `503` with `Retry-After` (JSON-RPC: internal error carrying `RetryInfo` in `data` and an HTTP `Retry-After` header) | The turn's inbox, or the store's queue for another replica's turn, holds its capacity. Nothing is queued; the call does not wait |
+| Turn ended | `503` with `Retry-After` (JSON-RPC: internal error with `RetryInfo` and HTTP `Retry-After`) | The executor returned, or the claim lapsed, before delivery. Nothing was delivered: retry, and see what the task became |
 | Too large | `413` | The message's JSON is over the configured size |
 | Halted | `503` | The job, tenant or server is halted (as for any send) |
 | Not allowed | `403`/`404` | An interceptor refused the named task, or another caller's or tenant's task: not found |
@@ -269,5 +270,10 @@ live, and the replica that holds it moves it into the turn's inbox.
   artifact.
 - **Steer through a stream.** A streaming send that steers is answered with the
   task as one event and ends; `SubscribeToTask` follows the task.
-- **Group fan-out beyond `steer_all`.** ADR 0033's group of delegations is not
-  built; `steer_all` is what it will wrap.
+- **Automatic steering across a `DelegationGroup`.** `DelegationGroup` handles
+  bounded fan-out, `GroupPolicy` supervision (`CollectAll`, `FailFast`,
+  `Quorum`, `FirstSuccess`), hierarchical `LeaseGroup` sharing, full `Task` and
+  `Artifact` capture, and `CancellationDrain` (see
+  [Delegating to Another Agent](../client/delegation.md)); mid-flight steering
+  across multiple children still takes an explicit slice of `Delegation`
+  handles via `steer_all` (or `SteerHandle`s obtained before running).

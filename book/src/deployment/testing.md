@@ -10,6 +10,7 @@ parsers that read peer input. Each page below does one of those.
 | Check your executor handles cancellation, parking and terminal states as the protocol requires, with no server | [Grading an executor](./testing/conformance.md) |
 | Grade a halt store you wrote | [Kill-switch conformance](./testing/conformance.md#kill-switch-conformance) |
 | Unit-test an executor, or test it end to end over HTTP, on both transports and streaming | [Unit and integration tests](./testing/unit-and-integration.md) |
+| Test client retries, timeouts, and stream recovery against fault-injecting loopback peers (`ScriptedPeer`, feature `testing`) | [Client resilience with ScriptedPeer](./testing/unit-and-integration.md#testing-client-resilience-with-scriptedpeer) |
 | Check the JSON on the wire, or fuzz the parsers | [Wire format and fuzz tests](./testing/wire-and-fuzz.md) |
 | Measure what the SDK itself costs | [Benchmark results](../reference/benchmarks.md#reproducing-locally) |
 | Work on a2a-rust itself: mutation testing and the workspace suite | [Testing a2a-rust itself](./testing/contributors.md) |
@@ -30,8 +31,9 @@ class of bug, and the gaps between layers are where production incidents hide:
 | **Mutation tests** | Your assertions detect real code changes | Protocol-level emergent behavior |
 
 **The a2a-rust experience:** At v0.3.0 the suite held about 1,630
-unit/integration/property/fuzz tests (about 1,850 with all feature flags; it has more than
-doubled since) and a 94-test E2E dogfood suite whose 13 documented passes found 68 real bugs,
+unit/integration/property/fuzz tests (about 1,850 with all feature flags; the
+workspace suite has since grown past 8,000 tests with all features enabled) and
+a 94-test E2E dogfood suite whose 13 documented passes found 68 real bugs,
 and CI was fully green — **mutation testing, adopted in that release, still found gaps.** Tests
 that looked comprehensive were silently missing assertions on return values,
 boundary conditions, and delegation correctness. The suite was green, but mutants

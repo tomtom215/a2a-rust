@@ -11,7 +11,29 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md).
 
 Push notification `url` fields can point to internal services (e.g., `http://169.254.169.254/` — the cloud metadata endpoint).
 
-**Solution:** The `HttpPushSender` resolves the URL and rejects private/loopback IP addresses *after DNS resolution*, not on the URL string alone. The `validate_webhook_url_with_dns()` function performs DNS resolution before IP validation, preventing DNS rebinding attacks where a hostname resolves to a public IP during validation but a private IP during the actual HTTP request.
+**Solution:** `HttpPushSender` resolves the webhook host, rejects private, loopback, link-local, unspecified, and CGNAT addresses *after DNS resolution*, and **pins the validated IP addresses on its outbound HTTP connector** so the socket connects only to an address that passed validation. DNS validation alone without connect-time IP pinning is still vulnerable to DNS rebinding (where a second lookup during `connect()` returns a private IP). In your own executors or outbound fetchers, use the public `a2a_protocol_server::url_guard` helpers — `check_public_url` for syntax/literal checks and `resolve_public_url` / `resolve_public_addrs` to resolve, validate, and obtain the exact `SocketAddr`s to connect to.
+
+### Fail-closed security defaults (and local-dev opt-outs)
+
+Security checks that default to permissive "warn only" get forgotten when prototypes go to production. Across the SDK, outbound and credential guards default to **fail-closed**, with explicit opt-out methods for trusted private networks or local labs:
+
+- **`RequestHandlerBuilder`**: refuses private/loopback file-part URLs by default (`refuse_private_file_urls` is `true`); opt out with `allow_private_file_urls()`.
+- **`ClientBuilder`**: refuses sending credentials over non-loopback `http://`/`ws://` by default (`require_https_credentials` is `true`); opt out with `allow_plaintext_credentials()`.
+- **`HttpPushSender::with_tls_config`**: defaults `https_only = true` so plaintext webhook URLs are refused; opt out with `allow_http()`.
+- **`OpenAiChatModel`**: enables the SSRF guard and DNS pinning by default (`allow_private_urls = false`); opt out with `allow_private_urls()` for local model servers on private networks.
+- **`ProxyConnector`** (`a2a-protocol-net`): refuses unsupported proxy schemes (`socks5://`, `https://`) rather than bypassing the proxy; opt out with `allow_direct_on_unsupported_proxy()`.
+
+### Fail-closed distributed rate limits and quotas
+
+When a shared `RateLimitCounter` or `QuotaBackend` suffers an outage across a multi-replica fleet, falling back to process-local counting silently multiplies the effective limit by the number of replicas.
+
+**Solution:** Set `RateLimitConfig::fail_closed()` (`RateLimitFailureMode::FailClosed`) when hard enforcement matters more than availability during a backing-store outage. For lease-backed fleet quotas, `QuotaGuard` defaults to `RateLimitFailureMode::FailClosed`, refusing requests with `429` / `RESOURCE_EXHAUSTED` until the backend recovers (call `with_failure_mode(RateLimitFailureMode::FallbackLocal)` only if you explicitly want local degradation).
+
+### Unbounded metric label cardinality
+
+Copying untrusted remote hostnames, model names, or agent names verbatim into OpenTelemetry metric attributes lets hostile or ephemeral peers trigger unbounded time-series growth in Prometheus or OTLP backends.
+
+**Solution:** The SDK bounds high-cardinality metric attributes and collapses excess or oversized (> 128 B) values to `_OTHER` while preserving raw values on trace spans: `server.address` and `(server.address, server.port)` cap at 64 distinct values (omitting `server.port` on overflow), `gen_ai.request.model` and `gen_ai.response.model` cap at 16, and `gen_ai.agent.name` caps at 64. Apply the same bounded-cardinality pattern to any custom metrics you add.
 
 ### Header injection via credentials
 
@@ -46,7 +68,7 @@ Cloning a `Vec<u8>` inside a retry loop allocates a full heap copy each time. Us
 
 ### Serialize once before retry loops
 
-Deep-cloning a `serde_json::Value` tree on every retry attempt is expensive. Serialize the params to bytes once before the retry loop, then deserialize from bytes for each attempt. Deserialization from bytes is cheaper than a recursive deep-clone of the `Value` tree.
+Deep-cloning a `serde_json::Value` tree on every retry attempt is expensive. `RetryingTransport` serializes `params` once into a shared `Arc<Bytes>`, moves the original `params` directly into attempt 0 (paying zero `from_slice` deserialization on the happy path), and reconstructs a `Value` from the cached `Arc<Bytes>` only if a retry (`attempt >= 1`) is actually triggered.
 
 ### Agent card fetch responses need a body size limit
 

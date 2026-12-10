@@ -32,8 +32,15 @@ load them into the runner for a test and never push them.
 
 ## Building the image
 
-Build from the repository root, because the example depends on the SDK
-crates by path and the build needs the whole workspace:
+`examples/deploy-agent` is a standalone crate (`[workspace]` in
+`examples/deploy-agent/Cargo.toml`, excluded from the root Cargo workspace so
+workspace-wide builds do not require `tikv-jemalloc-sys` and `make`) that
+depends on `crates/a2a-protocol-sdk` by relative path (`../../crates/a2a-protocol-sdk`)
+with explicit `features = ["postgres", "otlp"]` (since `otlp` is opt-in in
+`a2a-protocol-sdk`). Local Cargo commands target it with
+`--manifest-path examples/deploy-agent/Cargo.toml`, and container builds use
+the repository root as the build context so the local SDK crate paths are
+present:
 
 ```bash
 docker build -f examples/deploy-agent/Dockerfile -t deploy-agent .
@@ -43,11 +50,11 @@ docker run --rm -p 8080:8080 -e AGENT_URL=http://localhost:8080 deploy-agent
 What the Dockerfile does, and why:
 
 - **Dependencies in their own layer.** Three build stages use `cargo-chef`
-  (0.1.78, installed `--locked`): `prepare` reduces the workspace to a recipe
-  of its manifests and lock file, `cook` builds only the dependencies from it,
-  and the last stage builds the workspace's own crates on top. Docker reuses
-  the dependency layer until a manifest or `Cargo.lock` changes: after a
-  change to the source only, a rebuild took 221 s against 428 s from nothing.
+  (0.1.78, installed `--locked`): `prepare` reduces the manifests and lockfile
+  to a recipe, `cook` builds only third-party dependencies from that recipe,
+  and the final stage builds the agent crate on top. Docker reuses the
+  dependency layer until a manifest or `Cargo.lock` changes: after a source-only
+  change, a rebuild took 221 s against 428 s from scratch.
 - **Pinned bases.** `rust:1.100-bookworm` to build and `debian:bookworm-slim`
   to run, each pinned by digest. Debian slim rather than scratch, which has
   no glibc, and rather than `distroless/cc`, which has glibc and would run
@@ -69,18 +76,20 @@ What the Dockerfile does, and why:
   so a public CA needs nothing from the image. A private CA (or a
   TLS-inspecting proxy's root) reaches, through `SSL_CERT_FILE` or
   `SSL_CERT_DIR` (a mounted PEM file or directory, trusted beside Mozilla's
-  roots), the client crate's HTTP and WebSocket bindings, card discovery,
-  JWKS and the token provider, and this crate's push delivery, JWKS and OIDC
-  discovery, and the tool loop's model client (until 2026-10-31 the server's
-  three did not read it); gRPC does not. In code the roots come through
-  `ClientBuilder::with_tls_config` and `CardFetchOptions::with_tls_config`
-  on the client, and `HttpPushSender::with_tls_config`,
-  `JwtAuthInterceptor::from_oidc_issuer_with_tls_config` and
-  `OpenAiChatModel::with_tls_config` on the server. It reaches telemetry through
-  `OTEL_EXPORTER_OTLP_CERTIFICATE`, and the PostgreSQL store through the
-  URL's `sslrootcert`. `ca-certificates` is installed for tools run inside
-  the container; `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` makes the
-  client trust it too.
+  roots), the client crate's HTTP, WebSocket, and gRPC (`grpc-tls` with
+  `tls-rustls`) bindings, card discovery, JWKS, and the token provider, as well
+  as the server crate's push delivery, JWKS, OIDC discovery, and tool-loop
+  model client. In code, custom roots come through
+  `ClientBuilder::with_tls_config`, `ClientBuilder::with_grpc_tls_config`
+  (with `transport::grpc::tls_config_from_pem`), and
+  `CardFetchOptions::with_tls_config` on the client, and
+  `HttpPushSender::with_tls_config`,
+  `JwtAuthInterceptor::from_oidc_issuer_with_tls_config`, and
+  `OpenAiChatModel::with_tls_config` on the server. Private roots reach
+  telemetry through `OTEL_EXPORTER_OTLP_CERTIFICATE`, and the PostgreSQL store
+  through the URL's `sslrootcert`. `ca-certificates` is copied into the image
+  for tools run inside the container;
+  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` makes the SDK trust it too.
 - **Unprivileged.** It runs as uid 10001; many cluster admission policies
   refuse a container that runs as root.
 - **The binary is PID 1.** `ENTRYPOINT` is in exec form, so the process
@@ -102,18 +111,23 @@ a project of its own does need:
    directory, `.env` files, keys and `.git` included, into every build stage
    that copies the tree.
 2. **A committed `Cargo.lock`**, because the build runs `--locked`.
-3. **Dependencies from crates.io**, not the workspace: replace
-   `a2a-protocol-sdk = { path = ... }` with a version, and the
-   `*.workspace = true` keys (`edition`, `rust-version`, `license`, `tokio`,
-   `tracing`) with values; cargo refuses a manifest that inherits from a
-   workspace it is not in. `deploy-agent` needs 0.16.0 or later
-   (`ServeConfig::with_drain_delay`, `new_with_pool_size`).
+3. **Dependencies from crates.io**, not relative repository paths: replace
+   `a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["postgres", "otlp"] }`
+   with `a2a-protocol-sdk = { version = "0.17", features = ["postgres", "otlp"] }`
+   (keeping `"otlp"` explicit because it is opt-in in `a2a-protocol-sdk`).
+   `examples/deploy-agent/Cargo.toml` is already a standalone `[workspace]`
+   manifest with explicit `edition`, `rust-version`, `license`, `tokio`, and
+   `tracing` fields, so no workspace-inheritance fields need replacing.
+   `deploy-agent` requires 0.16.0 or later (`ServeConfig::with_drain_delay`,
+   `new_with_pool_size`).
 4. **The release profile** if you want the same binary: the workspace's
    `[profile.release]` (link-time optimisation, one codegen unit, stripped)
    is not copied with the crate.
 5. **Your own `/health`** on `PORT`, which the health check and the
-   manifest's probes call; the HTTP+JSON dispatcher, `CombinedDispatcher` and
-   the axum router serve it, the JSON-RPC dispatcher alone does not.
+   manifest's probes call; `JsonRpcDispatcher`, `RestDispatcher`,
+   `CombinedDispatcher`, and `RestRouter` (Axum) all serve `/health`,
+   `/ready`, and `/load`, whereas standalone gRPC and WebSocket listeners do
+   not.
 
 Then, from your project's root:
 
@@ -149,13 +163,12 @@ it there.
 
 Two edits first, and one for an image of your own:
 
-- **The image.** From 0.16.0 the manifest names the published image,
-  `ghcr.io/tomtom215/a2a-rust/deploy-agent:0.16.0`, with
-  `imagePullPolicy: IfNotPresent`; nothing to set. (Until 2026-11-01 it named
-  `deploy-agent:latest`, which Kubernetes pulls from Docker Hub, where nothing
-  was published.) For a build of your own, push it to a registry the cluster
-  can reach and set `image:` to it, or on kind run
-  `kind load docker-image deploy-agent:dev` and set `image: deploy-agent:dev`.
+- **The image.** The manifest pins the published release image
+  (`ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0`, published since 0.16.0),
+  with `imagePullPolicy: IfNotPresent`; nothing to set. For a build of your
+  own, push it to a registry the cluster can reach and update `image:`, or on
+  kind run `kind load docker-image deploy-agent:dev` and set
+  `image: deploy-agent:dev`.
 - **`AGENT_URL`.** The manifest sets the in-cluster Service URL. Set it to the
   URL callers will use: it is what goes on the agent card, and it cannot be
   derived from inside the pod. A card that advertises the bind address sends
@@ -183,7 +196,7 @@ What each part of the manifest is for:
 | `securityContext` (pod) | `runAsNonRoot: true`, `runAsUser: 10001`, `seccompProfile: RuntimeDefault` | Matches the image's user; Pod Security "restricted" refuses a pod without the seccomp profile |
 | `securityContext` (container) | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]` | The agent needs no privileges and writes nothing to the image |
 | `resources` | requests `cpu: 100m`, `memory: 64Mi`; limit `memory: 256Mi` | The example's values; size your own agent from its metrics |
-| `TOKIO_WORKER_THREADS`, `_RJEM_MALLOC_CONF` | `2`; `narenas:2,background_thread:true` | Without them the runtime starts a worker per CPU of the *node*, and jemalloc sizes its arenas from the node's CPUs even under a CPU limit (it reads the CPU affinity, not the cgroup quota), so a pod's memory grows with the node it lands on. Raise both with the pod's CPU (audit A26) |
+| `TOKIO_WORKER_THREADS`, `_RJEM_MALLOC_CONF` | `2`; `narenas:2,background_thread:true` | Without them the runtime starts a worker per CPU of the *node*, and jemalloc sizes its arenas from the node's CPUs even under a CPU limit (it reads CPU affinity, not the cgroup quota), so a pod's memory grows with the node it lands on. Raise both with the pod's CPU |
 | `env` | `PORT`, `AGENT_URL`, `DRAIN_DELAY_SECONDS`, `TOKIO_WORKER_THREADS`, `_RJEM_MALLOC_CONF`, `A2A_DATABASE_URL`, and commented `OTEL_*` entries | Uncomment the telemetry entries to export to an in-cluster Collector |
 | `Service` | port 80 to the container's `http` port | No session affinity |
 | `PodDisruptionBudget` | `maxUnavailable: 1` | A node drain takes one replica at a time |

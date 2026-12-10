@@ -66,7 +66,7 @@ agent_executor!(MyAgent, |ctx, queue| async {
     let emit = EventEmitter::new(ctx, queue);
 
     emit.status(TaskState::Working).await?;
-    emit.artifact("result", vec![Part::text("done")], None, Some(true)).await?;
+    emit.text_artifact("result", "done").await?;
 
     if emit.is_cancelled() {
         emit.status(TaskState::Canceled).await?;
@@ -78,14 +78,38 @@ agent_executor!(MyAgent, |ctx, queue| async {
 });
 ```
 
+For a one-shot agent that answers in a single call, `complete_with_text` emits a
+complete text artifact (with a fresh UUID) followed by `Completed`. For streamed
+multi-chunk artifacts, `artifact_chunk` pairs parts with a named
+`ArtifactChunk` (`whole`, `first`, `append`, or `last`) instead of two
+positional `Option<bool>` arguments:
+
+```rust
+# use a2a_protocol_sdk::prelude::*;
+use a2a_protocol_server::executor_helpers::{ArtifactChunk, EventEmitter};
+
+# async fn stream_reply(ctx: &RequestContext, queue: &dyn EventQueueWriter) -> A2aResult<()> {
+let emit = EventEmitter::new(ctx, queue);
+emit.status(TaskState::Working).await?;
+emit.artifact_chunk("story", vec![Part::text("Once upon")], ArtifactChunk::first()).await?;
+emit.artifact_chunk("story", vec![Part::text(" a time.")], ArtifactChunk::last()).await?;
+emit.status(TaskState::Completed).await
+# }
+```
+
 | Method | Description |
 |--------|-------------|
 | `status(TaskState)` | Emit a status update event |
+| `complete_with_text(text)` | Emit one complete text artifact (fresh UUID) and the terminal `Completed` status |
+| `complete_with(parts)` | Emit one complete artifact carrying `parts` and the terminal `Completed` status |
+| `text_artifact(id, text)` | Emit a complete single-text-part artifact under `id` |
+| `artifact_chunk(id, parts, ArtifactChunk)` | Emit a chunked artifact update using `ArtifactChunk::{whole, first, append, last}` |
+| `artifact(id, parts, append, last_chunk)` | Wire-faithful form when you need an explicit `append: Some(false)` or omitted `lastChunk` |
 | `fail(FailureClass, reason)` | Emit the terminal `Failed` status, with the reason and a failure class a caller can branch on |
 | `auth_required(explanation)` | Park the task at `AUTH_REQUIRED` with the explanation as its status message (spec §7.6.1) |
+| `wait_for_auth_or_yield(credential)` | Wait on an out-of-band credential while remaining open to follow-up `SendMessage` continuations or cancellation; returns `AuthWaitOutcome::{Authorized(T), ContinuationRequested, Cancelled}` |
 | `relay_auth_required(&status)` | Pass a downstream agent's `AUTH_REQUIRED` on as this task's own, with its explanation (§7.6.2) |
 | `request_approval(request, question)` | Park the task at `INPUT_REQUIRED` asking a person to approve an action |
-| `artifact(id, parts, append, last_chunk)` | Emit an artifact update event |
 | `is_cancelled()` | Check if the task was cancelled |
 
 What the queue does with each event the emitter writes, and what it refuses,

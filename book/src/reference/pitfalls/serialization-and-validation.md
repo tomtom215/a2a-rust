@@ -53,6 +53,21 @@ match task.status.state {
 # }
 ```
 
+### Forward-compatible streaming: skipped frames vs unrecognized enum values
+
+When a newer peer adds a new `StreamResponse` event kind or a new enum variant, treating every unknown payload identically either breaks rolling upgrades or silently corrupts state. `EventStream` distinguishes four cases:
+
+- **Unknown future `StreamResponse` frame kind**: skipped fail-open so the stream continues uninterrupted, and counted via `EventStream::skipped_frames()`.
+- **Unknown JSON fields** inside a known struct: ignored per spec §5.7.
+- **Unknown enum value** inside a known payload (e.g., an unrecognized `TaskState` or `MessageRole`): surfaced as `ClientError::UnrecognizedValue` rather than silently misclassified, while leaving the stream open for subsequent events.
+- **Malformed JSON or multi-key oneof payloads**: returned as a deserialization error.
+
+### Floating-point canonicalization in JWS signatures (RFC 8785)
+
+Without exact IEEE 754 round-trip float parsing, a peer's signed agent card or provenance payload carrying a floating-point number can parse 1 ULP differently from the signer, causing RFC 8785 (JCS) canonical JSON bytes — and JWS signature verification — to disagree across languages.
+
+**Solution:** Enabling the `signing` feature on `a2a-protocol-types` automatically enables `serde_json/float_roundtrip` so every float parses to the nearest IEEE 754 double. If you canonicalize JSON outside `a2a-protocol-types`, make sure `serde_json/float_roundtrip` is enabled in your own build as well.
+
 ## Validation Pitfalls
 
 ### Empty/whitespace-only IDs must be rejected
@@ -109,4 +124,4 @@ not silently create a new task. The server enforces this at the handler level.
 
 ### `CachingCardResolver` must not silently produce empty URLs
 
-If `CachingCardResolver::new()` or `with_path()` receives an invalid base URL, silently producing an empty URL leads to confusing errors later. These constructors should return `ClientResult<Self>` so callers can handle the error immediately.
+If `CachingCardResolver::new()` or `with_path()` receives an invalid base URL, silently producing an empty URL leads to confusing errors later. These constructors return `ClientResult<Self>` and validate the URL and path up front so callers can handle invalid inputs immediately.

@@ -223,10 +223,16 @@ rather than letting rustls panic, and never overrides a provider the
 application installed first.
 
 tonic's configuration holds the certificate as bytes, so a listener built
-from it rotates its certificate only by restarting. `with_rustls` takes a
-`rustls::ServerConfig` instead (with `tls-rustls`, a default feature): any
-crypto provider, any client verifier, and a certificate resolver such as
-`ReloadingCertResolver`, which replaces the certificate when its files change
+from it rotates its certificate only by restarting, and tonic advertises `h2`
+ALPN only. `GrpcDispatcher::with_rustls` (taking a `rustls::ServerConfig`) and
+`GrpcDispatcher::with_tls_pem` (taking a PEM certificate chain and key directly,
+mirroring `Server::with_tls_pem` and `WebSocketDispatcher::with_tls_pem`; both
+require `grpc-tls` and `tls-rustls`) advertise `["h2", "http/1.1"]` ALPN when
+no ALPN list is set on the config — so HTTP/2 gRPC clients and HTTP/1.1
+`/.well-known/agent-card.json` fetchers negotiate cleanly on a single TLS port.
+`with_rustls` also lets you supply any crypto provider, any client verifier,
+and a certificate resolver such as `ReloadingCertResolver`, which rotates the
+certificate when its files change
 ([Proxies, certificates and DNS](../../deployment/production/proxies-and-tls.md#rotating-certificates-without-a-restart)).
 The handshake is then the SDK's, bounded to 10 s on a task per connection;
 a client certificate reaches interceptors as it does under `with_tls`.
@@ -237,6 +243,9 @@ a client certificate reaches interceptors as it does under `with_tls`.
 - Streaming methods (`SendStreamingMessage`, `SubscribeToTask`) use gRPC server streaming
 - Messages are the fully-typed `lf.a2a.v1` protobuf types, converted to/from the serde domain types via a bidirectional `TryFrom` layer (ProtoJSON semantics)
 - The canonical schema lives at `proto/a2a_v1/a2a.proto`, kept byte-identical to the specification copy
+- **Version negotiation** — `GrpcConfig::with_supported_versions` configures accepted `ProtocolVersion` values (`[ProtocolVersion::V1_0]` by default; `a2a-version` request metadata is required by default)
+- **Response metadata echo** — every RPC (success and error `Status`) echoes negotiated `a2a-version`, activated `a2a-extensions`, and — when load reporting is enabled — `endpoint-load-metrics` (including on pre-admission error `Status` responses)
+- **Admin control plane** — `GrpcDispatcher::with_admin` mounts the opt-in authenticated `a2a.admin.v1.AdminService` (`ListHalts`, `Halt`, `Resume`, `ListLeases`) alongside HTTP `/admin/v1/*` on the gRPC listener
 
 ## When to use gRPC
 

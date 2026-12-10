@@ -93,9 +93,37 @@ let store = SqlitePushConfigStore::new("sqlite:push.db?mode=rwc")
 # }
 ```
 
-The SDK ships no cipher, by design; bring a vetted AEAD. The server crate's
-tests use AES-256-GCM from `ring` with a random 96-bit nonce per seal
-(`tests/support/aes_gcm.rs`), which is safe for up to 2^32 seals under one key.
+### Built-in AES-256-GCM cipher
+
+With the `encryption` feature (plus `sqlite` or `postgres`), the server crate
+ships `a2a_protocol_server::store::encrypted::Aes256GcmCipher` — a `ring`-backed
+AES-256-GCM keyring that implements both `ContentCipher` (for
+`EncryptedTaskStore`) and `PushConfigCipher` (for SQL push-config stores and
+push outboxes):
+
+```rust,no_run
+# async fn f(key: [u8; 32], old_key: [u8; 32]) -> Result<(), Box<dyn std::error::Error>> {
+use a2a_protocol_server::push::SqlitePushConfigStore;
+use a2a_protocol_server::store::encrypted::Aes256GcmCipher;
+
+let cipher = Aes256GcmCipher::new("2026-10", key)?
+    .with_key("2026-09", old_key)? // keep retired keys in the ring to open older rows
+    .into_arc();
+
+let store = SqlitePushConfigStore::new("sqlite:push.db?mode=rwc")
+    .await?
+    .with_cipher(cipher);
+# let _ = store;
+# Ok(())
+# }
+```
+
+`Aes256GcmCipher` authenticates the row context as associated data, zeroes key
+copies after expansion, supports seamless key rotation via `with_key`, and
+enforces NIST SP 800-38D's 2^32 random-nonce seal budget by default (adjustable
+per replica via `with_seal_limit` and observable via `seal_count()`). For keys
+held in an external KMS or HSM, implement `PushConfigCipher` directly as shown
+with `KmsCipher` above.
 
 - **The context binds a config to its row**: the JSON array
   `["a2a-push-config/v1", partition, task_id, id]`, with `partition` `""` in a

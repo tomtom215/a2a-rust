@@ -6,7 +6,7 @@ writes none: `ToolLoopExecutor` runs the SDK's `ToolLoop` over
 `OpenAiChatModel`, and the agent is two tools (`list_services`,
 `service_status`), a preamble and an agent card. Besides `tokio` and
 `serde_json`, its only dependency is `a2a-protocol-sdk` with the `tool-loop`
-feature (see
+and `otlp` features — or `tool-loop` alone if you omit `Telemetry` (see
 [ADR 0022](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0022-tool-calling-loop.md)).
 It is the example of the SDK's own tool loop; the
 [Tool Loop](../building-agents/tool-loop.md) guide explains the loop itself.
@@ -50,6 +50,15 @@ line it asks "How is the billing service doing?".
 | `TOOL_LOOP_THINKING` | unset: each request carries `"chat_template_kwargs": {"enable_thinking": false}`; `1` sends nothing extra |
 | `TOOL_LOOP_MODEL_TIMEOUT_SECS` | 120, `OpenAiChatModel`'s default: how long one model turn may take |
 | `TOOL_LOOP_EXTRA_BODY` | none: a JSON object merged into every request (sampler, seed) |
+
+> **Local/private model URLs and stream connection reuse.** `OpenAiChatModel`
+> enforces an SSRF guard by default (`allow_private_urls: false`), rejecting
+> loopback and private-network endpoints such as `http://127.0.0.1:8080/v1`
+> with `ModelError::Config` unless `.allow_private_urls()` is enabled on the
+> model client. It also defaults `close_after_stream` to `false` to reuse
+> HTTP connections across streamed turns; if you run against an older
+> `llama-server` build with keep-alive quirks after SSE responses, chain
+> `.with_close_after_stream(true)`.
 
 The standard `OTEL_*` variables turn on the SDK's `Telemetry`: the server's
 call span, the executor's `invoke_agent` span, a `chat` span per model call and
@@ -101,8 +110,10 @@ those runs did, not a rate; the point is that the trace is there to be read.
 ## Key code
 
 The whole agent is a `ToolLoop` handed to `ToolLoopExecutor`, from
-`serve_agent` in `src/main.rs`. It is shown as text because the book's doctests
-do not build the `tool-loop` feature:
+`serve_agent` in `src/main.rs`. It is shown as an excerpt because it calls
+the example's own `tools::catalogue()`, `PREAMBLE`, and `card(&url)` helpers
+(the [Tool Loop](../building-agents/tool-loop.md) guide carries standalone
+compiled snippets):
 
 ```text
 let tool_loop = ToolLoop::new(model, tools::catalogue()?).with_preamble(PREAMBLE);
@@ -129,6 +140,7 @@ than a provider serves. Two opt-in pieces bound that (ADR 0048):
 
 ```text
 let limit = InferenceLimit::new(4); // at most 4 turns in flight, across every loop
+// Add `.allow_private_urls()` when pointing at loopback/LAN endpoints (e.g. local llama-server).
 let model = LimitedModel::new(OpenAiChatModel::new(base, name)?, &limit);
 let tool_loop = ToolLoop::new(model, tools::catalogue()?)
     .with_model_retry(ModelRetry::new()); // a 429 is sent again, not a failed task

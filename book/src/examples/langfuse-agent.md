@@ -107,7 +107,11 @@ agent_executor!(Worker, |ctx, queue| async {
 ```
 
 All the tracing is in `main`: build `Telemetry`, adding the Langfuse preset
-when its key is set.
+when its key is set. Because `Telemetry`, `Langfuse`, and the OTLP exporter
+stack are gated behind the opt-in `otlp` feature on `a2a-protocol-sdk` (off by
+default so minimal builds stay lean), enable `otlp` in your `Cargo.toml` —
+`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`, as
+`examples/langfuse-agent/Cargo.toml` does:
 
 ```rust,no_run
 use a2a_protocol_sdk::server::otel::{Langfuse, Telemetry};
@@ -129,9 +133,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Each agent's `RequestHandlerBuilder` also gets
 `.with_span_content_capture(true)` and `.with_metrics(telemetry.otel_metrics())`.
-The orchestrator's client is a plain `ClientBuilder::from_card(&worker)`: with
-the `otel` feature it sends its own span as the `traceparent`, and that span is
-a child of the orchestrator's run.
+The orchestrator's client is a plain `ClientBuilder::from_card(&worker)`: the
+default `otel` feature handles in-process span creation, `OtelMetrics`, and
+W3C `traceparent` propagation (so the client sends its own span — a child of
+the orchestrator's run — as `traceparent`), while the opt-in `otlp` feature
+adds `Telemetry`, `Langfuse`, and OTLP export.
 
 ## How it fits together
 

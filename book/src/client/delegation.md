@@ -41,17 +41,30 @@ use a2a_protocol_extensions::failure::FailureClass;
 # async fn run(parent_cancelled: impl std::future::Future<Output = ()>)
 #     -> Result<(), Box<dyn std::error::Error>> {
 
-let worker = Arc::new(ClientBuilder::new("http://worker:8080").build()?);
+let worker = Arc::new(ClientBuilder::new("https://worker.example.com").build()?);
 let params = MessageSendParams::new(Message::user("m-1", vec![Part::text("summarise")]));
 
 // Inside an executor, pass `ctx.cancellation_token.cancelled()`.
 let child = Delegation::start(worker, params).await?;
 let done = child.wait(parent_cancelled).await;
 
-match done.outcome {
-    Outcome::Completed(_) => { /* fetch its artifacts by done.task_id */ }
+match &done.outcome {
+    Outcome::Completed(_) => {
+        // `Delegated` captures the final `Task` and folded `Artifact`s directly
+        // from the stream — no follow-up `GetTask` RPC is needed.
+        let task = done.task();
+        let artifacts = done.artifacts();
+        println!(
+            "child {:?} finished with {} artifact(s)",
+            task.map(|t| &t.id),
+            artifacts.len(),
+        );
+    }
     Outcome::Failed { class: FailureClass::Transient, .. } => { /* retry elsewhere */ }
-    Outcome::Interrupted(_) => { /* it needs input: continue it by task id */ }
+    Outcome::Canceled(_) => {
+        println!("child canceled: {:?}", done.outcome.cancel_cause());
+    }
+    Outcome::Interrupted(_) => { /* it needs input: continue it by done.task_id */ }
     other => eprintln!("child {:?}: {other:?}", done.task_id),
 }
 # Ok(())
@@ -63,11 +76,17 @@ instead of `wait`. The handle still tracks the child's id and state.
 
 ## Outcomes
 
+`wait` and `wait_or_hand_off` return a `Delegated` value containing `task_id`,
+`outcome`, the captured final `Task` (`done.task()`), and all folded
+`Artifact`s (`done.artifacts()`, with streamed `append: true` chunks already
+merged) — eliminating a follow-up `GetTask` round trip in the common case.
+
 | Outcome | Meaning |
 |---|---|
-| `Completed`, `Failed`, `Canceled` | The child reached that state. `Failed` covers `failed` and `rejected` and carries its [failure class](./failure-classes.md) (`Internal` if the child declared none). |
+| `Completed`, `Failed`, `Canceled` | The child reached that state. `Failed` covers `failed` and `rejected` and carries its [failure class](./failure-classes.md) (`Internal` if the child declared none). For `Canceled`, `outcome.cancel_cause()` returns `Option<CancelCause>` (`CancelRequested`, `Halted`, or `LeaseLapsed`) when the agent recorded one. |
 | `Interrupted` | `input-required` or `auth-required`. The child was not cancelled. |
 | `Message` | The agent answered with a message and created no task. |
+| `HandedOff` | Returned by `wait_or_hand_off` when a supervisor hands a journaled child over during graceful shutdown, or when another replica takes over this handle's fenced journal lease. The child keeps running and is **not** cancelled. |
 | `Lost` | The stream failed or closed before the child settled, and the [resume policy](#a-cut-stream-and-a-restarted-parent) was spent without getting it back. If the child's id was known, it was sent `CancelTask`. |
 | `CancelRequested` | `CancelTask` was accepted. The task it returned was not yet terminal. |
 | `CancelFailed` | `CancelTask` was refused or failed. |
@@ -81,6 +100,71 @@ not the client's default.
 `detach()` stops following the child without cancelling it, and returns its
 id. Use it to hand the child over, for instance to a supervisor that records
 the id and `last_event_id()` durably and later calls `Delegation::reattach`.
+
+## Fan-out groups: `DelegationGroup`
+
+When an orchestrator fans work out to several children at once,
+`DelegationGroup` supervises the whole set with bounded concurrency (default
+`DEFAULT_GROUP_CONCURRENCY = 32`), deterministic outcome ordering, shared
+hierarchical leases, automatic sibling cancellation, and tracked drain on exit.
+
+Choose a `GroupPolicy` for when the group finishes:
+
+| Policy | Behaviour |
+|---|---|
+| `GroupPolicy::CollectAll` | Wait for every member to settle and return all outcomes. |
+| `GroupPolicy::FailFast` | Stop and cancel all remaining siblings on the first failure or start error. |
+| `GroupPolicy::Quorum { required }` | Succeed as soon as `required` members succeed (`Completed` or direct `Message`), cancelling remaining siblings immediately; also stops early if quorum becomes mathematically impossible. |
+| `GroupPolicy::FirstSuccess` | Stop and cancel remaining siblings as soon as any single member succeeds (equivalent to `Quorum { required: 1 }`). |
+
+```rust,no_run
+use std::sync::Arc;
+use std::time::Duration;
+use a2a_protocol_client::A2aClient;
+use a2a_protocol_client::delegation::{
+    DelegationGroup, DelegationSpec, GroupPolicy,
+};
+use a2a_protocol_types::{Message, MessageSendParams, Part};
+# async fn fan_out(
+#     workers: Vec<(String, Arc<A2aClient>)>,
+#     cancel: impl std::future::Future<Output = ()>,
+# ) {
+let specs = workers.into_iter().map(|(label, client)| {
+    let params = MessageSendParams::new(Message::user(
+        uuid::Uuid::new_v4().to_string(),
+        vec![Part::text("analyze shard")],
+    ));
+    DelegationSpec::new(label, client, params)
+});
+
+let outcome = DelegationGroup::new(GroupPolicy::Quorum { required: 2 })
+    .with_max_concurrency(16)
+    .with_lease_ttl(Duration::from_secs(30)) // shared hierarchical LeaseGroup
+    .add_all(specs)
+    .run(cancel)
+    .await;
+
+if outcome.is_ok() {
+    for (label, artifact) in outcome.artifacts() {
+        println!("{label}: artifact {}", artifact.id);
+    }
+}
+# }
+```
+
+`GroupOutcome` exposes `is_ok()`, `succeeded()`, `succeeded_count()`, `tasks()`,
+`artifacts()`, per-member `members` (each carrying `MemberResult::{Settled,
+StartFailed, Skipped}` in insertion order), and `drain_report`. Use
+`run_or_hand_off(cancel, hand_off)` when a supervisor should hand journaled
+members over cleanly on shutdown instead of cancelling them.
+
+For already-opened handles, build a group with
+`DelegationGroup::from_delegations(policy, members)`. On the SLIMRPC binding
+(`a2a-protocol-slimrpc`), `SlimRpcMulticast::delegate_group` (and
+`delegate_group_with_clients`) broadcasts a single `SendStreamingMessage` over
+a SLIM group channel and wraps every invited agent's demultiplexed stream in a
+`DelegationGroup` backed by per-member unicast clients for cancellation and
+renewals.
 
 ## A cut stream and a restarted parent
 
@@ -132,16 +216,18 @@ if let Some(id) = id {
 # }
 ```
 
-A child that settled in the meantime comes back already settled. A budget
-grant is not restored: the parent's meter died with the process, and the
-reservation stays spent. A lease is renewed again if `reattach_with` is given
-one (below).
+A child that settled in the meantime comes back already settled. By default a
+budget grant is not restored (`persist_budget` is `false`), because the
+parent's in-memory meter died with the process and the reservation stays spent;
+see [opt-in encrypted payload and budget persistence](#multi-replica-recovery-fenced-journals-and-supervisorrecovery)
+below to restore remaining child budget across restarts. A lease is renewed
+again if `reattach_with` is given one (below).
 
 ## Remembering children across restarts: the journal
 
 `reattach` needs the id and the position, and a supervisor that dies between
 sending the message and recording them has neither. A `DelegationJournal`
-(ADR 0030) is the record that outlives the process.
+([ADR 0030](../reference/adrs.md)) is the record that outlives the process.
 `Delegation::start_journaled` writes it before the message is sent, and sends
 nothing if the journal cannot store it; the child's id and position follow as
 events arrive, and the record is settled with the outcome however the
@@ -158,7 +244,7 @@ let journal: Arc<dyn DelegationJournal> = Arc::new(InMemoryDelegationJournal::ne
 // Start: the record is written before the message goes out.
 let params = MessageSendParams::new(Message::user("m-1", vec![Part::text("summarise")]));
 let child = Delegation::start_journaled(
-    Arc::clone(&client), params, Arc::clone(&journal), "orchestrator-1", "http://worker:8080",
+    Arc::clone(&client), params, Arc::clone(&journal), "orchestrator-1", "https://worker.example.com",
 ).await?;
 # drop(child);
 
@@ -179,9 +265,10 @@ for record in journal.open("orchestrator-1").await? {
             Err(e) => eprintln!("record {} stays open: {e}", record.id),
         }
     }
-    // A record with no task id died before the child was named. Send the
-    // same message (the journal keeps none) again under the record's key, to
-    // reach the child the first send created rather than start another:
+    // A record with no task id died before the child was named. Unless
+    // `with_persist_params(true)` was enabled for `SupervisorRecovery`, resend
+    // the original message under the record's idempotency key so the agent
+    // replays the existing task rather than starting another:
     //   Delegation::start_with(Arc::clone(&client), the_first_message,
     //       DelegationOptions::new().resending(Arc::clone(&journal), record))
 }
@@ -196,59 +283,129 @@ while let Some(done) = waiting.join_next().await {
 # }
 ```
 
-**Reattach all of them before waiting on any, and never return early while
-you hold handles.** A child's handle is what renews its lease
-(`DelegationOptions::with_lease`), so a child whose record has not been
-reattached yet has nothing renewing it, and a loop that waits for the first
-child to finish before it reattaches the second lets the second's lease lapse;
-the agent then stops it. Run against a PostgreSQL journal with fifty children
-on 15-second leases, that loop lost 49 or 50 of the 50 in each of three runs
-(`docs/audits/2026-11-01-triage/evidence/m-live-proof/`); with no lease it
-loses none, because nothing is expiring. The other half of the rule is the
-`match`. A handle that is dropped before its child settles cancels the child,
-so a `?` on a record that cannot be reattached cancels every child already
-reattached. In the live runs one record named a task the agent did not have,
-as the 27th of 51: the 26 children reattached before it were cancelled in each
-of three runs, and the other 24 were never reattached. Log it and go on, and
-the record stays open for the next pass.
+**When reattaching manually, reattach every open record before waiting on any,
+and never use `?` while holding live handles.** A child's handle is what drives
+its lease renewal (`DelegationOptions::with_lease`), so awaiting one child to
+completion before reattaching the rest lets the remaining children's leases
+lapse. Likewise, dropping an unsettled handle cancels its child, so an early
+return via `?` on one failed reattach cancels every child already reattached in
+the loop — log the error and continue so the record stays open for a later pass.
+Size your lease TTL comfortably above your supervisor's restart and failover
+window so reattached renewals reach workers before leases lapse.
 
-A reattach with a lease renews at once, but it helps only if it reaches the
-agent before the agent notices the lapse, so restart soon after a crash and
-make the lease long enough to cover a restart. With 15-second leases renewed
-every five seconds, a restart 9.5 seconds after the kill kept all 50 children
-in each of six runs; at 10.0, 10.3 and 10.6 seconds the runs kept 49 or 50, 49,
-and between 29 and 46; a restart at 12 seconds kept none in each of three runs.
-The loss grows over that range rather than stepping, and two runs at one delay
-can differ. (The agent in those runs kept its leases in memory; a shared lease
-store was not run.)
+For multi-replica deployments and large open sets, prefer
+[`SupervisorRecovery`](#multi-replica-recovery-fenced-journals-and-supervisorrecovery)
+and [`DelegationGroup::run_or_hand_off`](#fan-out-groups-delegationgroup),
+which claim open records in bounded pages, drive them concurrently without
+accidental drops, and fence ownership across replicas.
 
-A record holds ids, keys, positions and an outcome label: no message text and
-no credentials. A write that fails after the start is logged and does not stop
-the delegation, and neither does one that does not answer: each write is given
-five seconds, then dropped, and none is tried again for two, so a journal
-database that stops responding slows each delegation by that much and no more.
-(The record is written before the first send within the same five seconds;
-past it nothing is sent and the call returns a timeout.) The position can lag
-the stream by up to two seconds, so a reattach may replay a few events. Settled records stay until
-`purge_settled` removes them. `InMemoryDelegationJournal` serves one process; for a supervisor that must
-survive its own death use `PostgresDelegationJournal` (the server crate's
-`postgres` feature) when it runs as several replicas or moves between hosts,
-`SqliteDelegationJournal` (the `sqlite` feature) when it runs on one host with
-a file that outlives the process, or implement the trait over a store of your
-own. Both keep the table `a2a_delegations`, with the same columns.
+**By default**, a journal record stores only ids, keys, positions, and an
+outcome label — **no message text, no budget payload, and no credentials**
+(`persist_params = false`, `persist_budget = false`). Opt in to
+`with_persist_params(true)` and `with_persist_budget(true)` (ideally with an
+AEAD `JournalCipher`) when you want automated recovery to resend unnamed
+children and restore remaining budget across restarts.
+
+A journal write that fails after the start is logged and does not stop the
+delegation, and neither does one that stalls: each write is given five seconds,
+then dropped, and none is tried again for two, so a slow journal database
+bounds its impact per delegation. (The initial record written before sending
+shares that five-second timeout; past it, nothing is sent and the call returns
+a timeout.) The stored position can lag the stream by up to two seconds, so a
+reattach may replay a few events. Settled records stay until `purge_settled`
+removes them.
+
+`InMemoryDelegationJournal` serves one process. For durable recovery across
+restarts use `PostgresDelegationJournal` (the server crate's `postgres`
+feature) across multiple replicas, `SqliteDelegationJournal` (the `sqlite`
+feature) on a single host, or implement `DelegationJournal` over your own
+store. Both SQL stores use the `a2a_delegations` table with the same schema,
+including the fencing and optional persistence columns (`group_id`,
+`holder_id`, `lease_until_ms`, `fence_epoch`, `params_blob`, `budget_blob`).
+
+### Multi-replica recovery: fenced journals and `SupervisorRecovery`
+
+When several supervisor replicas share a `PostgresDelegationJournal` (or any
+fenced journal), unfenced `open()` risks two replicas adopting the same child
+at once. Fenced ownership eliminates split-brain:
+
+- **Fenced leases and epochs:** Start delegations with
+  `DelegationOptions::with_fenced_journal(journal, owner, agent, holder_id,
+  lease_ttl)` (or reattach/resend with `with_fenced_journal_record` /
+  `resending_fenced`). Each record carries `(holder_id, lease_until_ms,
+  fence_epoch)`, and the active handle renews its journal lease automatically
+  every third of `lease_ttl`. If a replica pauses past its lease and a newer
+  replica claims the record via paginated `DelegationJournal::claim_open`
+  (bumping `fence_epoch`), the stale handle detects fencing and exits
+  `wait_or_hand_off` with `Outcome::HandedOff` without cancelling the child.
+- **Encrypted payload & budget snapshots:** Enable
+  `DelegationOptions::with_persist_params(true)` and
+  `DelegationOptions::with_persist_budget(true)` alongside
+  `with_journal_cipher(Aes256GcmJournalCipher::new("v1", key)?.into_arc())`
+  (AES-256-GCM bound to `(record_id, owner, tenant, field)`, with key rotation
+  via `.with_key(old_id, old_key)?`, available whenever `ring` is compiled in
+  via default features `tls-rustls` or `webhook`).
+- **Automated recovery driver (`SupervisorRecovery`):** Claims unclaimed or
+  expired open records in bounded pages (`claim_open`), resends unnamed
+  records from `params_blob` (or a fallback `ParamsProvider`), reattaches
+  running records with restored budget snapshots, fetches terminal tasks to
+  settle records that finished during downtime, and hands off cleanly when the
+  recovering replica shuts down:
+
+```rust,no_run
+use std::sync::Arc;
+use std::time::Duration;
+use a2a_protocol_client::ClientBuilder;
+use a2a_protocol_client::delegation::{
+    Aes256GcmJournalCipher, ClientResolver, FnClientResolver,
+    SupervisorRecovery, SupervisorRecoveryConfig,
+};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, JournalCipher};
+# async fn recover(
+#     journal: Arc<dyn DelegationJournal>,
+#     key: [u8; 32],
+#     shutdown: impl std::future::Future<Output = ()> + Send,
+# ) -> Result<(), Box<dyn std::error::Error>> {
+let cipher: Arc<dyn JournalCipher> = Aes256GcmJournalCipher::new("v1", key)?.into_arc();
+let resolver: Arc<dyn ClientResolver> = Arc::new(FnClientResolver::new(|agent, _tenant| {
+    Ok(Arc::new(ClientBuilder::new(agent).build()?))
+}));
+
+let config = SupervisorRecoveryConfig::new()
+    .with_claim_lease_ttl(Duration::from_secs(30)) // default: 30s
+    .with_child_lease_ttl(Duration::from_secs(60)) // shared LeaseGroup by default
+    .with_batch_size(32)                           // default: 32 per claim_open page
+    .with_max_concurrency(32)                      // default: 32 concurrent children
+    .with_cipher(cipher);
+
+let recovery = SupervisorRecovery::new(journal, "orchestrator-1", "replica-b", resolver)
+    .with_config(config);
+
+// Run continuously until graceful shutdown (or call `recover_once(shutdown)` for one pass):
+recovery
+    .run(shutdown, |recovered| {
+        println!("record {}: {:?}", recovered.record.id, recovered.result);
+    })
+    .await?;
+# Ok(())
+# }
+```
 
 ### When the child's server hands its turn back
 
 A worker whose executor opts in (`AgentExecutor::resumes_after_hand_off`, on
 a store with turn claims) does not fail a long turn when it is redeployed: it
 leaves the task `working`, marked `a2a-rust.com/hand-off`, and the turn runs
-again when its caller sends it again (ADR 0054). A `Delegation` does that by
-itself: it sends the message it started the child with again, with a new
-message id, to the same task, and follows the new stream, at most three times
+again when its caller sends it again ([ADR 0054](../reference/adrs.md)). A
+`Delegation` does that automatically: it resends the original message with a
+new message id to the same task and follows the new stream, at most three times
 per child by default, after 1, 2 and 4 seconds. Set the bound with
 `DelegationOptions::with_hand_off(HandOffPolicy::new(..))`, or opt out with
-`HandOffPolicy::never()`. A handle that reattached after a restart has no
-message to send (the journal keeps none) and treats the mark as a lost stream.
+`HandOffPolicy::never()`. A handle that reattached after a restart without
+persisted params (`persist_params = false`, the default) has no message to
+resend and treats the hand-off mark as a lost stream; enabling
+`with_persist_params(true)` lets `SupervisorRecovery` restore the message for
+continuation.
 
 ### Shutting down on purpose: hand the children over
 
@@ -268,22 +425,30 @@ use a2a_protocol_client::delegation::{Delegation, Outcome};
 let done = child.wait_or_hand_off(cancelled, shutting_down).await;
 if matches!(done.outcome, Outcome::HandedOff) {
     // The child still runs and its record is still open: the next supervisor
-    // finds it with `journal.open(owner)` and follows it with `reattach_with`.
+    // finds it with `journal.open(owner)` / `SupervisorRecovery` and reattaches.
 }
 # }
 ```
 
 When the hand-off future fires first and the delegation has a journal record,
-the child is left running, the record is left open, and the outcome is
-`Outcome::HandedOff`. Without a record nothing could find the child again, so
-the hand-off cancels it as `wait` would. A cancel that is not a hand-off
-still cancels and settles the record. `wait` is `wait_or_hand_off` with a
-future that never fires.
+the child is left running, progress is persisted, any fenced claim is released,
+and the outcome is `Outcome::HandedOff`. Without a record nothing could find
+the child again, so the hand-off cancels it as `wait` would. A cancel that is
+not a hand-off still cancels and settles the record. `wait` is
+`wait_or_hand_off` with a future that never fires.
 
 ### One value for what a delegation is given
 
-A journal, a lease, a budget and a resume policy each had a constructor, and
-no two of them could be asked for together. `DelegationOptions` holds them:
+`DelegationOptions` composes every per-child capability in one value:
+standalone or hierarchical leases (`with_lease`, `with_lease_group`,
+`with_renewal_wheel`), budgets (`with_budget`), plain or fenced journals
+(`with_journal`, `with_fenced_journal`, `with_journal_record`,
+`with_fenced_journal_record`, `resending`, `resending_fenced`,
+`with_journal_group_id`), optional encrypted snapshots (`with_persist_params`,
+`with_persist_budget`, `with_journal_cipher`), job ancestry (`with_lineage`,
+[ADR 0034](../reference/adrs.md)), bounded drop cancellation
+(`with_cancellation_drain`), and stream resume / hand-off policies
+(`with_resume`, `with_id_wait`, `with_hand_off`):
 
 ```rust,no_run
 use std::sync::Arc;
@@ -300,7 +465,7 @@ let child = Delegation::start_with(
     client,
     params,
     DelegationOptions::new()
-        .with_journal(journal, "orchestrator-1", "http://worker:8080")
+        .with_journal(journal, "orchestrator-1", "https://worker.example.com")
         .with_lease(Duration::from_secs(60)),
 )
 .await?;
@@ -310,22 +475,28 @@ let child = Delegation::start_with(
 ```
 
 `start_with` and `reattach_with` take the same value; `start_leased`,
-`start_budgeted` and `start_journaled` call it. A reattach cannot restore a
-budget grant and cannot write a new record, and says so with a configuration
-error before anything is sent. A supervisor that restarts must give
-`reattach_with` the lease (`.with_lease(ttl)`) of a child it started with one:
-renewal restarts from the moment the handle exists, and the lease the child
-was granted lapses after its time to live without it.
+`start_budgeted` and `start_journaled` call it. A manual `reattach_with` cannot
+write a new record or restore a live in-memory `ChildGrant` (use
+`SupervisorRecovery` with `with_persist_budget(true)` to restore persisted
+budget snapshots across restarts), and returns `ClientError::Config` before
+sending anything if given start-only options. A supervisor that restarts must
+give `reattach_with` the lease (`.with_lease(ttl)` or `.with_lease_group(..)`)
+of a child it started with one: renewal restarts from the moment the handle
+exists, and the lease lapses after its TTL without it.
 
 ## A crashed parent: leases
 
 The handle dies with its process, so on its own it cannot cancel the child
 of a parent that crashed, hung or was partitioned away. A lease can
-(ADR 0020): `Delegation::start_leased` grants the child a time to live and
-renews it every third of that while the handle lives. An agent built with
-`RequestHandlerBuilder::with_lease_store` stops a child whose lease lapses,
-so a parent that goes quiet leaves a child that stops within about one
-time to live.
+([ADR 0020](../reference/adrs.md)): `Delegation::start_leased` grants the child
+a time to live and renews it on a jittered `RenewalWheel` every third of its
+TTL (`±15%` jitter, with immediate/reattached renewals staggered across
+`0..=min(ttl / 10, 500 ms)` to prevent post-restart thundering herds). Renewals
+stop immediately on permanent errors (`401`, `403`, `404`, `410`,
+`AuthRequired`, `HALTED`, `TaskNotFound`, `UnsupportedOperation`) instead of
+retrying indefinitely. An agent built with
+`RequestHandlerBuilder::with_lease_store` stops a child whose lease lapses, so
+a parent that goes quiet leaves a child that stops within about one TTL.
 
 ```rust,no_run
 use std::sync::Arc;
@@ -333,10 +504,64 @@ use std::time::Duration;
 use a2a_protocol_client::{ClientBuilder, delegation::Delegation};
 use a2a_protocol_types::{Message, MessageSendParams, Part};
 # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-let worker = Arc::new(ClientBuilder::new("http://worker:8080").build()?);
+let worker = Arc::new(ClientBuilder::new("https://worker.example.com").build()?);
 let params = MessageSendParams::new(Message::user("m-1", vec![Part::text("summarise")]));
 let child = Delegation::start_leased(worker, params, Duration::from_secs(30)).await?;
 # let _ = child;
+# Ok(())
+# }
+```
+
+### Scaling leases: `LeaseGroup`, `RenewalWheel`, and server `LeaseWatch`
+
+Independent per-child heartbeats scale poorly when a supervisor fans out to
+thousands of children. Three mechanisms keep renewal overhead flat on both
+sides:
+
+- **Hierarchical `LeaseGroup` (client + server):** Create one shared
+  `LeaseGroup::new(ttl).into_arc()` and pass it to
+  `DelegationOptions::with_lease_group` (or set `.with_lease_ttl(ttl)` on a
+  `DelegationGroup`). Every child carries a `LeaseGroupGrant` referencing the
+  group id (`LEASE_GROUP_EXTENSION_URI`), while the client sends **one**
+  periodic `A2aClient::renew_lease_group` heartbeat per `(worker, tenant)`
+  target — O(1) heartbeats whether the group holds 10 or 10,000 children.
+  Dropping the last `Arc<LeaseGroup>` stops group heartbeats so every member
+  expires within `ttl`.
+- **Shared `RenewalWheel` (client):** Pass a shared `Arc<RenewalWheel>` via
+  `DelegationOptions::with_renewal_wheel` or `LeaseGroup::with_wheel` to
+  multiplex all renewals onto a single background deadline-wheel task with
+  bounded in-flight RPC concurrency (`DEFAULT_WHEEL_CONCURRENCY = 64`), `±15%`
+  jitter, and restart stagger.
+- **Deadline-wheel `LeaseWatch` (server):** On the agent side, `LeaseWatch`
+  schedules each watched task and lease group in a min-heap ordered by its own
+  `check_interval(ttl)`, polling only due entries via `LeaseStore::lapsed_many`
+  and `LeaseStore::group_lapsed_many` (avoiding full-set scans when short and
+  long leases coexist) and batching turn-end cleanup through
+  `LeaseStore::release_fenced_many`.
+
+```rust,no_run
+use std::sync::Arc;
+use std::time::Duration;
+use a2a_protocol_client::{
+    A2aClient,
+    delegation::{Delegation, DelegationOptions, LeaseGroup, RenewalWheel},
+};
+use a2a_protocol_types::MessageSendParams;
+# async fn start_many(worker: Arc<A2aClient>, batch: Vec<MessageSendParams>) -> Result<(), Box<dyn std::error::Error>> {
+let wheel = Arc::new(RenewalWheel::new());
+let lease_group = LeaseGroup::new(Duration::from_secs(30))
+    .with_wheel(Arc::clone(&wheel))
+    .into_arc();
+
+for params in batch {
+    let _child = Delegation::start_with(
+        Arc::clone(&worker),
+        params,
+        DelegationOptions::new().with_lease_group(Arc::clone(&lease_group)),
+    )
+    .await?;
+}
+// All children on `worker` share a single periodic `renew_lease_group` heartbeat.
 # Ok(())
 # }
 ```
@@ -368,14 +593,20 @@ let handler = RequestHandlerBuilder::new(MyAgent)
 # }
 ```
 
-A renewal is a `GetTask` that activates the lease extension
-(`A2aClient::renew_lease`); a plain read renews nothing. Over WebSocket
-the extension header is sent only with the upgrade, so ask for the
-extension when connecting. An agent that grants no leases ignores the
-grant. One that does refuses a time to live under 1 second, or over its
-`with_max_lease_ttl` (an hour by default), with `InvalidParams`, and starts no
-child. `detach()` stops the renewals too: a detached leased child stops
-once its lease lapses.
+On the wire, standalone delegations renew via `A2aClient::renew_lease_status`,
+which sends `GetTask` activating `LEASE_EXTENSION_URI` and
+`LEASE_RENEWAL_ONLY_URI` ([ADR 0044](../reference/adrs.md)) so the server
+returns only the task's id, context, and status without history, artifacts, or
+metadata. Hierarchical `LeaseGroup` heartbeats call
+`A2aClient::renew_lease_group` (adding `LEASE_GROUP_EXTENSION_URI`). Callers
+who want the full task snapshot during manual renewal can still use
+`A2aClient::renew_lease`; a plain `get_task` renews nothing. Over WebSocket
+the extension header is sent only with the upgrade, so ask for the lease
+extensions when connecting (`WebSocketTransportConfig::with_extensions`). An
+agent that grants no leases ignores the grant. One that does refuses a TTL
+under 1 second, or over its `with_max_lease_ttl` (an hour by default), with
+`InvalidParams`, and starts no child. `detach()` stops standalone renewals too:
+a detached leased child stops once its lease lapses.
 
 A child parked at `input-required` or `auth-required` has no running turn
 to stop. On an agent with turn claims (the SQL task stores' own, or
@@ -383,14 +614,13 @@ to stop. On an agent with turn claims (the SQL task stores' own, or
 at its next look (one claim time to live, 15 seconds by default), with the
 cause `lease-lapsed`, through the executor's `cancel` hook. A renewal that
 reaches the agent before the reaper commits to the cancel keeps the child; one
-that arrives after is refused, so `renew_lease` does not report a lease the
+that arrives after is refused, so renewal does not report a lease the
 child no longer has. The SDK does not promise the hook runs once: if the
 replica ending the child dies, or loses the task's claim, while the hook runs,
 another replica runs it again, so make it idempotent, as a repeated
 `CancelTask` already requires. Without turn claims a parked child waits for
 its parent, a `CancelTask`, or a retention policy's `parked_max_age`
-([ADR 0020](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0020-delegation-lease.md),
-amendments of 2026-11-26 and 2026-11-27).
+([ADR 0020](../reference/adrs.md)).
 
 Whose clock decides: `PostgresLeaseStore` takes a lease's deadline from the
 database's `now()` for the grant and for every renewal, and asks the database
@@ -403,7 +633,7 @@ one that does not is judged on the owning replica's clock, as before.
 ## A parent's budget: deadlines and meters
 
 A child can also outlive its parent's *deadline*, or spend more than the
-parent had. A budget prevents both (ADR 0023). Every agent built on this SDK
+parent had. A budget prevents both ([ADR 0023](../reference/adrs.md)). Every agent built on this SDK
 holds a turn to the deadline its caller sent, and a turn the deadline stops
 ends `failed`, classed `budget-exhausted`. Inside an executor,
 `ctx.budget()` is `Some` when the caller's message carried a budget and `None`
@@ -460,24 +690,64 @@ The SDK's tool loop charges each model reply's reported token usage to the
 
 A child that is running can be told something without being cancelled: the
 agent must take steering ([Steering a Running Task](../building-agents/steering.md),
-ADR 0036; its card declares `https://a2a-rust.com/extensions/steering/v1`).
-`Delegation::steer(message)` sends the message to the child's task, once an
-event has named it; `Delegation::steer_handle()` gives an owned handle for
-steering from another task while the delegation is awaited; and
-`steer_all(&children, || message)` sends one to each of several children at
-once and returns what became of each, in order, none stopping another. The
-reply is `Steering::Delivered` (and where: `Inbox`, `HandedOff` or
-`Replayed`), or `Steering::NotSteered` when the child was not running and the
-message was handled as any other. It never says the child acted on it.
+[ADR 0036](../reference/adrs.md); its card declares
+`https://a2a-rust.com/extensions/steering/v1`). `Delegation::steer(message)`
+sends the message to the child's task, once an event has named it;
+`Delegation::steer_handle()` gives an owned handle for steering from another
+task while the delegation is awaited; and `steer_all(&children, || message)`
+sends one to each of several children at once and returns what became of each,
+in order, none stopping another. The reply is `Steering::Delivered` (and where:
+`Inbox`, `HandedOff` or `Replayed`), or `Steering::NotSteered` when the child
+was not running and the message was handled as any other. It never says the
+child acted on it.
+
+## Graceful shutdown and drop cancellation: `CancellationDrain`
+
+Dropping an unsettled `Delegation` handle (for example when a request future is
+aborted or returns early) does **not** fire an untracked, unbounded burst of
+detached tasks. Instead, drop-triggered `CancelTask` RPCs route through a
+bounded, awaitable `CancellationDrain` (the process-wide
+`CancellationDrain::default_shared()` by default, or an explicit drain passed
+via `DelegationOptions::with_cancellation_drain` /
+`DelegationGroup::with_cancellation_drain`):
+
+- **Bounded concurrency:** at most `DEFAULT_DRAIN_CONCURRENCY` (**64**)
+  concurrent `CancelTask` RPCs per drain (`CancellationDrain::new(max)`).
+- **Bounded queue:** at most `DEFAULT_DRAIN_QUEUE_CAP` (**4,096**) queued
+  cancellations before shedding overflow (`CancellationDrain::with_limits`).
+- **Awaitable shutdown flush:** call `drain.drain(timeout).await` during
+  graceful shutdown to wait for in-flight cancels and inspect `DrainReport`
+  (`completed`, `remaining`, `overflowed`, `dropped_without_runtime`, and
+  `is_drained()`):
+
+```rust,no_run
+use std::time::Duration;
+use a2a_protocol_client::delegation::{CancellationDrain, DelegationOptions};
+# async fn shutdown_example() {
+let drain = CancellationDrain::new(64);
+let _opts = DelegationOptions::new().with_cancellation_drain(drain.clone());
+
+// During shutdown, wait up to 10 s for any drop-triggered cancels to land:
+let report = drain.drain(Duration::from_secs(10)).await;
+if !report.is_drained() || report.overflowed > 0 || report.dropped_without_runtime > 0 {
+    eprintln!("incomplete cancellation drain: {report:?}");
+}
+# }
+```
+
+`DelegationGroup::run` automatically awaits its drain (up to
+`with_drain_timeout`, 10 s by default) before returning `GroupOutcome`.
 
 ## What it does not cover
 
 - **An agent that does not implement the budget.** It ignores the budget
   and reports no spend, so its child is bounded only by its own limits,
   and the parent is charged the whole reservation.
-- **A drop outside a Tokio runtime.** A drop-time cancel is sent from a
-  task spawned on the current runtime. Without a runtime nothing is sent; the
-  drop is logged when the `tracing` feature is on.
+- **A drop outside a Tokio runtime.** `CancellationDrain` schedules drop-time
+  cancels on the active Tokio runtime. If a handle is dropped outside a
+  runtime, no `CancelTask` is sent; the drop increments
+  `DrainReport::dropped_without_runtime` and logs a warning when the `tracing`
+  feature is on.
 - **A child that stays silent.** A child the agent created but never
   announced cannot be cancelled by id. The handle waits up to the id wait
   for its first event, then reports `Unreachable`.

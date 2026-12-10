@@ -98,8 +98,11 @@ There are four remedies. Use whichever your deployment allows:
    - It needs a card that declares streaming. A client built for a bare
      endpoint has none to read and sends as it always did; so does a send
      with `return_immediately`.
-   - Three wire calls instead of one. An interceptor, a span or a metric
-     sees `SendStreamingMessage` and `GetTask`, not `SendMessage`.
+   - Two wire calls instead of one in the common case (`SendStreamingMessage`
+     plus `GetTask`), or just one if the agent answers with a direct `Message`
+     (plus bounded `GetTask` retries — up to 8 attempts over ~3.2 s — if the
+     task store briefly lags behind the stream). An interceptor, a span, or a
+     metric sees `SendStreamingMessage` and `GetTask`, not `SendMessage`.
    - `with_send_timeout` still bounds the whole send. A stream cut before the
      task settles ends the send with the stream's error, as a cut blocking
      send does; the task goes on, and
@@ -136,9 +139,27 @@ none of this.
 
 Recycling spreads connections over time, not calls at a given moment. A
 client that knows the replicas can spread its own calls
-(`ClientBuilder::with_balancing`, ADR 0050). Each call goes to the endpoint
-with the fewest calls in flight (a stream counts until it is dropped), a tie
-to the one chosen longest ago, so calls one after another go round the set.
+(`ClientBuilder::with_balancing`, [ADR 0050](../reference/adrs.md)).
+
+`BalancedTransport` chooses replicas in two modes, upgrading automatically when
+backends report load:
+
+- **Fewest in flight (default):** When no replica has reported server load,
+  each call goes to the endpoint with the fewest calls in flight (a stream
+  counts until it is dropped), breaking ties by choosing the endpoint picked
+  longest ago so sequential calls rotate cleanly around the set.
+- **ORCA P2C EWMA load-aware routing (automatic):** As soon as any replica
+  emits an ORCA `endpoint-load-metrics` response header (for example
+  `TEXT application_utilization=0.250, named_metrics.running=3,
+  named_metrics.queued=0` — see `a2a_protocol_client::balance::{LOAD_HEADER,
+  DEFAULT_EWMA_DECAY, EndpointLoad, parse_load_header}`), routing automatically
+  switches to Power-of-Two-Choices (P2C) EWMA selection. On each call it draws
+  two eligible candidates and picks the one with the lower composite cost
+  `(ewma + 0.05) * (1 + in_flight)`. Each replica's EWMA tracks reported
+  utilization with a 10 s decay constant (`DEFAULT_EWMA_DECAY`), and unobserved
+  hot replicas cool back toward zero over a 30 s staleness window so recovered
+  pods smoothly re-enter rotation.
+
 The endpoints come from an `EndpointSource`:
 
 | Source | Endpoints |
@@ -184,11 +205,13 @@ is a circuit breaker: with every endpoint out, calls fail at once with
 
 **Hedging** is off unless asked for (`Hedge::after(delay)`). A unary call
 with no answer after `delay` is sent to a second endpoint too, and the first
-answer that is not an error is returned. Only idempotent methods are hedged
-(`GetTask`, `ListTasks`, `CancelTask`, `GetExtendedAgentCard`, the
-push-config reads and delete) and a `SendMessage` carrying an idempotency key
-to a peer known to honour it; a send without a key never is, nor a stream.
-Copies are paid from a budget, by default 5% of calls.
+answer that is not an error is returned. Bundled transports borrow request
+parameters rather than cloning them eagerly, so normal calls pay zero parameter
+clones and a second copy is only ever dispatched when `delay` actually elapses.
+Only idempotent methods are hedged (`GetTask`, `ListTasks`, `CancelTask`,
+`GetExtendedAgentCard`, the push-config reads and delete) and a `SendMessage`
+carrying an idempotency key to a peer known to honour it; a send without a key
+never is, nor a stream. Copies are paid from a budget, by default 5% of calls.
 
 Balancing applies to the HTTP bindings (JSON-RPC, HTTP+JSON); `build_grpc` and
 a custom transport refuse it. With an [`HttpPool`](./builder/pool.md), the
@@ -207,6 +230,6 @@ for a blocking send behind a layer-7 balancer; remedies 1 to 4 above are.
 
 A client sends HTTP/2 PINGs only when asked:
 [`HttpPool`](./builder/pool.md) for the HTTP bindings,
-[`with_grpc_keep_alive`](./builder/grpc.md) for gRPC. A server that limits
+[`with_grpc_keep_alive`](./builder/grpc.md#keep-alive) for gRPC. A server that limits
 PINGs closes a connection that sends them too often; grpc-go's default is to
 allow one every five minutes.

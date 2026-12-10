@@ -36,11 +36,14 @@ The built-in `HttpPushSender` includes:
 - **SSRF protection** — Rejects private/loopback IPs at config creation and delivery time (defense-in-depth), including IPv4-in-IPv6 smuggling, and pins the validated IP against DNS rebinding
 - **Header injection prevention** — Validates credentials for `\r`/`\n` characters
 - **Timeouts** — Each push delivery HTTP request is capped at 10 seconds, and a whole delivery, retries included, at 30 (`HandlerLimits::push_delivery_timeout`), inside the 10-30 seconds spec §4.3.3 recommends
-- **HTTPS only, if you ask** — `HttpPushSender::new().https_only()`, handed to `with_push_sender`, refuses an `http://` webhook when the config is created and again at delivery. `with_allowed_hosts([...])` limits delivery to the hosts you name
+- **HTTPS enforcement** — `HttpPushSender::with_tls_config(...)` defaults to `https_only = true` (fail-closed; chain `.allow_http()` only to opt in to plaintext). `HttpPushSender::new()` still allows `http://` unless you chain `.https_only()`, which refuses `http://` webhooks at registration and again at delivery. `with_allowed_hosts([...])` limits delivery to the exact hosts you name.
+- **Corporate egress proxies** — Outbound proxy handling via `ProxyConnector` fails closed on unsupported proxy schemes (`https://`, `socks5://`, etc.) by default so misconfigured proxies are never silently bypassed. When an egress proxy resolves external DNS itself, chain `HttpPushSender::with_proxy_resolved_names()` while enforcing private-IP blocks at the proxy (see [Proxies, Certificates and DNS](./proxies-and-tls.md#outbound-http-proxies)).
+- **Poison-pill quarantine** — Persistent push outboxes (`SqlitePushOutbox`, `PostgresPushOutbox`) mark permanently undecodable or undecryptable webhook rows dead-lettered (`outcome="dead_lettered"`) rather than wedging FIFO delivery for subsequent events.
 
-> **Transport note:** with the `tls-rustls` feature (enabled by default when
-> using `a2a-protocol-sdk`) the bundled `HttpPushSender` delivers to both
-> `http://` and `https://` webhooks. Without the feature it is plaintext-only
+> **Transport note:** with the `tls-rustls` feature (enabled by default in both
+> `a2a-protocol-sdk` and `a2a-protocol-server`) the bundled `HttpPushSender`
+> delivers to `https://` webhooks out of the box (and `http://` when allowed).
+> When `default-features = false` turns `tls-rustls` off, it is plaintext-only
 > and rejects an `https://` webhook with a clear error; supply a TLS-capable
 > `PushSender` implementation via `with_push_sender` in that configuration —
 > `PushSender` is a public, pluggable trait and the SSRF validation is public

@@ -118,11 +118,16 @@ async fn test_end_to_end() {
 # fn main() {}
 ```
 
-With the server crate's `conformance` feature (a dev-dependency),
-`serve_on_loopback` does the binding, the card and the spawn: it binds
-`127.0.0.1:0`, builds the card from the address bound, serves JSON-RPC and
-HTTP+JSON, and stops the server when its guard is dropped. The client stays
-yours:
+With the `conformance` dev-dependency feature—available on either
+`a2a-protocol-server` (`a2a_protocol_server::conformance::serve_on_loopback`)
+or the umbrella `a2a-protocol-sdk`
+(`a2a_protocol_sdk::server::conformance::serve_on_loopback`)—`serve_on_loopback`
+does the binding, the card, and the spawn: it binds `127.0.0.1:0`, builds the
+card from the address bound, serves JSON-RPC and HTTP+JSON, and stops the
+server when its guard is dropped. Use `ClientBuilder::connect(agent.url())` to
+exercise agent-card discovery (automatic binding selection, capability checks,
+security preflight, and idempotency-key detection) or `ClientBuilder::new(agent.url())`
+to target the endpoint directly:
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
@@ -141,7 +146,8 @@ async fn test_end_to_end_on_loopback() {
     })
     .await
     .unwrap();
-    let client = ClientBuilder::new(agent.url()).build().unwrap();
+    // Discover the agent card and configure the client from it:
+    let client = ClientBuilder::connect(agent.url()).await.unwrap().build().unwrap();
     let response = client
         .send_message(MessageSendParams::new(Message::user_text("m", "10 + 20")))
         .await
@@ -184,6 +190,45 @@ async fn run_test_suite(client: &A2aClient) {
 }
 # fn main() {}
 ```
+
+The same suite can also target WebSocket and gRPC integration listeners by
+passing a `WebSocketDispatcher` (or `CombinedDispatcher::with_websocket`) with
+a `websocket`-enabled client (`with_protocol_binding("WEBSOCKET")`, see
+[WebSocket: TLS and limits](../../building-agents/dispatchers/websocket.md)),
+or a `GrpcDispatcher::serve_with_shutdown` listener with a `grpc`-enabled
+client (`ClientBuilder::build_grpc`, see
+[gRPC dispatcher](../../building-agents/dispatchers/grpc.md)).
+
+## Testing client resilience with `ScriptedPeer`
+
+A well-behaved test server never stalls mid-stream, drops a TCP socket before
+the terminal event, or sends a malformed frame. To test retry policies,
+timeouts, auth failure handling, and stream recovery deterministically on
+loopback, enable the `testing` feature as a dev-dependency on
+`a2a-protocol-client` or `a2a-protocol-sdk`:
+
+```toml
+[dev-dependencies]
+a2a-protocol-sdk = { version = "0.17", features = ["testing"] }
+```
+
+`a2a_protocol_client::testing::ScriptedPeer` (re-exported at
+`a2a_protocol_sdk::client::testing::ScriptedPeer`) binds an ephemeral loopback
+port speaking `Binding::JsonRpc`, `Binding::Rest`, `Binding::WebSocket`
+(feature `websocket`), or `Binding::Grpc` (feature `grpc`) and applies a
+deterministic fault script to every call (`ScriptedPeer::new().<script>().on(binding).start().await?`):
+
+| Script | Streaming calls | Unary calls |
+|---|---|---|
+| `stall_after(n)` | Emits `n` `Working` events, then stalls with the connection open | Holds the connection open with no reply |
+| `cut_off_after(n)` | Emits `n` `Working` events, then drops the socket/stream | Drops the connection |
+| `misframe_after(n)` | Emits `n` `Working` events, then a frame that fails to parse | Sends an unparseable response body |
+| `unauthorized()` | Refuses with HTTP `401`, gRPC `UNAUTHENTICATED`, or WebSocket `401` | Refuses with the same auth error |
+
+Point your client or delegation orchestrator at `peer.url()` and assert that
+its retry, timeout, or fallback logic behaves as expected without relying on
+sleep-based network timing hacks. (See `crates/a2a-protocol-client/tests/scripted_peer_tests.rs`
+for complete multi-binding examples.)
 
 ## Testing streaming
 

@@ -12,8 +12,15 @@ chapter covers what proves where content came from:
   including the machine-readable "AI-generated" marker that EU AI Act
   Article 50(2) asks for.
 
-Signing, verifying and key sets need the `signing` feature; marking content
-(`mark_ai_generated`) does not.
+Enabling the `signing` feature on `a2a-protocol-sdk` enables signing,
+verification and key sets across every crate. If you depend on individual
+crates directly, enable `signing` on the crates you call: `a2a-protocol-types`
+(agent card signing/verification and `Jwks`), `a2a-protocol-extensions`
+(`ContentSigner`, `sign_content`, `verify_content`), `a2a-protocol-client`
+(card and content verification), and/or `a2a-protocol-server`
+(`with_content_signer`, `with_content_keys`). Marking and reading provenance
+without signatures (`mark_ai_generated` and `provenance_of` in
+`a2a-protocol-extensions`) needs no feature.
 
 ## Verifying an agent card
 
@@ -103,10 +110,26 @@ break §8.4.2, refused `None` from 0.15.0 and was removed in 0.16.0: call
 still chooses which key sets to trust; this SDK's verification never
 follows a card's `jku`.
 
+The `a2a` CLI also provides offline commands for signing and gating on cards
+in CI or release scripts without writing Rust:
+
+```sh
+# Append a signature to a card JSON file and print the signed card
+a2a card sign agent-card.json --key card-ed25519.der --alg eddsa --kid agent-2026-10
+
+# Verify a card (file or agent URL) against a trusted JWK Set (file or https:// URL);
+# prints JSON and exits 1 unless at least one signature verifies
+a2a card verify https://agent.example.com --jwks https://keys.example.com/a2a/jwks.json
+```
+
 A card you hand to `RequestHandlerBuilder` must already declare the
-extensions the builder would add (the failure and budget extensions always;
-idempotency, lease and approval when the handler uses them): `build()`
-refuses a signed card it would have to edit. Declare them, then sign
+extensions the builder would add — always `failure` (`FAILURE_EXTENSION_URI`),
+`budget` (`BUDGET_EXTENSION_URI`) and `lineage` (`LINEAGE_EXTENSION_URI`),
+plus conditionally `idempotency` (when the task store supports it), `lease`
+(when a lease store is set), `lease-group` (`LEASE_GROUP_EXTENSION_URI`, when
+the lease store supports lease groups), `approval` (when an approval gate is
+set) and `steering` (`STEERING_EXTENSION_URI`, when steering is enabled):
+`build()` refuses a signed card it would have to edit. Declare them, then sign
 ([Security](./security.md#agent-card-signing-and-the-part-people-miss)).
 
 ## Marking and signing content
@@ -173,7 +196,10 @@ let handler = RequestHandlerBuilder::new(Agent)
 ```
 
 An executor's event whose provenance value is malformed is refused when it is
-written, so a stored task can always be signed when it is read.
+written, so a stored task can always be signed when it is read. When you apply
+`Profile::Production`, `RequestHandlerBuilder::build()` requires
+`with_content_signer` and refuses to start without it (directing you to enable
+the `signing` feature if compiled without it).
 
 ### Verifying what arrives
 

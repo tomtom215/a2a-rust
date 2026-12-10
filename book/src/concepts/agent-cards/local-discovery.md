@@ -57,8 +57,9 @@ what is announced, with each card's name and skills.
 mDNS has no authentication: anything on the link can announce any name, or
 withdraw one. An announcement says where a card claims to be. When what you
 find decides what an agent may do, require its card to be signed by a key you
-trust: `CardFetchOptions::with_signature_keys` (feature `signing`), passed to
-`fetch_card`. Card URLs leave out IPv6 link-local addresses, and loopback
+trust: `CardFetchOptions::with_signature_keys` (enable the `signing` feature on
+`a2a-protocol-client` or `a2a-protocol-sdk` — `a2a-protocol-discovery` itself
+defines only `tls-rustls`), passed to `fetch_card`. Card URLs leave out IPv6 link-local addresses, and loopback
 ones unless loopback is all an agent was heard at: loopback names the browsing
 host itself, so it is used only for an agent heard over loopback, on this
 host.

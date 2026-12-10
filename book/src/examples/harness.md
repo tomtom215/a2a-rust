@@ -4,8 +4,9 @@
 # Example Harness and Go Interop
 
 `examples/harness` is not an agent. It is `a2a-example-harness`, the small
-library that six of the examples use to prove a claim they all make: *every
-A2A method works over every binding this agent serves*. It also builds one
+library that six of the examples use to prove a claim they all make — *every
+A2A method works over every binding this agent serves* — and that seven
+examples share for common card-URL and telemetry wiring. It also builds one
 binary, `go_sdk_interop`, which points this SDK's client at an agent built on
 the official Go SDK. Read this page when an example prints a coverage matrix
 and you want to know what the numbers mean, or when you want to run the Go
@@ -29,8 +30,9 @@ and [`scripts/go_sdk_interop.sh`](https://github.com/tomtom215/a2a-rust/blob/mai
   an a2a-go agent, plus four checks for defects this SDK's client passed in
   its own tests and a real a2a-go server exposed.
 
-Six examples depend on it: `echo-agent`, `incident-response`, `agent-team`,
-`genai-agent`, `rig-agent` and `multi-lang-team`.
+Six examples use its coverage matrix (`echo-agent`, `incident-response`,
+`agent-team`, `genai-agent`, `rig-agent`, and `multi-lang-team`), and a seventh
+(`mcp-agent`) depends on it for `card_url`.
 
 ## Run it
 
@@ -106,6 +108,8 @@ The crate's public surface is small enough to list:
 | `Endpoints`, `interfaces(&ep)` | Where an agent listens per binding, and the four `AgentInterface`s its card advertises, built with the SDK's constructors so a binding name cannot be misspelt |
 | `run_surface(SurfaceRun { .. })` | Sweep, counter-tests and report in one call. A binding with no client in `clients` is reported as a missing column, not skipped |
 | `SurfaceOutcome::exit_code()` | `0` complete, `1` a call failed, `2` the matrix has a gap. Two codes, because "something broke" and "we never checked" are different findings |
+| `card_url::card_url(bound)` | Resolves the advertised agent-card URL from `A2A_PUBLIC_URL`, falling back to the bound address (or `http://localhost:<port>` for wildcard binds so clients never dial `0.0.0.0` or `[::]`) |
+| `telemetry::init(service_name)` | Builds and installs the SDK's `Telemetry` subscriber from `OTEL_*` with a consistent startup error message across examples |
 
 The rows are not this crate's choice. They are
 `a2a_protocol_types::method::Method::ALL`, which the types crate asserts equal
@@ -146,10 +150,10 @@ answer, and runs three legs:
 
 | Check | Passes when |
 |---|---|
-| Card `securityRequirements` in a2a-go's shape (T1) | The card-level `apiKey` requirement reads back as `[read write]` and the first skill's as `[read]` |
-| Default interface selection (C10) | With no preference, `ClientBuilder::from_card` skips the protocol-version 0.3 interface the Go agent lists first, and the client it builds can send |
-| `DeleteTaskPushNotificationConfig` with no `result` body (C9) | The sweep's delete call succeeds |
-| Errors on a missing task (C8) | `GetTask`, `CancelTask`, `SubscribeToTask` and a continuation sent with `SendStreamingMessage` each fail with a typed `TaskNotFound`, within a 15 s budget per call |
+| Card `securityRequirements` in a2a-go's shape | The card-level `apiKey` requirement reads back as `[read write]` and the first skill's as `[read]` |
+| Default interface selection | With no preference, `ClientBuilder::from_card` skips the protocol-version 0.3 interface the Go agent lists first, and the client it builds can send |
+| `DeleteTaskPushNotificationConfig` with no `result` body | The sweep's delete call succeeds |
+| Errors on a missing task | `GetTask`, `CancelTask`, `SubscribeToTask` and a continuation sent with `SendStreamingMessage` each fail with a typed `TaskNotFound`, within a 15 s budget per call |
 
 Each binding's client is built with `ClientBuilder::from_card_preferring`,
 and the run fails if the builder picks a different binding or a

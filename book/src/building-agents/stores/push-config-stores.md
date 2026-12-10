@@ -29,6 +29,11 @@ pub trait PushConfigStore: Send + Sync + 'static {
 
     // Optional: fn isolates_tenants(&self) -> bool, false by default (see
     // Tenant-aware stores).
+    //
+    // Optional: fn is_process_local(&self) -> bool and fn durability(&self) -> Durability.
+    // Custom persistent stores must override `durability()` to return
+    // `Durability::Persistent` for `Profile::Production` and
+    // `Profile::DurableProduction`; wrapper stores forward their inner store's.
 
     // Optional: total stored configs, counted against the handler's global
     // push-config ceiling. The default implementation returns `None`
@@ -52,15 +57,18 @@ pub trait PushConfigStore: Send + Sync + 'static {
 ### The per-task cap with several replicas
 
 The handler enforces `max_push_configs_per_task` for every store, so a store
-does not count for itself. It reads the task's configs under a lock of its own,
-which is a lock in one process, stores the new config, then reads the task's
-configs again and withdraws the new one (a `delete`, then the same "maximum"
-`InvalidParams`) if the task is over the cap. Replicas sharing a store that
-create at once can therefore both be refused, and a retry succeeds; they cannot
-both be admitted past the cap. An update of an existing config is never
-withdrawn. A store that implements `delete` correctly and answers `list` from
-the same data as `set` gets this for free; one whose `list` lags its `set`
-(an eventually consistent read replica) can miss the overshoot.
+does not count for itself. Within one process it serializes check-then-act
+writes on `(partition, PushConfig, task_id)` using a 256-stripe tenant-scoped
+lock table bounded by `HandlerLimits::max_context_locks` (default 10,000,
+returning `503 Overloaded` if saturated). It reads the task's configs under that
+lock, stores the new config, then reads the task's configs again and withdraws
+the new one (a `delete`, then the same "maximum" `InvalidParams`) if the task
+is over the cap. Replicas sharing a store that create at once can therefore
+both be refused, and a retry succeeds; they cannot both be admitted past the
+cap. An update of an existing config is never withdrawn. A store that
+implements `delete` correctly and answers `list` from the same data as `set`
+gets this for free; one whose `list` lags its `set` (an eventually consistent
+read replica) can miss the overshoot.
 
 ## `InMemoryPushConfigStore`
 

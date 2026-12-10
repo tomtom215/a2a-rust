@@ -15,7 +15,7 @@ The `RequestContext` provides information about the incoming request:
 | Field | Type | Description |
 |-------|------|-------------|
 | `task_id` | `TaskId` | Server-assigned task ID |
-| `context_id` | `String` | Conversation context ID |
+| `context_id` | `ContextId` | Conversation context ID |
 | `message` | `Message` | The incoming message with parts |
 | `stored_task` | `Option<Task>` | Previously stored task snapshot (for continuations) |
 | `referenced_tasks()` | `&[Task]` | The tasks the message's `referenceTaskIds` name, read in the caller's partition (at most 16; §3.4.3) |
@@ -26,6 +26,9 @@ The `RequestContext` provides information about the incoming request:
 | `approval()` | `Option<&VerifiedApproval>` | The approval decision this continuation carries, once the handler's `ApprovalGate` checked it; `None` when there is none, and always on a handler built without a gate |
 | `accepted_output_modes()` | `&[String]` | The media types the caller accepts in the response (`acceptedOutputModes`); empty means no preference |
 | `content_check()` | `&ContentCheck` | What the server found when it checked the message's provenance signature (ADR 0027): `NotChecked`, `Unsigned` or `Verified`. A signature that does not verify is refused before the executor runs |
+| `inbox()` | `Option<&Inbox>` | Mid-flight steering messages sent to this turn while it works (`Some` when built with `with_steering`, else `None`; see [Steering a Running Task](../steering.md)) |
+| `lineage()` / `child_lineage()` | `&Lineage` / `A2aResult<Lineage>` | The job lineage this turn belongs to (rooted at `context_id`, depth 0 by default) and the child lineage to attach when delegating so a root halt cascades to children |
+| `continuation_requested()` / `is_continuation_requested()` | `&CancellationToken` / `bool` | Cooperative yield signal fired when a client sends a follow-up message while this turn is parked in `AUTH_REQUIRED` or `INPUT_REQUIRED` (see [Input, authorization and cancellation](./interrupted.md)) |
 
 `RequestContext` is `#[non_exhaustive]` as of 0.13 — build one with
 `RequestContext::new` and the `with_*` methods, not a struct literal.
@@ -40,8 +43,9 @@ could not enforce "only this tenant may invoke this skill" — and left
 `Message.metadata` as the only channel for anything caller-specific, which
 the *caller* writes and so is not a fact about the caller at all.
 
-Six accessors read it; the `Option` ones return `None` rather than a
-default when nobody said (`activated_extensions()` returns an empty slice):
+Seven accessors read it; the `Option` ones return `None` rather than a
+default when nobody said (`activated_extensions()` returns an empty slice, and
+`protocol_version()` defaults to `ProtocolVersion::V1_0`):
 
 | Accessor | Returns |
 |----------|---------|
@@ -49,6 +53,7 @@ default when nobody said (`activated_extensions()` returns an empty slice):
 | `ctx.tenant()` | The tenant this call resolved to, after any `TenantResolver` |
 | `ctx.http_header(name)` | One inbound header, matched case-insensitively |
 | `ctx.activated_extensions()` | The URIs from the `A2A-Extensions` header that the agent card declares, in request order (spec §14.2.2, §4.6.3); an undeclared URI is left out. With no card, the request's list unchanged |
+| `ctx.protocol_version()` | The strictly parsed `ProtocolVersion` negotiated for this call (`V1_0` or `V1_1`); defaults to `ProtocolVersion::V1_0` when driven directly without a `CallContext` |
 | `ctx.request_id()` | The caller's `X-Request-ID`, if they sent one |
 | `ctx.trace_context()` | The W3C trace this hop continues (`Option<&TraceContext>`). With a recording `tracing-opentelemetry` layer (what `Telemetry` installs) it names this server's own span, a new root when the caller sent no `traceparent`, and the client then propagates it without any code of yours; without one, it is the caller's `traceparent` when it sent one the SDK accepted, else `None`. See [Distributed tracing across agents](../../deployment/observability/trace-context.md) |
 

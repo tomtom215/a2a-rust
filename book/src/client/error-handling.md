@@ -66,17 +66,20 @@ match client.send_message(params).await {
 | Variant | Meaning | `is_retryable()` |
 |---|---|---|
 | `Http`, `HttpClient` | A transport failure from hyper or its client (connection, redirect) | yes |
-| `Timeout` | A request, or a stream's connect, first-event or idle bound, expired | yes |
-| `TooManyPendingRequests { limit }` | The connection's cap on requests awaiting a response (WebSocket) refused this one up front | yes |
+| `Timeout` | A request, blocking send, or stream's connect, first-event or idle bound expired | yes |
+| `TooManyPendingRequests { limit }` | An in-flight concurrency cap refused the call up front — `ClientBuilder::with_max_in_flight`, `HttpPoolBuilder::with_max_in_flight_per_origin`, or WebSocket's pending-request cap | yes |
+| `CircuitOpen { origin, retry_after }` | Not sent: the origin's circuit breaker is open, or every endpoint of a balanced client is ejected (`retry_after` names when ejection ends, if known) | yes |
 | `IncompleteStream { last_event_id, detail }` | A stream ended before its final event; resume with `subscribe_to_task_from` ([below](#a-stream-that-ends-early)) | yes |
 | `UnexpectedStatus { status, body, retry_after }` | An HTTP status the binding did not map to an A2A error (gRPC `Unauthenticated`, `PermissionDenied` and `ResourceExhausted` arrive as 401, 403 and 429) | 429, 502, 503, 504 |
 | `Protocol(A2aError)` | An A2A error from the agent. Also what `build()` returns for `ExtensionSupportRequired`, and `InvalidParams` for a message the client refuses before sending | only when it names a retry delay |
 | `Serialization` | A request could not be encoded, or the agent's JSON does not parse | no |
 | `InvalidAgentResponse(String)` | The agent sent an object `a2a.proto` does not allow: a REQUIRED field missing or empty (spec §5.7), or a card that fails `AgentCard::validate`. The message names the call and the field | no |
+| `UnrecognizedValue(String)` | A known payload carried an enum value this client does not recognize (for example a future `TaskState` or `MessageRole`). On a stream, the event is reported and the stream continues | no |
+| `AfterAmbiguousAttempt { error, earlier }` | A keyed send ended in `error` after an earlier attempt (`earlier`) failed ambiguously, so the agent may already have accepted the work. Retries are spent; `is_halted()` and `is_stream_lagged()` delegate to `error` | no |
 | `Config` | Not sent: `build()` refused the client as configured (a zero timeout, a binding it cannot build); the message says what to change | no |
 | `Transport`, `InvalidEndpoint`, `ProtocolBindingMismatch` | A transport or connection error, an unusable URL (or a card with no interface this client speaks), or a client and agent on different bindings | no |
 | `CapabilityNotDeclared { method, capability }` | Not sent: the card the client was built from does not declare the capability the call needs (spec §3.3.4) | no |
-| `InvalidAuthScheme`, `InsecureTransport`, `InsecureWebhook` | Not sent: an API key the client cannot place (a name that is not an HTTP token, or a query-string key over gRPC or WebSocket) or credentials that fail `CredentialPreflight::Refuse`; a credential bound for a plain `http://` or `ws://` host (`require_https_credentials`); a plain `http://` webhook URL (`require_https_webhooks`) | no |
+| `InvalidAuthScheme`, `InsecureTransport`, `InsecureWebhook` | Not sent: an API key the client cannot place (a name that is not an HTTP token, or a query-string key over gRPC or WebSocket) or credentials that fail `CredentialPreflight::Refuse`; a credential bound for a non-loopback plain `http://` or `ws://` host (refused fail-closed by default; opt out with `allow_plaintext_credentials()`); a plain `http://` webhook URL (`require_https_webhooks`) | no |
 | `ContentNotVerified` | Received content failed its provenance check (feature `signing`) | no |
 | `AuthRequired { task_id }` | The agent requires authentication for a task. No bundled transport returns it: a 401 or 403 arrives as `UnexpectedStatus` | no |
 
@@ -87,8 +90,9 @@ match client.send_message(params).await {
 # async fn f(url: &str, params: MessageSendParams) -> Result<(), ClientError> {
 # use std::time::Duration;
 let client = ClientBuilder::new(url)
-    .with_timeout(Duration::from_secs(5))            // the whole request
-    .with_connection_timeout(Duration::from_secs(2)) // the TCP connect
+    .with_timeout(Duration::from_secs(5))            // unary RPCs & return_immediately sends
+    .with_send_timeout(Duration::from_secs(30))      // blocking SendMessage turns
+    .with_connection_timeout(Duration::from_secs(2)) // TCP connect
     .build()?;
 
 match client.send_message(params).await {
@@ -100,10 +104,20 @@ match client.send_message(params).await {
 # }
 ```
 
-A request that outlasts `with_timeout` fails with `ClientError::Timeout`, as do
-a stream's connect, first-event and idle bounds and a gRPC `DeadlineExceeded`.
-A connect that outlasts `with_connection_timeout` fails as a connection error
-(`HttpClient`). Both are retryable.
+Note which timeout governs which call across all four transports:
+
+- **`with_timeout` (default 30 s)** bounds unary calls (`get_task`, `list_tasks`,
+  `cancel_task`, push-config methods, `get_extended_agent_card`) and
+  `send_message` with `return_immediately(true)`.
+- **`with_send_timeout` (default 10 min)** bounds blocking `send_message` turns
+  (the default `return_immediately(false)`). Setting `with_timeout` alone does
+  not shorten a blocking `send_message`.
+- **`with_connection_timeout` (default 10 s)** bounds the TCP connect; expiry
+  fails as a connection error (`HttpClient`).
+
+Exceeding `with_timeout`, `with_send_timeout`, any stream bound (connect,
+first-event, idle), or a gRPC `DeadlineExceeded` yields `ClientError::Timeout`.
+Both `Timeout` and `HttpClient` are retryable.
 
 ### A stream that ends early
 
@@ -150,15 +164,16 @@ in the shapes seen in practice: a2a-go's AIP-193 object as a data frame
 
 Use `RetryPolicy` to automatically retry transient errors:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::{ClientBuilder, ClientError};
 # fn main() -> Result<(), ClientError> {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 use a2a_protocol_client::RetryPolicy;
 
 let client = ClientBuilder::new(url)
     .with_retry_policy(RetryPolicy::default())
     .build()?;
+# drop(client);
 # Ok(())
 # }
 ```
@@ -177,9 +192,42 @@ match client.send_message(params).await {
 # }
 ```
 
-Retryable errors include: `Http`, `HttpClient`, `Timeout`, `IncompleteStream`, `TooManyPendingRequests`, `UnexpectedStatus` with codes 429, 502, 503, or 504, and a `Protocol` error whose details carry a `google.rpc.RetryInfo` delay, which is how a rate limit is refused over JSON-RPC and WebSocket. `retry_after()` returns that delay, or the `Retry-After` of an HTTP error response such as a 429 or 503, in delta-seconds or as an HTTP-date (a date that has passed is no wait; more than an hour is read as an hour). The retry policy waits that long, lengthened at random by up to a quarter, instead of its own backoff, up to its `max_backoff` (30 seconds by default). A delay longer than `max_backoff` ends the retrying: to wait less would be to retry inside the penalty window the server asked for, so the call returns the error, whose `retry_after()` is what the caller can act on. A 429, a 503 and a `RetryInfo` delay are retried even for `SendMessage`, because the request was refused before it was processed. Over gRPC, `DeadlineExceeded` maps to `Timeout`, and `Unavailable` or a response truncated before its `grpc-status` maps to `HttpClient` (all retryable). `ResourceExhausted` maps to `UnexpectedStatus { status: 429 }` (retryable), and `Unauthenticated`/`PermissionDenied` map to `UnexpectedStatus` 401/403 (not retryable). A peer's `Cancelled` is a non-retryable `Protocol` error.
+How `RetryPolicy` decides whether and when to retry:
 
-Each computed backoff is randomized to between 0.5x and 1.0x of its value, to prevent thundering-herd storms when multiple clients experience the same failure simultaneously. A server-directed delay is used as given (capped at `max_backoff`).
+- **Retryable errors:** `Http`, `HttpClient`, `Timeout`, `IncompleteStream`,
+  `TooManyPendingRequests`, `CircuitOpen`, `UnexpectedStatus` with codes `429`,
+  `502`, `503`, or `504`, and `Protocol` errors carrying a `google.rpc.RetryInfo`
+  delay (how rate limits are returned over JSON-RPC and WebSocket).
+- **Computed backoff vs. server-directed delays:** Computed exponential backoff
+  is jittered to `[0.5x, 1.0x]` to avoid thundering herds. When an error carries
+  a server-directed delay (`retry_after()`, from HTTP `Retry-After` — delta
+  seconds or HTTP-date, clamped to 1 hour — or `RetryInfo`), the retry policy
+  spreads that delay randomly across **`[1.0x, 1.25x]`** (never shorter than the
+  server requested) and caps it at `max_backoff` (30 s default). If the
+  server's requested delay itself exceeds `max_backoff`, retrying stops and the
+  error is returned immediately so the caller can act on `retry_after()`.
+- **Non-idempotent sends and `RefusalTrust`:** Unkeyed `SendMessage`,
+  `SendStreamingMessage`, and push-config creation calls are retried **only** on
+  retryable errors that prove non-acceptance under `RefusalTrust`
+  (`ClientError::proves_not_accepted_under`):
+  - Local pre-send refusals (`CircuitOpen`, `TooManyPendingRequests`).
+  - Under the default `RefusalTrust::PeerMarked`, retryable peer refusals
+    carrying this SDK's `NOT_ACCEPTED` mark (`a2a_protocol_extensions::acceptance`).
+  - Bare HTTP `429`, HTTP `503` (even with `Retry-After`), and `RetryInfo`
+    without the `NOT_ACCEPTED` mark do **not** prove non-acceptance and are not
+    retried on unkeyed sends. Under `RefusalTrust::LocalOnly`, only local
+    pre-send refusals qualify.
+  - Attach an idempotency key (against a peer known to honour it) to make
+    `SendMessage` / `SendStreamingMessage` safely retryable across ambiguous
+    failures; see [Idempotent Sends](./idempotency.md).
+- **gRPC status mapping:**
+  - `DeadlineExceeded` → `Timeout` (retryable)
+  - `Unavailable` with a halt detail → non-retryable `Protocol` (`is_halted() == true`)
+  - `Unavailable` with a `NOT_ACCEPTED` mark or `RetryInfo` detail → `UnexpectedStatus { status: 503, retry_after }` (retryable)
+  - Bare `Unavailable` (or a stream truncated before `grpc-status`) → `HttpClient` (retryable)
+  - `ResourceExhausted` → `UnexpectedStatus { status: 429, .. }` (retryable)
+  - `Unauthenticated` / `PermissionDenied` → `UnexpectedStatus` `401` / `403` (not retryable)
+  - `Cancelled` → non-retryable `Protocol` (not retryable)
 
 ## Server errors
 
@@ -267,12 +315,13 @@ async fn delegate(downstream_url: &str) -> A2aResult<Option<String>> {
 }
 ```
 
-| Client error | Task's failure class |
-|---|---|
-| `Protocol(e)` from the downstream agent | passed through unchanged (code, message, data), classified by its code |
-| `Protocol(e)` naming a retry delay (a downstream rate limit) | passed through with its delay, `Transient` |
-| timeouts, connection failures, a stream cut off before its final event (`IncompleteStream`), HTTP `429`/`502`/`503`/`504`, `TooManyPendingRequests` | `Transient` (retry with backoff) |
-| anything else | `Internal` |
+| Client error | `A2aError` code | Task's failure class |
+|---|---|---|
+| `Protocol(e)` from the downstream agent | `e.code` (unchanged) | passed through unchanged (code, message, data), classified by its code |
+| `Protocol(e)` naming a retry delay (a downstream rate limit) | `e.code` (unchanged) | passed through with its delay, `Transient` |
+| timeouts, connection failures, `IncompleteStream`, HTTP `429`/`502`/`503`/`504`, `TooManyPendingRequests`, `CircuitOpen` | `InternalError` | `Transient` (retry with backoff) |
+| `Serialization`, `InvalidAgentResponse`, `UnrecognizedValue` | `InvalidAgentResponse` | `Internal` |
+| anything else | `InternalError` | `Internal` |
 
 `Transient` is given exactly when `ClientError::is_retryable()` is true, so the
 client's retry policy and the caller's agree. A halted server's refusal is a

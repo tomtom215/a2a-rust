@@ -6,12 +6,14 @@
 Three signals, often confused: **logs** say what happened in one request,
 **traces** say how one request travelled — through this agent and every agent
 it called — and **metrics** say what is happening across all of them. This SDK
-records all three, and all of it is on by default: spans and metrics are
-recorded through the OpenTelemetry API (the `otel` feature), and the SDK crate
-ships the OTLP exporter (`otlp`). What stays the application's choice is where
-they go. `Telemetry` builds one exporter per signal from the standard `OTEL_*`
-environment, and `Telemetry::install_subscriber` makes the process say, on
-standard error, where each signal goes or that nothing is exported.
+records all three, and the instrumentation (`tracing` and `otel`, the
+OpenTelemetry API layer) is on by default. Where the signals go stays the
+application's choice: enable the opt-in `otlp` feature
+(`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`, backed by the
+standalone `a2a-protocol-telemetry` crate) to get `Telemetry`, which builds one
+exporter per signal from the standard `OTEL_*` environment, and
+`Telemetry::install_subscriber`, which makes the process report on standard
+error where each signal goes or that nothing is exported.
 
 If you see no metrics, the answer is almost always the
 [quick start](#quick-start-pick-your-deployment) below or
@@ -44,8 +46,10 @@ If you see no metrics, the answer is almost always the
 
 ## Quick start: pick your deployment
 
-The code is the same everywhere; the environment changes. This is what
-`hello-agent` does:
+The code is the same everywhere; the environment changes. Enable the opt-in
+`otlp` feature (`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`,
+or depend directly on `a2a-protocol-telemetry = "0.17"` in a client-only binary)
+and initialize `Telemetry` as `hello-agent` does:
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;
@@ -109,14 +113,19 @@ stable, so a rename is announced in the CHANGELOG, as 0.15's was.
 
 Each instrument's attributes, their possible values, its histogram buckets and
 its Prometheus name are in the [Metrics reference](./observability/metrics.md),
-together with the client, GenAI, agent-card and webhook instruments and what is
-not measured.
+together with the seven control-plane counters (`a2a.server.refusals`,
+`a2a.server.lease.events`, `a2a.server.halts`, `a2a.server.halt.stopped_tasks`,
+`a2a.server.steering`, `a2a.server.claim.events`,
+`a2a.server.subscribe.wakes`), the client, GenAI, agent-card, webhook,
+process/Tokio runtime, and `a2a.telemetry.export.failed` instruments, and what
+is not measured.
 
 ## The dashboards
 
 [`deploy/observability/`](https://github.com/tomtom215/a2a-rust/tree/main/deploy/observability)
 ships three Grafana dashboards — **A2A server**, **A2A client** and
-**A2A agents: GenAI** — with 13 Prometheus recording rules and 8 alerts built on
+**A2A agents: GenAI** — with 22 Prometheus recording rules and 20 alerts
+(14 on the agents and 6 on the stack itself) built on
 the metrics above, `promtool` tests for every alert, and a Compose file that
 starts a Collector, Prometheus, Tempo, Loki and Grafana with all of it
 provisioned.
@@ -162,6 +171,12 @@ deployment. The renames and changed defaults that need action are in the
   ignored without a word, an OTLP/HTTP endpoint without a scheme failed as
   "invalid format", and no proxy variable was read, so a process with
   `HTTP_PROXY` set exported direct.
+* **0.17.0.** `otlp` is now opt-in in `a2a-protocol-sdk` (leaving `tracing` and
+  `otel` API instrumentation on by default so minimal builds stay lean without
+  linking tonic or the OTLP exporters), and the OTLP exporter / subscriber
+  machinery was extracted into the standalone `a2a-protocol-telemetry` crate so
+  client binaries and CLIs can export telemetry without depending on
+  `a2a-protocol-server`.
 
 See also [Troubleshooting](./troubleshooting.md) for the symptom-first version
 of this chapter, and [Production Hardening](./production.md) for health checks.

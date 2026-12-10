@@ -29,11 +29,27 @@ fn message_role_wire_format() {
 }
 ```
 
+Beyond core A2A v1.0 message and task payloads, the workspace pins two
+additional wire-compatibility surfaces in CI:
+
+- **Extension schemas and golden vectors** — Every `a2a-protocol-extensions`
+  extension under `crates/a2a-protocol-extensions/extensions/` carries a Draft
+  2020-12 JSON Schema alongside valid, invalid, and tolerated wire vectors,
+  verified both in Rust (`a2a-protocol-extensions` vector tests) and via
+  `python3 scripts/check_extension_vectors.py`.
+- **Protocol-version and forward-compatible streaming tests** —
+  `crates/a2a-protocol-client/tests/stream_forward_compat.rs` exercises
+  `ProtocolVersion` negotiation and verifies that `EventStream` skips unknown
+  future `StreamResponse` variants fail-open across REST/SSE, JSON-RPC/SSE, and
+  WebSocket while still surfacing malformed JSON, broken envelopes, and
+  explicit protocol errors.
+
 ## Fuzz testing
 
-The `fuzz/` directory holds 17 fuzz targets for the parsers of peer input:
+The `fuzz/` directory holds 18 fuzz targets for the parsers of peer input:
 JSON deserialization, the JSON-RPC envelope, the SSE parser, JWT and JWKS
-parsing, the webhook URL check and more (`fuzz/README.md` lists them all):
+parsing, the webhook URL check, sealed store/audit values (`sealed_audit_value`),
+and more (`fuzz/README.md` lists them all):
 
 ```bash
 # Requires nightly Rust and cargo-fuzz (one-time install)

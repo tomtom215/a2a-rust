@@ -28,9 +28,14 @@ each of those in five acts, and asserts them rather than narrating them.
 
 ## Run it
 
+`examples/incident-response` uses a standalone manifest outside the root
+workspace (so `genai`'s `serde_json/preserve_order` feature does not unify into
+workspace builds), so pass `--manifest-path` from the repository root (or run
+inside `examples/incident-response/`):
+
 ```bash
-cargo run -p incident-response              # narrated five-act demo
-cargo run -p incident-response -- harden    # Act 5 on its own
+cargo run --manifest-path examples/incident-response/Cargo.toml              # narrated five-act demo
+cargo run --manifest-path examples/incident-response/Cargo.toml -- harden    # Act 5 on its own
 ```
 
 It needs no model, no key and no service. Each agent serves JSON-RPC and
@@ -50,9 +55,9 @@ cargo run -p a2a-tck -- --url http://127.0.0.1:9200 --binding jsonrpc
 Or run each role as its own process, which is the point of a wire protocol:
 
 ```bash
-cargo run -p incident-response -- logs     &   # :9201
-cargo run -p incident-response -- runbook  &   # :9202
-cargo run -p incident-response -- triage       # :9200
+cargo run --manifest-path examples/incident-response/Cargo.toml -- logs     &   # :9201
+cargo run --manifest-path examples/incident-response/Cargo.toml -- runbook  &   # :9202
+cargo run --manifest-path examples/incident-response/Cargo.toml -- triage       # :9200
 ```
 
 | Variable | Default | Effect |
@@ -61,12 +66,12 @@ cargo run -p incident-response -- triage       # :9200
 | `INCIDENT_MAX_TOKENS` | `1024` | Cap on each model call's output |
 | `INCIDENT_THINKING` | unset | Unset, each request asks the server to answer without reasoning first (`chat_template_kwargs`, which `llama-server` and vLLM read); `1` sends nothing extra, for a hosted provider that refuses it |
 | `INCIDENT_EXIT_WHEN_DONE` | unset | Set, a successful demo exits `0` instead of serving, as CI does |
-| `INCIDENT_REQUIRE_ALL` | unset | Set, a capability that went unexercised exits `4` instead of passing quietly |
+| `INCIDENT_REQUIRE_ALL` | unset | Checked by `-- harden`: set, a hardening capability that went unexercised exits `4` instead of passing quietly |
 | `A2A_TEST_POSTGRES_URL` | unset | A PostgreSQL URL for Act 5's PostgreSQL check, which otherwise reports `[NOT RUN]` |
 
 Exit codes: `1` a surface call failed, `2` a method × binding cell never ran,
-`3` a hardening check failed, `4` a capability went unexercised while
-`INCIDENT_REQUIRE_ALL` was set.
+`3` a hardening check failed, `4` (in `-- harden`) a capability went
+unexercised while `INCIDENT_REQUIRE_ALL` was set.
 
 ### With a local model
 
@@ -80,7 +85,7 @@ curl -L -o model.gguf \
   'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf'
 llama-server -m model.gguf --port 11434 --alias qwen3.5:0.8b \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
-cargo run -p incident-response          # INCIDENT_MODEL defaults to qwen3.5:0.8b
+cargo run --manifest-path examples/incident-response/Cargo.toml  # INCIDENT_MODEL defaults to qwen3.5:0.8b
 ```
 
 vLLM serves the same OpenAI-compatible API from the unquantized weights. Use
@@ -124,7 +129,7 @@ ACT 4 — every A2A method over every binding, counted
 
 ACT 5 — production hardening: tenancy, auth, limits, durability, telemetry
   [ok] Tenant isolation …     2 tenants isolated; a cross-tenant params.tenant was refused
-  [ok] Client retry …         2 x 503 ridden out; 502 on a non-idempotent method not retried
+  [ok] Client retry …         2 x refusing 503 ridden out; 502 on a non-idempotent method not retried
   [ok] OTLP pipeline …        2150 bytes of HTTP/2 exported to the configured collector
   …
   16 passed, 0 failed, 0 not compiled, 0 not run

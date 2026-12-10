@@ -12,8 +12,11 @@ see which capability each check covers and the wrong answer it rules out.
 
 ## Run it
 
+`examples/incident-response` uses a standalone manifest outside the root
+workspace, so pass `--manifest-path` from the repository root:
+
 ```bash
-cargo run -p incident-response -- harden    # Act 5 on its own
+cargo run --manifest-path examples/incident-response/Cargo.toml -- harden    # Act 5 on its own
 ```
 
 Every check but one runs with nothing installed. The PostgreSQL check needs a
@@ -21,7 +24,7 @@ server the example cannot start:
 
 ```bash
 A2A_TEST_POSTGRES_URL=postgres://user:pass@localhost:5432/db \
-  cargo run -p incident-response -- harden
+  cargo run --manifest-path examples/incident-response/Cargo.toml -- harden
 ```
 
 The run ends with a tally, for example
@@ -32,7 +35,7 @@ demo. A failed check exits `3`.
 
 The first column is how each check's printed label begins; the label goes on
 to say what is asserted, such as
-`Client retry (503 retried, 502 not — no double execution)`.
+`Client retry (refusing 503 retried, 502 not — no double execution)`.
 
 | Check | Capability | The wrong answer it rules out |
 |---|---|---|
@@ -42,7 +45,7 @@ to say what is asserted, such as
 | JWT auth via JWKS | `JwtAuthInterceptor` against a served JWKS | A forged ES256 signature verifying, or an expired token still working |
 | Rate limiting | `RateLimitInterceptor` | A limit that accepts everything, or one that accepts nothing |
 | Handler limits | `HandlerLimits` | An unbounded caller-supplied `context_id` the server allocates |
-| Client retry | `RetryPolicy` (client) | A retry layer that retries a `502` on `SendMessage` — an ambiguous failure a gateway may already have forwarded, so the work can run twice |
+| Client retry | `RetryPolicy` (client) | A retry layer that retries an ambiguous `502` or unmarked `503` on non-idempotent `SendMessage` — only a refusing `503` explicitly proving non-acceptance (`a2a_protocol_extensions::acceptance::not_accepted_detail()`) is retried so the work cannot run twice |
 | Agent card signing | `sign_card_es256` / `verify_agent_card` | A rewritten interface URL still verifying, which would let a signed card redirect callers to an impostor |
 | SQLite persistence | `SqliteTaskStore` | A task that does not survive being read back through a *different* handler over the same file |
 | Tenant-partitioned SQLite | `TenantAwareSqliteTaskStore` | Partitions that look right in memory and share one table on disk, leaking the moment the process restarts |
@@ -51,7 +54,7 @@ to say what is asserted, such as
 | Metrics hook | The `Metrics` hook | Served requests that reach no recorder |
 | OpenTelemetry export | `OtelMetrics` | An instrumented handler that exports no `a2a.server.requests` datapoint — checked by collecting from a real `ManualReader`, because the default global meter provider is a no-op and would make any wiring look correct |
 | OTLP pipeline | `Telemetry` (metrics over OTLP/gRPC) | A pipeline that builds cleanly and never reaches the collector — checked by pointing it at a socket this example owns and requiring HTTP/2 bytes |
-| HTTPS push | `HttpPushSender::with_tls_config` | A sender that speaks HTTPS without verifying certificates — the same self-signed cert must be accepted with a trust store naming it and rejected with the default one |
+| HTTPS push | `HttpPushSender::with_tls_config` | A sender that speaks HTTPS without verifying certificates — `with_tls_config` enforces HTTPS-only delivery by default (`https_only = true`, fail-closed), and the same self-signed cert must be accepted with a trust store naming it and rejected with the default one |
 
 Every check names the specific wrong answer in its failure message, and every
 one was proven able to fail by removing the capability it covers.
@@ -71,7 +74,7 @@ features are on by default, so a plain run builds every check:
 | `signing` | Agent card signing |
 | `auth-jwt` | JWT auth via JWKS |
 | `tls-rustls` | HTTPS push |
-| `otel` | OpenTelemetry export, OTLP pipeline |
+| `otel` | OpenTelemetry export, OTLP pipeline (enables `a2a-protocol-server`'s opt-in `otlp` feature) |
 
 Only PostgreSQL is in the second category. Set `INCIDENT_REQUIRE_ALL=1` (as CI
 does) to make either state exit `4` instead of passing quietly, so a service

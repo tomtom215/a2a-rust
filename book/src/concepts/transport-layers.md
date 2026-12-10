@@ -1,11 +1,12 @@
 # Transport Layers
 
-A2A defines three transport bindings, **JSON-RPC 2.0**, **REST** (`HTTP+JSON`) and **gRPC** (`grpc` feature flag). a2a-rust adds a fourth, **WebSocket** (`websocket` feature flag), as a custom binding under spec §12; a fifth, [SLIMRPC](../bindings/slimrpc.md), is a separate crate. All four are first-class citizens in a2a-rust — the server can serve multiple transports simultaneously, and `ClientBuilder::from_card` selects an interface from the agent card (`build()` constructs JSON-RPC or REST; gRPC needs `build_grpc`, and WebSocket a transport passed to `with_custom_transport`).
+A2A defines three transport bindings, **JSON-RPC 2.0**, **REST** (`HTTP+JSON`) and **gRPC** (`grpc` feature flag). a2a-rust adds a fourth, **WebSocket** (`websocket` feature flag), as a custom binding under spec §12; a fifth, [SLIMRPC](../bindings/slimrpc.md), is a separate crate. All four are first-class citizens in a2a-rust — the server can serve multiple transports simultaneously, and `ClientBuilder::connect(url)` (or `ClientBuilder::from_card(&card)`) selects an interface from the agent card (`build()` constructs JSON-RPC or REST; gRPC needs `build_grpc`, and WebSocket a transport passed to `with_custom_transport`).
 
 Every binding carries the same eleven operations and the same data model; they
 differ in how a request is framed, how a stream is delivered, and where the
 per-request metadata (credentials, tenant, `A2A-Version`, `traceparent`)
-travels. This page compares them; each binding's wire details have a page of
+travels (`A2A-Version` negotiates `ProtocolVersion`, defaulting strictly to
+`V1_0` and configurable via `with_supported_versions`). This page compares them; each binding's wire details have a page of
 their own. Setting a binding up is covered elsewhere: the server side in
 [Dispatchers](../building-agents/dispatchers.md), the client side in
 [Building a Client](../client/builder.md).
@@ -25,20 +26,22 @@ their own. Setting a binding up is covered elsewhere: the server side in
 | JSON-RPC 2.0 | SSE on the POST response | HTTP headers, per request | `Last-Event-ID` |
 | HTTP+JSON (REST) | SSE on `POST` or `GET` | HTTP headers, per request | `Last-Event-ID` |
 | gRPC | gRPC server streaming over HTTP/2 | gRPC metadata, per call | No event ids on the stream; resubscribe |
-| WebSocket | Text frames, then `stream_complete` | Upgrade headers, once per connection | None; resubscribe |
+| WebSocket | Text frames, then `stream_complete` | Upgrade headers (auth, tenant, `A2A-Version`) + per-frame `params._meta` (`traceparent`/`tracestate`) | None; resubscribe |
 | SLIMRPC | SLIMRPC response stream | Session metadata, per call | No event ids on the stream; resubscribe |
 
-The metadata column is the one that changes behaviour. JSON-RPC, REST, gRPC
-and SLIMRPC carry headers on every call, so a token can rotate between calls
+The metadata column is the one that changes behaviour. JSON-RPC, REST, gRPC,
+and SLIMRPC carry headers on every call, so tokens can rotate between calls
 and each call's `traceparent` makes its server span a child of the caller's.
-A WebSocket frame has no header channel. The upgrade request's HTTP headers
-reach the handler for every request on the connection,
-so authentication and tenant resolution work exactly as over HTTP,
-but credentials are fixed at connect time, and a per-call header an interceptor adds is not sent. W3C trace
-context cannot be fixed at connect time, because every request needs its own
-parent id, so it is not propagated at all: each call's server span links to
-the trace of the upgrade request instead. If a call must be traced end to end,
-send it over another binding.
+A WebSocket frame has no HTTP header channel: the HTTP upgrade request's headers
+(used for authentication and tenant resolution, plus `A2A-Version`) are fixed at
+connect time and reach the handler for every request on the connection, so per-call
+credential headers from an interceptor are not sent. Per-call W3C trace context
+(`traceparent` / `tracestate`), however, **is** propagated end-to-end in-band
+inside each JSON-RPC frame's `params._meta` object (driven automatically by the
+client's OpenTelemetry `CallSpan` because
+`WebSocketTransport::propagates_trace_context()` returns `true`, or by
+`TracePropagationInterceptor`), while the server also retains the upgrade
+handshake's trace as a span link.
 
 ## Choosing a Transport
 

@@ -5,9 +5,11 @@
 
 Part of [Mutation Testing History](../mutation-history.md).
 
-A full workspace sweep needed 21 CI runners when this was measured (69 since
-2026-10-20: 60 for `a2a-server`, 4 each for `a2a-types` and `a2a-client`, 1 for
-`a2a-sdk`); a single 4-core machine projects to well over a day for `a2a-server`
+A full workspace sweep needed 21 CI runners when this was measured (73 runners
+across 8 crates today: 60 for `a2a-server`, 4 each for `a2a-types` and
+`a2a-client`, and 1 each for `a2a-sdk`, `a2a-discovery`, `a2a-net`,
+`a2a-extensions`, and `a2a-telemetry`); a single 4-core machine projects to
+well over a day for `a2a-server`
 alone (measured: 37 of 2113 mutants in ~40 minutes). Per-file sweeps are the
 practical unit for burning down a cluster, and they answer the question a stale
 survivor list cannot: *is this still true of `HEAD`?*
@@ -196,8 +198,10 @@ tested behaviour has moved in the interval.
 ## Standing survivors outside `a2a-server`
 
 Recorded so the count is visible rather than inferred from a missing table.
-Neither crate has been burned down; these are the live lists as of the sweeps
-above.
+Neither crate had been burned down yet when these sweeps ran; these were the
+live lists as of 2026-08-09/10. (Both `a2a-protocol-types` and
+`a2a-protocol-client` were subsequently burned down to 0 survivors in the
+2026-08-14 sweep — see the [Full-sweep ledger](./sweeps.md#the-ledger).)
 
 `a2a-protocol-client` — 10:
 

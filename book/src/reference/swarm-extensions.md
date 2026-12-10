@@ -22,11 +22,12 @@ The words MUST, SHOULD and MAY are used as in RFC 2119.
 
 | Control | Carried in | When a hop ignores it |
 |---|---|---|
-| Trace context | W3C `traceparent` / `tracestate` HTTP headers | The trace breaks at that hop |
+| Trace context | W3C `traceparent` / `tracestate` HTTP headers, plus in-band JSON-RPC `params._meta` (or `params.metadata`) for WebSocket frames and JSON-RPC batch items | The trace breaks at that hop |
 | Cancel | A standard `CancelTask` | The cascade stops at that hop unless it cancels its own children |
 | [Lineage](#lineage-v1) | `Message.metadata["a2a-rust.com/lineage"]` | The job's halt does not reach the tasks below it, except as the parent's cancels |
-| [Halt](#halts) | Not on the wire; the refusal is | That hop keeps working for a halted job |
+| [Halt](#halts) | Not forwarded between agents; operators issue halts via code, shared halt store, or the opt-in `/admin/v1/halts` API; refusals travel on the wire | That hop keeps working for a halted job |
 | [Lease](#lease-v1) | `Message.metadata["a2a-rust.com/lease"]`, renewed by `GetTask` | A child keeps running after its parent dies |
+| [Lease group](#lease-groups) | `Message.metadata["a2a-rust.com/lease-group"]` (sent alongside fallback `a2a-rust.com/lease`), renewed in O(1) via `GetTask` on `a2a-lease-group--<groupId>` | Falls back to per-task `lease/v1` renewal if supported, otherwise child is unleased |
 | [Budget](#budget-v1) | `Message.metadata["a2a-rust.com/budget"]` | The caller's deadline and meters are not enforced |
 | [Steering](#steering-v1) | `Message.extensions` on a `SendMessage` naming a running task; the receipt in the response task's `metadata["a2a-rust.com/steering"]` | A message to a working task is refused, as before |
 | [Idempotency key](#idempotency-v1) | `Message.metadata["a2a-rust.com/idempotency-key"]` | A retried send can start a second child |
@@ -53,18 +54,18 @@ it reads (lease `ttlMs`, budget `remainingMs`, `meters` and `spent`, lineage
 
 **Schemas and vectors.** Each extension below except steering has a JSON
 Schema and conformance vectors in
-[`crates/a2a-protocol-types/extensions/`](https://github.com/tomtom215/a2a-rust/tree/main/crates/a2a-protocol-types/extensions),
+[`crates/a2a-protocol-extensions/extensions/`](https://github.com/tomtom215/a2a-rust/tree/main/crates/a2a-protocol-extensions/extensions),
 one folder per extension. A vectors file lists `valid` values (each with what
 it `reads` as), `invalid` values a receiver MUST refuse as invalid params, and
 for some extensions `tolerated` values a receiver accepts but a sender MUST NOT
 write. This SDK's tests read every vector through its own readers and write
-each valid one back (`tests/extension_vectors.rs`, and the hand-off marker's
+each valid one back (`crates/a2a-protocol-extensions/tests/extension_vectors.rs`, and the hand-off marker's
 in the server's claim stores); `scripts/check_extension_vectors.py` checks
 every valid value against its schema and lists the invalid ones a schema
 cannot refuse (it needs `jsonschema` and is not yet a CI gate). Build against
 the files, not against this page: they are what the tests hold the SDK to. The JSON this SDK sends for each URI
 is also pinned in
-[`tests/golden/uri_contracts/`](https://github.com/tomtom215/a2a-rust/tree/main/crates/a2a-protocol-types/tests/golden/uri_contracts).
+[`crates/a2a-protocol-extensions/tests/golden/uri_contracts/`](https://github.com/tomtom215/a2a-rust/tree/main/crates/a2a-protocol-extensions/tests/golden/uri_contracts).
 Steering has no schema or vectors yet: its wire shape is held only by that
 golden file (`steering.json`) and by the rules in [its section](#steering-v1).
 
@@ -90,10 +91,10 @@ belongs to and where in the job's tree it is.
 | `parentTaskId` | string, optional | As `root`; the delegating task's id on its own agent. Absent at depth 0 |
 
 Unknown members MUST be ignored. The JSON Schema is
-[`extensions/lineage-v1/schema.json`](https://github.com/tomtom215/a2a-rust/blob/main/crates/a2a-protocol-types/extensions/lineage-v1/schema.json);
+[`extensions/lineage-v1/schema.json`](https://github.com/tomtom215/a2a-rust/blob/main/crates/a2a-protocol-extensions/extensions/lineage-v1/schema.json);
 it cannot express the limit in bytes, so a receiver also checks the length
 in bytes. The conformance vectors,
-[`extensions/lineage-v1/vectors.json`](https://github.com/tomtom215/a2a-rust/blob/main/crates/a2a-protocol-types/extensions/lineage-v1/vectors.json),
+[`extensions/lineage-v1/vectors.json`](https://github.com/tomtom215/a2a-rust/blob/main/crates/a2a-protocol-extensions/extensions/lineage-v1/vectors.json),
 list values to accept (with what they read as, and the child each makes) and
 values to refuse; this SDK's tests run every one.
 
@@ -121,9 +122,10 @@ under control if it carries the lineage and cascades cancels (below).
 
 ## Halts
 
-A halt is an operator's decision, taken on an authenticated call to one
-agent's own code. It is not sent from agent to agent. It reaches the rest of
-a job in three ways.
+A halt is an operator's decision, taken either in process (`RequestHandler::halt`)
+or over the opt-in authenticated admin control plane (below). It is never
+forwarded from agent to agent as a peer-to-peer A2A message. It reaches the
+rest of a job in three ways.
 
 1. **The refusal.** A send refused by a halt is answered on every binding
    with an `ErrorInfo` detail:
@@ -182,6 +184,32 @@ cancels each covered one through the executor's `cancel` hook, with the
 cause `halted` (2026-11-28). A handler without turn claims, or a task store
 that cannot list its parked tasks, leaves them parked and refused.
 
+### Admin control plane (opt-in)
+
+Deployments that want remote operator halt/resume and lease inspection can
+mount `AdminControlPlane` (on a dedicated internal `AdminDispatcher` or via
+`.with_admin(...)` on `RestDispatcher`, `CombinedDispatcher`, or
+`GrpcDispatcher`). `AdminControlPlane::new` fails closed and requires an
+authenticating `ServerInterceptor`:
+
+| Operation | HTTP endpoint | gRPC method (`a2a.admin.v1.AdminService`) | `a2a` CLI |
+|---|---|---|---|
+| List active halts | `GET /admin/v1/halts` | `ListHalts` | `a2a halt --list` |
+| Halt a scope | `POST /admin/v1/halts` | `Halt` | `a2a halt` |
+| Resume a scope | `DELETE /admin/v1/halts` | `Resume` | `a2a resume` |
+| List active/lapsed leases | `GET /admin/v1/leases` | `ListLeases` | `a2a leases` |
+
+`POST /admin/v1/halts` accepts a JSON body naming `scope` (`{"kind": "all"}`,
+`{"kind": "tenant", "tenant": "..."}`, or `{"kind": "root", "tenant": "...", "root": "..."}`),
+`reason`, and optional `by`:
+
+```json
+{
+  "scope": { "kind": "root", "tenant": "acme", "root": "job-42" },
+  "reason": "runaway tool loop"
+}
+```
+
 ## Lease v1
 
 URI `https://a2a-rust.com/extensions/lease/v1`; metadata key
@@ -203,6 +231,40 @@ URI `https://a2a-rust.com/extensions/lease/v1`; metadata key
 * **Sender.** It renews at least once per `ttlMs` while it waits for the
   child, and stops renewing when it stops caring, which is how a dead parent's
   children are stopped.
+
+### Lease groups
+
+URI `https://a2a-rust.com/extensions/lease/v1/group`; metadata key
+`a2a-rust.com/lease-group` on the delegating send. Hierarchical lease groups
+let one parent heartbeat renew any number of child tasks in O(1) RPCs and
+O(1) store writes.
+
+```json
+{
+  "metadata": {
+    "a2a-rust.com/lease": { "ttlMs": 30000 },
+    "a2a-rust.com/lease-group": { "groupId": "grp-42", "ttlMs": 30000 }
+  },
+  "extensions": [
+    "https://a2a-rust.com/extensions/lease/v1",
+    "https://a2a-rust.com/extensions/lease/v1/group"
+  ]
+}
+```
+
+* **Format.** `groupId` MUST be 1 to 128 ASCII characters from `[A-Za-z0-9._-]`;
+  `ttlMs` follows the same integer-or-whole-double and server range rules as
+  `lease/v1`.
+* **Fallback compatibility.** Senders SHOULD attach the standard
+  `a2a-rust.com/lease` grant alongside `a2a-rust.com/lease-group` so servers
+  that speak only `lease/v1` still enforce per-task deadlines.
+* **Group renewal.** A single `GetTask` addressed to the synthetic URL-safe
+  task ID `a2a-lease-group--<groupId>` with `A2A-Extensions` activating
+  `https://a2a-rust.com/extensions/lease/v1/group` extends the group's deadline
+  to `now + ttlMs` for every child bound to that group.
+* **Inspection.** Active and lapsed leases (including group bindings) can be
+  inspected through the opt-in [admin control plane](#admin-control-plane-opt-in)
+  (`GET /admin/v1/leases` or gRPC `a2a.admin.v1.AdminService/ListLeases`).
 
 ## Budget v1
 
@@ -387,8 +449,9 @@ There is no middleware for a2a-python or a2a-go in this repository and no
 language binding: the shims above are what is shown to run. The interop
 harnesses check that the Python and Go SDKs' clients carry a lineage to this
 SDK's server and get the refusal of a malformed one, and that the Python SDK's
-leases and budgets, whose numbers it sends as doubles, are honoured. Draft
-upstream proposals (a parent-task link and a halt reason in A2A, and the
-error-reason gap described there) are in
-[`docs/upstream/swarm-proposals.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/upstream/swarm-proposals.md);
+leases and budgets, whose numbers it sends as doubles, are honoured. Draft upstream proposals (`a2a-task-lineage-halt-draft.md`,
+`a2a-standard-error-reasons-draft.md`,
+`a2a-deadline-budget-propagation-draft.md`, and
+`a2a-oversight-provenance-extensions-draft.md`) are indexed in
+[`docs/upstream/README.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/upstream/README.md);
 nothing has been sent.

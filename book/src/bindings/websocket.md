@@ -21,7 +21,7 @@ The server answers `101 Switching Protocols`, or refuses the upgrade:
 | Condition | Answer |
 |---|---|
 | `A2A-Version` absent or empty (read as 0.3, §3.6.2) | `400`, unless the server was built with `accept_missing_version_header()` |
-| `A2A-Version` names a version other than 1.0 (a patch number is ignored) | `400` |
+| `A2A-Version` names a version not in the server's supported versions (`1.0` by default; configurable via `with_supported_versions`, patch number ignored) | `400` |
 | `Origin` not on the allowlist, when one is set; or absent, when `require_origin()` is set (§7) | `403`, checked before the version |
 | Handshake not finished within the handshake timeout (default 10 s) | connection closed |
 
@@ -70,11 +70,17 @@ client header can collide with one.
 | `:path` | the upgrade request's path (read by `PathSegmentTenantResolver`) |
 | `:peer-addr` | the address of the connection's peer (`CallContext::peer_addr`) |
 | `:peer-certificate` | the client's mutual-TLS certificate, DER in standard base64, when the listener serves TLS and the client presented one |
+| `:protocol-version` | the negotiated `ProtocolVersion` (for example `1.0` or `1.1`) accepted at upgrade time |
 | `:upgrade-traceparent`, `:upgrade-tracestate` | the upgrade request's `traceparent` and `tracestate`, moved here so that calls on the connection are not children of the request that opened it; each call's span links to that trace instead |
 
-**Consequence.** A parameter cannot vary per request. A client that needs a
-different `A2A-Extensions` value or credential for one call opens another
-connection.
+**Consequence.** HTTP service parameters (credentials, `A2A-Extensions`, tenant
+headers) cannot vary per request: a client that needs a different extension set
+or credential opens another connection. **W3C Trace Context** (`traceparent` and
+`tracestate`) is the exception — it propagates per request in-band inside each
+JSON-RPC frame's `params._meta` (or `params.metadata`), overlaid onto that
+call's trace context while `:upgrade-traceparent` and `:upgrade-tracestate` are
+preserved as the connection span link. `WebSocketTransport` injects each call's
+trace headers into `params._meta` automatically.
 
 ## 3. Messages
 
@@ -94,7 +100,9 @@ supported: an array is answered `-32600`.
 
 A connection may have up to 64 requests in progress at once; a stream counts
 as in progress until it ends. Their responses can arrive in any order; a client
-correlates them by `id`.
+correlates them by `id`. To attach per-request W3C Trace Context to a frame,
+include `traceparent` (and optionally `tracestate`) inside `params._meta` (or
+`params.metadata`); malformed `traceparent` values are ignored.
 
 A request with no `id` member is a notification (JSON-RPC 2.0 §4.1): the
 server runs it and sends no frame for it, whether it succeeds or fails, except
@@ -209,8 +217,9 @@ that accepts its cookie or ticket and forwards a header.
 
 - **Transport.** The dispatcher listens on plain `ws://` unless given a
   certificate: `WebSocketDispatcher::with_tls` (a `rustls::ServerConfig`) or
-  `with_tls_pem` (both need the `tls-rustls` feature of `a2a-protocol-server`,
-  which is off by default there and on in `a2a-protocol-sdk`'s defaults) makes
+  `with_tls_pem` (both require the `tls-rustls` feature, which is on by default
+  in both `a2a-protocol-server` and `a2a-protocol-sdk`; opt out with
+  `default-features = false`) makes
   the listener `wss://` only, offering ALPN `http/1.1`, with the TLS handshake
   bound by the handshake timeout. The agent card is served over the same TLS
   session. Production deployments (spec §7.1) either do that or put a TLS
@@ -224,7 +233,7 @@ that accepts its cookie or ticket and forwards a header.
   CORS, so a listener that accepted any origin let any page a user visited
   open a connection with the user's ambient credentials (a cookie a gateway
   turns into a header) and read every answer (cross-site WebSocket
-  hijacking); that was the default until this release.
+  hijacking); prior to 0.16, accepting any origin was the default.
   `WebSocketDispatcher::with_allowed_origins` names the origins a browser may
   connect from, and `allow_any_origin` restores the old behaviour. Origins are
   compared whole, ignoring ASCII case. An upgrade with no `Origin` (every
@@ -237,15 +246,16 @@ that accepts its cookie or ticket and forwards a header.
   them on every request, so a token that expires is refused from then on,
   but it cannot be replaced without opening a new connection.
 - **Limits.** Incoming messages are capped at 4 MiB (a larger one ends the
-  connection), 64 requests per connection, a handshake timeout, and optional
-  caps on connections and idle time; see the
+  connection), 64 requests per connection, a handshake timeout, a frame write
+  timeout, an idle timeout (75 s by default), and an optional cap on concurrent
+  connections; see the
   [dispatcher guide](../building-agents/dispatchers/websocket.md#built-in-limits).
 
 ## 8. Differences from the JSON-RPC HTTP binding
 
 | | JSON-RPC over HTTP | WebSocket |
 |---|---|---|
-| Service parameters | per request | per connection (upgrade headers) |
+| Service parameters | per request | per connection (upgrade headers); W3C trace context also propagates per frame via `params._meta` |
 | Streams | SSE, one HTTP response each | frames on the shared connection, ended by `stream_complete` |
 | Resumption | `Last-Event-ID` | none; resubscribe |
 | Refused credential | `401` + `WWW-Authenticate` / `403` | `-32600` with an `ErrorInfo` (`UNAUTHENTICATED` + `www-authenticate`, or `PERMISSION_DENIED`) |

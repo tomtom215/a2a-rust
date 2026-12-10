@@ -48,10 +48,9 @@ withdrawn text. Upstream's `main` now also specifies `SendLiveMessage`, an A2A
 specification defines it. The current design is not implemented here because it profiles
 an A2A extension whose timeline semantics are A2A 1.1's, which no released A2A
 specification defines, and because its native mode needs SLIM shared-responses
-group channels this crate does not have. The tracking item is B24 in the
-post-release review, and the binding's README carries the dated detail. Pick on
-which of the two shapes your deployment needs, not on which crate looks more
-complete — neither is.
+group channels this crate does not have. The binding's README carries the current
+status and dated rationale. Pick on which of the two shapes your deployment needs,
+not on which crate looks more complete — neither is.
 
 ## Installation
 
@@ -68,17 +67,22 @@ a2a-protocol-server  = "0.17"
 # The binding is built against the SDK crates in the checkout, so yours must
 # be those same copies (see "Why two version numbers").
 [patch.crates-io]
-a2a-protocol-types  = { path = "../a2a-rust/crates/a2a-protocol-types" }
-a2a-protocol-client = { path = "../a2a-rust/crates/a2a-protocol-client" }
-a2a-protocol-server = { path = "../a2a-rust/crates/a2a-protocol-server" }
+a2a-protocol-types      = { path = "../a2a-rust/crates/a2a-protocol-types" }
+a2a-protocol-extensions = { path = "../a2a-rust/crates/a2a-protocol-extensions" }
+a2a-protocol-client     = { path = "../a2a-rust/crates/a2a-protocol-client" }
+a2a-protocol-server     = { path = "../a2a-rust/crates/a2a-protocol-server" }
 ```
+
+If your project also depends directly on `a2a-protocol-sdk`, `a2a-protocol-net`,
+or `a2a-protocol-telemetry`, patch those to the same checkout as well so Cargo
+resolves one copy of each workspace crate.
 
 ### Why two version numbers
 
 `a2a-protocol-slimrpc` is versioned independently of the SDK — it is at `0.7`
-while the SDK is at `0.16`. Numbering it to match would claim nine minor
-versions of API stability it has not earned, and would force a bump
-on every SDK release even when nothing here changed.
+while the SDK is at `0.17`. Numbering it to match would claim minor versions
+of API stability it has not earned, and would force a bump on every SDK release
+even when nothing here changed.
 
 Independence applies to the *numbers*, not the schedule. `SlimRpcServer::builder`
 takes an `Arc<RequestHandler>` and `agent_interface()` returns an
@@ -201,11 +205,34 @@ empty means 0.3 (A2A §3.6.2), which it refuses with `VersionNotSupportedError`.
 `SlimRpcServer::with_require_version(false)` serves such a call as 1.0 instead,
 for a caller that sends no version.
 
+## Multicast and delegation groups
+
+`SlimRpcMulticast` broadcasts a single `SendMessage` (`send_message`) or
+`SendStreamingMessage` (`stream_message`) to a group of SLIM agents and
+attributes each reply back to its sender. `MulticastOutcome` always carries one
+outcome per invited agent (answer, error, or timeout), and `stream_message`
+demultiplexes SLIM's interleaved frames into one `EventStream` per agent. Task
+management (`GetTask`, `CancelTask`, `SubscribeToTask`) remains point-to-point,
+because a task id belongs to one agent.
+
+To govern a multicast fan-out with group policies, call
+`SlimRpcMulticast::delegate_group` (or `delegate_group_with_clients` when each
+member needs a custom `A2aClient` with its own interceptors, credentials, or
+retry policy). It broadcasts `SendStreamingMessage` once over the SLIM multicast
+channel, adopts every invited agent's demultiplexed `EventStream` into a
+`DelegationGroup`, and pairs each member with a point-to-point `SlimRpcTransport`
+client for unicast `CancelTask`, `GetTask`, `SubscribeToTask`, and lease renewal.
+That gives a single SLIM broadcast the full `DelegationGroup` supervision surface
+— `GroupPolicy` (`CollectAll`, `FailFast`, `Quorum`, `FirstSuccess`),
+cancellation cascade with `CancellationDrain`, and complete final `Task` and
+`Artifact` capture. See [Delegating to Another Agent](../client/delegation.md)
+for the group policy API and the [crate README][readme] for compiled multicast
+doctests.
+
 ## Why the code blocks on this page are not compiled
 
 Every other Rust block in this book is compiled as a doctest by the
-`a2a-book-tests` crate, except one `rust,ignore` block in
-[Audit Trail](../deployment/audit.md). The blocks on this page are not, and the
+`a2a-book-tests` crate. The blocks on this page are not, and the
 reason is structural rather than neglect: `a2a-protocol-slimrpc` is
 deliberately outside the root workspace with its own `Cargo.lock`, because
 `agntcy-slim-rpc` pulls 387 transitive dependencies (measured on 2026-10-25 at
@@ -217,8 +244,8 @@ reading is 256 — none of that belongs in the published crates' audit surface,
 or in the book's test build.
 
 The snippets above follow the doctests in the crate's `src/lib.rs`, its
-`examples/in_process.rs` and its test suite, which do compile and run; the crate
-README's fragments are not compiled.
+`examples/in_process.rs`, and its test suite, which do compile and run; the
+crate's `README.md` examples are also compiled as doctests via `src/lib.rs`.
 
 ## Traps worth knowing before you start
 

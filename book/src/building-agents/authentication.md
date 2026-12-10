@@ -101,12 +101,12 @@ A refused credential answers with each binding's own status (since 0.14.0;
 JSON-RPC batches answer `200`, since one response answers many calls; each
 refused entry's body is `-32600`.
 
-The built-in interceptors send `Bearer realm="a2a"` (bearer and JWT) or
-`ApiKey header="x-api-key"` as the challenge, and never say why a credential
-was refused. A client that refreshes on `401` — this SDK's
-`BearerAuthInterceptor` does — recovers from a revoked or rotated token on
-its next call. A custom interceptor gets the same statuses by returning
-`A2aError::unauthenticated(message, challenge)` or
+The built-in interceptors send `Bearer realm="a2a"` (bearer and JWT),
+`ApiKey header="x-api-key"` (API keys), or `MutualTLS` (mutual TLS) as the
+challenge, and never say why a credential was refused. A client that refreshes
+on `401` — this SDK's `BearerAuthInterceptor` does — recovers from a revoked or
+rotated token on its next call. A custom interceptor gets the same statuses by
+returning `A2aError::unauthenticated(message, challenge)` or
 `A2aError::permission_denied(message)`.
 
 WebSocket runs interceptors per message after the connection is upgraded, so
@@ -118,4 +118,4 @@ bindings. Authenticate at your gateway or reverse proxy if WebSocket clients
 need a `401` on the upgrade itself.
 
 Through 0.13 every refusal answered `400` / `INVALID_ARGUMENT`; see
-**Behaviour Changes** in the changelog.
+**Behaviour Changes** in [the changelog](../reference/changelog.md).

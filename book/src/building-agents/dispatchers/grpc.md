@@ -9,7 +9,8 @@ connections, and mounting the service on a `tonic` server of your own.
 
 Routes gRPC requests to the handler via `tonic`. Enable with the `grpc` feature flag
 (plaintext listener) or `grpc-tls` to serve TLS on the listener itself with
-`with_tls` — see [Transport Layers](../../concepts/transport-layers/grpc.md#serving-tls):
+`with_tls_pem` / `with_rustls` (when `tls-rustls` is also enabled — the default)
+or tonic's `with_tls` — see [Transport Layers](../../concepts/transport-layers/grpc.md#serving-tls):
 
 ```toml
 a2a-protocol-server = { version = "0.17", features = ["grpc"] }
@@ -62,6 +63,7 @@ if let Some(why) = report.refused {
 | `concurrency_limit` | `usize` | 256 | Maximum concurrent gRPC requests per connection |
 | `stream_channel_capacity` | `usize` | 64 | Bounded channel for streaming responses |
 | `require_version_header` | `bool` | `true` | Refuse a request whose `a2a-version` metadata is absent or empty (`with_require_version_header(false)` admits it) |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[ProtocolVersion::V1_0]` | Protocol versions accepted and threaded into `CallContext::protocol_version` (`with_supported_versions`, e.g. to opt into `ProtocolVersion::V1_1`) |
 
 ## Bounding an idle gRPC connection
 
@@ -128,9 +130,22 @@ the only gRPC surface.
 The agent card is served on the same port at `/.well-known/agent-card.json`
 (spec §8.1), since 0.15. A card fetch is usually HTTP/1.1, so a dispatcher
 with a card also accepts HTTP/1.1 connections; gRPC itself is HTTP/2 either
-way. Over TLS tonic offers only `h2` in ALPN, so a fetch there needs a client
-that speaks HTTP/2, as this SDK's does. `into_service()` below is the A2A
-service alone, without the card.
+way. Over TLS, `with_tls_pem` and `with_rustls` (`grpc-tls` + `tls-rustls`)
+advertise `["h2", "http/1.1"]` ALPN via `tokio-rustls` so both HTTP/2 gRPC
+clients and HTTP/1.1 agent-card fetchers connect on the same port — and
+`with_rustls` supports zero-downtime certificate rotation through
+`ReloadingCertResolver`. Tonic's `with_tls(ServerTlsConfig)` offers `h2`-only
+ALPN (requiring an HTTP/2 client for card fetches) and holds static certificate
+bytes. `into_service()` below is the A2A service alone, without the card.
+
+- **Response metadata** — Every gRPC response (and error `Status`) echoes the
+  negotiated `a2a-version`, any activated `a2a-extensions`, and — when
+  `with_load_reporting()` is enabled on the handler — `endpoint-load-metrics`
+  for EWMA load-aware balancing.
+- **Admin control plane** — `GrpcDispatcher::with_admin(AdminControlPlane)`
+  opts into serving `a2a.admin.v1.AdminService` (`ListHalts`, `Halt`, `Resume`,
+  `ListLeases`) plus HTTP `/admin/v1/*` on the same listener, behind the
+  fail-closed authentication enforced by `AdminControlPlane::new`.
 
 ## Custom server setup
 
@@ -162,9 +177,10 @@ tonic::transport::Server::builder()
 ```
 
 `into_service()` applies only `GrpcConfig`'s `max_message_size`,
-`stream_channel_capacity` and `require_version_header`. `concurrency_limit`,
-`with_tls`, `with_http2_keepalive`, `with_max_connection_age`,
-`with_serve_config` and the agent card on the same port belong to
+`stream_channel_capacity`, `require_version_header`, and `supported_versions`.
+`concurrency_limit`, `with_tls`, `with_rustls`, `with_tls_pem`, `with_admin`,
+`with_http2_keepalive`, `with_max_connection_age`,
+`with_serve_config`, and the agent card on the same port belong to
 `serve_with_shutdown`; on your own `tonic::transport::Server`, set the
 equivalents (for example `.concurrency_limit_per_connection(256)`).
 

@@ -130,6 +130,8 @@ Both JSON-RPC and REST dispatchers share a `DispatchConfig` for transport-level 
 | `max_batch_size` | `usize` | 100 | Maximum requests in a JSON-RPC batch |
 | `require_version_header` | `bool` | `true` | Refuse requests without an `A2A-Version` header (`accept_missing_version_header()` turns it off) |
 | `agent_card_max_age` | `u32` | 3600 | `Cache-Control: max-age`, in seconds, of the public agent card (spec §8.6.1) |
+| `base_path` | `Option<String>` | `None` | Reverse-proxy path prefix stripped before routing (`with_base_path`, e.g. `"/agents/billing"`); read by `RestDispatcher`, `JsonRpcDispatcher`, `CombinedDispatcher`, and `RestRouter` |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[ProtocolVersion::V1_0]` | Protocol versions accepted and threaded into `CallContext::protocol_version` (`with_supported_versions`, e.g. to opt into `ProtocolVersion::V1_1`) |
 
 `DispatchConfig` is `#[non_exhaustive]`: build one with
 `DispatchConfig::default()` and its `with_*` methods, and pass it to
@@ -210,7 +212,9 @@ let report = Server::bind("127.0.0.1:3000")
 ```
 
 Like the single-binding dispatchers it works with `Server`, so TLS,
-connection limits and a graceful shutdown apply to it too. A JSON-RPC path
-with a `/` inside it, a `:`, or one of the REST binding's own first segments
-(`/tasks`, `/extendedAgentCard`, `/.well-known`, `/health`, `/ready`) is
-refused, because REST routes it or could.
+connection limits and a graceful shutdown apply to it too, and
+`CombinedDispatcher::with_admin(AdminControlPlane)` mounts the opt-in
+authenticated admin endpoints (`/admin/v1/halts`, `/admin/v1/leases`) on the
+same listener. A JSON-RPC path with a `/` inside it, a `:`, or one of the REST
+binding's own first segments (`/tasks`, `/extendedAgentCard`, `/.well-known`,
+`/health`, `/ready`, `/admin`) is refused, because REST routes it or could.

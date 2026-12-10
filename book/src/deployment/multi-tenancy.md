@@ -39,10 +39,12 @@ falls into the shared default partition unless you also call
 `require_resolved_tenant()`, which refuses it; turn it on whenever every
 request should belong to a tenant.
 
-`PathSegmentTenantResolver` reads the request URL on the JSON-RPC, HTTP+JSON and
-WebSocket dispatchers. The gRPC dispatcher and the Axum adapter give it no URL,
-so there it resolves no tenant. Before 0.14.1 it fell back to a `path` request
-header, which any caller could set (GHSA-hr9h-6jvf-wvg6); upgrade.
+`PathSegmentTenantResolver` reads the request URL on the JSON-RPC, HTTP+JSON,
+combined, WebSocket, and Axum (`RestRouter` / `A2aRouter`) dispatchers—Axum
+mounts canonical `/{tenant}/...` and `/tenants/{tenant}/...` routes and
+forwards `:path` from the request URI. Only the gRPC dispatcher gives it no
+URL, so there it resolves no tenant. Before 0.14.1 it fell back to a `path`
+request header, which any caller could set (GHSA-hr9h-6jvf-wvg6); upgrade.
 
 A header or a path segment is caller-supplied input. It is a legitimate design
 when something in front of the agent authenticates the caller and rewrites the
@@ -115,14 +117,29 @@ below; a tenant's own `max_concurrent_tasks` stays refuse-only.
 
 ### `max_concurrent_tasks` is per replica
 
-The semaphore is in the handler, so it is one process's. Behind a load balancer,
-`N` replicas admit up to `N` times the limit for a tenant, and one replica can
-refuse a tenant while another has room. The limit protects each replica; it
-does not protect the fleet or a downstream quota such as a model's rate limit.
-Either set it to the fleet limit divided by the replica count (and set it again
-when the autoscaler changes the count), or enforce the fleet limit in the proxy
-or gateway in front, where every request passes. Counting across replicas, in
-the database next to the turn claims, is not built.
+The `TenantLimits::max_concurrent_tasks` semaphore lives in the handler, so it
+is enforced per process. Behind a load balancer, `N` replicas admit up to `N`
+times that limit for a tenant, and one replica can refuse a tenant while
+another has room. That limit protects each replica rather than a fleet-wide
+budget.
+
+For fleet-wide ceilings—concurrent tasks across replicas, shared model/tool
+execution slots, or leased token/cost reservations—use the distributed quota
+primitives in `a2a_protocol_server::rate_limit`:
+
+- **`QuotaBackend` and `QuotaGuard`** reserve TTL-bounded units atomically in a
+  shared backend (Redis, PostgreSQL, DynamoDB, etcd; `InMemoryQuotaBackend`
+  ships for single-process use and tests) and release them on completion.
+- **`RateLimitFailureMode::FailClosed`** (or `FallbackLocal`, the default)
+  controls what happens when a shared `QuotaBackend` or `RateLimitCounter`
+  cannot be reached: `FallbackLocal` preserves availability with per-replica
+  counting, while `FailClosed` (also available via
+  `RateLimitConfig::fail_closed()`) refuses traffic with a retryable `429` /
+  `RESOURCE_EXHAUSTED` so a backend outage cannot multiply limits across the
+  fleet.
+
+Alternatively, divide `max_concurrent_tasks` by the replica count or enforce
+the fleet ceiling at an API gateway in front of the service.
 
 A send takes its slot before it waits for the task's turn claim, which another
 replica may hold for up to `executor_drain_timeout` (5 s by default), so a tenant
@@ -132,9 +149,15 @@ not yet running.
 ### Limits bound use; they do not reserve capacity
 
 Process-wide resources — the event-queue manager's `max_concurrent_queues`,
-handler sweep thresholds, the tenant-partition cap on the store wrappers — are
-**shared pools**. A tenant running inside its own limit can still exhaust one
-and cause another tenant's requests to be refused as overloaded.
+the active context-lock ceiling (`HandlerLimits::max_context_locks`, default
+`10_000`), handler sweep thresholds, and the tenant-partition cap on the store
+wrappers — are **shared pools**. Per-context `SendMessage` locks are striped
+across 256 shards keyed by `(partition, key)` (`ShardedKeyLocks`), so two
+tenants or callers using the same `context_id` or `task_id` never block one
+another; however, the total count of active distinct locks is shared across the
+process and fails closed with `503 Overloaded` at `max_context_locks`. A tenant
+running inside its own limit can still exhaust a shared pool and cause another
+tenant's requests to be refused as overloaded.
 
 Size per-tenant `max_concurrent_tasks` so the sum across active tenants stays
 within the process-wide caps, or put an admission gate in front of them. Data
@@ -143,15 +166,25 @@ isolation does not depend on any of this, and is not affected by it.
 ### Reserving capacity, queueing, and priority: the admission gate
 
 `RequestHandlerBuilder::with_admission(Admission)` puts one gate in front of
-the send path (audit H9, ADR 0045). It is off by default, and everything it
-decides comes from the server's configuration, never from the request:
+the send path. It is off by default, and everything it decides comes from the
+server's configuration, never from the request:
 
-```text
-Admission::new(256)                       // turns running at once through the gate
-    .with_max_queued(1024)                // sends that may wait, across tenants
+```rust
+use std::time::Duration;
+use a2a_protocol_server::admission::{Admission, TenantShare};
+
+let admission = Admission::new(256)          // turns running at once through the gate
+    .with_max_queued(1024)                   // sends that may wait, across tenants
     .with_max_wait(Duration::from_millis(500))
-    .with_tenant("premium",
-        TenantShare::new().with_reserved(32).with_priority(1).with_weight(4))
+    .with_tenant(
+        "premium",
+        TenantShare::new()
+            .with_reserved(32)
+            .with_priority(1)
+            .with_weight(4),
+    );
+assert_eq!(admission.capacity(), 256);
+assert_eq!(admission.share("premium").reserved(), 32);
 ```
 
 - **Capacity.** At most `capacity` turns run through the gate. The build
@@ -309,7 +342,8 @@ subscribe to Alice's, and register a webhook on them):
 Spec §13.4 says agents SHOULD let users ask for their data to be deleted.
 With callers isolated, a caller's data is exactly its partitions, so every
 tenant-aware store has `erase_caller(identity)`: it removes that caller's
-partitions in every tenant, with their tasks, logged events and idempotency
+partitions in every tenant, with their tasks, normalized message history
+(`a2a_tenant_task_messages` on the SQL stores), logged events, and idempotency
 keys (task stores) or webhooks (push-config stores), in one transaction on
 the SQL stores, and reports how many partitions and rows went. The identity
 is the one the interceptor set, such as `bearer:alice` or

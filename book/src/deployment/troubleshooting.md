@@ -12,35 +12,37 @@ the entries below are much shorter when `a2a.server.*` metrics exist.
 
 ## Start here: most features are off by default
 
-**`a2a-protocol-server`'s default features are `tracing` and `otel`, and
-nothing else.** That is deliberate — a protocol library should not drag in a TLS
-stack, a database driver and an OpenTelemetry exporter to serve one agent — but
-it means several "it does nothing" symptoms are one line in `Cargo.toml`.
+**`a2a-protocol-server`'s default features are `tracing`, `otel`, and
+`tls-rustls`—nothing else.** That is deliberate—a protocol library should not
+drag in a database driver, an OTLP exporter, gRPC, or WebSocket to serve one
+agent—and it means several "it does nothing" symptoms are one line in
+`Cargo.toml`.
 
 Which crate you depend on changes the answer, and this is worth checking before
 anything else:
 
 | Crate | Default features |
 |---|---|
-| `a2a-protocol-sdk` | `tls-rustls`, `tracing`, `otel`, `otlp`, `webhook` |
+| `a2a-protocol-sdk` | `tls-rustls`, `tracing`, `otel`, `webhook` |
 | `a2a-protocol-client` | `tls-rustls`, `tracing`, `otel`, `webhook` |
-| `a2a-protocol-server` | `tracing`, `otel`, `tls-rustls` (since 0.16.0) |
+| `a2a-protocol-server` | `tracing`, `otel`, `tls-rustls` |
 
-So a reader who depends on any of them has TLS (a direct dependency on
-`a2a-protocol-server` did not before 0.16.0). Any feature that
-the table above does not list for your crate is off until you ask for it:
+So every one of those crates ships with TLS (`tls-rustls`), structured logging
+(`tracing`), and OpenTelemetry instrumentation (`otel`) enabled by default,
+while OTLP export (`otlp`, backed by `a2a-protocol-telemetry`) is opt-in
+everywhere. Any feature not listed for your crate above is off until you ask
+for it:
 
 | You want | Feature |
 |---|---|
 | Structured logs | `tracing` (default; re-add it if you set `default-features = false`) |
-| Traces, metrics and logs over OTLP (`Telemetry`) | `otlp` (default in the SDK; `otel`, its instrumentation, is default everywhere) |
+| Traces, metrics and logs over OTLP (`Telemetry`) | `otlp` (opt-in on both `a2a-protocol-sdk` and `a2a-protocol-server`; `otel`, its instrumentation, is default everywhere) |
 | SQLite / PostgreSQL task stores | `sqlite`, `postgres` |
 | WebSocket, gRPC, Axum | `websocket`, `grpc`, `axum` |
 | HTTPS on the server's own listener | `tls-rustls` (default; re-add it if you set `default-features = false`) |
 | gRPC over TLS | `grpc-tls` |
 | JWT bearer auth | `auth-jwt` |
-| Card signing types | `signing` |
-| Signing the content the server sends | `signing` |
+| Card signing types & server content signing | `signing` |
 
 ```toml
 a2a-protocol-server = { version = "0.17", features = ["otlp", "sqlite"] }
@@ -102,18 +104,25 @@ it does not cover:
   `OTEL_BSP_MAX_QUEUE_SIZE=65536` (2026-10-28).
 * **Warnings from the SDK you did not ask for** are shown too; they were
   silent before. `RUST_LOG=error` quiets them.
+* **Client metrics show `server.address="_OTHER"`**: `rpc.client.call.duration`
+  bounds `server.address` and `server.port` cardinality so dynamic peer
+  discovery or ephemeral ports cannot explode time-series counts in Prometheus
+  or OTLP backends. Once a client's address cap is exceeded (or a hostname
+  exceeds the length cap), additional peers collapse into `_OTHER` with
+  `server.port` omitted.
 
 ## Push notifications never arrive
 
 Read the outcome label before doing anything else:
 
 ```text
-a2a.server.push_deliveries{outcome="delivered"}   the webhook accepted it
-a2a.server.push_deliveries{outcome="failed"}      reached, and refused it — or the sender errored
-a2a.server.push_deliveries{outcome="timeout"}     the webhook did not answer in time, and the schedule fit inside push_delivery_timeout
-a2a.server.push_deliveries{outcome="timeout_truncated"}  push_delivery_timeout cut the retry schedule short
-a2a.server.push_deliveries{outcome="suspended"}  not attempted: the webhook failed five deliveries in a row (push_suspend_after); the next event after the pause is tried
-a2a.server.push_deliveries{outcome="gone"}       the webhook answered 410 Gone and its config was removed
+a2a.server.push_deliveries{outcome="delivered"}         the webhook accepted it
+a2a.server.push_deliveries{outcome="failed"}            reached, and refused it — or the sender errored
+a2a.server.push_deliveries{outcome="timeout"}           the webhook did not answer in time, and the schedule fit inside push_delivery_timeout
+a2a.server.push_deliveries{outcome="timeout_truncated"} push_delivery_timeout cut the retry schedule short
+a2a.server.push_deliveries{outcome="suspended"}         not attempted: the webhook failed five deliveries in a row (push_suspend_after); the next event after the pause is tried
+a2a.server.push_deliveries{outcome="gone"}              the webhook answered 410 Gone and its config was removed
+a2a.server.push_deliveries{outcome="dead_lettered"}     poison-pill outbox row could not be decrypted or decoded and was quarantined so FIFO delivery continues
 ```
 
 `timeout_truncated` is the one that surprises people, because it is **not
@@ -142,14 +151,28 @@ task, and see the next entry.
 
 Without the `tls-rustls` feature the bundled `HttpPushSender` speaks plaintext
 HTTP only, and **fails fast** on an `https://` URL rather than silently
-downgrading. `a2a-protocol-sdk` enables it by default; a direct dependency on
-`a2a-protocol-server` does not. Enable the feature, terminate TLS in front of
-the webhook, or supply your own `PushSender` — the trait is public and the
+downgrading. Both `a2a-protocol-sdk` and `a2a-protocol-server` enable
+`tls-rustls` by default, so you only hit this when `default-features = false`
+turned `tls-rustls` off. Re-enable `tls-rustls`, terminate TLS in front of the
+webhook, or supply your own `PushSender` — the trait is public and the
 SSRF-validation helpers are reusable.
 
 Failing fast here is the intended behaviour: the alternative — quietly sending
 task state over plaintext to a URL whose author asked for TLS — is worse than
 an error.
+
+## Requests or outbound calls are refused by fail-closed defaults
+
+Several security guards fail closed out of the box and surface immediately when
+testing against local or plaintext HTTP endpoints:
+
+| Symptom | Cause | Explicit opt-out (trusted networks / local dev only) |
+|---|---|---|
+| Client returns `ClientError::InsecureTransport` | Credentials sent over `http://` or `ws://` to a non-loopback host (spec §13.4) | Use `https://` / `wss://`, or call `ClientBuilder::allow_plaintext_credentials()` (and `OAuth2ClientCredentials::allow_insecure_token_endpoint()` for remote HTTP token endpoints) |
+| Server returns `InvalidParams` on a message carrying a file URL | `RequestHandlerBuilder` refuses private, loopback, link-local, and internal file URLs by default (spec §14) | `RequestHandlerBuilder::allow_private_file_urls()` |
+| `HttpPushSender::with_tls_config(...)` refuses an `http://` webhook | `with_tls_config` defaults `https_only = true` | Chain `.allow_http()` on the push sender |
+| `OpenAiChatModel` refuses `http://127.0.0.1:11434` (or another local/private model server) | Model endpoints are SSRF-guarded with DNS pinning by default | Chain `OpenAiChatModel::allow_private_urls()` |
+| Outbound HTTP fails with `Unsupported` mentioning `https://` or `socks5://` proxy | `ProxyConnector` fails closed on unsupported proxy schemes instead of silently bypassing the proxy | Point `HTTP_PROXY`/`HTTPS_PROXY` at an `http://` proxy, or opt into direct fallback with `ProxyConnector::allow_direct_on_unsupported_proxy()` |
 
 ## Streaming stops partway through
 
@@ -176,12 +199,18 @@ are:
 |---|---|---|
 | `tenant '<id>' already has N task(s) in flight` | the tenant is at `max_concurrent_tasks` | raise it, or see why executors do not finish |
 | `server at maximum concurrent stream capacity (N); retry later` | `with_max_concurrent_streams` (default 1024) | raise it, or find streams that never close |
+| `server is at the maximum of N active context locks; retry later` | `HandlerLimits::max_context_locks` (default 10,000) hit under unique-key concurrency | raise `with_max_context_locks`, or inspect stalled sends |
 | `server is at the maximum of N push notification configs; …` | `HandlerLimits::max_total_push_configs` (default 100,000) | delete unused configs, or raise the limit |
+| `idempotency key claim is still pending commit; retry shortly` / `… expired before commit; retry request` | a fenced idempotency claim is still committing on another request or its lease expired | retry the request with the same idempotency key |
+| admission queue full / wait timeout exceeded | `RequestHandlerBuilder::with_admission` gate saturated or `max_wait` reached | tune `Admission` capacity, `with_max_queued`, or `with_max_wait` |
+| halt store unavailable | shared `HaltStore` cannot be read (`with_halt_store`) | restore database connectivity; the handler fails closed on new sends until it can check active halts |
 
 On the wire it is HTTP `503` on the HTTP+JSON binding, `RESOURCE_EXHAUSTED` on
-gRPC and `-32603` on JSON-RPC; displayed as an error value it reads `server
-overloaded: …`. A deployment with no tenant limits can still see the last two.
-A WebSocket connection past its concurrent-request cap is answered `server
+gRPC and `-32603` on JSON-RPC; both HTTP+JSON and JSON-RPC attach an HTTP
+`Retry-After` header on `Overloaded` and `RateLimited` responses so clients and
+proxies can back off cleanly. Displayed as an error value it reads `server
+overloaded: …`. A deployment with no tenant limits can still hit the process-wide
+caps. A WebSocket connection past its concurrent-request cap is answered `server
 busy: too many concurrent requests`, and a send whose idempotency key the task
 store cannot claim for the moment is refused the same way, with the store's
 own message.
@@ -222,19 +251,33 @@ executor's next write, unless a halt store pushes it.
 enables `RequestHandlerBuilder::with_content_signer`, which signs the messages
 and artifacts the server sends. **The server never signs the card it
 serves.** Sign the card yourself with `sign_card_es256` and hand the signed card
-to `RequestHandlerBuilder`; `examples/incident-response` does exactly this.
+to `RequestHandlerBuilder`; `examples/incident-response` (a standalone manifest
+run via `--manifest-path examples/incident-response/Cargo.toml`) does exactly
+this.
 
-A card served unsigned verifies as unsigned, which is not a failure the server
-will report — it has done what it was asked.
+Two common failure modes:
+
+- **Served unsigned:** A card served unsigned verifies as unsigned, which is not
+  a failure the server will report — it has done what it was asked.
+- **Refused at `build()`:** `RequestHandlerBuilder::build()` refuses a signed
+  card that omits any extension URI the handler automatically advertises
+  (`FAILURE_EXTENSION_URI`, `BUDGET_EXTENSION_URI`, and `LINEAGE_EXTENSION_URI`
+  always, plus `IDEMPOTENCY_EXTENSION_URI`, `LEASE_EXTENSION_URI`,
+  `LEASE_GROUP_EXTENSION_URI`, `APPROVAL_EXTENSION_URI`, and
+  `STEERING_EXTENSION_URI` when enabled), because appending them after signing
+  would invalidate the signature. Declare them in `capabilities.extensions`
+  before calling `sign_card_es256` (see
+  [Security](./security.md#agent-card-signing-and-the-part-people-miss)).
 
 ## SQLite: `database is locked`
 
 The SDK's pools set `journal_mode=WAL`, `busy_timeout=5000`,
 `synchronous=NORMAL`, `foreign_keys=ON` and `secure_delete=ON` on every
-connection, so contention
-inside one process waits rather than failing. Seeing `SQLITE_BUSY` anyway
-usually means a second writer the SDK did not open — another process, or a pool
-you built yourself without those pragmas.
+connection, and write transactions acquire the write lock up front with
+`BEGIN IMMEDIATE` so concurrent writers inside one process wait cleanly on
+`busy_timeout` instead of hitting deferred read-to-write upgrade deadlocks.
+Seeing `SQLITE_BUSY` anyway usually means a second writer the SDK did not open
+— another process, or a pool you built yourself without those pragmas.
 
 SQLite is a single-writer database. If you need concurrent writers across
 processes, that is the point at which to move to PostgreSQL; see

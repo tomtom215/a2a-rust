@@ -7,28 +7,39 @@ The builder options that decide how long a call may take, whether a failed call 
 
 ## Timeouts
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 use std::time::Duration;
 
 let client = ClientBuilder::new(url)
-    .with_timeout(Duration::from_secs(60))              // Per-request timeout (default: 30s)
-    .with_connection_timeout(Duration::from_secs(5))     // TCP connect timeout (default: 10s)
-    .with_stream_connect_timeout(Duration::from_secs(15)) // stream headers (default: 30s)
-    .with_stream_first_event_timeout(Duration::from_secs(60)) // first event after that (default: 5 min)
-    .with_stream_idle_timeout(Some(Duration::from_secs(120))) // silence allowed mid-stream (default: 5 min)
+    .with_timeout(Duration::from_secs(60))                    // Unary calls & return_immediately sends (default: 30s)
+    .with_send_timeout(Duration::from_secs(300))              // Blocking SendMessage turns (default: 10 min)
+    .with_connection_timeout(Duration::from_secs(5))          // TCP connect timeout (default: 10s)
+    .with_stream_connect_timeout(Duration::from_secs(15))     // Stream response headers (default: 30s)
+    .with_stream_first_event_timeout(Duration::from_secs(60)) // First event after headers (default: 5 min)
+    .with_stream_idle_timeout(Some(Duration::from_secs(120))) // Silence allowed mid-stream (default: 5 min)
     .build()
     .unwrap();
+# drop(client);
 ```
+
+Keep `with_timeout` and `with_send_timeout` distinct:
+
+- `with_timeout` (default **30 s**) bounds unary RPCs (`get_task`, `list_tasks`,
+  `cancel_task`, push-config methods, `get_extended_agent_card`) as well as
+  `send_message` calls with `return_immediately(true)`.
+- `with_send_timeout` (default **10 min**) bounds blocking `send_message` calls
+  (the default `return_immediately(false)`), where the server holds the request
+  open until the agent's turn finishes.
 
 ## Output modes
 
 Specify which MIME types the client can handle:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 let client = ClientBuilder::new(url)
     .with_accepted_output_modes(vec![
         "text/plain".into(),
@@ -37,6 +48,7 @@ let client = ClientBuilder::new(url)
     ])
     .build()
     .unwrap();
+# drop(client);
 ```
 
 Default: `["text/plain", "application/json"]`
@@ -45,23 +57,24 @@ Default: `["text/plain", "application/json"]`
 
 Control how many historical messages are included in responses:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 let client = ClientBuilder::new(url)
     .with_history_length(10)  // Include last 10 messages
     .build()
     .unwrap();
+# drop(client);
 ```
 
 ## Retry policy
 
 Enable automatic retries on transient failures (connection errors, timeouts, HTTP 429/502/503/504):
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
 # use std::time::Duration;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 use a2a_protocol_client::RetryPolicy;
 
 let client = ClientBuilder::new(url)
@@ -70,7 +83,7 @@ let client = ClientBuilder::new(url)
     .unwrap();
 
 // Custom retry configuration
-let client = ClientBuilder::new(url)
+let custom_client = ClientBuilder::new(url)
     .with_retry_policy(
         RetryPolicy::default()
             .with_max_retries(5)
@@ -80,16 +93,17 @@ let client = ClientBuilder::new(url)
     )
     .build()
     .unwrap();
+# drop((client, custom_client));
 ```
 
 Retries can multiply an overload: with three retries, a saturated worker sees up
 to four times the calls it was sent. Three opt-in bounds keep a client from
 adding to it:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
 # use std::time::Duration;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 use a2a_protocol_client::{RetryBudget, RetryPolicy};
 
 let client = ClientBuilder::new(url)
@@ -104,6 +118,7 @@ let client = ClientBuilder::new(url)
     .with_max_in_flight(32)
     .build()
     .unwrap();
+# drop(client);
 ```
 
 A retry the budget cannot pay for, or that would start after `max_elapsed`, is
@@ -112,29 +127,89 @@ in-flight cap reached is refused up front with `TooManyPendingRequests`, which i
 retryable, so a retry policy backs off and tries again as responses arrive. A
 streaming call counts until its stream has opened, not while it stays open.
 All three are per client: a thousand clients each have their own, so share one
-`Arc<A2aClient>` per peer to bound the calls to it.
+`Arc<A2aClient>` per peer (or a shared [`HttpPool`](./pool.md)) to bound calls
+to it.
 
-Sends (`send_message`, `stream_message`, creating a push config) are retried only
-on a 429, a 503 that carries `Retry-After`, or a protocol error that names a retry
-delay (`RetryInfo`), all of which say the server refused them before any work. A
-503 without `Retry-After` may come from a proxy after the request ran, and is not
-retried for a send. A halted server's refusal (`ClientError::is_halted`) is never
-retried. After a timeout or a dropped
-connection they are not re-sent, except a `send_message` or `stream_message` that
-carries an idempotency key the peer honours; see
-[Idempotent Sends](../idempotency.md).
+### Non-idempotent sends and `RefusalTrust`
+
+Unkeyed non-idempotent sends (`send_message`, `stream_message`, creating a push
+config) are retried **only** on retryable errors that prove the request was not
+accepted (`ClientError::proves_not_accepted_under`):
+
+- **Client-side pre-send refusals:** `ClientError::CircuitOpen` and
+  `ClientError::TooManyPendingRequests`.
+- **Peer-marked pre-work refusals (default `RefusalTrust::PeerMarked`):** a
+  retryable refusal carrying this SDK's `NOT_ACCEPTED` mark
+  (`a2a_protocol_extensions::acceptance`), which `a2a-protocol-server` attaches
+  to overload, rate-limit, throttle, and shutdown refusals made before any work
+  starts.
+
+Bare HTTP `429`, HTTP `503` (even with `Retry-After`), and `RetryInfo` delays
+without the `NOT_ACCEPTED` mark are **not** retried on unkeyed sends, because a
+proxy or executor can emit them after forwarding or accepting work. A halted
+server's refusal (`ClientError::is_halted`) is never retried.
+
+To disable trusting peer wire marks altogether — so only local client refusals
+before sending count as proof — set `RefusalTrust::LocalOnly`:
+
+```rust,no_run
+# use a2a_protocol_sdk::client::ClientBuilder;
+# let url = "https://agent.example.com";
+use a2a_protocol_client::{RefusalTrust, RetryPolicy};
+
+let client = ClientBuilder::new(url)
+    .with_retry_policy(RetryPolicy::default())
+    .with_refusal_trust(RefusalTrust::LocalOnly)
+    .build()
+    .unwrap();
+# drop(client);
+```
+
+After a timeout, a dropped connection, or any other ambiguous failure, unkeyed
+sends are never re-sent. Attach an idempotency key (against a peer that honours
+it, discovered automatically by `ClientBuilder::connect` / `from_card`) to make
+`send_message` and `stream_message` safely retryable across ambiguous failures;
+see [Idempotent Sends](../idempotency.md).
 
 ## Return immediately
 
 For push notification workflows, return the task immediately without waiting for completion:
 
-```rust
+```rust,no_run
 # use a2a_protocol_sdk::client::ClientBuilder;
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 let client = ClientBuilder::new(url)
     .with_return_immediately(true)
     .build()
     .unwrap();
+# drop(client);
+```
+
+## REST `SubscribeToTask` verb interoperability
+
+Spec §11.3.2 prose defines `POST /tasks/{id}:subscribe`, whereas `a2a.proto`'s
+`google.api.http` annotation specifies `GET`. On the REST (`HTTP+JSON`) binding,
+`ClientBuilder::with_subscribe_method` controls how `subscribe_to_task` handles
+this discrepancy:
+
+- `SubscribeMethod::PostWithGetFallback` (**default**): sends `POST`, and
+  automatically retries once with `GET` if the server replies `405 Method Not
+  Allowed` (interoperating transparently with grpc-gateway and proto-generated
+  peers).
+- `SubscribeMethod::PostOnly`: always sends `POST` with no fallback.
+- `SubscribeMethod::GetOnly`: always sends `GET` directly.
+
+```rust,no_run
+# use a2a_protocol_sdk::client::ClientBuilder;
+# let url = "https://agent.example.com";
+use a2a_protocol_client::SubscribeMethod;
+
+let client = ClientBuilder::new(url)
+    .with_protocol_binding("HTTP+JSON")
+    .with_subscribe_method(SubscribeMethod::GetOnly)
+    .build()
+    .unwrap();
+# drop(client);
 ```
 
 Streams have their own timeouts for each phase of a stream; [Streaming Responses](../streaming.md#stream-timeouts) explains each one.

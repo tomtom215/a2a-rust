@@ -12,6 +12,9 @@ by the 404 page.
 |---|---|
 | `a2a-protocol-sdk` | [/api/a2a_protocol_sdk/](/api/a2a_protocol_sdk/index.html) — umbrella re-export and prelude |
 | `a2a-protocol-types` | [/api/a2a_protocol_types/](/api/a2a_protocol_types/index.html) — wire types, `serde` only |
+| `a2a-protocol-extensions` | [/api/a2a_protocol_extensions/](/api/a2a_protocol_extensions/index.html) — optional `a2a-rust.com` control-plane extension types |
+| `a2a-protocol-net` | [/api/a2a_protocol_net/](/api/a2a_protocol_net/index.html) — shared outbound HTTP proxy connector and TLS root store |
+| `a2a-protocol-telemetry` | [/api/a2a_protocol_telemetry/](/api/a2a_protocol_telemetry/index.html) — OpenTelemetry OTLP traces, metrics, and logs exporter |
 | `a2a-protocol-client` | [/api/a2a_protocol_client/](/api/a2a_protocol_client/index.html) — client and transports |
 | `a2a-protocol-server` | [/api/a2a_protocol_server/](/api/a2a_protocol_server/index.html) — handler, dispatchers, stores |
 

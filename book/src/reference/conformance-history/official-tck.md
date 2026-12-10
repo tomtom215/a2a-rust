@@ -36,6 +36,12 @@ that measured nothing.
 | 2026-10-16 | `d05a7fc` | `263b9cf` | minimal | — | — | — | — | 66 | — |
 | 2026-10-18 | — | `263b9cf` | full | — | — | — | — | 88 | — |
 | 2026-10-18 | — | `263b9cf` | minimal | — | — | — | — | 66 | — |
+| 2026-11-06 | `ffd72299` | `70f6f73` | full | — | — | — | — | 87 | — |
+| 2026-11-06 | `ffd72299` | `70f6f73` | minimal | — | — | — | — | 65 | — |
+| 2026-11-06 | `ffd72299` | `70f6f73` | extension (`-k`) | — | — | — | — | 1 | — |
+| 2026-11-22 | `334fa45c` | `5e6f37c` | full | — | — | — | — | 87 | — |
+| 2026-11-22 | `334fa45c` | `5e6f37c` | minimal | — | — | — | — | 65 | — |
+| 2026-11-22 | `334fa45c` | `5e6f37c` | extension (`-k`) | — | — | — | — | 1 | — |
 
 The 2026-08-10 rows are the first against post-#103 `main`; the 2026-08-09 rows
 predate it. Every count is identical, which is the point of recording an
@@ -179,18 +185,16 @@ structurally inapplicable, 21 `NOT TESTED` upstream.
 `5996b79` — the same commit as every row above it, so all four dates are
 directly comparable and no upstream drift has occurred since 2026-08-09.
 
-> **The two figures above are superseded — do not quote `92 … 0 FAILING` as
+> **The two figures above are superseded — do not quote `92 of 114` as
 > current.** They were true at `a2a-tck@5996b79` and are left standing because
 > a dated measurement that gets quietly edited stops being a measurement. The
-> pin has since moved, and upstream drift *has* occurred since: see the next
-> section. The state to quote was **87 of 114 passing and 5 failing** (since
-2026-10-16, 85 and 7 across the three profiles; the full profile alone is 81 and 7,
-which `README.md` and `ROADMAP.md` quote: §23 of `docs/official-tck-findings.md`),
-> measured 2026-09-26 on the 0.14.0 release PR (see "The 2026-09-26
-> measurement" below) and recorded then in `tck/conformance-baseline.json`
-> (five `known_failures`; seven, nine requirement-transport pairs, since
-> 2026-10-16). `README.md`'s Project Status section and `ROADMAP.md`'s
-> Conformance section quote the full profile alone: 81 passing and 7 failing.
+> pin has since moved through `263b9cf` and `70f6f73` to `a2a-tck@5e6f37c`
+> (115 MUST requirements): see the sections below for each transition. As of
+> the **2026-11-22** measurement at `a2a-tck@5e6f37c`, the current state to
+> quote is **87 of 115 MUST passing and 0 failing** on the full profile (91
+> passing and 0 failing across all three profiles: 87 full, 3 minimal, and 1
+> extension), with an empty `tck/conformance-baseline.json` — matching
+> `README.md`'s Project Status section and `ROADMAP.md`'s Conformance section.
 
 ## The 2026-09-01 re-measurement at `a2a-tck@de6af18`
 
@@ -259,9 +263,10 @@ The full profile grades 88 MUSTs: **83 `PASS` and 5 `FAIL`**, so the figure to
 quote is 87 of 114 passing and 5 failing. The fifth failure is
 `CORE-SEND-003` on all three bindings. It is a defect in the suite, not a
 regression here: the requirement declares no `expected_error`, so the harness
-demands that a send with an unsupported media type succeed, and 0.14.0's
-media-type enforcement (N34) now answers the `ContentTypeNotSupportedError` that
-§3.1.1 and the requirement's own title call for. It passed before only because
+demands that a send with an unsupported media type succeed, and
+[0.14.0's media-type enforcement](../upgrading/0.13-to-0.14.md#behaviour-changes)
+now answers the `ContentTypeNotSupportedError` that §3.1.1 and the
+requirement's own title call for. It passed before only because
 the SDK accepted any media type. It is baselined; the evidence is
 `docs/official-tck-findings.md` §22.
 

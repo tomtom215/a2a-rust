@@ -14,8 +14,8 @@ rewritten instead of quietly becoming untrue.
 | Act | Asserted to work | Asserted *not* to happen |
 |---|---|---|
 | **1 — Durability** | A task streamed to completion reads back byte-identical (`serde_json` equality) from a *fresh* handler with new SQLite pools over the same file, and its push config is still listed. A task cut off mid-stream is persisted as far as it got | The SDK does not resume an executor after a restart: the cut-off task is still `Working` afterwards |
-| **2 — Failure injection** | An executor failing its first N attempts gives N `Failed` tasks, each carrying the error text in its status message, then a `Completed` one. A webhook refusing its first deliveries shows up in `Metrics` as `delivered` and `failed`. The client's `RetryPolicy` re-sends `GetTask` over dropped connections | A `Failed` task is not retried: it is a successful RPC, and a follow-up message on it is refused. A `failed` push delivery is not re-queued. `SendMessage` over a dropped connection is not re-sent, because it may have run; it is re-sent after a `429` or `503`, which show it did not |
-| **3 — Horizontal scaling** | With in-memory stores, `GetTask` on replica B for a task on A is `TaskNotFound`. With a shared `PostgresTaskStore`, B reads A's task, identical to A's read. Two limiters sharing a `PostgresRateLimitCounter` admit 5 requests where two independent ones admit 10 | Event queues are not shared: B's subscription to a task running on A ends with `Completed` but saw none of A's artifact frames |
+| **2 — Failure injection** | An executor failing its first N attempts gives N `Failed` tasks, each carrying the error text in its status message, then a `Completed` one. A webhook refusing its first deliveries shows up in `Metrics` as `delivered` and `failed`. The client's `RetryPolicy` re-sends `GetTask` over dropped connections | A `Failed` task is not retried: it is a successful RPC, and a follow-up message on it is refused. With the default in-process `HttpPushSender`, a `failed` push delivery is not re-queued (use `PostgresPushOutbox` for durable retries and dead-letter quarantine). `SendMessage` is not re-sent after a dropped connection or an unmarked `503` (even with `Retry-After`), because the work may already have run; it is re-sent only after a `429` or a `503` explicitly proving non-acceptance (`not-accepted` error detail) |
+| **3 — Horizontal scaling** | With in-memory stores, `GetTask` on replica B for a task on A is `TaskNotFound`. With a shared `PostgresTaskStore`, B reads A's task identical to A's read, and B's `SubscribeToTask` replays A's intermediate artifact and status frames from the shared event log (or wakes immediately with opt-in 64-shard `LISTEN/NOTIFY` via `with_log_notifications`). Two limiters sharing a `PostgresRateLimitCounter` admit 5 requests where two independent ones admit 10 | In-process event queues are not shared across replicas: cross-replica streaming reads from the durable event log (polling on `subscribe_reattach_interval` unless `with_log_notifications` is enabled), and custom stores without an event log see only the terminal state |
 
 A "replica" or a "restart" here is a second `RequestHandler` with its own
 executor, event queues, port and store handles. That is exactly what two
@@ -66,9 +66,9 @@ the check.
 
 ## What you'll see
 
-Captured from a real run with `A2A_TEST_POSTGRES_URL` set, as recorded in the
-example's README (abridged here: each check's detail is cut to its first
-clause; task ids and the store-lag figure vary):
+Captured from a run with `A2A_TEST_POSTGRES_URL` set (abridged here: each
+check's detail is cut to its first clause; task ids and the store-lag figure
+vary):
 
 ```text
 resilient-agent
@@ -88,16 +88,17 @@ Act 2 — Failure injection: what the SDK reports, and what it does not do
 Act 3 — Horizontal scaling: what "shared" means
 --------------------------------------------------
   [ok]        In-memory stores: a task created on replica A is not on replica B task d81e584b-…: GetTask on A -> found; GetTask on B -> TaskNotFound — …
-  [ok]        PostgreSQL shared store: B reads A's task; B's subscriber sees the end only task 4f07b014-…: GetTask on B -> Completed, …
+  [ok]        PostgreSQL shared store: B reads A's task; B's subscriber replays A's frames via the event log task 4f07b014-…: GetTask on B -> Completed, …
   [ok]        PostgreSQL shared rate-limit counter: one limit across two replicas limit 5/300s per caller, 12 sends alternating A/B: …
 
   8 passed, 0 failed, 0 not compiled, 0 not run
 ```
 
-Without `A2A_TEST_POSTGRES_URL`, Act 3's last two lines become (verbatim):
+Without `A2A_TEST_POSTGRES_URL`, Act 3's last two lines report `[NOT RUN]`
+(naming `A2A_TEST_POSTGRES_URL` to exercise them), followed by the summary:
 
 ```text
-  [NOT RUN]   PostgreSQL shared store: B reads A's task; B's subscriber sees the end only set A2A_TEST_POSTGRES_URL to a PostgreSQL URL to exercise this
+  [NOT RUN]   PostgreSQL shared store …   set A2A_TEST_POSTGRES_URL to a PostgreSQL URL to exercise this
   [NOT RUN]   PostgreSQL shared rate-limit counter: one limit across two replicas set A2A_TEST_POSTGRES_URL to a PostgreSQL URL to exercise this
 
   6 passed, 0 failed, 0 not compiled, 2 not run
@@ -157,9 +158,9 @@ Act 3 is the one with more than one moving part. Two handlers stand in for two
 replicas behind a balancer:
 
 <figure class="diagram">
-<a href="../images/diagrams/ex-resilient-replicas.light.svg"><img class="diagram-light" src="../images/diagrams/ex-resilient-replicas.light.svg" alt="A client streams a task from replica A and sees every frame, and subscribes to the same task on replica B and sees only the end; both replicas read and write one shared PostgresTaskStore, while each keeps its event queues in its own memory."></a>
+<a href="../images/diagrams/ex-resilient-replicas.light.svg"><img class="diagram-light" src="../images/diagrams/ex-resilient-replicas.light.svg" alt="A client streams a task from replica A and subscribes to the same task on replica B; both replicas share one PostgresTaskStore and its durable event log, so replica B replays A's intermediate frames across replicas."></a>
 <a href="../images/diagrams/ex-resilient-replicas.dark.svg"><img class="diagram-dark" src="../images/diagrams/ex-resilient-replicas.dark.svg" alt=""></a>
-<figcaption>Act 3: the store is shared, the event queues are not.</figcaption>
+<figcaption>Act 3: both replicas share <code>PostgresTaskStore</code> and its durable event log (replayed on B, with optional 64-shard <code>LISTEN/NOTIFY</code> via <code>with_log_notifications</code>).</figcaption>
 </figure>
 
 ## Three things the run measured
@@ -170,10 +171,15 @@ replicas behind a balancer:
   recorded run). A client that restarts an agent the instant its stream ends can
   lose the terminal write. `Metrics::on_persistence_error` is the SDK's only
   report of a write that failed outright, and the act asserts it stayed at zero.
-- **A cut-off task is not resumed.** After a restart nothing reconciles or
-  re-drives an in-flight task. A deployment needs its own sweep (for example,
-  marking stale `Working` tasks `Failed`) or an idempotent re-send from the
-  client. See [Idempotent Sends](../client/idempotency.md).
+- **A cut-off task is not resumed.** The SDK does not re-drive a crashed
+  executor, so immediately after a restart (500 ms in Act 1) the task is still
+  `Working`. With durable SQL stores (`SqliteTaskStore` and
+  `PostgresTaskStore`), however, the SDK's built-in claim `Reaper` automatically
+  transitions abandoned `Working` tasks to `Failed` (`FailureClass::Transient`)
+  once the turn-claim lease (`DEFAULT_TURN_CLAIM_TTL`, 15 s) expires. A
+  deployment therefore only needs its own sweep if it wants custom policy or
+  re-execution, or an idempotent re-send from the client. See
+  [Idempotent Sends](../client/idempotency.md).
 - **A `503` fault has to be decided per request** if you write your own
   injector, because hyper's client keeps a `503`'d connection alive and sends
   the retry down it.

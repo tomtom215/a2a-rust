@@ -65,7 +65,8 @@ for problem in catalog.diagnostics() {
     eprintln!("{problem}");
 }
 
-let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?
+    .allow_private_urls(); // opt in for local loopback endpoints
 let executor = ToolLoopExecutor::new(
     ToolLoop::new(model, ToolSet::new()).with_preamble("You answer billing questions."),
 )

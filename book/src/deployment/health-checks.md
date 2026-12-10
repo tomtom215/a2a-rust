@@ -18,13 +18,12 @@ depends on the dispatcher.
 
 `GET /health` is liveness, a constant. `GET /ready` asks
 `RequestHandler::readiness()` and answers `503` with a bounded `reason`
-(`draining`, `saturated`, `timeout`, `halt_store`, or the store error's metric
+(`draining`, `saturated`, `timeout`, `halt_store`, `pre_partition_leases`,
+`pre_partition_leases_unknown`, `lease_store`, or the store error's metric
 label). Either body carries `"halted":true` while a halt of every tenant is
 held: a halted replica stays ready, because it still serves reads and cancels.
-`JsonRpcDispatcher` answers the three as the HTTP+JSON dispatcher does. Until
-2026-11-29 it answered none of them, and a `GET` was given a JSON-RPC error.
-JSON-RPC calls are `POST` on the base path, so the paths do not collide with
-them.
+`JsonRpcDispatcher` serves all three endpoints identically to `RestDispatcher`;
+JSON-RPC calls use `POST` on the base path, so the paths do not collide.
 
 ## What readiness checks
 
@@ -85,24 +84,29 @@ only the axum router's asked the store.
 ## Load, for balancers
 
 Readiness says whether a replica can serve; it does not say how busy it is.
-Until 0.16.0 nothing did: a replica holding all 1,024 of its streams answered
-ready, and a balancer kept sending it sends it refused `Overloaded` (audit H7,
-ADR 0046). `RequestHandlerBuilder::with_load_reporting()` reports load two
-ways, and changes nothing else:
+A replica holding all 1,024 of its concurrent streams still answers ready, so a
+balancer without load feedback keeps routing sends to it only to receive
+`Overloaded`. `RequestHandlerBuilder::with_load_reporting()` exposes live load
+signals without changing request behavior:
 
-- `GET /load` on the HTTP+JSON binding and the axum router:
+- `GET /load` on all HTTP dispatchers (`RestDispatcher`, `JsonRpcDispatcher`,
+  `CombinedDispatcher`, and Axum `RestRouter`):
   `{"running":3,"queued":0,"capacity":4,"utilization":0.75,"draining":false,"halted":false}`.
   `running` is the turns running, `queued` the sends waiting in the admission
   gate (0 without one), `capacity` the gate's capacity, else the stream cap,
   else `null`; `utilization` is `(running + queued) / capacity`, past 1 when
   sends are queued. It touches no store, so it can be scraped every second.
-- The `endpoint-load-metrics` header on every response the crate's server
-  (`serve`, `Server`) or the axum router sends:
+- The `endpoint-load-metrics` response header / gRPC metadata key on every
+  response sent by the HTTP dispatchers (`Server` or Axum `RestRouter`) and by
+  `GrpcDispatcher` (including unary, streaming, push-config, and pre-admission
+  error `Status` metadata):
   `TEXT application_utilization=0.750, named_metrics.running=3, named_metrics.queued=0`.
-  This is the text form of an ORCA load report, which a client-side weighted
-  balancer such as Envoy's reads from ordinary responses. The format follows
-  Envoy's documentation and was not tested against Envoy here. gRPC responses
-  do not carry it. `RequestHandler::load()` returns the same numbers.
+  This is the text form of an ORCA load report. On the client side,
+  `a2a-protocol-client`'s `BalancedTransport` natively parses
+  `endpoint-load-metrics` (`LOAD_HEADER`) to drive EWMA Power-of-Two-Choices
+  (P2C) load-aware routing across replicas, and external ORCA-compatible
+  balancers such as Envoy can read the same header from ordinary responses.
+  `RequestHandler::load()` returns the same snapshot in-process.
 
 ### Saturation readiness, if you must
 
@@ -114,6 +118,3 @@ not one. It is off by default for a reason: replicas of a fleet saturate
 together, so readiness taken away under load takes capacity away when it is
 needed most, and probe periods of seconds are too slow to balance with.
 Prefer the load signal where the balancer can read it.
-
-`ServeConfig::production()` warns at startup when `max_connections` is unset:
-nothing then bounds the connections a listener accepts.

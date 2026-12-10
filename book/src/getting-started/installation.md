@@ -16,27 +16,35 @@ a2a-protocol-sdk = "0.17"
 tokio = { version = "1", features = ["full"] }
 ```
 
-The SDK crate re-exports `a2a-protocol-types`, `a2a-protocol-client`, and `a2a-protocol-server` so you only need one dependency.
+The SDK crate re-exports `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-client`, and `a2a-protocol-server` so you only need one dependency.
 
 ## Individual Crates
 
 If you prefer fine-grained control, depend on individual crates:
 
 ```toml
-# Types only (no I/O, no async runtime)
+# Pure A2A v1.0 wire types (no I/O, no async runtime)
 a2a-protocol-types = "0.17"
+
+# Optional a2a-rust.com control-plane extensions (idempotency, leases, budgets, halts, audit, ...)
+a2a-protocol-extensions = "0.17"
 
 # Client only
 a2a-protocol-client = "0.17"
 
 # Server only
 a2a-protocol-server = "0.17"
+
+# Standalone OTLP exporter (usable from client-only apps or CLIs without the server crate)
+a2a-protocol-telemetry = "0.17"
 ```
 
 This is useful when:
-- You're building a **client only** and don't need server types
+- You're building a **client or CLI only** and don't need server types (pair `a2a-protocol-client` with `a2a-protocol-telemetry` if you want OTLP export)
 - You're building a **server only** and don't need client types
 - You want to minimize compile times and dependency trees
+
+(`a2a-protocol-net` provides the shared outbound HTTP proxy and TLS root store used internally by client, server, and telemetry; `a2a-protocol-discovery` provides local mDNS/DNS-SD discovery as an unpublished workspace crate.)
 
 ## Feature Flags
 
@@ -55,15 +63,17 @@ minimal builds do not link tonic and the OTLP exporters.
 takes the client and server without theirs: an SDK built that way has no rustls,
 no logging, no OpenTelemetry and no webhook receiver.
 
-Some features turn on others. The arrows below are the `[features]` tables of
-the four crates' `Cargo.toml`, as the SDK forwards them. `websocket`, `sqlite`,
+Some features turn on others. The diagram below summarizes feature forwarding
+across the core crates (`a2a-protocol-types`, `a2a-protocol-client`,
+`a2a-protocol-server`, and `a2a-protocol-sdk`); `a2a-protocol-extensions` and
+`a2a-protocol-telemetry` are tabulated below as well. `websocket`, `sqlite`,
 `postgres`, `axum`, `tool-loop`, `auth-jwt` and `encryption` turn on no other
 feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 
 <figure class="diagram">
-<a href="../images/diagrams/gs-feature-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-feature-map.light.svg" alt="Feature implications: otel-prometheus and otlp-json each turn on otlp, otlp turns on otel, otel turns on tracing; grpc-tls turns on grpc and tls-rustls, grpc turns on the types crate's proto; audit turns on the types crate's signing. The SDK's defaults, boxed, are otlp, otel, tracing, tls-rustls and webhook."></a>
+<a href="../images/diagrams/gs-feature-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-feature-map.light.svg" alt="Feature implications: otel-prometheus and otlp-json each turn on otlp, otlp turns on otel, otel turns on tracing; grpc-tls turns on grpc and tls-rustls, grpc turns on the types crate's proto; audit turns on signing via a2a-protocol-extensions. The SDK's defaults are otel, tracing, tls-rustls and webhook; otlp is opt-in."></a>
 <a href="../images/diagrams/gs-feature-map.dark.svg"><img class="diagram-dark" src="../images/diagrams/gs-feature-map.dark.svg" alt=""></a>
-<figcaption>Which feature turns on which. The box holds the SDK's default set.</figcaption>
+<figcaption>Which feature turns on which. The SDK's default set is <code>otel</code>, <code>tracing</code>, <code>tls-rustls</code>, and <code>webhook</code> (<code>otlp</code> is opt-in).</figcaption>
 </figure>
 
 ### `a2a-protocol-types`
@@ -100,7 +110,7 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | `grpc` | gRPC transport via `tonic` |
 | `grpc-tls` | TLS on the gRPC listener (`GrpcDispatcher::with_tls`); implies `grpc` |
 | `otel` | `OtelMetrics` and the spans' OpenTelemetry bridge, through the API only (on by default) |
-| `otlp` | `Telemetry`: OTLP export of traces, metrics and logs, gRPC or HTTP/protobuf, with a Langfuse preset (implies `otel`) |
+| `otlp` | `Telemetry` (backed by the standalone `a2a-protocol-telemetry` crate): OTLP export of traces, metrics and logs, gRPC or HTTP/protobuf, with a Langfuse preset (implies `otel`) |
 | `otlp-json` | OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`); off by default because it would also make JSON the default of an application's own `opentelemetry-otlp` exporters (implies `otlp`) |
 | `otel-prometheus` | `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` for a Prometheus that scrapes, with no collector in between; off by default because it adds `opentelemetry-prometheus` and a listener (implies `otlp`) |
 | `conformance` | A harness that grades an `AgentExecutor` against the protocol's invariants |
@@ -125,7 +135,7 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | `sqlite` | Enables SQLite stores in the server |
 | `postgres` | Enables PostgreSQL stores in the server |
 | `otel` | Enables `otel` in the server and the client (on by default) |
-| `otlp` | Enables the server's `otlp`: `Telemetry` and OTLP export (opt-in) |
+| `otlp` | Enables the server's `otlp`: `Telemetry` (via `a2a-protocol-telemetry`) and OTLP export (opt-in) |
 | `otlp-json` | Enables the server's `otlp-json`: OTLP/HTTP with JSON bodies (off by default) |
 | `otel-prometheus` | Enables the server's `otel-prometheus`: `OTEL_METRICS_EXPORTER=prometheus` serves `/metrics` (off by default; implies `otlp`) |
 | `axum` | Enables Axum integration in the server |
@@ -137,6 +147,20 @@ feature, and are left out. `skills` turns on `tool-loop` and is not drawn:
 | `webhook` | Enables the webhook receiver in the client (on by default) |
 | `testing` | Enables `client::testing::ScriptedPeer` fault-injecting loopback peer |
 | `conformance` | Enables `server::conformance` executor invariant harness |
+
+### `a2a-protocol-extensions`
+
+| Feature | Description |
+|---------|-------------|
+| `signing` | Enables JWS signing and digest helpers for approval actions and content provenance (forwards `a2a-protocol-types/signing`) |
+| `audit` | Enables tamper-evident audit record schemas, SHA-256 hash chains, ES256/Ed25519-signed checkpoints, and chain verification (implies `signing`) |
+
+### `a2a-protocol-telemetry`
+
+| Feature | Description |
+|---------|-------------|
+| `prometheus` | Enables `OTEL_METRICS_EXPORTER=prometheus` to serve `/metrics` in Prometheus text format or expose `PrometheusScrape` |
+| `otlp-json` | Enables OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`) |
 
 Enable features in your `Cargo.toml`:
 

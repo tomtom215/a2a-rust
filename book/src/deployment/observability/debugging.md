@@ -83,8 +83,8 @@ three are off, that nothing is exported and how to change that (one of these
 two lines, not both):
 
 ```text
-INFO a2a_protocol_server::otel::telemetry: telemetry: traces → otlp http/protobuf http://127.0.0.1:4318/v1/traces, gzip; metrics → off; logs → off
-INFO a2a_protocol_server::otel::telemetry: telemetry: nothing is exported; set OTEL_EXPORTER_OTLP_ENDPOINT to send it to a collector, or OTEL_TRACES_EXPORTER=console to print spans
+INFO a2a_protocol_telemetry::subscriber: telemetry: traces → otlp http/protobuf http://127.0.0.1:4318/v1/traces, gzip; metrics → off; logs → off
+INFO a2a_protocol_telemetry::subscriber: telemetry: nothing is exported; set OTEL_EXPORTER_OTLP_ENDPOINT to send it to a collector, or OTEL_TRACES_EXPORTER=console to print spans
 ```
 
 The destination has any `user:password@` removed from its URL, and names gzip
@@ -114,7 +114,7 @@ signal and where it was going, at most once every 30 s with a count of the
 ones held back:
 
 ```text
-WARN a2a_protocol_server::otel::telemetry::counting: OTLP export of traces to https://localhost:4318/v1/traces failed after the exporter's retries and the batch was dropped: Operation failed: HTTP export failed: network error (cause: client error (Connect): invalid peer certificate: UnknownIssuer). Hint: the collector's certificate was not issued by a CA this exporter trusts (it trusts Mozilla's roots, not the operating system's): for a private CA, set OTEL_EXPORTER_OTLP_CERTIFICATE=/path/to/ca.pem
+WARN a2a_protocol_telemetry::counting: OTLP export of traces to https://localhost:4318/v1/traces failed after the exporter's retries and the batch was dropped: Operation failed: HTTP export failed: network error (cause: client error (Connect): invalid peer certificate: UnknownIssuer). Hint: the collector's certificate was not issued by a CA this exporter trusts (it trusts Mozilla's roots, not the operating system's): for a private CA, set OTEL_EXPORTER_OTLP_CERTIFICATE=/path/to/ca.pem
 ```
 
 `opentelemetry-otlp` 0.33.1 reports every OTLP/HTTP transport failure as the
@@ -124,21 +124,24 @@ where a fact in the failure names the fix:
 
 | The failure | The hint points at |
 |---|---|
-| A certificate from a CA the exporter does not trust | `OTEL_EXPORTER_OTLP_CERTIFICATE` |
+| A certificate from a CA the exporter does not trust | `OTEL_EXPORTER_OTLP_CERTIFICATE` (in addition to Mozilla roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`) |
 | A certificate for another host name, or one that has expired | The certificate |
 | A `401` or `403` | The headers (`OTEL_EXPORTER_OTLP_HEADERS`) |
 | A `404` over OTLP/HTTP | The paths the exporter posts to |
 | No HTTP status, to port 4317 over HTTP or port 4318 over gRPC | The other transport's usual port |
 
-A bare refused connection gets no hint. What else is printed is warnings and
-errors from everywhere, plus the startup line; `RUST_LOG=my_agent=debug,warn`
+A bare refused connection gets no hint. With `RUST_LOG` unset,
+`install_subscriber` prints warnings and errors from everywhere, the telemetry
+startup line, and `INFO` lines from your application's own crate (derived from
+`with_default_service_name` with `-` replaced by `_`);
+`RUST_LOG=my_agent=debug,warn`
 (the `target=level` form) changes it ([Logs](./logs.md#what-is-exported-and-what-is-printed)).
 
 `shutdown` and `force_flush` return `TelemetryError::Export` naming each signal
 that lost exports and how many, so a process that exits with an error from
 `shutdown` lost telemetry even if no warning was seen.
 
-When metrics are exported, the same losses are a metric too (audit C-13):
+When metrics are exported, the same losses are a metric too:
 `a2a.telemetry.export.failed` (Prometheus: `a2a_telemetry_export_failed_total`),
 a cumulative counter of exports that failed after the exporter's retries, with
 a `signal` attribute (`traces`, `metrics`, `logs`), under the

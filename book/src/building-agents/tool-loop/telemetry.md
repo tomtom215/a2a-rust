@@ -61,9 +61,18 @@ A turn's instruments carry `gen_ai.operation.name` (`chat`),
 `gen_ai.response.model`, `server.address` and `server.port`; the usage
 counters add `gen_ai.token.modality` = `text`. A run's carry
 `gen_ai.request.model` and the name `with_agent_name` gives the loop.
-`gen_ai.response.model` is the provider's string, so on metrics a meter keeps
-the first 16 names it sees and records any later one, or one over 128 bytes,
-as `_OTHER`; the span keeps the name as given.
+To bound metric cardinality, five attributes are capped per meter (each value
+at most 128 bytes; excess distinct values or oversized values collapse to
+`_OTHER`):
+
+- `gen_ai.response.model`: first 16 distinct values
+- `gen_ai.request.model`: first 16 distinct values
+- `gen_ai.agent.name`: first 64 distinct values
+- `server.address`: first 64 distinct values
+- `server.port`: omitted when `server.address` overflows or when distinct
+  `address:port` endpoints exceed 64
+
+Spans keep the verbatim values as given.
 
 `error.type` says why a turn, a call or a run failed:
 
@@ -71,7 +80,7 @@ as `_OTHER`; the span keeps the name as given.
 |---|---|
 | A model turn | The HTTP status, `timeout`, `transport`, `invalid_response`, `response_too_large`, `configuration`, or `_OTHER` for a `ToolModel` of your own (`ModelError::error_type`) |
 | A tool call | `unknown_tool`, `invalid_arguments`, `tool_error`, `tool_fatal` |
-| A run | The turn's value when the model failed, `tool_fatal`, `turn_limit`, `budget_exhausted`, `empty_answer` |
+| A run | The turn's value when the model failed, `tool_fatal`, `turn_limit`, `budget_exhausted`, `empty_answer`, `awaiting_approval`, `journal`, `pin_mismatch`, `indeterminate_call`, `ambiguous_calls`, `too_large` |
 | Any of them | `cancelled`, for work abandoned before it ended |
 
 The metrics go to the global meter provider as it is when each is recorded, so
