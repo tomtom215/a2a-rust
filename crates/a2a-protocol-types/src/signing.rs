@@ -29,7 +29,7 @@ use crate::error::{A2aError, A2aResult};
 use crate::extensions::AgentCardSignature;
 
 pub(crate) mod es_number;
-mod keys;
+pub(crate) mod keys;
 mod presence;
 
 use es_number::write_es_number;
