@@ -101,6 +101,17 @@ features = ["runtime-tokio"]
 version = "0.8"
 features = ["html_reports"]
 
+# Keep local dev/test builds lean: line-tables-only preserves file:line panic
+# backtraces for workspace crates at a fraction of full DWARF size, while
+# stripping debuginfo from third-party dependencies prevents 360+ integration
+# test binaries from blowing through linker RAM and disk. CI still sets
+# `CARGO_PROFILE_DEV_DEBUG=0`, which overrides `[profile.dev].debug` to 0.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 # Unwinding, not `panic = "abort"`: the handler catches an executor's panic
 # and marks its task Failed, and that only works if the panic unwinds. With
 # abort, one panic in one task killed the process with every stream it served,

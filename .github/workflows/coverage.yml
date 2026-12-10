@@ -45,6 +45,10 @@ env:
   # default is 3 retries (scripts/check_workflow_downloads.py, rule D3).
   CARGO_NET_RETRY: 10
   RUSTFLAGS: "-D warnings"
+  # cargo-llvm-cov uses LLVM source-based coverage (`-C instrument-coverage` /
+  # `__llvm_covmap`), not DWARF debug symbols. Disabling DWARF keeps
+  # `target/llvm-cov-target` well within the runner's disk and linker RAM.
+  CARGO_PROFILE_DEV_DEBUG: 0
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:

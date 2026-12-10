@@ -74,4 +74,35 @@ esac
     printf 'command=%s\n' "$*"
 } >"$out/meta"
 
+# On GitHub Actions (or when A2A_PRUNE_TEST_BINARIES=1), remove only this
+# leg's compiled test executables after recording `list.json` and `junit.xml`.
+# Every `.rlib`/`.rmeta` dependency stays cached across all 16 feature legs,
+# while reclaiming gigabytes of feature-hashed test binaries so the runner
+# cannot hit ENOSPC / SIGBUS on later legs.
+if [ -f "$out/list.json" ] && { [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${A2A_PRUNE_TEST_BINARIES:-0}" = "1" ]; }; then
+    py=$(command -v python3 || command -v python || true)
+    if [ -n "$py" ]; then
+        "$py" - "$out/list.json" "${CARGO_TARGET_DIR:-$root/target}" <<'PY' || true
+import json, pathlib, sys
+listing_path, target_root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+try:
+    data = json.loads(listing_path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(0)
+for suite in (data.get("rust-suites") or {}).values():
+    raw = suite.get("binary-path")
+    if not raw:
+        continue
+    p = pathlib.Path(raw)
+    try:
+        resolved = p.resolve()
+        resolved.relative_to(target_root)
+    except (OSError, ValueError):
+        continue
+    if resolved.is_file():
+        resolved.unlink(missing_ok=True)
+PY
+    fi
+fi
+
 exit "$status"
