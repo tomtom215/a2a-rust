@@ -79,9 +79,12 @@ from api_reference_roots import collect_roots, names_in_first_column, report_roo
 REPO = Path(__file__).resolve().parent.parent
 CRATES = REPO / "crates"
 
-# The four published crates, in the order the page presents them.
+# The seven published crates, in the order the page presents them.
 CRATE_DIRS = (
     "a2a-protocol-types",
+    "a2a-protocol-extensions",
+    "a2a-protocol-net",
+    "a2a-protocol-telemetry",
     "a2a-protocol-client",
     "a2a-protocol-server",
     "a2a-protocol-sdk",

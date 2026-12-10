@@ -49,8 +49,8 @@ deterministic; the judgment lives in the agents that call them.
 ## Run it
 
 ```bash
-cargo run -p incident-response          # narrated five-act demo
-cargo run -p incident-response -- harden   # Act 5 on its own
+cargo run --manifest-path examples/incident-response/Cargo.toml          # narrated five-act demo
+cargo run --manifest-path examples/incident-response/Cargo.toml -- harden   # Act 5 on its own
 ```
 
 Exit codes: `1` a surface call failed, `2` a method × binding cell never ran,
@@ -73,7 +73,7 @@ curl -L -o model.gguf \
   'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf'
 llama-server -m model.gguf --port 11434 --alias qwen3.5:0.8b \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
-cargo run -p incident-response          # INCIDENT_MODEL defaults to qwen3.5:0.8b
+cargo run --manifest-path examples/incident-response/Cargo.toml          # INCIDENT_MODEL defaults to qwen3.5:0.8b
 ```
 
 ### vLLM
@@ -106,9 +106,9 @@ cargo run -p a2a-tck -- --url http://127.0.0.1:9200 --binding jsonrpc
 Or run each role as its own process (that's the point of a wire protocol):
 
 ```bash
-cargo run -p incident-response -- logs     &   # :9201
-cargo run -p incident-response -- runbook  &   # :9202
-cargo run -p incident-response -- triage       # :9200
+cargo run --manifest-path examples/incident-response/Cargo.toml -- logs     &   # :9201
+cargo run --manifest-path examples/incident-response/Cargo.toml -- runbook  &   # :9202
+cargo run --manifest-path examples/incident-response/Cargo.toml -- triage       # :9200
 ```
 
 ## What the demo prints
@@ -183,7 +183,7 @@ prints `[NOT RUN]` with what to set. Only PostgreSQL is in the second category
 
 ```bash
 A2A_TEST_POSTGRES_URL=postgres://user:pass@localhost:5432/db \
-  cargo run -p incident-response -- harden
+  cargo run --manifest-path examples/incident-response/Cargo.toml -- harden
 ```
 
 Set `INCIDENT_REQUIRE_ALL=1` (as CI does) to make either state exit `4` instead

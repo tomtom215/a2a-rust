@@ -8,7 +8,7 @@ This document describes the release process for the `a2a-rust` workspace.
 ## Prerequisites
 
 - Commit access to `main`
-- **crates.io Trusted Publishing** configured for each of the five crates
+- **crates.io Trusted Publishing** configured for each of the seven crates
   (one-time, per crate, by a crate owner): on crates.io open the crate →
   *Settings* → *Trusted Publishing* → *Add a new GitHub publisher* with
   repository owner `tomtom215`, repository `a2a-rust`, workflow filename
@@ -71,12 +71,17 @@ crates.io versions:
    4. Add the crate's trusted publisher (*Prerequisites*), then approve the
       publish job. It reads `a2a-protocol-net`, finds the attested bytes and
       sends nothing for it; any other bytes stop the release there.
-3. `a2a-protocol-server` — depends on `a2a-protocol-types` and
-   `a2a-protocol-net`
-4. `a2a-protocol-client` — depends on `a2a-protocol-types` and
-   `a2a-protocol-net`; **dev-depends on `a2a-protocol-server`** (integration
-   tests), so server must already be on crates.io
-5. `a2a-protocol-sdk` — depends on types, server and client
+3. `a2a-protocol-extensions` — depends on `a2a-protocol-types` (first-time
+   publish follows the same `EndpointScope::PublishNew` steps above)
+4. `a2a-protocol-telemetry` — depends on `a2a-protocol-net` (first-time publish
+   follows the same `EndpointScope::PublishNew` steps above)
+5. `a2a-protocol-server` — depends on `a2a-protocol-types`,
+   `a2a-protocol-extensions`, `a2a-protocol-net`, and `a2a-protocol-telemetry`
+6. `a2a-protocol-client` — depends on `a2a-protocol-types`,
+   `a2a-protocol-extensions`, and `a2a-protocol-net`; **dev-depends on
+   `a2a-protocol-server`** (integration tests), so server must already be on
+   crates.io
+7. `a2a-protocol-sdk` — depends on types, extensions, server, and client
 
 The edges are `cargo metadata`'s, every kind included. Re-derive them before a
 release that adds or moves a workspace dependency:
@@ -124,6 +129,8 @@ git checkout -b release/vX.Y.Z main
 # reads exactly these):
 # crates/a2a-protocol-types/Cargo.toml
 # crates/a2a-protocol-net/Cargo.toml
+# crates/a2a-protocol-extensions/Cargo.toml
+# crates/a2a-protocol-telemetry/Cargo.toml
 # crates/a2a-protocol-client/Cargo.toml
 # crates/a2a-protocol-server/Cargo.toml
 # crates/a2a-protocol-sdk/Cargo.toml
@@ -139,7 +146,7 @@ git checkout -b release/vX.Y.Z main
 # against an existing lockfile keeps the old server and never receives the
 # fix. On a patch release whose whole content is a server fix, that defeats
 # the release. Find them all with:
-#     git grep -n 'a2a-protocol-\(types\|net\|client\|server\|sdk\)\s*=' -- crates
+#     git grep -n 'a2a-protocol-\(types\|net\|extensions\|telemetry\|client\|server\|sdk\)\s*=' -- crates
 #
 # Then refresh every tracked lockfile (those that depend on the crates carry
 # their versions):
@@ -404,9 +411,9 @@ fixable; it is the measurement of how often the gap was used.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The publishable workspace crates (`a2a-protocol-types`, `-net`, `-server`,
-`-client`, `-sdk`) share the same version number and are always released
-together; `a2a-protocol-discovery` is `publish = false`. The example crates (`hello-agent`, `echo-agent`, `agent-team`,
+The publishable workspace crates (`a2a-protocol-types`, `-net`, `-extensions`,
+`-telemetry`, `-server`, `-client`, `-sdk`) share the same version number and
+are always released together; `a2a-protocol-discovery` is `publish = false`. The example crates (`hello-agent`, `echo-agent`, `agent-team`,
 `multi-lang-team`, `rig-a2a-agent`, `genai-a2a-agent`), the `a2a-book-tests`
 crate and the `a2a-tck` binary are `publish = false` and are never published.
 

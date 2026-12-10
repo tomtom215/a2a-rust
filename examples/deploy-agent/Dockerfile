@@ -49,8 +49,13 @@ RUN --mount=type=secret,id=cacert,required=false \
 WORKDIR /src
 
 FROM chef AS planner
+ARG PACKAGE=deploy-agent
 COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
+RUN if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
+        printf '{"standalone":true}\n' > recipe.json; \
+    else \
+        cargo chef prepare --recipe-path recipe.json; \
+    fi
 
 FROM chef AS build
 ARG PACKAGE
@@ -58,12 +63,20 @@ ARG BIN
 COPY --from=planner /src/recipe.json recipe.json
 RUN --mount=type=secret,id=cacert,required=false \
     if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
-    && cargo chef cook --release --locked -p "$PACKAGE" --recipe-path recipe.json
+    && if ! grep -q '"standalone":true' recipe.json; then \
+        cargo chef cook --release --locked -p "$PACKAGE" --recipe-path recipe.json; \
+    fi
 COPY . .
 RUN --mount=type=secret,id=cacert,required=false \
     if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
-    && cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \
-    && cp "target/release/$BIN" /src/agent
+    && if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
+        if [ ! -f examples/deploy-agent/Cargo.lock ] && [ -f Cargo.lock ]; then cp Cargo.lock examples/deploy-agent/Cargo.lock; fi \
+        && cargo build --release --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN" \
+        && cp "examples/deploy-agent/target/release/$BIN" /src/agent; \
+    else \
+        cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \
+        && cp "target/release/$BIN" /src/agent; \
+    fi
 
 # Debian slim rather than scratch, and rather than distroless for a reason that
 # is a choice, not a necessity: distroless/cc carries glibc too, so the binary

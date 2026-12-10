@@ -584,24 +584,28 @@ jobs:
       matrix:
         include:
           - agent: rig-a2a-agent
-            package: rig-a2a-agent
+            build: cargo build --release -p rig-a2a-agent -p a2a-tck
             port: 9300
             setup: |
               A2A_BIND_ADDR=127.0.0.1:9300 ./target/release/rig-a2a-agent &
           - agent: genai-a2a-agent
-            package: genai-a2a-agent
+            build: |
+              cargo build --release -p a2a-tck
+              cargo build --release --manifest-path examples/genai-agent/Cargo.toml
             port: 9301
             setup: |
-              A2A_BIND_ADDR=127.0.0.1:9301 ./target/release/genai-a2a-agent &
+              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/release/genai-a2a-agent &
           # triage is the agent the book quotes a grade for, and it refuses to
           # answer without the two it delegates to, so this leg brings up all
           # three. Their ports are compiled in, not configurable.
           - agent: incident-response
-            package: incident-response
+            build: |
+              cargo build --release -p a2a-tck
+              cargo build --release --manifest-path examples/incident-response/Cargo.toml
             port: 9200
             setup: |
-              ./target/release/incident-response logs &
-              ./target/release/incident-response runbook &
+              ./examples/incident-response/target/release/incident-response logs &
+              ./examples/incident-response/target/release/incident-response runbook &
               for i in $(seq 1 30); do
                 if curl -sf http://127.0.0.1:9201/.well-known/agent-card.json > /dev/null 2>&1 \
                    && curl -sf http://127.0.0.1:9202/.well-known/agent-card.json > /dev/null 2>&1; then
@@ -609,7 +613,7 @@ jobs:
                 fi
                 sleep 1
               done
-              ./target/release/incident-response triage &
+              ./examples/incident-response/target/release/incident-response triage &
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -618,7 +622,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build ${{ matrix.agent }} and TCK
-        run: cargo build --release -p ${{ matrix.package }} -p a2a-tck
+        run: |
+          ${{ matrix.build }}
 
       # Same readiness pattern as the echo-agent and cross-language legs: poll
       # the discovery endpoint rather than sleeping a fixed span, which flakes

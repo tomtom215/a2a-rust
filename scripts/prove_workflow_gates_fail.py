@@ -1034,6 +1034,9 @@ def build_registry() -> dict[str, Probe | Exempt]:
 
     ALL_DOC_CRATES = [
         "a2a_protocol_types",
+        "a2a_protocol_extensions",
+        "a2a_protocol_net",
+        "a2a_protocol_telemetry",
         "a2a_protocol_client",
         "a2a_protocol_server",
         "a2a_protocol_sdk",
@@ -2103,6 +2106,8 @@ RELEASE_FILES = (
     "SECURITY.md",
     "crates/a2a-protocol-types/Cargo.toml",
     "crates/a2a-protocol-net/Cargo.toml",
+    "crates/a2a-protocol-extensions/Cargo.toml",
+    "crates/a2a-protocol-telemetry/Cargo.toml",
     "crates/a2a-protocol-client/Cargo.toml",
     "crates/a2a-protocol-server/Cargo.toml",
     "crates/a2a-protocol-sdk/Cargo.toml",
@@ -2546,8 +2551,15 @@ def _release_set_fixture(defect: str | None = None) -> Setup:
         subprocess.run([*git, "commit", "-q", "-m", "fixture"], cwd=d, check=True)
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, check=True, capture_output=True,
                              text=True).stdout.strip()
-        crates = ["a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-server", "a2a-protocol-client",
-                  "a2a-protocol-sdk"]
+        crates = [
+            "a2a-protocol-types",
+            "a2a-protocol-net",
+            "a2a-protocol-extensions",
+            "a2a-protocol-telemetry",
+            "a2a-protocol-server",
+            "a2a-protocol-client",
+            "a2a-protocol-sdk",
+        ]
         archives = st.release(crates=crates, commit=sha)
         sums = {c: st.ra.sha256(b) for c, b in archives.items()}
         if defect == "other-commit":

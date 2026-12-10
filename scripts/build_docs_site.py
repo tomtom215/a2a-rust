@@ -48,7 +48,15 @@ TAG = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 MSRV_PLACEHOLDER = "__A2A_MSRV__"
 NOINDEX = '<meta name="robots" content="noindex">'
 DOCS_RS = "https://docs.rs"
-API_CRATES = ("a2a_protocol_types", "a2a_protocol_client", "a2a_protocol_server", "a2a_protocol_sdk")
+API_CRATES = (
+    "a2a_protocol_types",
+    "a2a_protocol_extensions",
+    "a2a_protocol_net",
+    "a2a_protocol_telemetry",
+    "a2a_protocol_client",
+    "a2a_protocol_server",
+    "a2a_protocol_sdk",
+)
 # Root-only files: crawlers read them at the host root and nowhere else.
 ROOT_ONLY = ("robots.txt", "sitemap.xml")
 API_404_MARKER = "a2a-api-redirect"

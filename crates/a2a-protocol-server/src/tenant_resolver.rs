@@ -315,10 +315,11 @@ impl TenantResolver for BearerTokenTenantResolver {
 /// `["tenants", "acme", "tasks"]`; index `1` yields `"acme"`.
 ///
 /// The resolver reads the request path from the `:path` key in
-/// [`CallContext::http_headers`], which the JSON-RPC, REST and WebSocket
-/// dispatchers set from the request URI. The gRPC dispatcher and the Axum
-/// adapter do not set it, so there resolution always returns `None`; use
-/// [`BearerTokenTenantResolver`] or [`HeaderTenantResolver`] with those.
+/// [`CallContext::http_headers`], which the JSON-RPC, REST, Axum
+/// (`RestRouter` / `A2aRouter`), and WebSocket dispatchers set from the
+/// request URI. The gRPC dispatcher does not set it, so over gRPC resolution
+/// always returns `None`; use [`BearerTokenTenantResolver`] or
+/// [`HeaderTenantResolver`] there.
 ///
 /// Through 0.14.0 this resolver fell back to an ordinary `path` header when
 /// `:path` was absent. Any client could send that header, and so choose its
