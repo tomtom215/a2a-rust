@@ -308,3 +308,50 @@ async fn wal_spool_enforces_max_bytes_bound() {
     assert_eq!(log.outcomes_lost(), 1);
     let _ = std::fs::remove_file(&path);
 }
+
+/// Reconciling a legacy unsharded chain from a sharded `AuditLog` must append
+/// `call.unresolved` onto that exact chain rather than rerouting it into the
+/// replica stream (which would leave the legacy call permanently unresolved).
+#[tokio::test]
+async fn sharded_log_reconcile_unresolved_writes_to_target_legacy_chain() {
+    let store: Arc<dyn AuditStore> = Arc::new(InMemoryAuditStore::new());
+    let legacy = AuditLog::new(Arc::clone(&store));
+
+    let mut started = AuditRecord::new("acme", kind::CALL_STARTED);
+    started.method = Some("SendMessage".to_owned());
+    started
+        .detail
+        .insert("callId".to_owned(), "legacy-call-1".into());
+    legacy.append(started).await.expect("append started");
+
+    let sharded = AuditLog::new(Arc::clone(&store))
+        .with_replica_id("pod-reconcile")
+        .expect("replica");
+    let closed = sharded
+        .reconcile_unresolved("acme", 0, std::time::Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].chain, "acme");
+    assert_eq!(closed[0].kind, kind::CALL_UNRESOLVED);
+
+    let second = sharded
+        .reconcile_unresolved("acme", 0, std::time::Duration::ZERO)
+        .await
+        .expect("second reconcile");
+    assert!(
+        second.is_empty(),
+        "already-closed legacy call must not repeat"
+    );
+
+    let shard_name = replica_chain("acme", "pod-reconcile").expect("chain");
+    assert!(
+        sharded
+            .export(&shard_name)
+            .await
+            .expect("export shard")
+            .is_empty(),
+        "reconciling legacy chain must not write into replica stream"
+    );
+    assert!(sharded.verify("acme").await.expect("verify").is_intact());
+}

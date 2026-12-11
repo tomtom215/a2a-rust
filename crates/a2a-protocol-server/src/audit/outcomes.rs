@@ -458,7 +458,14 @@ impl AuditLog {
                 .insert("callId".to_owned(), call.call_id.clone().into());
             r.detail
                 .insert("startedSeq".to_owned(), call.started_seq.into());
-            written.push(self.append(r).await?);
+            // Append onto `chain` verbatim (bypassing `stream_chain` rerouting)
+            // so reconciling a legacy unsharded chain from a sharded `AuditLog`
+            // closes the call in the same chain `unresolved_calls` read.
+            let sealed = {
+                let _guard = self.lock_chain(chain).await;
+                self.append_locked(r).await?
+            };
+            written.push(sealed);
         }
         Ok(written)
     }
