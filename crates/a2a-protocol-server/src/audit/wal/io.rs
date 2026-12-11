@@ -25,7 +25,7 @@ fn apply_owner_only_mode(opts: &mut OpenOptions) {
 }
 
 #[cfg(not(unix))]
-fn apply_owner_only_mode(_opts: &mut OpenOptions) {}
+const fn apply_owner_only_mode(_opts: &mut OpenOptions) {}
 
 #[cfg(unix)]
 fn enforce_owner_only_permissions(path: &Path) -> A2aResult<()> {
@@ -35,7 +35,8 @@ fn enforce_owner_only_permissions(path: &Path) -> A2aResult<()> {
 }
 
 #[cfg(not(unix))]
-fn enforce_owner_only_permissions(_path: &Path) -> A2aResult<()> {
+#[allow(clippy::unnecessary_wraps)]
+const fn enforce_owner_only_permissions(_path: &Path) -> A2aResult<()> {
     Ok(())
 }
 
@@ -56,7 +57,8 @@ pub(super) fn sync_parent_dir(path: &Path) -> A2aResult<()> {
 }
 
 #[cfg(not(unix))]
-pub(super) fn sync_parent_dir(_path: &Path) -> A2aResult<()> {
+#[allow(clippy::unnecessary_wraps)]
+pub(super) const fn sync_parent_dir(_path: &Path) -> A2aResult<()> {
     Ok(())
 }
 

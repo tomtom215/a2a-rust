@@ -382,6 +382,8 @@ async fn sharded_log_drains_legacy_wal_onto_original_chain() {
         .detail
         .insert("callId".to_owned(), "c-legacy".into());
     assert!(legacy.append_or_spool(outcome).await.is_err());
+    // Close the pre-upgrade writer's cached WAL handle so Windows allows atomic rename on drain.
+    drop(legacy);
 
     let reopened = AuditWalSpool::open(&path, AuditWalConfig::default().with_fsync(false))
         .expect("reopen wal");

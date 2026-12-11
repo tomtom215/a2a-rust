@@ -212,6 +212,8 @@ async fn wal_enforces_0600_permissions_fail_on_corruption_and_bounded_recovery()
         assert_eq!(mode, 0o600, "WAL must be 0600, got {mode:o}");
     }
 
+    // Close the first writer's cached WAL handle before reopening (simulating restart on Windows).
+    drop(log);
     // Append corrupt line and assert fail_on_corruption rejects without erasing file.
     {
         let mut f = OpenOptions::new().append(true).open(&path).expect("open");
@@ -323,6 +325,8 @@ async fn encrypted_wal_hides_pii_and_recovers_on_restart() {
         !raw_text.contains("alice-secret-pii") && !raw_text.contains("confidential-medical-reason")
     );
 
+    // Close the pre-restart writer's cached WAL handle so Windows allows atomic rename on drain.
+    drop(log);
     let reopened = AuditWalSpool::open_encrypted(
         &enc_path,
         AuditWalConfig::default().with_fsync(false),
