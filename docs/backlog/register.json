@@ -2909,7 +2909,7 @@
   "evidence": [
    {
     "path": "crates/a2a-protocol-client/src/transport/grpc.rs",
-    "anchor": "req.set_timeout(self.inner.config.send_timeout + DEADLINE_GRACE)"
+    "anchor": ".saturating_add(DEADLINE_GRACE)"
    },
    {
     "path": "book/src/concepts/transport-layers/grpc.md",

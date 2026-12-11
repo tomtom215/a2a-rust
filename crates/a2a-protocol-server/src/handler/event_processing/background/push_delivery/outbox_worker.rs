@@ -306,7 +306,7 @@ pub async fn run(lanes: Weak<Lanes>, shutdown: CancellationToken) {
             return;
         };
         if tokio::time::Instant::now() >= next_settle {
-            next_settle = tokio::time::Instant::now() + super::settling::SETTLE_EVERY;
+            next_settle = crate::deadline::tokio_from_now(super::settling::SETTLE_EVERY);
             tokio::select! {
                 () = shutdown.cancelled() => return,
                 () = super::settling::settle_held(&strong, outboxed) => {}

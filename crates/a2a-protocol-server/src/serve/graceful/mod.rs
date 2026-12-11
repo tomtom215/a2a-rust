@@ -434,7 +434,7 @@ impl Server {
         // One deadline for the drain: the HTTP connections and the upgraded
         // ones (ADR 0055) close side by side within it, not one after the
         // other.
-        let deadline = tokio::time::Instant::now() + config.drain_timeout;
+        let deadline = crate::deadline::tokio_from_now(config.drain_timeout);
         let mut report = drain(
             graceful,
             dispatcher

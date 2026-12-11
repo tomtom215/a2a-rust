@@ -320,7 +320,7 @@ impl TokenExchange {
             &self.token_url,
             "token endpoint",
         )?;
-        let deadline = tokio::time::Instant::now() + self.request_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.request_timeout);
         let resp = tokio::time::timeout_at(deadline, self.client.request(self.build(request)?))
             .await
             .map_err(|_| ClientError::Timeout("token exchange timed out".into()))?

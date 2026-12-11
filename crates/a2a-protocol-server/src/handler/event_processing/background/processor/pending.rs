@@ -102,7 +102,9 @@ impl<'a> Processor<'a> {
         let mut cutoff: Option<Instant> = None;
         while let Some(pending) = self.pending_ending.take() {
             if cutoff.is_none() && self.shutdown.is_cancelled() {
-                cutoff = Some(Instant::now() + self.deps.limits.store_write_retry);
+                cutoff = Some(crate::deadline::tokio_from_now(
+                    self.deps.limits.store_write_retry,
+                ));
             }
             if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
                 trace_error!(

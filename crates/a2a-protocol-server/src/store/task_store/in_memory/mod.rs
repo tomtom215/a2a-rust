@@ -893,7 +893,7 @@ impl InMemoryTaskStore {
                 task_id.clone(),
                 now,
                 fingerprint.copied(),
-                now.checked_add(self.pending_lease),
+                Some(crate::deadline::std_after(now, self.pending_lease)),
             ),
         );
         drop(data);
@@ -1459,6 +1459,12 @@ impl TaskStore for InMemoryTaskStore {
                     Some(c) => std::ops::Bound::Excluded(c),
                     None => std::ops::Bound::Unbounded,
                 };
+                if let (std::ops::Bound::Included(lo), std::ops::Bound::Excluded(hi)) =
+                    (lower, upper)
+                    && lo >= hi
+                {
+                    return Vec::new();
+                }
                 index
                     .range((lower, upper))
                     .rev()
@@ -3416,6 +3422,34 @@ mod idempotency_tests {
         assert!(
             err.to_string().contains("does not implement idempotency"),
             "unhelpful error: {err}"
+        );
+    }
+
+    /// Regression test for `AUD-P1-28`: `with_idempotency_pending_lease(Duration::MAX)`
+    /// must not let `now.checked_add(Duration::MAX)` evaluate to `None` (the
+    /// committed sentinel) and falsely mark an uncommitted claim as committed.
+    #[tokio::test]
+    async fn pending_lease_duration_max_remains_pending_not_committed() {
+        let store =
+            InMemoryTaskStore::new().with_idempotency_pending_lease(std::time::Duration::MAX);
+        let key = "max-lease-key";
+        let msg = MessageId::new("m1");
+        let task = TaskId::new("t1");
+        assert_eq!(
+            store
+                .claim_idempotency_key(key, &msg, &task)
+                .await
+                .expect("initial claim"),
+            IdempotencyClaim::Claimed
+        );
+        let holder = store
+            .idempotency_holder(key)
+            .await
+            .expect("lookup")
+            .expect("holder present");
+        assert!(
+            holder.pending,
+            "Duration::MAX pending lease must stay pending=true, not fall back to committed (None)"
         );
     }
 }

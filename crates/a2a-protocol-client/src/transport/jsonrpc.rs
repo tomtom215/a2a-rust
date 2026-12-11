@@ -292,7 +292,7 @@ impl JsonRpcTransport {
         // is a true per-call budget rather than being applied twice (headers,
         // then body) — which previously let a slow server hold the call for up
         // to 2× the configured timeout.
-        let deadline = tokio::time::Instant::now() + budget;
+        let deadline = crate::deadline::tokio_from_now(budget);
 
         let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
             .await
@@ -423,7 +423,7 @@ impl JsonRpcTransport {
         // one deadline. A fresh timeout on the body read would let a server
         // that answers 500 and then stalls hold the caller for twice the
         // documented bound (`scripts/check_timeout_nesting.py`).
-        let deadline = tokio::time::Instant::now() + self.inner.stream_connect_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.inner.stream_connect_timeout);
         let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
             .await
             .map_err(|_| {

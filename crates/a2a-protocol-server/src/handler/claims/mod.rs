@@ -275,7 +275,7 @@ impl RequestHandler {
         };
         let scope = TenantContext::partition();
         let token = uuid::Uuid::new_v4().to_string();
-        let deadline = tokio::time::Instant::now() + self.limits.executor_drain_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.limits.executor_drain_timeout);
         let mut wait = RETRY_FIRST;
         let mut started;
         loop {

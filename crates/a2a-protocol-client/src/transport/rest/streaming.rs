@@ -109,7 +109,7 @@ impl RestTransport {
 
         // One deadline for the headers and, when the answer is not a stream,
         // the error body — see the JSON-RPC transport for why.
-        let deadline = tokio::time::Instant::now() + self.inner.stream_connect_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.inner.stream_connect_timeout);
         let resp = self
             .open_stream_response(method, params, extra_headers, query, deadline)
             .await?;

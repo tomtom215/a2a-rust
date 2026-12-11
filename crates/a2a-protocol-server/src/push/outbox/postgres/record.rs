@@ -324,7 +324,9 @@ impl PostgresPushOutbox {
             Self::lock_quota(tx).await?;
         }
         Self::lock_tenants(tx, tenants).await?;
-        if lease_expires_at.is_some_and(|exp| Instant::now() + LEASE_COMMIT_MARGIN >= exp) {
+        if lease_expires_at
+            .is_some_and(|exp| crate::deadline::std_from_now(LEASE_COMMIT_MARGIN) >= exp)
+        {
             return Ok(PreparedQuota::LeaseExpired);
         }
         QuotaTracker::load(tx, q, tenants, lease_held)

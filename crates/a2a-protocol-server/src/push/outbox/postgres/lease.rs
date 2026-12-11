@@ -127,7 +127,7 @@ impl LeaseState {
         let mut guard = self.lock();
         let Some(expires_at) = guard
             .expires_at
-            .filter(|exp| Instant::now() + LEASE_SAFETY_MARGIN < *exp)
+            .filter(|exp| crate::deadline::std_from_now(LEASE_SAFETY_MARGIN) < *exp)
         else {
             guard.rows = 0;
             guard.bytes = 0;

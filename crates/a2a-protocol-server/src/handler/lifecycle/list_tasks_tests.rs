@@ -346,3 +346,69 @@ async fn list_tasks_error_path_records_metrics() {
         "list_tasks should fail when interceptor rejects, got: {result:?}"
     );
 }
+
+#[tokio::test]
+async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
+    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
+
+    let handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .build()
+        .unwrap();
+
+    // Empty store + non-empty store across cursor tokens older than / equal to statusTimestampAfter.
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = handler
+            .on_list_tasks(params, None)
+            .await
+            .expect("empty store must not panic on inverted BTreeMap bounds");
+        assert!(resp.tasks.is_empty());
+        assert!(resp.next_page_token.is_empty());
+        assert_eq!(resp.total_size, 0);
+    }
+
+    // Add a task after 2026-01-01 and verify total_size still counts filter matches while page is empty.
+    let mut recent = make_task_with_history("t-recent-2026", 1);
+    recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
+    handler.task_store.save(&recent).await.unwrap();
+
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = handler
+            .on_list_tasks(params, None)
+            .await
+            .expect("non-empty store must not panic on inverted BTreeMap bounds");
+        assert!(resp.tasks.is_empty());
+        assert!(resp.next_page_token.is_empty());
+        assert_eq!(resp.total_size, 1);
+    }
+
+    // TenantAwareInMemoryTaskStore with an existing tenant partition.
+    let tenant_store = TenantAwareInMemoryTaskStore::new();
+    let tenant_handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .with_task_store(tenant_store)
+        .build()
+        .unwrap();
+    TenantContext::scope("acme", async {
+        tenant_handler.task_store.save(&recent).await.unwrap();
+        for token in ["0:0", "-1:0", "1767225600000:0"] {
+            let mut params = ListTasksParams::new();
+            params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+            params.page_token = Some(token.to_owned());
+            let resp = tenant_handler
+                .on_list_tasks(params, None)
+                .await
+                .expect("tenant store must not panic on inverted BTreeMap bounds");
+            assert!(resp.tasks.is_empty());
+            assert!(resp.next_page_token.is_empty());
+            assert_eq!(resp.total_size, 1);
+        }
+    })
+    .await;
+}

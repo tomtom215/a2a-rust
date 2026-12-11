@@ -306,7 +306,7 @@ impl Reservation {
                 return std::future::pending().await;
             };
             let mut beat = tokio::time::interval_at(
-                tokio::time::Instant::now() + hold / 4,
+                crate::deadline::tokio_from_now(hold / 4),
                 (hold / 4).max(std::time::Duration::from_millis(1)),
             );
             beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

@@ -173,7 +173,7 @@ impl ReloadingCertResolver {
 
 /// The body of [`ReloadingCertResolver::watch`]'s task.
 async fn watch_loop(weak: Weak<ReloadingCertResolver>, every: Duration) {
-    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    let mut ticks = tokio::time::interval_at(crate::deadline::tokio_from_now(every), every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;

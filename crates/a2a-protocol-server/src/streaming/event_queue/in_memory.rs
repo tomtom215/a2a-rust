@@ -312,7 +312,7 @@ impl InMemoryQueueWriter {
             return;
         };
         let through = self.current_seq();
-        let deadline = tokio::time::Instant::now() + self.write_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.write_timeout);
         tokio::select! {
             _ = self.applied.wait_through(through, deadline) => {}
             () = persistence.closed() => {}
@@ -788,7 +788,7 @@ impl InMemoryQueueWriter {
         // the bound on a write, and the wait for bytes, the hand-off and the
         // wait for the store's verdict are phases of one write. Bounding each
         // by the full timeout let a write take a multiple of it.
-        let deadline = tokio::time::Instant::now() + self.write_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.write_timeout);
         // Charged before the event has a position, so a write refused for
         // want of bytes leaves no hole in the log (ADR 0047).
         let charge = match &self.byte_budget {

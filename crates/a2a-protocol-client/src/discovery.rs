@@ -375,6 +375,42 @@ pub async fn fetch_card_from_url_with_options(
     fetch_card(url, None, options).await
 }
 
+/// Fetches the first valid [`AgentCard`] from `urls`, reusing a single HTTP
+/// client and sharing `options.timeout()` as one overall deadline across all
+/// attempts.
+///
+/// # Errors
+///
+/// - [`ClientError::InvalidEndpoint`] when `urls` is empty.
+/// - [`ClientError::Transport`] when the overall deadline expires before any
+///   URL succeeds.
+/// - Otherwise, the last URL's error.
+pub async fn fetch_first_card_from_urls_with_options(
+    urls: &[String],
+    options: &CardFetchOptions,
+) -> ClientResult<AgentCard> {
+    if urls.is_empty() {
+        return Err(ClientError::InvalidEndpoint(
+            "no candidate agent card URLs provided".into(),
+        ));
+    }
+    let client = http_client(options);
+    let deadline = crate::deadline::tokio_from_now(options.timeout);
+    let mut last = ClientError::Transport(stale::FETCH_TIMED_OUT.into());
+    for url in urls {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(ClientError::Transport(stale::FETCH_TIMED_OUT.into()));
+        }
+        let attempt_options = options.clone().with_timeout(remaining);
+        match fetch_card_with_metadata(&client, url, None, &attempt_options).await {
+            Ok((card, ..)) => return Ok(card),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 // ── Cached Discovery ─────────────────────────────────────────────────────────
 
 /// Cached entry for an agent card: the card, its validators, and how long
@@ -902,7 +938,7 @@ async fn fetch_inner(
     // One deadline for the whole fetch. See CARD_FETCH_BUDGET, whose value
     // `options.timeout` is unless the caller chose otherwise.
     let requested = Instant::now();
-    let deadline = requested + options.timeout;
+    let deadline = crate::deadline::tokio_after(requested, options.timeout);
 
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await

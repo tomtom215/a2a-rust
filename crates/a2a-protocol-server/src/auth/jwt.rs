@@ -1311,7 +1311,9 @@ impl RemoteJwks {
             return;
         }
         let fifth = u32::try_from(uuid::Uuid::new_v4().as_u128() % 200).unwrap_or(0);
-        let cooldown = self.refetch_interval + self.refetch_interval / 1000 * fifth;
+        let cooldown = self
+            .refetch_interval
+            .saturating_add(self.refetch_interval / 1000 * fifth);
         *self
             .last_failure
             .lock()
@@ -1558,7 +1560,7 @@ async fn http_get_json(
 
     // One deadline for the whole fetch — headers *and* body. See
     // JWKS_FETCH_BUDGET for why that is not two.
-    let deadline = tokio::time::Instant::now() + budget;
+    let deadline = crate::deadline::tokio_from_now(budget);
 
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await

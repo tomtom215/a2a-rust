@@ -97,7 +97,11 @@ impl HttpClient for ExportHttpClient {
             // One deadline for the whole exchange, response and body: the
             // timeout is the export's (`OTEL_EXPORTER_OTLP_TIMEOUT`), not each
             // phase's.
-            let deadline = tokio::time::Instant::now() + timeout;
+            let now = tokio::time::Instant::now();
+            let deadline = now
+                .checked_add(timeout)
+                .or_else(|| now.checked_add(Duration::from_hours(365 * 24)))
+                .unwrap_or(now);
             let response = client.request(Request::from_parts(parts, Full::new(body)));
             let response = tokio::time::timeout_at(deadline, response)
                 .await

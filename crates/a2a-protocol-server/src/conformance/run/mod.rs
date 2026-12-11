@@ -230,7 +230,7 @@ impl Run {
         };
         let mut handle = tokio::spawn(async move { exec.execute(&ctx, &wrapper).await });
         let drainer = tokio::spawn(drain(rx));
-        let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
+        let deadline = crate::deadline::tokio_from_now(RUN_TIMEOUT);
 
         let outcome = match tokio::time::timeout_at(deadline, &mut handle).await {
             Ok(Ok(Ok(()))) => RunOutcome::Ok,
@@ -327,7 +327,7 @@ pub(super) async fn cancel_succeeds(
     let write_handle = Arc::clone(&writer);
     let mut handle = tokio::spawn(async move { exec.cancel(&ctx, write_handle.as_ref()).await });
     let drainer = tokio::spawn(drain(rx));
-    let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
+    let deadline = crate::deadline::tokio_from_now(RUN_TIMEOUT);
     let Ok(joined) = tokio::time::timeout_at(deadline, &mut handle).await else {
         handle.abort();
         drop(writer);

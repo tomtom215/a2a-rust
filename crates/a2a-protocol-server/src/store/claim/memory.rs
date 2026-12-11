@@ -95,7 +95,7 @@ impl TurnClaimStore for InMemoryTurnClaims {
                 owner: owner.to_owned(),
                 token: token.to_owned(),
                 cancel_requested: false,
-                expires: now + ttl,
+                expires: crate::deadline::std_after(now, ttl),
             };
             let key = (scope.to_owned(), task_id.to_owned());
             let mut claims = self.lock();
@@ -123,7 +123,7 @@ impl TurnClaimStore for InMemoryTurnClaims {
         ttl: Duration,
     ) -> Fut<'a, Vec<HeldClaim>> {
         Box::pin(async move {
-            let expires = Instant::now() + ttl;
+            let expires = crate::deadline::std_from_now(ttl);
             Ok(self
                 .lock()
                 .values_mut()
@@ -238,5 +238,5 @@ pub(super) fn live(expires: Instant, now: Instant) -> bool {
 /// Whether a claim that expired at `expires` is past the sweep's grace of
 /// `older_than` at `now`: swept at the instant the grace ends, not before.
 pub(super) fn swept(expires: Instant, older_than: Duration, now: Instant) -> bool {
-    expires + older_than <= now
+    expires.checked_add(older_than).is_some_and(|at| at <= now)
 }

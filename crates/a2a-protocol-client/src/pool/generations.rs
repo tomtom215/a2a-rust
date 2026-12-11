@@ -123,7 +123,8 @@ impl Generations {
     ) -> Generation {
         Generation {
             inner: build_inner(tls.clone(), settings, Arc::clone(rules), pin),
-            expires: lifetime.map(|life| now + spread_lifetime(life, draw())),
+            expires: lifetime
+                .map(|life| crate::deadline::tokio_after(now, spread_lifetime(life, draw()))),
         }
     }
 

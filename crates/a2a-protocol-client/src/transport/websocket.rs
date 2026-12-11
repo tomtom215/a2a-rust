@@ -755,7 +755,8 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         let writer_handle = tokio::spawn(async move {
             let mut ws_writer = ws_writer;
             let mut keepalive = ping_interval.map(|every| {
-                let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+                let mut tick =
+                    tokio::time::interval_at(crate::deadline::tokio_from_now(every), every);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 tick
             });
@@ -905,7 +906,7 @@ impl WebSocketTransport {
         // queue was entered with no bound at all (audit NEW-d-2): with the
         // writer stuck behind a peer that stopped reading, the 64th call
         // waited for a slot for ever.
-        let deadline = tokio::time::Instant::now() + budget;
+        let deadline = crate::deadline::tokio_from_now(budget);
         enqueue(
             &inner.write_tx,
             WriteCommand { text: body },
@@ -983,7 +984,7 @@ impl WebSocketTransport {
         )?;
 
         let budget = inner.request_timeout;
-        let deadline = tokio::time::Instant::now() + budget;
+        let deadline = crate::deadline::tokio_from_now(budget);
         enqueue(
             &inner.write_tx,
             WriteCommand { text: body },

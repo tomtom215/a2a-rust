@@ -209,3 +209,29 @@ async fn a_resume_whose_log_catches_up_delivers_every_position_then_live() {
     expected.extend((1..=11).map(Some));
     assert_eq!(seen, expected);
 }
+
+#[tokio::test]
+async fn last_event_id_u64_max_does_not_panic_subscribe() {
+    use a2a_protocol_types::params::TaskIdParams;
+    use std::collections::HashMap;
+
+    let (handler, id, _task, _queue) = with_log(&[1, 2], 2, 100, Duration::from_millis(20)).await;
+    let mut headers = HashMap::new();
+    headers.insert("last-event-id".to_owned(), u64::MAX.to_string());
+
+    let mut reader = handler
+        .on_resubscribe(TaskIdParams::new(id.clone()), Some(&headers))
+        .await
+        .expect("resubscribe with Last-Event-ID: u64::MAX must not fail or panic");
+    let first = tokio::time::timeout(Duration::from_secs(2), reader.read())
+        .await
+        .expect("must yield snapshot")
+        .expect("frame")
+        .expect("ok frame");
+    assert!(matches!(first.event, StreamResponse::Task(_)));
+
+    // Direct defense-in-depth check on `contiguous` and `LogReplay::read`.
+    assert!(super::contiguous(u64::MAX, &[]));
+    let replayed = handler.log_replay().read(&id, u64::MAX).await;
+    assert!(replayed.is_some());
+}
