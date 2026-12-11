@@ -128,8 +128,15 @@ impl AuditLog {
             )));
         }
         let root = merkle_root(&heads);
-        self.sign_checkpoint(MERKLE_CHECKPOINT_KIND, base_chain, total_seq, &root)
-            .await
+        let cp = Checkpoint::new(
+            MERKLE_CHECKPOINT_KIND,
+            base_chain,
+            total_seq,
+            root,
+            a2a_protocol_types::utc_now_iso8601(),
+        )
+        .with_leaves(heads);
+        self.sign_and_store_checkpoint(cp).await
     }
 
     /// Verifies every stream belonging to logical tenant `base_chain` plus all

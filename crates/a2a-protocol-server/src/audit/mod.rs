@@ -87,6 +87,8 @@ mod actors_tests;
 #[cfg(test)]
 mod append_next_tests;
 #[cfg(test)]
+mod batch_b_tests;
+#[cfg(test)]
 mod chain_lock_tests;
 #[cfg(test)]
 mod executor_detail_tests;

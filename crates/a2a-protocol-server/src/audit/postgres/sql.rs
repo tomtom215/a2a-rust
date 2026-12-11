@@ -3,7 +3,9 @@
 
 //! The tables, statements and conversions of [`PostgresAuditStore`](super::PostgresAuditStore).
 
+use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
+use sqlx::postgres::PgPool;
 
 pub(super) const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
@@ -80,4 +82,54 @@ pub(super) const fn i64_of(seq: u64) -> i64 {
 #[allow(clippy::cast_sign_loss)]
 pub(super) const fn u64_of(seq: i64) -> u64 {
     seq as u64
+}
+
+pub(super) async fn put_checkpoint(pool: &PgPool, checkpoint: &Checkpoint) -> A2aResult<()> {
+    let encoded = json(checkpoint)?;
+    if checkpoint.kind == MERKLE_CHECKPOINT_KIND {
+        let done = sqlx::query(
+            "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (chain, seq, kind) DO NOTHING",
+        )
+        .bind(&checkpoint.chain)
+        .bind(i64_of(checkpoint.seq))
+        .bind(&checkpoint.kind)
+        .bind(&encoded)
+        .execute(pool)
+        .await
+        .map_err(|e| db(&e))?;
+        if done.rows_affected() == 0 {
+            let existing: Option<String> = sqlx::query_scalar(
+                "SELECT checkpoint FROM a2a_audit_checkpoints WHERE chain = $1 AND seq = $2 AND kind = $3",
+            )
+            .bind(&checkpoint.chain)
+            .bind(i64_of(checkpoint.seq))
+            .bind(&checkpoint.kind)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| db(&e))?;
+            if let Some(raw) = existing {
+                let prev: Checkpoint = parse(&raw)?;
+                if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
+                    return Err(A2aError::invalid_params(format!(
+                        "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
+                        checkpoint.chain, checkpoint.seq
+                    )));
+                }
+            }
+        }
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
+    )
+    .bind(&checkpoint.chain)
+    .bind(i64_of(checkpoint.seq))
+    .bind(&checkpoint.kind)
+    .bind(&encoded)
+    .execute(pool)
+    .await
+    .map_err(|e| db(&e))?;
+    Ok(())
 }

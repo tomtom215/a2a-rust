@@ -84,6 +84,12 @@ pub struct Checkpoint {
     /// The base64url JWS signature; empty if unsigned.
     #[serde(default)]
     pub signature: String,
+    /// Canonical sorted per-stream heads committed by a Merkle checkpoint
+    /// (`kind == "merkle"`). Empty for non-Merkle checkpoints and legacy Merkle
+    /// checkpoints; omitted from JSON when empty so legacy signatures remain
+    /// byte-for-byte compatible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaves: Vec<super::sharded::StreamHead>,
 }
 
 impl Checkpoint {
@@ -105,7 +111,24 @@ impl Checkpoint {
             time: time.into(),
             protected: String::new(),
             signature: String::new(),
+            leaves: Vec::new(),
         }
+    }
+
+    /// Attaches the canonical sorted leaf manifest to a Merkle checkpoint.
+    ///
+    /// The manifest is included in the JWS signing input so tampering with any
+    /// stream head invalidates the checkpoint signature.
+    #[must_use]
+    pub fn with_leaves(mut self, mut leaves: Vec<super::sharded::StreamHead>) -> Self {
+        leaves.sort_by(|a, b| {
+            a.chain
+                .cmp(&b.chain)
+                .then_with(|| a.seq.cmp(&b.seq))
+                .then_with(|| a.hash.cmp(&b.hash))
+        });
+        self.leaves = leaves;
+        self
     }
 
     /// Whether it carries a signature at all.

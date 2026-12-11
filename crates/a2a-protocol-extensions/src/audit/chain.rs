@@ -38,12 +38,17 @@ impl ChainReport {
     }
 
     /// How many records at the end no verified checkpoint covers.
+    ///
+    /// Returns `0` when verification failed or the range is empty/inverted.
     #[must_use]
     pub const fn unsigned_tail(&self) -> u64 {
+        if self.failure.is_some() {
+            return 0;
+        }
         match (self.range, self.signed_through) {
             (Some((_, last)), Some(signed)) => last.saturating_sub(signed),
-            (Some((first, last)), None) => last - first + 1,
-            (None, _) => 0,
+            (Some((first, last)), None) if last >= first => (last - first).saturating_add(1),
+            _ => 0,
         }
     }
 }
@@ -83,9 +88,40 @@ pub fn verify_chain(
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
 ) -> ChainReport {
-    let chain = records
-        .first()
-        .map_or_else(String::new, |r| r.chain.clone());
+    verify_chain_inner(None, records, checkpoints, keys)
+}
+
+/// Verifies `records` expecting them to belong to `expected_chain`, against
+/// `checkpoints` and `keys`.
+///
+/// Unlike [`verify_chain`], passing `expected_chain` catches both whole-chain
+/// deletion (empty `records` with any non-Merkle checkpoint for `expected_chain`,
+/// including `"anchor"` checkpoints) and whole-chain substitution (records
+/// belonging to a different chain).
+#[must_use]
+pub fn verify_chain_for(
+    expected_chain: &str,
+    records: &[AuditRecord],
+    checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+) -> ChainReport {
+    verify_chain_inner(Some(expected_chain), records, checkpoints, keys)
+}
+
+fn verify_chain_inner(
+    expected_chain: Option<&str>,
+    records: &[AuditRecord],
+    checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+) -> ChainReport {
+    let chain = expected_chain.map_or_else(
+        || {
+            records
+                .first()
+                .map_or_else(String::new, |r| r.chain.clone())
+        },
+        ToOwned::to_owned,
+    );
     let mut report = ChainReport {
         chain,
         records: records.len(),
@@ -99,7 +135,7 @@ pub fn verify_chain(
         failure: None,
     };
     report.failure = check_records(records, checkpoints, keys, &mut report)
-        .or_else(|| check_checkpoints(records, checkpoints, keys, &mut report));
+        .or_else(|| check_checkpoints(expected_chain, records, checkpoints, keys, &mut report));
     report
 }
 
@@ -122,6 +158,9 @@ fn check_records(
         if r.schema != SCHEMA {
             return Some(failure(r.seq, format!("unknown schema {:?}", r.schema)));
         }
+        if r.seq == 0 {
+            return Some(failure(0, "record seq must be at least 1"));
+        }
         if r.chain != chain {
             return Some(failure(
                 r.seq,
@@ -137,13 +176,14 @@ fn check_records(
             let expected = if r.seq == 1 {
                 None
             } else {
+                let anchor_seq = r.seq - 1;
                 let anchor = checkpoints
                     .iter()
-                    .find(|c| c.kind == "anchor" && c.chain == chain && c.seq == r.seq - 1);
+                    .find(|c| c.kind == "anchor" && c.chain == chain && c.seq == anchor_seq);
                 let Some(anchor) = anchor else {
                     return Some(failure(
                         r.seq,
-                        format!("chain starts at {} with no anchor for {}", r.seq, r.seq - 1),
+                        format!("chain starts at {} with no anchor for {anchor_seq}", r.seq),
                     ));
                 };
                 if let Err(e) = verify_checkpoint(anchor, keys) {
@@ -157,7 +197,7 @@ fn check_records(
             }
         } else {
             let before = &records[i - 1];
-            if r.seq != before.seq + 1 {
+            if before.seq.checked_add(1) != Some(r.seq) {
                 return Some(failure(
                     r.seq,
                     format!("follows {} — records are missing or reordered", before.seq),
@@ -173,16 +213,58 @@ fn check_records(
 
 /// Rules 5–6: every checkpoint against the record it vouches for.
 fn check_checkpoints(
+    expected_chain: Option<&str>,
     records: &[AuditRecord],
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
     report: &mut ChainReport,
 ) -> Option<ChainFailure> {
+    if records.is_empty() {
+        // Any non-Merkle checkpoint (including `"anchor"`, since purge never
+        // deletes the newest record) proves records existed on this chain.
+        let matching = checkpoints.iter().find(|c| {
+            c.kind != "merkle" && expected_chain.is_none_or(|expected| c.chain == expected)
+        });
+        if let Some(c) = matching {
+            if report.chain.is_empty() {
+                report.chain.clone_from(&c.chain);
+            }
+            if c.seq == 0 {
+                return Some(failure(0, "checkpoint seq must be at least 1"));
+            }
+            return Some(failure(
+                c.seq,
+                format!(
+                    "chain {:?} has no records but a {:?} checkpoint vouches for seq {}: the chain was removed",
+                    c.chain, c.kind, c.seq
+                ),
+            ));
+        }
+        return None;
+    }
+
     let (first, last) = report.range.unwrap_or((1, 0));
     for c in checkpoints
         .iter()
-        .filter(|c| c.chain == report.chain && c.kind != "anchor" && c.kind != "merkle")
+        .filter(|c| c.chain == report.chain && c.kind != "merkle")
     {
+        if c.seq == 0 {
+            return Some(failure(0, "checkpoint seq must be at least 1"));
+        }
+        if c.kind == "anchor" {
+            // Retention never deletes the newest record, so an anchor at or
+            // beyond `last` proves trailing records after the anchor were removed.
+            if c.seq >= last {
+                return Some(failure(
+                    c.seq,
+                    format!(
+                        "an anchor checkpoint vouches for seq {} but the records end at {last}: the tail was removed",
+                        c.seq
+                    ),
+                ));
+            }
+            continue;
+        }
         if c.seq > last {
             return Some(failure(
                 c.seq,

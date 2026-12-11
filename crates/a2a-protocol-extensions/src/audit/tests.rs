@@ -391,3 +391,88 @@ fn digest_of_is_sha256_over_the_canonical_json() {
 fn a_signer_reports_its_key_id() {
     assert_eq!(es256_signer("audit-2026-10").kid(), "audit-2026-10");
 }
+
+#[test]
+fn whole_chain_deletion_with_checkpoint_or_anchor_fails_verification() {
+    let signer = ed25519_signer("k1");
+    let records = chain(5);
+    let cp = checkpoint(&signer, &records, 3);
+    let mut anchor = Checkpoint::new("anchor", "acme", 3, records[2].hash.clone(), "t");
+    signer.sign(&mut anchor).unwrap();
+
+    // Empty records with a signed checkpoint for "acme" must fail both verify_chain
+    // and verify_chain_for.
+    let r1 = verify_chain(&[], std::slice::from_ref(&cp), &[signer.public_key()]);
+    assert!(
+        !r1.is_intact(),
+        "whole-chain deletion with checkpoint must fail"
+    );
+    let r2 = verify_chain_for(
+        "acme",
+        &[],
+        std::slice::from_ref(&cp),
+        &[signer.public_key()],
+    );
+    assert!(
+        !r2.is_intact(),
+        "verify_chain_for must fail on empty chain with checkpoint"
+    );
+
+    // Empty records with an anchor checkpoint must also fail (purge keeps newest record).
+    let r3 = verify_chain(&[], std::slice::from_ref(&anchor), &[signer.public_key()]);
+    assert!(
+        !r3.is_intact(),
+        "whole-chain deletion with anchor must fail"
+    );
+    let r4 = verify_chain_for("acme", &[], &[anchor], &[signer.public_key()]);
+    assert!(
+        !r4.is_intact(),
+        "verify_chain_for must fail on empty chain with anchor"
+    );
+
+    // Chain substitution must be caught by verify_chain_for.
+    let sub = verify_chain_for("other", &records, &[cp], &[signer.public_key()]);
+    assert!(
+        !sub.is_intact(),
+        "verify_chain_for must reject records from another chain"
+    );
+}
+
+#[test]
+fn untrusted_seq_zero_u64_max_and_out_of_order_unsigned_tail_never_panic() {
+    let mut r0 = AuditRecord::new("acme", kind::CALL);
+    r0.seq = 0;
+    r0.hash = r0.compute_hash().unwrap();
+    let rep0 = verify_chain(&[r0], &[], &[]);
+    assert!(!rep0.is_intact());
+    assert_eq!(rep0.unsigned_tail(), 0);
+
+    let mut r_max = AuditRecord::new("acme", kind::CALL);
+    r_max.seq = u64::MAX;
+    r_max.hash = r_max.compute_hash().unwrap();
+    let mut r_next = AuditRecord::new("acme", kind::CALL);
+    r_next.seq = 0;
+    r_next.prev = Some(r_max.hash.clone());
+    r_next.hash = r_next.compute_hash().unwrap();
+    let rep_max = verify_chain(&[r_max, r_next], &[], &[]);
+    assert!(!rep_max.is_intact());
+    assert_eq!(rep_max.unsigned_tail(), 0);
+
+    // Out-of-order range (10, 5) must never underflow in unsigned_tail().
+    let mut a = AuditRecord::new("acme", kind::CALL);
+    a.seq = 10;
+    a.hash = a.compute_hash().unwrap();
+    let mut b = AuditRecord::new("acme", kind::CALL);
+    b.seq = 5;
+    b.hash = b.compute_hash().unwrap();
+    let rep_ooo = verify_chain(&[a, b], &[], &[]);
+    assert!(!rep_ooo.is_intact());
+    assert_eq!(rep_ooo.unsigned_tail(), 0);
+
+    // Checkpoint at seq == 0 must fail.
+    let records = chain(2);
+    let mut cp0 = Checkpoint::new("checkpoint", "acme", 0, "sha256:00", "t");
+    let signer = ed25519_signer("k1");
+    signer.sign(&mut cp0).unwrap();
+    assert!(!verify_chain(&records, &[cp0], &[signer.public_key()]).is_intact());
+}

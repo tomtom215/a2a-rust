@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint};
-use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint, MERKLE_CHECKPOINT_KIND};
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use tokio::sync::RwLock;
 
 use super::store::{
@@ -120,16 +120,25 @@ impl AuditStore for InMemoryAuditStore {
 
     fn put_checkpoint<'a>(&'a self, checkpoint: &'a Checkpoint) -> BoxFuture<'a, A2aResult<()>> {
         Box::pin(async move {
-            self.chains
-                .write()
-                .await
+            let mut chains = self.chains.write().await;
+            let cps = &mut chains
                 .entry(checkpoint.chain.clone())
                 .or_default()
-                .checkpoints
-                .insert(
-                    (checkpoint.seq, checkpoint.kind.clone()),
-                    checkpoint.clone(),
-                );
+                .checkpoints;
+            let key = (checkpoint.seq, checkpoint.kind.clone());
+            if checkpoint.kind == MERKLE_CHECKPOINT_KIND
+                && let Some(prev) = cps.get(&key)
+            {
+                if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
+                    return Err(A2aError::invalid_params(format!(
+                        "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
+                        checkpoint.chain, checkpoint.seq
+                    )));
+                }
+                return Ok(());
+            }
+            cps.insert(key, checkpoint.clone());
+            drop(chains);
             Ok(())
         })
     }

@@ -5,12 +5,11 @@
 
 //! The audit log: seals records into per-tenant chains and stores them.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use a2a_protocol_extensions::audit::{
-    AuditRecord, ChainReport, Checkpoint, CheckpointSigner, TrustedKey, verify_chain,
+    AuditRecord, ChainReport, Checkpoint, CheckpointSigner, TrustedKey, verify_chain_for,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -18,7 +17,10 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use super::privacy::Resolved;
 use super::store::{AuditStore, BoxFuture, NamedAppend, Sealer};
 
+mod locks;
 mod runs;
+pub(super) use locks::ChainGuard;
+use locks::ChainLocks;
 use runs::Runs;
 
 /// How many times an append re-reads the head after losing a race for a
@@ -28,35 +30,6 @@ const MAX_APPEND_ATTEMPTS: usize = 8;
 
 /// Read page size when exporting or verifying a whole chain.
 const READ_PAGE: usize = 1_000;
-type ChainLocks = StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
-
-/// The hold on one chain's append lock; see [`AuditLog::lock_chain`].
-pub(super) struct ChainGuard<'a> {
-    locks: &'a ChainLocks,
-    chain: String,
-    held: Option<tokio::sync::OwnedMutexGuard<()>>,
-    lock: Option<Arc<tokio::sync::Mutex<()>>>,
-}
-
-impl Drop for ChainGuard<'_> {
-    fn drop(&mut self) {
-        // The lock first, then this guard's own handle on it.
-        drop(self.held.take());
-        drop(self.lock.take());
-        let mut locks = self
-            .locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Checked under the lock that hands out clones: when the map's is the
-        // only one left, no one holds the chain and no one waits for it.
-        if locks
-            .get(&self.chain)
-            .is_some_and(|entry| Arc::strong_count(entry) == 1)
-        {
-            locks.remove(&self.chain);
-        }
-    }
-}
 
 /// The audit log: the one place records are sealed.
 ///
@@ -109,7 +82,7 @@ impl AuditLog {
             retired: Vec::new(),
             checkpoint_every: 0,
             require_record: false,
-            locks: StdMutex::new(HashMap::new()),
+            locks: StdMutex::new(std::collections::HashMap::new()),
             runs: StdMutex::new(Runs::default()),
             failures: AtomicU64::new(0),
             replica_id: None,
@@ -216,22 +189,7 @@ impl AuditLog {
     /// configurations (audit D-19). The guard is made before the wait, so a
     /// caller cancelled while it waits leaves no entry behind either.
     pub(super) async fn lock_chain(&self, chain: &str) -> ChainGuard<'_> {
-        let lock = {
-            let mut locks = self
-                .locks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            Arc::clone(locks.entry(chain.to_owned()).or_default())
-        };
-        let to_wait_on = Arc::clone(&lock);
-        let mut guard = ChainGuard {
-            locks: &self.locks,
-            chain: chain.to_owned(),
-            held: None,
-            lock: Some(lock),
-        };
-        guard.held = Some(to_wait_on.lock_owned().await);
-        guard
+        locks::lock_chain(&self.locks, chain).await
     }
 
     /// How many chains the lock map holds an entry for.
@@ -422,13 +380,20 @@ impl AuditLog {
         seq: u64,
         hash: &str,
     ) -> A2aResult<Checkpoint> {
-        let mut cp = Checkpoint::new(
+        let cp = Checkpoint::new(
             kind,
             chain,
             seq,
             hash,
             a2a_protocol_types::utc_now_iso8601(),
         );
+        self.sign_and_store_checkpoint(cp).await
+    }
+
+    pub(super) async fn sign_and_store_checkpoint(
+        &self,
+        mut cp: Checkpoint,
+    ) -> A2aResult<Checkpoint> {
         if let Some(signer) = &self.signer {
             signer.sign(&mut cp)?;
         }
@@ -487,6 +452,11 @@ impl AuditLog {
     pub async fn verify(&self, chain: &str) -> A2aResult<ChainReport> {
         let records = self.export(chain).await?;
         let checkpoints = self.store.checkpoints(chain).await?;
-        Ok(verify_chain(&records, &checkpoints, &self.trusted_keys()))
+        Ok(verify_chain_for(
+            chain,
+            &records,
+            &checkpoints,
+            &self.trusted_keys(),
+        ))
     }
 }

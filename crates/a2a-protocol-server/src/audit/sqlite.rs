@@ -138,20 +138,7 @@ impl AuditStore for SqliteAuditStore {
     }
 
     fn put_checkpoint<'a>(&'a self, checkpoint: &'a Checkpoint) -> BoxFuture<'a, A2aResult<()>> {
-        Box::pin(async move {
-            sqlx::query(
-                "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
-            )
-            .bind(&checkpoint.chain)
-            .bind(i64_of(checkpoint.seq))
-            .bind(&checkpoint.kind)
-            .bind(json(checkpoint)?)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| db(&e))?;
-            Ok(())
-        })
+        Box::pin(sql::put_checkpoint(&self.pool, checkpoint))
     }
 
     fn checkpoints<'a>(&'a self, chain: &'a str) -> BoxFuture<'a, A2aResult<Vec<Checkpoint>>> {

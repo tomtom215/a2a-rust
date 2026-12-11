@@ -238,8 +238,8 @@ impl AuditLog {
                 "purging an audit chain needs a checkpoint signer: an unsigned anchor cannot be verified",
             ));
         }
-        #[allow(clippy::cast_possible_truncation)]
-        let cutoff = now_ms.saturating_sub(retention.keep_for.as_millis() as i64);
+        let keep_ms = i64::try_from(retention.keep_for.as_millis()).unwrap_or(i64::MAX);
+        let cutoff = now_ms.saturating_sub(keep_ms);
         let mut report = PurgeReport::default();
         for chain in self.store().chains().await? {
             // Each chain under its own lock, with the holds read afresh under

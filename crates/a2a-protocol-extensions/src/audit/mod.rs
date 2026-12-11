@@ -30,7 +30,7 @@ mod sharded;
 #[cfg(test)]
 mod tests;
 
-pub use chain::{ChainFailure, ChainReport, verify_chain};
+pub use chain::{ChainFailure, ChainReport, verify_chain, verify_chain_for};
 pub use checkpoint::{
     CHECKPOINT_SCHEMA, Checkpoint, CheckpointSigner, SigningAlg, TrustedKey, verify_checkpoint,
 };
