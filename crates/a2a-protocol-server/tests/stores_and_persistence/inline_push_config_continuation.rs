@@ -156,7 +156,7 @@ async fn a_continuation_whose_webhook_is_refused_keeps_its_task() {
 async fn a_continuation_over_the_push_config_quota_keeps_its_task() {
     let handler = RequestHandlerBuilder::new(AsksForInput)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .with_handler_limits(HandlerLimits::default().with_max_push_configs_per_task(1))
         .build()
         .expect("handler must build");
@@ -242,7 +242,7 @@ async fn a_continuation_whose_turn_cannot_be_saved_withdraws_its_config() {
     let failing = Arc::new(AtomicBool::new(false));
     let handler = RequestHandlerBuilder::new(AsksForInput)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .with_task_store(FailsTurns {
             inner: InMemoryTaskStore::new(),
             failing: Arc::clone(&failing),
@@ -280,7 +280,7 @@ async fn a_continuation_whose_turn_cannot_be_saved_keeps_a_named_config() {
     let failing = Arc::new(AtomicBool::new(false));
     let handler = RequestHandlerBuilder::new(AsksForInput)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .with_task_store(FailsTurns {
             inner: InMemoryTaskStore::new(),
             failing: Arc::clone(&failing),
@@ -324,7 +324,7 @@ async fn a_continuation_whose_turn_cannot_be_saved_keeps_a_named_config() {
 async fn an_accepted_continuation_registers_its_config_once() {
     let handler = RequestHandlerBuilder::new(AsksForInput)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .build()
         .expect("handler must build");
     let task_id = parked(&handler).await;

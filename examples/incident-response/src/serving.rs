@@ -122,7 +122,7 @@ pub(crate) async fn start_agent(
             // public card is served as it.
             .with_extended_agent_card(card)
             .with_push_config_store(InMemoryPushConfigStore::new())
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             // Spec §13.3 wants the extended card authenticated; this demo
             // ships no authenticator, so the opt-in is explicit. The refusal
             // path is covered by the counter-tests, which use a separate agent

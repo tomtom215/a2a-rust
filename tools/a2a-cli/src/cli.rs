@@ -140,12 +140,23 @@ impl Binding {
 }
 
 /// One `--header K=V` value, split at the first `=`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// [`std::fmt::Debug`] redacts `value` so `--header-env` secrets never leak to logs.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     /// Header name, as given.
     pub name: String,
     /// Header value; may itself contain `=` (base64 padding, for one).
     pub value: String,
+}
+
+impl std::fmt::Debug for Header {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Header")
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Parses `K=V`. Rejects a missing `=` and an empty name; keeps everything

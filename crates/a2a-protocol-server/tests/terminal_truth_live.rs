@@ -231,6 +231,7 @@ async fn run(store_rejects_completion: bool, limits: HandlerLimits) -> Observed 
         .with_push_sender(
             HttpPushSender::new()
                 .allow_private_urls()
+                .allow_http()
                 .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1)),
         )
         .with_push_outbox(Arc::new(InMemoryPushOutbox::new()) as Arc<dyn PushOutbox>)

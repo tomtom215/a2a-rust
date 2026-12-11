@@ -555,7 +555,7 @@ async fn main() {
         builder
             .with_agent_card(card)
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls().allow_http())
             .build()
             .expect("build handler"),
     );

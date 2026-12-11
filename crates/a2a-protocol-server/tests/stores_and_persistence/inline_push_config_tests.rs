@@ -59,7 +59,7 @@ fn push_card() -> AgentCard {
 fn handler_with_push() -> RequestHandler {
     RequestHandlerBuilder::new(NoopExecutor)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .build()
         .expect("handler with push support must build")
 }
@@ -233,7 +233,7 @@ async fn inline_config_is_screened_for_ssrf() {
 async fn inline_config_respects_the_per_task_quota() {
     let handler = RequestHandlerBuilder::new(NoopExecutor)
         .with_agent_card(push_card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .with_handler_limits(HandlerLimits::default().with_max_push_configs_per_task(1))
         .build()
         .expect("handler must build");

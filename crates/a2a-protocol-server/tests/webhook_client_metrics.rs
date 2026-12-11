@@ -72,6 +72,7 @@ async fn deliver(url: &str) {
     ));
     let _ = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1))
         .send(url, &event, &TaskPushNotificationConfig::new("task-1", url))
         .await;

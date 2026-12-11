@@ -248,29 +248,26 @@ async fn push_refusals() -> Check {
 }
 
 /// Runs one task against a webhook that refuses `PUSH_REFUSALS` deliveries,
-/// with a sender allowed `attempts` tries per delivery.
-///
-/// Returns `(outcomes as the Metrics hook saw them, refused, accepted)`.
+/// returning `(outcomes as the Metrics hook saw them, refused, accepted)`.
 async fn deliver_through(
     attempts: usize,
 ) -> Result<(std::collections::BTreeMap<String, usize>, u32, u32), String> {
     let (webhook, sink) = webhook_sink(PUSH_REFUSALS, StatusCode::SERVICE_UNAVAILABLE).await;
     let metrics = Arc::new(RecordingMetrics::default());
+    let retry = PushRetryPolicy::default()
+        .with_max_attempts(attempts)
+        .with_backoff(vec![Duration::from_millis(10)]);
+    let sender = HttpPushSender::with_timeout(Duration::from_secs(1))
+        .with_retry_policy(retry)
+        .allow_private_urls()
+        .allow_http();
     let handler = RequestHandlerBuilder::new(StreamingExecutor {
         step: Duration::from_millis(10),
         die_after_first_chunk: false,
     })
     .without_agent_card()
     .with_additional_metrics(Arc::clone(&metrics))
-    .with_push_sender(
-        HttpPushSender::with_timeout(Duration::from_secs(1))
-            .with_retry_policy(
-                PushRetryPolicy::default()
-                    .with_max_attempts(attempts)
-                    .with_backoff(vec![Duration::from_millis(10)]),
-            )
-            .allow_private_urls(),
-    )
+    .with_push_sender(sender)
     .build()
     .map_err(|e| format!("building the handler: {e}"))?;
     let (_handler, url) = serve(handler).await?;

@@ -177,7 +177,11 @@ pub async fn start() -> SurfaceEndpoints {
             // public card is served as it.
             .with_extended_agent_card(surface_card)
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             // §13.3 wants the extended card authenticated; this agent ships no
             // authenticator, so the opt-in is explicit. The refusal path is
             // covered by the counter-tests against the restricted agent below.

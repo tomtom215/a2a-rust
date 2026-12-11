@@ -168,7 +168,7 @@ async fn successful_delivery_on_first_attempt() {
     let counter = Arc::new(AtomicUsize::new(0));
     let (addr, handle) = mock_server(200, Arc::clone(&counter)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -192,7 +192,7 @@ async fn retries_on_server_error_and_eventually_fails() {
     let counter = Arc::new(AtomicUsize::new(0));
     let (addr, handle) = mock_server(500, Arc::clone(&counter)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -227,6 +227,7 @@ async fn a_zero_attempt_policy_makes_one_attempt_and_no_backoff() {
     policy.max_attempts = 0;
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(policy);
     let url = format!("http://{addr}/webhook");
     let started = tokio::time::Instant::now();
@@ -279,6 +280,7 @@ async fn backoff_is_paid_between_attempts_but_not_after_the_last() {
         ]);
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(policy);
 
     let url = format!("http://{addr}/webhook");
@@ -335,7 +337,7 @@ async fn non_retryable_client_error_fails_without_retry() {
     let counter = Arc::new(AtomicUsize::new(0));
     let (addr, handle) = mock_server(403, Arc::clone(&counter)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -359,7 +361,7 @@ async fn retries_on_rate_limit_status() {
     let counter = Arc::new(AtomicUsize::new(0));
     let (addr, handle) = mock_server(429, Arc::clone(&counter)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -381,7 +383,7 @@ async fn retries_on_rate_limit_status() {
 #[cfg(not(feature = "tls-rustls"))]
 #[tokio::test]
 async fn https_webhook_fails_fast_without_tls_feature() {
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = "https://example.com/webhook";
     let config = base_config(url);
 
@@ -423,7 +425,7 @@ async fn https_webhook_enforces_ssrf_with_tls_feature() {
 
 #[tokio::test]
 async fn connection_refused_returns_error() {
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     // Use a port that is almost certainly not listening.
     let url = "http://127.0.0.1:1/webhook";
     let config = base_config(url);
@@ -439,7 +441,7 @@ async fn bearer_auth_header_is_sent() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication =
@@ -470,7 +472,7 @@ async fn bearer_auth_header_is_sent() {
 async fn refused_delivery(authentication: AuthenticationInfo) -> String {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication = Some(authentication);
@@ -514,7 +516,7 @@ async fn basic_auth_header_is_sent() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication = Some(AuthenticationInfo::new("basic").with_credentials("dXNlcjpwYXNz"));
@@ -543,7 +545,7 @@ async fn mixed_case_scheme_still_sends_auth_header() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication =
@@ -572,7 +574,7 @@ async fn uppercase_basic_scheme_sends_canonical_header() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication = Some(AuthenticationInfo::new("BASIC").with_credentials("dXNlcjpwYXNz"));
@@ -599,7 +601,7 @@ async fn notification_token_header_is_sent() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.token = Some("my-notification-token".into());
@@ -636,7 +638,7 @@ async fn both_auth_and_token_headers_are_sent() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let mut config = base_config(&url);
     config.authentication = Some(AuthenticationInfo::new("bearer").with_credentials("token-123"));
@@ -675,7 +677,7 @@ async fn request_has_a2a_media_type_content_type() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -705,7 +707,7 @@ async fn request_uses_post_method() {
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (addr, handle) = mock_server_with_headers(Arc::clone(&captured)).await;
 
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let url = format!("http://{addr}/webhook");
     let config = base_config(&url);
 
@@ -736,7 +738,7 @@ fn http_push_sender_default_creates_instance() {
 
 #[test]
 fn http_push_sender_debug_impl() {
-    let sender = HttpPushSender::new().allow_private_urls();
+    let sender = HttpPushSender::new().allow_private_urls().allow_http();
     let dbg = format!("{sender:?}");
     assert!(dbg.contains("HttpPushSender"));
 }
@@ -751,6 +753,7 @@ async fn the_host_allowlist_refuses_other_hosts_before_connecting() {
 
     let refused = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_allowed_hosts(["hooks.example.com"]);
     let url = format!("http://{addr}/webhook");
     let err = refused
@@ -765,6 +768,7 @@ async fn the_host_allowlist_refuses_other_hosts_before_connecting() {
 
     let allowed = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_allowed_hosts(["HOOKS.example.com", "127.0.0.1"]);
     assert!(allowed.allows_webhook_url("https://hooks.example.com:8443/x"));
     allowed
@@ -798,12 +802,24 @@ async fn an_https_only_sender_refuses_http_before_connecting() {
     // have awaited the response first: the capture is final here.
     assert!(captured.lock().unwrap().is_empty(), "nothing may be sent");
 
+    // With `tls-rustls`, `HttpPushSender::new()` defaults to `https_only = true` (`AUD-P1-24`).
     let default = HttpPushSender::new().allow_private_urls();
-    assert!(!default.requires_https());
-    default
+    assert_eq!(default.requires_https(), cfg!(feature = "tls-rustls"));
+    if cfg!(feature = "tls-rustls") {
+        let err = default
+            .send(&url, &status_event(), &base_config(&url))
+            .await
+            .expect_err("default sender under tls-rustls refuses http://");
+        assert!(err.message.contains("delivers only to https"), "{err}");
+        assert!(captured.lock().unwrap().is_empty(), "nothing may be sent");
+    }
+
+    let opted_in = HttpPushSender::new().allow_private_urls().allow_http();
+    assert!(!opted_in.requires_https());
+    opted_in
         .send(&url, &status_event(), &base_config(&url))
         .await
-        .expect("a default sender delivers over http");
+        .expect("a sender with allow_http delivers over http");
     wait_for("the mock server to capture the request", || {
         !captured.lock().unwrap().is_empty()
     })
@@ -830,6 +846,7 @@ async fn zero_attempts_still_sends_once() {
         let before = counter.load(Ordering::SeqCst);
         HttpPushSender::new()
             .allow_private_urls()
+            .allow_http()
             .with_retry_policy(policy)
             .send(&url, &status_event(), &config)
             .await
@@ -868,6 +885,7 @@ async fn a_redirect_is_not_followed() {
     let url = format!("http://{addr}/webhook");
     let err = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .send(&url, &status_event(), &base_config(&url))
         .await
         .expect_err("a 302 is not a delivery");
@@ -914,7 +932,9 @@ async fn a_flooding_response_body_is_not_read() {
     let url = format!("http://{addr}/webhook");
     // A request timeout far beyond the guard below: had `send` waited for the
     // body, the guard would fire first and fail the test.
-    let sender = HttpPushSender::with_timeout(Duration::from_secs(120)).allow_private_urls();
+    let sender = HttpPushSender::with_timeout(Duration::from_secs(120))
+        .allow_private_urls()
+        .allow_http();
     tokio::time::timeout(
         Duration::from_secs(20),
         sender.send(&url, &status_event(), &base_config(&url)),
@@ -957,6 +977,7 @@ async fn a_webhook_that_never_answers_is_abandoned_at_the_timeout() {
     });
     let sender = HttpPushSender::with_timeout(Duration::from_millis(300))
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(
             a2a_protocol_server::push::PushRetryPolicy::default().with_max_attempts(1),
         );

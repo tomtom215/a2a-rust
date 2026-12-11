@@ -84,7 +84,7 @@ fn sender(pki: &Pki, attempts: usize) -> HttpPushSender {
         retry_policy: PushRetryPolicy::default()
             .with_max_attempts(attempts)
             .with_backoff(vec![Duration::from_millis(10)]),
-        ..HttpPushSender::new()
+        ..HttpPushSender::new().allow_http()
     }
 }
 

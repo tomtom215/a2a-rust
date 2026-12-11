@@ -133,7 +133,7 @@ fn sender(vars: &[(&str, String)]) -> HttpPushSender {
     HttpPushSender {
         client: push_client_with_rules(rules),
         retry_policy: PushRetryPolicy::default().with_max_attempts(1),
-        ..HttpPushSender::new()
+        ..HttpPushSender::new().allow_http()
     }
 }
 

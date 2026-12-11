@@ -360,7 +360,11 @@ pub async fn test_sqlite_push_config(ctx: &TestContext) -> TestResult {
             .with_agent_card(crate::cards::build_monitor_card("http://127.0.0.1:0"))
             .with_task_store(task_store)
             .with_push_config_store(push_store)
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             .build()
             .expect("build sqlite push handler"),
     );

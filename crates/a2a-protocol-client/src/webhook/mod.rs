@@ -58,6 +58,6 @@ mod token;
 pub use outcome::{WebhookError, WebhookOutcome, WebhookRejection};
 pub use receiver::WebhookReceiver;
 pub use token::{
-    NOTIFICATION_TOKEN_HEADER, NOTIFICATION_TOKEN_HEADER_UNPREFIXED, new_notification_token,
-    notification_token,
+    DELIVERY_ID_HEADER, NOTIFICATION_TOKEN_HEADER, NOTIFICATION_TOKEN_HEADER_UNPREFIXED,
+    delivery_id, new_notification_token, notification_token,
 };

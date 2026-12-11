@@ -140,6 +140,7 @@ async fn handler(url: &str) -> RequestHandler {
         .with_push_sender(
             HttpPushSender::new()
                 .allow_private_urls()
+                .allow_http()
                 .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1)),
         )
         .with_push_config_store_arc(Arc::new(configs) as Arc<dyn PushConfigStore>)

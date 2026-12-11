@@ -18,6 +18,7 @@ mod grpc;
 pub use grpc::AdminGrpcClient;
 
 use std::collections::HashMap;
+use std::fmt;
 use std::time::Duration;
 
 use a2a_protocol_extensions::admin::{
@@ -27,6 +28,7 @@ use a2a_protocol_extensions::admin::{
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::header::{HeaderName, HeaderValue};
+use zeroize::Zeroizing;
 
 use crate::error::{ClientError, ClientResult};
 use crate::transport::{DEFAULT_MAX_RESPONSE_SIZE, HttpClient, collect_response_limited};
@@ -37,15 +39,64 @@ const DEFAULT_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default TCP connect timeout for [`AdminClient`] calls.
 const DEFAULT_ADMIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Header names treated as credentials for the plaintext-transport guard.
+const ADMIN_CREDENTIAL_HEADERS: [&str; 7] = [
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "api-key",
+    "x-admin-token",
+    "x-auth-token",
+];
+
+/// Returns the first credential-bearing header name present in `headers`.
+pub(super) fn plaintext_credential_header(
+    headers: &HashMap<String, Zeroizing<String>>,
+) -> Option<&str> {
+    headers
+        .keys()
+        .find(|name| {
+            ADMIN_CREDENTIAL_HEADERS
+                .iter()
+                .any(|c| name.eq_ignore_ascii_case(c))
+        })
+        .map(String::as_str)
+}
+
 /// HTTP client for an agent's authenticated admin control plane
 /// (`/admin/v1/halts` and `/admin/v1/leases`).
-#[derive(Clone, Debug)]
+///
+/// Header values are stored in [`Zeroizing`] buffers and redacted from
+/// [`fmt::Debug`]. Sending credentials over plaintext `http://` to a
+/// non-loopback host is refused by default; call
+/// [`allow_plaintext_credentials`](Self::allow_plaintext_credentials) only for
+/// local or tunneled development.
+#[derive(Clone)]
 pub struct AdminClient {
     base_url: String,
     client: HttpClient,
-    headers: HashMap<String, String>,
+    headers: HashMap<String, Zeroizing<String>>,
     timeout: Duration,
     max_response_size: usize,
+    allow_plaintext_credentials: bool,
+}
+
+impl fmt::Debug for AdminClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<&str> = self.headers.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        f.debug_struct("AdminClient")
+            .field("base_url", &self.base_url)
+            .field("headers", &names)
+            .field("timeout", &self.timeout)
+            .field("max_response_size", &self.max_response_size)
+            .field(
+                "allow_plaintext_credentials",
+                &self.allow_plaintext_credentials,
+            )
+            .finish()
+    }
 }
 
 impl AdminClient {
@@ -65,6 +116,7 @@ impl AdminClient {
             headers: HashMap::new(),
             timeout: DEFAULT_ADMIN_TIMEOUT,
             max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+            allow_plaintext_credentials: false,
         })
     }
 
@@ -88,6 +140,7 @@ impl AdminClient {
             headers: HashMap::new(),
             timeout: DEFAULT_ADMIN_TIMEOUT,
             max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+            allow_plaintext_credentials: false,
         })
     }
 
@@ -97,7 +150,7 @@ impl AdminClient {
     pub fn with_bearer_token(mut self, token: impl AsRef<str>) -> Self {
         self.headers.insert(
             "authorization".to_owned(),
-            format!("Bearer {}", token.as_ref()),
+            Zeroizing::new(format!("Bearer {}", token.as_ref())),
         );
         self
     }
@@ -105,16 +158,20 @@ impl AdminClient {
     /// Adds a custom header sent with every admin request.
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers
-            .insert(name.into().to_ascii_lowercase(), value.into());
+        self.headers.insert(
+            name.into().to_ascii_lowercase(),
+            Zeroizing::new(value.into()),
+        );
         self
     }
 
-    /// Replaces the extra headers sent with every admin request.
+    /// Adds multiple headers sent with every admin request, overwriting any
+    /// previously configured header with the same name.
     #[must_use]
     pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
         for (k, v) in headers {
-            self.headers.insert(k.to_ascii_lowercase(), v);
+            self.headers
+                .insert(k.to_ascii_lowercase(), Zeroizing::new(v));
         }
         self
     }
@@ -123,6 +180,29 @@ impl AdminClient {
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Sets the maximum response body size in bytes.
+    #[must_use]
+    pub const fn with_max_response_size(mut self, max_bytes: usize) -> Self {
+        self.max_response_size = max_bytes;
+        self
+    }
+
+    /// Refuses sending credentials over plaintext `http://` to non-loopback
+    /// hosts (the default).
+    #[must_use]
+    pub const fn require_https_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = false;
+        self
+    }
+
+    /// Explicitly opts in to sending admin credentials over plaintext `http://`
+    /// to non-loopback hosts (for local/tunneled development only).
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = true;
         self
     }
 
@@ -207,7 +287,7 @@ impl AdminClient {
             let hn = HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
                 ClientError::Config(format!("invalid admin request header name {name:?}: {e}"))
             })?;
-            let hv = HeaderValue::from_str(value).map_err(|e| {
+            let hv = HeaderValue::from_str(value.as_str()).map_err(|e| {
                 ClientError::Config(format!(
                     "invalid admin request header value for {name}: {e}"
                 ))
@@ -229,12 +309,21 @@ impl AdminClient {
         Req: serde::Serialize + Sync,
         Resp: serde::de::DeserializeOwned,
     {
+        if !self.allow_plaintext_credentials
+            && crate::loopback::is_plaintext_endpoint(&self.base_url)
+            && let Some(cred) = plaintext_credential_header(&self.headers)
+        {
+            return Err(ClientError::InsecureTransport(format!(
+                "{cred} to {}",
+                crate::loopback::origin(&self.base_url)
+            )));
+        }
         let payload = match body {
             Some(b) => serde_json::to_vec(b)?,
             None => Vec::new(),
         };
         let req = self.build_request(method, url, payload, body.is_some())?;
-        let deadline = tokio::time::Instant::now() + self.timeout;
+        let deadline = crate::deadline::tokio_from_now(self.timeout);
         let resp = tokio::time::timeout_at(deadline, self.client.request(req))
             .await
             .map_err(|_| {
@@ -266,19 +355,18 @@ fn normalize_http_base(url: &str) -> ClientResult<String> {
         .parse()
         .map_err(|e| ClientError::InvalidEndpoint(format!("invalid admin URL {url:?}: {e}")))?;
     let scheme = uri.scheme_str().unwrap_or_default();
-    match scheme {
-        "http" => {}
-        "https" => {
-            #[cfg(not(feature = "tls-rustls"))]
-            return Err(ClientError::InvalidEndpoint(format!(
-                "{url} requires the `tls-rustls` feature"
-            )));
-        }
-        _ => {
-            return Err(ClientError::InvalidEndpoint(format!(
-                "admin URL must use http:// or https://, got {url:?}"
-            )));
-        }
+    if scheme.eq_ignore_ascii_case("http") {
+        // Allowed; credential sends to non-loopback hosts are still refused
+        // unless `allow_plaintext_credentials()` was explicitly opted into.
+    } else if scheme.eq_ignore_ascii_case("https") {
+        #[cfg(not(feature = "tls-rustls"))]
+        return Err(ClientError::InvalidEndpoint(format!(
+            "{url} requires the `tls-rustls` feature"
+        )));
+    } else {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "admin URL must use http:// or https://, got {url:?}"
+        )));
     }
     if uri.host().is_none() {
         return Err(ClientError::InvalidEndpoint(format!(
@@ -287,3 +375,7 @@ fn normalize_http_base(url: &str) -> ClientResult<String> {
     }
     Ok(trimmed.to_owned())
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

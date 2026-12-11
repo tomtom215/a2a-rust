@@ -111,7 +111,7 @@ async fn main() {
         RequestHandlerBuilder::new(BuildMonitorExecutor)
             .with_agent_card(build_monitor_card(&build_url))
             .with_interceptor(AuditInterceptor::new("BuildMonitor").with_token("build-secret"))
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             .with_additional_metrics(Arc::clone(&build_metrics))
             .with_executor_timeout(std::time::Duration::from_secs(60))
             .build()
@@ -127,7 +127,7 @@ async fn main() {
         ))
         .with_agent_card(health_monitor_card(&health_url))
         .with_interceptor(AuditInterceptor::new("HealthMonitor"))
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .with_additional_metrics(Arc::clone(&health_metrics))
         .build()
         .expect("build health monitor handler"),
