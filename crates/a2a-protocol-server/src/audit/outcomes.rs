@@ -251,7 +251,7 @@ impl AuditLog {
                 self.compact_wal_if_changed(changed).await;
                 return 0;
             };
-            if self.append(record).await.is_ok() {
+            if self.append_verbatim(record).await.is_ok() {
                 lock(&self.outcomes.pending).pop_front();
                 changed = true;
                 continue;
@@ -429,6 +429,15 @@ impl AuditLog {
         ids
     }
 
+    /// Appends `record` onto `record.chain` verbatim without `stream_chain`
+    /// rerouting, used by WAL replay and `reconcile_unresolved` so records
+    /// targeting a legacy unsharded chain land on that exact chain even when
+    /// replica sharding is active.
+    async fn append_verbatim(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
+        let _guard = self.lock_chain(&record.chain).await;
+        self.append_locked(record).await
+    }
+
     /// Closes every call [`unresolved_calls`](Self::unresolved_calls) finds
     /// with a `call.unresolved` record, and returns the records it wrote.
     ///
@@ -458,14 +467,9 @@ impl AuditLog {
                 .insert("callId".to_owned(), call.call_id.clone().into());
             r.detail
                 .insert("startedSeq".to_owned(), call.started_seq.into());
-            // Append onto `chain` verbatim (bypassing `stream_chain` rerouting)
-            // so reconciling a legacy unsharded chain from a sharded `AuditLog`
-            // closes the call in the same chain `unresolved_calls` read.
-            let sealed = {
-                let _guard = self.lock_chain(chain).await;
-                self.append_locked(r).await?
-            };
-            written.push(sealed);
+            // Append onto `chain` verbatim so reconciling a legacy unsharded
+            // chain from a sharded `AuditLog` closes the call in the same chain.
+            written.push(self.append_verbatim(r).await?);
         }
         Ok(written)
     }

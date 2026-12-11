@@ -355,3 +355,63 @@ async fn sharded_log_reconcile_unresolved_writes_to_target_legacy_chain() {
     );
     assert!(sharded.verify("acme").await.expect("verify").is_intact());
 }
+
+/// Replaying a legacy unsharded WAL spool on a replica that has since enabled
+/// `with_replica_id` must flush the recovered records onto their original
+/// legacy chain rather than rerouting them into the replica stream.
+#[tokio::test]
+async fn sharded_log_drains_legacy_wal_onto_original_chain() {
+    let path = temp_wal_path("legacy-upgrade");
+    let backing = Arc::new(InMemoryAuditStore::new());
+    let online_legacy = AuditLog::new(Arc::clone(&backing) as Arc<dyn AuditStore>);
+    let mut started = AuditRecord::new("acme", kind::CALL_STARTED);
+    started
+        .detail
+        .insert("callId".to_owned(), "c-legacy".into());
+    online_legacy.append(started).await.expect("append started");
+
+    let primary = Arc::new(ToggleStore::new(
+        Arc::clone(&backing) as Arc<dyn AuditStore>,
+        true,
+    ));
+    let spool =
+        AuditWalSpool::open(&path, AuditWalConfig::default().with_fsync(false)).expect("open wal");
+    let legacy = Arc::new(AuditLog::new(primary).with_wal_spool(spool));
+    let mut outcome = AuditRecord::new("acme", kind::CALL);
+    outcome
+        .detail
+        .insert("callId".to_owned(), "c-legacy".into());
+    assert!(legacy.append_or_spool(outcome).await.is_err());
+
+    let reopened = AuditWalSpool::open(&path, AuditWalConfig::default().with_fsync(false))
+        .expect("reopen wal");
+    let upgraded = Arc::new(
+        AuditLog::new(Arc::clone(&backing) as Arc<dyn AuditStore>)
+            .with_replica_id("pod-new")
+            .expect("replica")
+            .with_wal_spool(reopened),
+    );
+    assert_eq!(upgraded.flush_pending().await, 0);
+    assert_eq!(
+        upgraded.export("acme").await.expect("export legacy").len(),
+        2
+    );
+    assert!(
+        upgraded
+            .unresolved_calls("acme", 0, std::time::Duration::ZERO)
+            .await
+            .expect("unresolved")
+            .is_empty(),
+        "replayed legacy outcome must close the legacy call.started on acme"
+    );
+    let shard_name = replica_chain("acme", "pod-new").expect("chain");
+    assert!(
+        upgraded
+            .export(&shard_name)
+            .await
+            .expect("export shard")
+            .is_empty(),
+        "draining legacy WAL must not write into replica stream"
+    );
+    let _ = std::fs::remove_file(&path);
+}
