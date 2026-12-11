@@ -15,8 +15,8 @@ use sqlx::postgres::PgPool;
 
 use super::super::store::{NamedAppend, Sealer, logical_base, record_millis, sid_marker};
 use super::sql::{
-    HEAD_AND_CLOCK_SQL, INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, LOCK_SHARD_SQL,
-    PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of,
+    HEAD_AND_CLOCK_SQL, INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SQL,
+    LOCK_SHARD_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of,
 };
 
 async fn acquire_append_locks(
@@ -134,6 +134,11 @@ pub(super) async fn delete_through_unless_held(
         tx.rollback().await.map_err(|e| db(&e))?;
         return Ok(None);
     }
+    sqlx::query(LOCK_CATALOG_SQL)
+        .bind(chain)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
     let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = $1 AND seq <= $2")
         .bind(chain)
         .bind(i64_of(seq))

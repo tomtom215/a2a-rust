@@ -315,18 +315,6 @@ impl AuditWalSpool {
         )
     }
 
-    async fn encode_record(
-        &self,
-        record: &AuditRecord,
-        reason: Option<&str>,
-    ) -> A2aResult<Vec<u8>> {
-        #[cfg(feature = "encryption")]
-        if let Some(cipher) = &self.cipher {
-            return codec::encode_encrypted_line(record, &**cipher, reason).await;
-        }
-        codec::encode_plain_line(record, reason)
-    }
-
     /// Persists `record` to the WAL if within configured bounds, then runs
     /// `on_persisted` while still holding the WAL I/O lock so concurrent drains
     /// cannot race compaction against in-memory enqueueing.
@@ -338,7 +326,7 @@ impl AuditWalSpool {
     where
         F: FnOnce() + Send,
     {
-        let line = self.encode_record(record, None).await?;
+        let line = encode_record(self, record, None).await?;
         let line_len = line.len();
         let mut state = self.io.lock().await;
         if state.records >= self.config.max_records
@@ -377,7 +365,7 @@ impl AuditWalSpool {
         }
         let mut lines = Vec::with_capacity(remaining.len());
         for rec in &remaining {
-            lines.push(self.encode_record(rec, None).await?);
+            lines.push(encode_record(self, rec, None).await?);
         }
         let path = self.path.clone();
         let fsync = self.config.fsync;
@@ -401,13 +389,34 @@ impl AuditWalSpool {
         record: &AuditRecord,
         reason: &str,
     ) -> A2aResult<()> {
-        let line = self.encode_record(record, Some(reason)).await?;
+        let line = encode_record(self, record, Some(reason)).await?;
         let path = self.dead_letter_path.clone();
         let fsync = self.config.fsync;
         tokio::task::spawn_blocking(move || io::append_dead_letter_sync(&path, &line, fsync))
             .await
             .map_err(|e| A2aError::internal(format!("audit dead-letter task failed: {e}")))?
     }
+}
+
+#[cfg(feature = "encryption")]
+async fn encode_record(
+    spool: &AuditWalSpool,
+    record: &AuditRecord,
+    reason: Option<&str>,
+) -> A2aResult<Vec<u8>> {
+    if let Some(cipher) = &spool.cipher {
+        return codec::encode_encrypted_line(record, &**cipher, reason).await;
+    }
+    codec::encode_plain_line(record, reason)
+}
+
+#[cfg(not(feature = "encryption"))]
+fn encode_record(
+    _spool: &AuditWalSpool,
+    record: &AuditRecord,
+    reason: Option<&str>,
+) -> std::future::Ready<A2aResult<Vec<u8>>> {
+    std::future::ready(codec::encode_plain_line(record, reason))
 }
 
 fn validate_config(config: &AuditWalConfig) -> A2aResult<()> {

@@ -19,6 +19,53 @@ use a2a_protocol_server::audit::{
     AuditLog, AuditStore, AuditWalConfig, AuditWalSpool, PostgresAuditStore,
 };
 
+struct ScratchDb {
+    admin_url: String,
+    name: String,
+    url: String,
+}
+
+impl ScratchDb {
+    async fn create(tag: &str) -> Self {
+        let admin_url = std::env::var("A2A_TEST_POSTGRES_URL")
+            .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
+        let (base, _) = admin_url.rsplit_once('/').expect("a database in the URL");
+        let name = format!("a2a_test_sharded_{tag}_{}", uuid::Uuid::new_v4().simple());
+        let admin = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&admin_url)
+            .await
+            .expect("admin pool");
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+            .execute(&admin)
+            .await
+            .expect("create scratch db");
+        admin.close().await;
+        let url = format!("{base}/{name}");
+        Self {
+            admin_url,
+            name,
+            url,
+        }
+    }
+
+    async fn drop_db(self) {
+        let admin = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.admin_url)
+            .await
+            .expect("admin pool");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
+            self.name
+        )))
+        .execute(&admin)
+        .await
+        .expect("drop scratch db");
+        admin.close().await;
+    }
+}
+
 fn test_signer_bytes() -> Vec<u8> {
     let rng = ring::rand::SystemRandom::new();
     ring::signature::Ed25519KeyPair::generate_pkcs8(&rng)
@@ -54,9 +101,12 @@ async fn verify_pg_wal_replay(store: Arc<dyn AuditStore>, tenant: &str) {
 #[tokio::test]
 #[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
 async fn postgres_sharded_audit_streams_and_merkle_checkpoint() {
-    let url = std::env::var("A2A_TEST_POSTGRES_URL")
-        .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
-    let store = Arc::new(PostgresAuditStore::new(&url).await.expect("pg audit store"));
+    let db = ScratchDb::create("merkle").await;
+    let store = Arc::new(
+        PostgresAuditStore::new(&db.url)
+            .await
+            .expect("pg audit store"),
+    );
     let tenant = format!("pg-shard-{}", uuid::Uuid::new_v4());
     let pkcs8 = test_signer_bytes();
 
@@ -125,6 +175,8 @@ async fn postgres_sharded_audit_streams_and_merkle_checkpoint() {
     );
 
     verify_pg_wal_replay(Arc::clone(&store) as Arc<dyn AuditStore>, &tenant).await;
+    drop(store);
+    db.drop_db().await;
 }
 
 async fn spawn_unsharded_appends(store: &Arc<PostgresAuditStore>, tenant: &str) {
@@ -152,9 +204,12 @@ async fn spawn_unsharded_appends(store: &Arc<PostgresAuditStore>, tenant: &str) 
 #[tokio::test]
 #[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
 async fn postgres_audit_disjoint_locks_no_deadlock_and_sharded_hold_blocks_purge() {
-    let url = std::env::var("A2A_TEST_POSTGRES_URL")
-        .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
-    let store = Arc::new(PostgresAuditStore::new(&url).await.expect("pg audit store"));
+    let db = ScratchDb::create("hold").await;
+    let store = Arc::new(
+        PostgresAuditStore::new(&db.url)
+            .await
+            .expect("pg audit store"),
+    );
     let tenant = format!("pg-hold-{}", uuid::Uuid::new_v4());
     let pkcs8 = test_signer_bytes();
 
@@ -200,6 +255,10 @@ async fn postgres_audit_disjoint_locks_no_deadlock_and_sharded_hold_blocks_purge
             .expect("verify_logical")
             .is_intact()
     );
+    drop(admin);
+    drop(shard_log);
+    drop(store);
+    db.drop_db().await;
 }
 
 #[cfg(feature = "encryption")]
@@ -237,10 +296,12 @@ async fn postgres_sharded_privacy_gc_and_erase_subject() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::AuditRetention;
 
-    let url = std::env::var("A2A_TEST_POSTGRES_URL")
-        .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
-    let store: Arc<dyn AuditStore> =
-        Arc::new(PostgresAuditStore::new(&url).await.expect("pg audit store"));
+    let db = ScratchDb::create("priv").await;
+    let store: Arc<dyn AuditStore> = Arc::new(
+        PostgresAuditStore::new(&db.url)
+            .await
+            .expect("pg audit store"),
+    );
     let tenant = format!("pg-priv-{}", uuid::Uuid::new_v4());
     let pkcs8 = test_signer_bytes();
 
@@ -293,4 +354,57 @@ async fn postgres_sharded_privacy_gc_and_erase_subject() {
             .expect("verify")
             .is_intact()
     );
+    drop(admin);
+    drop(r2);
+    drop(r1);
+    drop(store);
+    db.drop_db().await;
+}
+
+/// AUD-P2-04 / AUD-P0-01: Concurrent raw `append` and `delete_through` share
+/// the disjoint catalog lock namespace so `PRUNE_EMPTY_CHAIN_SQL` never drops a
+/// non-empty chain from `a2a_audit_chains` under `READ COMMITTED`, while never
+/// deadlocking with `append_next`'s base/shard locks.
+#[tokio::test]
+#[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
+async fn postgres_audit_raw_append_vs_delete_through_preserves_catalog() {
+    let db = ScratchDb::create("catalog").await;
+    let store = Arc::new(
+        PostgresAuditStore::new(&db.url)
+            .await
+            .expect("pg audit store"),
+    );
+    for round in 0..25u64 {
+        let chain = format!("pg-catalog-race-{round}");
+        let mut r1 = AuditRecord::new(&chain, kind::CALL);
+        r1.seal(1, None, "2026-01-01T00:00:00.000Z".to_owned())
+            .expect("seal r1");
+        store.append(&r1).await.expect("seed r1");
+
+        let mut r2 = AuditRecord::new(&chain, kind::CALL);
+        r2.seal(
+            2,
+            Some(r1.hash.clone()),
+            "2026-01-01T00:00:01.000Z".to_owned(),
+        )
+        .expect("seal r2");
+
+        let s_append = Arc::clone(&store);
+        let s_delete = Arc::clone(&store);
+        let del_chain = chain.clone();
+        let (app_res, del_res) = tokio::join!(
+            tokio::spawn(async move { s_append.append(&r2).await }),
+            tokio::spawn(async move { s_delete.delete_through(&del_chain, 1).await }),
+        );
+        app_res.expect("append join").expect("append ok");
+        del_res.expect("delete join").expect("delete ok");
+
+        let chains = store.chains().await.expect("chains");
+        assert!(
+            chains.iter().any(|c| c == &chain),
+            "round {round}: non-empty chain vanished from a2a_audit_chains"
+        );
+    }
+    drop(store);
+    db.drop_db().await;
 }

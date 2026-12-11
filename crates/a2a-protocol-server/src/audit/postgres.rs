@@ -18,8 +18,8 @@ use super::store::{
 mod fence;
 mod sql;
 use sql::{
-    INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL,
-    SCHEMA, db, i64_of, json, parse, u64_of,
+    INSERT_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SHARED_SQL, LOCK_CATALOG_SQL, PRUNE_EMPTY_CHAIN_SQL,
+    REGISTER_CHAIN_SQL, SCHEMA, db, i64_of, json, parse, u64_of,
 };
 
 /// An [`AuditStore`] in `PostgreSQL` tables `a2a_audit_records`,
@@ -91,13 +91,13 @@ impl AuditStore for PostgresAuditStore {
 
     fn append<'a>(&'a self, record: &'a AuditRecord) -> BoxFuture<'a, A2aResult<Appended>> {
         Box::pin(async move {
-            let base = logical_base(&record.chain);
             let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
-            // Shared base lock serializes `REGISTER_CHAIN_SQL` against
+            // Shared catalog lock serializes `REGISTER_CHAIN_SQL` against
             // concurrent `delete_through*` / `PRUNE_EMPTY_CHAIN_SQL` under
-            // READ COMMITTED while allowing parallel appends across shards.
-            sqlx::query(LOCK_BASE_SHARED_SQL)
-                .bind(base)
+            // READ COMMITTED while staying disjoint from `append_next`'s base
+            // and shard locks so unlocked writers are never held up by them.
+            sqlx::query(LOCK_CATALOG_SHARED_SQL)
+                .bind(&record.chain)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
@@ -228,6 +228,11 @@ impl AuditStore for PostgresAuditStore {
             let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
             sqlx::query(LOCK_BASE_SQL)
                 .bind(base)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
+            sqlx::query(LOCK_CATALOG_SQL)
+                .bind(chain)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
