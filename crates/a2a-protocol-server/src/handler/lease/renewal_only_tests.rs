@@ -5,16 +5,22 @@
 //! NEW-h-designs-3).
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_extensions::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI};
+use a2a_protocol_extensions::lease::{
+    LEASE_EXTENSION_URI, LEASE_GROUP_EXTENSION_URI, LEASE_GROUP_TASK_PREFIX, LEASE_RENEWAL_ONLY_URI,
+};
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::params::TaskQueryParams;
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::tests::{TTL, reaches, start, tasks};
 use crate::builder::RequestHandlerBuilder;
+use crate::error::ServerError;
 use crate::store::lease::now_unix_ms;
 use crate::store::{InMemoryLeaseStore, LeaseStore};
 use crate::{EventEmitter, agent_executor};
@@ -146,4 +152,104 @@ async fn a_renewal_only_read_that_renews_nothing_is_refused() {
     reaches(&h, &id, TaskState::Canceled, Duration::from_secs(5)).await;
     let ended = read(only()).await.expect("an ended task's renewal");
     assert_eq!(ended.status.state, TaskState::Canceled);
+}
+
+#[derive(Clone, Default)]
+struct FailingRenewStore {
+    inner: InMemoryLeaseStore,
+}
+
+impl LeaseStore for FailingRenewStore {
+    fn grant<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.grant(tenant, task, ttl_ms, deadline_ms)
+    }
+
+    fn renew<'a>(
+        &'a self,
+        _tenant: &'a str,
+        _task: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async { Err(A2aError::internal("transient db outage")) })
+    }
+
+    fn deadline<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<i64>>> + Send + 'a>> {
+        self.inner.deadline(tenant, task)
+    }
+
+    fn release<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.release(tenant, task)
+    }
+
+    fn supports_lease_groups(&self) -> bool {
+        true
+    }
+
+    fn renew_group<'a>(
+        &'a self,
+        _tenant: &'a str,
+        _group_id: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async { Err(A2aError::internal("transient db outage")) })
+    }
+}
+
+/// A transient lease-store write failure during renewal must surface as
+/// `ServerError::Internal` (retryable) rather than `UnsupportedOperation`
+/// (which `RenewalWheel` treats as permanent and stops renewing forever).
+#[tokio::test]
+async fn transient_lease_store_error_returns_internal_not_unsupported_operation() {
+    let store = tasks();
+    let h = RequestHandlerBuilder::new(Produces)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store))
+        .with_lease_store(FailingRenewStore::default())
+        .build()
+        .expect("handler");
+    let id = start(&h, Some(TTL)).await.unwrap();
+    reaches(&h, &id, TaskState::Working, Duration::from_secs(5)).await;
+
+    let only_headers = HashMap::from([(
+        "a2a-extensions".to_owned(),
+        format!("{LEASE_EXTENSION_URI}, {LEASE_RENEWAL_ONLY_URI}"),
+    )]);
+    let err = h
+        .on_get_task(TaskQueryParams::new(id), Some(&only_headers))
+        .await
+        .expect_err("store error must refuse renewal-only");
+    assert!(
+        matches!(err, ServerError::Internal(_)),
+        "expected retryable Internal error, got {err:?}"
+    );
+
+    let group_headers = HashMap::from([(
+        "a2a-extensions".to_owned(),
+        LEASE_GROUP_EXTENSION_URI.to_owned(),
+    )]);
+    let group_err = h
+        .on_get_task(
+            TaskQueryParams::new(format!("{LEASE_GROUP_TASK_PREFIX}deadbeef")),
+            Some(&group_headers),
+        )
+        .await
+        .expect_err("store error must refuse group renewal");
+    assert!(
+        matches!(group_err, ServerError::Internal(_)),
+        "expected retryable Internal error for group renewal, got {group_err:?}"
+    );
 }

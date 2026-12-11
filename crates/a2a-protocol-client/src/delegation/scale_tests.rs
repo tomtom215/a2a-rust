@@ -336,3 +336,104 @@ async fn renewal_wheel_compacts_dead_heap_slots_under_churn() {
         wheel.heap_len()
     );
 }
+
+/// An overflowing TTL such as `Duration::MAX` must saturate its deadline
+/// cleanly instead of panicking on `Instant` arithmetic overflow.
+#[tokio::test(start_paused = true)]
+async fn renewal_wheel_handles_overflowing_ttl_without_panicking() {
+    let wheel = Arc::new(RenewalWheel::with_config(false, 4, 11));
+    let stub = HeartbeatStub::ok();
+    let origin = super::origin::Origin::current();
+
+    let _guard = Renewal::spawn_on_wheel(
+        Some(Arc::clone(&wheel)),
+        stub.client,
+        None,
+        Duration::MAX,
+        &origin,
+        Some("t-max".into()),
+    );
+    yield_ticks().await;
+    assert_eq!(wheel.active_count(), 1);
+}
+
+struct GatedTransport {
+    calls: Arc<AtomicUsize>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Transport for GatedTransport {
+    fn send_request<'a>(
+        &'a self,
+        _method: &'a str,
+        _params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let release = Arc::clone(&self.release);
+        Box::pin(async move {
+            release.notified().await;
+            let task = Task::new("t", "c", TaskStatus::new(TaskState::Working));
+            serde_json::to_value(task).map_err(ClientError::Serialization)
+        })
+    }
+
+    fn send_streaming_request<'a>(
+        &'a self,
+        _method: &'a str,
+        _params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async { Err(ClientError::Transport("unused".into())) })
+    }
+}
+
+/// While a renewal RPC for an entry is stalled in flight, subsequent wheel
+/// ticks must not stack duplicate overlapping renewal tasks for that entry;
+/// once the in-flight RPC finishes, renewals resume normally.
+#[tokio::test(start_paused = true)]
+async fn renewal_wheel_skips_overlapping_renewals_while_one_is_in_flight() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let client = Arc::new(
+        ClientBuilder::new("http://stub.invalid")
+            .with_custom_transport(GatedTransport {
+                calls: Arc::clone(&calls),
+                release: Arc::clone(&release),
+            })
+            .build()
+            .expect("client"),
+    );
+    let wheel = Arc::new(RenewalWheel::with_config(false, 4, 13));
+    let origin = super::origin::Origin::current();
+    let _guard = Renewal::spawn_on_wheel(
+        Some(Arc::clone(&wheel)),
+        client,
+        None,
+        Duration::from_secs(3),
+        &origin,
+        Some("t-slow".into()),
+    );
+
+    // Advance across multiple 1s renewal ticks while the first RPC is blocked.
+    for _ in 0..5 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        yield_ticks().await;
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "stalled entry must not spawn overlapping duplicate renewals"
+    );
+
+    // Unblock the first RPC and advance past the next tick; renewals resume.
+    release.notify_one();
+    yield_ticks().await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    yield_ticks().await;
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "renewals must resume after in-flight RPC completes"
+    );
+    release.notify_waiters();
+}

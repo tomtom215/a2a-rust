@@ -254,8 +254,9 @@ impl RequestHandler {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::UnsupportedOperation`] when the lease group
-    /// does not exist in this partition or the lease store cannot be written.
+    /// Returns [`ServerError::UnsupportedOperation`] when no live lease group
+    /// is held in this partition, or [`ServerError::Internal`] when the lease
+    /// store cannot be written (transient so clients keep retrying renewal).
     pub(crate) async fn try_renew_lease_group(
         &self,
         call: &CallContext,
@@ -290,7 +291,7 @@ impl RequestHandler {
             )),
             Err(_e) => {
                 trace_warn!(group_id, error = %_e, "lease group renewal not stored");
-                Err(ServerError::UnsupportedOperation(
+                Err(ServerError::Internal(
                     "the lease group was not renewed: the lease store could not be written"
                         .to_owned(),
                 ))
@@ -334,21 +335,26 @@ impl RequestHandler {
             .store
             .renew(&TenantContext::partition(), task, now_unix_ms())
             .await;
-        let missed = match &renewed {
+        match renewed {
             Ok(true) => return Ok(only),
             // An ended task's lease was released with its ending.
             Ok(false) if terminal => return Ok(only),
-            Ok(false) => "no live lease of the task is held in this partition",
-            Err(_e) => {
-                trace_warn!(task, error = %_e, "lease renewal not stored");
-                "the lease store could not be written"
+            Ok(false) => {
+                const WHY: &str = "no live lease of the task is held in this partition";
+                trace_warn!(task, why = WHY, "a lease renewal renewed nothing");
+                if only {
+                    let msg = format!("the lease was not renewed: {WHY}");
+                    return Err(ServerError::UnsupportedOperation(msg));
+                }
             }
-        };
-        trace_warn!(task, why = missed, "a lease renewal renewed nothing");
-        if only {
-            return Err(ServerError::UnsupportedOperation(format!(
-                "the lease was not renewed: {missed}"
-            )));
+            Err(_e) => {
+                const WHY: &str = "the lease store could not be written";
+                trace_warn!(task, error = %_e, why = WHY, "a lease renewal renewed nothing");
+                if only {
+                    let msg = format!("the lease was not renewed: {WHY}");
+                    return Err(ServerError::Internal(msg));
+                }
+            }
         }
         Ok(false)
     }

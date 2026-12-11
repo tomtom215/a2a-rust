@@ -11,7 +11,7 @@
 //! immediate stop on permanent errors (`401`, `403`, `404`, `410`, `HALTED`,
 //! `TaskNotFound`, `UnsupportedOperation`).
 
-use std::cmp::{Ordering as CmpOrdering, Reverse};
+use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -48,28 +48,29 @@ struct WheelEntry {
     origin: Origin,
     target: WheelTarget,
     active: Arc<AtomicBool>,
+    in_flight: Arc<AtomicBool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InFlightGuard(Arc<AtomicBool>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn saturating_deadline(now: Instant, delay: Duration) -> Instant {
+    now.checked_add(delay)
+        .or_else(|| now.checked_add(Duration::from_hours(365 * 24)))
+        .or_else(|| now.checked_add(Duration::from_hours(1)))
+        .unwrap_or(now)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Slot {
     due: Instant,
     entry_id: u64,
     seq: u64,
-}
-
-impl Ord for Slot {
-    fn cmp(&self, other: &Self) -> CmpOrdering {
-        self.due
-            .cmp(&other.due)
-            .then_with(|| self.entry_id.cmp(&other.entry_id))
-            .then_with(|| self.seq.cmp(&other.seq))
-    }
-}
-
-impl PartialOrd for Slot {
-    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
-        Some(self.cmp(other))
-    }
 }
 
 #[derive(Default)]
@@ -198,17 +199,8 @@ impl RenewalWheel {
     /// Creates a jittered renewal wheel (`±15%`) with default concurrency.
     #[must_use]
     pub fn new() -> Self {
-        let seed_bytes = uuid::Uuid::new_v4().into_bytes();
-        let seed = u64::from_le_bytes([
-            seed_bytes[0],
-            seed_bytes[1],
-            seed_bytes[2],
-            seed_bytes[3],
-            seed_bytes[4],
-            seed_bytes[5],
-            seed_bytes[6],
-            seed_bytes[7],
-        ]);
+        let b = uuid::Uuid::new_v4().into_bytes();
+        let seed = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
         Self::with_config(true, DEFAULT_WHEEL_CONCURRENCY, seed)
     }
 
@@ -254,7 +246,7 @@ impl RenewalWheel {
     ) -> RenewalHandle {
         let every = (ttl / 3).max(Duration::from_millis(1));
         let first = self.inner.initial_delay(ttl, every, immediate);
-        let due = Instant::now() + first;
+        let due = saturating_deadline(Instant::now(), first);
         let active = Arc::new(AtomicBool::new(true));
         let runtime = tokio::runtime::Handle::try_current().ok();
 
@@ -275,6 +267,7 @@ impl RenewalWheel {
                     origin,
                     target,
                     active: Arc::clone(&active),
+                    in_flight: Arc::new(AtomicBool::new(false)),
                 },
             );
             st.heap.push(Reverse(Slot { due, entry_id, seq }));
@@ -406,6 +399,7 @@ struct RenewalJob {
     tenant: Option<String>,
     target: WheelTarget,
     active: Arc<AtomicBool>,
+    _in_flight: InFlightGuard,
 }
 
 fn collect_due_entries(inner: &WheelInner, now: Instant) -> Vec<(Origin, RenewalJob)> {
@@ -430,17 +424,24 @@ fn collect_due_entries(inner: &WheelInner, now: Instant) -> Vec<(Origin, Renewal
                 continue;
             }
             entry.seq = new_seq;
-            let next_due = now + inner.jitter_interval(entry.every);
-            jobs.push((
-                entry.origin.clone(),
-                RenewalJob {
-                    entry_id: slot.entry_id,
-                    client: Arc::clone(&entry.client),
-                    tenant: entry.tenant.clone(),
-                    target: entry.target.clone(),
-                    active: Arc::clone(&entry.active),
-                },
-            ));
+            let next_due = saturating_deadline(now, inner.jitter_interval(entry.every));
+            if entry
+                .in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                jobs.push((
+                    entry.origin.clone(),
+                    RenewalJob {
+                        entry_id: slot.entry_id,
+                        client: Arc::clone(&entry.client),
+                        tenant: entry.tenant.clone(),
+                        target: entry.target.clone(),
+                        active: Arc::clone(&entry.active),
+                        _in_flight: InFlightGuard(Arc::clone(&entry.in_flight)),
+                    },
+                ));
+            }
             st.heap.push(Reverse(Slot {
                 due: next_due,
                 entry_id: slot.entry_id,
@@ -477,7 +478,9 @@ async fn run_one_renewal(wheel: &Weak<WheelInner>, job: RenewalJob) {
     if should_stop {
         job.active.store(false, Ordering::Release);
         if let Some(inner) = wheel.upgrade() {
-            inner.state().entries.remove(&job.entry_id);
+            let mut st = inner.state();
+            st.entries.remove(&job.entry_id);
+            st.compact_if_needed();
         }
     }
 }

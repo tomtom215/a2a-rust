@@ -110,6 +110,22 @@ impl WatchState {
         None
     }
 
+    pub(super) fn compact_if_needed(&mut self) {
+        let live = self.watched.len().saturating_add(self.groups.len());
+        if self.heap.len() > 256 && self.heap.len() > live.saturating_mul(4) {
+            let watched = &self.watched;
+            let groups = &self.groups;
+            self.heap.retain(|Reverse(slot)| match &slot.target {
+                TickTarget::Task(tenant, task) => watched
+                    .get(&(tenant.clone(), task.clone()))
+                    .is_some_and(|w| w.seq == slot.seq),
+                TickTarget::Group(tenant, group_id) => groups
+                    .get(&(tenant.clone(), group_id.clone()))
+                    .is_some_and(|g| g.seq == slot.seq),
+            });
+        }
+    }
+
     pub(super) fn detach_from_group(&mut self, tenant: &str, task: &str, group_id: Option<&str>) {
         let Some(gid) = group_id else { return };
         let gkey = (tenant.to_owned(), gid.to_owned());

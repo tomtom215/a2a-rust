@@ -39,6 +39,15 @@ pub struct LeaseWatch {
     pub metrics: std::sync::OnceLock<Arc<dyn crate::metrics::Metrics>>,
 }
 
+impl Drop for LeaseWatch {
+    fn drop(&mut self) {
+        // Wake the detached `check` task immediately so it observes the dead
+        // `Weak<LeaseWatch>` and exits instead of leaking the task and its
+        // `Arc<dyn LeaseStore>` handle.
+        self.wakeup.notify_one();
+    }
+}
+
 impl std::fmt::Debug for LeaseWatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LeaseWatch")
@@ -50,6 +59,16 @@ impl std::fmt::Debug for LeaseWatch {
 impl LeaseWatch {
     fn state(&self) -> std::sync::MutexGuard<'_, WatchState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub(super) fn wakeup_handle(&self) -> Arc<Notify> {
+        Arc::clone(&self.wakeup)
+    }
+
+    #[cfg(test)]
+    pub(super) fn heap_len(&self) -> usize {
+        self.state().heap.len()
     }
 
     /// Removes finished turns from the local watch maps before store release.
@@ -65,6 +84,7 @@ impl LeaseWatch {
                 st.detach_from_group(&item.key.0, &item.key.1, item.group_id.as_deref());
             }
         }
+        st.compact_if_needed();
     }
 
     /// Watches `task`'s standalone lease for `turn` until the turn finishes
@@ -173,6 +193,7 @@ impl LeaseWatch {
             },
         );
         let scheduled_due = st.schedule_target(tenant, task, grouped, seq, every, due);
+        st.compact_if_needed();
         let should_notify = prev_min.is_none_or(|min| scheduled_due < min);
         let start_rx = if st.started {
             None
@@ -197,6 +218,8 @@ async fn check(watch: Weak<LeaseWatch>, store: Arc<dyn LeaseStore>, wakeup: Arc<
         match next {
             None => {
                 let notified = wakeup.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if watch.upgrade().is_none() {
                     return;
                 }
@@ -206,9 +229,15 @@ async fn check(watch: Weak<LeaseWatch>, store: Arc<dyn LeaseStore>, wakeup: Arc<
             Some(due) => {
                 let now = Instant::now();
                 if due > now {
+                    let notified = wakeup.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if watch.upgrade().is_none() {
+                        return;
+                    }
                     tokio::select! {
                         () = tokio::time::sleep_until(due) => {}
-                        () = wakeup.notified() => continue,
+                        () = notified => continue,
                     }
                 }
             }

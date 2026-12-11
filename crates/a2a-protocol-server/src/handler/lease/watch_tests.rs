@@ -338,3 +338,109 @@ async fn a_turn_ending_after_an_unnoticed_takeover_releases_nothing() {
         "and it is still theirs"
     );
 }
+
+async fn yield_ticks() {
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Dropping a `LeaseWatch` (whether idle on `None` or sleeping on a future
+/// deadline) must wake and terminate its detached `check` task immediately
+/// instead of leaking the task and its `Arc<dyn LeaseStore>` handle.
+#[tokio::test(start_paused = true)]
+async fn dropping_lease_watch_terminates_background_check_task() {
+    let store: Arc<dyn LeaseStore> = Arc::new(InMemoryLeaseStore::new());
+
+    // Case 1: `check` parked on `None` after its turn finished.
+    let watch_empty = Arc::new(super::watch::LeaseWatch::default());
+    let wakeup_empty = watch_empty.wakeup_handle();
+    let turn1 = Arc::new(super::super::ExecutorTurn::default());
+    watch_empty.watch(
+        &store,
+        String::new(),
+        "t-empty".to_owned(),
+        Duration::from_secs(60),
+        None,
+        Arc::clone(&turn1),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    turn1.finished.cancel();
+    tokio::time::advance(Duration::from_millis(1_100)).await;
+    yield_ticks().await;
+    assert!(Arc::strong_count(&wakeup_empty) >= 2);
+    drop(watch_empty);
+    yield_ticks().await;
+    assert_eq!(
+        Arc::strong_count(&wakeup_empty),
+        1,
+        "empty LeaseWatch drop must terminate check task immediately"
+    );
+
+    // Case 2: `check` sleeping on `Some(due)` when the watch is dropped.
+    let watch_sleeping = Arc::new(super::watch::LeaseWatch::default());
+    let wakeup_sleeping = watch_sleeping.wakeup_handle();
+    let turn2 = Arc::new(super::super::ExecutorTurn::default());
+    watch_sleeping.watch(
+        &store,
+        String::new(),
+        "t-sleep".to_owned(),
+        Duration::from_secs(60),
+        None,
+        Arc::clone(&turn2),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    yield_ticks().await;
+    assert!(Arc::strong_count(&wakeup_sleeping) >= 2);
+    drop(watch_sleeping);
+    yield_ticks().await;
+    assert_eq!(
+        Arc::strong_count(&wakeup_sleeping),
+        1,
+        "sleeping LeaseWatch drop must wake and exit check task immediately"
+    );
+    drop(turn2);
+}
+
+/// Finishing many ephemeral leased turns while one anchor turn stays live must
+/// compact dead slots out of `WatchState::heap` instead of growing unboundedly.
+#[tokio::test(start_paused = true)]
+async fn lease_watch_compacts_dead_heap_slots_under_churn() {
+    let store: Arc<dyn LeaseStore> = Arc::new(InMemoryLeaseStore::new());
+    let watch = Arc::new(super::watch::LeaseWatch::default());
+    let anchor = Arc::new(super::super::ExecutorTurn::default());
+    watch.watch(
+        &store,
+        String::new(),
+        "anchor".to_owned(),
+        Duration::from_secs(60),
+        None,
+        Arc::clone(&anchor),
+        tokio_util::sync::CancellationToken::new(),
+    );
+
+    for i in 0..500_usize {
+        let turn = Arc::new(super::super::ExecutorTurn::default());
+        watch.watch(
+            &store,
+            String::new(),
+            format!("ephemeral-{i}"),
+            Duration::from_secs(60),
+            None,
+            Arc::clone(&turn),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        turn.finished.cancel();
+    }
+    for _ in 0..64 {
+        if watch.heap_len() <= 256 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        watch.heap_len() <= 256,
+        "dead heap slots must be compacted (got {})",
+        watch.heap_len()
+    );
+}
