@@ -269,6 +269,10 @@ async fn verify_pg_outbox_dlq(url: &str, alice: &str) {
         .await
         .expect("outbox reader")
         .with_cipher(cipher_b);
+    assert!(
+        reader.export_caller(alice).await.is_err(),
+        "PG export_caller must fail closed on undecodable live outbox rows"
+    );
     assert_eq!(
         reader
             .claim("w1", 10, Duration::from_secs(30))
@@ -276,6 +280,13 @@ async fn verify_pg_outbox_dlq(url: &str, alice: &str) {
             .expect("claim")
             .len(),
         0
+    );
+    assert!(
+        reader
+            .export_caller(alice)
+            .await
+            .expect("export after dlq")
+            .is_empty()
     );
     let dlq = reader.list_dead_letter(10).await.expect("list dlq");
     assert_eq!(dlq.len(), 1);

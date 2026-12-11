@@ -270,6 +270,13 @@ impl AuditWalSpool {
         }
     }
 
+    /// Whether opening this WAL fails closed on corrupt or torn lines instead
+    /// of silently compacting them away (`AUD-P0-04`).
+    #[must_use]
+    pub const fn fails_on_corruption(&self) -> bool {
+        self.config.fail_on_corruption
+    }
+
     /// Path to the underlying WAL file on disk.
     #[must_use]
     pub fn path(&self) -> &Path {

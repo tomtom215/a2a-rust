@@ -39,6 +39,9 @@ pub(super) async fn append_next_naming(
     let record: AuditRecord = seal(head, None).await?;
     let key_chain = logical_base(chain);
     let wanted = json(&sids)?;
+    let mut tx = crate::sqlite_pool::begin_immediate(pool)
+        .await
+        .map_err(|e| db(&e))?;
     let done = sqlx::query(
         "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
          SELECT ?1, ?2, ?3, ?4, ?5
@@ -54,15 +57,16 @@ pub(super) async fn append_next_naming(
     .bind(&wanted)
     .bind(i64::try_from(sids.len()).unwrap_or(i64::MAX))
     .bind(key_chain)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| db(&e))?;
     if done.rows_affected() == 1 {
         sqlx::query(REGISTER_CHAIN_SQL)
             .bind(&record.chain)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| db(&e))?;
+        tx.commit().await.map_err(|e| db(&e))?;
         return Ok(NamedAppend::Stored(Box::new(record)));
     }
     // Nothing stored: a key is gone, or the position was taken. Which one is
@@ -73,9 +77,10 @@ pub(super) async fn append_next_naming(
     )
     .bind(key_chain)
     .bind(&wanted)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| db(&e))?;
+    tx.rollback().await.map_err(|e| db(&e))?;
     Ok(if usize::try_from(present).unwrap_or(0) < sids.len() {
         NamedAppend::KeyGone
     } else {
@@ -105,7 +110,8 @@ pub(super) async fn delete_through_unless_held(
     .await
     .map_err(|e| db(&e))?;
     sqlx::query(
-        "DELETE FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq < ?2
+        "DELETE FROM a2a_audit_checkpoints
+         WHERE chain = ?1 AND seq < ?2 AND kind != 'merkle'
          AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?3))",
     )
     .bind(chain)

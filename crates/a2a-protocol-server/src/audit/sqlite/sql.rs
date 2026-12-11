@@ -7,7 +7,7 @@ use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;
 
-pub(super) const SCHEMA: [&str; 6] = [
+pub(super) const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
         chain   TEXT    NOT NULL,
         seq     INTEGER NOT NULL CHECK (seq > 0),
@@ -39,16 +39,34 @@ pub(super) const SCHEMA: [&str; 6] = [
         PRIMARY KEY (chain, lookup),
         UNIQUE (chain, sid)
     )",
-    // Maintained catalog of active chains so `chains()` stays O(chains).
-    "CREATE TABLE IF NOT EXISTS a2a_audit_chains (
-        chain TEXT PRIMARY KEY
-    )",
 ];
 
-pub(super) const BACKFILL_CHAINS_SQL: &str = "INSERT OR IGNORE INTO a2a_audit_chains (chain)
+const CREATE_CHAINS_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_audit_chains (
+    chain TEXT PRIMARY KEY
+)";
+
+const BACKFILL_CHAINS_SQL: &str = "INSERT OR IGNORE INTO a2a_audit_chains (chain)
      SELECT chain FROM a2a_audit_records
      UNION
      SELECT chain FROM a2a_audit_checkpoints";
+
+/// Creates and once-backfills `a2a_audit_chains` atomically inside a single
+/// `BEGIN IMMEDIATE` transaction so concurrent startups never skip pre-existing
+/// chains (`AUD-P2-04`).
+pub(super) async fn ensure_chains_catalog(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'a2a_audit_chains'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if exists > 0 {
+        return Ok(());
+    }
+    let mut tx = crate::sqlite_pool::begin_immediate(pool).await?;
+    sqlx::query(CREATE_CHAINS_SQL).execute(&mut *tx).await?;
+    sqlx::query(BACKFILL_CHAINS_SQL).execute(&mut *tx).await?;
+    tx.commit().await
+}
 
 pub(super) const REGISTER_CHAIN_SQL: &str =
     "INSERT OR IGNORE INTO a2a_audit_chains (chain) VALUES (?1)";
@@ -80,62 +98,73 @@ pub(super) const fn u64_of(seq: i64) -> u64 {
     seq as u64
 }
 
+async fn put_merkle_checkpoint(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    checkpoint: &Checkpoint,
+    encoded: &str,
+) -> A2aResult<()> {
+    let done = sqlx::query(
+        "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (chain, seq, kind) DO NOTHING",
+    )
+    .bind(&checkpoint.chain)
+    .bind(i64_of(checkpoint.seq))
+    .bind(&checkpoint.kind)
+    .bind(encoded)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| db(&e))?;
+    if done.rows_affected() == 0 {
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT checkpoint FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq = ?2 AND kind = ?3",
+        )
+        .bind(&checkpoint.chain)
+        .bind(i64_of(checkpoint.seq))
+        .bind(&checkpoint.kind)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| db(&e))?;
+        if let Some(raw) = existing {
+            let prev: Checkpoint = parse(&raw)?;
+            if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
+                return Err(A2aError::invalid_params(format!(
+                    "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
+                    checkpoint.chain, checkpoint.seq
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn put_checkpoint(pool: &SqlitePool, checkpoint: &Checkpoint) -> A2aResult<()> {
     let encoded = json(checkpoint)?;
+    let mut tx = crate::sqlite_pool::begin_immediate(pool)
+        .await
+        .map_err(|e| db(&e))?;
     if checkpoint.kind == MERKLE_CHECKPOINT_KIND {
-        let done = sqlx::query(
+        if let Err(err) = put_merkle_checkpoint(&mut tx, checkpoint, &encoded).await {
+            let _ = tx.rollback().await;
+            return Err(err);
+        }
+    } else {
+        sqlx::query(
             "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (chain, seq, kind) DO NOTHING",
+             ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
         )
         .bind(&checkpoint.chain)
         .bind(i64_of(checkpoint.seq))
         .bind(&checkpoint.kind)
         .bind(&encoded)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
-        if done.rows_affected() == 0 {
-            let existing: Option<String> = sqlx::query_scalar(
-                "SELECT checkpoint FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq = ?2 AND kind = ?3",
-            )
-            .bind(&checkpoint.chain)
-            .bind(i64_of(checkpoint.seq))
-            .bind(&checkpoint.kind)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| db(&e))?;
-            if let Some(raw) = existing {
-                let prev: Checkpoint = parse(&raw)?;
-                if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
-                    return Err(A2aError::invalid_params(format!(
-                        "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
-                        checkpoint.chain, checkpoint.seq
-                    )));
-                }
-            }
-        }
-        sqlx::query(REGISTER_CHAIN_SQL)
-            .bind(&checkpoint.chain)
-            .execute(pool)
-            .await
-            .map_err(|e| db(&e))?;
-        return Ok(());
     }
-    sqlx::query(
-        "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
-    )
-    .bind(&checkpoint.chain)
-    .bind(i64_of(checkpoint.seq))
-    .bind(&checkpoint.kind)
-    .bind(&encoded)
-    .execute(pool)
-    .await
-    .map_err(|e| db(&e))?;
     sqlx::query(REGISTER_CHAIN_SQL)
         .bind(&checkpoint.chain)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
+    tx.commit().await.map_err(|e| db(&e))?;
     Ok(())
 }

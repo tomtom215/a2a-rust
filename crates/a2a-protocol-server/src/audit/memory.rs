@@ -62,7 +62,8 @@ fn delete_through_locked(
     let keep = c.records.split_off(&seq.saturating_add(1));
     let removed = c.records.len() as u64;
     c.records = keep;
-    c.checkpoints.retain(|(s, _), _| *s >= seq);
+    c.checkpoints
+        .retain(|(s, kind), _| *s >= seq || kind == MERKLE_CHECKPOINT_KIND);
     removed
 }
 

@@ -6,7 +6,7 @@
 //! Dead-letter management and GDPR Art. 15/17/20 caller erasure/export for
 //! [`PostgresPushOutbox`].
 
-use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::Row as _;
 
 use super::super::body::context;
@@ -121,7 +121,8 @@ impl PostgresPushOutbox {
         }
         let rows = pg_retry::retry(self.metrics.as_ref(), || {
             sqlx::query(
-                "SELECT delivery_id, tenant, caller, task_id, config_id, event, ends_turn
+                "SELECT delivery_id, tenant, caller, task_id, config_id, event, ends_turn,
+                        (dead_lettered_at IS NOT NULL) AS is_dead_letter
                  FROM a2a_push_outbox
                  WHERE caller = $1 OR strpos(tenant, chr(31)) > 0
                  ORDER BY seq ASC",
@@ -140,9 +141,23 @@ impl PostgresPushOutbox {
             }
             let task_id: String = row.get("task_id");
             let delivery_id: String = row.get("delivery_id");
+            let is_dead_letter: bool = row.get("is_dead_letter");
             let ctx = context(&tenant, row_caller.as_deref(), &task_id, &delivery_id);
-            let Ok(event) = self.body.decode(row.get::<&str, _>("event"), &ctx).await else {
-                continue;
+            let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
+                Ok(event) => event,
+                Err(_err) if is_dead_letter => {
+                    trace_warn!(
+                        delivery_id = %delivery_id,
+                        error = %_err,
+                        "push outbox export_caller: skipping undecodable dead-lettered delivery"
+                    );
+                    continue;
+                }
+                Err(err) => {
+                    return Err(A2aError::internal(format!(
+                        "push outbox export_caller: failed to decode delivery {delivery_id}: {err}"
+                    )));
+                }
             };
             out.push(NewDelivery {
                 delivery_id,

@@ -307,9 +307,25 @@ mod complete {
         let why = refusal(regulated().with_audit(Arc::new(plain_log)));
         assert!(why.contains("unencrypted disk WAL"), "{why}");
 
-        let enc_wal = AuditWalSpool::open_encrypted(&enc_path, AuditWalConfig::default(), cipher())
-            .await
-            .unwrap();
+        let enc_wal_lenient =
+            AuditWalSpool::open_encrypted(&enc_path, AuditWalConfig::default(), cipher())
+                .await
+                .unwrap();
+        let enc_log_lenient = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+            .require_record(true)
+            .with_privacy(AuditPrivacy::new(cipher(), "h1", [4; HMAC_KEY_LEN]).unwrap())
+            .unwrap()
+            .with_wal_spool(enc_wal_lenient);
+        let why = refusal(regulated().with_audit(Arc::new(enc_log_lenient)));
+        assert!(why.contains("fail_on_corruption"), "{why}");
+
+        let enc_wal = AuditWalSpool::open_encrypted(
+            &enc_path,
+            AuditWalConfig::default().with_fail_on_corruption(true),
+            cipher(),
+        )
+        .await
+        .unwrap();
         let enc_log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
             .require_record(true)
             .with_privacy(AuditPrivacy::new(cipher(), "h1", [4; HMAC_KEY_LEN]).unwrap())
@@ -318,7 +334,7 @@ mod complete {
         regulated()
             .with_audit(Arc::new(enc_log))
             .build()
-            .expect("encrypted WAL accepted under RegulatedData");
+            .expect("encrypted fail-closed WAL accepted under RegulatedData");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

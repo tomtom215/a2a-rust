@@ -115,6 +115,16 @@ impl AuditLog {
             .map(AuditWalSpool::is_encrypted)
     }
 
+    /// Whether the attached disk WAL spool fails closed on corruption (`None`
+    /// when no WAL spool is attached; `AUD-P0-04`).
+    #[must_use]
+    pub fn wal_fails_on_corruption(&self) -> Option<bool> {
+        self.outcomes
+            .wal
+            .as_deref()
+            .map(AuditWalSpool::fails_on_corruption)
+    }
+
     /// Appends `record` to the primary store, spooling it (to the configured
     /// disk WAL or bounded in-memory spool) when the primary store fails.
     ///

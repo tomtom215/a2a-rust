@@ -18,7 +18,7 @@ use super::store::{
 mod fence;
 mod sql;
 use sql::{
-    BACKFILL_CHAINS_SQL, INSERT_SQL, LOCK_BASE_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL,
+    INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL,
     SCHEMA, db, i64_of, json, parse, u64_of,
 };
 
@@ -64,14 +64,8 @@ impl PostgresAuditStore {
     /// Returns an error if the tables cannot be created.
     pub async fn from_pool(pool: PgPool) -> Result<Self, sqlx::Error> {
         // Under the crate's schema lock, so replicas starting together on an
-        // empty database do not race on `CREATE TABLE IF NOT EXISTS`.
+        // empty or pre-catalog database create and backfill atomically.
         crate::store::pg_schema::apply(&pool, &SCHEMA).await?;
-        let has_chains: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_chains)")
-            .fetch_one(&pool)
-            .await?;
-        if !has_chains {
-            sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
-        }
         Ok(Self { pool })
     }
 }
@@ -97,23 +91,35 @@ impl AuditStore for PostgresAuditStore {
 
     fn append<'a>(&'a self, record: &'a AuditRecord) -> BoxFuture<'a, A2aResult<Appended>> {
         Box::pin(async move {
+            let base = logical_base(&record.chain);
+            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            // Shared base lock serializes `REGISTER_CHAIN_SQL` against
+            // concurrent `delete_through*` / `PRUNE_EMPTY_CHAIN_SQL` under
+            // READ COMMITTED while allowing parallel appends across shards.
+            sqlx::query(LOCK_BASE_SHARED_SQL)
+                .bind(base)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query(INSERT_SQL)
                 .bind(&record.chain)
                 .bind(i64_of(record.seq))
                 .bind(record_millis(record))
                 .bind(&record.hash)
                 .bind(json(record)?)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
             if done.rows_affected() == 1 {
                 sqlx::query(REGISTER_CHAIN_SQL)
                     .bind(&record.chain)
-                    .execute(&self.pool)
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| db(&e))?;
+                tx.commit().await.map_err(|e| db(&e))?;
                 Ok(Appended::Stored)
             } else {
+                tx.rollback().await.map_err(|e| db(&e))?;
                 Ok(Appended::Conflict)
             }
         })
@@ -231,12 +237,15 @@ impl AuditStore for PostgresAuditStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
-            sqlx::query("DELETE FROM a2a_audit_checkpoints WHERE chain = $1 AND seq < $2")
-                .bind(chain)
-                .bind(i64_of(seq))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db(&e))?;
+            sqlx::query(
+                "DELETE FROM a2a_audit_checkpoints
+                 WHERE chain = $1 AND seq < $2 AND kind <> 'merkle'",
+            )
+            .bind(chain)
+            .bind(i64_of(seq))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
             sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
                 .bind(chain)
                 .execute(&mut *tx)

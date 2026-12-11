@@ -17,7 +17,7 @@ use super::store::{
 mod fence;
 mod sql;
 use sql::{
-    BACKFILL_CHAINS_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, i64_of, json,
+    PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, ensure_chains_catalog, i64_of, json,
     parse, u64_of,
 };
 
@@ -53,12 +53,7 @@ impl SqliteAuditStore {
         for ddl in SCHEMA {
             sqlx::query(ddl).execute(&pool).await?;
         }
-        let has_chains: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_chains)")
-            .fetch_one(&pool)
-            .await?;
-        if !has_chains {
-            sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
-        }
+        ensure_chains_catalog(&pool).await?;
         Ok(Self { pool })
     }
 }
@@ -92,6 +87,9 @@ impl AuditStore for SqliteAuditStore {
 
     fn append<'a>(&'a self, record: &'a AuditRecord) -> BoxFuture<'a, A2aResult<Appended>> {
         Box::pin(async move {
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query(
                 "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
                  VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (chain, seq) DO NOTHING",
@@ -101,17 +99,19 @@ impl AuditStore for SqliteAuditStore {
             .bind(record_millis(record))
             .bind(&record.hash)
             .bind(json(record)?)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| db(&e))?;
             if done.rows_affected() == 1 {
                 sqlx::query(REGISTER_CHAIN_SQL)
                     .bind(&record.chain)
-                    .execute(&self.pool)
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| db(&e))?;
+                tx.commit().await.map_err(|e| db(&e))?;
                 Ok(Appended::Stored)
             } else {
+                tx.rollback().await.map_err(|e| db(&e))?;
                 Ok(Appended::Conflict)
             }
         })
@@ -201,12 +201,15 @@ impl AuditStore for SqliteAuditStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
-            sqlx::query("DELETE FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq < ?2")
-                .bind(chain)
-                .bind(i64_of(seq))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db(&e))?;
+            sqlx::query(
+                "DELETE FROM a2a_audit_checkpoints
+                 WHERE chain = ?1 AND seq < ?2 AND kind != 'merkle'",
+            )
+            .bind(chain)
+            .bind(i64_of(seq))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
             sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
                 .bind(chain)
                 .execute(&mut *tx)

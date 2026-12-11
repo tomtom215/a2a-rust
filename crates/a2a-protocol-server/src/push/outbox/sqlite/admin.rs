@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::Row as _;
 
 use super::super::body::{DecodeError, context};
@@ -207,7 +207,8 @@ impl SqlitePushOutbox {
             return Ok(Vec::new());
         }
         let rows = sqlx::query(
-            "SELECT delivery_id, tenant, caller, task_id, config_id, event, ends_turn
+            "SELECT delivery_id, tenant, caller, task_id, config_id, event, ends_turn,
+                    (dead_lettered_ms IS NOT NULL) AS is_dead_letter
              FROM a2a_push_outbox
              WHERE caller = ?1 OR instr(tenant, char(31)) > 0
              ORDER BY seq ASC",
@@ -225,9 +226,23 @@ impl SqlitePushOutbox {
             }
             let task_id: String = row.get("task_id");
             let delivery_id: String = row.get("delivery_id");
+            let is_dead_letter: bool = row.get("is_dead_letter");
             let ctx = context(&tenant, row_caller.as_deref(), &task_id, &delivery_id);
-            let Ok(event) = self.body.decode(row.get("event"), &ctx).await else {
-                continue;
+            let event = match self.body.decode(row.get("event"), &ctx).await {
+                Ok(event) => event,
+                Err(_err) if is_dead_letter => {
+                    trace_warn!(
+                        delivery_id = %delivery_id,
+                        error = %_err,
+                        "push outbox export_caller: skipping undecodable dead-lettered delivery"
+                    );
+                    continue;
+                }
+                Err(err) => {
+                    return Err(A2aError::internal(format!(
+                        "push outbox export_caller: failed to decode delivery {delivery_id}: {err}"
+                    )));
+                }
             };
             out.push(NewDelivery {
                 delivery_id,

@@ -140,12 +140,15 @@ pub(super) async fn delete_through_unless_held(
         .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
-    sqlx::query("DELETE FROM a2a_audit_checkpoints WHERE chain = $1 AND seq < $2")
-        .bind(chain)
-        .bind(i64_of(seq))
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| db(&e))?;
+    sqlx::query(
+        "DELETE FROM a2a_audit_checkpoints
+         WHERE chain = $1 AND seq < $2 AND kind <> 'merkle'",
+    )
+    .bind(chain)
+    .bind(i64_of(seq))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
     sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
         .bind(chain)
         .execute(&mut *tx)

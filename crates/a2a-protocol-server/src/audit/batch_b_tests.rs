@@ -411,3 +411,78 @@ async fn sharded_unresolved_calls_reconciles_each_replica_stream_verbatim() {
         0
     );
 }
+
+async fn append_n(log: &AuditLog, chain: &str, count: usize) {
+    for _ in 0..count {
+        log.append(AuditRecord::new(chain, kind::CALL))
+            .await
+            .expect("append");
+    }
+}
+
+async fn run_merkle_preserved_across_base_purge(store: Arc<dyn AuditStore>) {
+    let (signer, pkcs8) = test_signer("mp1");
+    let legacy = AuditLog::new(Arc::clone(&store)).with_signer(signer, 0);
+    let shard = AuditLog::new(Arc::clone(&store))
+        .with_signer(signer_from("mp1", &pkcs8), 0)
+        .with_replica_id("pod-1")
+        .expect("replica");
+    append_n(&legacy, "acme", 3).await;
+    append_n(&shard, "acme", 2).await;
+    let merkle = legacy.merkle_checkpoint("acme").await.expect("merkle");
+    assert_eq!(merkle.seq, 5);
+    append_n(&legacy, "acme", 7).await;
+    let ret = AuditRetention::allowing_shorter_than_six_months(Duration::from_secs(1));
+    let report = legacy.purge(ret, i64::MAX / 2).await.expect("purge");
+    assert!(report.purged.iter().any(|p| p.0 == "acme" && p.2 == 9));
+
+    let cps = store.checkpoints("acme").await.expect("cps");
+    let has_merkle = cps
+        .iter()
+        .any(|c| c.kind == MERKLE_CHECKPOINT_KIND && c.seq == 5);
+    assert!(has_merkle, "purge must keep Merkle cp at seq 5: {cps:?}");
+    let verified = legacy.verify_logical("acme").await.expect("verify_logical");
+    assert!(verified.is_intact(), "{verified:?}");
+    assert_eq!(verified.merkle_checkpoints_verified, 1);
+}
+
+#[tokio::test]
+async fn purge_preserves_merkle_checkpoints_below_purge_seq() {
+    run_merkle_preserved_across_base_purge(Arc::new(InMemoryAuditStore::new())).await;
+    #[cfg(feature = "sqlite")]
+    {
+        let sqlite = super::SqliteAuditStore::new("sqlite::memory:")
+            .await
+            .expect("sqlite");
+        run_merkle_preserved_across_base_purge(Arc::new(sqlite)).await;
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_audit_chains_catalog_backfills_pre_existing_db() {
+    let pool = crate::sqlite_pool::sqlite_pool("sqlite::memory:")
+        .await
+        .expect("pool");
+    sqlx::query(
+        "CREATE TABLE a2a_audit_records (chain TEXT NOT NULL, seq INTEGER NOT NULL, \
+         time_ms INTEGER NOT NULL, hash TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (chain, seq))",
+    )
+    .execute(&pool)
+    .await
+    .expect("create legacy");
+    sqlx::query(
+        "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record) \
+         VALUES ('legacy-tenant', 1, 1000, 'sha256:00', '{}')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed legacy");
+    let store = super::SqliteAuditStore::from_pool(pool)
+        .await
+        .expect("from_pool");
+    assert_eq!(
+        store.chains().await.expect("chains"),
+        vec!["legacy-tenant".to_owned()]
+    );
+}

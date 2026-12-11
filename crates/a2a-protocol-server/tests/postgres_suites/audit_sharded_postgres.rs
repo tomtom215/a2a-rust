@@ -105,6 +105,25 @@ async fn postgres_sharded_audit_streams_and_merkle_checkpoint() {
     assert_eq!(report.streams.len(), 4);
     assert_eq!(report.merkle_checkpoints_verified, 1);
 
+    // Purging the base chain past a Merkle checkpoint's `seq` must preserve
+    // cross-stream Merkle checkpoints (`kind = 'merkle'`).
+    let _ = store
+        .delete_through_unless_held(&tenant, merkle.seq + 10)
+        .await
+        .expect("pg purge base past merkle seq");
+    assert!(
+        store
+            .checkpoints(&tenant)
+            .await
+            .expect("pg checkpoints")
+            .iter()
+            .any(
+                |cp| cp.kind == a2a_protocol_extensions::audit::MERKLE_CHECKPOINT_KIND
+                    && cp.seq == merkle.seq
+            ),
+        "PG purge must preserve merkle checkpoints"
+    );
+
     verify_pg_wal_replay(Arc::clone(&store) as Arc<dyn AuditStore>, &tenant).await;
 }
 

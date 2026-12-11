@@ -403,9 +403,22 @@ async fn sqlite_dead_letter_list_replay_and_purge() {
         .await
         .unwrap()
         .with_cipher(cipher_b);
+    // Undecodable live row must fail GDPR export closed instead of being silently omitted.
+    assert!(
+        reader.export_caller("bearer:alice").await.is_err(),
+        "export_caller must fail closed on undecodable live outbox rows"
+    );
     assert!(
         reader
             .claim("worker-1", 10, Duration::from_secs(30))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // Once quarantined as dead-letter, export_caller succeeds without blocking on poison pills.
+    assert!(
+        reader
+            .export_caller("bearer:alice")
             .await
             .unwrap()
             .is_empty()

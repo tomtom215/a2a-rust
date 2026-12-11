@@ -110,6 +110,13 @@ impl RequestHandlerBuilder {
                  records are never written to disk in the clear",
             );
         }
+        if log.wal_fails_on_corruption() == Some(false) {
+            return refuse(
+                "found a disk WAL on the audit log with fail_on_corruption disabled: \
+                 configure AuditWalConfig::with_fail_on_corruption(true) so corrupt or \
+                 tampered WAL lines are never silently overwritten on boot",
+            );
+        }
         Ok(())
     }
 
