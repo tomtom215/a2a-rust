@@ -29,9 +29,7 @@ pub(super) async fn https_push() -> Check {
     use a2a_protocol_types::push::TaskPushNotificationConfig;
     use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
 
-    // rustls needs a process-wide crypto provider before any config is built.
-    // Installing it is idempotent-by-ignoring: a second call returns Err, which
-    // only means someone got there first.
+    let provider = std::sync::Arc::new(a2a_protocol_client::tls::default_crypto_provider());
     let _ = a2a_protocol_client::tls::default_crypto_provider().install_default();
 
     let issued = match rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]) {
@@ -41,10 +39,15 @@ pub(super) async fn https_push() -> Check {
     let cert_der = issued.cert.der().clone();
     let key_der = rustls_pki_types::PrivateKeyDer::Pkcs8(issued.signing_key.serialize_der().into());
 
-    let server_config = match rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert_der.clone()], key_der)
-    {
+    let server_config = match rustls::ServerConfig::builder_with_provider(std::sync::Arc::clone(
+        &provider,
+    ))
+    .with_safe_default_protocol_versions()
+    .and_then(|builder| {
+        builder
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der.clone()], key_der)
+    }) {
         Ok(config) => config,
         Err(e) => return Check::fail(LABEL, format!("building the server TLS config: {e}")),
     };
@@ -56,9 +59,12 @@ pub(super) async fn https_push() -> Check {
     if let Err(e) = roots.add(cert_der) {
         return Check::fail(LABEL, format!("trusting the certificate: {e}"));
     }
-    let client_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let client_config = match rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+    {
+        Ok(builder) => builder.with_root_certificates(roots).with_no_client_auth(),
+        Err(e) => return Check::fail(LABEL, format!("building the client TLS config: {e}")),
+    };
 
     // One attempt each: a retry loop would only make the failing leg slow, and
     // the property under test is the verdict, not the retry behaviour.
