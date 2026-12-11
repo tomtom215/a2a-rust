@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# osv-scanner's view of this standalone example's Cargo.lock (`osv.yml`).
+
+# RUSTSEC-2026-0543 (`chrono` unmaintained: no fixed version, no affected
+# function). Locked here as an optional Cargo.lock entry through `serde_with`
+# (under `genai`); neither this example nor any published crate compiles or
+# depends on `chrono`. Upstream: chronotope/chrono#1768.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-02-17
+reason = "chrono unmaintained (no fix, not a vulnerability); present in Cargo.lock only via optional serde_with dep under genai; not compiled and not used by any published crate."

@@ -16,7 +16,7 @@
 #
 # # Two scopes, two verdicts
 #
-# * **Rust lockfiles — blocking.** The ten Cargo.lock files. A finding here
+# * **Rust lockfiles — blocking.** The twelve Cargo.lock files. A finding here
 #   is ours to fix, or to waive in the `osv-scanner.toml` beside the lockfile
 #   with a reason and an `ignoreUntil` date, as `deny.toml` does.
 # * **Conformance peers — reported, not blocking.** The Go, Java, JavaScript
@@ -86,6 +86,7 @@ jobs:
         --lockfile=benches/sdk-comparison/harness/loadgen/Cargo.lock
         --lockfile=verification/loom-halt/Cargo.lock
         --lockfile=tools/a2a-codegen/Cargo.lock
+        --lockfile=examples/deploy-agent/Cargo.lock
 
   # Inline rather than through the reusable workflow, step for step what that
   # workflow runs (osv-scanner-reusable.yml at v2.6.0), so this workflow has
@@ -123,6 +124,8 @@ jobs:
             --lockfile=verification/loom-halt/Cargo.lock
             --lockfile=tools/a2a-codegen/Cargo.lock
             --lockfile=examples/deploy-agent/Cargo.lock
+            --lockfile=examples/genai-agent/Cargo.lock
+            --lockfile=examples/incident-response/Cargo.lock
         continue-on-error: true
       - name: Check that the scan completed
         if: ${{ steps.scan.outcome == 'failure' }}

@@ -46,6 +46,148 @@ updates:
     commit-message:
       prefix: "deps(slimrpc)"
 
+  # Standalone examples, tooling, fuzzing, verification and benchmark harnesses
+  # each maintain their own Cargo.lock outside the root workspace.
+  - package-ecosystem: cargo
+    directory: /examples/deploy-agent
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      deploy-agent-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(deploy-agent)"
+
+  - package-ecosystem: cargo
+    directory: /examples/genai-agent
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      genai-agent-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(genai-agent)"
+
+  - package-ecosystem: cargo
+    directory: /examples/incident-response
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      incident-response-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(incident-response)"
+
+  - package-ecosystem: cargo
+    directory: /itk
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      itk-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(itk)"
+
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      fuzz-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(fuzz)"
+
+  - package-ecosystem: cargo
+    directory: /tools/a2a-codegen
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      codegen-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(codegen)"
+
+  - package-ecosystem: cargo
+    directory: /verification/loom-halt
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    groups:
+      loom-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(loom)"
+
+  - package-ecosystem: cargo
+    directory: /benches/sdk-comparison/harness/agent-a2a-rs
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 1
+    groups:
+      bench-a2a-rs-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(bench)"
+
+  - package-ecosystem: cargo
+    directory: /benches/sdk-comparison/harness/agent-a2a-rust
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 1
+    groups:
+      bench-a2a-rust-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(bench)"
+
+  - package-ecosystem: cargo
+    directory: /benches/sdk-comparison/harness/loadgen
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 1
+    groups:
+      bench-loadgen-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(bench)"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -74,6 +216,18 @@ updates:
     open-pull-requests-limit: 2
     commit-message:
       prefix: "deps(docker)"
+
+  # Keep ITK container base images (rust-alpine + alpine) current by digest.
+  - package-ecosystem: docker
+    directory: /itk
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "deps(itk-docker)"
 
   # The observability stack's images are pinned by tag and digest
   # (deploy/observability/docker-compose.yml; the prod overlay names no
