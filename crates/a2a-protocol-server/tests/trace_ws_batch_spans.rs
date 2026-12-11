@@ -79,16 +79,26 @@ async fn post_jsonrpc(
         let _ = write!(head, "tracestate: {ts}\r\n");
     }
     head.push_str("\r\n");
+    head.push_str(&payload);
     stream.write_all(head.as_bytes()).await.unwrap();
-    stream.write_all(payload.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
     let mut out = Vec::new();
-    tokio::time::timeout(
+    let read = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         stream.read_to_end(&mut out),
     )
     .await
-    .expect("response")
-    .unwrap();
+    .expect("response");
+    match read {
+        Ok(_) => {}
+        Err(e)
+            if !out.is_empty()
+                && matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+        Err(e) => panic!("read response: {e}"),
+    }
     let text = String::from_utf8_lossy(&out);
     let (_, resp_body) = text.split_once("\r\n\r\n").unwrap_or(("", ""));
     serde_json::from_str(resp_body).unwrap_or_else(|e| panic!("invalid JSON {resp_body:?}: {e}"))

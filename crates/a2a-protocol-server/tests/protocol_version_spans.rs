@@ -53,22 +53,32 @@ async fn start_http(dispatcher: impl Dispatcher + 'static) -> std::net::SocketAd
 
 async fn post_http(addr: std::net::SocketAddr, version: &str, body: &str) -> (u16, String) {
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let head = format!(
+    let mut head = format!(
         "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n\
          {A2A_VERSION_HEADER}: {version}\r\n\r\n",
         body.len()
     );
+    head.push_str(body);
     stream.write_all(head.as_bytes()).await.unwrap();
-    stream.write_all(body.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
     let mut out = Vec::new();
-    tokio::time::timeout(
+    let read = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         stream.read_to_end(&mut out),
     )
     .await
-    .expect("response")
-    .unwrap();
+    .expect("response");
+    match read {
+        Ok(_) => {}
+        Err(e)
+            if !out.is_empty()
+                && matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+        Err(e) => panic!("read response: {e}"),
+    }
     let text = String::from_utf8_lossy(&out).into_owned();
     let (head_str, resp_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
     let status = head_str

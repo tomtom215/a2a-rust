@@ -16,6 +16,7 @@
 //! 0.3 client most needs to see.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use a2a_protocol_server::agent_executor;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
@@ -24,6 +25,7 @@ use a2a_protocol_server::serve::Server;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Exec;
 agent_executor!(Exec, |_ctx, _q| async { Ok(()) });
@@ -148,28 +150,78 @@ async fn without_an_id_the_refusal_keeps_a_null_one() {
     }
 }
 
+/// Sends only HTTP/1.1 headers declaring `declared_len` bytes (without sending
+/// any body bytes) and reads the refusal response. Proves the server rejects
+/// oversized refused requests immediately from `Content-Length` without
+/// waiting for or buffering the body, avoiding TCP RST races when a server
+/// closes a socket with unread body bytes still in flight.
+async fn post_headers_only(
+    content_type: &str,
+    version: Option<&str>,
+    declared_len: usize,
+) -> Value {
+    use std::fmt::Write as _;
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(Exec)
+            .without_agent_card()
+            .build()
+            .expect("handler"),
+    );
+    let bound = Server::bind("127.0.0.1:0").await.expect("serve");
+    let addr = bound.local_addr().expect("serve");
+    tokio::spawn(bound.serve_with_shutdown(
+        JsonRpcDispatcher::with_config(handler, DispatchConfig::default()),
+        std::future::pending(),
+    ));
+
+    let mut sock = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut head = format!(
+        "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Type: {content_type}\r\nContent-Length: {declared_len}\r\n"
+    );
+    if let Some(version) = version {
+        let _ = write!(head, "A2A-Version: {version}\r\n");
+    }
+    head.push_str("\r\n");
+    sock.write_all(head.as_bytes()).await.expect("write head");
+    sock.flush().await.expect("flush");
+
+    let mut out = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(3), sock.read_to_end(&mut out))
+        .await
+        .expect("server must refuse oversized headers immediately without waiting for body");
+    match read {
+        Ok(_) => {}
+        Err(e)
+            if !out.is_empty()
+                && matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+        Err(e) => panic!("read response: {e}"),
+    }
+    let text = String::from_utf8_lossy(&out);
+    let (_, resp_body) = text
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("missing HTTP headers: {text:?}"));
+    serde_json::from_str(resp_body).unwrap_or_else(|e| panic!("invalid JSON {resp_body:?}: {e}"))
+}
+
 /// A request already refused on `Content-Type` or `A2A-Version` whose body
 /// exceeds the 64 KiB ID-extraction cap is rejected immediately with `id: null`
 /// rather than buffering up to 4 MiB.
 #[tokio::test]
 async fn oversized_header_refusal_skips_buffering_and_returns_null_id() {
-    let filler = "x".repeat(128 * 1024);
-    let body = json!({"jsonrpc": "2.0", "id": 42, "method": "GetTask", "params": {"id": filler}})
-        .to_string();
-    let bad_ct = post(&body, "text/plain", Some("1.0"), DispatchConfig::default()).await;
+    const OVERSIZED_LEN: usize = 128 * 1024;
+    let bad_ct = post_headers_only("text/plain", Some("1.0"), OVERSIZED_LEN).await;
     assert_eq!(
         bad_ct["error"]["code"], CONTENT_TYPE_NOT_SUPPORTED,
         "{bad_ct}"
     );
     assert_eq!(bad_ct["id"], Value::Null, "{bad_ct}");
 
-    let bad_ver = post(
-        &body,
-        "application/json",
-        Some("9.9"),
-        DispatchConfig::default(),
-    )
-    .await;
+    let bad_ver = post_headers_only("application/json", Some("9.9"), OVERSIZED_LEN).await;
     assert_eq!(bad_ver["error"]["code"], VERSION_NOT_SUPPORTED, "{bad_ver}");
     assert_eq!(bad_ver["id"], Value::Null, "{bad_ver}");
 }
