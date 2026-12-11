@@ -146,12 +146,11 @@ docker build -f examples/deploy-agent/Dockerfile -t deploy-agent .
 docker run --rm -p 8080:8080 -e AGENT_URL=http://localhost:8080 deploy-agent
 ```
 
-Four stages (`chef`, `planner`, `build`, and `runtime`): install `cargo-chef`,
-prepare the dependency recipe, cook the dependencies in a cached layer before
-compiling the release binary, and ship only the binary without the Rust
-toolchain. Docker reuses the cooked dependency layer until a manifest or
-`Cargo.lock` changes: after a change to the source only, a rebuild took 221 s
-against 428 s from nothing. The `runtime` image is Debian slim and runs as
+Three stages (`planner`, `build`, and `runtime`): reduce the workspace to a
+deterministic manifest skeleton, pre-build all third-party dependencies in a
+cached layer before compiling the release binary, and ship only the binary
+without the Rust toolchain. Docker reuses the dependency layer until a manifest
+or `Cargo.lock` changes. The `runtime` image is Debian slim and runs as
 uid 10001.
 
 The `ENTRYPOINT` is exec form, so the binary is PID 1 and receives `SIGTERM`
@@ -177,8 +176,8 @@ docker run --rm -p 8080:8080 --network a2a-observability_default \
 kubectl create secret generic deploy-agent-db \
   --from-literal=url='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full&sslrootcert=/path/ca.pem'
 kubectl apply -f examples/deploy-agent/deployment.yaml
-# Optional: restrict ingress to the ingress controller and terminate TLS for AGENT_URL's host
-# (edit the two marked values in network.yaml first):
+# Optional: restrict ingress to the Gateway controller and route TLS traffic for AGENT_URL's host
+# via a Gateway API HTTPRoute (edit the marked EDIT values in network.yaml first):
 kubectl apply -f examples/deploy-agent/network.yaml
 ```
 
@@ -200,7 +199,7 @@ The shipped manifest pins the published release image
   `A2A_DATABASE_URL` entry and set `replicas: 1`.
 - **`AGENT_URL`.** The manifest defaults to the in-cluster Service URL in the
   pod's own namespace. Set it to the external URL callers will use when
-  exposing the agent through an Ingress.
+  exposing the agent through a Gateway API `HTTPRoute`.
 - **Custom image (optional).** To run a locally built image instead of the
   published GHCR release, push it to a registry the cluster can reach and
   update `image:`, or on kind run `kind load docker-image deploy-agent:dev` and
@@ -241,11 +240,12 @@ The manifest also sets:
 - `DRAIN_DELAY_SECONDS=5`.
 
 The companion `examples/deploy-agent/network.yaml` adds a `NetworkPolicy`
-admitting only the ingress controller's namespace to port `8080` and an
-`Ingress` terminating TLS for `AGENT_URL`'s host (with proxy buffering disabled
-and a 3600 s read timeout so SSE streams stay open). The OTLP variables are in
-`deployment.yaml`, commented out; uncommented, they set `service.instance.id`
-from the pod name, which is what tells the replicas apart.
+admitting only the Gateway controller's namespace to port `8080` and a
+Kubernetes Gateway API `HTTPRoute` binding `AGENT_URL`'s host to your cluster's
+TLS-terminating `Gateway` (with `timeouts.request: "0s"` and
+`timeouts.backendRequest: "0s"` so quiet long-lived SSE streams stay open). The
+OTLP variables are in `deployment.yaml`, commented out; uncommented, they set
+`service.instance.id` from the pod name, which is what tells the replicas apart.
 
 ## Shutdown timeline
 

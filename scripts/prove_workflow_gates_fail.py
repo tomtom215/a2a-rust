@@ -1891,6 +1891,21 @@ def build_registry() -> dict[str, Probe | Exempt]:
             ),
         ],
     )
+    reg["release.yml::validate::Verify deploy-agent manifest matches tag"] = Probe(
+        healthy=_release_fixture(),
+        defects=[
+            Defect(
+                "deployment.yaml left at the previous release tag",
+                _release_fixture(mangle="deploy-manifest-stale"),
+                "!= tag",
+            ),
+            Defect(
+                "deployment.yaml missing the deploy-agent image line",
+                _release_fixture(mangle="deploy-manifest-missing"),
+                "(none) != tag",
+            ),
+        ],
+    )
     reg["release.yml::validate::Verify CHANGELOG entry exists"] = Probe(
         healthy=_release_fixture(),
         defects=[
@@ -2023,6 +2038,74 @@ def build_registry() -> dict[str, Probe | Exempt]:
         ("Publish crates (dependency order)", "uploads to crates.io, which needs a token and cannot be undone; its every decision (attested bytes, registry state, retries, no yank or unyank) is scripts/release_publish.py's, proved by that script's --self-test in ci.yml"),
     ):
         reg[f"release.yml::{'package' if 'SBOM' in name else 'github-release' if 'CHANGELOG' in name else 'publish'}::{name}"] = Exempt(why)
+    reg["release.yml::test-postgres::Test (every other PostgreSQL suite, live database)"] = Exempt(
+        "needs a live PostgreSQL 18 service container; scripts/run_postgres_suites.py's discovery "
+        "and execution logic is proved by `run_postgres_suites.py --self-test` in ci.yml"
+    )
+
+    def _cli_packaging_fixture(defect: str | None = None) -> Setup:
+        def setup(d: Path) -> dict[str, str]:
+            ver = "0.18.0"
+            (d / "scripts").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / "scripts/render_packaging.py", d / "scripts/render_packaging.py")
+            shutil.copytree(REPO / "packaging", d / "packaging")
+            ck = d / "dist" / "checksums"
+            ck.mkdir(parents=True, exist_ok=True)
+            targets = (
+                ("aarch64-apple-darwin", "tar.gz", "a" * 64),
+                ("x86_64-unknown-linux-gnu", "tar.gz", "b" * 64),
+                ("aarch64-unknown-linux-gnu", "tar.gz", "c" * 64),
+                ("x86_64-pc-windows-msvc", "zip", "d" * 64),
+            )
+            for target, ext, digest in targets:
+                if defect == "missing" and target == "x86_64-pc-windows-msvc":
+                    continue
+                if defect == "malformed" and target == "aarch64-apple-darwin":
+                    digest = "not-a-valid-sha256"
+                (ck / f"a2a-v{ver}-{target}.{ext}.sha256").write_text(
+                    f"{digest}  a2a-v{ver}-{target}.{ext}\n",
+                    encoding="utf-8",
+                )
+            return {
+                "__cwd__": str(d),
+                "__env__": {"VERSION": ver, "TAG": f"v{ver}"},
+            }
+
+        return setup
+
+    reg["release.yml::cli-packaging::Render Homebrew and winget manifests"] = Probe(
+        healthy=_cli_packaging_fixture(),
+        defects=[
+            Defect("a malformed target SHA-256 checksum", _cli_packaging_fixture("malformed"), "malformed SHA-256"),
+            Defect("a missing target checksum file", _cli_packaging_fixture("missing"), "missing checksum file"),
+        ],
+    )
+
+    # ── soak.yml ─────────────────────────────────────────────────────────────
+    def _soak_duration(event_name: str, input_seconds: str) -> Setup:
+        def setup(_d: Path) -> dict[str, str]:
+            return {
+                "github.event_name": event_name,
+                "github.event.inputs.seconds": input_seconds,
+            }
+
+        return setup
+
+    reg["soak.yml::soak::Choose duration"] = Probe(
+        healthy=_soak_duration("workflow_dispatch", "600"),
+        defects=[
+            Defect(
+                "shell-injection payload in workflow_dispatch seconds input",
+                _soak_duration("workflow_dispatch", "60; id"),
+                "Invalid soak duration",
+            ),
+            Defect(
+                "zero soak duration",
+                _soak_duration("workflow_dispatch", "0"),
+                "Invalid soak duration",
+            ),
+        ],
+    )
 
     # ── tck.yml ──────────────────────────────────────────────────────────────
     for job, name in (
@@ -2050,6 +2133,14 @@ def build_registry() -> dict[str, Probe | Exempt]:
     # `$GITHUB_OUTPUT` without deciding to fail, so this is the only one the
     # discovery pass finds.
     reg["pin-freshness.yml::freshness::Wait for agent to be ready"] = Exempt(READINESS_POLL)
+    reg["pin-freshness.yml::freshness::Resolve ${{ matrix.sdk }} to its latest release"] = Exempt(
+        "installs latest upstream SDK packages over the network (pip/npm/go/mvn); its explicit exit "
+        "is only a defensive unknown-SDK dispatch guard"
+    )
+    reg["pin-freshness.yml::freshness::Start the agent"] = Exempt(
+        "launches third-party SDK agent processes on localhost ports; its explicit exit is only a "
+        "defensive port/SDK dispatch guard"
+    )
     # Guards what PR #103 added: all four listeners actually advertised. If the
     # card silently loses one, the leg for that binding resolves nothing and the
     # job reports a config error dressed as a conformance verdict.
@@ -2150,6 +2241,7 @@ RELEASE_FILES = (
     "crates/a2a-protocol-server/Cargo.toml",
     "crates/a2a-protocol-sdk/Cargo.toml",
     "tools/a2a-cli/Cargo.toml",
+    "examples/deploy-agent/deployment.yaml",
 )
 
 
@@ -2203,11 +2295,31 @@ def _release_fixture(
             p.write_text(
                 re.sub(r'(?m)^(version\s*=\s*)"[^"]+"', rf'\1"{version}"', p.read_text(), count=1)
             )
+        dep_manifest = r / "examples/deploy-agent/deployment.yaml"
+        dep_manifest.write_text(
+            re.sub(
+                r"(image:\s*ghcr\.io/\S+/deploy-agent:)[^\s]+",
+                rf"\g<1>{version}",
+                dep_manifest.read_text(),
+            )
+        )
 
         if mangle == "crate-skew":
             p = r / "crates/a2a-protocol-server/Cargo.toml"
             p.write_text(
                 re.sub(r'(?m)^(version\s*=\s*)"[^"]+"', r'\1"0.0.1"', p.read_text(), count=1)
+            )
+        elif mangle == "deploy-manifest-stale":
+            dep_manifest.write_text(
+                re.sub(
+                    r"(image:\s*ghcr\.io/\S+/deploy-agent:)[^\s]+",
+                    r"\g<1>0.0.1",
+                    dep_manifest.read_text(),
+                )
+            )
+        elif mangle == "deploy-manifest-missing":
+            dep_manifest.write_text(
+                re.sub(r"(?m)^.*ghcr\.io/\S+/deploy-agent:.*$\n?", "", dep_manifest.read_text())
             )
         elif mangle == "changelog-missing":
             p = r / "CHANGELOG.md"

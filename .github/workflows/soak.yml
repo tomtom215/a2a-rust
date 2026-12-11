@@ -74,13 +74,20 @@ jobs:
       # workflow_dispatch takes whatever was asked for.
       - name: Choose duration
         id: duration
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SECONDS: ${{ github.event.inputs.seconds }}
         run: |
           set -euo pipefail
-          case "${{ github.event_name }}" in
+          case "${EVENT_NAME}" in
             schedule)          seconds=1800 ;;
-            workflow_dispatch) seconds="${{ github.event.inputs.seconds }}" ;;
+            workflow_dispatch) seconds="${INPUT_SECONDS}" ;;
             *)                 seconds=60 ;;
           esac
+          if ! [[ "${seconds}" =~ ^[0-9]+$ ]] || [ "${seconds}" -le 0 ]; then
+            echo "::error::Invalid soak duration '${seconds}': must be a positive integer."
+            exit 1
+          fi
           echo "seconds=${seconds}" >> "$GITHUB_OUTPUT"
           echo "soaking for ${seconds}s"
 

@@ -23,12 +23,14 @@
 ARG PACKAGE=deploy-agent
 ARG BIN=${PACKAGE}
 
-# Three build stages, so a change to the source does not rebuild the
-# dependencies. cargo-chef's `prepare` reduces the workspace to a recipe of
-# its manifests and lock file; `cook` builds only the dependencies from that
-# recipe, in a layer Docker reuses until a manifest or Cargo.lock changes;
-# the last stage builds the workspace's own crates over it. The workspace is
-# copied whole because this example depends on the SDK crates by path.
+# Two build stages plus the slim runtime, so a change to source code does not
+# rebuild third-party dependencies. `planner` reduces the tree to a
+# deterministic skeleton of manifests, lockfiles, and empty stub entry points;
+# `build` compiles all third-party crates from that skeleton in a Docker layer
+# reused until a manifest or Cargo.lock changes (both locally and via GHA
+# layer cache), then copies the real sources over it to build the local crates
+# and final binary. The workspace is copied whole because this example depends
+# on the SDK crates by path.
 #
 # Behind a TLS-inspecting proxy the build cannot reach crates.io: the proxy
 # signs it with its own CA, and `cargo` fails with "SSL certificate problem:
@@ -41,41 +43,72 @@ ARG BIN=${PACKAGE}
 #
 # Without the secret nothing changes. (`HTTP_PROXY`/`HTTPS_PROXY` given as
 # `--build-arg`s are passed through by Docker as they are.)
-FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS chef
-# An exact version from crates.io, built with its own lock file.
-RUN --mount=type=secret,id=cacert,required=false \
-    if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
-    && cargo install cargo-chef --version 0.1.78 --locked
+FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS planner
 WORKDIR /src
+COPY . .
+RUN set -eu; \
+    mkdir -p /skeleton; \
+    find . -type f \( -name 'Cargo.toml' -o -name 'Cargo.lock' -o -path '*/.cargo/config.toml' \) \
+      ! -path './target/*' ! -path '*/target/*' | while IFS= read -r f; do \
+        d="/skeleton/$(dirname "$f")"; mkdir -p "$d"; cp "$f" "$d/"; \
+    done; \
+    find . -regextype posix-extended -type f -name '*.rs' ! -path './target/*' ! -path '*/target/*' \
+      \( -path '*/src/lib.rs' -o -path '*/src/main.rs' -o -name 'build.rs' \
+         -o -regex '.*/src/bin/[^/]+\.rs' -o -regex '.*/src/bin/[^/]+/main\.rs' \
+         -o \( ! -path '*/src/*' \( \
+              -regex '.*/benches/[^/]+\.rs' -o -regex '.*/benches/[^/]+/main\.rs' \
+              -o -regex '.*/tests/[^/]+\.rs' -o -regex '.*/tests/[^/]+/main\.rs' \
+              -o -regex '.*/examples/[^/]+\.rs' -o -regex '.*/examples/[^/]+/main\.rs' \
+            \) \) \) | while IFS= read -r f; do \
+        d="/skeleton/$(dirname "$f")"; mkdir -p "$d"; \
+        case "$f" in \
+          */src/lib.rs) printf '// skeleton\n' > "/skeleton/$f" ;; \
+          *)            printf 'fn main() {}\n' > "/skeleton/$f" ;; \
+        esac; \
+    done; \
+    find /skeleton -exec touch -t 202001010000.00 {} +
 
-FROM chef AS planner
+FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS build
 ARG PACKAGE=deploy-agent
-COPY . .
-RUN if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
-        printf '{"standalone":true}\n' > recipe.json; \
-    else \
-        cargo chef prepare --recipe-path recipe.json; \
-    fi
-
-FROM chef AS build
-ARG PACKAGE
-ARG BIN
-COPY --from=planner /src/recipe.json recipe.json
+ARG BIN=${PACKAGE}
+WORKDIR /src
+COPY --from=planner /skeleton .
 RUN --mount=type=secret,id=cacert,required=false \
-    if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
-    && if ! grep -q '"standalone":true' recipe.json; then \
-        cargo chef cook --release --locked -p "$PACKAGE" --recipe-path recipe.json; \
-    fi
+    set -eu; \
+    if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi; \
+    if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
+        if [ ! -f examples/deploy-agent/Cargo.lock ] && [ -f Cargo.lock ]; then cp Cargo.lock examples/deploy-agent/Cargo.lock; fi; \
+        cargo build --release --locked --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN"; \
+        target_dir=examples/deploy-agent/target/release; \
+    else \
+        cargo build --release --locked -p "$PACKAGE" --bin "$BIN"; \
+        target_dir=target/release; \
+    fi; \
+    find . -name 'Cargo.toml' ! -path './target/*' ! -path '*/target/*' -exec awk ' \
+        /^\[/ { sec = $0; next }; \
+        (sec ~ /^\[(package|lib)\]/ || sec ~ /^\[\[bin\]\]/) && /^name[[:space:]]*=[[:space:]]*"/ { \
+            split($0, a, "\""); print a[2] \
+        } \
+    ' {} + | sort -u | while IFS= read -r pkg; do \
+        u=$(printf '%s' "$pkg" | tr '-' '_'); \
+        rm -rf "$target_dir/.fingerprint/${pkg}-"* "$target_dir/.fingerprint/${u}-"* \
+               "$target_dir/build/${pkg}-"* "$target_dir/build/${u}-"* \
+               "$target_dir/deps/lib${u}-"* "$target_dir/deps/${u}-"* \
+               "$target_dir/${pkg}" "$target_dir/${pkg}.d"; \
+    done; \
+    rm -rf "$target_dir/${BIN}" "$target_dir/${BIN}.d"
 COPY . .
 RUN --mount=type=secret,id=cacert,required=false \
-    if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi \
-    && if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
-        if [ ! -f examples/deploy-agent/Cargo.lock ] && [ -f Cargo.lock ]; then cp Cargo.lock examples/deploy-agent/Cargo.lock; fi \
-        && cargo build --release --locked --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN" \
-        && cp "examples/deploy-agent/target/release/$BIN" /src/agent; \
+    set -eu; \
+    if [ -s /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi; \
+    find . -type f -name '*.rs' ! -path './target/*' ! -path '*/target/*' -exec touch {} +; \
+    if [ "$PACKAGE" = "deploy-agent" ] && [ -f examples/deploy-agent/Cargo.toml ] && grep -q '^\[workspace\]' examples/deploy-agent/Cargo.toml; then \
+        if [ ! -f examples/deploy-agent/Cargo.lock ] && [ -f Cargo.lock ]; then cp Cargo.lock examples/deploy-agent/Cargo.lock; fi; \
+        cargo build --release --locked --manifest-path examples/deploy-agent/Cargo.toml --bin "$BIN"; \
+        cp "examples/deploy-agent/target/release/$BIN" /src/agent; \
     else \
-        cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \
-        && cp "target/release/$BIN" /src/agent; \
+        cargo build --release --locked -p "$PACKAGE" --bin "$BIN"; \
+        cp "target/release/$BIN" /src/agent; \
     fi
 
 # Debian slim rather than scratch, and rather than distroless for a reason that
@@ -94,7 +127,7 @@ FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d
 # The CA store, taken from the digest-pinned build image rather than from an
 # `apt-get install` against the day's Debian index, which made this layer
 # differ from one build to the next though both bases are pinned (audit A19).
-COPY --from=chef /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 # Unprivileged: nothing here needs root, and a container that runs as root is
 # refused outright by many cluster admission policies.
