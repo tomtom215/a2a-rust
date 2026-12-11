@@ -64,7 +64,7 @@ impl fmt::Debug for AdminGrpcClient {
                 "allow_plaintext_credentials",
                 &self.allow_plaintext_credentials,
             )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

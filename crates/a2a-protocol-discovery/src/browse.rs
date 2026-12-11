@@ -103,7 +103,7 @@ impl Drop for Browser {
 /// Caps overflowing deadline durations safely without panicking on `Instant`
 /// addition (`AUD-P1-28`).
 fn deadline_from_now(window: Duration) -> tokio::time::Instant {
-    const MAX_WINDOW: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
+    const MAX_WINDOW: Duration = Duration::from_hours(10 * 365 * 24);
     let now = tokio::time::Instant::now();
     now.checked_add(window)
         .or_else(|| now.checked_add(MAX_WINDOW))

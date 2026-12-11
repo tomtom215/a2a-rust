@@ -202,7 +202,7 @@ impl WatchState {
                 let new_seq = self.alloc_seq();
                 if let Some(w) = self.watched.get_mut(&key) {
                     w.seq = new_seq;
-                    let next_due = now + w.every;
+                    let next_due = crate::deadline::tokio_after(now, w.every);
                     due_tasks.push((key.clone(), Arc::clone(&w.turn)));
                     self.heap.push(Reverse(WheelSlot {
                         due: next_due,
@@ -225,7 +225,7 @@ impl WatchState {
                             Some((task, Arc::clone(&w.turn)))
                         })
                         .collect();
-                    let next_due = now + every;
+                    let next_due = crate::deadline::tokio_after(now, every);
                     due_groups.push((gkey.clone(), members));
                     self.heap.push(Reverse(WheelSlot {
                         due: next_due,

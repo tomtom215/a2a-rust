@@ -216,7 +216,7 @@ async fn standalone_websocket_rejects_unauthenticated_upgrades_without_consuming
     use a2a_protocol_server::BearerTokenAuthInterceptor;
 
     let handler = RequestHandlerBuilder::new(Done)
-        .with_agent_card(card())
+        .without_agent_card()
         .with_interceptor(BearerTokenAuthInterceptor::new(["valid-token"]))
         .build()
         .expect("handler");
@@ -224,9 +224,13 @@ async fn standalone_websocket_rejects_unauthenticated_upgrades_without_consuming
         .await
         .expect("serve");
     let addr = listener.local_addr().expect("serve");
+    use a2a_protocol_server::serve::ServeConfig;
     tokio::spawn(
-        Arc::new(WebSocketDispatcher::new(Arc::new(handler)).with_max_connections(1))
-            .serve_with_shutdown(listener, std::future::pending()),
+        Arc::new(
+            WebSocketDispatcher::new(Arc::new(handler))
+                .with_serve_config(ServeConfig::new().with_max_connections(1)),
+        )
+        .serve_with_shutdown(listener, std::future::pending()),
     );
     let url = format!("ws://{addr}/");
 
@@ -433,11 +437,8 @@ mod tls {
     async fn https_websocket_upgrades_reject_http_same_host_cswsh() {
         use a2a_protocol_server::dispatch::CombinedDispatcher;
         use a2a_protocol_server::serve::Server;
-        use a2a_protocol_server::tls::server_config_from_pem;
 
         let certs = certs();
-        let tls_cfg = server_config_from_pem(certs.cert_pem.as_bytes(), certs.key_pem.as_bytes())
-            .expect("tls cfg");
         let handler = Arc::new(
             RequestHandlerBuilder::new(Done)
                 .with_agent_card(card())
@@ -447,7 +448,8 @@ mod tls {
         let server = Server::bind("127.0.0.1:0")
             .await
             .expect("bind")
-            .with_tls(tls_cfg);
+            .with_tls_pem(certs.cert_pem.as_bytes(), certs.key_pem.as_bytes())
+            .expect("tls pem");
         let addr = server.local_addr().expect("addr");
         let combined = CombinedDispatcher::new(Arc::clone(&handler))
             .with_websocket(WebSocketDispatcher::new(handler));

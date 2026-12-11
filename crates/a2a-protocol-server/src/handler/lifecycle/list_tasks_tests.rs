@@ -349,8 +349,6 @@ async fn list_tasks_error_path_records_metrics() {
 
 #[tokio::test]
 async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
-    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
-
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .build()
@@ -365,8 +363,8 @@ async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_p
             .on_list_tasks(params, None)
             .await
             .expect("empty store must not panic on inverted BTreeMap bounds");
-        assert!(resp.tasks.is_empty());
-        assert!(resp.next_page_token.is_empty());
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
         assert_eq!(resp.total_size, 0);
     }
 
@@ -383,32 +381,59 @@ async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_p
             .on_list_tasks(params, None)
             .await
             .expect("non-empty store must not panic on inverted BTreeMap bounds");
-        assert!(resp.tasks.is_empty());
-        assert!(resp.next_page_token.is_empty());
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
         assert_eq!(resp.total_size, 1);
     }
+}
 
-    // TenantAwareInMemoryTaskStore with an existing tenant partition.
-    let tenant_store = TenantAwareInMemoryTaskStore::new();
+#[tokio::test]
+async fn tenant_list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
+    use crate::store::TaskStore as _;
+    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
+
+    let mut recent = make_task_with_history("t-recent-2026", 1);
+    recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
+
+    let tenant_store = std::sync::Arc::new(TenantAwareInMemoryTaskStore::new());
     let tenant_handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(tenant_store)
+        .with_task_store_arc(
+            std::sync::Arc::clone(&tenant_store) as std::sync::Arc<dyn crate::store::TaskStore>
+        )
+        .with_tenant_resolver(crate::tenant_resolver::HeaderTenantResolver::new(
+            "x-tenant-id",
+        ))
         .build()
         .unwrap();
     TenantContext::scope("acme", async {
-        tenant_handler.task_store.save(&recent).await.unwrap();
+        tenant_store.save(&recent).await.unwrap();
         for token in ["0:0", "-1:0", "1767225600000:0"] {
             let mut params = ListTasksParams::new();
             params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
             params.page_token = Some(token.to_owned());
-            let resp = tenant_handler
-                .on_list_tasks(params, None)
+            let direct = tenant_store
+                .list(&params)
                 .await
-                .expect("tenant store must not panic on inverted BTreeMap bounds");
-            assert!(resp.tasks.is_empty());
-            assert!(resp.next_page_token.is_empty());
-            assert_eq!(resp.total_size, 1);
+                .expect("tenant store list must not panic on inverted BTreeMap bounds");
+            assert_eq!(direct.tasks, []);
+            assert_eq!(direct.next_page_token, "");
+            assert_eq!(direct.total_size, 1);
         }
     })
     .await;
+    let mut headers = std::collections::HashMap::new();
+    headers.insert("x-tenant-id".to_owned(), "acme".to_owned());
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = tenant_handler
+            .on_list_tasks(params, Some(&headers))
+            .await
+            .expect("tenant handler must not panic on inverted BTreeMap bounds");
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
+        assert_eq!(resp.total_size, 1);
+    }
 }

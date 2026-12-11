@@ -276,13 +276,21 @@ async fn websocket_propagates_per_frame_trace_context_without_leaking_between_fr
         assert!(reply.contains("\"result\""), "{reply}");
     }
 
+    // First call is `WebSocketUpgrade` admission (`extract_upgrade_headers`
+    // stashes outer trace headers under internal keys so they cannot leak),
+    // followed by the three JSON-RPC frames whose trace contexts are strictly
+    // per-frame and never leak from upgrade or prior frames.
     let seen = call_traces.lock().unwrap().clone();
-    assert_eq!(seen.len(), 3);
-    assert_eq!(seen[0].as_ref().expect("f1").trace_id(), TRACE_A);
-    assert_eq!(seen[0].as_ref().expect("f1").tracestate(), Some("ws=a"));
-    assert_eq!(seen[1].as_ref().expect("f2").trace_id(), TRACE_B);
-    assert_eq!(seen[1].as_ref().expect("f2").tracestate(), None);
-    assert_eq!(seen[2], None, "frame without _meta must not inherit trace");
+    assert_eq!(seen.len(), 4);
+    assert_eq!(
+        seen[0], None,
+        "upgrade admission must not inherit raw traceparent"
+    );
+    assert_eq!(seen[1].as_ref().expect("f1").trace_id(), TRACE_A);
+    assert_eq!(seen[1].as_ref().expect("f1").tracestate(), Some("ws=a"));
+    assert_eq!(seen[2].as_ref().expect("f2").trace_id(), TRACE_B);
+    assert_eq!(seen[2].as_ref().expect("f2").tracestate(), None);
+    assert_eq!(seen[3], None, "frame without _meta must not inherit trace");
 
     let exec_seen = exec_traces.lock().unwrap().clone();
     assert_eq!(exec_seen.len(), 1);

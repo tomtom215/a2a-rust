@@ -205,11 +205,16 @@ const fn is_loopback_addr(addr: &IpAddr) -> bool {
 }
 
 const fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    // Reject Alibaba Cloud IMDS (`100.100.100.200`) in addition to RFC 3927
+    // link-local IMDS (`169.254.0.0/16`), unspecified, multicast, broadcast.
+    let is_alibaba_imds = o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200;
     v4.is_unspecified()
-        || v4.octets()[0] == 0
+        || o[0] == 0
         || v4.is_link_local()
         || v4.is_multicast()
         || v4.is_broadcast()
+        || is_alibaba_imds
 }
 
 const fn is_lan_ipv4(v4: Ipv4Addr) -> bool {
@@ -228,8 +233,12 @@ const fn is_usable_addr(addr: &IpAddr, allow_public: bool) -> bool {
             if v6.is_unspecified() || v6.is_unicast_link_local() || v6.is_multicast() {
                 return false;
             }
-            // Reject deprecated IPv4-compatible IPv6 (`::a.b.c.d`) except `::1`.
             let s = v6.segments();
+            // Reject AWS EC2 IPv6 IMDS (`fd00:ec2::254`, inside ULA `fc00::/7`).
+            if matches!(s, [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]) {
+                return false;
+            }
+            // Reject deprecated IPv4-compatible IPv6 (`::a.b.c.d`) except `::1`.
             if !v6.is_loopback()
                 && s[0] == 0
                 && s[1] == 0
@@ -310,6 +319,8 @@ mod tests {
             vec![
                 "169.254.169.254".parse().unwrap(),
                 "::ffff:169.254.169.254".parse().unwrap(),
+                "100.100.100.200".parse().unwrap(),
+                "fd00:ec2::254".parse().unwrap(),
                 "0.0.0.0".parse().unwrap(),
                 "::".parse().unwrap(),
                 "224.0.0.251".parse().unwrap(),
@@ -337,8 +348,8 @@ mod tests {
 
         let mut zero_port = agent(vec!["10.0.0.7".parse().unwrap()], Scheme::Http);
         zero_port.port = 0;
-        assert!(zero_port.card_urls().is_empty());
-        assert!(zero_port.card_urls_allowing_public().is_empty());
+        assert_eq!(zero_port.card_urls(), Vec::<String>::new());
+        assert_eq!(zero_port.card_urls_allowing_public(), Vec::<String>::new());
 
         for bad_path in [
             "relative.json",
@@ -382,6 +393,7 @@ mod tests {
             while let Ok((stream, _)) = listener.accept().await {
                 held.push(stream);
             }
+            held
         });
         let a = DiscoveredAgent {
             instance: "slow".into(),

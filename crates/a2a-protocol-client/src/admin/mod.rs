@@ -95,7 +95,7 @@ impl fmt::Debug for AdminClient {
                 "allow_plaintext_credentials",
                 &self.allow_plaintext_credentials,
             )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

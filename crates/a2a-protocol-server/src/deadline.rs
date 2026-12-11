@@ -16,7 +16,7 @@ const MAX_DEADLINE_OFFSET: Duration = Duration::from_hours(365 * 24);
 /// Returns `now + delay` on `std::time::Instant`, clamping to a safe future
 /// instant instead of panicking on overflow.
 #[must_use]
-pub(crate) fn std_after(now: std::time::Instant, delay: Duration) -> std::time::Instant {
+pub fn std_after(now: std::time::Instant, delay: Duration) -> std::time::Instant {
     now.checked_add(delay)
         .or_else(|| now.checked_add(MAX_DEADLINE_OFFSET))
         .or_else(|| now.checked_add(Duration::from_hours(1)))
@@ -25,14 +25,14 @@ pub(crate) fn std_after(now: std::time::Instant, delay: Duration) -> std::time::
 
 /// Returns `std::time::Instant::now() + delay` without panicking.
 #[must_use]
-pub(crate) fn std_from_now(delay: Duration) -> std::time::Instant {
+pub fn std_from_now(delay: Duration) -> std::time::Instant {
     std_after(std::time::Instant::now(), delay)
 }
 
 /// Returns `now + delay` on `tokio::time::Instant`, clamping to a safe future
 /// instant instead of panicking on overflow.
 #[must_use]
-pub(crate) fn tokio_after(now: tokio::time::Instant, delay: Duration) -> tokio::time::Instant {
+pub fn tokio_after(now: tokio::time::Instant, delay: Duration) -> tokio::time::Instant {
     now.checked_add(delay)
         .or_else(|| now.checked_add(MAX_DEADLINE_OFFSET))
         .or_else(|| now.checked_add(Duration::from_hours(1)))
@@ -41,7 +41,7 @@ pub(crate) fn tokio_after(now: tokio::time::Instant, delay: Duration) -> tokio::
 
 /// Returns `tokio::time::Instant::now() + delay` without panicking.
 #[must_use]
-pub(crate) fn tokio_from_now(delay: Duration) -> tokio::time::Instant {
+pub fn tokio_from_now(delay: Duration) -> tokio::time::Instant {
     tokio_after(tokio::time::Instant::now(), delay)
 }
 

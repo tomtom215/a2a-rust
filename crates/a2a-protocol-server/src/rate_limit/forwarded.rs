@@ -86,7 +86,7 @@ fn for_parameter(element: &str) -> Option<String> {
 /// Walked by bytes: the separator, the quote and the backslash are ASCII, and
 /// no byte of a multi-byte UTF-8 character is, so every cut is at a character
 /// boundary and the part after a separator starts one byte on.
-pub(crate) fn split_unquoted(s: &str, separator: u8) -> Option<Vec<&str>> {
+pub fn split_unquoted(s: &str, separator: u8) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
@@ -144,7 +144,7 @@ pub(crate) fn split_unquoted(s: &str, separator: u8) -> Option<Vec<&str>> {
 ///
 /// Fails closed (`None`) on unclosed quotes, unescaped quotes, or a trailing
 /// backslash escape.
-pub(crate) fn unquote_strict(value: &str) -> Option<String> {
+pub fn unquote_strict(value: &str) -> Option<String> {
     let Some(rest) = value.strip_prefix('"') else {
         return (!value.contains('"')).then(|| value.to_owned());
     };

@@ -220,9 +220,9 @@ async fn last_event_id_u64_max_does_not_panic_subscribe() {
     headers.insert("last-event-id".to_owned(), u64::MAX.to_string());
 
     let mut reader = handler
-        .on_resubscribe(TaskIdParams::new(id.clone()), Some(&headers))
+        .on_subscribe_to_task(TaskIdParams::new(id.0.clone()), Some(&headers))
         .await
-        .expect("resubscribe with Last-Event-ID: u64::MAX must not fail or panic");
+        .expect("subscribe with Last-Event-ID: u64::MAX must not fail or panic");
     let first = tokio::time::timeout(Duration::from_secs(2), reader.read())
         .await
         .expect("must yield snapshot")

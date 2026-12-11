@@ -2030,7 +2030,7 @@ mod tests {
         );
     }
 
-    /// Regression test for `AUD-P1-28`: a remote OAuth2 endpoint returning
+    /// Regression test for `AUD-P1-28`: a remote `OAuth2` endpoint returning
     /// `"expires_in": 18446744073709551615` (`u64::MAX`), or operator-supplied
     /// `Duration::MAX` request timeout / failure backoff, must never panic on
     /// `Instant + Duration` overflow.

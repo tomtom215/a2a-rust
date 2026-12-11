@@ -358,7 +358,12 @@ async fn dual_version_websocket_dispatcher_threads_protocol_version() {
         .insert("a2a-version", "2.0".parse().unwrap());
     assert!(tokio_tungstenite::connect_async(bad_req).await.is_err());
 
-    assert_eq!(*call_v.lock().unwrap(), vec![ProtocolVersion::V1_1]);
+    // Interceptors see V1_1 on both upgrade admission (`WebSocketUpgrade`,
+    // `AUD-P1-36`) and the RPC frame (`SendMessage`); the executor sees it once.
+    assert_eq!(
+        *call_v.lock().unwrap(),
+        vec![ProtocolVersion::V1_1, ProtocolVersion::V1_1]
+    );
     assert_eq!(*exec_v.lock().unwrap(), vec![ProtocolVersion::V1_1]);
 }
 

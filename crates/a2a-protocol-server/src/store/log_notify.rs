@@ -329,7 +329,7 @@ impl ShardSession {
                 self.idle_since[idx] = None;
                 if stagger_resync {
                     let delay = Duration::from_millis(stagger_offset_ms(shard, seed));
-                    self.schedule_resync(shard, now + delay);
+                    self.schedule_resync(shard, crate::deadline::tokio_after(now, delay));
                 } else {
                     self.pending_resync[idx] = None;
                     wakers.resync_shard(shard);
@@ -352,7 +352,7 @@ impl ShardSession {
         for shard in 0..64u8 {
             if (self.listening & (1u64 << shard)) != 0 {
                 let delay = Duration::from_millis(stagger_offset_ms(shard, seed));
-                self.schedule_resync(shard, now + delay);
+                self.schedule_resync(shard, crate::deadline::tokio_after(now, delay));
             }
         }
     }
@@ -360,7 +360,7 @@ impl ShardSession {
     fn next_deadline(&self) -> Option<Instant> {
         let mut earliest = self.pending_resync.iter().flatten().copied().min();
         for at in self.idle_since.iter().flatten() {
-            let due = *at + self.unlisten_grace;
+            let due = crate::deadline::tokio_after(*at, self.unlisten_grace);
             earliest = Some(earliest.map_or(due, |cur| cur.min(due)));
         }
         earliest

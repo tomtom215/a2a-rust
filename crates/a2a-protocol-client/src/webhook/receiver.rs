@@ -87,7 +87,7 @@ impl fmt::Debug for State {
             .field("registrations", &self.by_token.len())
             .field("max_registrations", &self.max_registrations)
             .field("dedup_enabled", &self.dedup.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -329,23 +329,26 @@ impl WebhookReceiver {
             return Err(WebhookRejection::TaskMismatch);
         }
 
-        let dedup_key = if let Some(delivery_id) = token::delivery_id(headers) {
-            token::digest(&[
-                b"delivery-id",
-                task_id.as_bytes(),
-                config_id.as_deref().unwrap_or_default().as_bytes(),
-                &[u8::from(config_id.is_some())],
-                delivery_id.as_bytes(),
-            ])
-        } else {
-            token::digest(&[
-                b"body",
-                task_id.as_bytes(),
-                config_id.as_deref().unwrap_or_default().as_bytes(),
-                &[u8::from(config_id.is_some())],
-                body,
-            ])
-        };
+        let dedup_key = token::delivery_id(headers).map_or_else(
+            || {
+                token::digest(&[
+                    b"body",
+                    task_id.as_bytes(),
+                    config_id.as_deref().unwrap_or_default().as_bytes(),
+                    &[u8::from(config_id.is_some())],
+                    body,
+                ])
+            },
+            |delivery_id| {
+                token::digest(&[
+                    b"delivery-id",
+                    task_id.as_bytes(),
+                    config_id.as_deref().unwrap_or_default().as_bytes(),
+                    &[u8::from(config_id.is_some())],
+                    delivery_id.as_bytes(),
+                ])
+            },
+        );
         let duplicate = self
             .lock()
             .dedup

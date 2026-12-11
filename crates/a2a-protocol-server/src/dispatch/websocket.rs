@@ -690,9 +690,9 @@ impl WebSocketDispatcher {
         certificate: Option<crate::PeerCertificate>,
         closing: &tokio_util::sync::CancellationToken,
     ) -> Result<(), WsError> {
-        let admitted: Arc<
-            std::sync::Mutex<Option<(hyper::upgrade::OnUpgrade, HashMap<String, String>)>>,
-        > = Arc::new(std::sync::Mutex::new(None));
+        type AdmittedUpgrade = Option<(hyper::upgrade::OnUpgrade, HashMap<String, String>)>;
+        let admitted: Arc<std::sync::Mutex<AdmittedUpgrade>> =
+            Arc::new(std::sync::Mutex::new(None));
         let admitted_slot = Arc::clone(&admitted);
         let handler = Arc::clone(&self.handler);
         let origins = self.origins.clone();
