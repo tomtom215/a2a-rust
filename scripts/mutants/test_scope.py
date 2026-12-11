@@ -429,6 +429,19 @@ def check_rules(root: Path, tmp: Path, failures: list[str]) -> None:
         ("an integration test through a re-export", {f"{C}/tests/lane.rs":
                                                      "use a2a_protocol_server::Lane;\n#[test]\nfn t() {}\n"},
          f"{C}/tests/lane.rs", "whole_file", [f"{C}/src/push.rs"]),
+        ("a consolidated tests/<suite>/main.rs harness mod addition",
+         {f"{C}/tests/suite/main.rs": "mod a;\n", f"{C}/tests/suite/a.rs": "use a2a_protocol_server::seal;\n"},
+         f"{C}/tests/suite/main.rs", "whole_file", [f"{C}/src/seal.rs"]),
+        ("a submodule under tests/<suite>/main.rs using super::*",
+         {f"{C}/tests/suite/main.rs": "mod helper;\nuse a2a_protocol_server::seal;\n",
+          f"{C}/tests/suite/helper.rs": "pub fn h() {}\n"},
+         f"{C}/tests/suite/helper.rs", "whole_file", [f"{C}/src/seal.rs"]),
+        ("a shared tests/support helper included via #[path]",
+         {f"{C}/tests/suite/main.rs": '#[path = "../support/h.rs"]\nmod h;\nmod a;\n',
+          f"{C}/tests/suite/a.rs": "use a2a_protocol_server::seal;\n", f"{C}/tests/support/h.rs": "pub fn f() {}\n"},
+         f"{C}/tests/support/h.rs", "whole_file", [f"{C}/src/seal.rs"]),
+        ("an unwired integration test file still fails closed",
+         {f"{C}/tests/orphan/unused.rs": "pub fn f() {}\n"}, f"{C}/tests/orphan/unused.rs", "unexamined", []),
         ("a lockfile bump of a dependency the source names", {"Cargo.lock": BASE_FILES["Cargo.lock"].replace(
             '"1.0.1"', '"1.0.2"')}, "Cargo.lock serde", "whole_file", [f"{C}/src/seal.rs"]),
         ("a lockfile bump of a dependency nothing names", {"Cargo.lock": BASE_FILES["Cargo.lock"].replace(

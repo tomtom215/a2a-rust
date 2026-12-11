@@ -470,7 +470,7 @@ def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> 
     or another one; `tamper` names a file changed after sealing."""
     tools = root / "scripts" / "mutants"
     tools.mkdir(parents=True, exist_ok=True)
-    for name in ("manifest.py", "impact.py", "incremental.py", "allowance.py"):
+    for name in ("manifest.py", "impact.py", "integration.py", "incremental.py", "allowance.py"):
         (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     plan = root / "plan"

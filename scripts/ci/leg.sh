@@ -35,8 +35,10 @@ fi
 
 root=$(git rev-parse --show-toplevel)
 # Export CARGO_TARGET_DIR so standalone `--manifest-path` legs (such as
-# `examples/deploy-agent/Cargo.toml`) reuse compiled workspace dependencies and
-# write their JUnit report to `$CARGO_TARGET_DIR/nextest/$profile/junit.xml`.
+# `examples/deploy-agent/Cargo.toml`) reuse compiled workspace dependencies.
+# Nextest resolves its store (`target/nextest/<profile>/junit.xml`) relative
+# to the standalone manifest's workspace root rather than `$CARGO_TARGET_DIR`,
+# so `junit` below follows `--manifest-path` when given.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 profile=default
 manifest=""
