@@ -70,11 +70,12 @@ pub(super) async fn encode_encrypted_line(
 ) -> A2aResult<Vec<u8>> {
     // Seal dead-letter `reason` inside the AEAD ciphertext too so error strings
     // that may embed database keys or PII never touch disk in plaintext.
-    let raw = match reason {
-        Some(reason) => serde_json::to_vec(&SealedDeadLetter { record, reason }),
-        None => serde_json::to_vec(record),
-    }
-    .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?;
+    let raw = reason
+        .map_or_else(
+            || serde_json::to_vec(record),
+            |reason| serde_json::to_vec(&SealedDeadLetter { record, reason }),
+        )
+        .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?;
     let plain = Zeroizing::new(raw);
     let ciphertext = cipher.seal(plain.to_vec(), WAL_AAD).await?;
     let sealed = STANDARD.encode(ciphertext);

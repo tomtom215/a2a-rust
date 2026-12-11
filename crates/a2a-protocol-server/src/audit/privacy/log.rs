@@ -294,8 +294,9 @@ impl AuditLog {
     /// lock itself, for the tests.
     #[cfg(test)]
     pub(in crate::audit) async fn drop_unreferenced_keys(&self, chain: &str) -> A2aResult<u64> {
-        let _guard = self.lock_chain(chain).await;
-        self.drop_unreferenced_keys_locked(chain).await
+        let base = logical_base(chain);
+        let _guard = self.lock_chain(base).await;
+        self.drop_unreferenced_keys_locked(base).await
     }
 
     async fn scan_stream_sids(

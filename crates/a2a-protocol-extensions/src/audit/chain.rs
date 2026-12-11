@@ -211,6 +211,31 @@ fn check_records(
     None
 }
 
+/// When `records` is empty, any non-Merkle checkpoint (including `"anchor"`,
+/// since retention never deletes the newest record) proves records existed.
+fn check_empty_chain_checkpoints(
+    expected_chain: Option<&str>,
+    checkpoints: &[Checkpoint],
+    report: &mut ChainReport,
+) -> Option<ChainFailure> {
+    let matching = checkpoints.iter().find(|c| {
+        c.kind != "merkle" && expected_chain.is_none_or(|expected| c.chain == expected)
+    })?;
+    if report.chain.is_empty() {
+        report.chain.clone_from(&matching.chain);
+    }
+    if matching.seq == 0 {
+        return Some(failure(0, "checkpoint seq must be at least 1"));
+    }
+    Some(failure(
+        matching.seq,
+        format!(
+            "chain {:?} has no records but a {:?} checkpoint vouches for seq {}: the chain was removed",
+            matching.chain, matching.kind, matching.seq
+        ),
+    ))
+}
+
 /// Rules 5–6: every checkpoint against the record it vouches for.
 fn check_checkpoints(
     expected_chain: Option<&str>,
@@ -220,27 +245,7 @@ fn check_checkpoints(
     report: &mut ChainReport,
 ) -> Option<ChainFailure> {
     if records.is_empty() {
-        // Any non-Merkle checkpoint (including `"anchor"`, since purge never
-        // deletes the newest record) proves records existed on this chain.
-        let matching = checkpoints.iter().find(|c| {
-            c.kind != "merkle" && expected_chain.is_none_or(|expected| c.chain == expected)
-        });
-        if let Some(c) = matching {
-            if report.chain.is_empty() {
-                report.chain.clone_from(&c.chain);
-            }
-            if c.seq == 0 {
-                return Some(failure(0, "checkpoint seq must be at least 1"));
-            }
-            return Some(failure(
-                c.seq,
-                format!(
-                    "chain {:?} has no records but a {:?} checkpoint vouches for seq {}: the chain was removed",
-                    c.chain, c.kind, c.seq
-                ),
-            ));
-        }
-        return None;
+        return check_empty_chain_checkpoints(expected_chain, checkpoints, report);
     }
 
     let (first, last) = report.range.unwrap_or((1, 0));

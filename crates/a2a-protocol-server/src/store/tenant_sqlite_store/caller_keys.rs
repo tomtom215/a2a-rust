@@ -95,15 +95,18 @@ async fn migrate_one_partition(
             .execute(&mut **tx)
             .await?
             .rows_affected();
-    sqlx::query("INSERT OR IGNORE INTO a2a_caller_partitions (partition) VALUES (?1)")
-        .bind(new)
-        .execute(&mut **tx)
-        .await?;
+    let moved = tasks + events + messages + keys;
+    if moved > 0 {
+        sqlx::query("INSERT OR IGNORE INTO a2a_caller_partitions (partition) VALUES (?1)")
+            .bind(new)
+            .execute(&mut **tx)
+            .await?;
+    }
     sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = ?1")
         .bind(old)
         .execute(&mut **tx)
         .await?;
-    Ok(tasks + events + messages + keys)
+    Ok(moved)
 }
 
 impl TenantAwareSqliteTaskStore {
@@ -158,8 +161,11 @@ impl TenantAwareSqliteTaskStore {
             let Some(new) = moved_partition(&old, &map) else {
                 continue;
             };
-            done.rows += migrate_one_partition(&mut tx, &old, &new).await?;
-            done.partitions += 1;
+            let moved = migrate_one_partition(&mut tx, &old, &new).await?;
+            if moved > 0 {
+                done.rows += moved;
+                done.partitions += 1;
+            }
         }
         tx.commit().await?;
         Ok(done)
@@ -187,6 +193,7 @@ impl TenantAwareSqliteTaskStore {
                 continue;
             }
             // Side tables first: their foreign keys name the task.
+            let mut partition_rows = 0u64;
             for table in [
                 "tenant_task_events",
                 "a2a_tenant_task_messages",
@@ -194,7 +201,7 @@ impl TenantAwareSqliteTaskStore {
                 "tenant_idempotency_keys",
             ] {
                 // `table` is one of the four static table-name literals above.
-                done.rows += sqlx::query(sqlx::AssertSqlSafe(format!(
+                partition_rows += sqlx::query(sqlx::AssertSqlSafe(format!(
                     "DELETE FROM {table} WHERE tenant_id = ?1"
                 )))
                 .bind(&partition)
@@ -206,7 +213,10 @@ impl TenantAwareSqliteTaskStore {
                 .bind(&partition)
                 .execute(&mut *tx)
                 .await?;
-            done.partitions += 1;
+            if partition_rows > 0 {
+                done.rows += partition_rows;
+                done.partitions += 1;
+            }
         }
         tx.commit().await?;
         crate::sqlite_pool::checkpoint_truncate(&mut conn).await;

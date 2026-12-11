@@ -34,7 +34,7 @@ pub struct StreamSummary {
 impl StreamSummary {
     /// Constructs a stream verification summary.
     #[must_use]
-    pub fn new(
+    pub const fn new(
         report: ChainReport,
         head: Option<StreamHead>,
         captured_hashes: HashMap<u64, String>,

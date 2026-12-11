@@ -45,14 +45,13 @@ pub(super) const SCHEMA: [&str; 6] = [
     )",
 ];
 
-pub(super) const BACKFILL_CHAINS_SQL: &str = "INSERT INTO a2a_audit_chains (chain)
+pub(super) const BACKFILL_CHAINS_SQL: &str = "INSERT OR IGNORE INTO a2a_audit_chains (chain)
      SELECT chain FROM a2a_audit_records
      UNION
-     SELECT chain FROM a2a_audit_checkpoints
-     ON CONFLICT (chain) DO NOTHING";
+     SELECT chain FROM a2a_audit_checkpoints";
 
 pub(super) const REGISTER_CHAIN_SQL: &str =
-    "INSERT INTO a2a_audit_chains (chain) VALUES (?1) ON CONFLICT (chain) DO NOTHING";
+    "INSERT OR IGNORE INTO a2a_audit_chains (chain) VALUES (?1)";
 
 pub(super) const PRUNE_EMPTY_CHAIN_SQL: &str = "DELETE FROM a2a_audit_chains
      WHERE chain = ?1

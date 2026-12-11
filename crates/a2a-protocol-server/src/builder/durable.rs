@@ -360,6 +360,7 @@ impl RequestHandlerBuilder {
             "the task and push-config stores need not partition by tenant",
             "callers in one tenant reach each other's tasks",
         ];
+        #[cfg_attr(not(feature = "audit"), allow(unused_mut))]
         let mut out: Vec<(&'static str, &'static str)> = HATCHES
             .iter()
             .zip(given)

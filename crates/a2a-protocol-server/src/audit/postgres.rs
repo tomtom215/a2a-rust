@@ -66,7 +66,12 @@ impl PostgresAuditStore {
         // Under the crate's schema lock, so replicas starting together on an
         // empty database do not race on `CREATE TABLE IF NOT EXISTS`.
         crate::store::pg_schema::apply(&pool, &SCHEMA).await?;
-        sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
+        let has_chains: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_chains)")
+            .fetch_one(&pool)
+            .await?;
+        if !has_chains {
+            sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
+        }
         Ok(Self { pool })
     }
 }

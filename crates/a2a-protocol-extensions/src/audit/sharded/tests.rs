@@ -8,7 +8,7 @@
 //! Tests for sharded audit streams, Merkle root hashing, and leaf-manifest verification.
 
 use super::*;
-use crate::audit::{CheckpointSigner, SigningAlg, kind};
+use crate::audit::{CheckpointSigner, SigningAlg, kind, verify_checkpoint};
 
 fn test_signer() -> CheckpointSigner {
     let rng = ring::rand::SystemRandom::new();

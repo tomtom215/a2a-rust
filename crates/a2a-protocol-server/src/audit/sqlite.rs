@@ -53,7 +53,12 @@ impl SqliteAuditStore {
         for ddl in SCHEMA {
             sqlx::query(ddl).execute(&pool).await?;
         }
-        sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
+        let has_chains: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_chains)")
+            .fetch_one(&pool)
+            .await?;
+        if !has_chains {
+            sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
+        }
         Ok(Self { pool })
     }
 }

@@ -205,10 +205,10 @@ async fn controller_exports_and_erases_all_in_memory_stores() {
     assert_eq!(report.claim_and_steering_rows, 2);
 
     let after = controller.export_caller(alice).await.unwrap();
-    assert!(after.tasks.is_empty());
+    assert_eq!(after.tasks.len(), 0);
     assert!(after.push_configs.is_empty());
     assert!(after.push_outbox.is_empty());
-    assert!(after.delegations.is_empty());
+    assert_eq!(after.delegations.len(), 0);
     assert!(!claims.holds("tok-alice"));
     assert!(claims.holds("tok-bob"), "other caller unaffected");
     assert_eq!(controller.export_caller(bob).await.unwrap().tasks.len(), 1);
@@ -312,7 +312,6 @@ async fn sqlite_erase_caller_purges_all_stores_dlq_and_zeroes_disk_bytes() {
 #[tokio::test]
 async fn halt_scope_caller_blocks_only_targeted_caller_across_tenants() {
     use crate::{BearerTokenAuthInterceptor, HaltScope, RequestHandlerBuilder, agent_executor};
-    use a2a_protocol_types::params::MessageSendParams;
     use std::collections::HashMap;
 
     struct Echo;
@@ -333,26 +332,42 @@ async fn halt_scope_caller_blocks_only_targeted_caller_across_tenants() {
 
     let alice_hdrs = HashMap::from([("authorization".into(), "Bearer tok-alice".into())]);
     let bob_hdrs = HashMap::from([("authorization".into(), "Bearer tok-bob".into())]);
-    let send = |id: &str, hdrs: &HashMap<String, String>| {
-        handler.on_send_message(
-            MessageSendParams::new(Message::user_text(id, "hi")),
-            false,
-            Some(hdrs),
-        )
-    };
 
     assert!(matches!(
-        send("m1", &alice_hdrs).await,
+        send_halted_test_message(&handler, "m1", &alice_hdrs).await,
         Err(crate::ServerError::Halted(_))
     ));
-    assert!(send("m2", &bob_hdrs).await.is_ok());
+    assert!(
+        send_halted_test_message(&handler, "m2", &bob_hdrs)
+            .await
+            .is_ok()
+    );
     assert!(
         handler
             .resume(HaltScope::caller("bearer:alice"), "ops")
             .await
             .unwrap()
     );
-    assert!(send("m3", &alice_hdrs).await.is_ok());
+    assert!(
+        send_halted_test_message(&handler, "m3", &alice_hdrs)
+            .await
+            .is_ok()
+    );
+}
+
+async fn send_halted_test_message(
+    handler: &crate::RequestHandler,
+    id: &str,
+    hdrs: &std::collections::HashMap<String, String>,
+) -> crate::ServerResult<crate::SendMessageResult> {
+    use a2a_protocol_types::params::MessageSendParams;
+    handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text(id, "hi")),
+            false,
+            Some(hdrs),
+        )
+        .await
 }
 
 #[cfg(all(feature = "sqlite", feature = "encryption"))]
@@ -402,7 +417,7 @@ async fn sqlite_dead_letter_list_replay_and_purge() {
     let seq = dlq[0].seq;
 
     assert!(reader.replay_dead_letter(seq).await.unwrap());
-    assert!(reader.list_dead_letter(10).await.unwrap().is_empty());
+    assert_eq!(reader.list_dead_letter(10).await.unwrap().len(), 0);
 
     let _ = reader
         .claim("worker-1", 10, Duration::from_secs(30))
@@ -410,7 +425,7 @@ async fn sqlite_dead_letter_list_replay_and_purge() {
         .unwrap();
     assert_eq!(reader.list_dead_letter(10).await.unwrap().len(), 1);
     assert!(reader.purge_dead_letter(seq).await.unwrap());
-    assert!(reader.list_dead_letter(10).await.unwrap().is_empty());
+    assert_eq!(reader.list_dead_letter(10).await.unwrap().len(), 0);
     assert_eq!(reader.pending().await.unwrap(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

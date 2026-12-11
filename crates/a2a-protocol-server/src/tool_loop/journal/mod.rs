@@ -411,7 +411,7 @@ pub trait StepJournal: Send + Sync + 'static {
     fn erase<'a>(&'a self, principal: &'a str, tenant: Option<&'a str>) -> JournalFuture<'a, u64>;
 
     /// Deletes every run belonging to `caller` across all tenants (GDPR Art.
-    /// 17; `AUD-P0-06`). Delegates to [`erase`](Self::erase)`(caller, None)`.
+    /// 17; `AUD-P0-06`). Delegates to [`erase`](Self::erase) with `tenant = None`.
     fn erase_caller<'a>(&'a self, caller: &'a str) -> JournalFuture<'a, u64> {
         self.erase(caller, None)
     }

@@ -191,7 +191,7 @@ async fn read_only_failover_and_disk_full_preserve_every_spooled_record() {
 
 /// AUD-P0-04: Unix WAL files are created with `0o600`, `fail_on_corruption`
 /// preserves corrupt bytes on disk without overwriting, and oversized WAL
-/// recovery fails bounded instead of OOMing.
+/// recovery fails bounded instead of running out of memory.
 #[tokio::test]
 async fn wal_enforces_0600_permissions_fail_on_corruption_and_bounded_recovery() {
     let path = temp_wal("perm-corrupt");
@@ -423,7 +423,7 @@ async fn streaming_export_each_and_verify_handle_multi_page_chain() {
     let total = log
         .export_each("big", |page| {
             pages += 1;
-            assert!(!page.is_empty());
+            assert_ne!(page.len(), 0);
             Ok(())
         })
         .await

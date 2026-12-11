@@ -373,18 +373,17 @@ impl TenantAwareInMemoryTaskStore {
         &self,
         caller: &str,
     ) -> Vec<crate::store::caller_keys::ExportedTask> {
-        let matched: Vec<(String, Arc<InMemoryTaskStore>)> = {
+        let mut matched: Vec<(String, Arc<InMemoryTaskStore>)> = {
             let stores = self.stores.read().await;
-            let mut items: Vec<_> = stores
+            stores
                 .iter()
                 .filter_map(|(p, s)| {
                     crate::store::caller_keys::partition_tenant(p, caller)
                         .map(|t| (t.to_owned(), Arc::clone(s)))
                 })
-                .collect();
-            items.sort_by(|a, b| a.0.cmp(&b.0));
-            items
+                .collect()
         };
+        matched.sort_by(|a, b| a.0.cmp(&b.0));
         let mut out = Vec::new();
         for (tenant, store) in matched {
             for task in store.all_tasks().await {

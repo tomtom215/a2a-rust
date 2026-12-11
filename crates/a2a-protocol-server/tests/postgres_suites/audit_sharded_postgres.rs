@@ -182,3 +182,96 @@ async fn postgres_audit_disjoint_locks_no_deadlock_and_sharded_hold_blocks_purge
             .is_intact()
     );
 }
+
+#[cfg(feature = "encryption")]
+fn pg_test_privacy() -> a2a_protocol_server::audit::AuditPrivacy {
+    use a2a_protocol_server::audit::{AuditPrivacy, HMAC_KEY_LEN};
+    use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher};
+
+    let cipher = Arc::new(Aes256GcmCipher::new("pg-k1", [19u8; AES_256_KEY_LEN]).expect("cipher"));
+    AuditPrivacy::new(cipher, "pg-h1", [23u8; HMAC_KEY_LEN]).expect("privacy")
+}
+
+#[cfg(feature = "encryption")]
+fn pg_sharded_privacy_log(
+    store: &Arc<dyn AuditStore>,
+    pkcs8: &[u8],
+    replica: Option<&str>,
+) -> AuditLog {
+    let base = AuditLog::new(Arc::clone(store)).with_signer(signer_from(pkcs8), 0);
+    let base = match replica {
+        Some(id) => base.with_replica_id(id).expect("replica"),
+        None => base,
+    };
+    base.with_privacy(pg_test_privacy()).expect("privacy")
+}
+
+/// AUD-P0-02: Live PostgreSQL sharded `AuditPrivacy` key sharing, per-shard
+/// watermark GC (`delete_key_unless_named_across`), legal-hold refusal, and
+/// cross-shard GDPR `erase_subject`.
+#[cfg(feature = "encryption")]
+#[tokio::test]
+#[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
+async fn postgres_sharded_privacy_gc_and_erase_subject() {
+    use std::time::Duration;
+
+    use a2a_protocol_extensions::audit::Actor;
+    use a2a_protocol_server::audit::AuditRetention;
+
+    let url = std::env::var("A2A_TEST_POSTGRES_URL")
+        .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
+    let store: Arc<dyn AuditStore> =
+        Arc::new(PostgresAuditStore::new(&url).await.expect("pg audit store"));
+    let tenant = format!("pg-priv-{}", uuid::Uuid::new_v4());
+    let pkcs8 = test_signer_bytes();
+
+    let r1 = pg_sharded_privacy_log(&store, &pkcs8, Some("pod-a"));
+    let r2 = pg_sharded_privacy_log(&store, &pkcs8, Some("pod-b"));
+    let admin = pg_sharded_privacy_log(&store, &pkcs8, None);
+
+    let mut rec1 = AuditRecord::new(&tenant, kind::CALL);
+    rec1.actor = Some(Actor::new("alice-pg", Some("caller".to_owned())));
+    let s1 = r1.append(rec1).await.expect("append r1");
+    let mut rec2 = AuditRecord::new(&tenant, kind::CALL);
+    rec2.actor = Some(Actor::new("alice-pg", Some("caller".to_owned())));
+    let s2 = r2.append(rec2).await.expect("append r2");
+    let _ = r1
+        .append(AuditRecord::new(&tenant, kind::CALL))
+        .await
+        .expect("append r1 second");
+
+    let ret = AuditRetention::allowing_shorter_than_six_months(Duration::from_secs(1));
+    let _ = admin
+        .purge(ret, i64::MAX / 2)
+        .await
+        .expect("purge runs PG delete_key_unless_named_across");
+    let revealed = admin.reveal(&s2).await.expect("reveal s2");
+    assert_eq!(revealed.record.actor.expect("actor").subject, "alice-pg");
+
+    admin
+        .place_hold(&tenant, "litigation", "counsel")
+        .await
+        .expect("hold");
+    assert!(
+        admin
+            .erase_subject(&tenant, "alice-pg", "dpo")
+            .await
+            .is_err()
+    );
+    assert!(admin.release_hold(&tenant, "counsel").await.expect("rel"));
+
+    let erased = admin
+        .erase_subject(&tenant, "alice-pg", "dpo")
+        .await
+        .expect("erase");
+    assert_eq!(erased.sids.len(), 1);
+    assert_eq!(admin.reveal(&s1).await.expect("rev1").erased, vec!["actor"]);
+    assert_eq!(admin.reveal(&s2).await.expect("rev2").erased, vec!["actor"]);
+    assert!(
+        admin
+            .verify_logical(&tenant)
+            .await
+            .expect("verify")
+            .is_intact()
+    );
+}

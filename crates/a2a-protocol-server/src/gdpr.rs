@@ -32,7 +32,7 @@ use crate::push::{PushConfigStore, PushOutbox};
 use crate::store::caller_keys::{CallerErasure, ExportedPushConfig, ExportedTask};
 use crate::store::{LeaseStore, TaskStore, TurnClaimStore};
 #[cfg(feature = "tool-loop")]
-use crate::tool_loop::journal::{RunSummary, StepJournal};
+use crate::tool_loop::{RunSummary, StepJournal};
 
 /// Per-store counts removed by [`CallerDataController::erase_caller`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

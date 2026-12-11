@@ -17,9 +17,11 @@ pub(super) const MAX_DEAD_LETTER: usize = 1_024;
 /// Default maximum concurrent detached `append_required` write tasks.
 pub(super) const DEFAULT_MAX_IN_FLIGHT_WRITES: usize = 256;
 
-/// A spooled audit record moved to the dead-letter buffer (and companion WAL
-/// `.deadletter.ndjson` file when a disk WAL is attached) because the store
-/// permanently refused it while continuing to answer reads (`AUD-P0-05`).
+/// A spooled audit record moved to the dead-letter buffer (`AUD-P0-05`).
+///
+/// Also written to the companion WAL `.deadletter.ndjson` file when a disk WAL
+/// is attached, after the store permanently refused the record while
+/// continuing to answer reads.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct DeadLetterOutcome {
@@ -45,6 +47,26 @@ pub(super) enum AuditErrorClass {
     PermanentOrUnknown,
 }
 
+const INFRA_SIGNALS: [&str; 17] = [
+    "25006",
+    "read-only",
+    "read only",
+    "readonly",
+    "cannot execute insert",
+    "cannot execute update",
+    "53100",
+    "disk full",
+    "no space left",
+    "sqlite_full",
+    "database or disk is full",
+    "57p03",
+    "53400",
+    "pool timed out",
+    "connection refused",
+    "connection reset",
+    "broken pipe",
+];
+
 /// Classifies an audit store error for spool retry vs. dead-letter handling.
 #[must_use]
 pub(super) fn classify_audit_error(err: &A2aError) -> AuditErrorClass {
@@ -52,25 +74,6 @@ pub(super) fn classify_audit_error(err: &A2aError) -> AuditErrorClass {
         return AuditErrorClass::TransientInfra;
     }
     let msg = err.message.to_ascii_lowercase();
-    const INFRA_SIGNALS: [&str; 17] = [
-        "25006",
-        "read-only",
-        "read only",
-        "readonly",
-        "cannot execute insert",
-        "cannot execute update",
-        "53100",
-        "disk full",
-        "no space left",
-        "sqlite_full",
-        "database or disk is full",
-        "57p03",
-        "53400",
-        "pool timed out",
-        "connection refused",
-        "connection reset",
-        "broken pipe",
-    ];
     if INFRA_SIGNALS.iter().any(|needle| msg.contains(needle)) {
         AuditErrorClass::TransientInfra
     } else {

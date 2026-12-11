@@ -234,7 +234,7 @@ async fn run_sharded_hold_test(store: Arc<dyn AuditStore>) {
         .purge(retention, future_ms)
         .await
         .expect("purge after release");
-    assert!(!purged.purged.is_empty());
+    assert_ne!(purged.purged.len(), 0);
     assert!(
         admin
             .verify_logical("acme")
@@ -298,6 +298,18 @@ async fn seed_sharded_privacy_records(
 }
 
 #[cfg(feature = "encryption")]
+async fn subject_of(admin: &AuditLog, rec: &AuditRecord) -> String {
+    admin
+        .reveal(rec)
+        .await
+        .expect("reveal")
+        .record
+        .actor
+        .expect("actor")
+        .subject
+}
+
+#[cfg(feature = "encryption")]
 async fn run_sharded_privacy_test(store: Arc<dyn AuditStore>) {
     let (signer, pkcs8) = test_signer("priv-k1");
     let (s1, s2) = seed_sharded_privacy_records(&store, &pkcs8).await;
@@ -306,24 +318,14 @@ async fn run_sharded_privacy_test(store: Arc<dyn AuditStore>) {
         .with_privacy(test_privacy())
         .expect("privacy admin");
 
-    let subject_of = |rec: &AuditRecord| async {
-        admin
-            .reveal(rec)
-            .await
-            .expect("reveal")
-            .record
-            .actor
-            .expect("actor")
-            .subject
-    };
-    assert_eq!(subject_of(&s1).await, "alice");
-    assert_eq!(subject_of(&s2).await, "alice");
+    assert_eq!(subject_of(&admin, &s1).await, "alice");
+    assert_eq!(subject_of(&admin, &s2).await, "alice");
 
     // Purging shard 1 MUST NOT drop alice's shared key while pod-2 still references it.
     let shard1 = replica_chain("acme", "pod-1").expect("c1");
     store.delete_through(&shard1, 1).await.expect("del s1");
     assert_eq!(admin.drop_unreferenced_keys("acme").await.expect("gc"), 0);
-    assert_eq!(subject_of(&s2).await, "alice");
+    assert_eq!(subject_of(&admin, &s2).await, "alice");
 
     // Legal hold on "acme" blocks erase_subject across shards.
     admin
@@ -400,11 +402,12 @@ async fn sharded_unresolved_calls_reconciles_each_replica_stream_verbatim() {
     let shard2 = replica_chain("acme", "pod-2").expect("c2");
     assert!(closed.iter().any(|r| r.chain == shard1));
     assert!(closed.iter().any(|r| r.chain == shard2));
-    assert!(
+    assert_eq!(
         admin
             .unresolved_calls("acme", 0, Duration::ZERO)
             .await
             .expect("second check")
-            .is_empty()
+            .len(),
+        0
     );
 }

@@ -451,6 +451,7 @@ impl LeaseStore for InMemoryLeaseStore {
             let gone = leases_before
                 .saturating_sub(state.leases.len())
                 .saturating_add(groups_before.saturating_sub(state.groups.len()));
+            drop(state);
             u64::try_from(gone).unwrap_or(u64::MAX)
         };
         Box::pin(async move { Ok(removed) })

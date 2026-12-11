@@ -116,62 +116,80 @@ pub(super) const fn u64_of(seq: i64) -> u64 {
     seq as u64
 }
 
-pub(super) async fn put_checkpoint(pool: &PgPool, checkpoint: &Checkpoint) -> A2aResult<()> {
-    let encoded = json(checkpoint)?;
-    if checkpoint.kind == MERKLE_CHECKPOINT_KIND {
-        let done = sqlx::query(
+async fn put_merkle_checkpoint(
+    pool: &PgPool,
+    checkpoint: &Checkpoint,
+    encoded: &str,
+) -> A2aResult<()> {
+    let done = crate::store::pg_retry::checked(
+        sqlx::query(
             "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
              ON CONFLICT (chain, seq, kind) DO NOTHING",
         )
         .bind(&checkpoint.chain)
         .bind(i64_of(checkpoint.seq))
         .bind(&checkpoint.kind)
-        .bind(&encoded)
-        .execute(pool)
-        .await
-        .map_err(|e| db(&e))?;
-        if done.rows_affected() == 0 {
-            let existing: Option<String> = sqlx::query_scalar(
+        .bind(encoded)
+        .execute(pool),
+    )
+    .await
+    .map_err(|e| db(&e))?;
+    if done.rows_affected() == 0 {
+        let existing: Option<String> = crate::store::pg_retry::checked(
+            sqlx::query_scalar(
                 "SELECT checkpoint FROM a2a_audit_checkpoints WHERE chain = $1 AND seq = $2 AND kind = $3",
             )
             .bind(&checkpoint.chain)
             .bind(i64_of(checkpoint.seq))
             .bind(&checkpoint.kind)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| db(&e))?;
-            if let Some(raw) = existing {
-                let prev: Checkpoint = parse(&raw)?;
-                if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
-                    return Err(A2aError::invalid_params(format!(
-                        "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
-                        checkpoint.chain, checkpoint.seq
-                    )));
-                }
-            }
-        }
-        sqlx::query(REGISTER_CHAIN_SQL)
-            .bind(&checkpoint.chain)
-            .execute(pool)
-            .await
-            .map_err(|e| db(&e))?;
-        return Ok(());
-    }
-    sqlx::query(
-        "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
-    )
-    .bind(&checkpoint.chain)
-    .bind(i64_of(checkpoint.seq))
-    .bind(&checkpoint.kind)
-    .bind(&encoded)
-    .execute(pool)
-    .await
-    .map_err(|e| db(&e))?;
-    sqlx::query(REGISTER_CHAIN_SQL)
-        .bind(&checkpoint.chain)
-        .execute(pool)
+            .fetch_optional(pool),
+        )
         .await
         .map_err(|e| db(&e))?;
+        if let Some(raw) = existing {
+            let prev: Checkpoint = parse(&raw)?;
+            if prev.hash != checkpoint.hash || prev.leaves != checkpoint.leaves {
+                return Err(A2aError::invalid_params(format!(
+                    "conflicting merkle checkpoint already exists for chain {:?} at seq {}",
+                    checkpoint.chain, checkpoint.seq
+                )));
+            }
+        }
+    }
+    crate::store::pg_retry::checked(
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&checkpoint.chain)
+            .execute(pool),
+    )
+    .await
+    .map_err(|e| db(&e))?;
+    Ok(())
+}
+
+pub(super) async fn put_checkpoint(pool: &PgPool, checkpoint: &Checkpoint) -> A2aResult<()> {
+    let encoded = json(checkpoint)?;
+    if checkpoint.kind == MERKLE_CHECKPOINT_KIND {
+        return put_merkle_checkpoint(pool, checkpoint, &encoded).await;
+    }
+    crate::store::pg_retry::checked(
+        sqlx::query(
+            "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
+        )
+        .bind(&checkpoint.chain)
+        .bind(i64_of(checkpoint.seq))
+        .bind(&checkpoint.kind)
+        .bind(&encoded)
+        .execute(pool),
+    )
+    .await
+    .map_err(|e| db(&e))?;
+    crate::store::pg_retry::checked(
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&checkpoint.chain)
+            .execute(pool),
+    )
+    .await
+    .map_err(|e| db(&e))?;
     Ok(())
 }
