@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use a2a_protocol_extensions::audit::{
-    AuditRecord, ChainReport, Checkpoint, CheckpointSigner, TrustedKey, verify_chain_for,
+    AuditRecord, ChainReport, ChainVerifier, Checkpoint, CheckpointSigner, TrustedKey,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -423,40 +423,68 @@ impl AuditLog {
         self.sign_checkpoint("checkpoint", &chain, seq, &hash).await
     }
 
+    /// Streams every record of `chain`, one page at a time, to `on_page` in
+    /// ascending `seq` order without buffering the entire chain in memory;
+    /// returns the total number of records yielded (`AUD-P0-04`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store fails or `on_page` returns an error.
+    pub async fn export_each(
+        &self,
+        chain: &str,
+        mut on_page: impl FnMut(Vec<AuditRecord>) -> A2aResult<()>,
+    ) -> A2aResult<u64> {
+        let mut total = 0u64;
+        let mut after = 0;
+        loop {
+            let page = self.store.read(chain, after, READ_PAGE).await?;
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+            total = total.saturating_add(page.len() as u64);
+            on_page(page)?;
+        }
+        Ok(total)
+    }
+
     /// Every record of `chain`, in order.
+    ///
+    /// For multi-million-record chains, prefer [`export_each`](Self::export_each)
+    /// to avoid buffering the entire chain in RAM.
     ///
     /// # Errors
     ///
     /// Returns an error when the store fails.
     pub async fn export(&self, chain: &str) -> A2aResult<Vec<AuditRecord>> {
         let mut out = Vec::new();
-        let mut after = 0;
-        // Until a page comes back empty: one read more than stopping at a
-        // short page, and no length arithmetic to get wrong.
-        loop {
-            let page = self.store.read(chain, after, READ_PAGE).await?;
-            let Some(last) = page.last() else { break };
-            after = last.seq;
+        self.export_each(chain, |page| {
             out.extend(page);
-        }
+            Ok(())
+        })
+        .await?;
         Ok(out)
     }
 
-    /// Reads `chain` and its checkpoints back from the store and verifies them
-    /// against this log's signing key and retired keys.
+    /// Reads `chain` and its checkpoints back from the store page-by-page and
+    /// verifies them in constant `O(#checkpoints)` memory against this log's
+    /// signing key and retired keys.
     ///
     /// # Errors
     ///
     /// Returns an error when the store fails; a broken chain is reported in
     /// [`ChainReport::failure`], not as an error.
     pub async fn verify(&self, chain: &str) -> A2aResult<ChainReport> {
-        let records = self.export(chain).await?;
         let checkpoints = self.store.checkpoints(chain).await?;
-        Ok(verify_chain_for(
-            chain,
-            &records,
-            &checkpoints,
-            &self.trusted_keys(),
-        ))
+        let mut verifier = ChainVerifier::new(Some(chain), checkpoints, self.trusted_keys());
+        let mut after = 0;
+        loop {
+            let page = self.store.read(chain, after, READ_PAGE).await?;
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+            for record in &page {
+                verifier.push(record);
+            }
+        }
+        Ok(verifier.finish())
     }
 }

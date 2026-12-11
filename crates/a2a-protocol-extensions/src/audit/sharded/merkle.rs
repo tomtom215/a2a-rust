@@ -9,22 +9,224 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{MERKLE_CHECKPOINT_KIND, StreamHead, belongs_to_logical_chain, merkle_root};
+use super::{
+    LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead, belongs_to_logical_chain, merkle_root,
+};
+use crate::audit::chain::ChainReport;
 use crate::audit::checkpoint::{Checkpoint, TrustedKey, verify_checkpoint};
 use crate::audit::record::AuditRecord;
 
-fn set_failure(failure: &mut Option<String>, msg: String) {
-    if failure.is_none() {
-        *failure = Some(msg);
+/// Constant-memory verification summary of one physical stream, produced by
+/// streaming records through [`ChainVerifier`](crate::audit::ChainVerifier).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct StreamSummary {
+    /// Per-stream verification report.
+    pub report: ChainReport,
+    /// Head of the stream, if it contained at least one record.
+    pub head: Option<StreamHead>,
+    /// Record hashes captured for sequence numbers referenced by Merkle leaves.
+    pub captured_hashes: HashMap<u64, String>,
+    /// Checkpoints belonging to this stream (including retention anchors).
+    pub checkpoints: Vec<Checkpoint>,
+}
+
+impl StreamSummary {
+    /// Constructs a stream verification summary.
+    #[must_use]
+    pub fn new(
+        report: ChainReport,
+        head: Option<StreamHead>,
+        captured_hashes: HashMap<u64, String>,
+        checkpoints: Vec<Checkpoint>,
+    ) -> Self {
+        Self {
+            report,
+            head,
+            captured_hashes,
+            checkpoints,
+        }
     }
 }
 
-fn verify_merkle_leaves(
+/// Verifies a logical tenant chain from constant-memory per-stream
+/// [`StreamSummary`] entries plus all signed Merkle checkpoints covering them.
+#[must_use]
+pub fn verify_logical_summaries(
+    base_chain: &str,
+    summaries: &[StreamSummary],
+    merkle_checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+) -> LogicalChainReport {
+    let mut reports = Vec::with_capacity(summaries.len());
+    let mut total_records = 0usize;
+    let mut heads = Vec::with_capacity(summaries.len());
+    let mut seen_chains = HashSet::with_capacity(summaries.len());
+    let mut summary_map: HashMap<&str, &StreamSummary> = HashMap::with_capacity(summaries.len());
+    let mut failure = None;
+
+    for s in summaries {
+        total_records += s.report.records;
+        if failure.is_none() {
+            if s.report.records == 0 {
+                if let Some(cp) = s
+                    .checkpoints
+                    .iter()
+                    .find(|c| c.kind != MERKLE_CHECKPOINT_KIND)
+                {
+                    failure = Some(format!(
+                        "stream {:?} is empty but {:?} checkpoint vouches for seq {}",
+                        cp.chain, cp.kind, cp.seq
+                    ));
+                }
+            } else if !seen_chains.insert(s.report.chain.clone()) {
+                failure = Some(format!(
+                    "duplicate stream {:?} in logical chain",
+                    s.report.chain
+                ));
+            } else if !belongs_to_logical_chain(&s.report.chain, base_chain) {
+                failure = Some(format!(
+                    "stream {:?} does not belong to logical chain {base_chain:?}",
+                    s.report.chain
+                ));
+            } else if let Some(err) = &s.report.failure {
+                failure = Some(format!(
+                    "stream {:?} failed at seq {}: {}",
+                    s.report.chain, err.seq, err.reason
+                ));
+            }
+        }
+        if let Some(head) = &s.head {
+            heads.push(head.clone());
+            summary_map.insert(head.chain.as_str(), s);
+        }
+        reports.push(s.report.clone());
+    }
+    reports.sort_by(|a, b| a.chain.cmp(&b.chain));
+
+    let merkle_checkpoints_verified = verify_merkle_list_summaries(
+        base_chain,
+        &summary_map,
+        &heads,
+        merkle_checkpoints,
+        keys,
+        &mut failure,
+    );
+
+    LogicalChainReport {
+        base_chain: base_chain.to_owned(),
+        streams: reports,
+        total_records,
+        merkle_checkpoints_verified,
+        failure,
+    }
+}
+
+fn verify_merkle_leaves_from_summaries(
     base_chain: &str,
     cp: &Checkpoint,
-    stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
+    summary_map: &HashMap<&str, &StreamSummary>,
     keys: &[TrustedKey],
 ) -> Result<(), String> {
+    validate_leaf_manifest_header(base_chain, cp)?;
+    for leaf in &cp.leaves {
+        let Some(s) = summary_map.get(leaf.chain.as_str()) else {
+            return Err(format!(
+                "merkle checkpoint at seq {} references missing stream {:?} (expected seq {})",
+                cp.seq, leaf.chain, leaf.seq
+            ));
+        };
+        let Some((first_seq, last_seq)) = s.report.range else {
+            return Err(format!(
+                "merkle checkpoint at seq {} references empty stream {:?} (expected seq {})",
+                cp.seq, leaf.chain, leaf.seq
+            ));
+        };
+        if leaf.seq > last_seq {
+            return Err(format!(
+                "stream {:?} ends at seq {last_seq} but merkle checkpoint at seq {} vouches for seq {}",
+                leaf.chain, cp.seq, leaf.seq
+            ));
+        }
+        if leaf.seq >= first_seq {
+            let Some(hash) = s.captured_hashes.get(&leaf.seq) else {
+                return Err(format!(
+                    "stream {:?} is missing seq {} vouched for by merkle checkpoint at seq {}",
+                    leaf.chain, leaf.seq, cp.seq
+                ));
+            };
+            if hash != &leaf.hash {
+                return Err(format!(
+                    "stream {:?} seq {} hash diverges from merkle checkpoint at seq {}",
+                    leaf.chain, leaf.seq, cp.seq
+                ));
+            }
+        } else {
+            verify_anchor_for_leaf(cp.seq, first_seq, leaf, &s.checkpoints, keys)?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_merkle_list_summaries(
+    base_chain: &str,
+    summary_map: &HashMap<&str, &StreamSummary>,
+    heads: &[StreamHead],
+    merkle_checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+    failure: &mut Option<String>,
+) -> usize {
+    let mut verified = 0usize;
+    let head_seq_sum = heads.iter().map(|h| h.seq).fold(0u64, u64::saturating_add);
+    let current_root = merkle_root(heads);
+    let latest_seq = merkle_checkpoints
+        .iter()
+        .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
+        .map(|c| c.seq)
+        .max();
+
+    for cp in merkle_checkpoints
+        .iter()
+        .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
+    {
+        if cp.seq == 0 {
+            set_failure(failure, "merkle checkpoint seq must be at least 1".into());
+            continue;
+        }
+        if cp.seq > head_seq_sum {
+            set_failure(
+                failure,
+                format!(
+                    "merkle checkpoint vouches for {} total records but streams only reach {head_seq_sum}",
+                    cp.seq
+                ),
+            );
+            continue;
+        }
+        if let Err(e) = verify_checkpoint(cp, keys) {
+            set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
+            continue;
+        }
+        if !cp.leaves.is_empty()
+            && let Err(reason) =
+                verify_merkle_leaves_from_summaries(base_chain, cp, summary_map, keys)
+        {
+            set_failure(failure, reason);
+            continue;
+        }
+        if Some(cp.seq) == latest_seq && cp.seq == head_seq_sum && cp.hash != current_root {
+            set_failure(
+                failure,
+                format!("merkle checkpoint root mismatch at seq {}", cp.seq),
+            );
+            continue;
+        }
+        verified += 1;
+    }
+    verified
+}
+
+fn validate_leaf_manifest_header(base_chain: &str, cp: &Checkpoint) -> Result<(), String> {
     let mut seen_leaves = HashSet::with_capacity(cp.leaves.len());
     let mut leaf_seq_sum = 0u64;
     for leaf in &cp.leaves {
@@ -60,6 +262,53 @@ fn verify_merkle_leaves(
             cp.seq
         ));
     }
+    Ok(())
+}
+
+fn verify_anchor_for_leaf(
+    cp_seq: u64,
+    first_seq: u64,
+    leaf: &StreamHead,
+    cps: &[Checkpoint],
+    keys: &[TrustedKey],
+) -> Result<(), String> {
+    let anchor = cps
+        .iter()
+        .find(|c| c.kind == "anchor" && c.chain == leaf.chain && c.seq >= leaf.seq);
+    let Some(anchor) = anchor else {
+        return Err(format!(
+            "stream {:?} starts at seq {first_seq} without an anchor covering merkle leaf seq {}",
+            leaf.chain, leaf.seq
+        ));
+    };
+    if verify_checkpoint(anchor, keys).is_err() {
+        return Err(format!(
+            "stream {:?} anchor at seq {} covering merkle leaf {} failed signature verification",
+            leaf.chain, anchor.seq, leaf.seq
+        ));
+    }
+    if anchor.seq == leaf.seq && anchor.hash != leaf.hash {
+        return Err(format!(
+            "stream {:?} anchor at seq {} hash diverges from merkle checkpoint at seq {cp_seq}",
+            leaf.chain, anchor.seq
+        ));
+    }
+    Ok(())
+}
+
+fn set_failure(failure: &mut Option<String>, msg: String) {
+    if failure.is_none() {
+        *failure = Some(msg);
+    }
+}
+
+fn verify_merkle_leaves(
+    base_chain: &str,
+    cp: &Checkpoint,
+    stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
+    keys: &[TrustedKey],
+) -> Result<(), String> {
+    validate_leaf_manifest_header(base_chain, cp)?;
     for leaf in &cp.leaves {
         verify_single_leaf(cp.seq, leaf, stream_map, keys)?;
     }
@@ -110,30 +359,7 @@ fn verify_single_leaf(
         }
         return Ok(());
     }
-    // The record was purged under retention; require a signed anchor covering
-    // `leaf.seq` (matching `leaf.hash` when anchored exactly at `leaf.seq`).
-    let anchor = cps
-        .iter()
-        .find(|c| c.kind == "anchor" && c.chain == leaf.chain && c.seq >= leaf.seq);
-    let Some(anchor) = anchor else {
-        return Err(format!(
-            "stream {:?} starts at seq {} without an anchor covering merkle leaf seq {}",
-            leaf.chain, first.seq, leaf.seq
-        ));
-    };
-    if verify_checkpoint(anchor, keys).is_err() {
-        return Err(format!(
-            "stream {:?} anchor at seq {} covering merkle leaf {} failed signature verification",
-            leaf.chain, anchor.seq, leaf.seq
-        ));
-    }
-    if anchor.seq == leaf.seq && anchor.hash != leaf.hash {
-        return Err(format!(
-            "stream {:?} anchor at seq {} hash diverges from merkle checkpoint at seq {cp_seq}",
-            leaf.chain, anchor.seq
-        ));
-    }
-    Ok(())
+    verify_anchor_for_leaf(cp_seq, first.seq, leaf, cps, keys)
 }
 
 pub(super) fn verify_merkle_list(

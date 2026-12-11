@@ -89,6 +89,8 @@ mod append_next_tests;
 #[cfg(test)]
 mod batch_b_tests;
 #[cfg(test)]
+mod batch_b_wal_tests;
+#[cfg(test)]
 mod chain_lock_tests;
 #[cfg(test)]
 mod executor_detail_tests;
@@ -99,7 +101,7 @@ pub(crate) mod tests;
 
 pub use a2a_protocol_extensions::audit as record;
 pub use log::AuditLog;
-pub use outcomes::UnresolvedCall;
+pub use outcomes::{DeadLetterOutcome, UnresolvedCall};
 #[cfg(feature = "encryption")]
 pub use privacy::{
     AuditPrivacy, Erasure, HMAC_KEY_LEN, KEYED_DIGEST_PREFIX, Revealed, SEALED_PREFIX,

@@ -25,6 +25,7 @@ use super::record::{AuditRecord, digest_bytes};
 
 mod merkle;
 use merkle::verify_merkle_list;
+pub use merkle::{StreamSummary, verify_logical_summaries};
 
 /// Delimiter separating a logical tenant chain from its replica identifier.
 pub const REPLICA_CHAIN_SEPARATOR: &str = "#replica/";

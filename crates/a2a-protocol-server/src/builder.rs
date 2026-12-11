@@ -439,6 +439,9 @@ impl RequestHandlerBuilder {
     #[cfg(feature = "audit")]
     #[must_use]
     pub fn with_audit(mut self, log: Arc<crate::audit::AuditLog>) -> Self {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            log.ensure_retrying_if_pending();
+        }
         self.audit = Some(log);
         self
     }

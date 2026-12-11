@@ -6,30 +6,36 @@
 // and verify. Security hardening and best practices are non-negotiable. — Tom F.
 
 //! Bounded disk write-ahead log (WAL) fallback spool for
-//! [`AuditLog`](super::AuditLog) (`F-021`).
+//! [`AuditLog`](super::AuditLog) (`F-021`, `AUD-P0-04`).
 //!
 //! When the primary [`AuditStore`](super::AuditStore) is unreachable, spooled
-//! records are appended as checksummed NDJSON lines to a bounded local file so
-//! a process restart during a database outage does not lose audit records.
-//! Once the primary store answers again,
-//! [`AuditLog::flush_pending`](super::AuditLog::flush_pending) (and the
-//! background retry task) replays the records and atomically compacts the WAL.
+//! records are appended as checksummed NDJSON lines (optionally AEAD-encrypted
+//! via [`AuditWalSpool::open_encrypted`] under the `encryption` feature) to a
+//! `0o600`-permissioned local file so a process restart during a database
+//! outage does not lose audit records.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+mod codec;
+mod io;
+
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex as StdMutex, PoisonError};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
-use a2a_protocol_extensions::audit::{AuditRecord, digest_bytes};
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use serde::{Deserialize, Serialize};
+
+#[cfg(feature = "encryption")]
+use crate::store::encrypted::ContentCipher;
 
 /// Default maximum number of records retained in the disk WAL spool.
 pub const DEFAULT_WAL_MAX_RECORDS: usize = 10_000;
 
 /// Default maximum disk size of the WAL spool (16 MiB).
 pub const DEFAULT_WAL_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default number of partially drained records before rewriting the WAL file.
+const DEFAULT_COMPACT_AFTER_DRAINED: usize = 32;
 
 /// Configuration for [`AuditWalSpool`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,8 +45,18 @@ pub struct AuditWalConfig {
     pub max_records: usize,
     /// Maximum byte size of the WAL file on disk (must be > 0).
     pub max_bytes: usize,
-    /// Whether to `sync_data()` after every WAL write and compaction.
+    /// Whether to `sync_data()` after every WAL write and compaction (plus
+    /// parent-directory `fsync` after atomic rename on Unix).
     pub fsync: bool,
+    /// When `true`, opening a WAL containing any corrupt or torn line fails
+    /// closed without overwriting the file so forensic tampering evidence is
+    /// preserved on disk. Default: `false` (skip corrupt lines, log
+    /// `trace_error!`, and compact).
+    pub fail_on_corruption: bool,
+    /// Minimum number of drained records before compacting a non-empty WAL
+    /// after a partial drain (full drains to 0 pending always compact
+    /// immediately).
+    pub compact_after_drained: usize,
 }
 
 impl Default for AuditWalConfig {
@@ -49,6 +65,8 @@ impl Default for AuditWalConfig {
             max_records: DEFAULT_WAL_MAX_RECORDS,
             max_bytes: DEFAULT_WAL_MAX_BYTES,
             fsync: true,
+            fail_on_corruption: false,
+            compact_after_drained: DEFAULT_COMPACT_AFTER_DRAINED,
         }
     }
 }
@@ -74,26 +92,41 @@ impl AuditWalConfig {
         self.fsync = fsync;
         self
     }
-}
 
-#[derive(Debug, Serialize, Deserialize)]
-struct WalEnvelope {
-    sha256: String,
-    payload: String,
+    /// Controls whether corrupt or torn WAL lines fail `open` closed without
+    /// modifying the file on disk (preserving forensic evidence).
+    #[must_use]
+    pub const fn with_fail_on_corruption(mut self, fail: bool) -> Self {
+        self.fail_on_corruption = fail;
+        self
+    }
+
+    /// Sets how many partially drained records accumulate before compacting a
+    /// non-empty WAL file.
+    #[must_use]
+    pub const fn with_compact_after_drained(mut self, threshold: usize) -> Self {
+        self.compact_after_drained = if threshold == 0 { 1 } else { threshold };
+        self
+    }
 }
 
 #[derive(Debug, Default)]
 struct WalState {
     records: usize,
     bytes: usize,
+    drained_since_compact: usize,
 }
 
 /// Bounded checksummed NDJSON disk WAL backing [`AuditLog`](super::AuditLog)
-/// when the primary audit sink fails (`F-021`).
+/// when the primary audit sink fails (`F-021`, `AUD-P0-04`).
 pub struct AuditWalSpool {
     path: PathBuf,
+    dead_letter_path: PathBuf,
     config: AuditWalConfig,
+    #[cfg(feature = "encryption")]
+    cipher: Option<Arc<dyn ContentCipher>>,
     io: tokio::sync::Mutex<WalState>,
+    file: Arc<StdMutex<Option<File>>>,
     recovered: StdMutex<Vec<AuditRecord>>,
     corrupt_lines_skipped: AtomicU64,
 }
@@ -102,6 +135,7 @@ impl std::fmt::Debug for AuditWalSpool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AuditWalSpool")
             .field("path", &self.path)
+            .field("encrypted", &self.is_encrypted())
             .field("config", &self.config)
             .field(
                 "corrupt_lines_skipped",
@@ -115,54 +149,138 @@ impl AuditWalSpool {
     /// Opens or creates a bounded WAL spool at `path`, recovering any intact
     /// records written prior to a crash or restart.
     ///
-    /// Torn or checksum-corrupted lines (such as a partial write during a
-    /// crash) are skipped and counted in
-    /// [`corrupt_lines_skipped`](Self::corrupt_lines_skipped); when any corrupt
-    /// line or unterminated tail is detected, the file is atomically compacted
-    /// to contain only the intact records so subsequent appends start cleanly.
+    /// Files are created with `0o600` permissions on Unix. Any corrupt or torn
+    /// line is logged with `trace_error!` and counted in
+    /// [`corrupt_lines_skipped`](Self::corrupt_lines_skipped); when
+    /// [`AuditWalConfig::fail_on_corruption`] is `true`, opening fails closed
+    /// without overwriting the file on disk.
+    ///
+    /// For deployments with [`AuditLog::with_privacy`](super::AuditLog::with_privacy)
+    /// or [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData),
+    /// use [`open_encrypted`](Self::open_encrypted) (feature `encryption`).
     ///
     /// # Errors
     ///
     /// Returns [`A2aError::invalid_params`] if `max_records` or `max_bytes` is
-    /// zero, or [`A2aError::internal`] if the directory or file cannot be read
-    /// or created.
+    /// zero or the WAL exceeds `max_bytes`, or [`A2aError::internal`] on I/O
+    /// or fail-closed corruption errors.
     pub fn open(path: impl Into<PathBuf>, config: AuditWalConfig) -> A2aResult<Self> {
-        if config.max_records == 0 || config.max_bytes == 0 {
-            return Err(A2aError::invalid_params(
-                "audit WAL max_records and max_bytes must be greater than zero",
-            ));
-        }
+        validate_config(&config)?;
         let path = path.into();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)
-                .map_err(|e| A2aError::internal(format!("create audit WAL directory: {e}")))?;
-        }
+        ensure_parent_dir(&path)?;
 
-        let (records, corrupt, bytes, needs_compact) = recover_file(&path)?;
+        let (records, corrupt, bytes, needs_compact) =
+            codec::recover_plain(&path, config.max_bytes)?;
+        handle_corruption(&path, corrupt, config.fail_on_corruption)?;
         let final_bytes = if needs_compact {
-            rewrite_file_sync(&path, &records, config.fsync)?
+            let lines: Vec<Vec<u8>> = records
+                .iter()
+                .map(|r| codec::encode_plain_line(r, None))
+                .collect::<A2aResult<_>>()?;
+            io::rewrite_lines_sync(None, &path, &lines, config.fsync)?
         } else {
             bytes
         };
         let count = records.len();
+        let dead_letter_path = io::default_dead_letter_path(&path);
         Ok(Self {
             path,
+            dead_letter_path,
             config,
+            #[cfg(feature = "encryption")]
+            cipher: None,
             io: tokio::sync::Mutex::new(WalState {
                 records: count,
                 bytes: final_bytes,
+                drained_since_compact: 0,
             }),
+            file: Arc::new(StdMutex::new(None)),
             recovered: StdMutex::new(records),
             corrupt_lines_skipped: AtomicU64::new(corrupt),
         })
+    }
+
+    /// Opens or creates an AEAD-encrypted WAL spool at `path` (`AUD-P0-04`).
+    ///
+    /// Every record frame (and dead-letter frame) is sealed with `cipher`
+    /// under domain context `a2a-audit-wal/v1` before touching disk, so no
+    /// plaintext subject, actor, or reason bytes are ever written to the WAL
+    /// file. Plaintext frames encountered during recovery are rejected as
+    /// corrupt.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if config bounds are invalid, the file exceeds
+    /// `max_bytes`, I/O fails, or `fail_on_corruption` triggers on corrupt or
+    /// unencrypted lines.
+    #[cfg(feature = "encryption")]
+    pub async fn open_encrypted(
+        path: impl Into<PathBuf>,
+        config: AuditWalConfig,
+        cipher: Arc<dyn ContentCipher>,
+    ) -> A2aResult<Self> {
+        validate_config(&config)?;
+        let path = path.into();
+        ensure_parent_dir(&path)?;
+
+        let (records, corrupt, bytes, needs_compact) =
+            codec::recover_encrypted(&path, config.max_bytes, &*cipher).await?;
+        handle_corruption(&path, corrupt, config.fail_on_corruption)?;
+        let final_bytes = if needs_compact {
+            let mut lines = Vec::with_capacity(records.len());
+            for rec in &records {
+                lines.push(codec::encode_encrypted_line(rec, &*cipher, None).await?);
+            }
+            let p = path.clone();
+            let fsync = config.fsync;
+            tokio::task::spawn_blocking(move || io::rewrite_lines_sync(None, &p, &lines, fsync))
+                .await
+                .map_err(|e| A2aError::internal(format!("audit WAL compact task failed: {e}")))??
+        } else {
+            bytes
+        };
+        let count = records.len();
+        let dead_letter_path = io::default_dead_letter_path(&path);
+        Ok(Self {
+            path,
+            dead_letter_path,
+            config,
+            cipher: Some(cipher),
+            io: tokio::sync::Mutex::new(WalState {
+                records: count,
+                bytes: final_bytes,
+                drained_since_compact: 0,
+            }),
+            file: Arc::new(StdMutex::new(None)),
+            recovered: StdMutex::new(records),
+            corrupt_lines_skipped: AtomicU64::new(corrupt),
+        })
+    }
+
+    /// Whether WAL frames on disk are encrypted at rest with a [`ContentCipher`].
+    #[must_use]
+    pub const fn is_encrypted(&self) -> bool {
+        #[cfg(feature = "encryption")]
+        {
+            self.cipher.is_some()
+        }
+        #[cfg(not(feature = "encryption"))]
+        {
+            false
+        }
     }
 
     /// Path to the underlying WAL file on disk.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Path to the companion dead-letter file used for permanently refused
+    /// records (`AUD-P0-05`).
+    #[must_use]
+    pub fn dead_letter_path(&self) -> &Path {
+        &self.dead_letter_path
     }
 
     /// Number of corrupt or torn lines skipped when this WAL was opened.
@@ -190,6 +308,18 @@ impl AuditWalSpool {
         )
     }
 
+    async fn encode_record(
+        &self,
+        record: &AuditRecord,
+        reason: Option<&str>,
+    ) -> A2aResult<Vec<u8>> {
+        #[cfg(feature = "encryption")]
+        if let Some(cipher) = &self.cipher {
+            return codec::encode_encrypted_line(record, &**cipher, reason).await;
+        }
+        codec::encode_plain_line(record, reason)
+    }
+
     /// Persists `record` to the WAL if within configured bounds, then runs
     /// `on_persisted` while still holding the WAL I/O lock so concurrent drains
     /// cannot race compaction against in-memory enqueueing.
@@ -201,7 +331,7 @@ impl AuditWalSpool {
     where
         F: FnOnce() + Send,
     {
-        let line = encode_line(record)?;
+        let line = self.encode_record(record, None).await?;
         let line_len = line.len();
         let mut state = self.io.lock().await;
         if state.records >= self.config.max_records
@@ -211,12 +341,10 @@ impl AuditWalSpool {
         }
         let path = self.path.clone();
         let fsync = self.config.fsync;
-        tokio::task::spawn_blocking(move || append_line_sync(&path, &line, fsync))
+        let handle = Arc::clone(&self.file);
+        tokio::task::spawn_blocking(move || io::append_line_cached(&handle, &path, &line, fsync))
             .await
             .map_err(|e| A2aError::internal(format!("audit WAL append task failed: {e}")))??;
-        // Run the in-memory enqueue callback while still holding `state` so a
-        // concurrent `sync_with` compaction cannot snapshot before the record
-        // is visible in memory.
         on_persisted();
         state.records += 1;
         state.bytes = state.bytes.saturating_add(line_len);
@@ -224,115 +352,91 @@ impl AuditWalSpool {
         Ok(true)
     }
 
-    /// Snapshots remaining in-memory pending records while holding the WAL I/O
-    /// lock and atomically compacts the WAL file to match them.
-    pub(super) async fn sync_with<F>(&self, snapshot: F) -> A2aResult<()>
+    /// Records `drained` entries removed from the pending queue and compacts
+    /// the WAL file once either the queue is empty or `compact_after_drained`
+    /// consumed entries have accumulated.
+    pub(super) async fn sync_after_drain<F>(&self, drained: usize, snapshot: F) -> A2aResult<()>
     where
         F: FnOnce() -> Vec<AuditRecord> + Send,
     {
         let mut state = self.io.lock().await;
         let remaining = snapshot();
+        state.records = remaining.len();
+        state.drained_since_compact = state.drained_since_compact.saturating_add(drained);
+        let should_compact = remaining.is_empty()
+            || state.drained_since_compact >= self.config.compact_after_drained;
+        if !should_compact {
+            return Ok(());
+        }
+        let mut lines = Vec::with_capacity(remaining.len());
+        for rec in &remaining {
+            lines.push(self.encode_record(rec, None).await?);
+        }
         let path = self.path.clone();
         let fsync = self.config.fsync;
-        let count = remaining.len();
-        let bytes =
-            tokio::task::spawn_blocking(move || rewrite_file_sync(&path, &remaining, fsync))
-                .await
-                .map_err(|e| A2aError::internal(format!("audit WAL compact task failed: {e}")))??;
-        state.records = count;
+        let handle = Arc::clone(&self.file);
+        let bytes = tokio::task::spawn_blocking(move || {
+            io::rewrite_lines_sync(Some(&handle), &path, &lines, fsync)
+        })
+        .await
+        .map_err(|e| A2aError::internal(format!("audit WAL compact task failed: {e}")))??;
         state.bytes = bytes;
+        state.drained_since_compact = 0;
         drop(state);
         Ok(())
     }
-}
 
-fn encode_line(record: &AuditRecord) -> A2aResult<Vec<u8>> {
-    let payload = serde_json::to_string(record)
-        .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?;
-    let envelope = WalEnvelope {
-        sha256: digest_bytes(payload.as_bytes()),
-        payload,
-    };
-    let mut line = serde_json::to_vec(&envelope)
-        .map_err(|e| A2aError::internal(format!("serialize WAL envelope: {e}")))?;
-    line.push(b'\n');
-    Ok(line)
-}
-
-fn decode_line(line: &[u8]) -> Option<AuditRecord> {
-    let env: WalEnvelope = serde_json::from_slice(line).ok()?;
-    if digest_bytes(env.payload.as_bytes()) != env.sha256 {
-        return None;
+    /// Persists a permanently refused record into the companion dead-letter
+    /// file (`0o600`, encrypted when this WAL is encrypted) so it is never
+    /// silently lost (`AUD-P0-05`).
+    pub(super) async fn append_dead_letter(
+        &self,
+        record: &AuditRecord,
+        reason: &str,
+    ) -> A2aResult<()> {
+        let line = self.encode_record(record, Some(reason)).await?;
+        let path = self.dead_letter_path.clone();
+        let fsync = self.config.fsync;
+        tokio::task::spawn_blocking(move || io::append_dead_letter_sync(&path, &line, fsync))
+            .await
+            .map_err(|e| A2aError::internal(format!("audit dead-letter task failed: {e}")))?
     }
-    serde_json::from_str(&env.payload).ok()
 }
 
-fn recover_file(path: &Path) -> A2aResult<(Vec<AuditRecord>, u64, usize, bool)> {
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), 0, 0, false));
-        }
-        Err(e) => return Err(A2aError::internal(format!("read audit WAL: {e}"))),
-    };
-    let unterminated = !bytes.is_empty() && !bytes.ends_with(b"\n");
-    let mut records = Vec::new();
-    let mut corrupt = 0u64;
-    for raw in bytes.split(|&b| b == b'\n') {
-        let trimmed = raw.trim_ascii();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(rec) = decode_line(trimmed) {
-            records.push(rec);
-        } else {
-            corrupt += 1;
-        }
-    }
-    Ok((records, corrupt, bytes.len(), corrupt > 0 || unterminated))
-}
-
-fn append_line_sync(path: &Path, line: &[u8], fsync: bool) -> A2aResult<()> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| A2aError::internal(format!("open audit WAL for append: {e}")))?;
-    file.write_all(line)
-        .map_err(|e| A2aError::internal(format!("write audit WAL line: {e}")))?;
-    if fsync {
-        file.sync_data()
-            .map_err(|e| A2aError::internal(format!("fsync audit WAL: {e}")))?;
+fn validate_config(config: &AuditWalConfig) -> A2aResult<()> {
+    if config.max_records == 0 || config.max_bytes == 0 {
+        return Err(A2aError::invalid_params(
+            "audit WAL max_records and max_bytes must be greater than zero",
+        ));
     }
     Ok(())
 }
 
-fn rewrite_file_sync(path: &Path, records: &[AuditRecord], fsync: bool) -> A2aResult<usize> {
-    let mut tmp_name = path.as_os_str().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = PathBuf::from(tmp_name);
+fn ensure_parent_dir(path: &Path) -> A2aResult<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| A2aError::internal(format!("create audit WAL directory: {e}")))?;
+    }
+    Ok(())
+}
 
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&tmp)
-        .map_err(|e| A2aError::internal(format!("open audit WAL temp file: {e}")))?;
-    let mut total = 0usize;
-    for rec in records {
-        let line = encode_line(rec)?;
-        file.write_all(&line)
-            .map_err(|e| A2aError::internal(format!("write audit WAL temp line: {e}")))?;
-        total = total.saturating_add(line.len());
+fn handle_corruption(path: &Path, corrupt: u64, fail_on_corruption: bool) -> A2aResult<()> {
+    if corrupt == 0 {
+        return Ok(());
     }
-    file.flush()
-        .map_err(|e| A2aError::internal(format!("flush audit WAL temp file: {e}")))?;
-    if fsync {
-        file.sync_data()
-            .map_err(|e| A2aError::internal(format!("fsync audit WAL temp file: {e}")))?;
+    trace_error!(
+        path = %path.display(),
+        corrupt_lines = corrupt,
+        fail_on_corruption,
+        "audit: corrupt or torn line(s) detected in disk WAL spool"
+    );
+    if fail_on_corruption {
+        return Err(A2aError::internal(format!(
+            "audit WAL at {} contains {corrupt} corrupt line(s) and fail_on_corruption is enabled",
+            path.display()
+        )));
     }
-    drop(file);
-    fs::rename(&tmp, path)
-        .map_err(|e| A2aError::internal(format!("replace audit WAL file: {e}")))?;
-    Ok(total)
+    Ok(())
 }

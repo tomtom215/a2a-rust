@@ -63,6 +63,12 @@ impl AuditLog {
                 "this audit store keeps no subject keys, so it cannot hold protected records",
             ));
         }
+        if self.wal_is_encrypted() == Some(false) {
+            return Err(A2aError::invalid_params(
+                "cannot enable AuditPrivacy with an unencrypted AuditWalSpool; \
+                 open the WAL with AuditWalSpool::open_encrypted",
+            ));
+        }
         self.privacy = Some(Arc::new(privacy));
         Ok(self)
     }

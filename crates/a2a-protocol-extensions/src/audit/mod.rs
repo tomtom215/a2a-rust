@@ -27,6 +27,7 @@ mod chain;
 mod checkpoint;
 mod record;
 mod sharded;
+mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +41,8 @@ pub use record::{
 };
 pub use sharded::{
     LogicalChainReport, MAX_REPLICA_ID_LEN, MERKLE_CHECKPOINT_KIND, REPLICA_CHAIN_SEPARATOR,
-    StreamHead, belongs_to_logical_chain, merkle_root, parse_replica_chain, replica_chain,
-    resolve_replica_chain, validate_replica_id, verify_logical_chains,
+    StreamHead, StreamSummary, belongs_to_logical_chain, merkle_root, parse_replica_chain,
+    replica_chain, resolve_replica_chain, validate_replica_id, verify_logical_chains,
+    verify_logical_summaries,
 };
+pub use stream::ChainVerifier;
