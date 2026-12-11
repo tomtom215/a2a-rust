@@ -26,11 +26,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use a2a_protocol_extensions::audit::{AuditRecord, kind};
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
+mod reconcile;
+pub use reconcile::UnresolvedCall;
+
 use super::log::AuditLog;
-use super::store::record_millis;
 use super::wal::AuditWalSpool;
 
 /// Records a log holds for a store that is refusing them. A record past it is
@@ -70,20 +72,6 @@ pub(super) struct Outcomes {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A call that was admitted and has no record of how it ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct UnresolvedCall {
-    /// The chain the call belongs to.
-    pub chain: String,
-    /// The position of its `call.started` record.
-    pub started_seq: u64,
-    /// The call's id ([`CallContext::call_id`](crate::CallContext::call_id)).
-    pub call_id: String,
-    /// The method it called.
-    pub method: Option<String>,
 }
 
 fn call_id_of(record: &AuditRecord) -> Option<&str> {
@@ -356,69 +344,6 @@ impl AuditLog {
         }));
     }
 
-    /// The calls of `chain` after position `after` that were admitted at least
-    /// `older_than` ago and have no record of how they ended.
-    ///
-    /// A call is unresolved when its `call.started` record names a call id
-    /// that no `call` or `call.unresolved` record names, and the call is not
-    /// still running in this process or waiting in its spool. A `call.started`
-    /// written before call ids existed names none and is not reported.
-    ///
-    /// **`older_than` must exceed your longest request.** Another replica
-    /// sharing the store may be serving a call this log cannot see, and its
-    /// start looks the same as a dead one's until its outcome arrives.
-    ///
-    /// # Errors
-    ///
-    /// When the store cannot be read.
-    pub async fn unresolved_calls(
-        &self,
-        chain: &str,
-        after: u64,
-        older_than: Duration,
-    ) -> A2aResult<Vec<UnresolvedCall>> {
-        // Snapshotted before the read: a call that ends meanwhile is in the
-        // chain, and one that has not ended is excluded by this.
-        let live = self.live_call_ids();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        let cutoff = i64::try_from(older_than.as_millis()).unwrap_or(i64::MAX);
-        let mut started = Vec::new();
-        let mut ended = HashSet::new();
-        let mut cursor = after;
-        loop {
-            let page = self.store().read(chain, cursor, 1_000).await?;
-            let Some(last) = page.last().map(|r| r.seq) else {
-                break;
-            };
-            cursor = last;
-            for r in page {
-                match (r.kind.as_str(), call_id_of(&r)) {
-                    (kind::CALL | kind::CALL_UNRESOLVED, Some(id)) => {
-                        ended.insert(id.to_owned());
-                    }
-                    (kind::CALL_STARTED, Some(id)) => {
-                        started.push((r.seq, id.to_owned(), r.method.clone(), record_millis(&r)));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(started
-            .into_iter()
-            .filter(|(_, id, _, at)| {
-                !ended.contains(id) && !live.contains(id) && now.saturating_sub(*at) >= cutoff
-            })
-            .map(|(started_seq, call_id, method, _)| UnresolvedCall {
-                chain: chain.to_owned(),
-                started_seq,
-                call_id,
-                method,
-            })
-            .collect())
-    }
-
     pub(super) fn live_call_ids(&self) -> HashSet<String> {
         let mut ids = lock(&self.outcomes.in_flight).clone();
         ids.extend(
@@ -433,44 +358,8 @@ impl AuditLog {
     /// rerouting, used by WAL replay and `reconcile_unresolved` so records
     /// targeting a legacy unsharded chain land on that exact chain even when
     /// replica sharding is active.
-    async fn append_verbatim(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
+    pub(super) async fn append_verbatim(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
         let _guard = self.lock_chain(&record.chain).await;
         self.append_locked(record).await
-    }
-
-    /// Closes every call [`unresolved_calls`](Self::unresolved_calls) finds
-    /// with a `call.unresolved` record, and returns the records it wrote.
-    ///
-    /// Run it at start-up, before serving, and on a schedule: it is how a
-    /// crash that took records with it, or a spool that overflowed, becomes
-    /// visible in the chain, so that an auditor reading it sees "the outcome
-    /// of this call is not known" instead of nothing. It is safe to run twice
-    /// and from several replicas: a call already closed is not closed again,
-    /// and one closed twice at once reads as closed. It does not claim the
-    /// call failed.
-    ///
-    /// # Errors
-    ///
-    /// When the store cannot be read or a record cannot be appended; the ones
-    /// written before that stay written.
-    pub async fn reconcile_unresolved(
-        &self,
-        chain: &str,
-        after: u64,
-        older_than: Duration,
-    ) -> A2aResult<Vec<AuditRecord>> {
-        let mut written = Vec::new();
-        for call in self.unresolved_calls(chain, after, older_than).await? {
-            let mut r = AuditRecord::new(chain, kind::CALL_UNRESOLVED);
-            r.method = call.method;
-            r.detail
-                .insert("callId".to_owned(), call.call_id.clone().into());
-            r.detail
-                .insert("startedSeq".to_owned(), call.started_seq.into());
-            // Append onto `chain` verbatim so reconciling a legacy unsharded
-            // chain from a sharded `AuditLog` closes the call in the same chain.
-            written.push(self.append_verbatim(r).await?);
-        }
-        Ok(written)
     }
 }

@@ -7,7 +7,7 @@ use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;
 
-pub(super) const SCHEMA: [&str; 5] = [
+pub(super) const SCHEMA: [&str; 6] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
         chain   TEXT    NOT NULL,
         seq     INTEGER NOT NULL CHECK (seq > 0),
@@ -39,7 +39,25 @@ pub(super) const SCHEMA: [&str; 5] = [
         PRIMARY KEY (chain, lookup),
         UNIQUE (chain, sid)
     )",
+    // Maintained catalog of active chains so `chains()` stays O(chains).
+    "CREATE TABLE IF NOT EXISTS a2a_audit_chains (
+        chain TEXT PRIMARY KEY
+    )",
 ];
+
+pub(super) const BACKFILL_CHAINS_SQL: &str = "INSERT INTO a2a_audit_chains (chain)
+     SELECT chain FROM a2a_audit_records
+     UNION
+     SELECT chain FROM a2a_audit_checkpoints
+     ON CONFLICT (chain) DO NOTHING";
+
+pub(super) const REGISTER_CHAIN_SQL: &str =
+    "INSERT INTO a2a_audit_chains (chain) VALUES (?1) ON CONFLICT (chain) DO NOTHING";
+
+pub(super) const PRUNE_EMPTY_CHAIN_SQL: &str = "DELETE FROM a2a_audit_chains
+     WHERE chain = ?1
+       AND NOT EXISTS (SELECT 1 FROM a2a_audit_records WHERE chain = ?1)
+       AND NOT EXISTS (SELECT 1 FROM a2a_audit_checkpoints WHERE chain = ?1)";
 
 pub(super) fn db(e: &sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Sqlite, "sqlite audit store", e)
@@ -97,6 +115,11 @@ pub(super) async fn put_checkpoint(pool: &SqlitePool, checkpoint: &Checkpoint) -
                 }
             }
         }
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&checkpoint.chain)
+            .execute(pool)
+            .await
+            .map_err(|e| db(&e))?;
         return Ok(());
     }
     sqlx::query(
@@ -110,5 +133,10 @@ pub(super) async fn put_checkpoint(pool: &SqlitePool, checkpoint: &Checkpoint) -
     .execute(pool)
     .await
     .map_err(|e| db(&e))?;
+    sqlx::query(REGISTER_CHAIN_SQL)
+        .bind(&checkpoint.chain)
+        .execute(pool)
+        .await
+        .map_err(|e| db(&e))?;
     Ok(())
 }

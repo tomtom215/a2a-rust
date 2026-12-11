@@ -7,13 +7,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint, MERKLE_CHECKPOINT_KIND};
+use a2a_protocol_extensions::audit::{
+    AuditRecord, Checkpoint, MERKLE_CHECKPOINT_KIND, belongs_to_logical_chain,
+};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use tokio::sync::RwLock;
 
 use super::store::{
-    Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, record_millis,
-    sid_marker,
+    Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, logical_base,
+    record_millis, sid_marker,
 };
 
 #[derive(Default)]
@@ -185,8 +187,9 @@ impl AuditStore for InMemoryAuditStore {
         seq: u64,
     ) -> BoxFuture<'a, A2aResult<Option<u64>>> {
         Box::pin(async move {
+            let base = logical_base(chain);
             let holds = self.holds.read().await;
-            if holds.contains_key(chain) {
+            if holds.contains_key(chain) || holds.contains_key(base) {
                 return Ok(None);
             }
             let mut chains = self.chains.write().await;
@@ -301,8 +304,9 @@ impl AuditStore for InMemoryAuditStore {
         seal: &'a Sealer<'a>,
     ) -> BoxFuture<'a, A2aResult<NamedAppend>> {
         Box::pin(async move {
+            let key_chain = logical_base(chain);
             let keys = self.subject_keys.read().await;
-            let present = keys.get(chain).map_or(0, |k| {
+            let present = keys.get(key_chain).map_or(0, |k| {
                 k.values().filter(|key| sids.contains(&key.sid)).count()
             });
             if present < sids.len() {
@@ -353,6 +357,42 @@ impl AuditStore for InMemoryAuditStore {
         })
     }
 
+    fn delete_subject_key_unless_named_across<'a>(
+        &'a self,
+        base_chain: &'a str,
+        lookup: &'a str,
+        sid: &'a str,
+        watermarks: &'a [(String, u64)],
+    ) -> BoxFuture<'a, A2aResult<bool>> {
+        Box::pin(async move {
+            let mut keys = self.subject_keys.write().await;
+            let chains = self.chains.read().await;
+            let marker = sid_marker(sid);
+            let named = chains
+                .iter()
+                .filter(|(name, _)| belongs_to_logical_chain(name, base_chain))
+                .any(|(name, c)| {
+                    let after = watermarks
+                        .iter()
+                        .find(|(w, _)| w == name)
+                        .map_or(0, |(_, s)| *s);
+                    c.records
+                        .range(after.saturating_add(1)..)
+                        .any(|(_, r)| serde_json::to_string(r).is_ok_and(|t| t.contains(&marker)))
+                });
+            drop(chains);
+            if named {
+                return Ok(false);
+            }
+            let removed = keys
+                .get_mut(base_chain)
+                .and_then(|k| k.remove(lookup))
+                .is_some();
+            drop(keys);
+            Ok(removed)
+        })
+    }
+
     /// Under the holds' read lock, which `place_hold` needs to write.
     fn delete_subject_keys_unless_held<'a>(
         &'a self,
@@ -360,8 +400,9 @@ impl AuditStore for InMemoryAuditStore {
         lookups: &'a [String],
     ) -> BoxFuture<'a, A2aResult<Option<Vec<String>>>> {
         Box::pin(async move {
+            let base = logical_base(chain);
             let holds = self.holds.read().await;
-            if holds.contains_key(chain) {
+            if holds.contains_key(chain) || holds.contains_key(base) {
                 return Ok(None);
             }
             let mut keys = self.subject_keys.write().await;

@@ -5,7 +5,7 @@
 
 //! What [`AuditLog`] offers once it protects its records.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use a2a_protocol_extensions::audit::{Actor, AuditRecord, kind};
@@ -14,6 +14,7 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use super::fields::names_in_clear;
 use super::{AuditPrivacy, Revealed, SEALED_PREFIX};
 use crate::audit::AuditLog;
+use crate::audit::store::logical_base;
 
 /// Records read at once while scanning a chain.
 const SCAN_PAGE: usize = 1_000;
@@ -33,6 +34,10 @@ pub struct Erasure {
     /// reach these: deleting or changing one breaks the chain. An empty list
     /// is the only answer that means nothing names the person any longer.
     pub in_clear: Vec<u64>,
+    /// `(chain, seq)` of every record naming the person in the clear across
+    /// the logical chain and all `#replica/*` streams (disambiguating
+    /// independent per-shard `seq` counters).
+    pub in_clear_by_chain: Vec<(String, u64)>,
 }
 
 /// The `sid` a sealed value names, if it is one.
@@ -133,57 +138,89 @@ impl AuditLog {
     /// it first; GDPR Art. 17(3)(e)); otherwise when the store fails.
     pub async fn erase_subject(&self, chain: &str, subject: &str, by: &str) -> A2aResult<Erasure> {
         let privacy = self.privacy()?;
-        let _guard = self.lock_chain(chain).await;
-        if self
-            .store()
-            .holds()
-            .await?
-            .iter()
-            .any(|hold| hold.chain == chain)
-        {
+        let base = logical_base(chain);
+        let _guard = self.lock_chain(base).await;
+        if self.is_held(chain).await? {
             return Err(A2aError::invalid_params(format!(
-                "chain {chain:?} is under a legal hold; nothing is erased while it holds"
+                "chain {base:?} is under a legal hold; nothing is erased while it holds"
             )));
         }
-        let in_clear = self.naming_in_clear(chain, subject).await?;
-        let keys = privacy.keys_of(&**self.store(), chain, subject).await?;
-        let sids: Vec<String> = keys.iter().map(|k| k.sid.clone()).collect();
-        if keys.is_empty() {
+        let streams = self.logical_chains(base).await?;
+        let mut in_clear = Vec::new();
+        let mut in_clear_by_chain = Vec::new();
+        for stream in &streams {
+            for seq in self.naming_in_clear(stream, subject).await? {
+                in_clear.push(seq);
+                in_clear_by_chain.push((stream.clone(), seq));
+            }
+        }
+        // Collect keys on the canonical logical base chain plus any legacy
+        // pre-fix keys still stored on physical `#replica/*` shards.
+        let mut key_batches: Vec<(String, Vec<String>)> = Vec::new();
+        let mut sids: Vec<String> = Vec::new();
+        let base_keys = privacy.keys_of(&**self.store(), base, subject).await?;
+        if !base_keys.is_empty() {
+            sids.extend(base_keys.iter().map(|k| k.sid.clone()));
+            key_batches.push((
+                base.to_owned(),
+                base_keys.into_iter().map(|k| k.lookup).collect(),
+            ));
+        }
+        for stream in &streams {
+            if stream == base {
+                continue;
+            }
+            let shard_keys = privacy.keys_of(&**self.store(), stream, subject).await?;
+            if !shard_keys.is_empty() {
+                for k in &shard_keys {
+                    if !sids.contains(&k.sid) {
+                        sids.push(k.sid.clone());
+                    }
+                }
+                key_batches.push((
+                    stream.clone(),
+                    shard_keys.into_iter().map(|k| k.lookup).collect(),
+                ));
+            }
+        }
+        if key_batches.is_empty() {
             return Ok(Erasure {
                 sids,
                 record: None,
                 in_clear,
+                in_clear_by_chain,
             });
         }
-        let mut r = AuditRecord::new(chain, kind::SUBJECT_ERASED);
+        let mut r = AuditRecord::new(base, kind::SUBJECT_ERASED);
         r.actor = Some(Actor::new(by, Some("operator".to_owned())));
         r.detail.insert("sids".to_owned(), sids.clone().into());
         let record = self.append_locked(r).await?;
-        // All the keys or none, and only while no hold is placed, read by the
-        // store atomically with the deletion: the check above covers this
-        // process, and another replica can place a hold after it (S8).
-        let lookups: Vec<String> = keys.iter().map(|k| k.lookup.clone()).collect();
-        if self
-            .store()
-            .delete_subject_keys_unless_held(chain, &lookups)
-            .await?
-            .is_none()
-        {
-            let mut r = AuditRecord::new(chain, kind::SUBJECT_ERASURE_REFUSED);
-            r.actor = Some(Actor::new(by, Some("operator".to_owned())));
-            r.detail.insert("sids".to_owned(), sids.into());
-            r.detail.insert("erasedSeq".to_owned(), record.seq.into());
-            self.append_locked(r).await?;
-            return Err(A2aError::invalid_params(format!(
-                "chain {chain:?} was placed under a legal hold while erasing; nothing is erased \
-                 (the erasure recorded at {} is marked refused)",
-                record.seq
-            )));
+        // All the keys or none, and only while no hold is placed on `base` or
+        // the shard, read by the store atomically with the deletion (S8).
+        for (key_chain, lookups) in &key_batches {
+            if self
+                .store()
+                .delete_subject_keys_unless_held(key_chain, lookups)
+                .await?
+                .is_none()
+            {
+                let mut r = AuditRecord::new(base, kind::SUBJECT_ERASURE_REFUSED);
+                r.actor = Some(Actor::new(by, Some("operator".to_owned())));
+                r.detail.insert("sids".to_owned(), sids.into());
+                r.detail.insert("erasedSeq".to_owned(), record.seq.into());
+                self.append_locked(r).await?;
+                return Err(A2aError::invalid_params(format!(
+                    "chain {base:?} was placed under a legal hold while erasing; nothing is erased \
+                     (the erasure recorded at {} is marked refused)",
+                    record.seq
+                )));
+            }
         }
         Ok(Erasure {
             sids,
             record: Some(record),
             in_clear,
+            in_clear_by_chain,
         })
     }
 
@@ -236,44 +273,82 @@ impl AuditLog {
     }
 
     /// [`drop_unreferenced_keys`](Self::drop_unreferenced_keys) for a caller
-    /// that holds the chain's lock.
+    /// that holds the logical base chain's lock.
     pub(in crate::audit) async fn drop_unreferenced_keys_locked(
         &self,
         chain: &str,
     ) -> A2aResult<u64> {
-        let keys = self.store().subject_keys(chain).await?;
-        if keys.is_empty() {
+        let base = logical_base(chain);
+        let streams = self.logical_chains(base).await?;
+        let base_keys = self.store().subject_keys(base).await?;
+        let mut legacy_shard_keys = Vec::new();
+        for stream in &streams {
+            if stream != base {
+                let sk = self.store().subject_keys(stream).await?;
+                if !sk.is_empty() {
+                    legacy_shard_keys.push((stream.clone(), sk));
+                }
+            }
+        }
+        if base_keys.is_empty() && legacy_shard_keys.is_empty() {
             return Ok(0);
         }
-        let mut named: HashSet<String> = HashSet::new();
-        let scanned_through = self
-            .scan(chain, |r| {
-                let actor = r.actor.as_ref().map(|a| a.subject.as_str());
-                // Strings, and the strings inside arrays (`actors`).
-                let detail = r.detail.values().flat_map(|v| match v {
-                    serde_json::Value::Array(items) => {
-                        items.iter().filter_map(serde_json::Value::as_str).collect()
+        let mut named_all: HashSet<String> = HashSet::new();
+        let mut named_by_stream: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut watermarks: Vec<(String, u64)> = Vec::with_capacity(streams.len().max(1));
+        for stream in &streams {
+            let mut stream_named = HashSet::new();
+            let scanned = self
+                .scan(stream, |r| {
+                    let actor = r.actor.as_ref().map(|a| a.subject.as_str());
+                    let detail = r.detail.values().flat_map(|v| match v {
+                        serde_json::Value::Array(items) => {
+                            items.iter().filter_map(serde_json::Value::as_str).collect()
+                        }
+                        v => v.as_str().into_iter().collect::<Vec<_>>(),
+                    });
+                    for sid in actor.into_iter().chain(detail).filter_map(sid_of) {
+                        named_all.insert(sid.to_owned());
+                        stream_named.insert(sid.to_owned());
                     }
-                    v => v.as_str().into_iter().collect::<Vec<_>>(),
-                });
-                for sid in actor.into_iter().chain(detail).filter_map(sid_of) {
-                    named.insert(sid.to_owned());
-                }
-            })
-            .await?;
-        // A key made by another replica for a record it has not yet stored
-        // is named by no record scanned: the store deletes it only if no
-        // record stored since the scan names it, and that replica's append
-        // stores its record only while the key is there, so one of the two
-        // sees the other (adversarial review N03, 2026-11-13).
+                })
+                .await?;
+            watermarks.push((stream.clone(), scanned));
+            named_by_stream.insert(stream.clone(), stream_named);
+        }
+        if watermarks.is_empty() {
+            watermarks.push((base.to_owned(), 0));
+        }
+        // Pass per-stream `(stream, scanned_through)` watermarks under the
+        // store's atomic base lock so purging one shard never drops a key still
+        // referenced by a sibling shard or a newly appearing replica stream.
         let mut deleted = 0;
-        for key in keys.iter().filter(|k| !named.contains(&k.sid)) {
+        for key in base_keys.iter().filter(|k| !named_all.contains(&k.sid)) {
             if self
                 .store()
-                .delete_subject_key_unless_named(chain, &key.lookup, &key.sid, scanned_through)
+                .delete_subject_key_unless_named_across(base, &key.lookup, &key.sid, &watermarks)
                 .await?
             {
                 deleted += 1;
+            }
+        }
+        for (stream, shard_keys) in legacy_shard_keys {
+            let stream_named = named_by_stream.get(&stream);
+            let scanned = watermarks
+                .iter()
+                .find(|(c, _)| c == &stream)
+                .map_or(0, |(_, s)| *s);
+            for key in shard_keys
+                .iter()
+                .filter(|k| !stream_named.is_some_and(|set| set.contains(&k.sid)))
+            {
+                if self
+                    .store()
+                    .delete_subject_key_unless_named(&stream, &key.lookup, &key.sid, scanned)
+                    .await?
+                {
+                    deleted += 1;
+                }
             }
         }
         Ok(deleted)

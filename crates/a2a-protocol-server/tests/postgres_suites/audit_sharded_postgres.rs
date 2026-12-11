@@ -107,3 +107,77 @@ async fn postgres_sharded_audit_streams_and_merkle_checkpoint() {
 
     verify_pg_wal_replay(Arc::clone(&store) as Arc<dyn AuditStore>, &tenant).await;
 }
+
+/// AUD-P0-01: Concurrent unsharded appends on one PostgreSQL chain must never
+/// trigger 40P01 lock-upgrade deadlocks, and legal holds placed on a logical
+/// tenant must block purging its `#replica/*` shards.
+#[tokio::test]
+#[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
+async fn postgres_audit_disjoint_locks_no_deadlock_and_sharded_hold_blocks_purge() {
+    let url = std::env::var("A2A_TEST_POSTGRES_URL")
+        .expect("A2A_TEST_POSTGRES_URL must be set for ignored postgres tests");
+    let store = Arc::new(PostgresAuditStore::new(&url).await.expect("pg audit store"));
+    let tenant = format!("pg-hold-{}", uuid::Uuid::new_v4());
+    let pkcs8 = test_signer_bytes();
+
+    // 1. Concurrent unsharded appends (chain == base) must complete with zero 40P01 deadlocks.
+    let mut unsharded_tasks = Vec::new();
+    for idx in 0..8u32 {
+        let store_ref = Arc::clone(&store) as Arc<dyn AuditStore>;
+        let tenant_ref = tenant.clone();
+        unsharded_tasks.push(tokio::spawn(async move {
+            let log = AuditLog::new(store_ref);
+            for seq in 0..5u32 {
+                let mut rec = AuditRecord::new(&tenant_ref, kind::CALL);
+                rec.method = Some(format!("unsharded-{idx}-{seq}"));
+                log.append(rec).await.expect("unsharded pg append");
+            }
+        }));
+    }
+    for t in unsharded_tasks {
+        t.await.expect("unsharded join");
+    }
+
+    // 2. Sharded replica writes + logical hold on base tenant must block purge.
+    let shard_log = AuditLog::new(Arc::clone(&store) as Arc<dyn AuditStore>)
+        .with_signer(signer_from(&pkcs8), 0)
+        .with_replica_id("pg-pod-1")
+        .expect("replica");
+    for _ in 0..3 {
+        shard_log
+            .append(AuditRecord::new(&tenant, kind::CALL))
+            .await
+            .expect("shard append");
+    }
+
+    let admin = AuditLog::new(Arc::clone(&store) as Arc<dyn AuditStore>)
+        .with_signer(signer_from(&pkcs8), 0);
+    admin
+        .place_hold(&tenant, "pg litigation hold", "counsel")
+        .await
+        .expect("place_hold");
+
+    let shard_chain = replica_chain(&tenant, "pg-pod-1").expect("shard chain");
+    assert_eq!(
+        store
+            .delete_through_unless_held(&shard_chain, 2)
+            .await
+            .expect("atomic fence"),
+        None,
+        "PG atomic hold fence must refuse deleting held shard"
+    );
+
+    assert!(
+        admin
+            .release_hold(&tenant, "counsel")
+            .await
+            .expect("release_hold")
+    );
+    assert!(
+        admin
+            .verify_logical(&tenant)
+            .await
+            .expect("verify_logical")
+            .is_intact()
+    );
+}

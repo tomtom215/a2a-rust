@@ -7,7 +7,7 @@ use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::PgPool;
 
-pub(super) const SCHEMA: [&str; 5] = [
+pub(super) const SCHEMA: [&str; 6] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
         chain   TEXT    NOT NULL,
         seq     BIGINT  NOT NULL CHECK (seq > 0),
@@ -39,17 +39,49 @@ pub(super) const SCHEMA: [&str; 5] = [
         PRIMARY KEY (chain, lookup),
         UNIQUE (chain, sid)
     )",
+    // Maintained catalog of active chains so `chains()` stays O(chains).
+    "CREATE TABLE IF NOT EXISTS a2a_audit_chains (
+        chain TEXT PRIMARY KEY
+    )",
 ];
+
+pub(super) const BACKFILL_CHAINS_SQL: &str = "INSERT INTO a2a_audit_chains (chain)
+     SELECT chain FROM a2a_audit_records
+     UNION
+     SELECT chain FROM a2a_audit_checkpoints
+     ON CONFLICT (chain) DO NOTHING";
+
+pub(super) const REGISTER_CHAIN_SQL: &str =
+    "INSERT INTO a2a_audit_chains (chain) VALUES ($1) ON CONFLICT (chain) DO NOTHING";
+
+pub(super) const PRUNE_EMPTY_CHAIN_SQL: &str = "DELETE FROM a2a_audit_chains
+     WHERE chain = $1
+       AND NOT EXISTS (SELECT 1 FROM a2a_audit_records WHERE chain = $1)
+       AND NOT EXISTS (SELECT 1 FROM a2a_audit_checkpoints WHERE chain = $1)";
 
 /// Stores a sealed record unless its `(chain, seq)` is taken.
 pub(super) const INSERT_SQL: &str =
     "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
                  VALUES ($1, $2, $3, $4, $5) ON CONFLICT (chain, seq) DO NOTHING";
 
-/// Takes the chain's append lock: one per chain, held to the end of the
-/// transaction, named like the turn locks in `store::claim`. `$1` is the chain.
-pub(super) const LOCK_CHAIN_SQL: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('a2a.audit:' || $1, 0))";
+/// Exclusive advisory lock on the logical base-chain namespace (even 63-bit key).
+///
+/// Taken exclusively by holds, purges, key GC, and unsharded appends (`chain == base`).
+pub(super) const LOCK_BASE_SQL: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('a2a.audit:' || $1, 0) & (-2)::bigint)";
+
+/// Shared advisory lock on the logical base-chain namespace (even 63-bit key).
+///
+/// Taken by sharded replica appends (`chain != base`) before [`LOCK_SHARD_SQL`]
+/// so sibling shards append in parallel while serializing against exclusive
+/// base-chain operations (holds, purges, key GC) without lock-upgrade deadlocks.
+pub(super) const LOCK_BASE_SHARED_SQL: &str =
+    "SELECT pg_advisory_xact_lock_shared(hashtextextended('a2a.audit:' || $1, 0) & (-2)::bigint)";
+
+/// Exclusive advisory lock on the physical shard namespace (odd 63-bit key,
+/// strictly disjoint from [`LOCK_BASE_SQL`]).
+pub(super) const LOCK_SHARD_SQL: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('a2a.audit:' || $1, 0) | 1::bigint)";
 
 /// The chain's head, if it has one, with the database's clock in Unix
 /// milliseconds, in the one row this always returns. `clock_timestamp()`, not
@@ -118,6 +150,11 @@ pub(super) async fn put_checkpoint(pool: &PgPool, checkpoint: &Checkpoint) -> A2
                 }
             }
         }
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&checkpoint.chain)
+            .execute(pool)
+            .await
+            .map_err(|e| db(&e))?;
         return Ok(());
     }
     sqlx::query(
@@ -131,5 +168,10 @@ pub(super) async fn put_checkpoint(pool: &PgPool, checkpoint: &Checkpoint) -> A2
     .execute(pool)
     .await
     .map_err(|e| db(&e))?;
+    sqlx::query(REGISTER_CHAIN_SQL)
+        .bind(&checkpoint.chain)
+        .execute(pool)
+        .await
+        .map_err(|e| db(&e))?;
     Ok(())
 }

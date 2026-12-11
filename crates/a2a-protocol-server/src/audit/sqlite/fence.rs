@@ -8,13 +8,15 @@
 //! scan names it, or no hold is placed (adversarial review N03 and S8,
 //! 2026-11-13).
 
-use a2a_protocol_extensions::audit::AuditRecord;
+use std::collections::HashMap;
+
+use a2a_protocol_extensions::audit::{AuditRecord, REPLICA_CHAIN_SEPARATOR};
 use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
-use super::super::store::{NamedAppend, Sealer, record_millis, sid_marker};
-use super::sql::{db, i64_of, json, u64_of};
+use super::super::store::{NamedAppend, Sealer, logical_base, record_millis, sid_marker};
+use super::sql::{PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of};
 use super::{Truncation, truncate_log};
 
 /// Reads the head, seals the next record, and stores it only if the
@@ -35,12 +37,13 @@ pub(super) async fn append_next_naming(
     .map_err(|e| db(&e))?
     .map(|r| (u64_of(r.get::<i64, _>(0)), r.get::<String, _>(1)));
     let record: AuditRecord = seal(head, None).await?;
+    let key_chain = logical_base(chain);
     let wanted = json(&sids)?;
     let done = sqlx::query(
         "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
          SELECT ?1, ?2, ?3, ?4, ?5
          WHERE (SELECT count(*) FROM a2a_audit_subject_keys
-                WHERE chain = ?1 AND sid IN (SELECT value FROM json_each(?6))) = ?7
+                WHERE chain = ?8 AND sid IN (SELECT value FROM json_each(?6))) = ?7
          ON CONFLICT (chain, seq) DO NOTHING",
     )
     .bind(&record.chain)
@@ -50,10 +53,16 @@ pub(super) async fn append_next_naming(
     .bind(json(&record)?)
     .bind(&wanted)
     .bind(i64::try_from(sids.len()).unwrap_or(i64::MAX))
+    .bind(key_chain)
     .execute(pool)
     .await
     .map_err(|e| db(&e))?;
     if done.rows_affected() == 1 {
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&record.chain)
+            .execute(pool)
+            .await
+            .map_err(|e| db(&e))?;
         return Ok(NamedAppend::Stored(Box::new(record)));
     }
     // Nothing stored: a key is gone, or the position was taken. Which one is
@@ -62,7 +71,7 @@ pub(super) async fn append_next_naming(
         "SELECT count(*) FROM a2a_audit_subject_keys
          WHERE chain = ?1 AND sid IN (SELECT value FROM json_each(?2))",
     )
-    .bind(chain)
+    .bind(key_chain)
     .bind(&wanted)
     .fetch_one(pool)
     .await
@@ -72,6 +81,55 @@ pub(super) async fn append_next_naming(
     } else {
         NamedAppend::Lost
     })
+}
+
+/// One `BEGIN IMMEDIATE` transaction taking `SQLite`'s write lock up front so
+/// a hold on `chain` or its logical base is checked atomically with deletion.
+pub(super) async fn delete_through_unless_held(
+    pool: &SqlitePool,
+    chain: &str,
+    seq: u64,
+) -> A2aResult<Option<u64>> {
+    let base = logical_base(chain);
+    let mut tx = crate::sqlite_pool::begin_immediate(pool)
+        .await
+        .map_err(|e| db(&e))?;
+    let done = sqlx::query(
+        "DELETE FROM a2a_audit_records WHERE chain = ?1 AND seq <= ?2
+         AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?3))",
+    )
+    .bind(chain)
+    .bind(i64_of(seq))
+    .bind(base)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
+    sqlx::query(
+        "DELETE FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq < ?2
+         AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?3))",
+    )
+    .bind(chain)
+    .bind(i64_of(seq))
+    .bind(base)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
+    let held: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?2))")
+            .bind(chain)
+            .bind(base)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
+    if !held {
+        sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
+            .bind(chain)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
+    }
+    tx.commit().await.map_err(|e| db(&e))?;
+    Ok((!held).then(|| done.rows_affected()))
 }
 
 /// Deletes the key unless a record above `scanned_through` names its `sid`,
@@ -107,36 +165,96 @@ pub(super) async fn delete_key_unless_named(
     Ok(deleted)
 }
 
-/// Deletes the keys unless a hold is placed, in one `DELETE … WHERE NOT
-/// EXISTS` that takes the write lock a hold's insert needs too.
-pub(super) async fn delete_keys_unless_held(
+/// Multi-shard variant: deletes the key stored under `base_chain` unless any
+/// record across `base_chain` or its `#replica/*` streams stored after the
+/// per-stream `watermarks` (or on any newly appearing shard at `seq > 0`)
+/// references `sid`.
+pub(super) async fn delete_key_unless_named_across(
     pool: &SqlitePool,
-    chain: &str,
-    lookups: &[String],
-) -> A2aResult<Option<Vec<String>>> {
+    base_chain: &str,
+    lookup: &str,
+    sid: &str,
+    watermarks: &[(String, u64)],
+) -> A2aResult<bool> {
+    let wm_map: HashMap<&str, i64> = watermarks
+        .iter()
+        .map(|(c, seq)| (c.as_str(), i64_of(*seq)))
+        .collect();
+    let wm_json = json(&wm_map)?;
+    let replica_prefix = format!("{base_chain}{REPLICA_CHAIN_SEPARATOR}");
     let mut conn = pool.acquire().await.map_err(|e| db(&e))?;
     sqlx::query("PRAGMA secure_delete = ON")
         .execute(&mut *conn)
         .await
         .map_err(|e| db(&e))?;
-    let mut tx = sqlx::Connection::begin(&mut *conn)
+    let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE")
+        .await
+        .map_err(|e| db(&e))?;
+    let done = sqlx::query(
+        "DELETE FROM a2a_audit_subject_keys
+         WHERE chain = ?1 AND lookup = ?2
+           AND NOT EXISTS (
+               SELECT 1
+               FROM a2a_audit_records r
+               LEFT JOIN json_each(?3) AS w ON w.key = r.chain
+               WHERE (r.chain = ?1
+                      OR (length(r.chain) > length(?4)
+                          AND substr(r.chain, 1, length(?4)) = ?4
+                          AND instr(substr(r.chain, length(?4) + 1), '/') = 0
+                          AND instr(substr(r.chain, length(?4) + 1), '#') = 0))
+                 AND r.seq > COALESCE(CAST(w.value AS INTEGER), 0)
+                 AND instr(r.record, ?5) > 0
+           )",
+    )
+    .bind(base_chain)
+    .bind(lookup)
+    .bind(&wm_json)
+    .bind(&replica_prefix)
+    .bind(sid_marker(sid))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
+    tx.commit().await.map_err(|e| db(&e))?;
+    let deleted = done.rows_affected() == 1;
+    if deleted {
+        truncate_after_key_deletion(&mut conn).await;
+    }
+    Ok(deleted)
+}
+
+/// Deletes the keys unless a hold is placed on `chain` or its logical base,
+/// in one `BEGIN IMMEDIATE` transaction that takes the write lock up front.
+pub(super) async fn delete_keys_unless_held(
+    pool: &SqlitePool,
+    chain: &str,
+    lookups: &[String],
+) -> A2aResult<Option<Vec<String>>> {
+    let base = logical_base(chain);
+    let mut conn = pool.acquire().await.map_err(|e| db(&e))?;
+    sqlx::query("PRAGMA secure_delete = ON")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| db(&e))?;
+    let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE")
         .await
         .map_err(|e| db(&e))?;
     let sids: Vec<String> = sqlx::query_scalar(
         "DELETE FROM a2a_audit_subject_keys
          WHERE chain = ?1 AND lookup IN (SELECT value FROM json_each(?2))
-         AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)
+         AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?3))
          RETURNING sid",
     )
     .bind(chain)
     .bind(json(&lookups)?)
+    .bind(base)
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| db(&e))?;
     // The write lock is held: the answer cannot change before the commit.
     let held: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN (?1, ?2))")
             .bind(chain)
+            .bind(base)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| db(&e))?;

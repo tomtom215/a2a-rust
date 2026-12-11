@@ -13,7 +13,7 @@ use a2a_protocol_types::error::A2aResult;
 
 use super::fields::{PERSON_LISTS, Slot, TEXT_FIELDS, people_in};
 use super::{AuditPrivacy, Revealed, SEALED_PREFIX, refused};
-use crate::audit::store::AuditStore;
+use crate::audit::store::{AuditStore, logical_base};
 
 impl AuditPrivacy {
     /// Opens one sealed value of `record`; `Ok(None)` when its person was
@@ -28,10 +28,17 @@ impl AuditPrivacy {
         let rest = value.strip_prefix(SEALED_PREFIX).ok_or_else(refused)?;
         let (sid, body) = rest.split_once(':').ok_or_else(refused)?;
         let body = STANDARD.decode(body).map_err(|_| refused())?;
-        let Some(key) = store.subject_key_by_sid(&record.chain, sid).await? else {
+        let base = logical_base(&record.chain);
+        let (key_chain, key) = if let Some(key) = store.subject_key_by_sid(base, sid).await? {
+            (base, key)
+        } else if base != record.chain
+            && let Some(legacy) = store.subject_key_by_sid(&record.chain, sid).await?
+        {
+            (record.chain.as_str(), legacy)
+        } else {
             return Ok(None);
         };
-        let dek = self.unwrap(&record.chain, &key).await?;
+        let dek = self.unwrap(key_chain, &key).await?;
         Self::open_value(&dek, &record.chain, sid, field, record.seq, &body).map(Some)
     }
 

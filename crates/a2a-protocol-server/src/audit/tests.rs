@@ -129,6 +129,7 @@ async fn the_postgres_store_keeps_the_contract() {
         "a2a_audit_records",
         "a2a_audit_checkpoints",
         "a2a_audit_holds",
+        "a2a_audit_chains",
     ] {
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t}")))
             .execute(

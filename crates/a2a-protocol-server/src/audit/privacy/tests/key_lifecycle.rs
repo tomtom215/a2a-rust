@@ -183,6 +183,16 @@ impl AuditStore for Paused {
     ) -> BoxFuture<'a, A2aResult<bool>> {
         self.inner.delete_subject_key_unless_named(c, l, s, through)
     }
+    fn delete_subject_key_unless_named_across<'a>(
+        &'a self,
+        base: &'a str,
+        l: &'a str,
+        s: &'a str,
+        watermarks: &'a [(String, u64)],
+    ) -> BoxFuture<'a, A2aResult<bool>> {
+        self.inner
+            .delete_subject_key_unless_named_across(base, l, s, watermarks)
+    }
     fn delete_subject_keys_unless_held<'a>(
         &'a self,
         c: &'a str,

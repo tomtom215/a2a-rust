@@ -16,7 +16,10 @@ use super::store::{
 
 mod fence;
 mod sql;
-use sql::{SCHEMA, db, i64_of, json, parse, u64_of};
+use sql::{
+    BACKFILL_CHAINS_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, i64_of, json,
+    parse, u64_of,
+};
 
 /// An [`AuditStore`] in `SQLite` tables `a2a_audit_records`,
 /// `a2a_audit_checkpoints`, `a2a_audit_holds` and `a2a_audit_subject_keys`,
@@ -50,6 +53,7 @@ impl SqliteAuditStore {
         for ddl in SCHEMA {
             sqlx::query(ddl).execute(&pool).await?;
         }
+        sqlx::query(BACKFILL_CHAINS_SQL).execute(&pool).await?;
         Ok(Self { pool })
     }
 }
@@ -95,11 +99,16 @@ impl AuditStore for SqliteAuditStore {
             .execute(&self.pool)
             .await
             .map_err(|e| db(&e))?;
-            Ok(if done.rows_affected() == 1 {
-                Appended::Stored
+            if done.rows_affected() == 1 {
+                sqlx::query(REGISTER_CHAIN_SQL)
+                    .bind(&record.chain)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| db(&e))?;
+                Ok(Appended::Stored)
             } else {
-                Appended::Conflict
-            })
+                Ok(Appended::Conflict)
+            }
         })
     }
 
@@ -126,13 +135,10 @@ impl AuditStore for SqliteAuditStore {
 
     fn chains(&self) -> BoxFuture<'_, A2aResult<Vec<String>>> {
         Box::pin(async move {
-            let rows = sqlx::query(
-                "SELECT chain FROM a2a_audit_records UNION SELECT chain FROM a2a_audit_checkpoints
-                 ORDER BY chain",
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| db(&e))?;
+            let rows = sqlx::query("SELECT chain FROM a2a_audit_chains ORDER BY chain")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| db(&e))?;
             Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
         })
     }
@@ -196,6 +202,11 @@ impl AuditStore for SqliteAuditStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
+            sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
+                .bind(chain)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
             tx.commit().await.map_err(|e| db(&e))?;
             Ok(done.rows_affected())
         })
@@ -210,39 +221,7 @@ impl AuditStore for SqliteAuditStore {
         chain: &'a str,
         seq: u64,
     ) -> BoxFuture<'a, A2aResult<Option<u64>>> {
-        Box::pin(async move {
-            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
-                .await
-                .map_err(|e| db(&e))?;
-            let done = sqlx::query(
-                "DELETE FROM a2a_audit_records WHERE chain = ?1 AND seq <= ?2
-                 AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)",
-            )
-            .bind(chain)
-            .bind(i64_of(seq))
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-            sqlx::query(
-                "DELETE FROM a2a_audit_checkpoints WHERE chain = ?1 AND seq < ?2
-                 AND NOT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)",
-            )
-            .bind(chain)
-            .bind(i64_of(seq))
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-            // The write lock is held: the answer cannot change before the commit.
-            let held: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = ?1)",
-            )
-            .bind(chain)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-            tx.commit().await.map_err(|e| db(&e))?;
-            Ok((!held).then(|| done.rows_affected()))
-        })
+        Box::pin(fence::delete_through_unless_held(&self.pool, chain, seq))
     }
 
     fn place_hold<'a>(&'a self, hold: &'a LegalHold) -> BoxFuture<'a, A2aResult<()>> {
@@ -401,6 +380,18 @@ impl AuditStore for SqliteAuditStore {
             lookup,
             sid,
             scanned_through,
+        ))
+    }
+
+    fn delete_subject_key_unless_named_across<'a>(
+        &'a self,
+        base_chain: &'a str,
+        lookup: &'a str,
+        sid: &'a str,
+        watermarks: &'a [(String, u64)],
+    ) -> BoxFuture<'a, A2aResult<bool>> {
+        Box::pin(fence::delete_key_unless_named_across(
+            &self.pool, base_chain, lookup, sid, watermarks,
         ))
     }
 
