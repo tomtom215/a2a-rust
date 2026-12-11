@@ -770,9 +770,11 @@ impl WebSocketDispatcher {
             .serve_connection(hyper_util::rt::TokioIo::new(io), service)
             .with_upgrades();
 
-        // Bound the handshake so a peer that connects and stalls cannot pin
-        // this task (and its fd) forever.
-        tokio::time::timeout(self.handshake_timeout, conn)
+        // Bound the entire upgrade handshake (HTTP request read, `admit_upgrade`,
+        // and upgrade handoff) under one shared deadline so a stalling peer
+        // cannot stretch the budget across phases or pin this task forever.
+        let deadline = crate::deadline::tokio_from_now(self.handshake_timeout);
+        tokio::time::timeout_at(deadline, conn)
             .await
             .map_err(|_| WsError::HandshakeTimeout)?
             .map_err(|e| {
@@ -789,7 +791,7 @@ impl WebSocketDispatcher {
             return Ok(());
         };
 
-        let upgraded = tokio::time::timeout(self.handshake_timeout, on_upgrade)
+        let upgraded = tokio::time::timeout_at(deadline, on_upgrade)
             .await
             .map_err(|_| WsError::HandshakeTimeout)?
             .map_err(|e| {
