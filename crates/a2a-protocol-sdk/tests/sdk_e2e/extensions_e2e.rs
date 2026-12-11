@@ -204,7 +204,8 @@ async fn websocket_sends_the_extensions_asked_for_on_the_upgrade() {
         .build()
         .expect("client");
     send_both(&client).await;
-    assert_eq!(recorder.seen(), vec![asked_for_both(); 2]);
+    // Upgrade admission plus the two RPC calls all carry the upgrade's extensions.
+    assert_eq!(recorder.seen(), vec![asked_for_both(); 3]);
 
     let refused = WebSocketTransport::connect_with_config(
         &url,

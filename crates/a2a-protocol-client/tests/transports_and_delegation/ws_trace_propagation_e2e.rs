@@ -45,10 +45,12 @@ impl ServerInterceptor for RecordingInterceptor {
         &'a self,
         ctx: &'a CallContext,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.0
-            .lock()
-            .expect("uncontended")
-            .push(ctx.trace_context().cloned());
+        if ctx.method() != "WebSocketUpgrade" {
+            self.0
+                .lock()
+                .expect("uncontended")
+                .push(ctx.trace_context().cloned());
+        }
         Box::pin(async { Ok(()) })
     }
 

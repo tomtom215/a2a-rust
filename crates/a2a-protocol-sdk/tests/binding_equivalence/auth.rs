@@ -126,6 +126,16 @@ async fn bind_equiv_004_every_binding_enforces_the_cards_scheme_on_every_operati
 
     for binding in Binding::ALL {
         for token in [None, Some("wrong")] {
+            if binding == Binding::WebSocket {
+                // Standalone WebSocket refuses unauthenticated upgrades with 401
+                // before 101, blocking every operation up front (AUD-P1-36).
+                assert_eq!(
+                    refused(agent.try_client(binding, token).await),
+                    Ok(()),
+                    "{binding:?} upgrade with {token:?} must be refused with 401"
+                );
+                continue;
+            }
             let client = agent.client(binding, token).await;
             let answers = every_operation(&client).await;
             let named: BTreeSet<String> = answers.iter().map(|(m, _)| (*m).to_owned()).collect();

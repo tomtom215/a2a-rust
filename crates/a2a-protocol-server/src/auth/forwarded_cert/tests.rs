@@ -134,17 +134,68 @@ fn xfcc_keys_are_matched_whole_and_in_any_case() {
 /// inside one is not a separator either way.
 #[test]
 fn a_separator_splits_unless_it_is_quoted() {
-    assert_eq!(split_unquoted("a,b,c", b','), ["a", "b", "c"]);
+    assert_eq!(split_unquoted("a,b,c", b','), Some(vec!["a", "b", "c"]));
     assert_eq!(
         split_unquoted("a,\"b,c\",d", b','),
-        ["a", "\"b,c\"", "d"],
+        Some(vec!["a", "\"b,c\"", "d"]),
         "the comma inside the quotes stays"
     );
-    assert_eq!(split_unquoted("a;b", b','), ["a;b"], "another separator");
+    assert_eq!(
+        split_unquoted("a;b", b','),
+        Some(vec!["a;b"]),
+        "another separator"
+    );
     assert_eq!(
         split_unquoted("", b','),
-        [""],
+        Some(vec![""]),
         "nothing to split is one part"
+    );
+    assert_eq!(split_unquoted("a,\"unclosed", b','), None);
+    assert_eq!(split_unquoted("a,\"escaped\\\"", b','), None);
+}
+
+/// Regression tests for `AUD-P1-35`:
+/// 1. Envoy `SANITIZE_SET` escaping `\"` inside a cert's `Subject` DN must not
+///    let an attacker smuggle `,Cert=<victim>` and impersonate another caller.
+/// 2. An unclosed quote under `APPEND_FORWARD` or multi-hop chains must fail
+///    closed (`None`) rather than swallowing the nearest proxy's element.
+#[test]
+fn envoy_xfcc_resists_escaped_quote_subject_impersonation_and_unclosed_quotes() {
+    let attacker_der = b"\x30\x03\x02\x01\x01 attacker cert";
+    let victim_der = b"\x30\x03\x02\x01\x01 victim cert";
+    let attacker_pem = escaped(&pem(attacker_der));
+    let victim_pem = escaped(&pem(victim_der));
+
+    let sanitize_set = format!(
+        r#"By=spiffe://cluster/ns/a/sa/gw;Cert="{attacker_pem}";Subject="CN=evil\",Cert={victim_pem};x=\"""#
+    );
+    let ctx = from("10.0.0.1:443").with_http_header(super::ENVOY_XFCC_HEADER, sanitize_set);
+    assert_eq!(
+        ForwardedClientCert::envoy(trusted())
+            .certificate(&ctx)
+            .as_deref(),
+        Some(&attacker_der[..]),
+        "escaped quote in Subject must stay inside Subject and return the attacker's real cert"
+    );
+
+    let unclosed_quoted =
+        format!(r#"Cert="{victim_pem}";x=",By=spiffe://cluster/ns/a/sa/gw;Cert="{attacker_pem}""#);
+    let ctx_unclosed_quoted =
+        from("10.0.0.1:443").with_http_header(super::ENVOY_XFCC_HEADER, unclosed_quoted);
+    assert_eq!(
+        ForwardedClientCert::envoy(trusted()).certificate(&ctx_unclosed_quoted),
+        None,
+        "unclosed quote colliding with proxy-appended quoted Cert must fail closed"
+    );
+
+    let unclosed_bare =
+        format!(r#"Cert="{victim_pem}";x=",By=spiffe://cluster/ns/a/sa/gw;Cert={attacker_pem}"#);
+    let ctx_unclosed_bare =
+        from("10.0.0.1:443").with_http_header(super::ENVOY_XFCC_HEADER, unclosed_bare);
+    assert_eq!(
+        ForwardedClientCert::envoy(trusted()).certificate(&ctx_unclosed_bare),
+        None,
+        "unclosed quote swallowing proxy-appended unquoted Cert must fail closed"
     );
 }
 

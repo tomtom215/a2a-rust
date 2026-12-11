@@ -147,7 +147,7 @@ use crate::error::{ServerError, ServerResult};
 use crate::interceptor::ServerInterceptor;
 
 mod config;
-mod forwarded;
+pub(crate) mod forwarded;
 pub(crate) mod identity;
 mod quota;
 mod shared;

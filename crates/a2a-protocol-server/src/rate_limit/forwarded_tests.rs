@@ -131,6 +131,70 @@ async fn the_limiter_reads_the_header_it_is_configured_with() {
     );
 }
 
+/// Regression test for `AUD-P1-35`: unclosed-quote `Forwarded` headers must
+/// fail closed (`forwarded_client == None`) so both `RateLimitInterceptor` and
+/// `AuthFailureThrottle` fall back to the connection `peer_addr` instead of
+/// letting an attacker rotate spoofed IPs per request.
+#[tokio::test]
+async fn unclosed_quote_forwarded_header_fails_closed_for_limiter_and_throttle() {
+    use crate::auth::{AuthFailureThrottle, AuthFailureThrottleConfig};
+
+    let trusted = ranges(&["10.0.0.0/8"]);
+    for (hops, payload) in [
+        (1, r#"for=198.51.100.1;x=", for=203.0.113.99"#),
+        (
+            2,
+            r#"for=1.2.3.4, for=5.6.7.8;x=", for=198.51.100.1, for=10.0.0.2"#,
+        ),
+        (1, r#"for=198.51.100.1;x=", for="[2001:db8::1]:443""#),
+    ] {
+        let ctx = from("10.0.0.9:443").with_http_header("forwarded", payload);
+        assert_eq!(
+            forwarded_client(&ctx, forwarded(hops, &trusted)),
+            None,
+            "spoofed payload must not be trusted: {payload}"
+        );
+        assert_eq!(caller_key(&ctx, forwarded(hops, &trusted)), "ip:10.0.0.9");
+    }
+
+    let limiter = RateLimitInterceptor::new(
+        RateLimitConfig::default()
+            .with_requests_per_window(1)
+            .with_trusted_proxy_hops(1)
+            .with_trusted_proxies(trusted.clone())
+            .with_forwarded_header(ForwardedHeader::Forwarded),
+    )
+    .expect("valid config");
+    let first = from("10.0.0.9:443")
+        .with_http_header("forwarded", r#"for=198.51.100.1;x=", for=203.0.113.99"#);
+    let rotated = from("10.0.0.9:443")
+        .with_http_header("forwarded", r#"for=198.51.100.2;x=", for=203.0.113.99"#);
+    assert!(limiter.before(&first).await.is_ok());
+    assert!(
+        limiter.before(&rotated).await.is_err(),
+        "rotating spoofed IP inside unclosed quote must share the proxy peer bucket"
+    );
+
+    let throttle = AuthFailureThrottle::new(
+        AuthFailureThrottleConfig::default()
+            .with_max_failures(1)
+            .with_trusted_proxy_hops(1)
+            .with_trusted_proxies(trusted)
+            .with_forwarded_header(ForwardedHeader::Forwarded),
+    )
+    .expect("valid throttle");
+    let err = crate::error::ServerError::Protocol(
+        a2a_protocol_types::error::A2aError::unauthenticated("bad", "Bearer"),
+    );
+    throttle
+        .on_complete(&first, crate::interceptor::CallOutcome::Failed(&err))
+        .await;
+    assert!(
+        throttle.before(&rotated).await.is_err(),
+        "auth failure throttle must key both malformed requests on peer_addr"
+    );
+}
+
 #[cfg(feature = "tracing")]
 mod warning {
     use std::sync::{Arc, Mutex};

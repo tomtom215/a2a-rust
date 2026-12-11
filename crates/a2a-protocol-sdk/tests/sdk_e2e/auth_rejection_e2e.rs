@@ -146,24 +146,88 @@ async fn a_refused_token_is_dropped_over_grpc() {
     recovers(&client, &provider).await;
 }
 
-/// Over WebSocket the credential rides the upgrade and a refusal arrives in
-/// the body (binding spec §6), so it is checked apart: it is the same `401`,
-/// on a unary call and on a stream, and drops the refused token. Recovering
-/// means a new connection, which the fresh token opens. Until 2026-10-15 the
-/// refusal was `Protocol(InvalidRequest)`, and no token was dropped.
+/// Over WebSocket the credential rides the upgrade: a stale token is rejected
+/// with `401` before `101` (`AUD-P1-36`), and if a previously-valid token
+/// expires mid-connection, the refusal arrives in the body (binding spec §6)
+/// as `401` on unary calls and streams alike and drops the refused token.
 #[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_refused_token_is_a_401_over_websocket() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use a2a_protocol_client::transport::websocket::{WebSocketTransport, WebSocketTransportConfig};
     use a2a_protocol_server::dispatch::websocket::WebSocketDispatcher;
+    use a2a_protocol_server::{CallContext, RequestHandlerBuilder, ServerInterceptor};
+    use a2a_protocol_types::error::{A2aError, A2aResult};
     use a2a_protocol_types::message::Message;
     use a2a_protocol_types::params::MessageSendParams;
 
-    let addr = {
+    // Part 1: stale token rejected before 101 with 401 (AUD-P1-36).
+    let strict_addr = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(
             Arc::new(WebSocketDispatcher::new(handler()))
+                .serve_with_shutdown(listener, std::future::pending()),
+        );
+        addr
+    };
+    let stale_err = WebSocketTransport::connect_with_config(
+        format!("ws://{strict_addr}"),
+        WebSocketTransportConfig::default()
+            .with_extra_headers([("authorization".to_owned(), "Bearer stale".to_owned())].into()),
+    )
+    .await
+    .expect_err("stale token must be refused before 101");
+    assert!(
+        matches!(stale_err, ClientError::UnexpectedStatus { status: 401, .. }),
+        "expected 401 at upgrade, got {stale_err:?}"
+    );
+
+    // Part 2: token valid at upgrade then revoked mid-connection -> in-band
+    // 401 on unary and streaming calls drops the stale token in TokenProvider.
+    struct RevocableAuth(Arc<AtomicBool>);
+    impl ServerInterceptor for RevocableAuth {
+        fn before<'a>(
+            &'a self,
+            ctx: &'a CallContext,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            let auth = ctx.http_headers().get("authorization").cloned();
+            let active = self.0.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if auth.as_deref() == Some("Bearer fresh")
+                    || (active && auth.as_deref() == Some("Bearer stale"))
+                {
+                    Ok(())
+                } else {
+                    Err(A2aError::unauthenticated(
+                        "authentication required",
+                        "Bearer realm=\"a2a\"",
+                    ))
+                }
+            })
+        }
+        fn after<'a>(
+            &'a self,
+            _ctx: &'a CallContext,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let stale_active = Arc::new(AtomicBool::new(true));
+    let revocable_handler = Arc::new(
+        RequestHandlerBuilder::new(Exec)
+            .without_agent_card()
+            .with_interceptor(RevocableAuth(Arc::clone(&stale_active)))
+            .build()
+            .expect("handler"),
+    );
+    let addr = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(
+            Arc::new(WebSocketDispatcher::new(revocable_handler))
                 .serve_with_shutdown(listener, std::future::pending()),
         );
         addr
@@ -191,6 +255,7 @@ async fn a_refused_token_is_a_401_over_websocket() {
     };
 
     let stale = connect("stale").await;
+    stale_active.store(false, Ordering::SeqCst);
     let first = stale.get_task(TaskQueryParams::new("nope")).await;
     assert!(
         matches!(

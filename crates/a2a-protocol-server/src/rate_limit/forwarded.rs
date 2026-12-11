@@ -54,6 +54,7 @@ impl ForwardedHeader {
                 .map(|e| Some(e.to_owned()))
                 .collect(),
             Self::Forwarded => split_unquoted(value, b',')
+                .unwrap_or_default()
                 .into_iter()
                 .filter(|element| !element.trim().is_empty())
                 .map(for_parameter)
@@ -63,63 +64,103 @@ impl ForwardedHeader {
 }
 
 /// The value of an element's `for` parameter (RFC 7239 §4, §6), unquoted.
-/// `None` when the element has none, or it is `unknown` (§6.2).
+/// `None` when the element has none, is malformed, or is `unknown` (§6.2).
 fn for_parameter(element: &str) -> Option<String> {
-    split_unquoted(element, b';').into_iter().find_map(|pair| {
+    split_unquoted(element, b';')?.into_iter().find_map(|pair| {
         let (name, value) = pair.split_once('=')?;
         if !name.trim().eq_ignore_ascii_case("for") {
             return None;
         }
-        let value = unquote(value.trim());
+        let value = unquote_strict(value.trim())?;
         (!value.is_empty() && !value.eq_ignore_ascii_case("unknown")).then_some(value)
     })
 }
 
 /// `s` split at each `separator` that is outside a quoted string.
 ///
+/// Fails closed (`None`) on malformed quoting (`AUD-P1-35`): an unclosed quote
+/// or trailing backslash escape at EOF, a quote opening in the middle of an
+/// unquoted token, or non-delimiter garbage immediately following a closing
+/// quote.
+///
 /// Walked by bytes: the separator, the quote and the backslash are ASCII, and
 /// no byte of a multi-byte UTF-8 character is, so every cut is at a character
 /// boundary and the part after a separator starts one byte on.
-fn split_unquoted(s: &str, separator: u8) -> Vec<&str> {
+pub(crate) fn split_unquoted(s: &str, separator: u8) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
     let mut escaped = false;
+    let mut after_close_quote = false;
+    let mut prev_non_ows: Option<u8> = None;
     for (i, b) in s.bytes().enumerate() {
         if escaped {
             escaped = false;
-        } else if quoted && b == b'\\' {
-            escaped = true;
+        } else if quoted {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                quoted = false;
+                after_close_quote = true;
+                prev_non_ows = Some(b'"');
+            }
+        } else if after_close_quote {
+            if b == separator {
+                parts.push(&s[start..i]);
+                start = i + 1;
+                after_close_quote = false;
+                prev_non_ows = Some(b);
+            } else if b == b' ' || b == b'\t' {
+                // OWS allowed after a closing quote before a delimiter or EOF.
+            } else if separator == b',' && b == b';' {
+                // Next parameter inside the same comma-separated element.
+                after_close_quote = false;
+                prev_non_ows = Some(b);
+            } else {
+                return None;
+            }
         } else if b == b'"' {
-            quoted = !quoted;
-        } else if b == separator && !quoted {
+            if !matches!(prev_non_ows, None | Some(b'=' | b',' | b';')) {
+                return None;
+            }
+            quoted = true;
+        } else if b == separator {
             parts.push(&s[start..i]);
             start = i + 1;
+            prev_non_ows = Some(b);
+        } else if b != b' ' && b != b'\t' {
+            prev_non_ows = Some(b);
         }
     }
+    if quoted || escaped {
+        return None;
+    }
     parts.push(&s[start..]);
-    parts
+    Some(parts)
 }
 
 /// A token as itself; a quoted string without its quotes and with each
 /// quoted pair (`\x`) as the character it escapes (RFC 9110 §5.6.4).
-fn unquote(value: &str) -> String {
-    let Some(inner) = value.strip_prefix('"') else {
-        return value.to_owned();
+///
+/// Fails closed (`None`) on unclosed quotes, unescaped quotes, or a trailing
+/// backslash escape.
+pub(crate) fn unquote_strict(value: &str) -> Option<String> {
+    let Some(rest) = value.strip_prefix('"') else {
+        return (!value.contains('"')).then(|| value.to_owned());
     };
-    let inner = inner.strip_suffix('"').unwrap_or(inner);
+    let inner = rest.strip_suffix('"')?;
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
         if c == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            }
+            out.push(chars.next()?);
+        } else if c == '"' {
+            return None;
         } else {
             out.push(c);
         }
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -201,7 +242,10 @@ mod tests {
             fwd(r#"for="_a\"b,c", for=10.0.0.1"#),
             [Some(hop(r#"_a"b,c"#)), Some(hop("10.0.0.1"))]
         );
-        assert_eq!(fwd(r#"for="\\x"#), [Some(hop(r"\x"))], "an unclosed quote");
+        assert!(
+            fwd(r#"for="\\x"#).is_empty(),
+            "an unclosed quote fails closed (AUD-P1-35)"
+        );
         // A quoted pair exists only inside a quoted string (RFC 9110
         // §5.6.4): outside one a backslash is text, and the comma after it
         // still separates.
@@ -209,7 +253,22 @@ mod tests {
             fwd(r"for=a\, for=10.0.0.1"),
             [Some(hop(r"a\")), Some(hop("10.0.0.1"))]
         );
-        assert_eq!(fwd(r#"for="x\"#), [Some(hop("x"))], "a trailing backslash");
+        assert!(
+            fwd(r#"for="x\"#).is_empty(),
+            "a trailing backslash / unclosed quote fails closed (AUD-P1-35)"
+        );
+        assert!(
+            fwd(r#"for="1.2.3.4"garbage, for=10.0.0.1"#).is_empty(),
+            "trailing non-delimiter garbage after closing quote fails closed"
+        );
+        assert!(
+            fwd(r#"for=198.51.100.1;x=", for=203.0.113.99"#).is_empty(),
+            "unclosed quote smuggling a spoofed hop fails closed"
+        );
+        assert!(
+            fwd(r#"for=198.51.100.1;x=", for="[2001:db8::1]:443""#).is_empty(),
+            "unclosed quote colliding with quoted IPv6 proxy hop fails closed"
+        );
     }
 
     #[test]

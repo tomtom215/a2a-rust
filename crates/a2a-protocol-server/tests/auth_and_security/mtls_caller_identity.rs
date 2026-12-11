@@ -254,29 +254,29 @@ async fn the_client_certificate_names_the_caller_over_wss() {
             .unwrap();
         req.headers_mut()
             .insert("a2a-version", "1.0".parse().unwrap());
-        let (mut ws, _) = tokio_tungstenite::client_async(req, tls).await.unwrap();
-        ws.send(WsMessage::Text(
-            r#"{"jsonrpc":"2.0","id":7,"method":"GetTask","params":{"id":"nope"}}"#.into(),
-        ))
-        .await
-        .unwrap();
-        let answer: serde_json::Value = loop {
-            if let WsMessage::Text(t) = ws.next().await.unwrap().unwrap() {
-                break serde_json::from_str(&t).unwrap();
-            }
-        };
-        let code = answer["error"]["code"].as_i64();
+        let upgraded = tokio_tungstenite::client_async(req, tls).await;
         if with_cert {
-            assert_eq!(
-                seen.0.lock().unwrap().pop(),
-                Some(Some(mtls(&certificate_fingerprint(&pki.client.0))))
-            );
+            let (mut ws, _) = upgraded.expect("mTLS upgrade admitted");
+            ws.send(WsMessage::Text(
+                r#"{"jsonrpc":"2.0","id":7,"method":"GetTask","params":{"id":"nope"}}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let answer: serde_json::Value = loop {
+                if let WsMessage::Text(t) = ws.next().await.unwrap().unwrap() {
+                    break serde_json::from_str(&t).unwrap();
+                }
+            };
+            assert_eq!(answer["error"]["code"].as_i64(), Some(-32001), "{answer}");
+            let expected = Some(mtls(&certificate_fingerprint(&pki.client.0)));
+            let recorded = std::mem::take(&mut *seen.0.lock().unwrap());
+            assert_eq!(recorded, vec![expected.clone(), expected]);
         } else {
-            assert!(seen.0.lock().unwrap().is_empty(), "refused: {answer}");
-        }
-        if !with_cert {
-            // Over JSON-RPC an authentication refusal is Invalid Request.
-            assert_eq!(code, Some(-32600), "{answer}");
+            let Err(tokio_tungstenite::tungstenite::Error::Http(resp)) = upgraded else {
+                panic!("standalone wss:// must refuse upgrade without certificate (AUD-P1-36)");
+            };
+            assert_eq!(resp.status(), 401);
+            assert!(seen.0.lock().unwrap().is_empty());
         }
     }
 }

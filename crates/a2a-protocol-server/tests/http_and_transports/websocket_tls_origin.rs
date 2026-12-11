@@ -207,6 +207,61 @@ async fn allow_any_origin_accepts_every_origin() {
     .expect("allow_any_origin: accepted");
 }
 
+/// Regression test for `AUD-P1-36`: standalone `WebSocketDispatcher` rejects
+/// unauthenticated upgrades with HTTP `401` before `101 Switching Protocols`
+/// and releases connection permits immediately (consuming 0 post-handshake
+/// slots even when `max_connections == 1`).
+#[tokio::test]
+async fn standalone_websocket_rejects_unauthenticated_upgrades_without_consuming_slots() {
+    use a2a_protocol_server::BearerTokenAuthInterceptor;
+
+    let handler = RequestHandlerBuilder::new(Done)
+        .with_agent_card(card())
+        .with_interceptor(BearerTokenAuthInterceptor::new(["valid-token"]))
+        .build()
+        .expect("handler");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("serve");
+    let addr = listener.local_addr().expect("serve");
+    tokio::spawn(
+        Arc::new(WebSocketDispatcher::new(Arc::new(handler)).with_max_connections(1))
+            .serve_with_shutdown(listener, std::future::pending()),
+    );
+    let url = format!("ws://{addr}/");
+
+    // Multiple unauthenticated / wrong-token upgrades must all fail with 401
+    // before 101 and never hold the single connection slot.
+    for auth in [None, Some("Bearer wrong-1"), Some("Bearer wrong-2")] {
+        let mut req = request(&url, None);
+        if let Some(a) = auth {
+            req.headers_mut()
+                .insert("authorization", a.parse().expect("value"));
+        }
+        match tokio_tungstenite::connect_async(req).await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+                assert_eq!(resp.status(), 401, "{auth:?}");
+            }
+            other => panic!(
+                "expected 401 refusal for {auth:?}, got {:?}",
+                other.map(|_| ())
+            ),
+        }
+    }
+
+    // Authenticated client immediately gets the single slot and succeeds.
+    let mut ok_req = request(&url, None);
+    ok_req.headers_mut().insert(
+        "authorization",
+        "Bearer valid-token".parse().expect("value"),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(ok_req)
+        .await
+        .expect("authenticated upgrade succeeds immediately");
+    ws.send(get_task()).await.expect("send");
+    assert_eq!(next_json(&mut ws).await["id"], 7);
+}
+
 // ── TLS ──────────────────────────────────────────────────────────────────
 
 #[cfg(feature = "tls-rustls")]
@@ -369,5 +424,58 @@ mod tls {
             }
             other => panic!("expected a 403 refusal, got {:?}", other.map(|_| ())),
         }
+    }
+
+    /// Regression test for `AUD-P1-36`: `Origin: http://localhost:{port}` over
+    /// a TLS `WebSocketUpgrades` listener must be rejected with `403` (RFC 6454
+    /// scheme mismatch), while `Origin: https://localhost:{port}` is accepted.
+    #[tokio::test]
+    async fn https_websocket_upgrades_reject_http_same_host_cswsh() {
+        use a2a_protocol_server::dispatch::CombinedDispatcher;
+        use a2a_protocol_server::serve::Server;
+        use a2a_protocol_server::tls::server_config_from_pem;
+
+        let certs = certs();
+        let tls_cfg = server_config_from_pem(certs.cert_pem.as_bytes(), certs.key_pem.as_bytes())
+            .expect("tls cfg");
+        let handler = Arc::new(
+            RequestHandlerBuilder::new(Done)
+                .with_agent_card(card())
+                .build()
+                .expect("handler"),
+        );
+        let server = Server::bind("127.0.0.1:0")
+            .await
+            .expect("bind")
+            .with_tls(tls_cfg);
+        let addr = server.local_addr().expect("addr");
+        let combined = CombinedDispatcher::new(Arc::clone(&handler))
+            .with_websocket(WebSocketDispatcher::new(handler));
+        tokio::spawn(server.serve_with_shutdown(combined, std::future::pending()));
+
+        let url = format!("wss://localhost:{}/", addr.port());
+        let tls_bad = session(addr, &certs.ca).await;
+        match tokio_tungstenite::client_async(
+            request(&url, Some(&format!("http://localhost:{}", addr.port()))),
+            tls_bad,
+        )
+        .await
+        {
+            Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+                assert_eq!(resp.status(), 403, "http:// origin over wss:// must be 403");
+            }
+            other => panic!(
+                "expected 403 for http:// over wss://, got {:?}",
+                other.map(|_| ())
+            ),
+        }
+
+        let tls_ok = session(addr, &certs.ca).await;
+        tokio_tungstenite::client_async(
+            request(&url, Some(&format!("https://localhost:{}", addr.port()))),
+            tls_ok,
+        )
+        .await
+        .expect("https:// same-origin over wss:// is allowed");
     }
 }
