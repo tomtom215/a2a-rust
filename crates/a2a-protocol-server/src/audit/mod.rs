@@ -268,6 +268,11 @@ pub(crate) async fn record_halt(
             "root"
         }
         crate::store::halt::HaltScope::Tenant(_) => "tenant",
+        crate::store::halt::HaltScope::Caller(caller) => {
+            r.detail
+                .insert("haltedCaller".to_owned(), caller.as_str().into());
+            "caller"
+        }
     };
     r.detail.insert("scope".to_owned(), kind.into());
     if let Some(reason) = reason {

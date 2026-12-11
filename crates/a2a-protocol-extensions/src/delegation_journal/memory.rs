@@ -247,6 +247,27 @@ impl DelegationJournal for InMemoryDelegationJournal {
         open.truncate(limit);
         Box::pin(async move { Ok(open) })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        let removed = {
+            let mut map = self.map();
+            let before = map.len();
+            map.retain(|_, r| !super::record_belongs_to_caller(r, caller));
+            u64::try_from(before.saturating_sub(map.len())).unwrap_or(u64::MAX)
+        };
+        Box::pin(async move { Ok(removed) })
+    }
+
+    fn export_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, Vec<DelegationRecord>> {
+        let mut records: Vec<_> = self
+            .map()
+            .values()
+            .filter(|r| super::record_belongs_to_caller(r, caller))
+            .cloned()
+            .collect();
+        records.sort_by(|a, b| a.started_at_ms.cmp(&b.started_at_ms).then(a.id.cmp(&b.id)));
+        Box::pin(async move { Ok(records) })
+    }
 }
 
 fn after_cursor_ok(

@@ -240,10 +240,7 @@ impl StepJournal for SqliteStepJournal {
 
     fn erase<'a>(&'a self, principal: &'a str, tenant: Option<&'a str>) -> JournalFuture<'a, u64> {
         Box::pin(async move {
-            let mut conn = self.pool.acquire().await.map_err(|e| failed("erase", &e))?;
-            // Overwrite the freed pages: a run's content is what is erased.
-            sqlx::query("PRAGMA secure_delete = ON")
-                .execute(&mut *conn)
+            let mut conn = crate::sqlite_pool::acquire_secure_delete(&self.pool)
                 .await
                 .map_err(|e| failed("erase", &e))?;
             let done = sqlx::query(
@@ -254,6 +251,7 @@ impl StepJournal for SqliteStepJournal {
             .execute(&mut *conn)
             .await
             .map_err(|e| failed("erase", &e))?;
+            crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
             Ok(done.rows_affected())
         })
     }

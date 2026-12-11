@@ -228,37 +228,55 @@ fn parse_resume_request(body: &[u8], query: &str) -> ServerResult<ResumeHaltRequ
     }
     let tenant = parse_query_param(query, "tenant");
     let root = parse_query_param(query, "root");
+    let caller = parse_query_param(query, "caller");
     let scope = match parse_query_param(query, "scope").as_deref() {
         Some("all") => {
-            if tenant.is_some() || root.is_some() {
+            if tenant.is_some() || root.is_some() || caller.is_some() {
                 return Err(ServerError::InvalidParams(
-                    "scope=all must not be combined with tenant or root query parameters".into(),
+                    "scope=all must not be combined with tenant, root, or caller query parameters"
+                        .into(),
                 ));
             }
             AdminHaltScope::all()
         }
         Some("tenant") => {
-            if root.is_some() {
+            if root.is_some() || caller.is_some() {
                 return Err(ServerError::InvalidParams(
-                    "scope=tenant must not be combined with root query parameter".into(),
+                    "scope=tenant must not be combined with root or caller query parameters".into(),
                 ));
             }
             AdminHaltScope::tenant(tenant.unwrap_or_default())
         }
         Some("root") => {
+            if caller.is_some() {
+                return Err(ServerError::InvalidParams(
+                    "scope=root must not be combined with caller query parameter".into(),
+                ));
+            }
             let root = root.ok_or_else(|| {
                 ServerError::InvalidParams("root resume query requires `root` parameter".into())
             })?;
             AdminHaltScope::root(tenant.unwrap_or_default(), root)
         }
+        Some("caller") => {
+            if tenant.is_some() || root.is_some() {
+                return Err(ServerError::InvalidParams(
+                    "scope=caller must not be combined with tenant or root query parameters".into(),
+                ));
+            }
+            let caller = caller.filter(|c| !c.is_empty()).ok_or_else(|| {
+                ServerError::InvalidParams("caller resume query requires `caller` parameter".into())
+            })?;
+            AdminHaltScope::caller(caller)
+        }
         Some(other) => {
             return Err(ServerError::InvalidParams(format!(
-                "unknown resume scope {other:?}; expected all, tenant, or root"
+                "unknown resume scope {other:?}; expected all, tenant, root, or caller"
             )));
         }
         None => {
             return Err(ServerError::InvalidParams(
-                "resume requires a JSON body or explicit `scope` query parameter (all, tenant, or root)"
+                "resume requires a JSON body or explicit `scope` query parameter (all, tenant, root, or caller)"
                     .into(),
             ));
         }

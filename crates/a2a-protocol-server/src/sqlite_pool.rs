@@ -115,6 +115,41 @@ pub async fn begin_immediate(
     pool.begin_with("BEGIN IMMEDIATE").await
 }
 
+/// Acquires a `SQLite` connection with `PRAGMA secure_delete = ON` explicitly
+/// enforced on that connection (even when the pool was supplied externally via
+/// `from_pool`) so deleted rows are overwritten with zeros in the database file
+/// (`AUD-P0-06`, GDPR Art. 17).
+pub async fn acquire_secure_delete(
+    pool: &SqlitePool,
+) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("PRAGMA secure_delete = ON")
+        .execute(&mut *conn)
+        .await?;
+    Ok(conn)
+}
+
+/// Begins a `BEGIN IMMEDIATE` write transaction on an already-acquired
+/// `SQLite` connection.
+pub async fn begin_immediate_on(
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
+    use sqlx::Connection as _;
+    conn.begin_with("BEGIN IMMEDIATE").await
+}
+
+/// Runs `PRAGMA wal_checkpoint(TRUNCATE)` on `conn` after an erasure commit so
+/// earlier WAL page images holding erased PII are flushed and truncated
+/// (`AUD-P0-06`, GDPR Art. 17).
+pub async fn checkpoint_truncate(conn: &mut sqlx::SqliteConnection) {
+    if let Err(_e) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_optional(&mut *conn)
+        .await
+    {
+        trace_warn!(error = %_e, "sqlite wal_checkpoint(TRUNCATE) after erasure failed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -458,6 +458,23 @@ impl TaskStore for TracedTaskStore {
     fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
         self.run("trim_event_log", self.inner.trim_event_log(task_id, below))
     }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerErasure> {
+        self.run(
+            "erase_caller_partitions",
+            self.inner.erase_caller_partitions(caller),
+        )
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, Vec<crate::store::caller_keys::ExportedTask>> {
+        self.run("export_caller", self.inner.export_caller(caller))
+    }
 }
 
 #[cfg(test)]

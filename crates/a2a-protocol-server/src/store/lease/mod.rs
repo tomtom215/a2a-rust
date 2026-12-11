@@ -470,4 +470,12 @@ pub trait LeaseStore: Send + Sync + 'static {
     ) -> LeaseFut<'a, Vec<LeaseInfo>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    /// Permanently removes every lease and lease-group row in `caller`'s
+    /// isolated partitions across all tenants (GDPR Art. 17; `AUD-P0-06`).
+    ///
+    /// Returns the total number of rows deleted.
+    fn erase_caller<'a>(&'a self, _caller: &'a str) -> LeaseFut<'a, u64> {
+        Box::pin(async { Ok(0) })
+    }
 }

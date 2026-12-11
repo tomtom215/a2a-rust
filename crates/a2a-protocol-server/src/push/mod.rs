@@ -37,8 +37,8 @@ pub use outbox::PostgresPushOutbox;
 #[cfg(feature = "sqlite")]
 pub use outbox::SqlitePushOutbox;
 pub use outbox::{
-    InMemoryPushOutbox, OutboxQuota, PushOutbox, is_outbox_full, is_outbox_oversized, outbox_full,
-    outbox_oversized,
+    DeadLetterEntry, InMemoryPushOutbox, OutboxQuota, PushOutbox, is_outbox_full,
+    is_outbox_oversized, outbox_full, outbox_oversized,
 };
 pub use request::{current_delivery_id, with_delivery_id};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};

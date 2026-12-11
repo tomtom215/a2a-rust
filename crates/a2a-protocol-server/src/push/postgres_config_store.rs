@@ -134,6 +134,10 @@ impl PushConfigStore for PostgresPushConfigStore {
         crate::store::Durability::Persistent
     }
 
+    fn seals_content(&self) -> bool {
+        self.sealing.is_sealed()
+    }
+
     fn set<'a>(
         &'a self,
         mut config: TaskPushNotificationConfig,

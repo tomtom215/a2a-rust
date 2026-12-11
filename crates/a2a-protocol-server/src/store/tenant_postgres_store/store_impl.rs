@@ -22,9 +22,7 @@ use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{TenantAwarePostgresTaskStore, to_a2a_error};
 use crate::store::ParkedTask;
-use crate::store::event_log_sql::{
-    decode_json_row, encode_json, limit_to_i64, report_no_op_append, seq_from_i64, seq_to_i64,
-};
+use crate::store::event_log_sql::{encode_json, report_no_op_append, seq_from_i64, seq_to_i64};
 use crate::store::log_notify;
 use crate::store::task_store::parked::ParkedPage;
 use crate::store::task_store::{RecordedEvent, TaskStore};
@@ -129,21 +127,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     }
 
     fn idempotency_holder<'a>(&'a self, key: &'a str) -> idem::HolderFuture<'a> {
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            let row = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(idem::PG_PEEK)
-                    .bind(&tenant)
-                    .bind(key)
-                    .fetch_optional(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            row.map(|row| {
-                crate::store::key_claim::postgres::holder(&row).map_err(|e| to_a2a_error(&e))
-            })
-            .transpose()
-        })
+        Box::pin(super::idempotency_holder(self, key))
     }
 
     fn save<'a>(
@@ -453,22 +437,7 @@ impl TaskStore for TenantAwarePostgresTaskStore {
         after_seq: u64,
         limit: usize,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
-        Box::pin(async move {
-            let tenant = TenantContext::partition();
-            let after = seq_to_i64(after_seq)?;
-            let rows: Vec<(i64, serde_json::Value)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as(evlog::PG_SELECT_AFTER)
-                        .bind(&tenant)
-                        .bind(task_id.0.as_str())
-                        .bind(after)
-                        .bind(limit_to_i64(limit))
-                        .fetch_all(&self.pool)
-                })
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-            rows.into_iter().map(decode_json_row).collect()
-        })
+        Box::pin(super::read_events(self, task_id, after_seq, limit))
     }
 
     fn count<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
@@ -492,5 +461,31 @@ impl TaskStore for TenantAwarePostgresTaskStore {
 
     fn parked_tasks<'a>(&'a self, after: Option<&'a ParkedTask>, limit: usize) -> ParkedPage<'a> {
         Box::pin(super::parked(self, after, limit))
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            Self::erase_caller(self, caller)
+                .await
+                .map_err(|e| to_a2a_error(&e))
+        })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedTask>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(Self::export_caller(self, caller))
     }
 }

@@ -10,13 +10,16 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::quota::{Admit, InUse, Usage};
+use super::quota::{Admit, Usage};
 use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, OutboxQuota, PushOutbox};
 
-/// The webhook of a task a row is for: its rows are delivered in order.
-type Webhook = (String, Option<String>, String, String);
+#[path = "memory_gdpr.rs"]
+mod gdpr;
 
-fn webhook(d: &NewDelivery) -> Webhook {
+/// The webhook of a task a row is for: its rows are delivered in order.
+pub(super) type Webhook = (String, Option<String>, String, String);
+
+pub(super) fn webhook(d: &NewDelivery) -> Webhook {
     (
         d.tenant.clone(),
         d.caller.clone(),
@@ -25,8 +28,8 @@ fn webhook(d: &NewDelivery) -> Webhook {
     )
 }
 
-struct Row {
-    delivery: NewDelivery,
+pub(super) struct Row {
+    pub(super) delivery: NewDelivery,
     recorded: Instant,
     due: Instant,
     attempts: u32,
@@ -35,7 +38,7 @@ struct Row {
     /// Reserved before its event was stored; armed once it was.
     reservation: Option<Reserved>,
     /// The event's length as JSON: what it counts against its tenant's quota.
-    bytes: u64,
+    pub(super) bytes: u64,
 }
 
 /// What a row remembers of its reservation.
@@ -49,20 +52,20 @@ struct Reserved {
 }
 
 impl Row {
-    fn leased(&self, now: Instant) -> bool {
+    pub(super) fn leased(&self, now: Instant) -> bool {
         self.lease.as_ref().is_some_and(|(_, until)| *until > now)
     }
 
     /// Reserved and not armed yet.
-    fn unarmed(&self) -> bool {
+    pub(super) fn unarmed(&self) -> bool {
         self.reservation.as_ref().is_some_and(|r| !r.armed)
     }
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     next: i64,
-    rows: BTreeMap<i64, Row>,
+    pub(super) rows: BTreeMap<i64, Row>,
 }
 
 /// An in-memory [`PushOutbox`]. It keeps [`OutboxQuota::default`] per
@@ -111,57 +114,8 @@ impl InMemoryPushOutbox {
         self
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl State {
-    /// What `tenant`'s rows and every tenant's rows hold, with `mine` and
-    /// `mine_total`, what a recording added before its next row.
-    fn in_use(&self, tenant: &str, mine: Usage, mine_total: Usage) -> InUse {
-        let held = InUse {
-            mine,
-            mine_total,
-            ..InUse::default()
-        };
-        self.rows.values().fold(held, |mut held, row| {
-            held.total = held.total.plus(row.bytes);
-            if row.delivery.tenant == tenant {
-                held.tenant = held.tenant.plus(row.bytes);
-            }
-            held
-        })
-    }
-
-    /// Makes room for one more row of `key` under `per_webhook`; whether the
-    /// new row, which ends a turn when `ends_turn`, is to be kept, and the row
-    /// dropped for it, if one was.
-    fn make_room(
-        &mut self,
-        key: &Webhook,
-        ends_turn: bool,
-        per_webhook: usize,
-        now: Instant,
-    ) -> (bool, Option<(i64, Row)>) {
-        let waiting: Vec<i64> = self
-            .rows
-            .iter()
-            .filter(|(_, row)| webhook(&row.delivery) == *key)
-            .map(|(seq, _)| *seq)
-            .collect();
-        if waiting.len() < per_webhook.max(1) {
-            return (true, None);
-        }
-        let oldest = waiting.into_iter().find(|seq| {
-            self.rows
-                .get(seq)
-                .is_some_and(|row| !row.delivery.ends_turn && !row.leased(now) && !row.unarmed())
-        });
-        match oldest {
-            Some(seq) => (true, self.rows.remove(&seq).map(|row| (seq, row))),
-            None => (ends_turn, None),
-        }
     }
 }
 
@@ -493,5 +447,13 @@ impl PushOutbox for InMemoryPushOutbox {
 
     fn pending(&self) -> OutboxFuture<'_, usize> {
         Box::pin(async move { Ok(self.lock().rows.len()) })
+    }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, u64> {
+        Box::pin(async move { Ok(self.erase_caller_sync(caller)) })
+    }
+
+    fn export_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, Vec<NewDelivery>> {
+        Box::pin(async move { Ok(self.export_caller_sync(caller)) })
     }
 }

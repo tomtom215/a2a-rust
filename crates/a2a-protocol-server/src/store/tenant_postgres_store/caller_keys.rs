@@ -6,15 +6,62 @@
 //! [`TenantAwarePostgresTaskStore::migrate_caller_keys`]; see
 //! [`caller_keys`](crate::store::caller_keys).
 
-use super::TenantAwarePostgresTaskStore;
+use a2a_protocol_types::error::{A2aError, A2aResult};
+use a2a_protocol_types::task::Task;
+
+use super::{TenantAwarePostgresTaskStore, to_a2a_error};
 use crate::store::caller_keys::{
-    CallerErasure, CallerKeyMigration, is_callers_partition, moved_partition,
+    CallerErasure, CallerKeyMigration, ExportedTask, is_callers_partition, moved_partition,
+    partition_tenant,
 };
+
+/// Creates and once-backfills the indexed `a2a_caller_partitions` catalog table
+/// plus `AFTER INSERT` triggers across all four tenant tables so caller
+/// erasure, export, and key migration stay O(partitions) (`AUD-P0-06`).
+pub(super) const PG_CATALOG_SCHEMA_SQL: &str = "DO $cp$ BEGIN
+    IF to_regclass(format('%I.%I', current_schema(), 'a2a_caller_partitions')) IS NULL THEN
+        CREATE TABLE a2a_caller_partitions (
+            partition TEXT PRIMARY KEY
+        );
+        CREATE OR REPLACE FUNCTION a2a_record_caller_partition() RETURNS trigger
+        LANGUAGE plpgsql AS $fn$
+        BEGIN
+            IF strpos(NEW.tenant_id, chr(31)) > 0 THEN
+                INSERT INTO a2a_caller_partitions (partition)
+                VALUES (NEW.tenant_id)
+                ON CONFLICT DO NOTHING;
+            END IF;
+            RETURN NULL;
+        END $fn$;
+        DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_tasks ON tenant_tasks;
+        CREATE TRIGGER trg_a2a_caller_partitions_tasks
+            AFTER INSERT ON tenant_tasks
+            FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
+        DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_events ON tenant_task_events;
+        CREATE TRIGGER trg_a2a_caller_partitions_events
+            AFTER INSERT ON tenant_task_events
+            FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
+        DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_messages ON a2a_tenant_task_messages;
+        CREATE TRIGGER trg_a2a_caller_partitions_messages
+            AFTER INSERT ON a2a_tenant_task_messages
+            FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
+        DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_idem ON tenant_idempotency_keys;
+        CREATE TRIGGER trg_a2a_caller_partitions_idem
+            AFTER INSERT ON tenant_idempotency_keys
+            FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
+        INSERT INTO a2a_caller_partitions (partition)
+        SELECT tenant_id FROM tenant_tasks WHERE strpos(tenant_id, chr(31)) > 0
+        UNION SELECT tenant_id FROM tenant_task_events WHERE strpos(tenant_id, chr(31)) > 0
+        UNION SELECT tenant_id FROM a2a_tenant_task_messages WHERE strpos(tenant_id, chr(31)) > 0
+        UNION SELECT tenant_id FROM tenant_idempotency_keys WHERE strpos(tenant_id, chr(31)) > 0
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $cp$";
 
 impl TenantAwarePostgresTaskStore {
     /// Moves each caller partition `map` renames to its new key, with its
-    /// tasks, their logged events and its idempotency keys, in one
-    /// transaction (audit register R12); see
+    /// tasks, their logged events, message history, and idempotency keys, in
+    /// one transaction (audit register R12, `AUD-P0-06`); see
     /// [`caller_keys`](crate::store::caller_keys).
     ///
     /// # Errors
@@ -26,11 +73,10 @@ impl TenantAwarePostgresTaskStore {
         map: impl Fn(&str) -> Option<String>,
     ) -> Result<CallerKeyMigration, sqlx::Error> {
         let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin()).await?;
-        let partitions: Vec<(String,)> = sqlx::query_as(
-            "SELECT tenant_id FROM tenant_tasks UNION SELECT tenant_id FROM tenant_idempotency_keys",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+        let partitions: Vec<(String,)> =
+            sqlx::query_as("SELECT partition FROM a2a_caller_partitions")
+                .fetch_all(&mut *tx)
+                .await?;
         let mut done = CallerKeyMigration::default();
         for (old,) in partitions {
             let Some(new) = moved_partition(&old, &map) else {
@@ -78,31 +124,36 @@ impl TenantAwarePostgresTaskStore {
             .execute(&mut *tx)
             .await?
             .rows_affected();
+            sqlx::query(
+                "INSERT INTO a2a_caller_partitions (partition) VALUES ($1) ON CONFLICT DO NOTHING",
+            )
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
+                .bind(&old)
+                .execute(&mut *tx)
+                .await?;
             done.partitions += 1;
             done.rows += tasks + events + messages + keys;
         }
         tx.commit().await?;
         Ok(done)
     }
-}
 
-impl TenantAwarePostgresTaskStore {
     /// Removes every partition of `caller`, in every tenant, with its tasks,
-    /// their logged events and its idempotency keys, in one transaction; see
-    /// [`CallerErasure`].
+    /// logged events, message history, and idempotency keys, in one
+    /// transaction (`AUD-P0-06`, GDPR Art. 17); see [`CallerErasure`].
     ///
     /// # Errors
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> Result<CallerErasure, sqlx::Error> {
         let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin()).await?;
-        let partitions: Vec<(String,)> = sqlx::query_as(
-            "SELECT tenant_id FROM tenant_tasks UNION SELECT tenant_id FROM tenant_idempotency_keys
-             UNION SELECT tenant_id FROM tenant_task_events
-             UNION SELECT tenant_id FROM a2a_tenant_task_messages",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+        let partitions: Vec<(String,)> =
+            sqlx::query_as("SELECT partition FROM a2a_caller_partitions")
+                .fetch_all(&mut *tx)
+                .await?;
         let mut done = CallerErasure::default();
         for (partition,) in partitions {
             if !is_callers_partition(&partition, caller) {
@@ -115,7 +166,7 @@ impl TenantAwarePostgresTaskStore {
                 "tenant_tasks",
                 "tenant_idempotency_keys",
             ] {
-                // `table` is one of the three literals above.
+                // `table` is one of the four static table-name literals above.
                 done.rows += sqlx::query(sqlx::AssertSqlSafe(format!(
                     "DELETE FROM {table} WHERE tenant_id = $1"
                 )))
@@ -124,9 +175,66 @@ impl TenantAwarePostgresTaskStore {
                 .await?
                 .rows_affected();
             }
+            sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
+                .bind(&partition)
+                .execute(&mut *tx)
+                .await?;
             done.partitions += 1;
         }
         tx.commit().await?;
         Ok(done)
+    }
+
+    /// Exports every task stored in `caller`'s isolated partitions across all
+    /// tenants with hydrated message history (GDPR Art. 15 / 20; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// A database or deserialization error.
+    pub async fn export_caller(&self, caller: &str) -> A2aResult<Vec<ExportedTask>> {
+        if caller.is_empty() {
+            return Ok(Vec::new());
+        }
+        let partitions: Vec<(String,)> = crate::store::pg_retry::retry(&*self.metrics, || {
+            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
+                .fetch_all(&self.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
+        let mut out = Vec::new();
+        for (partition,) in partitions {
+            let Some(tenant) = partition_tenant(&partition, caller) else {
+                continue;
+            };
+            let rows: Vec<(serde_json::Value,)> =
+                crate::store::pg_retry::retry(&*self.metrics, || {
+                    sqlx::query_as(
+                        "SELECT data FROM tenant_tasks
+                         WHERE tenant_id = $1 ORDER BY updated_at ASC, id ASC",
+                    )
+                    .bind(&partition)
+                    .fetch_all(&self.pool)
+                })
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+            let mut page: Vec<(String, Task)> = Vec::with_capacity(rows.len());
+            for (val,) in rows {
+                let task: Task = serde_json::from_value(val)
+                    .map_err(|e| A2aError::internal(format!("export_caller deserialize: {e}")))?;
+                page.push((String::new(), task));
+            }
+            crate::store::task_messages::postgres::hydrate_page(
+                &self.pool,
+                &*self.metrics,
+                Some(&partition),
+                &mut page,
+                None,
+            )
+            .await?;
+            for (_, task) in page {
+                out.push(ExportedTask::new(tenant.to_owned(), task));
+            }
+        }
+        Ok(out)
     }
 }

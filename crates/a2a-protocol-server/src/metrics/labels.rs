@@ -228,6 +228,9 @@ pub mod control {
         /// One task tree, from its root (a job; ADR 0034). The root is not a
         /// label: it is unbounded.
         pub const ROOT: &str = "root";
+        /// One authenticated caller across all tenants (`AUD-P2-37`). The
+        /// caller identity itself is not a label: it is unbounded.
+        pub const CALLER: &str = "caller";
     }
 
     /// What was applied.

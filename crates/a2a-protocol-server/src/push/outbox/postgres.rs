@@ -22,11 +22,12 @@ use sqlx::Row as _;
 use sqlx::postgres::PgPool;
 
 use super::body::{Body, context};
-use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, PushOutbox};
+use super::{ClaimedDelivery, DeadLetterEntry, Held, NewDelivery, OutboxFuture, PushOutbox};
 use crate::metrics::{Metrics, NoopMetrics};
 use crate::push::PushConfigCipher;
 use crate::store::pg_retry;
 
+mod admin;
 mod lease;
 mod record;
 use record::Reserve;
@@ -454,5 +455,29 @@ impl PushOutbox for PostgresPushOutbox {
             .map_err(|e| to_a2a_error(&e))?;
             Ok(usize::try_from(n).unwrap_or(usize::MAX))
         })
+    }
+
+    fn seals_content(&self) -> bool {
+        self.body.is_sealed()
+    }
+
+    fn list_dead_letter(&self, limit: usize) -> OutboxFuture<'_, Vec<DeadLetterEntry>> {
+        Box::pin(self.list_dead_letter_impl(limit))
+    }
+
+    fn replay_dead_letter(&self, seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(self.replay_dead_letter_impl(seq))
+    }
+
+    fn purge_dead_letter(&self, seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(self.purge_dead_letter_impl(seq))
+    }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, u64> {
+        Box::pin(self.erase_caller_impl(caller))
+    }
+
+    fn export_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, Vec<NewDelivery>> {
+        Box::pin(self.export_caller_impl(caller))
     }
 }

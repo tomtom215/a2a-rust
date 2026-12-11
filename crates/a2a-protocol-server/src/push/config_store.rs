@@ -94,6 +94,17 @@ pub trait PushConfigStore: Send + Sync + 'static {
         false
     }
 
+    /// Whether this store seals webhook configs and credentials at rest with a
+    /// cipher (`with_cipher`, `AUD-P2-05`).
+    ///
+    /// Defaults to `false`. [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData)
+    /// requires a configured push-config store to answer `true` unless
+    /// [`ExternalControl::EncryptionAtRest`](crate::profile::ExternalControl::EncryptionAtRest)
+    /// is declared.
+    fn seals_content(&self) -> bool {
+        false
+    }
+
     /// Returns the total number of stored configs the handler should count
     /// against its global ceiling, or `None` if this backend does not report a
     /// count (in which case only the per-task cap is enforced).
@@ -112,6 +123,40 @@ pub trait PushConfigStore: Send + Sync + 'static {
     /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the operation fails.
     fn count(&self) -> Pin<Box<dyn Future<Output = A2aResult<Option<usize>>> + Send + '_>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Removes every caller-isolated push config belonging to `caller` across
+    /// all tenants (GDPR Art. 17; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the operation fails.
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(crate::store::caller_keys::CallerErasure::default()) })
+    }
+
+    /// Exports all push configs stored in `caller`'s isolated partitions across
+    /// every tenant (GDPR Art. 15 / 20; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the operation fails.
+    fn export_caller<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedPushConfig>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -174,6 +219,16 @@ impl InMemoryPushConfigStore {
     pub const fn with_max_total_configs(mut self, max: usize) -> Self {
         self.max_total_configs = max;
         self
+    }
+
+    /// Returns a deterministic clone of every config in this store (for GDPR
+    /// Art. 15 / 20 data-subject export; `AUD-P0-06`).
+    pub(crate) async fn all_configs(&self) -> Vec<TaskPushNotificationConfig> {
+        let store = self.configs.read().await;
+        let mut configs: Vec<_> = store.values().cloned().collect();
+        drop(store);
+        configs.sort_by(|a, b| a.task_id.cmp(&b.task_id).then_with(|| a.id.cmp(&b.id)));
+        configs
     }
 }
 

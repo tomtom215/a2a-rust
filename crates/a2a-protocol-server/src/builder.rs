@@ -207,6 +207,10 @@ pub struct RequestHandlerBuilder {
     steering: Option<crate::steering::SteeringConfig>,
     #[cfg(feature = "audit")]
     audit: Option<Arc<crate::audit::AuditLog>>,
+    #[cfg(feature = "audit")]
+    allow_ephemeral_audit_store: bool,
+    #[cfg(feature = "audit")]
+    allow_short_audit_retention: bool,
     /// The profiles applied; `build()` checks what each needs.
     profiles: Vec<crate::profile::ProfileKind>,
     /// What the deployment declared about controls outside this process.
@@ -292,6 +296,10 @@ impl RequestHandlerBuilder {
             steering: None,
             #[cfg(feature = "audit")]
             audit: None,
+            #[cfg(feature = "audit")]
+            allow_ephemeral_audit_store: false,
+            #[cfg(feature = "audit")]
+            allow_short_audit_retention: false,
             profiles: Vec::new(),
             external_controls: Vec::new(),
         }
@@ -595,6 +603,27 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub const fn allow_process_local_stores(mut self) -> Self {
         self.allow_process_local_stores = true;
+        self
+    }
+
+    /// Permits an ephemeral / in-memory [`AuditStore`](crate::audit::AuditStore)
+    /// under [`Profile::Auditable`](crate::profile::Profile::Auditable) (for
+    /// tests or local demos; `AUD-P2-37`).
+    #[cfg(feature = "audit")]
+    #[must_use]
+    pub const fn allow_ephemeral_audit_store(mut self) -> Self {
+        self.allow_ephemeral_audit_store = true;
+        self
+    }
+
+    /// Permits an [`AuditLog`](crate::audit::AuditLog) retention floor shorter
+    /// than six months ([`SIX_MONTHS`](crate::audit::SIX_MONTHS)) under
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) (for tests
+    /// or non-high-risk deployments; `AUD-P2-37`).
+    #[cfg(feature = "audit")]
+    #[must_use]
+    pub const fn allow_short_audit_retention(mut self) -> Self {
+        self.allow_short_audit_retention = true;
         self
     }
 
@@ -1856,6 +1885,28 @@ impl RequestHandlerBuilder {
             return refuse(
                 "the auditable profile needs an authenticating interceptor: \
                  otherwise the records name no caller",
+            );
+        }
+        let ephemeral_ok = self.allow_ephemeral_audit_store
+            || self.allow_process_local_stores
+            || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
+        if !ephemeral_ok && !log.store().durability().is_persistent() {
+            return refuse(
+                "the auditable profile needs a persistent audit store \
+                 (SqliteAuditStore over a file or PostgresAuditStore, whose \
+                 durability() is Durability::Persistent): otherwise a restart \
+                 destroys the EU AI Act Art. 12/19 audit log. Call \
+                 allow_ephemeral_audit_store() in tests",
+            );
+        }
+        let short_ok = self.allow_short_audit_retention
+            || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
+        if !short_ok && log.retention().keep_for < crate::audit::SIX_MONTHS {
+            return refuse(
+                "the auditable profile requires an audit retention floor of at \
+                 least six months (184 days, EU AI Act Art. 19/26(6)): keep \
+                 AuditRetention::six_months() or call allow_short_audit_retention() \
+                 when a shorter floor is intended",
             );
         }
         Ok(())

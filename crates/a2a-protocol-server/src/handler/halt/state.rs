@@ -24,6 +24,8 @@ pub struct Halts {
     tenants: HashMap<String, LocalHalt>,
     /// By `(tenant, root)`.
     roots: HashMap<(String, String), LocalHalt>,
+    /// By authenticated caller identity (`HaltScope::Caller`).
+    callers: HashMap<String, LocalHalt>,
 }
 
 impl Halts {
@@ -36,15 +38,19 @@ impl Halts {
 
     /// Whether no halt is in force.
     pub(crate) fn is_empty(&self) -> bool {
-        self.all.is_none() && self.tenants.is_empty() && self.roots.is_empty()
+        self.all.is_none()
+            && self.tenants.is_empty()
+            && self.roots.is_empty()
+            && self.callers.is_empty()
     }
 
     /// Whether a halt in force may cover a task of `tenant`: one of every
-    /// tenant, of `tenant`, or of a job of `tenant`.
+    /// tenant, of `tenant`, of a job of `tenant`, or of any caller.
     pub(crate) fn may_cover(&self, tenant: &str) -> bool {
         self.all.is_some()
             || self.tenants.contains_key(tenant)
             || self.roots.keys().any(|(t, _)| t == tenant)
+            || !self.callers.is_empty()
     }
 
     /// Why a send of the job `root` in `tenant` is refused, if it is.
@@ -54,6 +60,22 @@ impl Halts {
                 .get(&(tenant.to_owned(), root.to_owned()))
                 .map(|h| h.reason.as_str())
         })
+    }
+
+    /// Why a send from authenticated `caller` is refused, if it is.
+    pub(crate) fn reason_for_caller(&self, caller: &str) -> Option<&str> {
+        self.callers.get(caller).map(|h| h.reason.as_str())
+    }
+
+    /// Why a send of `root` in `tenant` on behalf of `caller` is refused, if it is.
+    pub(crate) fn reason_for_turn(
+        &self,
+        tenant: &str,
+        root: &str,
+        caller: Option<&str>,
+    ) -> Option<&str> {
+        self.reason_for_root(tenant, root)
+            .or_else(|| caller.and_then(|c| self.reason_for_caller(c)))
     }
 
     #[cfg(test)]
@@ -75,6 +97,9 @@ impl Halts {
             HaltScope::Root { tenant, root } => {
                 self.roots.insert((tenant, root), entry);
             }
+            HaltScope::Caller(c) => {
+                self.callers.insert(c, entry);
+            }
         }
     }
 
@@ -89,6 +114,9 @@ impl Halts {
         for ((tenant, root), h) in &self.roots {
             out.push(stored_halt(HaltScope::root(tenant, root), h));
         }
+        for (caller, h) in &self.callers {
+            out.push(stored_halt(HaltScope::Caller(caller.clone()), h));
+        }
         out.sort_by(|a, b| scope_order_key(&a.scope).cmp(&scope_order_key(&b.scope)));
         out
     }
@@ -100,6 +128,7 @@ impl Halts {
             HaltScope::Root { tenant, root } => {
                 self.roots.remove(&(tenant.clone(), root.clone())).is_some()
             }
+            HaltScope::Caller(c) => self.callers.remove(c).is_some(),
         }
     }
 
@@ -110,6 +139,7 @@ impl Halts {
             HaltScope::Root { tenant, root } => {
                 self.roots.contains_key(&(tenant.clone(), root.clone()))
             }
+            HaltScope::Caller(c) => self.callers.contains_key(c),
         }
     }
 
@@ -123,6 +153,7 @@ impl Halts {
                     .keys()
                     .map(|(tenant, root)| HaltScope::root(tenant, root)),
             )
+            .chain(self.callers.keys().map(|c| HaltScope::Caller(c.clone())))
     }
 }
 
@@ -137,5 +168,6 @@ const fn scope_order_key(scope: &HaltScope) -> (u8, &str, &str) {
         HaltScope::All => (0, "", ""),
         HaltScope::Tenant(t) => (1, t.as_str(), ""),
         HaltScope::Root { tenant, root } => (2, tenant.as_str(), root.as_str()),
+        HaltScope::Caller(c) => (3, c.as_str(), ""),
     }
 }

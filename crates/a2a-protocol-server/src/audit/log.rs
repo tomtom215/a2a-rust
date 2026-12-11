@@ -52,6 +52,8 @@ pub struct AuditLog {
     runs: StdMutex<Runs>,
     failures: AtomicU64,
     pub(super) replica_id: Option<String>,
+    pub(super) retention: super::AuditRetention,
+    pub(super) retention_configured: bool,
     /// Records a required log holds for a store that refused them.
     pub(super) outcomes: super::outcomes::Outcomes,
     #[cfg(feature = "encryption")]
@@ -86,6 +88,8 @@ impl AuditLog {
             runs: StdMutex::new(Runs::default()),
             failures: AtomicU64::new(0),
             replica_id: None,
+            retention: super::AuditRetention::six_months(),
+            retention_configured: false,
             outcomes: super::outcomes::Outcomes::default(),
             #[cfg(feature = "encryption")]
             privacy: None,

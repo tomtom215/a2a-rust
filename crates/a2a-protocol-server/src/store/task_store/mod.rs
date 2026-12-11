@@ -1198,6 +1198,44 @@ pub trait TaskStore: Send + Sync + 'static {
             ))
         })
     }
+
+    /// Removes every caller-isolated partition belonging to `caller` across
+    /// all tenants (GDPR Art. 17; `AUD-P0-06`).
+    ///
+    /// Tenant-aware stores override this to remove tasks, logged events,
+    /// message history, and idempotency keys for `caller`. Non-tenant stores
+    /// return zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the store fails.
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(crate::store::caller_keys::CallerErasure::default()) })
+    }
+
+    /// Exports all tasks stored in `caller`'s isolated partitions across every
+    /// tenant (GDPR Art. 15 / 20; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the store fails.
+    fn export_caller<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedTask>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 #[cfg(test)]

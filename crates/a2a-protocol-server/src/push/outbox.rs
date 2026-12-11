@@ -40,7 +40,6 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::events::StreamResponse;
 
 mod memory;
 pub use memory::InMemoryPushOutbox;
@@ -49,6 +48,8 @@ pub use quota::{
     OUTBOX_FULL_REASON, OUTBOX_OVERSIZED_REASON, OutboxQuota, is_outbox_full, is_outbox_oversized,
     outbox_full, outbox_oversized,
 };
+mod types;
+pub use types::{ClaimedDelivery, DeadLetterEntry, Held, NewDelivery};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod body;
@@ -63,65 +64,6 @@ pub use sqlite::SqlitePushOutbox;
 
 /// A boxed future, as every [`PushOutbox`] method returns.
 pub type OutboxFuture<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
-
-/// One event's delivery to one webhook, to be recorded.
-#[derive(Debug, Clone)]
-pub struct NewDelivery {
-    /// Sent as `A2A-Delivery-Id` on every attempt.
-    pub delivery_id: String,
-    /// The tenant the delivery runs as.
-    pub tenant: String,
-    /// The caller the delivery runs as, where callers are isolated.
-    pub caller: Option<String>,
-    /// The task the event belongs to.
-    pub task_id: String,
-    /// The push config's id; the config itself is read when the delivery is
-    /// made, so its credentials stay in the config store.
-    pub config_id: String,
-    /// The event.
-    pub event: StreamResponse,
-    /// It carries a terminal or interrupted status: never dropped to make
-    /// room.
-    pub ends_turn: bool,
-}
-
-/// A delivery a worker has claimed.
-#[derive(Debug, Clone)]
-pub struct ClaimedDelivery {
-    /// The row's position: what [`PushOutbox::complete`] and
-    /// [`PushOutbox::retry_after`] name it by. Increasing in the order rows
-    /// were recorded.
-    pub seq: i64,
-    /// What was recorded.
-    pub delivery: NewDelivery,
-    /// Attempts made before this claim.
-    pub attempts: u32,
-    /// How long ago it was recorded, by the store's clock.
-    pub age: Duration,
-}
-
-/// A reservation whose hold has run out.
-///
-/// The deliveries of one event were reserved before the event was stored and
-/// never armed or released. The replica that reserved them stopped, or is
-/// stalled, so something else has to decide whether the event was stored (see
-/// [`PushOutbox::reserve`]).
-#[derive(Debug, Clone)]
-pub struct Held {
-    /// The reservation's id: what [`PushOutbox::arm`] and
-    /// [`PushOutbox::release`] name it by.
-    pub reservation: String,
-    /// The tenant the deliveries run as.
-    pub tenant: String,
-    /// The caller they run as, where callers are isolated.
-    pub caller: Option<String>,
-    /// The task the event belongs to.
-    pub task_id: String,
-    /// The event's position in its task's log.
-    pub log_seq: u64,
-    /// The event.
-    pub event: StreamResponse,
-}
 
 /// Where webhook deliveries wait until they are delivered; see the module
 /// documentation.
@@ -365,6 +307,42 @@ pub trait PushOutbox: Send + Sync + 'static {
                 "this push outbox keeps no reservations",
             ))
         })
+    }
+
+    /// Whether this outbox seals stored event bodies at rest (`with_cipher`,
+    /// `AUD-P2-05`).
+    fn seals_content(&self) -> bool {
+        false
+    }
+
+    /// Lists up to `limit` quarantined dead-letter rows ordered oldest first
+    /// (`AUD-P0-06`).
+    fn list_dead_letter(&self, _limit: usize) -> OutboxFuture<'_, Vec<DeadLetterEntry>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Clears the dead-letter quarantine on row `seq` and marks it due again
+    /// immediately; returns `true` if a dead-lettered row was replayed (`AUD-P0-06`).
+    fn replay_dead_letter(&self, _seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Permanently deletes quarantined dead-letter row `seq`; returns `true` if
+    /// a dead-lettered row was removed (`AUD-P0-06`).
+    fn purge_dead_letter(&self, _seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Permanently removes all live and dead-lettered outbox rows belonging to
+    /// `caller` across all tenants (GDPR Art. 17; `AUD-P0-06`).
+    fn erase_caller<'a>(&'a self, _caller: &'a str) -> OutboxFuture<'a, u64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    /// Exports all decodable outbox deliveries belonging to `caller` across all
+    /// tenants (GDPR Art. 15 / 20; `AUD-P0-06`).
+    fn export_caller<'a>(&'a self, _caller: &'a str) -> OutboxFuture<'a, Vec<NewDelivery>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

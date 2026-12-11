@@ -248,7 +248,7 @@ pub type JournalFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, JournalErr
 /// Whose run an entry is: from the authenticated request, never from what the
 /// model wrote. What [`StepJournal::runs_of`] and [`StepJournal::erase`] find
 /// a run by.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunOwner {
     /// The request's tenant.
@@ -348,7 +348,7 @@ impl JournalEntry {
 }
 
 /// What [`StepJournal::runs_of`] lists of a run: everything but its content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunSummary {
     /// The run's key.
@@ -409,6 +409,12 @@ pub trait StepJournal: Send + Sync + 'static {
     /// person named only inside a run's content (a tool argument, a message)
     /// is not found by this.
     fn erase<'a>(&'a self, principal: &'a str, tenant: Option<&'a str>) -> JournalFuture<'a, u64>;
+
+    /// Deletes every run belonging to `caller` across all tenants (GDPR Art.
+    /// 17; `AUD-P0-06`). Delegates to [`erase`](Self::erase)`(caller, None)`.
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> JournalFuture<'a, u64> {
+        self.erase(caller, None)
+    }
 }
 
 /// The time now in Unix milliseconds, for an entry's `updated_at_ms`.

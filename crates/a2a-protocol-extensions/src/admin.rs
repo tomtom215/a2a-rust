@@ -54,6 +54,11 @@ pub enum AdminHaltScope {
         /// The lineage root task identifier.
         root: String,
     },
+    /// One authenticated caller across every tenant (`AUD-P2-37`).
+    Caller {
+        /// The authenticated caller identity (e.g. `bearer:alice`, `jwt:<iss>:<sub>`).
+        caller: String,
+    },
 }
 
 impl AdminHaltScope {
@@ -77,6 +82,14 @@ impl AdminHaltScope {
         Self::Root {
             tenant: tenant.into(),
             root: root.into(),
+        }
+    }
+
+    /// Scope covering one authenticated caller across every tenant.
+    #[must_use]
+    pub fn caller(caller: impl Into<String>) -> Self {
+        Self::Caller {
+            caller: caller.into(),
         }
     }
 }
@@ -363,6 +376,7 @@ mod tests {
             AdminHaltScope::all(),
             AdminHaltScope::tenant("acme"),
             AdminHaltScope::root("acme", "job-42"),
+            AdminHaltScope::caller("bearer:alice"),
         ] {
             let req = CreateHaltRequest::new(scope.clone(), "maintenance").with_by("ops");
             let json = serde_json::to_string(&req).expect("serialize");

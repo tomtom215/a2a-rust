@@ -367,6 +367,36 @@ impl TenantAwareInMemoryTaskStore {
         done
     }
 
+    /// Exports every task in `caller`'s isolated partitions across all tenants
+    /// (GDPR Art. 15 / 20; `AUD-P0-06`).
+    pub async fn export_caller(
+        &self,
+        caller: &str,
+    ) -> Vec<crate::store::caller_keys::ExportedTask> {
+        let matched: Vec<(String, Arc<InMemoryTaskStore>)> = {
+            let stores = self.stores.read().await;
+            let mut items: Vec<_> = stores
+                .iter()
+                .filter_map(|(p, s)| {
+                    crate::store::caller_keys::partition_tenant(p, caller)
+                        .map(|t| (t.to_owned(), Arc::clone(s)))
+                })
+                .collect();
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            items
+        };
+        let mut out = Vec::new();
+        for (tenant, store) in matched {
+            for task in store.all_tasks().await {
+                out.push(crate::store::caller_keys::ExportedTask::new(
+                    tenant.clone(),
+                    task,
+                ));
+            }
+        }
+        out
+    }
+
     /// Removes empty tenant partitions to reclaim memory.
     ///
     /// A partition is empty when it holds neither a task nor an idempotency
@@ -756,6 +786,28 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
                 None => Ok(0),
             }
         })
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async move { Ok(Self::erase_caller(self, caller).await) })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedTask>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move { Ok(Self::export_caller(self, caller).await) })
     }
 
     fn health_verified(&self) -> bool {

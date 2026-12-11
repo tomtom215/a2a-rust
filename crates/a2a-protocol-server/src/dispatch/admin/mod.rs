@@ -325,6 +325,14 @@ fn to_halt_scope(scope: &AdminHaltScope) -> ServerResult<HaltScope> {
             }
             Ok(HaltScope::root(tenant, root))
         }
+        AdminHaltScope::Caller { caller } => {
+            if caller.is_empty() {
+                return Err(ServerError::InvalidParams(
+                    "caller halt scope requires a non-empty caller identity".into(),
+                ));
+            }
+            Ok(HaltScope::caller(caller))
+        }
         _ => Err(ServerError::InvalidParams(
             "unsupported admin halt scope".into(),
         )),
@@ -336,6 +344,7 @@ fn from_halt_scope(scope: HaltScope) -> AdminHaltScope {
         HaltScope::All => AdminHaltScope::all(),
         HaltScope::Tenant(tenant) => AdminHaltScope::tenant(tenant),
         HaltScope::Root { tenant, root } => AdminHaltScope::root(tenant, root),
+        HaltScope::Caller(caller) => AdminHaltScope::caller(caller),
     }
 }
 

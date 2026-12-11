@@ -116,6 +116,10 @@ impl PushConfigStore for SqlitePushConfigStore {
         crate::sqlite_pool::is_in_memory(&self.pool)
     }
 
+    fn seals_content(&self) -> bool {
+        self.sealing.is_sealed()
+    }
+
     fn set<'a>(
         &'a self,
         mut config: TaskPushNotificationConfig,

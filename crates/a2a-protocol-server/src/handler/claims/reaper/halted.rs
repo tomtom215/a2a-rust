@@ -69,21 +69,23 @@ impl HaltedPass {
         self.cursor.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Why a halt covers `task` in `tenant`, if one does.
-    fn covers(&self, tenant: &str, task: &Task) -> bool {
+    /// Why a halt covers `task` in `tenant` (and optional `caller`), if one does.
+    fn covers(&self, tenant: &str, caller: Option<&str>, task: &Task) -> bool {
         let root = Lineage::of_task(task)
             .ok()
             .flatten()
             .map_or_else(|| task.context_id.0.clone(), |lineage| lineage.root);
-        self.halts().reason_for_root(tenant, &root).is_some()
+        self.halts()
+            .reason_for_turn(tenant, &root, caller)
+            .is_some()
     }
 }
 
-/// The tenant a partition belongs to.
-fn tenant_of(partition: &str) -> &str {
+/// The tenant and optional isolated caller a partition belongs to.
+fn split_partition(partition: &str) -> (&str, Option<&str>) {
     partition
         .split_once(CALLER_SEPARATOR)
-        .map_or(partition, |(tenant, _)| tenant)
+        .map_or((partition, None), |(tenant, caller)| (tenant, Some(caller)))
 }
 
 impl Reaper {
@@ -126,7 +128,7 @@ impl Reaper {
     /// Ends `parked` if a halt covers it; see the module documentation.
     async fn end_halted(&self, claims: &Arc<TurnClaims>, parked: &ParkedTask) {
         let (partition, task_id) = (parked.partition.as_str(), parked.task_id.as_str());
-        let tenant = tenant_of(partition);
+        let (tenant, caller) = split_partition(partition);
         // A turn here runs it, or no halt can cover it: nothing to read.
         if claims.holds_task(task_id) || !self.halted.halts().may_cover(tenant) {
             return;
@@ -137,7 +139,8 @@ impl Reaper {
         .await;
         match read {
             Ok(Some(task))
-                if task.status.state.is_interrupted() && self.halted.covers(tenant, &task) => {}
+                if task.status.state.is_interrupted()
+                    && self.halted.covers(tenant, caller, &task) => {}
             _ => return,
         }
         let token = uuid::Uuid::new_v4().to_string();

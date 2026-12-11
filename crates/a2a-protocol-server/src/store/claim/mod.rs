@@ -409,6 +409,13 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     fn serves_the_reaper(&self) -> bool {
         false
     }
+
+    /// Permanently removes every turn claim and queued steering message in
+    /// `caller`'s isolated partitions across all tenants (GDPR Art. 17;
+    /// `AUD-P0-06`). Returns total rows removed across claims and steering.
+    fn erase_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(async { Ok(0) })
+    }
 }
 
 /// Which task table a claim store's [`abandoned`](TurnClaimStore::abandoned)
@@ -440,31 +447,13 @@ mod steering_tests;
 #[cfg(test)]
 mod tests;
 
-/// The SQL condition a fenced write adds: true when the write carries no
-/// token, or its token still holds the claim on the task written. `$param`
-/// is the placeholder the token is bound to, typed where the dialect needs it
-/// (`"$7::text"` for PostgreSQL, `"?7"` for SQLite), and `$task` the one the
-/// statement binds the task's id to; the token appears twice and is bound
-/// once.
+/// SQL fence condition verifying that a turn's token (`$param`) still holds
+/// the claim on `$task` (or that the write carries no token).
 ///
-/// Scoped to the task since 2026-10-29: before, a token holding a claim on
-/// any task passed, so a write to another task made inside a turn would have
-/// been fenced by the wrong claim. No handler path makes one (every request
-/// opens its own fence scope, and a turn writes only its task); the scope
-/// makes that a property the database checks.
-///
-/// The PostgreSQL form (`fence_sql!(postgres "$7::text", "$1")`) also locks the
-/// claim `FOR KEY SHARE`. Under READ COMMITTED the subquery otherwise reads
-/// the statement's snapshot: a write that started before another replica's
-/// takeover committed, then waited on the task row that replica was
-/// writing, would re-check only the task row and land over the new turn's
-/// write. The lock makes a takeover (which changes the unique token) or a
-/// release wait for the write, and the write re-read a claim changed under
-/// it; renewals and cancel marks change no key column and never wait on it.
-/// SQLite runs one writer at a time, so its form needs no lock. The
-/// PostgreSQL form also marks the write as this release's
-/// ([`upgrade`](crate::store::claim::upgrade)), so a statement that carries
-/// the fence carries the mark.
+/// The PostgreSQL form locks the claim `FOR KEY SHARE` so a takeover or
+/// release serializes with in-flight writes under `READ COMMITTED`, and marks
+/// the write for rolling-upgrade tracking (`upgrade`). SQLite runs one writer
+/// at a time and needs no row lock.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 macro_rules! fence_sql {
     (postgres $param:literal, $task:literal) => {

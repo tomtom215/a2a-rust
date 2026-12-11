@@ -342,4 +342,90 @@ impl DelegationJournal for SqliteDelegationJournal {
             decode_rows("open_page", &rows)
         })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(async move {
+            if caller.is_empty() {
+                return Ok(0);
+            }
+            let mut conn = crate::sqlite_pool::acquire_secure_delete(&self.pool)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?;
+            let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?;
+            let mut removed = sqlx::query("DELETE FROM a2a_delegations WHERE owner = ?1")
+                .bind(caller)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?
+                .rows_affected();
+            let owners: Vec<(String,)> = sqlx::query_as(
+                "SELECT DISTINCT owner FROM a2a_delegations WHERE instr(owner, char(31)) > 0",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?;
+            for (owner,) in owners {
+                if crate::store::caller_keys::is_callers_partition(&owner, caller) {
+                    removed += sqlx::query("DELETE FROM a2a_delegations WHERE owner = ?1")
+                        .bind(&owner)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| failed("erase_caller", &e))?
+                        .rows_affected();
+                }
+            }
+            let tenants: Vec<(String,)> = sqlx::query_as(
+                "SELECT DISTINCT tenant FROM a2a_delegations
+                 WHERE tenant IS NOT NULL AND instr(tenant, char(31)) > 0",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?;
+            for (tenant,) in tenants {
+                if crate::store::caller_keys::is_callers_partition(&tenant, caller) {
+                    removed += sqlx::query("DELETE FROM a2a_delegations WHERE tenant = ?1")
+                        .bind(&tenant)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| failed("erase_caller", &e))?
+                        .rows_affected();
+                }
+            }
+            tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
+            crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
+            Ok(removed)
+        })
+    }
+
+    fn export_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, Vec<DelegationRecord>> {
+        Box::pin(async move {
+            if caller.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = sqlx::query(
+                "SELECT id, owner, agent, tenant, idempotency_key, task_id,
+                        last_event_id, outcome, started_at_ms, updated_at_ms,
+                        group_id, holder_id, lease_until_ms, fence_epoch,
+                        params_blob, budget_blob
+                 FROM a2a_delegations
+                 WHERE owner = ?1
+                    OR instr(owner, char(31)) > 0
+                    OR (tenant IS NOT NULL AND instr(tenant, char(31)) > 0)
+                 ORDER BY started_at_ms ASC, id ASC",
+            )
+            .bind(caller)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| failed("export_caller", &e))?;
+            let decoded = decode_rows("export_caller", &rows)?;
+            Ok(decoded
+                .into_iter()
+                .filter(|r| {
+                    a2a_protocol_extensions::delegation_journal::record_belongs_to_caller(r, caller)
+                })
+                .collect())
+        })
+    }
 }

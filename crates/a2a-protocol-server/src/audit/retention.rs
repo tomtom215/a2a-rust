@@ -110,6 +110,35 @@ pub struct PurgeReport {
 }
 
 impl AuditLog {
+    /// Sets the configured minimum retention floor for this audit log
+    /// (`AUD-P2-37`, EU AI Act Art. 19 / 26(6)).
+    ///
+    /// Defaults to [`AuditRetention::six_months()`]. Once explicitly
+    /// configured, [`purge`](Self::purge) never purges records younger than
+    /// this floor even if a caller passes a shorter retention argument, and
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) refuses a
+    /// floor shorter than [`SIX_MONTHS`] unless explicitly opted out.
+    #[must_use]
+    pub const fn with_retention(mut self, retention: AuditRetention) -> Self {
+        self.retention = retention;
+        self.retention_configured = true;
+        self
+    }
+
+    /// The configured minimum retention floor for this audit log (defaults to
+    /// [`AuditRetention::six_months()`]).
+    #[must_use]
+    pub const fn retention(&self) -> AuditRetention {
+        self.retention
+    }
+
+    /// Whether the attached disk WAL spool encrypts frames at rest (`Some(true)`),
+    /// writes plaintext frames (`Some(false)`), or no disk WAL is attached (`None`).
+    #[must_use]
+    pub fn wal_is_encrypted(&self) -> Option<bool> {
+        self.outcomes.wal.as_ref().map(|w| w.is_encrypted())
+    }
+
     /// Places a legal hold on `chain`: until it is released, [`purge`](Self::purge)
     /// deletes nothing from it, and [`erase_subject`](Self::erase_subject)
     /// refuses.
@@ -245,7 +274,12 @@ impl AuditLog {
                 "purging an audit chain needs a checkpoint signer: an unsigned anchor cannot be verified",
             ));
         }
-        let keep_ms = i64::try_from(retention.keep_for.as_millis()).unwrap_or(i64::MAX);
+        let effective_keep = if self.retention_configured {
+            retention.keep_for.max(self.retention.keep_for)
+        } else {
+            retention.keep_for
+        };
+        let keep_ms = i64::try_from(effective_keep.as_millis()).unwrap_or(i64::MAX);
         let cutoff = now_ms.saturating_sub(keep_ms);
         let mut report = PurgeReport::default();
         let mut unheld_bases: BTreeSet<String> = BTreeSet::new();

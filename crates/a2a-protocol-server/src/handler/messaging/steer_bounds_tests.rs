@@ -267,6 +267,7 @@ async fn only_a_live_unparked_turn_of_this_tenant_can_be_steered() {
         created_at: std::time::Instant::now(),
         turn: Arc::new(ExecutorTurn::with_inbox(Some(Arc::new(Inbox::new(1))))),
         tenant: tenant.to_owned(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin("c"),
     };
     assert!(super::steer::steerable(&entry("acme"), "acme"));

@@ -227,6 +227,37 @@ impl TurnClaimStore for InMemoryTurnClaims {
             Ok(())
         })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(async move {
+            if caller.is_empty() {
+                return Ok(0);
+            }
+            let tokens: std::collections::HashSet<String> = {
+                let mut claims = self.lock();
+                let mut removed_tokens = std::collections::HashSet::new();
+                claims.retain(|(scope, _), entry| {
+                    if crate::store::caller_keys::is_callers_partition(scope, caller) {
+                        removed_tokens.insert(entry.token.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                removed_tokens
+            };
+            let claim_rows = u64::try_from(tokens.len()).unwrap_or(u64::MAX);
+            let steering_rows = if tokens.is_empty() {
+                0
+            } else {
+                let mut queue = self.queue();
+                let before = queue.len();
+                queue.retain(|q| !tokens.contains(&q.token));
+                u64::try_from(before.saturating_sub(queue.len())).unwrap_or(u64::MAX)
+            };
+            Ok(claim_rows.saturating_add(steering_rows))
+        })
+    }
 }
 
 /// Whether a claim expiring at `expires` still holds at `now`: until the
