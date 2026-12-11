@@ -2,10 +2,12 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The [`DelegationJournal`] contract (the clauses of
-//! `a2a_protocol_types::delegation_journal`), run against PostgreSQL and
+//! `a2a_protocol_extensions::delegation_journal`), run against PostgreSQL and
 //! SQLite.
 
-use a2a_protocol_types::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::delegation_journal::{
+    DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
+};
 
 use super::*;
 

@@ -15,6 +15,10 @@ cancelled — and whatever an executor delegated to other agents is still
 running when the process exits. `Server::serve_with_shutdown` does it in the
 order that works:
 
+0. mark `/ready` as `503 draining` (`begin_draining`) and keep accepting and
+   serving traffic for `drain_delay` (`ServeConfig::with_drain_delay`, default
+   `0 s`; set e.g. `5 s` on Kubernetes) so load balancers and kube-proxy remove
+   the pod from service endpoints before the socket closes;
 1. stop accepting;
 2. let in-flight tasks finish on their own for up to `completion_grace`
    (default 5 s), then cancel the rest and wait up to `task_grace` (default
@@ -92,6 +96,7 @@ use a2a_protocol_server::RequestHandler;
 async fn run(handler: Arc<RequestHandler>) -> std::io::Result<()> {
     let server = Server::bind("0.0.0.0:3000").await?.with_config(
         ServeConfig::new()
+            .with_drain_delay(Duration::from_secs(5))
             .with_completion_grace(Duration::from_secs(5))
             .with_task_grace(Duration::from_secs(10))
             .with_drain_timeout(Duration::from_secs(15)),
@@ -155,16 +160,16 @@ the budget behind its `terminationGracePeriodSeconds: 60` are on
 ## Fitting inside Kubernetes' grace period
 
 Kubernetes sends `SIGKILL` `terminationGracePeriodSeconds` after `SIGTERM`
-(30 seconds unless the pod sets it). The three phases of
-`serve_with_shutdown` are bounded by 30 seconds together at their defaults,
-exactly that default, and what follows them runs on top: `handler.shutdown()`
-gives the turn claims and your `on_shutdown` hook up to 10 seconds between
-them, and the telemetry flush as `main` returns can take up to 15 seconds when
-the collector accepts connections and never answers (1.8 seconds when it
-refuses them; measured on `hello-agent`, 2026-10-26). So either set
-`terminationGracePeriodSeconds` above the sum, or shorten the phases. Each
-phase ends as soon as its work does, so the bound is rarely reached; when it
-is, `SIGKILL` cuts the shutdown short wherever it is.
+(30 seconds unless the pod sets it). After `drain_delay` (default 0 s; 5 s in
+`examples/deploy-agent`), the three phases of `serve_with_shutdown` are bounded
+by 30 seconds together at their defaults, and what follows them runs on top:
+`handler.shutdown()` gives the turn claims and your `on_shutdown` hook up to 10
+seconds between them, and the telemetry flush as `main` returns can take up to
+15 seconds when the collector accepts connections and never answers (1.8 seconds
+when it refuses them; measured on `hello-agent`, 2026-10-26). So either set
+`terminationGracePeriodSeconds` above the full sum (for example `60`), or
+shorten the phases. Each phase ends as soon as its work does, so the bound is
+rarely reached; when it is, `SIGKILL` cuts the shutdown short wherever it is.
 
 Stop the process with `shutdown_signal()`, as the snippets in this chapter
 do, so that a pod stopped by `SIGTERM` flushes the telemetry it has not yet
@@ -190,3 +195,12 @@ fn on_shutdown<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
 }
 # }
 ```
+
+If your executor delegates work to child agents through
+`a2a_protocol_client::delegation::{Delegation, DelegationGroup}`, also await
+`CancellationDrain::drain(timeout)` in `on_shutdown` (or right after
+`serve_with_shutdown` returns). Dropping an unsettled `Delegation` submits its
+`CancelTask` RPC to a bounded `CancellationDrain` (default concurrency 64,
+queue cap 4,096) rather than spawning unbounded detached tasks; draining it
+before process exit ensures every child cancellation lands cleanly instead of
+being truncated on exit.

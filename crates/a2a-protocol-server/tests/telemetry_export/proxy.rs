@@ -179,18 +179,25 @@ fn without_proxy_sends_straight() {
     assert!(proxy.seen().is_empty(), "{:?}", proxy.seen());
 }
 
-/// A proxy of a kind this crate does not speak is ignored, with a warning,
-/// and the export goes direct instead of the process refusing to start.
+/// A proxy of a kind this crate does not speak (e.g. `socks5://`) fails closed
+/// on export rather than silently bypassing the proxy to connect directly,
+/// while still allowing the process itself to start (`F-018`).
 #[test]
-fn an_unsupported_proxy_kind_exports_direct() {
+fn an_unsupported_proxy_kind_fails_closed() {
     let collector = Collector::http();
     let telemetry = builder(&collector.http_base(), OtlpProtocol::HttpProtobuf)
         .with_proxy("socks5://127.0.0.1:1")
         .build()
         .expect("build");
     record_one_of_each(&telemetry);
-    telemetry.shutdown().expect("every signal flushed");
-    assert_all_three_arrived(&collector);
+    assert!(
+        telemetry.shutdown().is_err(),
+        "export must fail closed rather than bypassing an unsupported proxy"
+    );
+    assert!(
+        collector.received().is_empty(),
+        "direct connection must not bypass socks5 proxy"
+    );
 }
 
 // ── The process environment, through a child ─────────────────────────────────

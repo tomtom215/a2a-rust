@@ -29,12 +29,14 @@ fn model() -> Result<OpenAiChatModel, Box<dyn std::error::Error>> {
     let base =
         std::env::var("LIVE_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".to_owned());
     let name = std::env::var("LIVE_MODEL").unwrap_or_else(|_| "qwen3:1.7b".to_owned());
-    let model = OpenAiChatModel::new(&base, name)?.with_timeout(Duration::from_secs(
-        std::env::var("LIVE_MODEL_TIMEOUT_SECS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(600),
-    ));
+    let model = OpenAiChatModel::new(&base, name)?
+        .allow_private_urls()
+        .with_timeout(Duration::from_secs(
+            std::env::var("LIVE_MODEL_TIMEOUT_SECS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(600),
+        ));
     let mut extra = serde_json::Map::new();
     if std::env::var("LIVE_THINKING").as_deref() != Ok("1") {
         extra.insert(

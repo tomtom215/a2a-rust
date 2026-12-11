@@ -438,6 +438,16 @@ impl InMemoryQueueWriter {
         InMemoryQueueReader::new(self.tx.subscribe())
     }
 
+    /// Creates a new reader tagged with the subscriber's negotiated
+    /// [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion) (`F-019`).
+    #[must_use]
+    pub fn subscribe_versioned(
+        &self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> InMemoryQueueReader {
+        self.subscribe().with_protocol_version(version)
+    }
+
     /// Returns a raw broadcast receiver without wrapping in `InMemoryQueueReader`.
     ///
     /// Used by the conformance runner and by tests, to watch exactly what the
@@ -542,6 +552,11 @@ impl Ticket<'_> {
         mut self,
         timeout: std::time::Duration,
     ) -> Option<super::terminal_gate::Verdict> {
+        match self.verdict.try_recv() {
+            Ok(verdict) => return Some(verdict),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => return None,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+        }
         tokio::time::timeout(timeout, &mut self.verdict)
             .await
             .ok()?
@@ -1001,6 +1016,8 @@ pub struct InMemoryQueueReader {
     /// Counts this stream against the handler's subscriber bounds until it
     /// is dropped (`handler::subscribers`).
     subscriber: Option<crate::streaming::subscribers::SubscriberSlot>,
+    /// Negotiated A2A protocol version for this stream subscriber (`F-019`).
+    protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 // Hand-written because `ReattachFn` is a boxed closure, which cannot derive
@@ -1018,6 +1035,7 @@ impl std::fmt::Debug for InMemoryQueueReader {
             .field("saw_terminal", &self.saw_terminal)
             .field("provisional", &self.provisional.is_some())
             .field("finished", &self.finished)
+            .field("protocol_version", &self.protocol_version)
             .finish()
     }
 }
@@ -1310,6 +1328,24 @@ impl InMemoryQueueReader {
         self
     }
 
+    /// Returns the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+    /// for this stream subscriber (`F-019`).
+    #[must_use]
+    pub const fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.protocol_version
+    }
+
+    /// Attaches the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+    /// to this stream reader (`F-019`).
+    #[must_use]
+    pub(crate) const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.protocol_version = version;
+        self
+    }
+
     /// The lowest position this stream may still read the log after: a
     /// resume's pages owe the log from `after` though `replayed_through`
     /// is already at the live receiver's start; otherwise the last position
@@ -1345,6 +1381,7 @@ impl InMemoryQueueReader {
             finished: false,
             hold: None,
             subscriber: None,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 
@@ -1455,6 +1492,7 @@ impl InMemoryQueueReader {
             finished: false,
             hold: None,
             subscriber: None,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 
@@ -1490,6 +1528,7 @@ impl InMemoryQueueReader {
             finished: false,
             hold: None,
             subscriber: None,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 }

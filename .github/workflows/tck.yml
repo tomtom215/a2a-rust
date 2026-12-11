@@ -260,11 +260,21 @@ jobs:
             setup: |
               # Compile in the foreground, run in the background (see `go`).
               # Dependencies first, retried: Maven Central's 429 failed this
-              # suite on main (N26-09). The compile and the run are not.
+              # suite on main (N26-09). Use explicit GAV coordinates rather
+              # than bare `dependency:`/`exec:` prefixes so Maven never has to
+              # fetch plugin-group `maven-metadata.xml`, and pin IPv4 + bounded
+              # Aether timeouts so a broken IPv6 path fails fast instead of
+              # stalling 7+ minutes behind `-q` and throwing
+              # NoPluginFoundForPrefixException (PR #250).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
               cd itk/agents/java-agent
-              ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins
-              mvn -q -B compile
-              mvn -q exec:java &
+              ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                -Daether.connector.connectTimeout=30000 \
+                -Daether.connector.requestTimeout=60000 \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+              mvn -q -B -ntp compile
+              mvn -q -B -ntp org.codehaus.mojo:exec-maven-plugin:3.6.4:java &
               sleep 5
             port: 9103
           # ── Agents built on the OFFICIAL SDKs — the runs that prove real
@@ -317,9 +327,15 @@ jobs:
               # Build in a subshell so the `java -jar` below runs from the
               # repo root with the repo-root-relative jar path (a plain `cd`
               # would double the prefix and fail with "Unable to access jarfile").
+              # Explicit plugin GAV + IPv4 + bounded Aether timeouts (see `java`).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
               ( cd itk/agents/java-sdk \
-                && ../../../scripts/ci/retry.sh 3 -- mvn -q -B dependency:resolve dependency:resolve-plugins \
-                && mvn -q -B package -DskipTests )
+                && ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                  -Daether.connector.connectTimeout=30000 \
+                  -Daether.connector.requestTimeout=60000 \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins \
+                && mvn -q -B -ntp package -DskipTests )
               PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
               sleep 5
             port: 9113
@@ -584,24 +600,28 @@ jobs:
       matrix:
         include:
           - agent: rig-a2a-agent
-            package: rig-a2a-agent
+            build: cargo build --release -p rig-a2a-agent -p a2a-tck
             port: 9300
             setup: |
               A2A_BIND_ADDR=127.0.0.1:9300 ./target/release/rig-a2a-agent &
           - agent: genai-a2a-agent
-            package: genai-a2a-agent
+            build: |
+              cargo build --release -p a2a-tck
+              cargo build --release --manifest-path examples/genai-agent/Cargo.toml
             port: 9301
             setup: |
-              A2A_BIND_ADDR=127.0.0.1:9301 ./target/release/genai-a2a-agent &
+              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/release/genai-a2a-agent &
           # triage is the agent the book quotes a grade for, and it refuses to
           # answer without the two it delegates to, so this leg brings up all
           # three. Their ports are compiled in, not configurable.
           - agent: incident-response
-            package: incident-response
+            build: |
+              cargo build --release -p a2a-tck
+              cargo build --release --manifest-path examples/incident-response/Cargo.toml
             port: 9200
             setup: |
-              ./target/release/incident-response logs &
-              ./target/release/incident-response runbook &
+              ./examples/incident-response/target/release/incident-response logs &
+              ./examples/incident-response/target/release/incident-response runbook &
               for i in $(seq 1 30); do
                 if curl -sf http://127.0.0.1:9201/.well-known/agent-card.json > /dev/null 2>&1 \
                    && curl -sf http://127.0.0.1:9202/.well-known/agent-card.json > /dev/null 2>&1; then
@@ -609,7 +629,7 @@ jobs:
                 fi
                 sleep 1
               done
-              ./target/release/incident-response triage &
+              ./examples/incident-response/target/release/incident-response triage &
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -618,7 +638,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build ${{ matrix.agent }} and TCK
-        run: cargo build --release -p ${{ matrix.package }} -p a2a-tck
+        run: |
+          ${{ matrix.build }}
 
       # Same readiness pattern as the echo-agent and cross-language legs: poll
       # the discovery endpoint rather than sleeping a fixed span, which flakes

@@ -9,6 +9,8 @@
 //! HTTP request assembly, and synchronous (non-streaming) request execution.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 
 use http_body_util::Full;
 use hyper::body::Bytes;
@@ -17,10 +19,86 @@ use hyper::header;
 use a2a_protocol_types::JsonRpcResponse;
 
 use crate::error::{ClientError, ClientResult};
+use crate::streaming::EventStream;
+use crate::transport::Transport;
 
 use super::RestTransport;
 use super::query::{build_query_string, encode_query_value};
 use super::routing::{HttpMethod, Route, route_for};
+
+impl Transport for RestTransport {
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
+    fn send_request<'a>(
+        &'a self,
+        method: &'a str,
+        params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.execute_request(method, params, extra_headers))
+    }
+
+    fn send_streaming_request<'a>(
+        &'a self,
+        method: &'a str,
+        params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(self.execute_streaming_request(method, params, extra_headers))
+    }
+
+    fn send_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(async move {
+            self.execute_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn send_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            self.execute_streaming_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn supports_borrowed_params(&self) -> bool {
+        true
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
+    }
+}
 
 /// The first path segments the REST binding's routes begin with (and the
 /// colon routes), and the explicit `/tenants/{tenant}/` prefix, which a tenant
@@ -33,13 +111,21 @@ fn is_route_name(tenant: &str) -> bool {
 }
 
 impl RestTransport {
-    pub(super) fn build_uri(
+    pub(super) fn build_uri<'a>(
         &self,
         route: &Route,
-        params: &serde_json::Value,
-    ) -> ClientResult<(String, serde_json::Value)> {
+        params: &'a serde_json::Value,
+    ) -> ClientResult<(String, std::borrow::Cow<'a, serde_json::Value>)> {
         let mut path = route.path_template.to_owned();
-        let mut remaining = params.clone();
+        // Fast path: POST routes with no path parameters (e.g. `SendMessage`,
+        // `SendStreamingMessage`) send `params` verbatim as the body without
+        // mutating or cloning the JSON value tree.
+        let mut remaining: std::borrow::Cow<'a, serde_json::Value> =
+            if route.http_method == HttpMethod::Post && route.path_params.is_empty() {
+                std::borrow::Cow::Borrowed(params)
+            } else {
+                std::borrow::Cow::Owned(params.clone())
+            };
 
         // §8.3.2 rule 4 names the tenant on every request; on this binding
         // it travels as the leading path segment of the proto's
@@ -71,7 +157,7 @@ impl RestTransport {
                 // slot.
                 path = format!("/{}{path}", encode_query_value(&tenant));
                 if route.http_method != HttpMethod::Post
-                    && let Some(obj) = remaining.as_object_mut()
+                    && let Some(obj) = remaining.to_mut().as_object_mut()
                 {
                     obj.remove("tenant");
                 }
@@ -98,7 +184,7 @@ impl RestTransport {
             // injection (e.g., IDs containing "/" or "..").
             path = path.replace(&format!("{{{param}}}"), &encode_query_value(&value));
 
-            if let Some(obj) = remaining.as_object_mut() {
+            if let Some(obj) = remaining.to_mut().as_object_mut() {
                 obj.remove(param);
             }
         }
@@ -131,8 +217,32 @@ impl RestTransport {
         streaming: bool,
         query: &[(String, String)],
     ) -> ClientResult<hyper::Request<Full<Bytes>>> {
-        let route = route_for(method)
+        self.build_request_with_method_override(
+            method,
+            params,
+            extra_headers,
+            streaming,
+            query,
+            None,
+        )
+    }
+
+    /// Builds the request, optionally overriding the route's HTTP verb (used
+    /// for `SubscribeToTask` `GET` mode / `405` fallback).
+    pub(super) fn build_request_with_method_override(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        streaming: bool,
+        query: &[(String, String)],
+        method_override: Option<HttpMethod>,
+    ) -> ClientResult<hyper::Request<Full<Bytes>>> {
+        let mut route = route_for(method)
             .ok_or_else(|| ClientError::Transport(format!("no REST route for method: {method}")))?;
+        if let Some(http_method) = method_override {
+            route.http_method = http_method;
+        }
 
         let (uri, body_params) = self.build_uri(&route, params)?;
         let uri = crate::transport::with_query(&uri, query);
@@ -187,21 +297,21 @@ impl RestTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<serde_json::Value> {
-        self.execute_request_with_query(method, params, extra_headers, &[])
+        self.execute_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
     pub(super) async fn execute_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<serde_json::Value> {
         trace_debug!(method, base_url = %self.inner.base_url, "sending REST request");
 
-        let req = self.build_request(method, &params, extra_headers, false, query)?;
-        let waits = crate::transport::waits_for_turn(method, &params);
+        let req = self.build_request(method, params, extra_headers, false, query)?;
+        let waits = crate::transport::waits_for_turn(method, params);
         let budget = if waits {
             self.inner.send_timeout
         } else {
@@ -226,6 +336,7 @@ impl RestTransport {
 
         let status = resp.status();
         trace_debug!(method, %status, "received response");
+        self.record_load(resp.headers());
 
         let retry_after = crate::error::parse_retry_after(resp.headers());
 
@@ -317,7 +428,7 @@ pub fn parse_aip193_error(body: &[u8]) -> Option<a2a_protocol_types::A2aError> {
             "",
             data.clone(),
         );
-        a2a_protocol_types::halt::is_halted(&probe)
+        a2a_protocol_extensions::halt::is_halted(&probe)
             .then_some(a2a_protocol_types::ErrorCode::InternalError)
     })?;
     // The details stay with the error, as the JSON-RPC and gRPC transports
@@ -447,7 +558,7 @@ mod tests {
         let params = serde_json::json!({"tenant": "acme", "id": "task-1"});
         let (uri, body) = transport.build_uri(&route, &params).unwrap();
         assert_eq!(uri, "http://localhost:8080/acme/tasks/task-1:cancel");
-        assert_eq!(body, serde_json::json!({"tenant": "acme"}));
+        assert_eq!(*body, serde_json::json!({"tenant": "acme"}));
     }
 
     /// A base URL with its own path keeps it: the tenant segment follows the

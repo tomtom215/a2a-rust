@@ -27,20 +27,23 @@ use crate::metrics::{Metrics, NoopMetrics};
 use crate::push::PushConfigCipher;
 use crate::store::pg_retry;
 
+mod lease;
 mod record;
 use record::Reserve;
 #[cfg(test)]
 pub(super) use record::USAGE_READ;
 mod schema;
 use schema::SCHEMA;
+mod tracker;
 
 /// A [`PushOutbox`] in a PostgreSQL database; see the module documentation.
 #[derive(Clone)]
 pub struct PostgresPushOutbox {
     pub(super) pool: PgPool,
-    body: Body,
-    metrics: Arc<dyn Metrics>,
-    quota: Option<super::OutboxQuota>,
+    pub(super) body: Body,
+    pub(super) metrics: Arc<dyn Metrics>,
+    pub(super) quota: Option<super::OutboxQuota>,
+    lease: Arc<lease::LeaseState>,
 }
 
 impl std::fmt::Debug for PostgresPushOutbox {
@@ -90,6 +93,7 @@ impl PostgresPushOutbox {
             body: Body::default(),
             metrics: Arc::new(NoopMetrics),
             quota: Some(super::OutboxQuota::default()),
+            lease: Arc::new(lease::LeaseState::new()),
         })
     }
 
@@ -121,12 +125,21 @@ impl PostgresPushOutbox {
                 row.get("delivery_id"),
             );
             let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-            let Ok(event) = self.body.decode(row.get::<&str, _>("event"), &ctx).await else {
-                trace_warn!(
-                    task_id = %task_id,
-                    "push outbox: a reserved row's event could not be read; it is left"
-                );
-                continue;
+            let seq: i64 = row.get("seq");
+            let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
+                Ok(event) => event,
+                Err(super::body::DecodeError::Poison(err)) => {
+                    self.quarantine(seq, &task_id, &err.to_string()).await;
+                    continue;
+                }
+                Err(_err) => {
+                    trace_warn!(
+                        task_id = %task_id,
+                        error = %_err,
+                        "push outbox: a reserved row's event could not be read; it is left"
+                    );
+                    continue;
+                }
             };
             held.push(Held {
                 reservation: row.get("reservation"),
@@ -150,12 +163,13 @@ impl PostgresPushOutbox {
             row.get("delivery_id"),
         );
         let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-        // A body that does not open (moved from another row, or
-        // sealed under a key this store does not hold) is left
-        // leased and said so, rather than failing the claim: one bad
-        // row must not stop every other delivery.
+        let seq: i64 = row.get("seq");
         let event = match self.body.decode(row.get::<&str, _>("event"), &ctx).await {
             Ok(event) => event,
+            Err(super::body::DecodeError::Poison(err)) => {
+                self.quarantine(seq, &task_id, &err.to_string()).await;
+                return None;
+            }
             Err(_err) => {
                 trace_warn!(
                     task_id = %task_id,
@@ -166,7 +180,7 @@ impl PostgresPushOutbox {
             }
         };
         Some(ClaimedDelivery {
-            seq: row.get("seq"),
+            seq,
             attempts: u32::try_from(row.get::<i32, _>("attempts")).unwrap_or(0),
             age: Duration::try_from_secs_f64(row.get::<f64, _>("age_secs")).unwrap_or_default(),
             delivery: NewDelivery {
@@ -179,43 +193,6 @@ impl PostgresPushOutbox {
                 ends_turn: row.get("ends_turn"),
             },
         })
-    }
-}
-
-impl PostgresPushOutbox {
-    /// Records `deliveries` in one transaction, reserved when `reserve` is
-    /// given; how many were dropped for the bound.
-    async fn insert(
-        &self,
-        deliveries: Vec<NewDelivery>,
-        per_webhook: usize,
-        reserve: Option<Reserve<'_>>,
-    ) -> a2a_protocol_types::error::A2aResult<usize> {
-        let mut bodies = Vec::with_capacity(deliveries.len());
-        for d in &deliveries {
-            let ctx = context(&d.tenant, d.caller.as_deref(), &d.task_id, &d.delivery_id);
-            bodies.push(self.body.encode(&d.event, &ctx).await?);
-        }
-        let recorded = pg_retry::checked(async {
-            let mut tx = self.pool.begin().await?;
-            let recorded = Self::record_in(
-                &mut tx,
-                &deliveries,
-                &bodies,
-                per_webhook,
-                reserve.as_ref(),
-                self.quota,
-            )
-            .await?;
-            // Past the quota `tx` drops, rolled back: nothing is kept.
-            if recorded.is_ok() {
-                tx.commit().await?;
-            }
-            Ok::<_, sqlx::Error>(recorded)
-        })
-        .await
-        .map_err(|e| to_a2a_error(&e))?;
-        recorded.map_err(|(tenant, verdict)| super::quota::refusal_for(&tenant, verdict))
     }
 }
 
@@ -308,11 +285,11 @@ impl PushOutbox for PostgresPushOutbox {
         Box::pin(async move {
             let rows = pg_retry::retry(self.metrics.as_ref(), || {
                 sqlx::query(
-                    "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                    "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                      FROM a2a_push_outbox
                      WHERE seq IN (
                         SELECT MIN(seq) FROM a2a_push_outbox
-                        WHERE NOT armed AND hold_until <= now()
+                        WHERE NOT armed AND dead_lettered_at IS NULL AND hold_until <= now()
                         GROUP BY reservation ORDER BY MIN(seq) LIMIT $1)
                      ORDER BY seq",
                 )
@@ -334,11 +311,11 @@ impl PushOutbox for PostgresPushOutbox {
         Box::pin(async move {
             let rows = pg_retry::retry(self.metrics.as_ref(), || {
                 sqlx::query(
-                    "SELECT delivery_id, tenant, caller, task_id, event, log_seq, reservation
+                    "SELECT seq, delivery_id, tenant, caller, task_id, event, log_seq, reservation
                      FROM a2a_push_outbox
                      WHERE seq IN (
                         SELECT MIN(seq) FROM a2a_push_outbox
-                        WHERE NOT armed AND tenant = $1
+                        WHERE NOT armed AND dead_lettered_at IS NULL AND tenant = $1
                           AND caller IS NOT DISTINCT FROM $2 AND task_id = $3
                         GROUP BY reservation)
                      ORDER BY seq",
@@ -392,12 +369,14 @@ impl PushOutbox for PostgresPushOutbox {
                      WHERE seq IN (
                         SELECT seq FROM a2a_push_outbox o
                         WHERE o.due_at <= now() AND o.armed
+                          AND o.dead_lettered_at IS NULL
                           AND (o.lease_until IS NULL OR o.lease_until <= now())
                           AND NOT EXISTS (
                             SELECT 1 FROM a2a_push_outbox e
                             WHERE e.tenant = o.tenant
                               AND e.caller IS NOT DISTINCT FROM o.caller
                               AND e.task_id = o.task_id AND e.config_id = o.config_id
+                              AND e.dead_lettered_at IS NULL
                               AND e.seq < o.seq)
                         ORDER BY o.seq LIMIT $3
                         FOR UPDATE SKIP LOCKED)
@@ -466,7 +445,10 @@ impl PushOutbox for PostgresPushOutbox {
     fn pending(&self) -> OutboxFuture<'_, usize> {
         Box::pin(async move {
             let n: i64 = pg_retry::retry(self.metrics.as_ref(), || {
-                sqlx::query_scalar("SELECT COUNT(*) FROM a2a_push_outbox").fetch_one(&self.pool)
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM a2a_push_outbox WHERE dead_lettered_at IS NULL",
+                )
+                .fetch_one(&self.pool)
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;

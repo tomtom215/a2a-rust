@@ -92,8 +92,11 @@ implement. A third reason given here until 2026-09-30 — that the document had
 never reached upstream `main` — no longer holds: upstream merged it on
 2026-09-29 as `1328426` (upstream PR #5). The merged text of all three documents
 is byte-identical to the branch tip `36b03a7` the reasons above were written
-against, so the merge changed none of them. The documents are now vendored in
-`spec/slimrpc_v1/` alongside the two this crate implements.
+against, so the merge changed none of them. `slimrpc-collaborative-task.md` is
+vendored in `spec/slimrpc_v1/` alongside the two documents this crate
+implements (on 2026-12-09 at `7a10fde`, upstream moved the two
+transport-independent documents to
+`a2aproject/experimental-ext-collaborative-task`).
 
 Verified 2026-08-26 and re-verified 2026-09-10 by reading both sources and all
 upstream branch tips, not by comparing feature lists. The 2026-09-12 re-check

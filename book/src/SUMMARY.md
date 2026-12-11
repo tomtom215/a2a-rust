@@ -56,9 +56,10 @@
     - [WebSocket: TLS and limits](./building-agents/dispatchers/websocket.md)
     - [gRPC dispatcher](./building-agents/dispatchers/grpc.md)
     - [Axum router](./building-agents/dispatchers/axum.md)
+    - [Admin control plane](./building-agents/dispatchers/admin.md)
     - [CORS](./building-agents/dispatchers/cors.md)
 - [SLIMRPC over AGNTCY SLIM](./bindings/slimrpc.md)
-- [WebSocket binding specification](./bindings/websocket.md)
+- [WebSocket Binding Specification](./bindings/websocket.md)
 - [Push Notifications](./building-agents/push-notifications.md)
     - [Setting up push notifications](./building-agents/push-notifications/setup.md)
     - [Delivery and retries](./building-agents/push-notifications/delivery.md)
@@ -102,7 +103,7 @@
 - [Why a Task Failed](./client/failure-classes.md)
 - [Delegating to Another Agent](./client/delegation.md)
 - [Streaming Responses](./client/streaming.md)
-- [Behind a load balancer](./client/load-balancers.md)
+- [Behind a Load Balancer](./client/load-balancers.md)
 - [Task Management](./client/task-management.md)
 - [Error Handling](./client/error-handling.md)
 - [The a2a Command-Line Client](./reference/cli.md)
@@ -126,8 +127,8 @@
 - [A2A → MCP Bridge](./examples/mcp-bridge.md)
 - [Langfuse Agent](./examples/langfuse-agent.md)
 - [Multi-Language Team](./examples/multi-lang-team.md)
-- [Example Harness and Go Interop](./examples/harness.md)
 - [Swarm](./examples/swarm.md)
+- [Example Harness and Go Interop](./examples/harness.md)
 
 # Testing & Deployment
 
@@ -149,7 +150,7 @@
 - [Observability](./deployment/observability.md)
     - [Quick start by environment](./deployment/observability/quick-start.md)
     - [Walkthrough: the local stack](./deployment/observability/walkthrough.md)
-    - [Configuring Telemetry](./deployment/observability/telemetry.md)
+    - [Configuring telemetry](./deployment/observability/telemetry.md)
     - [Environment variables](./deployment/observability/environment.md)
     - [Resource attributes](./deployment/observability/resource.md)
     - [TLS, proxies and compression](./deployment/observability/tls-proxies.md)
@@ -226,6 +227,7 @@
 - [Support Matrix](./reference/support-matrix.md)
 - [Qualification Matrix](./reference/qualification-matrix.md)
 - [Benchmark Results](./reference/benchmarks.md)
+- [Benchmark Dashboard](./reference/dashboard.md)
 - [Cross-Language Benchmark](./reference/cross-language-benchmarks.md)
 
 # Project & Quality
@@ -241,7 +243,6 @@
     - [Test Coverage Matrix](./deployment/dogfooding-tests.md)
     - [Dogfooding Against a Real Model](./deployment/dogfooding-real-model.md)
 - [Benchmark Regression Gate](./reference/regression-gate.md)
-- [Benchmark Dashboard](./reference/dashboard.md)
 - [Mutation Testing History](./reference/mutation-history.md)
     - [Full-sweep ledger](./reference/mutation-history/sweeps.md)
     - [How the ledger came to be empty](./reference/mutation-history/gate-defects.md)

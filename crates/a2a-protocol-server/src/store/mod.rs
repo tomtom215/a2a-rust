@@ -73,12 +73,15 @@ pub(crate) mod key_claim;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod event_log_sql;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod task_messages;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod tenant_event_log;
 
 pub use applied::AppliedPosition;
 pub use capability::Durability;
 pub use claim::{
-    ClaimLost, ClaimRelease, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
+    ClaimLost, ClaimRelease, ClaimedAbandoned, Handed, HeldClaim, InMemoryTurnClaims,
+    PendingSteering, TurnClaimStore,
 };
 pub use database::StoreDatabase;
 pub use halt::{HaltSignal, HaltStore, InMemoryHaltStore, StoredHalt};
@@ -94,9 +97,9 @@ pub use retention::{PurgeReport, RetentionPolicy, terminal_states};
 // here, which made the obvious import line fail to compile for exactly the
 // audience this module exists to serve.
 pub use task_store::{
-    ArtifactDelta, DEFAULT_IDEMPOTENCY_KEY_TTL, DEFAULT_MAX_EVENTS_PER_TASK,
-    DEFAULT_MAX_IDEMPOTENCY_KEYS, DEFAULT_MAX_PAGE_SIZE, HistoryLimit, IdempotencyClaim,
-    IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent,
+    ArtifactDelta, DEFAULT_IDEMPOTENCY_KEY_TTL, DEFAULT_IDEMPOTENCY_PENDING_LEASE,
+    DEFAULT_MAX_EVENTS_PER_TASK, DEFAULT_MAX_IDEMPOTENCY_KEYS, DEFAULT_MAX_PAGE_SIZE, HistoryLimit,
+    IdempotencyClaim, IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent,
     RequestFingerprint, TaskStore, TaskStoreConfig,
 };
 pub use tenant::{TenantAwareInMemoryTaskStore, TenantContext, TenantStoreConfig};

@@ -79,7 +79,7 @@ async fn the_window_holds_a_handed_off_task_back(store: Arc<dyn TaskStore>) {
 async fn the_published_vectors_mark_exactly_what_they_say(store: &dyn TaskStore) {
     let doc: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../a2a-protocol-types/extensions/hand-off/vectors.json"
+        "/../a2a-protocol-extensions/extensions/hand-off/vectors.json"
     )))
     .unwrap();
     assert_eq!(doc["metadataKey"], HAND_OFF_METADATA_KEY);

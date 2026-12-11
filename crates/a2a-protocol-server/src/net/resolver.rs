@@ -43,7 +43,7 @@ pub type Tcp = HttpConnector<PinResolver>;
 
 /// A TCP connector that resolves through the system, with no pins: OTLP
 /// export's, which delivers to no host a caller names.
-#[cfg(any(feature = "otlp", test))]
+#[cfg(test)]
 pub fn system_tcp() -> Tcp {
     HttpConnector::new_with_resolver(PinResolver::default())
 }

@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::fields::names_in_clear;

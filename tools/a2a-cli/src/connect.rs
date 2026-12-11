@@ -37,7 +37,12 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The card's spelling of the WebSocket binding. The specification does not
 /// name it, so the client library has no constant; the in-repo examples and
 /// server agree on this string.
-const BINDING_WEBSOCKET: &str = "WEBSOCKET";
+const BINDING_WEBSOCKET_LEGACY: &str = "WEBSOCKET";
+
+fn is_websocket_binding(binding: &str) -> bool {
+    binding.eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
+        || binding.eq_ignore_ascii_case(BINDING_WEBSOCKET_LEGACY)
+}
 
 /// Adds `--header` values to every request.
 ///
@@ -257,7 +262,7 @@ pub async fn connect(url: &str, opts: &GlobalOpts) -> Result<(A2aClient, Route),
 
     let client = if binding.eq_ignore_ascii_case(BINDING_GRPC) {
         builder.build_grpc().await.map_err(|e| route.explain(e))?
-    } else if binding.eq_ignore_ascii_case(BINDING_WEBSOCKET) {
+    } else if is_websocket_binding(&binding) {
         // The builder has no WebSocket arm; the transport is constructed
         // here and handed over. Headers ride the upgrade request — the
         // transport's own documentation says per-request ones are dropped.

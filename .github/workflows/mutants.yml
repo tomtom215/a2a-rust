@@ -584,6 +584,14 @@ jobs:
             short: a2a-net
             name: a2a-net
             shard: "0/1"
+          - crate: a2a-protocol-extensions
+            short: a2a-extensions
+            name: a2a-extensions
+            shard: "0/1"
+          - crate: a2a-protocol-telemetry
+            short: a2a-telemetry
+            name: a2a-telemetry
+            shard: "0/1"
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
@@ -1029,7 +1037,8 @@ jobs:
           SHARD_RESULT: ${{ needs.mutants-crate.result }}
           # Must equal the number of `include:` entries in mutants-crate:
           # 60 a2a-server + 4 a2a-types + 4 a2a-client + 1 a2a-sdk + 1
-          # a2a-discovery + 1 a2a-net. Deliberately
+          # a2a-discovery + 1 a2a-net + 1 a2a-extensions + 1 a2a-telemetry.
+          # Deliberately
           # a literal: if the matrix grows and this does not, the sweep fails
           # loudly here rather than quietly measuring less. It went 15 -> 21 on
           # 2026-08-07 when a2a-types and a2a-client were sharded 4 ways, and
@@ -1039,8 +1048,9 @@ jobs:
           # it, so a complete sweep failed this count, and a sweep missing one
           # artifact passed it; `scripts/mutants/sweep.py --self-test` (ci.yml)
           # now fails when this and the matrix disagree. 70 -> 71 the same day
-          # (R-026): a2a-net's entry.
-          EXPECTED_SHARDS: 71
+          # (R-026): a2a-net's entry. 71 -> 73 on 2026-12-09 (M2.3):
+          # a2a-extensions and a2a-telemetry extracted from types/server.
+          EXPECTED_SHARDS: 73
           # A workflow_dispatch scoped to one package skips the other matrix
           # entries by design, so they legitimately upload nothing. Only the
           # unscoped sweep — the one whose score means "the whole workspace" —

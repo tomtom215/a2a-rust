@@ -56,6 +56,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import impact  # noqa: E402  (this checkout's: the fake cargo's diff reading)
+import integration  # noqa: E402
 
 CRATE = "a2a-protocol-server"
 C = f"crates/{CRATE}"
@@ -429,6 +430,7 @@ def check_rules(root: Path, tmp: Path, failures: list[str]) -> None:
         ("an integration test through a re-export", {f"{C}/tests/lane.rs":
                                                      "use a2a_protocol_server::Lane;\n#[test]\nfn t() {}\n"},
          f"{C}/tests/lane.rs", "whole_file", [f"{C}/src/push.rs"]),
+        *integration.scope_rule_cases(C),
         ("a lockfile bump of a dependency the source names", {"Cargo.lock": BASE_FILES["Cargo.lock"].replace(
             '"1.0.1"', '"1.0.2"')}, "Cargo.lock serde", "whole_file", [f"{C}/src/seal.rs"]),
         ("a lockfile bump of a dependency nothing names", {"Cargo.lock": BASE_FILES["Cargo.lock"].replace(

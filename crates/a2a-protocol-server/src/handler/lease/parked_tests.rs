@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use a2a_protocol_types::cancel_cause::CancelCause;
+use a2a_protocol_extensions::cancel_cause::CancelCause;
 use a2a_protocol_types::task::TaskState;
 
 use super::tests::{reaches, read, start};

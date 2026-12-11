@@ -4,7 +4,7 @@
 //! A rate-limited turn sent again (audit H17, ADR 0048): the loop's side of
 //! [`ModelRetry`]. Moved out of `run.rs`, which it took past 500 lines.
 
-use a2a_protocol_types::budget::BudgetHandle;
+use a2a_protocol_extensions::budget::BudgetHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::super::model::{ChatRequest, ModelError, ModelTurn, TextSink};

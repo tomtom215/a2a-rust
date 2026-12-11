@@ -15,7 +15,7 @@ pub enum HaltScope {
     /// One tenant; `""` is a server without tenants.
     Tenant(String),
     /// One job of one tenant: the tasks whose lineage root is `root`
-    /// ([`a2a_protocol_types::lineage`], ADR 0034). A task sent without a
+    /// ([`a2a_protocol_extensions::lineage`], ADR 0034). A task sent without a
     /// lineage is the root of its own job, named by its `contextId`.
     ///
     /// Give one only once every replica sharing the halt store runs 0.16 or

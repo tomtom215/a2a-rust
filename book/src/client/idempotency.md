@@ -21,7 +21,7 @@ it stays conformant and the TCK is unaffected.
 ## Attaching a key
 
 ```rust
-use a2a_protocol_types::idempotency::{IDEMPOTENCY_EXTENSION_URI, key_of, set_key};
+use a2a_protocol_extensions::idempotency::{IDEMPOTENCY_EXTENSION_URI, key_of, set_key};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 
 let mut message = Message::new(MessageId::new("msg-1"), MessageRole::User, vec![Part::text("summarise the incident")]);
@@ -63,7 +63,7 @@ URL-safe base64 — and never derive it from message content, which would let on
 caller collide with another's task by sending the same text.
 
 ```rust
-use a2a_protocol_types::idempotency::{KeyError, MAX_KEY_LEN, MIN_KEY_LEN, validate_key};
+use a2a_protocol_extensions::idempotency::{KeyError, MAX_KEY_LEN, MIN_KEY_LEN, validate_key};
 
 // Long enough to be a key rather than a counter or a word.
 assert_eq!(validate_key("retry"), Err(KeyError::TooShort));
@@ -94,11 +94,15 @@ Attaching a key changes the retry decision of a client built with
 ambiguous failure; a keyed send is, because the retry cannot duplicate work.
 
 **That holds only against a peer known to honour the key**, and the client
-will not assume it. `ClientBuilder::from_card` reads the advertisement off
-the agent card and sets it; a client built for a bare endpoint can assert it
-with `ClientBuilder::with_peer_honouring_idempotency(true)`. Without that
-evidence a keyed send stays exactly as retryable as an unkeyed one, which is
-to say not at all after an ambiguous failure.
+will not assume it. Prefer `ClientBuilder::connect(url).await?` (or
+`ClientBuilder::from_card(&card)`), which reads the extension advertisement off
+the agent card and sets `peer_honours_idempotency` automatically. A client
+built for a bare endpoint with `ClientBuilder::new(url)` can assert it
+explicitly with `ClientBuilder::with_peer_honouring_idempotency(true)`.
+Without that evidence, a keyed send stays non-retryable after an ambiguous
+failure — and the client logs a one-shot warning on the first keyed send
+advising you to use `ClientBuilder::connect` / `from_card` or
+`with_peer_honouring_idempotency(true)`.
 
 This SDK's server refuses a keyed send when its store cannot honour one, but
 nothing obliges another server to. The key travels in `Message.metadata`,
@@ -118,7 +122,7 @@ store can honour a key:
 ```rust
 use a2a_protocol_types::agent_card::AgentCapabilities;
 use a2a_protocol_types::extensions::AgentExtension;
-use a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI;
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI;
 
 let mut capabilities = AgentCapabilities::none();
 capabilities.extensions = Some(vec![AgentExtension::new(IDEMPOTENCY_EXTENSION_URI)]);
@@ -147,13 +151,13 @@ message sent once more. A key you set is never taken off.
 
 What the key buys depends on what resends. A client with a retry policy
 retries a keyed send that failed ambiguously, but only to an agent it knows
-honours keys (`A2aClient::honours_idempotency`, set by
-`ClientBuilder::from_card`), and the agent answers the retry with the child
-the first attempt created. A parent that resends itself after `start` fails
-must set the key before calling `start`: a failed `start` returns no handle to
-read it from. With a journal, the record holds the key, and
-`DelegationOptions::resending` sends the message again under it
-([Delegation](delegation.md)). ADR 0026 has the rest.
+honours keys (`A2aClient::honours_idempotency`, set automatically by
+`ClientBuilder::connect` / `ClientBuilder::from_card`), and the agent answers
+the retry with the child the first attempt created. A parent that resends
+itself after `start` fails must set the key before calling `start`: a failed
+`start` returns no handle to read it from. With a journal, the record holds the
+key, and `DelegationOptions::resending` sends the message again under it
+([Delegation](delegation.md)). [ADR 0026](../reference/adrs.md) has the rest.
 
 ## The four outcomes
 
@@ -208,15 +212,53 @@ use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
 assert!(InMemoryTaskStore::new().supports_idempotency());
 ```
 
-A **custom** store does not, until it implements
-`TaskStore::claim_idempotency_key` and `TaskStore::release_idempotency_key` and
-overrides `supports_idempotency` to return `true`. That default is deliberate:
-a store that has not implemented the index produces a missing advertisement and
-a refused keyed send, never a send that quietly runs twice.
+### Two-phase fenced claims
 
-Two obligations if you write one. The claim must be **atomic** — two racing
-claims of one key must resolve to exactly one winner, or the send executes
-twice and the key is worse than useless. And the key must **not** be deleted
-with its task; a foreign key with `ON DELETE CASCADE` would free it when a
-sweep removed the task, which re-opens the double-execution it was presented to
-prevent.
+Bundled stores use a two-phase **`Pending` → `Committed`** claim lifecycle so a
+process crash between claiming a key and saving the task row never orphans the
+key for its full 24-hour TTL:
+
+1. **Pending claim:** before persisting the initial task row, the server
+   atomically records a `Pending` claim bound to `(key, message_id, task_id,
+   fingerprint)` with a short expiry (`pending_until`).
+2. **Racing retries while pending:** if a duplicate retry arrives before the
+   first attempt commits (and the task row is not yet readable), the server
+   returns a retryable HTTP `503` (`Overloaded`) instead of `TaskNotFound`,
+   allowing the client to back off and replay cleanly.
+3. **Fenced commit and crash recovery:** once the task row and any inline push
+   config are saved, `commit_idempotency_key(key, task_id)` transitions the
+   claim to `Committed` only if `task_id` still owns it. If the original
+   replica crashed before committing, a subsequent attempt reclaims the key
+   once `pending_until` expires.
+4. **Task-fenced rollback:** if setup fails before commit, rollback calls
+   `release_idempotency_key_for(key, task_id)` so a slow replica whose pending
+   lease expired can never delete a newer winner's live claim.
+
+### Custom `TaskStore` implementations
+
+A **custom** store does not advertise or accept idempotency keys until you
+implement the idempotency methods and override `supports_idempotency` to return
+`true`. That default is deliberate: an unimplemented store produces a missing
+advertisement and a refused keyed send, never a send that quietly runs twice.
+
+For full production support (and compatibility with `Profile::Production` and
+`Profile::DurableProduction`), override:
+
+- `supports_idempotency(&self) -> bool` — return `true`.
+- `binds_request_content(&self) -> bool` — return `true` (required by
+  `Profile::Production` and `Profile::DurableProduction`).
+- `claim_idempotency_key_for` — atomically claim `(key, message_id, task_id,
+  fingerprint)` (preferred over `claim_idempotency_key`, which ignores the
+  request fingerprint; required by production profiles).
+- `commit_idempotency_key` — transition a pending `(key, task_id)` claim to
+  `Committed` once the initial task row is persisted.
+- `release_idempotency_key_for` (and `release_idempotency_key`) — release a key
+  only when still held by `task_id`.
+- `idempotency_holder` — read who holds `key` without claiming it (required
+  when `turn_claims` is `Some`, so waiting continuations detect already-accepted
+  retries without prematurely claiming the key).
+
+Two invariants remain non-negotiable in any custom implementation: the claim
+must be **atomic** (two racing claims of one key resolve to exactly one winner)
+and keys must **not** be deleted with their task (never use `ON DELETE
+CASCADE`, or a retention sweep re-opens double-execution).

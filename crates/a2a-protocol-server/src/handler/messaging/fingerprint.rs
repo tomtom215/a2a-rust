@@ -47,9 +47,9 @@
 //! that reorders a map's keys on a resend still sends the same request.
 //! The digest is SHA-256 over a version tag and that JSON.
 
-use a2a_protocol_types::budget::BUDGET_METADATA_KEY;
-use a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
-use a2a_protocol_types::lease::LEASE_METADATA_KEY;
+use a2a_protocol_extensions::budget::BUDGET_METADATA_KEY;
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY;
+use a2a_protocol_extensions::lease::LEASE_METADATA_KEY;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::SendMessageConfiguration;
 use serde_json::{Map, Value};

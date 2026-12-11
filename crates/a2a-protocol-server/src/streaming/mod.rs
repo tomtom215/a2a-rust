@@ -16,3 +16,4 @@ pub use event_queue::{
 pub(crate) use event_queue::{QueueConsumer, QueueLease};
 pub(crate) use event_queue::{ReattachFn, Reattached};
 pub use sse::{SseBodyWriter, build_sse_response};
+pub use subscribers::Subscriber;

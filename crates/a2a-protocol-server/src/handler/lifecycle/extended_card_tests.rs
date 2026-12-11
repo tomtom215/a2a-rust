@@ -260,7 +260,7 @@ async fn without_a_public_card_a_configured_extended_card_is_served() {
             .extensions
             .iter()
             .flatten()
-            .any(|e| e.uri == a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
+            .any(|e| e.uri == a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
         "advertised with no public card too: {served:?}"
     );
 
@@ -336,7 +336,7 @@ fn build_checks_the_extended_card_as_it_checks_the_public_one() {
     assert!(
         advertised
             .iter()
-            .any(|e| e.uri == a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
+            .any(|e| e.uri == a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
         "{advertised:?}"
     );
 }

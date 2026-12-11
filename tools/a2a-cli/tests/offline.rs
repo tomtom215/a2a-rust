@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use a2a_protocol_types::audit::{AuditRecord, Checkpoint, CheckpointSigner, SigningAlg};
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint, CheckpointSigner, SigningAlg};
 use a2a_protocol_types::signing::{Jwk, Jwks, VerifyingKey};
 
 /// An OpenSSL-made Ed25519 test key (PKCS#8 v1); it protects nothing.

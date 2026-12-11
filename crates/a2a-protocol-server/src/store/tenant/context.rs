@@ -76,6 +76,18 @@ impl TenantContext {
         }
     }
 
+    /// Invokes `f` with the current partition key without allocating when no
+    /// caller partition is active.
+    pub(crate) fn with_partition<R>(mut f: impl FnMut(&str) -> R) -> R {
+        if let Some(caller) = Self::caller() {
+            let tenant = Self::current();
+            return f(&format!("{tenant}{CALLER_SEPARATOR}{caller}"));
+        }
+        CURRENT_TENANT
+            .try_with(|tenant| f(tenant.as_str()))
+            .unwrap_or_else(|_| f(""))
+    }
+
     /// The caller this request is isolated to, if any.
     #[must_use]
     pub fn caller() -> Option<String> {
@@ -244,5 +256,29 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(seen, ("acme".to_owned(), Some("alice".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn with_partition_matches_partition_across_all_scopes() {
+        assert_eq!(TenantContext::with_partition(str::to_owned), "");
+
+        TenantContext::scope("acme", async {
+            assert_eq!(TenantContext::with_partition(str::to_owned), "acme");
+        })
+        .await;
+
+        TenantContext::scope_request("acme", async {
+            assert_eq!(TenantContext::with_partition(str::to_owned), "acme");
+            assert!(TenantContext::set_caller("alice"));
+            assert_eq!(
+                TenantContext::with_partition(str::to_owned),
+                TenantContext::partition()
+            );
+            assert_eq!(
+                TenantContext::with_partition(str::to_owned),
+                format!("acme{CALLER_SEPARATOR}alice")
+            );
+        })
+        .await;
     }
 }

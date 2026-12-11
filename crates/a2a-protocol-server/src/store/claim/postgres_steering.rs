@@ -50,8 +50,46 @@ pub(super) async fn ensure(pool: &PgPool, ready: &OnceCell<()>) -> A2aResult<()>
     Ok(())
 }
 
+/// Locks the claim on `(scope, task_id)` `FOR SHARE` so any concurrent
+/// `RENEW_SQL` promotion (`FOR NO KEY UPDATE`) commits before we check
+/// `a2a_replica_heartbeats` in a fresh snapshot, while remaining compatible
+/// with fenced writes (`FOR KEY SHARE`) and concurrent steering sends.
+async fn lock_live_claim(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &str,
+    task_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let claim: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT token, owner, heartbeat_managed, (expires_at > now())
+           FROM a2a_task_claims
+          WHERE scope = $1 AND task_id = $2
+            FOR SHARE",
+    )
+    .bind(scope)
+    .bind(task_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((token, owner, managed, direct_live)) = claim else {
+        return Ok(None);
+    };
+    let live = if managed {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                 SELECT 1 FROM a2a_replica_heartbeats
+                  WHERE owner = $1 AND expires_at > now()
+             )",
+        )
+        .bind(&owner)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        direct_live
+    };
+    Ok(live.then_some(token))
+}
+
 /// Stores `message` for the live claim on `task_id`, unless that claim's queue
-/// holds `capacity` messages. The claim is locked `FOR KEY SHARE` until the
+/// holds `capacity` messages. The claim is locked `FOR SHARE` until the
 /// transaction ends, so a release or a takeover waits for it and no message
 /// is stored for a claim that ended first; the queue is counted under an
 /// advisory lock on the claim's token, so concurrent senders cannot together
@@ -67,16 +105,10 @@ pub(super) async fn hand(
     let mut tx = crate::store::pg_retry::retry(metrics, || pool.begin())
         .await
         .map_err(|e| failed("hand", &e))?;
-    let claim: Option<(String,)> = sqlx::query_as(
-        "SELECT token FROM a2a_task_claims
-         WHERE scope = $1 AND task_id = $2 AND expires_at > now() FOR KEY SHARE",
-    )
-    .bind(scope)
-    .bind(task_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| failed("hand", &e))?;
-    let Some((token,)) = claim else {
+    let Some(token) = lock_live_claim(&mut tx, scope, task_id)
+        .await
+        .map_err(|e| failed("hand", &e))?
+    else {
         return Ok(Handed::NoClaim);
     };
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
@@ -122,7 +154,11 @@ pub(super) async fn peek(
         sqlx::query_as(
             "SELECT s.seq, s.token, s.message
              FROM a2a_task_steering s JOIN a2a_task_claims c ON c.token = s.token
-             WHERE c.owner = $1 AND c.token = ANY($2) AND c.expires_at > now()
+             WHERE c.owner = $1 AND c.token = ANY($2)
+               AND CASE WHEN c.heartbeat_managed THEN EXISTS (
+                   SELECT 1 FROM a2a_replica_heartbeats h
+                    WHERE h.owner = c.owner AND h.expires_at > now()
+               ) ELSE c.expires_at > now() END
              ORDER BY s.seq LIMIT $3",
         )
         .bind(owner)

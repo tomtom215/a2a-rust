@@ -19,8 +19,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use a2a_protocol_extensions::acceptance::{is_not_accepted, refused_before_work};
 use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
-use a2a_protocol_types::acceptance::{is_not_accepted, refused_before_work};
 
 use super::*;
 

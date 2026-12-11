@@ -24,11 +24,11 @@ image is pinned by digest as well as tag:
 
 | Service | Image | Published port | Role |
 |---|---|---|---|
-| `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` | 4317 (gRPC), 4318 (HTTP) | Receives OTLP; metrics to Prometheus, traces to Tempo, logs to Loki; 1 GiB memory limit; queues on disk; its own metrics on 8888 |
+| `otel-collector` | `otel/opentelemetry-collector-contrib:0.166.0` | 4317 (gRPC), 4318 (HTTP) | Receives OTLP; metrics to Prometheus, traces to Tempo, logs to Loki; 1 GiB memory limit; queues on disk; its own metrics on 8888 |
 | `prometheus` | `prom/prometheus:v3.16.0` | 9090 | OTLP and remote-write receivers on, the rules loaded, 7 days' or 5 GB retention, delta conversion, start-time zeros and exemplars |
-| `alertmanager` | `prom/alertmanager:v0.35.0` | 9093 | Receives the alerts; notifies nobody until you add a receiver ([Alerts](./alerts.md#where-alerts-go)) |
+| `alertmanager` | `prom/alertmanager:v0.35.1` | 9093 | Receives the alerts; notifies nobody until you add a receiver ([Alerts](./alerts.md#where-alerts-go)) |
 | `tempo` | `grafana/tempo:3.1.1` | 3200 | Traces, kept 24 hours; span metrics and the service graph to Prometheus. While it has nothing to compact, its backend worker logs `error calling scheduler … no jobs found` at error level every few seconds; that is idle, not a fault |
-| `loki` | `grafana/loki:3.7.10` | 3100 | Logs, kept 7 days |
+| `loki` | `grafana/loki:3.7.11` | 3100 | Logs, kept 7 days |
 | `grafana` | `grafana/grafana:13.3.2` | 3001 (host), 3000 (container) | Dashboards in folder "A2A"; Tempo and Loki under Explore; alerts under Alerting |
 
 Grafana has no login: the anonymous user is an admin, so keep it off any
@@ -106,7 +106,7 @@ span; click one to open its trace. *Push deliveries, by
 outcome* shows `delivered` and failed outcomes side by side. *Persistence
 errors* stays empty, because no store fails, and *HTTP connections* stays empty
 for this agent, which serves HTTP with its own loop rather than the SDK's
-`serve`. [Dashboards, alerts and recording rules](./dashboards.md) describes
+`Server::serve_with_shutdown`. [Dashboards, alerts and recording rules](./dashboards.md) describes
 every panel.
 
 To see the recording rules behind the panels, open Prometheus on

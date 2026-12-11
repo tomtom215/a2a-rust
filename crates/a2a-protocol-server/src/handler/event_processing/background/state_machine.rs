@@ -9,11 +9,16 @@
 //! for streaming events received by the background event processor.
 
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
+#[cfg(test)]
+use a2a_protocol_types::task::TaskStatus;
+use a2a_protocol_types::task::{Task, TaskId, TaskState};
 
+use crate::handler::event_processing::reducer::{
+    DropReason, Effect, Effects, ReducerLimits, TaskReducer, Undo, execute_persist,
+};
 use crate::limits::HandlerLimits;
 use crate::metrics::persistence_operation;
-use crate::store::{ArtifactDelta, TaskStore, TerminalStateConflict};
+use crate::store::{TaskStore, TerminalStateConflict};
 
 use super::push_delivery::PushLanes;
 
@@ -153,7 +158,6 @@ pub(super) async fn process_event_bg(
 /// task snapshot is persisted — before its push notifications go out, so a
 /// streaming client waiting on the terminal gate is not also waiting on
 /// webhooks.
-#[allow(clippy::too_many_lines)]
 pub(super) async fn process_event_with(
     event: a2a_protocol_types::error::A2aResult<StreamResponse>,
     task_id: &TaskId,
@@ -161,418 +165,179 @@ pub(super) async fn process_event_with(
     deps: BackgroundDeps<'_>,
     on_persisted: Option<&(dyn Fn() + Send + Sync)>,
 ) -> Outcome {
-    let BackgroundDeps {
-        task_store,
-        push,
-        limits,
-        metrics,
-    } = deps;
-    let retry = limits.store_write_retry;
     match event {
-        Ok(ref stream_resp @ StreamResponse::StatusUpdate(ref update)) => {
-            let current = last_task.status.state;
-            let next = update.status.state;
-            // Already finished. Writing `Failed` over our own terminal state
-            // — what the invalid-transition branch below used to do — is a
-            // move out of a terminal state, which the store refuses; say so
-            // here too, so a custom store without the guard is not the only
-            // thing standing between a late event and a finished task. The
-            // same state again is a harmless repeat (an executor emitting
-            // `Canceled` after the handler's cancel already persisted it).
-            if current.is_terminal() {
-                return if current == next {
-                    Outcome::NotPersisted
-                } else {
-                    Outcome::Refused(TerminalStateConflict::new(task_id.clone(), current, next))
-                };
-            }
-            if !current.can_transition_to(next) {
-                return fail_invalid_transition(
-                    task_store, metrics, task_id, last_task, current, next, retry,
-                )
-                .await;
-            }
-            // Save previous state so we can revert on failure.
-            let prev_status = last_task.status.clone();
-            last_task.status = {
-                let mut built = TaskStatus::new(next);
-                built.message.clone_from(&update.status.message);
-                built.timestamp.clone_from(&update.status.timestamp);
-                built
-            };
-            if let Err(e) = crate::handler::event_processing::persisting(
-                retry,
-                metrics,
-                crate::metrics::persistence_operation::STATUS_UPDATE,
-                || task_store.save_status_delta(last_task),
+        Ok(stream_resp) => {
+            let reducer = TaskReducer::new(ReducerLimits::from(deps.limits));
+            let (effects, undo) = reducer.apply_with_undo(last_task, &stream_resp);
+            run_bg_effects(
+                effects,
+                undo,
+                &stream_resp,
+                task_id,
+                last_task,
+                deps,
+                on_persisted,
             )
             .await
-            {
-                if let Some(refused) = refusal(&e) {
-                    return refused;
-                }
-                trace_error!(
-                    task_id = %task_id,
-                    error = %e,
-                    "background processor: task store save failed for status update; reverting in-memory state"
-                );
-                metrics
-                    .on_persistence_error(persistence_operation::STATUS_UPDATE, e.metric_label());
-                // Revert in-memory state to stay consistent with the store.
-                last_task.status = prev_status;
-                return Outcome::StoreFailed;
-            }
-            if let Some(on_persisted) = on_persisted {
-                on_persisted();
-            }
-            push.push(task_id, stream_resp);
-            Outcome::Persisted
         }
-        Ok(ref stream_resp @ StreamResponse::ArtifactUpdate(ref update)) => {
-            // a2a.proto `Artifact.parts`: at least one part, an appended
-            // chunk included (since 2026-10-14; appends were exempt).
-            if let Err(_e) = update.artifact.validate() {
-                trace_warn!(
-                    task_id = %task_id,
-                    "dropping artifact with empty parts (spec violation)"
-                );
-                return Outcome::NotPersisted;
-            }
-            let artifacts = last_task.artifacts.get_or_insert_with(Vec::new);
-
-            // When append=true, merge parts and metadata into the existing
-            // artifact with the same ID (Python #735, Java #615).
-            if update.append == Some(true)
-                && let Some((index, existing)) = artifacts
-                    .iter_mut()
-                    .enumerate()
-                    .find(|(_, a)| a.id == update.artifact.id)
-            {
-                // Bound cumulative per-artifact growth: an unbounded stream
-                // of append updates would otherwise grow one artifact's
-                // parts (and the re-serialized task record) without limit.
-                if crate::handler::event_processing::append_exceeds_parts_cap(
-                    existing.parts.len(),
-                    update.artifact.parts.len(),
-                    limits.max_parts_per_artifact,
-                ) {
-                    trace_warn!(
-                        task_id = %task_id,
-                        "dropping artifact append: would exceed max_parts_per_artifact"
-                    );
-                    return Outcome::NotPersisted;
-                }
-                // Snapshot the artifact state before mutation so we can
-                // revert if the store save fails (data consistency).
-                let prev_parts_len = existing.parts.len();
-                let prev_metadata = existing.metadata.clone();
-
-                let appended = update.artifact.parts.len();
-                // The delta carries the new parts only; an append that changed
-                // the metadata is written whole (`merge_append`).
-                let written =
-                    if crate::handler::event_processing::merge_append(existing, &update.artifact) {
-                        crate::handler::event_processing::persisting(
-                            retry,
-                            metrics,
-                            crate::metrics::persistence_operation::ARTIFACT_APPEND,
-                            || task_store.save(last_task),
-                        )
-                        .await
-                    } else {
-                        crate::handler::event_processing::persisting(
-                            retry,
-                            metrics,
-                            crate::metrics::persistence_operation::ARTIFACT_APPEND,
-                            || {
-                                task_store.save_artifact_delta(
-                                    last_task,
-                                    ArtifactDelta::AppendedParts {
-                                        index,
-                                        count: appended,
-                                    },
-                                )
-                            },
-                        )
-                        .await
-                    };
-                if let Err(e) = written {
-                    if let Some(refused) = refusal(&e) {
-                        return refused;
-                    }
-                    trace_error!(
-                        task_id = %task_id,
-                        error = %e,
-                        "background processor: task store save failed for artifact append; reverting"
-                    );
-                    metrics.on_persistence_error(
-                        persistence_operation::ARTIFACT_APPEND,
-                        e.metric_label(),
-                    );
-                    // Revert: truncate parts back and restore metadata.
-                    if let Some(existing) = last_task
-                        .artifacts
-                        .as_mut()
-                        .and_then(|arts| arts.iter_mut().find(|a| a.id == update.artifact.id))
-                    {
-                        existing.parts.truncate(prev_parts_len);
-                        existing.metadata = prev_metadata;
-                    }
-                    return Outcome::StoreFailed;
-                }
-                push.push(task_id, stream_resp);
-                return Outcome::Persisted;
-            }
-            // A non-append update for an artifact the task already holds
-            // replaces it. An artifact id "must be unique within a task"
-            // (a2a.proto, `Artifact.artifact_id`), and until 2026-10-10 this
-            // pushed a second artifact with the same id. The reference SDK
-            // replaces in place too. A full `save` rather than a delta:
-            // replacing is rare, and `ArtifactDelta` has no variant for it.
-            if update.append != Some(true)
-                && let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id)
-            {
-                let previous = std::mem::replace(&mut artifacts[index], update.artifact.clone());
-                if let Err(e) = crate::handler::event_processing::persisting(
-                    retry,
-                    metrics,
-                    crate::metrics::persistence_operation::ARTIFACT_PUSH,
-                    || task_store.save(last_task),
-                )
-                .await
-                {
-                    if let Some(refused) = refusal(&e) {
-                        return refused;
-                    }
-                    trace_error!(
-                        task_id = %task_id,
-                        error = %e,
-                        "background processor: task store save failed for artifact replace; reverting"
-                    );
-                    metrics.on_persistence_error(
-                        persistence_operation::ARTIFACT_PUSH,
-                        e.metric_label(),
-                    );
-                    if let Some(slot) = last_task
-                        .artifacts
-                        .as_mut()
-                        .and_then(|arts| arts.get_mut(index))
-                    {
-                        *slot = previous;
-                    }
-                    return Outcome::StoreFailed;
-                }
-                push.push(task_id, stream_resp);
-                return Outcome::Persisted;
-            }
-            // Artifact ID not found — fall through to push as new artifact.
-
-            if artifacts.len() >= limits.max_artifacts_per_task {
-                trace_warn!(
-                    task_id = %task_id,
-                    max = limits.max_artifacts_per_task,
-                    "artifact limit reached; dropping artifact update"
-                );
-                return Outcome::NotPersisted;
-            }
-            artifacts.push(update.artifact.clone());
-            let pushed_index = artifacts.len() - 1;
-            // Retried like every other write of the fold: until 2026-11-26 a new
-            // artifact was written once, so a store unavailable for a moment
-            // lost it. A push run again is safe: it is compare-and-append, so
-            // one that landed before its answer was lost does not match again
-            // and the store falls back to the caller's upsert.
-            if let Err(e) = crate::handler::event_processing::persisting(
-                retry,
-                metrics,
-                persistence_operation::ARTIFACT_PUSH,
-                || {
-                    task_store.save_artifact_delta(
-                        last_task,
-                        ArtifactDelta::Pushed {
-                            index: pushed_index,
-                        },
-                    )
-                },
-            )
-            .await
-            {
-                if let Some(refused) = refusal(&e) {
-                    return refused;
-                }
-                trace_error!(
-                    task_id = %task_id,
-                    error = %e,
-                    "background processor: task store save failed for artifact update; reverting"
-                );
-                metrics
-                    .on_persistence_error(persistence_operation::ARTIFACT_PUSH, e.metric_label());
-                // Revert: remove the artifact we just pushed.
-                if let Some(ref mut arts) = last_task.artifacts {
-                    arts.pop();
-                }
-                return Outcome::StoreFailed;
-            }
-            push.push(task_id, stream_resp);
-            Outcome::Persisted
-        }
-        Ok(StreamResponse::Task(task)) => {
-            // A snapshot that changes the task's state is a transition, held
-            // to the rules a status update is (audit register R36(b)): until
-            // 2026-10-14 one moving `Working` back to `Submitted` was stored
-            // as written. Leaving a terminal state is refused here, as the
-            // status branch refuses it, rather than left to the store.
-            let (current, next) = (last_task.status.state, task.status.state);
-            if current != next {
-                if current.is_terminal() {
-                    return Outcome::Refused(TerminalStateConflict::new(
-                        task_id.clone(),
-                        current,
-                        next,
-                    ));
-                }
-                if !current.can_transition_to(next) {
-                    return fail_invalid_transition(
-                        task_store, metrics, task_id, last_task, current, next, retry,
-                    )
-                    .await;
-                }
-            }
-            let prev = last_task.clone();
-            *last_task = task;
-            if let Err(e) = crate::handler::event_processing::persisting(
-                retry,
-                metrics,
-                crate::metrics::persistence_operation::TASK_SNAPSHOT,
-                || task_store.save(last_task),
-            )
-            .await
-            {
-                if let Some(refused) = refusal(&e) {
-                    return refused;
-                }
-                trace_error!(
-                    task_id = %task_id,
-                    error = %e,
-                    "background processor: task store save failed for task snapshot; reverting"
-                );
-                metrics
-                    .on_persistence_error(persistence_operation::TASK_SNAPSHOT, e.metric_label());
-                *last_task = prev;
-                return Outcome::StoreFailed;
-            }
-            if let Some(on_persisted) = on_persisted {
-                on_persisted();
-            }
-            Outcome::Persisted
-        }
-        Ok(StreamResponse::Message(msg)) => {
-            // Agent messages are part of the conversation record.
-            append_message(msg, task_id, last_task, task_store, metrics, retry).await
-        }
-        Ok(_) => Outcome::NotPersisted,
-        Err(_e) => {
-            let prev_status = last_task.status.clone();
-            last_task.status = crate::handler::event_processing::end_status::failed_status(
-                &crate::handler::event_processing::end_status::FailReason::Unexplained,
-                &last_task.id,
-                &last_task.context_id,
-            );
-            if let Err(save_err) = crate::handler::event_processing::persisting(
-                retry,
-                metrics,
-                crate::metrics::persistence_operation::FAILED_STATE,
-                || task_store.save_status_delta(last_task),
-            )
-            .await
-            {
-                if let Some(refused) = refusal(&save_err) {
-                    return refused;
-                }
-                trace_error!(
-                    task_id = %task_id,
-                    original_error = %_e,
-                    save_error = %save_err,
-                    "background processor: task store save failed for error state; reverting"
-                );
-                metrics.on_persistence_error(
-                    persistence_operation::FAILED_STATE,
-                    save_err.metric_label(),
-                );
-                last_task.status = prev_status;
-                return Outcome::StoreFailed;
-            }
-            Outcome::Persisted
-        }
+        Err(_e) => persist_error_failure(task_id, last_task, deps).await,
     }
 }
 
-/// Appends an agent `msg` to `Task.history` (the same cap, by count and by
-/// bytes, as the send path) and persists the task; a failed save undoes
-/// exactly the append.
-#[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
-async fn append_message(
-    msg: a2a_protocol_types::message::Message,
+async fn persist_error_failure(
     task_id: &TaskId,
     last_task: &mut Task,
-    task_store: &dyn TaskStore,
-    metrics: &dyn crate::metrics::Metrics,
-    retry: std::time::Duration,
+    deps: BackgroundDeps<'_>,
 ) -> Outcome {
-    let had_history = last_task.history.is_some();
-    let history = last_task.history.get_or_insert_with(Vec::new);
-    history.push(msg);
-    // The same limit, by count and by bytes, as the send path. What
-    // it dropped is kept so a failed save can undo exactly the append.
-    let dropped = crate::store::task_store::TASK_HISTORY_LIMIT.trim_returning(history);
-    if let Err(e) = crate::handler::event_processing::persisting(
-        retry,
-        metrics,
-        crate::metrics::persistence_operation::HISTORY_APPEND,
-        || task_store.save(last_task),
+    #[cfg(not(feature = "tracing"))]
+    let _ = task_id;
+    let prev_status = last_task.status.clone();
+    last_task.status = crate::handler::event_processing::end_status::failed_status(
+        &crate::handler::event_processing::end_status::FailReason::Unexplained,
+        &last_task.id,
+        &last_task.context_id,
+    );
+    if let Err(save_err) = crate::handler::event_processing::persisting(
+        deps.limits.store_write_retry,
+        deps.metrics,
+        persistence_operation::FAILED_STATE,
+        || deps.task_store.save_status_delta(last_task),
     )
     .await
     {
-        if let Some(refused) = refusal(&e) {
+        if let Some(refused) = refusal(&save_err) {
             return refused;
         }
         trace_error!(
             task_id = %task_id,
-            error = %e,
-            "background processor: task store save failed for agent message; \
-             reverting the appended message"
+            save_error = %save_err,
+            "background processor: task store save failed for error state; reverting"
         );
-        metrics.on_persistence_error(persistence_operation::HISTORY_APPEND, e.metric_label());
-        // This function's contract, stated on it: a failed save reverts
-        // the in-memory task so it stays consistent with what is
-        // persisted. Every other branch here does; this one did not,
-        // and the divergence used to be repaired by accident, because
-        // the *next* status transition wrote the whole task and carried
-        // the message with it. `save_status_delta` writes only the
-        // status, so that accident is gone and the divergence would
-        // have lasted until some unrelated full save.
-        //
-        // Reverting rather than reinstating the accident: the store is
-        // the record, a message it refused is not in the record, and a
-        // snapshot claiming otherwise is the "phantom state" the
-        // contract names.
-        //
-        // The trim always keeps the newest message, so the last entry
-        // is the one appended; what it dropped goes back in front.
-        // Until the byte bound (release audit F2), a trim that dropped
-        // anything left the appended message in place instead.
-        if let Some(history) = last_task.history.as_mut() {
-            history.pop();
-            history.splice(0..0, dropped);
-        }
-        // A task that had no history goes back to having none, not to an
-        // empty one.
-        if !had_history {
-            last_task.history = None;
-        }
+        deps.metrics
+            .on_persistence_error(persistence_operation::FAILED_STATE, save_err.metric_label());
+        last_task.status = prev_status;
         return Outcome::StoreFailed;
     }
     Outcome::Persisted
+}
+
+async fn persist_bg_op(
+    op: &crate::handler::event_processing::reducer::PersistOp,
+    undo: &mut Option<Undo>,
+    task_id: &TaskId,
+    last_task: &mut Task,
+    deps: BackgroundDeps<'_>,
+) -> Result<(), Outcome> {
+    #[cfg(not(feature = "tracing"))]
+    let _ = task_id;
+    if let Err(e) = execute_persist(
+        op,
+        last_task,
+        deps.task_store,
+        deps.metrics,
+        deps.limits.store_write_retry,
+    )
+    .await
+    {
+        if let Some(refused) = refusal(&e) {
+            return Err(refused);
+        }
+        trace_error!(
+            task_id = %task_id,
+            operation = op.operation(),
+            error = %e,
+            "background processor: task store save failed; reverting in-memory state"
+        );
+        deps.metrics
+            .on_persistence_error(op.operation(), e.metric_label());
+        if let Some(u) = undo.take() {
+            u.revert(last_task);
+        }
+        return Err(Outcome::StoreFailed);
+    }
+    *undo = None;
+    Ok(())
+}
+
+async fn run_bg_effects(
+    effects: Effects,
+    undo: Undo,
+    source_event: &StreamResponse,
+    task_id: &TaskId,
+    last_task: &mut Task,
+    deps: BackgroundDeps<'_>,
+    on_persisted: Option<&(dyn Fn() + Send + Sync)>,
+) -> Outcome {
+    if effects.is_empty() {
+        return Outcome::NotPersisted;
+    }
+    let mut undo = Some(undo);
+    let mut persisted = false;
+    for effect in effects.iter() {
+        match effect {
+            Effect::TerminalRepeat { .. } => return Outcome::NotPersisted,
+            Effect::AlreadyTerminalConflict { stored, attempted } => {
+                return Outcome::Refused(TerminalStateConflict::new(
+                    task_id.clone(),
+                    stored,
+                    attempted,
+                ));
+            }
+            Effect::InvalidTransition { from, to } => {
+                return fail_invalid_transition(
+                    deps.task_store,
+                    deps.metrics,
+                    task_id,
+                    last_task,
+                    from,
+                    to,
+                    deps.limits.store_write_retry,
+                )
+                .await;
+            }
+            Effect::Dropped(reason) => {
+                log_dropped_bg(task_id, reason, deps.limits.max_artifacts_per_task);
+                return Outcome::NotPersisted;
+            }
+            Effect::Persist(op) => {
+                if let Err(outcome) = persist_bg_op(&op, &mut undo, task_id, last_task, deps).await
+                {
+                    return outcome;
+                }
+                persisted = true;
+            }
+            Effect::SignalPersisted => {
+                if let Some(cb) = on_persisted {
+                    cb();
+                }
+            }
+            Effect::NotifyPush => deps.push.push(task_id, source_event),
+            Effect::MarkTaskShaped | Effect::RecordDirectMessage => {}
+        }
+    }
+    if persisted {
+        Outcome::Persisted
+    } else {
+        Outcome::NotPersisted
+    }
+}
+
+#[cfg_attr(
+    not(feature = "tracing"),
+    allow(unused_variables, clippy::missing_const_for_fn)
+)]
+fn log_dropped_bg(task_id: &TaskId, reason: DropReason, max_artifacts: usize) {
+    match reason {
+        DropReason::EmptyArtifactParts => {
+            trace_warn!(task_id = %task_id, "dropping artifact with empty parts (spec violation)");
+        }
+        DropReason::ArtifactPartsCapExceeded => {
+            trace_warn!(task_id = %task_id, "dropping artifact append: would exceed max_parts_per_artifact");
+        }
+        DropReason::ArtifactCountCapExceeded => {
+            trace_warn!(task_id = %task_id, max = max_artifacts, "artifact limit reached; dropping artifact update");
+        }
+    }
 }
 
 /// [`process_event_with`] for an event as the queue delivered it: a status
@@ -588,9 +353,9 @@ pub(super) async fn process_queued_event(
     match event {
         Ok(crate::streaming::StreamEvent {
             folded_message: true,
-            event: StreamResponse::StatusUpdate(ref update),
+            event: ref stream_resp @ StreamResponse::StatusUpdate(ref update),
             ..
-        }) => process_folded_message(update, task_id, last_task, deps).await,
+        }) => process_folded_message(update, stream_resp, task_id, last_task, deps).await,
         event => {
             process_event_with(
                 event.map(|e| e.event),
@@ -605,50 +370,17 @@ pub(super) async fn process_queued_event(
 }
 
 /// A status update the writer made of a `Message` the agent wrote during its
-/// task (spec §3.1.2; `streaming::event_queue::message_fold`).
-///
-/// Recorded as the message it was: appended to `history`, as a `Message`
-/// event is. While the task is not finished it also becomes the stored
-/// status message, with the update's timestamp, as a client applying the
-/// update holds it, and push subscribers are sent the update the streams
-/// carried. The state is not touched and no transition is checked: the
-/// update keeps the state the turn last wrote, and `Submitted` may not move
-/// to itself.
+/// task (spec §3.1.2; `streaming::event_queue::message_fold`), reduced through
+/// [`TaskReducer::apply_folded_message_with_undo`].
 async fn process_folded_message(
     update: &a2a_protocol_types::events::TaskStatusUpdateEvent,
+    source_event: &StreamResponse,
     task_id: &TaskId,
     last_task: &mut Task,
     deps: BackgroundDeps<'_>,
 ) -> Outcome {
-    let Some(message) = update.status.message.clone() else {
-        return Outcome::NotPersisted;
-    };
-    let open = !last_task.status.state.is_terminal();
-    let prev_status = last_task.status.clone();
-    if open {
-        last_task.status.message = Some(message.clone());
-        last_task
-            .status
-            .timestamp
-            .clone_from(&update.status.timestamp);
-    }
-    let outcome = append_message(
-        message,
-        task_id,
-        last_task,
-        deps.task_store,
-        deps.metrics,
-        deps.limits.store_write_retry,
-    )
-    .await;
-    if matches!(outcome, Outcome::NotPersisted | Outcome::StoreFailed) {
-        last_task.status = prev_status;
-    }
-    if outcome == Outcome::Persisted && open {
-        deps.push
-            .push(task_id, &StreamResponse::StatusUpdate(update.clone()));
-    }
-    outcome
+    let (effects, undo) = TaskReducer::apply_folded_message_with_undo(last_task, update);
+    run_bg_effects(effects, undo, source_event, task_id, last_task, deps, None).await
 }
 
 #[cfg(test)]

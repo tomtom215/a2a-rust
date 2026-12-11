@@ -33,7 +33,7 @@ impl RequestHandler {
         &self,
         task_id: &TaskId,
         token: CancellationToken,
-        lineage: a2a_protocol_types::lineage::Lineage,
+        lineage: a2a_protocol_extensions::lineage::Lineage,
         inbox: Option<Arc<crate::steering::Inbox>>,
     ) -> Arc<ExecutorTurn> {
         // Phase 1.

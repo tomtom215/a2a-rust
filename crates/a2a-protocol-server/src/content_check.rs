@@ -4,7 +4,7 @@
 //! [`ContentCheck`], re-exported as `request_context::ContentCheck`.
 
 /// What the server found when it checked the message's provenance
-/// signature (`a2a_protocol_types::provenance`, ADR 0027).
+/// signature (`a2a_protocol_extensions::provenance`, ADR 0027).
 ///
 /// A message whose signature does not verify never reaches the executor:
 /// the send is refused. Anyone able to alter a message can also remove its
@@ -21,5 +21,5 @@ pub enum ContentCheck {
     /// The message carries no signature.
     Unsigned,
     /// The signature verified; this is the provenance it vouches for.
-    Verified(a2a_protocol_types::provenance::Provenance),
+    Verified(a2a_protocol_extensions::provenance::Provenance),
 }

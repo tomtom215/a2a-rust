@@ -106,7 +106,7 @@ impl RequestHandler {
         } else {
             // Refused before the send was looked at: nothing was done.
             Err(crate::error::ServerError::Protocol(
-                a2a_protocol_types::acceptance::refused_before_work(
+                a2a_protocol_extensions::acceptance::refused_before_work(
                     a2a_protocol_types::error::A2aError::unavailable(SHUTTING_DOWN)
                         .with_retry_after(SHUTDOWN_RETRY_AFTER),
                 ),
@@ -196,6 +196,12 @@ impl RequestHandler {
             // Committed: an error from here on follows work, and carries no
             // proof of a refusal before it (R-012).
             .map_err(crate::error::ServerError::after_acceptance)?;
+            let response = match response {
+                SendMessageResult::Stream(reader) => SendMessageResult::Stream(
+                    reader.with_protocol_version(call_ctx.protocol_version()),
+                ),
+                other @ SendMessageResult::Response(_) => other,
+            };
             Ok(response)
         }
         .await;

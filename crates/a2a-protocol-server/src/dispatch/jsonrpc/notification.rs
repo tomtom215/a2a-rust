@@ -18,12 +18,17 @@ use serde::Deserialize;
 use a2a_protocol_types::jsonrpc::JsonRpcRequest;
 
 use super::JsonRpcDispatcher;
+use super::response::RawJsonRpcRequest;
 
 impl JsonRpcDispatcher {
     /// Runs a notification and discards its outcome, which is still recorded
     /// on its span. It takes the batch path, so a streaming method is refused
     /// rather than run: a stream is the only answer it gives.
-    pub(super) async fn notify(&self, rpc_req: &JsonRpcRequest, headers: &HashMap<String, String>) {
+    pub(super) async fn notify(
+        &self,
+        rpc_req: &RawJsonRpcRequest<'_>,
+        headers: &HashMap<String, String>,
+    ) {
         let _ = self
             .rpc_span(rpc_req, headers)
             .run(self.call(None, rpc_req, headers))

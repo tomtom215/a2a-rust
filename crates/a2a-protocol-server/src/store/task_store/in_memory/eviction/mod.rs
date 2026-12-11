@@ -357,8 +357,15 @@ impl InMemoryTaskStore {
         if store.idempotency_index.len() < max {
             return true;
         }
+        let now = Instant::now();
+        store
+            .idempotency_index
+            .retain(|_, (_, _, _, _, pending_until)| pending_until.is_none_or(|until| now < until));
+        if store.idempotency_index.len() < max {
+            return true;
+        }
         if let Some(ttl) = self.config.idempotency_key_ttl {
-            Self::expire_idempotency_keys(store, ttl, Instant::now());
+            Self::expire_idempotency_keys(store, ttl, now);
         }
         store.idempotency_index.len() < max
     }
@@ -366,7 +373,7 @@ impl InMemoryTaskStore {
     fn expire_idempotency_keys(store: &mut StoreData, ttl: Duration, now: Instant) {
         store
             .idempotency_index
-            .retain(|_, (_, _, claimed_at, _)| now.duration_since(*claimed_at) < ttl);
+            .retain(|_, (_, _, claimed_at, _, _)| now.duration_since(*claimed_at) < ttl);
     }
 }
 

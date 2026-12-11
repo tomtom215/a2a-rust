@@ -167,6 +167,7 @@ fn hedged(delay: Duration) -> BalancePolicy {
 
 // Hedging is in `tests/hedging.rs`.
 mod hedging;
+mod load_routing;
 
 // ── Selection ────────────────────────────────────────────────────────────────
 

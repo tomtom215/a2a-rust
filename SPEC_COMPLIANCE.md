@@ -30,7 +30,7 @@ spec section, where it lives in the code, and how it is verified.
 | **ITK** | The upstream `a2aproject/a2a-itk` multi-hop traversal harness with this repo mounted as the `current` agent, plus the deterministic in-repo `itk/interop/itk_traversal_selftest.py`. |
 | **gRPC wire fixtures** | Golden protobuf bytes serialized by the official Python SDK, decoded/re-encoded and diffed (`tck/fixtures/grpc/`). |
 | **Fuzz** | libFuzzer targets over every untrusted parse surface (`fuzz/`). |
-| **Hostile-peer** | Malicious-server harness (`crates/a2a-protocol-client/tests/hostile_server_tests.rs`). |
+| **Hostile-peer** | Malicious-server harness (`crates/a2a-protocol-client/tests/http_and_streams/hostile_server_tests.rs`). |
 
 Spec section numbers use the `§` shorthand; the same numbers are cited
 inline throughout the source (400+ `§` references in `crates/` — 408 on

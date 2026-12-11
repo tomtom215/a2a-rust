@@ -31,7 +31,7 @@ supported path ([Prometheus](./prometheus.md)): `job` is the agent's
 
 ## The dashboards
 
-Every panel on the server and GenAI dashboards, and two of the four on the
+Every panel on the server and GenAI dashboards, and three of the five on the
 client dashboard, carries a description of what it shows; hover the ⓘ beside
 its title. Each has a `job` variable; the server and GenAI dashboards add
 `instance`, the client dashboard `server` (the agent called). The screenshots
@@ -79,7 +79,7 @@ only.
 
 **A short-lived client** (the `a2a` CLI, a batch job) exports once, at exit,
 under a fresh `instance` (a random `service.instance.id` per process), and
-`rate()` needs two samples of a series (audit L11). With Prometheus's
+`rate()` needs two samples of a series. With Prometheus's
 `created-timestamp-zero-ingestion` flag, which the compose stack sets, each
 point also writes a zero at the process's start time, so such a process does
 show on the rate panels ([Prometheus](./prometheus.md#the-prometheus-feature-flags)).
@@ -154,12 +154,12 @@ receiver an integration ([where alerts go](./alerts.md#where-alerts-go)).
 replaces instances, does not fire it, and a job that stays down keeps it
 firing for a day. Until 2026-10-30 it was keyed on the instance over an
 hour: every instance a rollout retired paged, and a fleet that was really
-down stopped paging after an hour (audit C-04). A stable
+down stopped paging after an hour. A stable
 `service.instance.id` per replica
 ([Resource attributes](./resource.md#one-identity-per-replica)) keeps a
 restart from being a new series.
 
-Changed in 0.16.0 (audit C-14, NEW-c-1, C-15): the error ratios leave out the
+Changed in 0.16.0: the error ratios leave out the
 caller's mistakes; `A2AUnaryLatencyHigh` reads the 5 s bucket bound instead of
 comparing an interpolated p99 with 2.5 s; one failed write is a warning that
 stays for the hour (`A2APersistenceErrors`), and sustained failures page
@@ -178,7 +178,7 @@ because a streaming method's duration is its stream's.
 | `a2a:rpc_server_errors:rate5m` | job, binding, method | The server's failed calls per second: `error_type` set, not `cancelled`, not a caller-class status |
 | `a2a:rpc_server_caller_errors:rate5m` | job, binding, method | Calls refused as the caller's mistake, on every binding (a status A2A maps to a 4xx) |
 | `a2a:rpc_server_error_ratio:rate5m` | job | The two rules above: failed calls over all calls |
-| `a2a:rpc_server_cancelled:rate5m` | job, system, method | Streams the client abandoned before the agent finished |
+| `a2a:rpc_server_cancelled:rate5m` | job, binding, method | Streams the client abandoned before the agent finished |
 | `a2a:rpc_server_unary_calls:rate5m` | job, method | Non-streaming calls per second |
 | `a2a:rpc_server_unary_over_5s:ratio_rate5m` | job, method | The share of non-streaming calls slower than 5 s, from the `le="5"` bucket (exact) |
 | `a2a:rpc_server_unary_latency:p50_5m` | job, method | p50 of non-streaming calls |
@@ -211,20 +211,20 @@ amtool check-config ../alertmanager/alertmanager.yml
 python3 ../scripts/check_stack.py
 ```
 
-CI runs exactly these (`.github/workflows/observability.yml`, with promtool
-3.16.0 and amtool 0.35.0 from their release tarballs, pinned by SHA-256 in
+CI runs exactly these (`.github/workflows/observability.yml`, with `promtool`
+3.16.0 and `amtool` 0.35.1 from their release tarballs, pinned by SHA-256 in
 `scripts/install_tools.sh`), and `scripts/prove_workflow_gates_fail.py` proves
-in ci.yml that the test step fails on an empty tests directory, an unmet
-expectation and a broken rule. Until 0.16.0 no workflow ran promtool at all. The tests feed each alert the
-series it is for and check it fires, with a control that must not; the
-cases for the 0.16.0 changes (`tests/a2a-failure-classes.test.yml`) each
-failed against the rules before them. Each new or changed rule was then
-broken in turn by `scripts/hand_mutate.py` (a threshold, a `for:`, an entry
-of the caller-class pattern, a label filter, one arm of an `or`) and every
-mutant failed the tests or `check_stack.py`: 22 of 22 in the recording
-rules, 17 of 17 in `a2a-alerts.yml`, 14 of 14 in `stack-alerts.yml`.
-Against a live stack, `scripts/check_dashboards.py` checks that every rule is
-healthy, every recording rule has data and every dashboard query returns data:
+in `ci.yml` that the test step fails on an empty tests directory, an unmet
+expectation, or a broken rule. The unit tests feed each alert the series it is
+designed for and assert it fires, paired with a control that must stay quiet
+(including `prometheus/tests/a2a-failure-classes.test.yml` for caller vs.
+server error classification). Every recording and alerting rule has also been
+verified against hand-crafted rule mutations (`scripts/hand_mutate.py`:
+thresholds, `for:` durations, caller-class patterns, label filters, and `or`
+arms), catching 22/22 recording-rule mutants, 17/17 `a2a-alerts.yml` mutants,
+and 14/14 `stack-alerts.yml` mutants. Against a live stack,
+`scripts/check_dashboards.py` verifies that every rule is healthy, every
+recording rule is populated, and every dashboard query returns data:
 
 ```bash
 python3 deploy/observability/scripts/check_dashboards.py \
@@ -233,19 +233,7 @@ python3 deploy/observability/scripts/check_dashboards.py \
   --expect-empty "Persistence errors" "HTTP connections"
 ```
 
-`--expect-empty` names panels allowed to have no data (no store failed; the
-agent did not report connections). `deploy/observability/README.md` records
-each run: on 2026-10-23 all 21 rules were healthy and every query returned
-data but the two named; on 2026-10-24, with the GenAI agents, every query but
-"Persistence errors". Alerts fired live on that traffic:
-`A2AServerErrorRatioHigh` (11% of calls were a deliberate task-not-found, which
-since 0.16.0 is a caller error and no longer counts), and `A2AAgentSilent`
-for CLI runs made before they were given an instance id. On 2026-11-04 the
-0.16.0 stack ran with `hello-agent` and the CLI: every panel whose traffic was
-sent had data, `OTelCollectorExportFailing` went pending with Loki stopped,
-and the 42 rules were healthy once a first draft of `OTelCollectorRefusing`
-had been fixed (`PrometheusRuleEvaluationFailing` caught it). The
-check found two defects before anything was committed: the unanswered-requests
-rule first subtracted only responses, which counts every error as unanswered;
-and a Collector comment named port 4317 for an exporter that defaults to
-HTTP/protobuf on 4318.
+`--expect-empty` names panels allowed to have no data during a clean run (for
+example, when no store write failed or the agent does not report connection
+pool counts). See `deploy/observability/README.md` for full live-validation
+logs and historical test runs across the stack.

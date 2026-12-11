@@ -298,13 +298,13 @@ impl std::error::Error for ClientError {
 
 impl ClientError {
     /// Whether this is a halted server's refusal: an operator stopped the
-    /// server, the tenant or the job (`a2a_protocol_types::halt`, COR-05). It
+    /// server, the tenant or the job (`a2a_protocol_extensions::halt`, COR-05). It
     /// is final: never retried, and it does not count against the server's
     /// health. The same on every binding.
     #[must_use]
     pub fn is_halted(&self) -> bool {
         match self {
-            Self::Protocol(e) => a2a_protocol_types::halt::is_halted(e),
+            Self::Protocol(e) => a2a_protocol_extensions::halt::is_halted(e),
             Self::AfterAmbiguousAttempt { error, .. } => error.is_halted(),
             _ => false,
         }
@@ -382,7 +382,7 @@ impl From<A2aError> for ClientError {
 /// An `AgentExecutor` returns `A2aResult`, so without this every delegated
 /// call had to be flattened to a string, losing whether it was worth
 /// retrying. The conversion keeps what the server needs to classify the
-/// failed task (see `a2a_protocol_types::failure::error_class`):
+/// failed task (see `a2a_protocol_extensions::failure::error_class`):
 ///
 /// | `ClientError` | `A2aError` code | Failure class |
 /// |---|---|---|
@@ -415,8 +415,8 @@ impl From<A2aError> for ClientError {
 /// ```
 impl From<ClientError> for A2aError {
     fn from(e: ClientError) -> Self {
+        use a2a_protocol_extensions::failure::{FailureClass, set_error_class};
         use a2a_protocol_types::error::ErrorCode;
-        use a2a_protocol_types::failure::{FailureClass, set_error_class};
 
         let class = if e.is_retryable() {
             FailureClass::Transient

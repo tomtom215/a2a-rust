@@ -133,10 +133,13 @@ pub const fn write_keep_alive() -> Bytes {
 
 // ── SseBodyWriter ────────────────────────────────────────────────────────────
 
-/// Wraps an `mpsc::Sender` for writing SSE frames to a response body.
+/// Wraps a version-tagged [`Subscriber`](crate::streaming::Subscriber) for
+/// writing SSE frames to a response body.
 #[derive(Debug)]
 pub struct SseBodyWriter {
-    tx: tokio::sync::mpsc::Sender<Result<Frame<Bytes>, Infallible>>,
+    subscriber: crate::streaming::subscribers::Subscriber<
+        tokio::sync::mpsc::Sender<Result<Frame<Bytes>, Infallible>>,
+    >,
 }
 
 // `Err(())` is the whole error on this type: the only failure is the receiver
@@ -145,6 +148,13 @@ pub struct SseBodyWriter {
 // type, so it belongs in the next minor rather than in a lint fix.
 #[allow(clippy::result_unit_err)]
 impl SseBodyWriter {
+    /// Returns the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+    /// for this SSE subscriber (`F-019`).
+    #[must_use]
+    pub const fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.subscriber.version()
+    }
+
     /// Sends an SSE event frame.
     ///
     /// # Errors
@@ -152,7 +162,7 @@ impl SseBodyWriter {
     /// Returns `Err(())` if the receiver has been dropped (client disconnected).
     pub async fn send_event(&self, event_type: &str, data: &str) -> Result<(), ()> {
         let frame = Frame::data(write_event(event_type, data));
-        self.tx.send(Ok(frame)).await.map_err(|_| ())
+        self.subscriber.tx.send(Ok(frame)).await.map_err(|_| ())
     }
 
     /// Sends a pre-built frame directly to the response body.
@@ -165,7 +175,7 @@ impl SseBodyWriter {
     /// Returns `Err(())` if the receiver has been dropped.
     async fn send_raw_frame(&self, bytes: Bytes) -> Result<(), ()> {
         let frame = Frame::data(bytes);
-        self.tx.send(Ok(frame)).await.map_err(|_| ())
+        self.subscriber.tx.send(Ok(frame)).await.map_err(|_| ())
     }
 
     /// Sends a keep-alive comment.
@@ -175,7 +185,7 @@ impl SseBodyWriter {
     /// Returns `Err(())` if the receiver has been dropped.
     pub async fn send_keep_alive(&self) -> Result<(), ()> {
         let frame = Frame::data(write_keep_alive());
-        self.tx.send(Ok(frame)).await.map_err(|_| ())
+        self.subscriber.tx.send(Ok(frame)).await.map_err(|_| ())
     }
 
     /// Closes the SSE stream by dropping the sender.
@@ -357,7 +367,9 @@ pub fn build_sse_response(
     let cap = channel_capacity.unwrap_or(DEFAULT_SSE_CHANNEL_CAPACITY);
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(cap);
 
-    let body_writer = SseBodyWriter { tx };
+    let body_writer = SseBodyWriter {
+        subscriber: crate::streaming::subscribers::Subscriber::new(reader.protocol_version(), tx),
+    };
 
     // Boxed before it is wrapped and spawned, so the span wrapper and
     // tokio's task cell move a pointer rather than this ~1.9 KB future.
@@ -386,12 +398,15 @@ pub fn build_sse_response(
             tokio::select! {
                 biased;
                 // A client gone is noticed now, not at a send a quiet task may never make.
-                () = body_writer.tx.closed() => break StreamOutcome::Abandoned,
+                () = body_writer.subscriber.tx.closed() => break StreamOutcome::Abandoned,
                 event = reader.read() => {
                     match event {
                         Some(Ok(queued)) => {
                             let seq = queued.seq;
                             let stream_response = queued.event;
+                            if !body_writer.subscriber.accepts(&stream_response) {
+                                continue;
+                            }
                             // Optimized path: serialize directly into the SSE
                             // frame buffer, avoiding the intermediate String
                             // allocation from serde_json::to_string(). This
@@ -562,7 +577,12 @@ mod tests {
     #[tokio::test]
     async fn sse_body_writer_send_event_delivers_frame() {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
-        let writer = SseBodyWriter { tx };
+        let writer = SseBodyWriter {
+            subscriber: crate::streaming::subscribers::Subscriber::new(
+                a2a_protocol_types::ProtocolVersion::V1_0,
+                tx,
+            ),
+        };
 
         writer
             .send_event("message", "hello")
@@ -590,7 +610,12 @@ mod tests {
     #[tokio::test]
     async fn sse_body_writer_send_keep_alive_delivers_comment() {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
-        let writer = SseBodyWriter { tx };
+        let writer = SseBodyWriter {
+            subscriber: crate::streaming::subscribers::Subscriber::new(
+                a2a_protocol_types::ProtocolVersion::V1_0,
+                tx,
+            ),
+        };
 
         writer
             .send_keep_alive()
@@ -614,7 +639,12 @@ mod tests {
     #[tokio::test]
     async fn sse_body_writer_send_fails_after_receiver_dropped() {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
-        let writer = SseBodyWriter { tx };
+        let writer = SseBodyWriter {
+            subscriber: crate::streaming::subscribers::Subscriber::new(
+                a2a_protocol_types::ProtocolVersion::V1_0,
+                tx,
+            ),
+        };
         drop(rx);
 
         let result = writer.send_event("message", "data").await;
@@ -627,7 +657,12 @@ mod tests {
     #[tokio::test]
     async fn sse_body_writer_keep_alive_fails_after_receiver_dropped() {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
-        let writer = SseBodyWriter { tx };
+        let writer = SseBodyWriter {
+            subscriber: crate::streaming::subscribers::Subscriber::new(
+                a2a_protocol_types::ProtocolVersion::V1_0,
+                tx,
+            ),
+        };
         drop(rx);
 
         let result = writer.send_keep_alive().await;
@@ -640,7 +675,12 @@ mod tests {
     #[tokio::test]
     async fn sse_body_writer_close_drops_sender() {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(8);
-        let writer = SseBodyWriter { tx };
+        let writer = SseBodyWriter {
+            subscriber: crate::streaming::subscribers::Subscriber::new(
+                a2a_protocol_types::ProtocolVersion::V1_0,
+                tx,
+            ),
+        };
 
         writer.close();
 

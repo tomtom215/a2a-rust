@@ -3,13 +3,17 @@
 
 # Human Oversight
 
-This chapter covers three ways a person stays in control of agents built on
+This chapter covers four ways a person stays in control of agents built on
 this SDK:
 
-- **Stop it:** halt one job, one tenant or the whole server.
-- **Ask first:** an agent waits for a named person to approve an exact action.
-- **Stop what it started:** cancelling a task cancels the tasks it delegated to
-  other agents.
+- **Stop it:** halt one job, one tenant or the whole server — in-process or over
+  the opt-in authenticated admin control plane.
+- **Steer it:** redirect a running task mid-turn without killing its progress
+  ([Steering a Running Task](../building-agents/steering.md)).
+- **Ask first:** an agent waits for a named person (or a quorum) to approve an
+  exact action.
+- **Stop what it started:** cancelling, halting, or crashing a parent stops the
+  tree of tasks it delegated to other agents.
 
 The EU AI Act asks a high-risk AI system to let a person interrupt it
 (Article 14(4)(e)) and to override or reverse its output (14(4)(d)). How
@@ -100,19 +104,82 @@ halted parent's `Delegation` cancels its children.
   `Task.metadata`; a continuation that names another root is refused. A
   lineage deeper than 16, or malformed, is refused as invalid params before
   any work.
-- `a2a_protocol_types::lineage::tree` arranges tasks gathered from every
+- `a2a_protocol_extensions::lineage::tree` arranges tasks gathered from every
   agent (from `ListTasks`, say) into the job's tree.
 - **Upgrading:** a replica of 0.15 or older cannot read a root halt's row in
   a shared halt store and stops reading the store. Give root halts only once
-  every replica sharing the store runs 0.16. A 0.16 replica reads a scope it
-  does not know as a halt of everything.
+  every replica sharing the store runs 0.16 or newer. A 0.16+ replica reads a
+  scope it does not know as a halt of everything.
 
 The wire contract, for an agent written in another language, is the
 [swarm extensions reference](../reference/swarm-extensions.md).
 
-The SDK has no admin endpoint of its own. Call `halt` from one you already
-guard, such as an internal route, a signal handler, or a feature-flag
-watcher, so that who may halt is your access control's decision.
+### Admin control plane (HTTP, gRPC, and CLI)
+
+Calling `handler.halt` and `handler.resume` from your own internal route, signal
+handler, or feature-flag watcher always works. When you want a ready-made
+network control plane, the SDK also ships an opt-in, fail-closed authenticated
+control plane (`AdminControlPlane`), off by default:
+
+- **Fail-closed authentication:** `AdminControlPlane::new(handler, auth)`
+  refuses any interceptor whose `ServerInterceptor::authenticates()` returns
+  `false` and authenticates every request before buffering its body or touching
+  handler state. Call `.require_caller_identity(true)` to require a non-empty
+  authenticated identity (`403` / `PERMISSION_DENIED` otherwise), and
+  `.with_interceptor(...)` to add authorization or rate limiting.
+- **Mounting:** serve it on a dedicated internal or loopback listener with
+  `AdminDispatcher::new(control)`, or opt in on an existing dispatcher via
+  `RestDispatcher::with_admin`, `CombinedDispatcher::with_admin`, or
+  `GrpcDispatcher::with_admin` (behind the `grpc` feature).
+- **Endpoints:**
+  - HTTP: `GET /admin/v1/halts`, `POST /admin/v1/halts`,
+    `DELETE /admin/v1/halts`, and `GET /admin/v1/leases` (optional `?tenant=`
+    and `?limit=`).
+  - gRPC (`grpc` feature): `a2a.admin.v1.AdminService`
+    (`ListHalts`, `Halt`, `Resume`, `ListLeases`), plus HTTP `/admin/v1/*` on
+    the gRPC listener.
+- **Clients and CLI:** Rust fleet supervisors can call
+  `a2a_protocol_client::admin::AdminClient` (HTTP) or `AdminGrpcClient`
+  (`grpc` feature) without depending on `a2a-protocol-server`. Operators can
+  drive the same endpoints from `a2a-cli`:
+
+```rust,no_run
+use std::sync::Arc;
+use a2a_protocol_server::dispatch::{AdminControlPlane, AdminDispatcher};
+use a2a_protocol_server::serve::{Server, shutdown_signal};
+use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandler};
+# async fn serve_admin(handler: Arc<RequestHandler>) -> Result<(), Box<dyn std::error::Error>> {
+let admin_auth = BearerTokenAuthInterceptor::with_labelled_tokens([
+    ("admin-token-for-oncall", "oncall:alice"),
+]);
+let control = AdminControlPlane::new(Arc::clone(&handler), admin_auth)?
+    .require_caller_identity(true)?;
+
+// Serve on an isolated internal listener (or pass `control` to
+// `RestDispatcher::with_admin` / `CombinedDispatcher::with_admin` / `GrpcDispatcher::with_admin`).
+Server::bind("127.0.0.1:9090")
+    .await?
+    .serve_with_shutdown(AdminDispatcher::new(control), shutdown_signal())
+    .await
+    .into_result()?;
+# Ok(())
+# }
+```
+
+```sh
+# Halt one tenant, list active halts, lift a root halt, and inspect active leases
+a2a halt https://agent.internal:9090 --reason "runaway spend, INC-4411" --tenant acme \
+  --header-env Authorization=ADMIN_AUTH
+a2a halt https://agent.internal:9090 --list --header-env Authorization=ADMIN_AUTH
+a2a resume https://agent.internal:9090 --tenant acme --root job-42 \
+  --header-env Authorization=ADMIN_AUTH
+a2a leases https://agent.internal:9090 --tenant acme --limit 50 \
+  --header-env Authorization=ADMIN_AUTH
+```
+
+Pass `--binding grpc` to target `a2a.admin.v1.AdminService`, and `--by ACTOR`
+to record an explicit operator label (by default the server attributes the
+action to the authenticated caller identity).
 
 ### Limits
 
@@ -136,22 +203,38 @@ watcher, so that who may halt is your access control's decision.
 - **An executor that ignores its cancellation token keeps running.** Its task
   keeps whatever state it had. Executors should watch
   `ctx.cancellation_token`.
-- **Tasks waiting at `input-required` or `auth-required` are not running, so
-  they are not cancelled.** The halt refuses the send that would continue
-  them.
+- **Tasks waiting at `input-required` or `auth-required` have no active turn,**
+  so a halt fires no cancellation token on them, and any send that would
+  continue them is refused immediately. On handlers with turn claims (the
+  default for the bundled SQLite and PostgreSQL task stores), the claim
+  reaper's halted-task pass (`TaskStore::parked_tasks`) actively cancels
+  covered parked tasks as `canceled` (cause `halted`) through the executor's
+  `cancel` hook. On handlers without turn claims (or custom stores that do not
+  list parked tasks), parked tasks remain parked and refused until explicitly
+  cancelled.
+
+## Steering without stopping
+
+Interrupting an agent does not always require killing it. With
+`RequestHandlerBuilder::with_steering`, an authorised caller can send a
+mid-turn message to a running task's bounded inbox (`RequestContext::inbox()`),
+redirecting an in-flight run while preserving its work and recording each
+accepted delivery as `task.steered` in the audit trail. See
+[Steering a Running Task](../building-agents/steering.md) for configuration,
+inbox backpressure, and cross-replica hand-off.
 
 ## Asking before acting
 
 An agent about to take an action it should not take alone asks first. It
 names the exact action by the SHA-256 digest of its canonical JSON.
-`action_digest` is behind the `signing` feature of `a2a-protocol-types`
-(`signing` on `a2a-protocol-sdk` turns it on); the block below does not
-compile without it:
+`action_digest` is behind the `signing` feature of `a2a-protocol-extensions`
+(enabling `signing` on `a2a-protocol-sdk`, `a2a-protocol-server`, or
+`a2a-protocol-client` forwards it); the block below does not compile without it:
 
 ```rust,no_run
 use a2a_protocol_server::{EventEmitter, RequestContext};
 use a2a_protocol_server::streaming::EventQueueWriter;
-use a2a_protocol_types::approval::{ApprovalRequest, action_digest};
+use a2a_protocol_extensions::approval::{ApprovalRequest, action_digest};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::task::TaskState;
 # async fn refund(_a: &serde_json::Value) -> A2aResult<()> { Ok(()) }
@@ -185,7 +268,7 @@ The approver's client answers by continuing the task with a decision that
 echoes the request:
 
 ```rust,no_run
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::{Message, MessageSendParams, Task};
 # async fn answer(client: &a2a_protocol_client::A2aClient, task: Task)
 #     -> Result<(), Box<dyn std::error::Error>> {
@@ -340,13 +423,16 @@ names every approver in `approvers`.
   review (`with_review_grants()`).
 
 The count is kept on the task, so replicas sharing a task store count
-together. One handler serializes the approvals for a task; two replicas do
-not, and two approvals arriving at two replicas at the same moment can each
-overwrite the other's record. The count then falls short, and never counts an
-approval nobody sent: the approver whose record was lost sends the approval
-again. The last two approvals can also reach two replicas at the same moment
-and both meet the quorum, which resumes the executor twice. Run one replica,
-or route every turn of a task to one replica
+together. On a single handler, sends on one context are serialized locally;
+across replicas sharing a bundled SQLite or PostgreSQL task store with turn
+claims (enabled by default), the quorum count runs under the task's turn claim,
+so concurrent approvals arriving at two replicas are counted sequentially and
+the executor resumes once. Without turn claims (`without_turn_claims()`, or a
+custom shared store that provides none), two approvals arriving at different
+replicas at the same moment can overwrite each other's record—leaving the count
+short (never adding an approval nobody sent, so the lost approver must confirm
+again)—or both meet the quorum and resume the executor twice; in that
+configuration, run one replica or route every turn of a task to one replica
 ([Running More Than One Replica](./horizontal-scaling.md)).
 
 Whether a system falls under Annex III point 1(a), and whether the
@@ -365,10 +451,36 @@ holds two allowed identities counts twice.
 
 ## Stopping what an agent started
 
-An agent that hands work to other agents should send it with a
-[`Delegation`](../client/delegation.md) and pass
-`ctx.cancellation_token.cancelled()` to `wait`. Then cancelling or halting
-the agent's task cancels the tasks it created elsewhere. A parent that
-crashes cancels nothing unless it started the child with
-`Delegation::start_leased` (ADR 0020), which grants the child a lease that
-lapses when the parent stops renewing it.
+An agent that delegates work to other agents should drive its sub-tasks through
+the client's [`delegation`](../client/delegation.md) primitives rather than raw
+`send_message` calls so that a cancel, halt, or parent crash stops the whole
+tree:
+
+- **Single-child cancellation (`Delegation`):** pass
+  `ctx.cancellation_token.cancelled()` to `Delegation::wait` so cancelling or
+  halting the parent cancels the child on the worker agent. For a standalone
+  child that must also stop if the parent crashes outright, start it with
+  `Delegation::start_leased` (ADR 0020), granting a lease that lapses when the
+  parent stops renewing it.
+- **Bounded fan-out and tracked cancellation (`DelegationGroup` and
+  `CancellationDrain`):** when one parent fans out to many workers, use
+  `DelegationGroup` with bounded concurrency and a `GroupPolicy`
+  (`CollectAll`, `FailFast`, `Quorum { required }`, or `FirstSuccess`). As soon
+  as the policy settles, fails, or the parent is cancelled, remaining siblings
+  are cancelled immediately, with drop-time cancellations routed through a
+  bounded `CancellationDrain` so cancel fan-out is tracked rather than dropped
+  on the floor.
+- **Hierarchical lease groups (`LeaseGroup`, `RenewalWheel`, and `LeaseWatch`):**
+  renewing thousands of children one by one does not scale. Pass a shared
+  `Arc<LeaseGroup>` to `DelegationOptions::with_lease_group` (or set a lease TTL
+  on `DelegationGroup`) using `LEASE_GROUP_EXTENSION_URI`: a jittered
+  `RenewalWheel` sends O(1) periodic `GetTask` heartbeats per `(worker, tenant)`
+  target, while the worker's deadline-wheel `LeaseWatch` cancels every member
+  child within the lease TTL if the parent crashes or drops the group. Active
+  and lapsed leases are inspectable through `GET /admin/v1/leases` or
+  `a2a leases`.
+- **Crash-safe supervisor recovery (`DelegationJournal` and
+  `SupervisorRecovery`):** record open delegations in a fenced
+  `DelegationJournal` (`DelegationOptions::with_fenced_journal`) and run
+  `SupervisorRecovery` on standby replicas so a crashed supervisor's in-flight
+  children are safely claimed, reattached, or settled without split-brain.

@@ -82,16 +82,23 @@ impl RequestHandler {
     /// stored ([`InMemoryQueueWriter::settled`](crate::streaming::InMemoryQueueWriter)),
     /// so a send that waited here reads the task as that turn left it.
     pub(super) async fn wait_for_parked_turn(&self, task_id: &TaskId) -> bool {
+        let tenant = crate::store::tenant::TenantContext::current();
         let parked_turn = {
             let tokens = self.cancellation_tokens.read().await;
             tokens
                 .get(task_id)
-                .filter(|entry| second_send_blocked(entry) && entry.turn.is_parked())
+                .filter(|entry| {
+                    entry.tenant == tenant && second_send_blocked(entry) && entry.turn.is_parked()
+                })
                 .map(|entry| Arc::clone(&entry.turn))
         };
         let Some(turn) = parked_turn else {
             return false;
         };
+        // Notify a parked executor (e.g. waiting on an out-of-band credential
+        // in AUTH_REQUIRED, spec §7.6.1) that a continuation arrived so it can
+        // yield immediately instead of waiting out `executor_drain_timeout`.
+        turn.request_continuation();
         // The executor releases its queue and token, then cancels `finished`.
         let _ = tokio::time::timeout(
             self.limits.executor_drain_timeout,

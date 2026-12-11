@@ -1,8 +1,8 @@
 # SLIMRPC Collaborative Task
 
-This document specifies how the [A2A Collaborative Task](a2a-collaborative-task.md) extension is implemented over SLIMRPC. All generic session semantics, stream translation rules, attribution model, and error handling are defined in the base spec. This document specifies how SLIMRPC selects a transport mode based on participant capabilities, and how SLIM group channels can implement the relay in a decentralised way.
+This document specifies how the [A2A Collaborative Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md) extension is implemented over SLIMRPC. All generic session semantics, stream translation rules, attribution model, and error handling are defined in the base spec. This document specifies how SLIMRPC selects a transport mode based on participant capabilities, and how SLIM group channels can implement the relay in a decentralised way.
 
-For a transport-neutral description of the protocol, see [A2A Collaborative Task](a2a-collaborative-task.md).
+For a transport-neutral description of the protocol, see [A2A Collaborative Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md).
 
 ## 1. Overview
 
@@ -33,8 +33,8 @@ A participant is **SLIMRPC-capable** if its Agent Card declares:
 
 - A `supportedInterfaces` entry with SLIMRPC protocol binding (`https://a2a-protocol.org/bindings/experimental-slimrpc/v1`)
 - All three of the following extension URIs in `capabilities.extensions`:
-  - [A2A Shared Task](a2a-shared-task.md): `https://a2a-protocol.org/extensions/shared-task/v1`
-  - [A2A Collaborative Task](a2a-collaborative-task.md): `https://a2a-protocol.org/extensions/collaborative-task/v1`
+  - [A2A Shared Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-shared-task.md): `https://a2a-protocol.org/extensions/shared-task/v1`
+  - [A2A Collaborative Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md): `https://a2a-protocol.org/extensions/collaborative-task/v1`
   - SLIMRPC Collaborative Task: `https://a2a-protocol.org/bindings/experimental-slimrpc/extensions/collaborative-task/v1`
 
 The client selects the transport mode as follows:
@@ -67,7 +67,7 @@ An application-layer relay bridges the two groups:
 - The relay injects those items into the non-SLIMRPC agents via p2p calls
 - The relay receives responses from non-SLIMRPC agents and injects them back into the SLIM group channel (targeting SLIMRPC agents)
 
-For point-to-point connections to non-SLIMRPC participants, the relay **SHOULD** use `SendLiveMessage` if the agent declares A2A 1.1 support, and **MUST** fall back to `SendStreamingMessage` with `SendMessage(context_id, return_immediately=True)` injection otherwise (see [Sections 2.1 and 2.2 of the base spec](a2a-collaborative-task.md#2-transport-models)).
+For point-to-point connections to non-SLIMRPC participants, the relay **SHOULD** use `SendLiveMessage` if the agent declares A2A 1.1 support, and **MUST** fall back to `SendStreamingMessage` with `SendMessage(context_id, return_immediately=True)` injection otherwise (see [Sections 2.1 and 2.2 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#2-transport-models)).
 
 ### 3.3. Full Relay Mode
 
@@ -93,7 +93,7 @@ When this URI is absent from `a2a-extensions`, the call follows standard multica
 
 ### 5.1. Message Metadata — Sender Identity
 
-Sender identity is carried in `Message.metadata` at the A2A application layer, namespaced under the shared-task extension URI per [Section 5.2 of the base spec](a2a-collaborative-task.md#52-message-attribution):
+Sender identity is carried in `Message.metadata` at the A2A application layer, namespaced under the shared-task extension URI per [Section 5.2 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#52-message-attribution):
 
 ```json
 {
@@ -117,11 +117,11 @@ The value is a JSON object mapping each agent's SLIM name to its `contextId` fro
 slimrpc-context-map: {"mydomain/demo/agent-a": "ctx-123", "mydomain/demo/agent-b": "ctx-456"}
 ```
 
-Each agent's SLIMRPC transport reads its own entry from this map by SLIM name, caches the `contextId`, and uses it for session ID rewriting (see [Section 5.3 of the base spec](a2a-collaborative-task.md#53-session-id-rewriting)). Agents that find no entry for their own SLIM name fall back to caching the `contextId` from the `Task` they create at session initiation.
+Each agent's SLIMRPC transport reads its own entry from this map by SLIM name, caches the `contextId`, and uses it for session ID rewriting (see [Section 5.3 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#53-session-id-rewriting)). Agents that find no entry for their own SLIM name fall back to caching the `contextId` from the `Task` they create at session initiation.
 
 ## 7. Message Attribution
 
-The full attribution model is defined in [Section 5.2 of the base spec](a2a-collaborative-task.md#52-message-attribution). The SLIMRPC binding maps the SLIM transport `src` field to the `message-sender` field in `Message.metadata` (see [Section 5.1](#51-message-metadata--sender-identity)).
+The full attribution model is defined in [Section 5.2 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#52-message-attribution). The SLIMRPC binding maps the SLIM transport `src` field to the `message-sender` field in `Message.metadata` (see [Section 5.1](#51-message-metadata--sender-identity)).
 
 Recipients **MUST** read sender identity from `Message.metadata` under the shared-task extension key — not from any transport-level field.
 
@@ -139,13 +139,13 @@ Recipients **MUST** read sender identity from `Message.metadata` under the share
 
 ## 8. Agent Card Declaration
 
-Agents that support SLIMRPC collaborative task sessions **MUST** declare this using the A2A extension mechanism (see [Section 3 of the base spec](a2a-collaborative-task.md#3-extension-declaration)). The extension URI for the SLIMRPC profile is:
+Agents that support SLIMRPC collaborative task sessions **MUST** declare this using the A2A extension mechanism (see [Section 3 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#3-extension-declaration)). The extension URI for the SLIMRPC profile is:
 
 ```
 https://a2a-protocol.org/bindings/experimental-slimrpc/extensions/collaborative-task/v1
 ```
 
-All three extension URIs — [A2A Shared Task](a2a-shared-task.md), [A2A Collaborative Task](a2a-collaborative-task.md), and the SLIMRPC profile URI — **MUST** be declared in `capabilities.extensions` in the agent's Agent Card. The existing SLIMRPC binding `supportedInterfaces` entry is sufficient; no new `protocolBinding` identifier is required.
+All three extension URIs — [A2A Shared Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-shared-task.md), [A2A Collaborative Task](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md), and the SLIMRPC profile URI — **MUST** be declared in `capabilities.extensions` in the agent's Agent Card. The existing SLIMRPC binding `supportedInterfaces` entry is sufficient; no new `protocolBinding` identifier is required.
 
 An agent **MUST NOT** declare the SLIMRPC Collaborative Task extension URI unless it is started with shared-responses mode enabled (`Server.new_with_shared_responses_and_connection`). Declaring this URI is the signal that the client uses to determine native mode eligibility (see [Section 3](#3-transport-mode-selection)); an agent that declares it but is not running in shared-responses mode will fail to participate correctly in native mode sessions.
 
@@ -225,7 +225,7 @@ When the session ends, all open streams **MUST** be terminated. Agents **SHOULD*
 
 ## 11. Error Handling
 
-Error responses use the SLIMRPC status codes defined in [Section 6 of the binding spec](slimrpc.md#6-error-handling). Per-agent failure rules are defined in [Section 7 of the base spec](a2a-collaborative-task.md#7-error-handling).
+Error responses use the SLIMRPC status codes defined in [Section 6 of the binding spec](slimrpc.md#6-error-handling). Per-agent failure rules are defined in [Section 7 of the base spec](https://github.com/a2aproject/experimental-ext-collaborative-task/blob/main/spec/v1/a2a-collaborative-task.md#7-error-handling).
 
 The following are channel-level failures:
 

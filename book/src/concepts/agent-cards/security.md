@@ -34,7 +34,7 @@ interceptor exists.
 ## What `build()` checks
 
 `RequestHandlerBuilder::build` also checks the card's security against the
-handler's interceptors (spec §13.3). It fails with `InvalidParams` when:
+handler's interceptors (spec §13.3). It fails with `ServerError::Config` when:
 
 - an authenticating interceptor is registered but the public card declares no
   `securitySchemes`, or none the interceptor checks:

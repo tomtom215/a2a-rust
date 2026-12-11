@@ -47,8 +47,8 @@ fn empty_lists_and_names_are_unset() {
 /// message, status and task arms untested: deleting each survived.
 #[test]
 fn malformed_provenance_is_refused_in_every_place_content_rides() {
+    use a2a_protocol_extensions::provenance::PROVENANCE_METADATA_KEY;
     use a2a_protocol_types::events::TaskStatusUpdateEvent;
-    use a2a_protocol_types::provenance::PROVENANCE_METADATA_KEY;
     use a2a_protocol_types::task::{Task, TaskState, TaskStatus};
 
     use super::check_required_fields;

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions, Outcome};
-use a2a_protocol_types::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

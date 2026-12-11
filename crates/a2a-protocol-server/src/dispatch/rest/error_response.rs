@@ -50,26 +50,43 @@ pub fn params_from_value<T: serde::de::DeserializeOwned>(
     serde_path_to_error::deserialize(value).map_err(|e| violation(e.path(), e.inner()))
 }
 
-/// Deserializes request parameters from raw body bytes. Malformed JSON is
-/// [`Unreadable::not_json`]; well-formed JSON of the wrong shape is read
-/// again as a value through [`params_from_value`], on the failure path only,
-/// to name the field. As a value, as `RestDispatcher` reads it: re-reading the
-/// bytes put `at line 1 column N` into the message, so the two HTTP+JSON
-/// dispatchers answered one bad body with two messages.
-#[cfg(feature = "axum")]
+/// Removes `serde_json`'s trailing ` at line L column C` suffix from a slice
+/// deserialization error so [`params_from_slice`] matches [`params_from_value`]
+/// without materializing a `serde_json::Value` DOM.
+fn strip_line_col(err: &serde_json::Error) -> String {
+    let text = err.to_string();
+    let line = err.line();
+    let col = err.column();
+    if line > 0 {
+        let suffix = format!(" at line {line} column {col}");
+        if let Some(stripped) = text.strip_suffix(&suffix) {
+            return stripped.to_owned();
+        }
+    }
+    text
+}
+
+/// Deserializes request parameters from raw body bytes in a single streaming
+/// pass, with zero intermediate `serde_json::Value` DOM allocation. Malformed
+/// JSON (including trailing bytes) is [`Unreadable::not_json`]; well-formed
+/// JSON of the wrong shape is [`Unreadable::violation`] naming the offending
+/// field, matching [`params_from_value`] verbatim without `at line L column C`.
 #[allow(clippy::result_large_err)] // the error holds the response, as in `RestDispatcher::read_params`
 pub fn params_from_slice<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Unreadable> {
-    match serde_json::from_slice(body) {
-        Ok(v) => Ok(v),
-        Err(e) if e.classify() != serde_json::error::Category::Data => {
-            Err(Unreadable::not_json(&e))
-        }
-        Err(e) => match serde_json::from_slice::<serde_json::Value>(body) {
-            Ok(value) => {
-                params_from_value::<T>(value).and(Err(Unreadable::violation("", &e.to_string())))
-            }
+    let mut de = serde_json::Deserializer::from_slice(body);
+    match serde_path_to_error::deserialize(&mut de) {
+        Ok(v) => match de.end() {
+            Ok(()) => Ok(v),
             Err(e) => Err(Unreadable::not_json(&e)),
         },
+        Err(e) if e.inner().classify() != serde_json::error::Category::Data => {
+            Err(Unreadable::not_json(e.inner()))
+        }
+        Err(e) => {
+            let description = strip_line_col(e.inner());
+            let field = crate::streaming::sse::violation_field(&e.path().to_string(), &description);
+            Err(Unreadable::violation(&field, &description))
+        }
     }
 }
 
@@ -401,5 +418,66 @@ mod tests {
                 .iter()
                 .all(|d| d["domain"] != "a2a-protocol.org")
         );
+    }
+
+    #[cfg(feature = "axum")]
+    #[tokio::test]
+    async fn params_from_slice_matches_params_from_value_and_rejects_trailing() {
+        #[derive(Debug, serde::Deserialize, PartialEq)]
+        struct Sample {
+            message: Nested,
+        }
+        #[derive(Debug, serde::Deserialize, PartialEq)]
+        struct Nested {
+            count: u32,
+        }
+        async fn body_of(err: Unreadable) -> Bytes {
+            err.into_response()
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+        }
+
+        let ok: Sample = params_from_slice(br#"{"message":{"count":7}}"#).expect("valid");
+        assert_eq!(ok.message.count, 7);
+
+        // Trailing garbage and truncated JSON must be rejected as `not_json` (400, no BadRequest).
+        for malformed in [
+            br#"{"message":{"count":7}} trailing"#.as_slice(),
+            br#"{"message":{"count":"#.as_slice(),
+            b"{not json}".as_slice(),
+        ] {
+            let err = params_from_slice::<Sample>(malformed).expect_err("malformed JSON");
+            let json: serde_json::Value = serde_json::from_slice(&body_of(err).await).unwrap();
+            assert_eq!(json["error"]["code"], 400, "{json}");
+            let details = json["error"]["details"].as_array().unwrap();
+            assert!(
+                details
+                    .iter()
+                    .all(|d| d["@type"] != "type.googleapis.com/google.rpc.BadRequest"),
+                "malformed JSON must not report a field violation: {json}"
+            );
+        }
+
+        // Data errors must produce byte-identical AIP-193 bodies to `params_from_value`
+        // (no `at line L column C` suffix, same field path).
+        for bad in [
+            b"{}".as_slice(),
+            br#"{"message":{}}"#.as_slice(),
+            br#"{"message":{"count":"nope"}}"#.as_slice(),
+            br#"{"message":{"count":9999999999999}}"#.as_slice(),
+        ] {
+            let val: serde_json::Value = serde_json::from_slice(bad).unwrap();
+            let via_val = body_of(params_from_value::<Sample>(val).expect_err("val err")).await;
+            let via_slice = body_of(params_from_slice::<Sample>(bad).expect_err("slice err")).await;
+            assert_eq!(
+                via_slice,
+                via_val,
+                "mismatch for {}",
+                String::from_utf8_lossy(bad)
+            );
+        }
     }
 }

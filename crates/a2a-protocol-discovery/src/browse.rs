@@ -32,6 +32,7 @@ pub enum DiscoveryEvent {
 pub struct Browser {
     daemon: ServiceDaemon,
     events: Receiver<ServiceEvent>,
+    stopped: bool,
 }
 
 impl std::fmt::Debug for Browser {
@@ -49,7 +50,28 @@ impl Browser {
     pub fn start() -> Result<Self, DiscoveryError> {
         let daemon = ServiceDaemon::new()?;
         let events = daemon.browse(SERVICE_TYPE)?;
-        Ok(Self { daemon, events })
+        Ok(Self {
+            daemon,
+            events,
+            stopped: false,
+        })
+    }
+
+    /// Stops browsing and shuts down the underlying `mdns-sd` daemon, waiting
+    /// up to one second for the daemon thread to exit cleanly.
+    pub fn shutdown(mut self) {
+        self.stop_bounded(Duration::from_secs(1));
+    }
+
+    fn stop_bounded(&mut self, timeout: Duration) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        let _ = self.daemon.stop_browse(SERVICE_TYPE);
+        if let Ok(done) = self.daemon.shutdown() {
+            let _ = done.recv_timeout(timeout);
+        }
     }
 
     /// The next change, or `None` once the daemon has stopped. An
@@ -74,8 +96,7 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.daemon.stop_browse(SERVICE_TYPE);
-        let _ = self.daemon.shutdown();
+        self.stop_bounded(Duration::from_millis(500));
     }
 }
 
@@ -103,6 +124,7 @@ pub async fn discover(window: Duration) -> Result<Vec<DiscoveredAgent>, Discover
             }
         }
     }
+    let _ = tokio::task::spawn_blocking(move || browser.shutdown()).await;
     Ok(seen.into_values().collect())
 }
 

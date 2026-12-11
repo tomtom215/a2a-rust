@@ -72,30 +72,32 @@ impl RequestHandler {
 
     /// The semaphore for `tenant`, created at `cap` on first use.
     ///
-    /// Bounded the same way [`keyed_lock`](super::RequestHandler::keyed_lock)
-    /// bounds its map, with the same threshold: at
-    /// [`HandlerLimits::max_context_locks`] entries, drop the ones only the map
-    /// still holds. A semaphore with a permit outstanding is held by that
-    /// permit as well, so `strong_count > 1` and a tenant with work in flight
-    /// is never swept out from under it.
-    ///
-    /// Sharing that threshold rather than adding a second one is deliberate.
-    /// Its name is narrower than what it now bounds — both per-key maps in this
-    /// handler — but a new knob would be a new thing to wire up, enforce and
-    /// test, and this closes a backlog item about knobs that were none of
-    /// those.
+    /// Uses a read-lock fast path for existing tenants and sweeps idle entries
+    /// (those held only by the map, `strong_count == 1`) once the map reaches
+    /// [`HandlerLimits::max_context_locks`]. A semaphore with a permit
+    /// outstanding has `strong_count > 1` and is never swept out from under an
+    /// active tenant.
     ///
     /// [`HandlerLimits::max_context_locks`]: crate::handler::HandlerLimits::max_context_locks
     async fn tenant_slot_semaphore(&self, tenant: &str, cap: usize) -> Arc<Semaphore> {
+        let existing = self.tenant_slots.read().await.get(tenant).cloned();
+        if let Some(existing) = existing {
+            return existing;
+        }
         let mut slots = self.tenant_slots.write().await;
+        if let Some(existing) = slots.get(tenant) {
+            return Arc::clone(existing);
+        }
         if slots.len() >= self.limits.max_context_locks {
             slots.retain(|_, sem| Arc::strong_count(sem) > 1);
         }
-        Arc::clone(
+        let sem = Arc::clone(
             slots
                 .entry(tenant.to_owned())
                 .or_insert_with(|| Arc::new(Semaphore::new(cap))),
-        )
+        );
+        drop(slots);
+        sem
     }
 }
 

@@ -1,14 +1,27 @@
 %% SPDX-License-Identifier: Apache-2.0
 %% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 flowchart TB
-    sdk["a2a-protocol-sdk<br/>re-exports + prelude<br/>default: tls-rustls, tracing,<br/>otel, otlp, webhook"]
+    sdk["a2a-protocol-sdk<br/>re-exports + prelude<br/>default: tls-rustls, tracing,<br/>otel, webhook"]
     slim["a2a-protocol-slimrpc<br/>SLIMRPC binding,<br/>outside the workspace"]
+    discovery["a2a-protocol-discovery<br/>local mDNS discovery<br/>default: tls-rustls"]
     client["a2a-protocol-client<br/>calls agents<br/>default: tls-rustls, tracing,<br/>otel, webhook"]
     server["a2a-protocol-server<br/>builds agents<br/>default: tracing, otel,<br/>tls-rustls"]
+    telemetry["a2a-protocol-telemetry<br/>OTLP exporter (opt-in)<br/>default: none"]
+    extensions["a2a-protocol-extensions<br/>control-plane extensions<br/>default: none"]
+    net["a2a-protocol-net<br/>outbound HTTP & TLS roots<br/>default: tls-rustls, tracing"]
     types["a2a-protocol-types<br/>wire types, no I/O<br/>default: none"]
     sdk --> client
     sdk --> server
+    sdk --> extensions
     slim --> client
     slim --> server
+    discovery --> client
+    client --> extensions
+    client --> net
     client --> types
+    server --> extensions
+    server --> net
     server --> types
+    server -.->|otlp| telemetry
+    telemetry --> net
+    extensions --> types

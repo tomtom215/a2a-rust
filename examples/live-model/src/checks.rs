@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use a2a_protocol_sdk::client::token_provider::{BearerAuthInterceptor, StaticTokenProvider};
 use a2a_protocol_sdk::client::{A2aClient, ClientBuilder, ClientError};
+use a2a_protocol_sdk::extensions::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_sdk::extensions::budget::Budget;
+use a2a_protocol_sdk::extensions::failure::{FailureClass, class_of};
+use a2a_protocol_sdk::extensions::provenance::ContentSigner;
 use a2a_protocol_sdk::server::HaltScope;
 use a2a_protocol_sdk::server::tool_loop::{ANSWER_ARTIFACT_ID, TRACE_ARTIFACT_ID};
-use a2a_protocol_sdk::types::approval::{ApprovalDecision, ApprovalRequest};
-use a2a_protocol_sdk::types::budget::Budget;
-use a2a_protocol_sdk::types::failure::{FailureClass, class_of};
-use a2a_protocol_sdk::types::provenance::ContentSigner;
 use a2a_protocol_sdk::types::responses::SendMessageResponse;
 use a2a_protocol_sdk::types::signing::Jwks;
 use a2a_protocol_sdk::types::{

@@ -63,5 +63,49 @@ The handshake verifies the certificate; the interceptor only names it. A
 verifier that also admits clients without one
 (`allow_unauthenticated()`, `client_auth_optional(true)`) leaves the refusal
 to the interceptor, so the same listener can serve the agent card to anyone.
-Behind a proxy that terminates TLS, the listener sees the proxy's handshake,
-not the client's, and there is no client certificate to read.
+
+## Behind a TLS-terminating proxy
+
+When a reverse proxy or load balancer (Envoy/Istio, nginx, or an AWS
+Application Load Balancer) terminates the client's mutual-TLS handshake, the
+agent's listener does not see the client certificate directly. Configure
+`MutualTlsAuthInterceptor::with_forwarded` with a `ForwardedClientCert` to read
+the leaf certificate the proxy verified and forwarded in a request header:
+
+```rust
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use a2a_protocol_server::auth::{ForwardedClientCert, MutualTlsAuthInterceptor};
+use a2a_protocol_server::rate_limit::TrustedProxy;
+
+let proxies: [TrustedProxy; 1] = ["10.0.0.0/8".parse()?];
+
+// Envoy / Istio (`x-forwarded-client-cert` with `Cert` enabled):
+let envoy = MutualTlsAuthInterceptor::new()
+    .with_forwarded(ForwardedClientCert::envoy(proxies));
+
+// AWS ALB (`x-amzn-mtls-clientcert` in mutual-TLS verify mode):
+let alb = MutualTlsAuthInterceptor::new()
+    .with_forwarded(ForwardedClientCert::aws_alb(proxies));
+
+// nginx (`proxy_set_header X-SSL-Client-Cert $ssl_client_escaped_cert;`):
+let nginx = MutualTlsAuthInterceptor::new()
+    .with_forwarded(ForwardedClientCert::url_encoded_pem("x-ssl-client-cert", proxies));
+# let _ = (envoy, alb, nginx);
+# Ok(())
+# }
+```
+
+Three security invariants hold:
+
+1. **Direct TLS wins.** A client certificate presented on the connection's own
+   TLS handshake is always used first; the forwarded header is read only when
+   no handshake certificate is present.
+2. **Trusted proxy CIDR restriction.** The forwarded header is read **only**
+   when `CallContext::peer_addr` falls inside one of the configured
+   `TrustedProxy` ranges. Passing an empty list trusts no forwarded header.
+3. **Proxy sanitization required.** Because the agent cannot re-verify a
+   handshake it did not perform, the proxy must verify client certificates
+   itself and replace — never pass through — any client-supplied copy of the
+   header (for example, Envoy's `forward_client_cert_details: SANITIZE_SET` with
+   `set_current_client_cert_details: { cert: true }`, nginx's
+   `proxy_set_header`, or AWS ALB which overwrites `x-amzn-*` headers).

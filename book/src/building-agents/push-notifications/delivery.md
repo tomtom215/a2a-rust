@@ -9,12 +9,18 @@ What `HttpPushSender` does with each event: which URLs it will deliver to, how i
 
 The built-in `HttpPushSender` includes:
 
-- **HTTPS delivery** — With the `tls-rustls` feature (on by default) it delivers to both `http://` and `https://` webhooks. In a build with the feature disabled it is plaintext-HTTP only and fails fast on an `https://` target with a clear error; it follows the same proxy variables, pins and connection settings (until 0.16.0 that build read no proxy variable, audit NEW-b-3).
-- **SSRF protection** — Resolves the host at delivery and rejects a URL that is, or resolves to, a private, loopback, link-local, CGNAT, multicast, reserved or benchmarking address (among them `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15` and everything from `224.0.0.0` up; in IPv6 also site-local, multicast, Teredo, discard-only and local-use NAT64 ranges, and an IPv4 address inside a mapped, NAT64 or 6to4 one; the documentation ranges stay allowed), a numeric IPv4 spelling such as `0x7f.1`, or an internal name (`localhost`, `*.localhost`, `*.local`, `*.internal`, `*.home.arpa`, a name with no dot such as `metadata`, or one with an empty label); a trailing dot changes none of it (`url_guard::resolve_public_addrs`, public for your own senders). Resolving before validating prevents DNS rebinding attacks where a hostname initially resolves to a public IP but later resolves to a private IP, and the delivery then connects only to the addresses it checked, never to a second lookup of the name: the client's resolver is told, for the length of the delivery, that the name is those addresses, so the request still names the host (its `Host` header, and for `https://` the name the certificate is verified against) and the proxy rules are matched against the name. Until 0.16.0 an `http://` URL was rewritten to one of the addresses instead, so `NO_PROXY` saw the address and not the name (audit NEW-b-4). Until 0.16.0 `https://` was not pinned and relied on TLS alone, which stops a rebound server from impersonating the host but not a TCP connection and a `ClientHello` to an internal address. A host with several addresses (an `A` and an `AAAA` record, or several `A` records) is tried in turn: the connector goes on to the next within each attempt. An address that drops packets rather than refusing costs its share of the 10 s connect bound, which the connector divides across the host's addresses. Behind a proxy there is no pin, since the proxy resolves the name (see below). A config is also screened when it is created, without a DNS lookup, so a hostname that resolves privately is stored but never delivered to. At most 32 lookups hold a thread of the blocking pool at once, counting those whose caller has timed out, so a domain whose name server answers slowly cannot fill it; one past that waits for a slot inside the 5 s lookup bound. `with_allowed_hosts([..])` restricts webhooks to listed hosts (checked at creation and at delivery); `allow_private_urls()` turns the screen off for tests.
+- **HTTPS delivery** — With the `tls-rustls` feature (on by default) it delivers to both `http://` and `https://` webhooks. In a build with the feature disabled it is plaintext-HTTP only and fails fast on an `https://` target with a clear error, while still honouring proxy variables, address pins, and connection settings.
+- **SSRF protection and DNS pinning** — Screens webhook URLs at creation and delivery, resolves hosts once, rejects private/internal ranges and names, and pins the TCP connection to the checked addresses (see [SSRF protection and DNS pinning](#ssrf-protection-and-dns-pinning) below).
 - **Bounded concurrency** — At most `HandlerLimits::push_max_in_flight` deliveries (512) run at once across all tasks, at most `push_max_in_flight_per_host` (64) to one destination, and at most `push_max_in_flight_per_partition` (256) for one tenant, or one caller where callers are isolated. The destination bound is counted by name and port before the lookup and by address after it, so a caller who registers webhooks at a third party's address, or at a thousand names that resolve to it, cannot make this agent open a connection per config per task; and one caller's slow webhooks leave at least half the overall bound to everyone else. A delivery over a bound waits rather than being dropped, so every webhook is still attempted. The wait does not spend the webhook's time: it is bounded by `push_delivery_timeout` of its own, the webhook has the whole of `push_delivery_timeout` from when the delivery is let through, and a delivery never let through is counted as `throttled` and not held against its webhook's health. Each delivery that waited is counted once as the error `push_throttled` on method `PushDelivery`. So a delivery can take up to twice `push_delivery_timeout` end to end. The bounds sit in front of whatever sender the handler was given, a custom one included. These numbers are choices, not measurements: raise the per-host bound for a single receiver that takes every agent's callbacks.
-- **A delivery id** — Every request carries `A2A-Delivery-Id`, one UUID per event per webhook, the same on every attempt of it. A receiver that sees an id twice knows the sender is retrying (the first attempt may have been handled and its answer lost). `push::webhook::delivery_id(&headers)` reads it. It is not kept across a restart and not shared between the paths that can send one event, so it deduplicates retries, not every duplicate; `WebhookReceiver` in the client crate deduplicates by body and is unchanged.
-- **Header injection prevention** — Validates credentials contain no `\r` or `\n`
-- **HTTPS only, if you ask** — `HttpPushSender::new().https_only()` refuses an `http://` webhook (spec §13.2: webhook URLs SHOULD use HTTPS). A push config with one is refused at creation with `InvalidParams`, and a delivery to one is refused before connecting. Off by default.
+- **A delivery id** — Every request carries `A2A-Delivery-Id`, one UUID per event per webhook, the same on every attempt of it. A receiver that sees an id twice knows the sender is retrying (the first attempt may have been handled and its answer lost). `push::webhook::delivery_id(&headers)` reads it. Without a durable [push outbox](#durable-delivery-the-outbox), the id is not kept across a restart and not shared between the paths that can send one event, so it deduplicates retries, not every duplicate; `WebhookReceiver` in the client crate deduplicates by body and is unchanged.
+- **Header injection prevention** — Validates credentials contain no `\r` or `\n`.
+- **HTTPS only** — `HttpPushSender::new()` defaults to `https_only = false`; call `.https_only()` to refuse `http://` webhooks (spec §13.2: webhook URLs SHOULD use HTTPS) at creation with `InvalidParams` and before connecting on delivery. `HttpPushSender::with_tls_config(...)` defaults to `https_only = true` (fail-closed); opt into plaintext `http://` targets explicitly with `.allow_http()`.
+
+### SSRF protection and DNS pinning
+
+- **Blocked ranges and names.** `url_guard::resolve_public_addrs` (public for custom senders) rejects URLs that are, or resolve to, private, loopback, link-local, CGNAT, multicast, reserved, or benchmarking addresses (including `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, `224.0.0.0/4` and above, and in IPv6 site-local, multicast, Teredo, discard-only, local-use NAT64, and IPv4 addresses inside mapped, NAT64, or 6to4 prefixes; documentation ranges stay allowed). It also rejects non-standard numeric IPv4 spellings such as `0x7f.1` and internal names (`localhost`, `*.localhost`, `*.local`, `*.internal`, `*.home.arpa`, single-label names such as `metadata`, or names with an empty label), regardless of a trailing dot. Config creation runs the syntactic screen without a DNS lookup, so a hostname that resolves privately may be stored but is never delivered to.
+- **DNS rebinding pinning and failover.** Resolving before validating prevents DNS rebinding where a hostname flips from a public IP to a private IP between check and connect. For direct connections, the sender pins the validated addresses in the client resolver for the duration of the delivery — keeping the original hostname intact for the `Host` header, TLS certificate verification, and `NO_PROXY` matching — and tries multiple returned `A`/`AAAA` addresses in turn, splitting the 10 s connect bound across them. Behind a proxy there is no address pin because the proxy performs the lookup (see below).
+- **Bounded lookup concurrency and host allowlists.** At most 32 DNS lookups occupy threads of the blocking pool concurrently (counting timed-out lookups so slow nameservers cannot exhaust the pool); further lookups wait for a slot within the 5 s `with_dns_timeout` bound. Use `with_allowed_hosts([..])` to restrict webhooks to an explicit host allowlist (checked at creation and delivery), or `allow_private_urls()` to disable SSRF screening in tests.
 
 ## Behind a proxy or a private CA
 
@@ -22,12 +28,14 @@ The built-in `HttpPushSender` includes:
 sets, with no code: `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY`
 (upper or lower case; curl's `NO_PROXY` rules) choose the way out, and
 `SSL_CERT_FILE` and `SSL_CERT_DIR` add roots to Mozilla's, which is how a
-webhook behind a private CA is trusted. An `https://` webhook is reached over
-an `HTTP CONNECT` tunnel with TLS inside it; an `http://` one is a forward
-request, with `Proxy-Authorization` from the proxy URL's login. Until
-2026-10-31 none of this applied to push delivery (only telemetry read the
-proxy variables), so behind a proxy webhooks were never delivered and the log
-said only `client error (Connect)`; the log now names the cause.
+webhook behind a private CA is trusted. Only `http://` proxy URLs are
+supported: an `https://` webhook is reached over an `HTTP CONNECT` tunnel with
+TLS inside it, and an `http://` webhook is sent as a forward request (with
+`Proxy-Authorization` from the proxy URL's credentials when present).
+Unsupported proxy URL schemes such as `https://` or `socks5://` **fail closed**
+with an error by default so a corporate proxy is never silently bypassed
+(callers constructing `a2a_protocol_net::ProxyConnector` directly can opt into
+direct fallback with `allow_direct_on_unsupported_proxy()`).
 
 **The proxy resolves the name, so make it enforce egress.** The SSRF screen
 above resolves the webhook's host in this process and refuses a private
@@ -72,7 +80,7 @@ needs up to 38 s at the defaults, so the third attempt can be cut short (the
 `timeout_truncated` outcome of `a2a.server.push_deliveries`). A failed delivery
 is counted (and logged, with the `tracing` feature) and does not fail the task.
 
-**Delivery is at most that many tries, held in memory.** Nothing is written down: an event still being retried when the process stops, or dropped from a full lane (below), is not delivered later, by this replica or another. A `404` is final for that event, and the config is kept and tried for the next one; what a webhook that is gone or down for good costs is in the next section. A receiver that must not miss an event reads the task (`GetTask`,
+**Without a push outbox, delivery is at most that many tries, held in memory.** Nothing is written down: an event still being retried when the process stops, or dropped from a full lane (below), is not delivered later by this replica or another (for restart-resilient delivery queues, see [Durable delivery: the outbox](#durable-delivery-the-outbox)). A `404` is final for that event, and the config is kept and tried for the next one; what a webhook that is gone or down for good costs is in the next section. A receiver that must not miss an event reads the task (`GetTask`,
 or `ListTasks` for what it missed) after a gap; the push is a prompt to look,
 not a log.
 
@@ -94,14 +102,14 @@ how a task ended. The config is kept. Spec §4.3.3 allows an agent to stop
 attempting delivery after a number of consecutive failures; this is that
 number, and the pause is how a webhook that recovers is found again.
 
-The counts are per replica and held in memory, as delivery is: a replica that
+The health-suspension counts are per replica and held in memory: a replica that
 restarts starts from none, and two replicas count apart. `push_suspend_after`
 of 0 turns suspension off, and `push_remove_gone(false)` keeps the config of a
 webhook that answered `410`. A sender of your own gets both rules; it asks for
-the `410` one by putting `{"httpStatus": 410}` in its error's `data`. A durable
-outbox, which would survive a restart and share the counts, is proposed in
-[ADR 0037](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0037-push-outbox.md)
-and not built.
+the `410` one by putting `{"httpStatus": 410}` in its error's `data`. For
+deliveries that survive restarts and are shared across replicas, wire a
+`PushOutbox` (see [Durable delivery: the outbox](#durable-delivery-the-outbox)
+below).
 
 ## Order, and a webhook slower than the agent
 
@@ -120,10 +128,8 @@ An ending no queued event carries (a `CancelTask` of a task no turn runs, a
 task the claim reaper ends) goes through the same lane, behind the task's
 earlier deliveries. So **`CancelTask` answers before the webhook is told**:
 the cancel is stored and logged, the answer is sent, and the lane delivers
-the `canceled` status in its turn. Until 2026-11-29 such an ending was
-delivered at once, outside the lane, and the cancel waited for it (up to
-`push_delivery_timeout`), and it could overtake an update still waiting in
-the lane (register `ENG07-D6`).
+the `canceled` status in its turn, preserving event order without blocking
+cancellation on a slow webhook.
 
 A lane holds up to `HandlerLimits::push_queue_capacity` deliveries waiting
 behind the one under way (1,024). When it is full, the oldest waiting
@@ -132,12 +138,6 @@ webhook that cannot keep up loses intermediate events (artifact chunks,
 `working`) and is still sent the terminal or interrupted status that ends
 each turn. Spec §4.3.3 allows an agent to stop delivering after a configured
 number of failures; this bound is that number, counted in waiting deliveries.
-
-Before 2026-10-30 the streaming path delivered inline: a webhook that did not
-answer held each later event out of the store for up to
-`push_delivery_timeout`, back-pressured the executor once 1,024 events were
-buffered, and held the turn's claim, so a continuation sent to another
-replica was refused as "already being processed".
 
 ## Durable delivery: the outbox
 
@@ -191,12 +191,16 @@ keeps them in a store instead (ADR 0037): open one, for example
   down; the task's later deliveries wait behind them, and the webhook can be
   sent one twice under one id. An ending the outbox refused is not waited on:
   the task's claim is kept, and the reaper records it again, under the same
-  derived id (register `X3-9`).
+  derived id.
 - **Not covered.** Without turn claims there is no reaper, so a stopped
   replica's last event reaches the webhook after the hold. A custom outbox
-  that wraps another must forward `reserve`, `arm`, `release`, `held`,
-  `held_for_task`, `supports_renewal`, `renew` and `quota` as well as the original
-  methods, or the handler falls back to the defaults for the ones it misses.
+  that wraps another must forward `is_process_local`, `durability`,
+  `supports_reservations`, `reserve`, `arm`, `release`, `extend_hold`, `held`,
+  `held_for_task`, `supports_renewal`, `renew`, and `quota` as well as the
+  required methods — omitting `supports_reservations` silently disables
+  two-phase reservations, and omitting `durability` causes
+  `Profile::Production` and `Profile::DurableProduction` to reject the wrapped
+  outbox.
 - **Who delivers.** A worker per handler claims rows that are due, under a
   lease, from whichever replica: PostgreSQL's claim is `FOR UPDATE SKIP LOCKED`,
   so replicas never take the same row or wait on each other. A worker claims for
@@ -213,6 +217,18 @@ keeps them in a store instead (ADR 0037): open one, for example
   and `429`). A row older than `push_outbox_max_age` (24 h) when it is next
   due is dropped and counted `expired`. At most `push_queue_capacity` rows
   wait per webhook of a task, dropping as the lanes drop.
+- **Poison-pill quarantine (dead-lettering).** When a stored row's event
+  payload is permanently corrupt or undecryptable (`DecodeError::Poison` —
+  invalid base64, an AEAD tag mismatch / rotated-out key / moved row, or
+  corrupt JSON), the SQL outboxes atomically quarantine it
+  (`dead_lettered_at` / `dead_lettered_ms` and `dead_letter_reason`), record
+  the `dead_lettered` outcome, and exclude it from active quota usage so it
+  cannot head-of-line block subsequent FIFO deliveries for that webhook.
+  Encryption configuration mismatches (`DecodeError::ConfigMismatch`, such as a
+  sealed row read by an unsealed replica) and transient cipher/KMS outages
+  (`DecodeError::Transient`) are **not** quarantined, so a misconfigured
+  replica or temporary KMS failure never discards valid fleet deliveries. Query
+  the count of quarantined rows with `dead_lettered()`.
 - **Quota.** The outbox's rows, waiting, claimed or reserved, are bounded by
   its `OutboxQuota`, per tenant and in total across every tenant. By default a
   tenant may hold 100 000 rows and 256 MiB of stored event bodies, and every
@@ -222,9 +238,14 @@ keeps them in a store instead (ADR 0037): open one, for example
   so a backlog of ordinary deliveries cannot keep tasks from ending. These
   sizes bound a runaway tenant and the store; they were not measured against a
   workload. A store reads what is held from counts its triggers keep in the
-  transaction that changes a row (an in-memory outbox counts its rows), under
-  SQLite's write lock or one advisory lock in PostgreSQL that every tenant's
-  recorders take, so two replicas cannot both take the last place.
+  transaction that changes a row (an in-memory outbox counts its rows). SQLite
+  enforces quotas under its write lock; `PostgresPushOutbox` takes per-tenant
+  transaction-scoped advisory locks (in deterministic sorted order) paired with
+  pre-allocated per-replica global-quota leases in `a2a_push_outbox_leases`
+  (blocks of 1 000 rows / 4 MiB, 30 s TTL), taking the global advisory lock
+  only to refill leases or for exact admission when total headroom is tight —
+  so concurrent writers for different tenants do not serialize on a single
+  global lock during steady-state writes.
   A recording that does not fit is refused whole, nothing of it written, and
   is never dropped:
   - When it would fit once rows are delivered or expire, the error is one
@@ -240,9 +261,9 @@ keeps them in a store instead (ADR 0037): open one, for example
     is counted `oversized`.
 
   The profile refuses an outbox that keeps no quota (`without_quota`).
-  Replicas of an earlier release do not check the quota, so it holds once
-  every replica runs this one; the counts include the rows they write, and a
-  row such a replica wrote counts its body's length (register `X4-4`).
+  Replicas of older releases that do not check the quota still contribute to
+  the tracked counts (by body length), and the quota applies across the fleet
+  once every replica runs a quota-enforcing release.
 - **At least once.** A delivery whose answer was lost, or whose process
   stopped after sending it, is sent again, from any replica, with the same
   `A2A-Delivery-Id`: deduplicate on it. The id is the row's: it is the same
@@ -253,10 +274,10 @@ keeps them in a store instead (ADR 0037): open one, for example
   process with a file, `InMemoryPushOutbox` where nothing survives a restart
   anyway (its retries still outlast one delivery). `PushOutbox::pending`
   counts what waits, for a gauge. The quota's bytes are event bodies, not
-  the memory a row takes: measured on 2026-12-04 (register `X4-4`), an
-  in-memory row of a 93-byte status event held about 1.36 KiB resident, and
-  a recording took about 1 ms with 10 000 rows held and 3 ms with 30 000.
-  Size an in-memory outbox's quota by rows, well below the defaults.
+  the memory a row takes: for example, an in-memory row of a 93-byte status
+  event holds about 1.36 KiB resident, and recording takes about 1 ms with
+  10 000 rows held and 3 ms with 30 000. Size an in-memory outbox's quota by
+  rows, well below the defaults.
 
 ## Outcomes
 
@@ -274,7 +295,9 @@ its outcome:
 | `gone` | The webhook answered `410 Gone` and its config was removed (`push_remove_gone`). Counted for each delivery that learned it: a blocking send's batch reads its configs once, so the rest of that batch's events also reach the webhook and are counted. |
 | `throttled` | Not attempted: the delivery waited `push_delivery_timeout` for a slot in the push gate and was not let through. Not held against the webhook. |
 | `expired` | The push outbox gave up on it: older than `push_outbox_max_age` when next due. |
+| `oversized` | Refused by the push outbox for good: the recording's rows exceed `OutboxQuota` even in an empty outbox. |
 | `reservation_settled` | Not a delivery: a worker settled the reserved rows of an event whose replica stopped before arming or removing them. Counts crashes the outbox recovered from. |
+| `dead_lettered` | Quarantined by the push outbox: the row's stored payload was permanently corrupt or undecryptable (`DecodeError::Poison`) and moved aside so subsequent FIFO deliveries for that webhook are not blocked. |
 
 `suspended` and `gone` are in `a2a:push_delivery_failure_ratio:rate5m` with
 `failed`, as `dropped` is: it is the share of deliveries that did not reach a

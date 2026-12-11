@@ -98,6 +98,8 @@ impl Delegation {
             continued: 0,
             hand_off_policy: super::HandOffPolicy::default(),
             journal: None,
+            capture: super::capture::CapturedTask::default(),
+            drain: None,
         };
         match this.reopen(&id).await {
             Ok(stream) => {
@@ -105,7 +107,8 @@ impl Delegation {
                 this.stream_opened();
             }
             Err(e) => {
-                if let Some(outcome) = this.state_of(&id).await {
+                if let Some((task, outcome)) = this.state_of(&id).await {
+                    this.capture.apply_task(&task);
                     this.settled = Some(outcome);
                 } else {
                     // Never held: dropping this must not cancel a child it
@@ -162,11 +165,12 @@ impl Delegation {
     /// What the child has become, if it has settled: the A2A rule that a
     /// terminal task cannot be subscribed to makes this the usual reason a
     /// resubscription is refused.
-    async fn state_of(&self, id: &str) -> Option<Outcome> {
-        let mut query = TaskQueryParams::new(id).with_history_length(0);
+    async fn state_of(&self, id: &str) -> Option<(a2a_protocol_types::Task, Outcome)> {
+        let mut query = TaskQueryParams::new(id);
         query.tenant.clone_from(&self.tenant);
         let task = self.client.get_task(query).await.ok()?;
-        Outcome::of(task.status)
+        let outcome = Outcome::of(task.status.clone())?;
+        Some((task, outcome))
     }
 
     /// Works on a lost stream until it is open again, the child is found
@@ -210,7 +214,8 @@ impl Delegation {
                 Ok(Err(_e)) => {
                     trace_debug!(task_id = %id, error = %_e, "delegation: stream not reopened");
                     // The child may have settled while the stream was down.
-                    if let Some(outcome) = self.state_of(&id).await {
+                    if let Some((task, outcome)) = self.state_of(&id).await {
+                        self.capture.apply_task(&task);
                         return Resumed::Settled(Box::new(outcome));
                     }
                 }

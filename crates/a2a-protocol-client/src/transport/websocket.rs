@@ -37,28 +37,19 @@
 //! credential. This is a deliberate limitation of the WebSocket binding, which
 //! is not part of the canonical A2A transport set (JSON-RPC, REST, gRPC).
 //!
-//! # W3C trace context is not propagated over this transport
+//! # W3C trace context propagation over WebSocket
 //!
-//! Stated plainly because the alternative is a silent gap:
-//! [`TracePropagationInterceptor`](crate::TracePropagationInterceptor)
-//! **has no effect on an established WebSocket connection.** The `traceparent`
-//! and `tracestate` it writes are per-request headers, and this binding has
-//! nowhere to put them: a JSON-RPC text frame carries no header channel, and
-//! the A2A WebSocket binding defines no in-band equivalent. Inventing one
-//! would be a private protocol extension no peer implements.
+//! Per-request W3C Trace Context headers (`traceparent` and `tracestate`)
+//! written by [`TracePropagationInterceptor`](crate::TracePropagationInterceptor)
+//! (or supplied in `extra_headers`) are propagated in-band inside each
+//! JSON-RPC frame's `params._meta` object (`F-027`). This lets every logical
+//! call on a persistent WebSocket connection carry its own advancing span
+//! parent per [W3C Trace Context §3.4](https://www.w3.org/TR/trace-context/#mutating-the-traceparent-field),
+//! rather than pinning every call to the HTTP upgrade handshake's trace.
 //!
-//! Connect-time headers are not the workaround they are for a credential.
-//! [W3C Trace Context §3.4](https://www.w3.org/TR/trace-context/#mutating-the-traceparent-field)
-//! requires every outgoing request to advance `parent-id` — *"The value of
-//! property parent-id MUST be set to a value representing the ID of the
-//! current operation"* (§4.3) — so one `traceparent` fixed at the handshake
-//! would report every request on the connection as the same span. That is a
-//! wrong trace, not a partial one, and a missing span is the smaller lie.
-//!
-//! **If a call must be traced, send it over JSON-RPC, REST or gRPC**, where
-//! the interceptor writes the header on every request as documented. A
-//! dropped trace header is reported once per connection at `warn`, separately
-//! from the per-call credential warning, which has a different remedy.
+//! If a call carries trace headers that cannot be attached (for example, a
+//! malformed `traceparent` or non-object `params`), the drop is reported once
+//! per connection at `warn`, separately from the per-call credential warning.
 //!
 //! # Feature gate
 //!
@@ -685,10 +676,11 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         // upgrade inside it (`crate::proxy::tunnelled_tcp`).
         #[cfg(feature = "tls-rustls")]
         let connect = async {
-            let connector = tokio_tungstenite::Connector::Rustls(config.tls.as_ref().map_or_else(
-                || Arc::new(crate::tls::default_tls_config()),
-                |tls| Arc::clone(&tls.0),
-            ));
+            let tls_cfg = match &config.tls {
+                Some(tls) => Arc::clone(&tls.0),
+                None => Arc::new(crate::tls::default_tls_config_async().await),
+            };
+            let connector = tokio_tungstenite::Connector::Rustls(tls_cfg);
             let dst: hyper::Uri = endpoint.parse().map_err(|e| {
                 tokio_tungstenite::tungstenite::Error::Url(
                     tokio_tungstenite::tungstenite::error::UrlError::UnableToConnect(format!(
@@ -881,11 +873,11 @@ impl WebSocketTransport {
     async fn execute_request(
         &self,
         method: &str,
-        params: serde_json::Value,
+        mut params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<serde_json::Value> {
         let inner = self.connection().await?;
-        warn_dropped_per_request_headers(method, extra_headers, &inner.trace_drop_warned);
+        prepare_ws_params(method, &mut params, extra_headers, &inner.trace_drop_warned);
         trace_debug!(method, endpoint = %self.endpoint, "sending WebSocket JSON-RPC request");
 
         let waits = super::waits_for_turn(method, &params);
@@ -958,11 +950,11 @@ impl WebSocketTransport {
     async fn execute_streaming_request(
         &self,
         method: &str,
-        params: serde_json::Value,
+        mut params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
         let inner = self.connection().await?;
-        warn_dropped_per_request_headers(method, extra_headers, &inner.trace_drop_warned);
+        prepare_ws_params(method, &mut params, extra_headers, &inner.trace_drop_warned);
         trace_debug!(method, endpoint = %self.endpoint, "opening WebSocket stream");
 
         let rpc_req = build_rpc_request(method, params);
@@ -1027,6 +1019,11 @@ impl Transport for WebSocketTransport {
         Some(&self.endpoint)
     }
 
+    /// Propagates per-request W3C trace context in-band via `params._meta` (`F-027`).
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,
@@ -1061,6 +1058,62 @@ const TRACE_HEADERS: [&str; 2] = [
     a2a_protocol_types::trace_context::TRACEPARENT_HEADER,
     a2a_protocol_types::trace_context::TRACESTATE_HEADER,
 ];
+
+/// Propagates per-request W3C trace headers into `params._meta` and warns on
+/// any per-request headers that cannot be delivered over an established socket.
+fn prepare_ws_params(
+    method: &str,
+    params: &mut serde_json::Value,
+    extra_headers: &HashMap<String, String>,
+    trace_warned: &AtomicBool,
+) {
+    if inject_ws_trace_headers(params, extra_headers) {
+        warn_dropped_non_trace_headers(method, extra_headers);
+    } else {
+        warn_dropped_per_request_headers(method, extra_headers, trace_warned);
+    }
+}
+
+/// Injects per-request W3C `traceparent` / `tracestate` headers from
+/// `extra_headers` into `params._meta` (`F-027`).
+///
+/// Returns `true` when no trace headers were present or when they were
+/// propagated into `params._meta`; returns `false` when trace headers could
+/// not be attached (e.g. malformed `traceparent` or non-object `params`).
+fn inject_ws_trace_headers(
+    params: &mut serde_json::Value,
+    extra_headers: &HashMap<String, String>,
+) -> bool {
+    use a2a_protocol_types::trace_context::{TRACEPARENT_HEADER, TRACESTATE_HEADER, metadata};
+
+    let traceparent = extra_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(TRACEPARENT_HEADER))
+        .map(|(_, v)| v.as_str());
+    let tracestate = extra_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(TRACESTATE_HEADER))
+        .map(|(_, v)| v.as_str());
+    let Some(tp) = traceparent else {
+        return tracestate.is_none();
+    };
+    metadata::inject_into_params(params, tp, tracestate)
+}
+
+/// Reports non-trace per-request headers that cannot be delivered over an
+/// established WebSocket connection (e.g. credentials rotated mid-connection).
+#[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+fn warn_dropped_non_trace_headers(method: &str, extra_headers: &HashMap<String, String>) {
+    let other_dropped = dropped_headers(extra_headers);
+    if other_dropped > 0 {
+        trace_warn!(
+            method,
+            header_count = other_dropped,
+            "per-request headers are not sent over an established WebSocket connection; \
+             supply credentials at connect time via WebSocketTransport::connect_with_options"
+        );
+    }
+}
 
 /// Reports per-request headers the WebSocket binding cannot deliver on an
 /// established connection, with the remediation that actually applies to

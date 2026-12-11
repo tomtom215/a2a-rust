@@ -76,6 +76,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::OnceLock;
 
+use a2a_protocol_types::ProtocolVersion;
 use a2a_protocol_types::trace_context::TraceContext;
 
 pub use crate::call_context_peer::{
@@ -153,6 +154,9 @@ pub struct CallContext {
     /// When the call context was built: as the request arrived, before any
     /// admission wait. See [`received_at`](Self::received_at).
     received_at: std::time::Instant,
+
+    /// Strictly parsed A2A protocol version negotiated for this call (`F-019`).
+    protocol_version: ProtocolVersion,
 }
 
 /// Hand-written so a caller's credentials cannot reach a log through a
@@ -190,6 +194,7 @@ impl std::fmt::Debug for CallContext {
             .field("tenant", &self.tenant)
             .field("task_id", &self.task_id)
             .field("received_at", &self.received_at)
+            .field("protocol_version", &self.protocol_version)
             .finish()
     }
 }
@@ -373,6 +378,7 @@ impl CallContext {
             tenant: None,
             task_id: None,
             received_at: std::time::Instant::now(),
+            protocol_version: ProtocolVersion::V1_0,
         }
     }
 
@@ -439,24 +445,6 @@ impl CallContext {
         self
     }
 
-    /// Sets the address of the connection the call arrived on (the
-    /// [`PEER_ADDR_KEY`] entry of the headers map).
-    #[must_use]
-    pub fn with_peer_addr(self, addr: SocketAddr) -> Self {
-        self.with_http_header(PEER_ADDR_KEY, addr.to_string())
-    }
-
-    /// Sets the certificate the client presented (the
-    /// [`PEER_CERTIFICATE_KEY`] entry of the headers map), DER-encoded.
-    #[must_use]
-    pub fn with_peer_certificate(self, der: &[u8]) -> Self {
-        use base64::Engine as _;
-        self.with_http_header(
-            PEER_CERTIFICATE_KEY,
-            base64::engine::general_purpose::STANDARD.encode(der),
-        )
-    }
-
     /// Sets the HTTP headers map (replacing any existing headers).
     ///
     /// Automatically extracts `x-request-id` into [`request_id`](Self::request_id)
@@ -484,6 +472,9 @@ impl CallContext {
         self
     }
 }
+
+#[path = "call_context_version.rs"]
+mod version;
 
 #[cfg(test)]
 #[path = "call_context_tests.rs"]

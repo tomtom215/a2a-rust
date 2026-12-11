@@ -9,7 +9,7 @@
 //! and any previously stored task snapshot so that the executor has all the
 //! information it needs to process a request.
 
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
 use tokio_util::sync::CancellationToken;
@@ -81,7 +81,7 @@ pub struct RequestContext {
     pub(crate) approval: Option<crate::approval::VerifiedApproval>,
 
     /// See [`budget`](Self::budget).
-    pub(crate) budget: Option<a2a_protocol_types::budget::BudgetHandle>,
+    pub(crate) budget: Option<a2a_protocol_extensions::budget::BudgetHandle>,
 
     /// See [`lineage`](Self::lineage).
     pub(crate) lineage: Lineage,
@@ -97,6 +97,9 @@ pub struct RequestContext {
 
     /// See [`inbox`](Self::inbox).
     pub(crate) inbox: Option<std::sync::Arc<crate::steering::Inbox>>,
+
+    /// See [`continuation_requested`](Self::continuation_requested).
+    pub(crate) continuation_requested: CancellationToken,
 }
 
 impl RequestContext {
@@ -119,7 +122,29 @@ impl RequestContext {
             referenced_tasks: Vec::new(),
             content_check: ContentCheck::NotChecked,
             inbox: None,
+            continuation_requested: CancellationToken::new(),
         }
+    }
+
+    /// Token cancelled when a client sends a follow-up message to this task
+    /// while it is parked in `TASK_STATE_AUTH_REQUIRED` or
+    /// `TASK_STATE_INPUT_REQUIRED` (spec §7.6.1).
+    ///
+    /// Distinct from [`cancellation_token`](Self::cancellation_token): this is
+    /// not a task cancellation, only a cooperative prompt to yield so the
+    /// client's continuation turn can run immediately. Prefer
+    /// [`EventEmitter::wait_for_auth_or_yield`](crate::EventEmitter::wait_for_auth_or_yield)
+    /// when waiting on an out-of-band credential.
+    #[must_use]
+    pub const fn continuation_requested(&self) -> &CancellationToken {
+        &self.continuation_requested
+    }
+
+    /// Returns `true` if a client has sent a continuation message while this
+    /// turn is parked.
+    #[must_use]
+    pub fn is_continuation_requested(&self) -> bool {
+        self.continuation_requested.is_cancelled()
     }
 
     /// The messages sent to this turn while it works (ADR 0036): `Some` when
@@ -209,22 +234,22 @@ impl RequestContext {
     /// The caller's budget for this turn (ADR 0023), its account started
     /// when the send was admitted; `None` when the message carried none.
     ///
-    /// [`remaining_time`](a2a_protocol_types::budget::BudgetHandle::remaining_time)
-    /// and [`remaining`](a2a_protocol_types::budget::BudgetHandle::remaining)
+    /// [`remaining_time`](a2a_protocol_extensions::budget::BudgetHandle::remaining_time)
+    /// and [`remaining`](a2a_protocol_extensions::budget::BudgetHandle::remaining)
     /// say how much more the turn may spend;
-    /// [`charge`](a2a_protocol_types::budget::BudgetHandle::charge) records
-    /// spend; [`grant`](a2a_protocol_types::budget::BudgetHandle::grant)
+    /// [`charge`](a2a_protocol_extensions::budget::BudgetHandle::charge) records
+    /// spend; [`grant`](a2a_protocol_extensions::budget::BudgetHandle::grant)
     /// carves a delegated child's budget out of it. The handler holds the
     /// turn to the deadline itself; meters are the executor's to charge.
     #[must_use]
-    pub const fn budget(&self) -> Option<&a2a_protocol_types::budget::BudgetHandle> {
+    pub const fn budget(&self) -> Option<&a2a_protocol_extensions::budget::BudgetHandle> {
         self.budget.as_ref()
     }
 
     /// Sets the turn's budget, as the handler does for a message that
     /// carries one; for an executor driven directly, as in a test.
     #[must_use]
-    pub fn with_budget(mut self, budget: a2a_protocol_types::budget::BudgetHandle) -> Self {
+    pub fn with_budget(mut self, budget: a2a_protocol_extensions::budget::BudgetHandle) -> Self {
         self.budget = Some(budget);
         self
     }
@@ -248,7 +273,7 @@ impl RequestContext {
     /// # Errors
     ///
     /// Invalid params when this turn is at
-    /// [`MAX_LINEAGE_DEPTH`](a2a_protocol_types::lineage::MAX_LINEAGE_DEPTH):
+    /// [`MAX_LINEAGE_DEPTH`](a2a_protocol_extensions::lineage::MAX_LINEAGE_DEPTH):
     /// the job may delegate no deeper.
     pub fn child_lineage(&self) -> a2a_protocol_types::error::A2aResult<Lineage> {
         self.lineage.child(self.task_id.0.clone())
@@ -341,6 +366,19 @@ impl RequestContext {
         self.call_context
             .as_ref()
             .map_or(&[] as &[String], CallContext::extensions)
+    }
+
+    /// The strictly parsed [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
+    /// negotiated for this call (`F-019`).
+    ///
+    /// Defaults to [`ProtocolVersion::V1_0`](a2a_protocol_types::ProtocolVersion::V1_0)
+    /// when the executor is invoked directly without a [`CallContext`].
+    #[must_use]
+    pub fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.call_context.as_ref().map_or(
+            a2a_protocol_types::ProtocolVersion::V1_0,
+            CallContext::protocol_version,
+        )
     }
 
     /// The W3C trace this execution belongs to, when the caller sent a

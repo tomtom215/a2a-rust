@@ -42,9 +42,9 @@
 use std::sync::Arc;
 
 use a2a_protocol_types::task::TaskId;
-use tokio::sync::OwnedMutexGuard;
 
 use super::super::ExecutorTurn;
+use super::super::locks::KeyLockGuard;
 use crate::push::PushConfigStore;
 use crate::store::TaskStore;
 use crate::store::tenant::{CapturedTenant, TenantContext};
@@ -63,7 +63,7 @@ pub(super) struct CommitGuard {
     key: Option<String>,
     /// The per-context lock, held until the commit returns and the guard is
     /// dropped disarmed or, on a drop before that, until the release is done.
-    context: Option<OwnedMutexGuard<()>>,
+    context: Option<KeyLockGuard>,
     /// The tenant and caller the stores are scoped to.
     tenant: Option<CapturedTenant>,
     /// Set once this send has saved a *new* task's row.
@@ -87,7 +87,7 @@ impl CommitGuard {
         store: Arc<dyn TaskStore>,
         push_store: Arc<dyn PushConfigStore>,
         key: Option<String>,
-        context: Option<OwnedMutexGuard<()>>,
+        context: Option<KeyLockGuard>,
     ) -> Self {
         Self {
             task_id,
@@ -174,7 +174,7 @@ impl Drop for CommitGuard {
                 }
             }
             if let Some(key) = key {
-                let _ = store.release_idempotency_key(&key).await;
+                let _ = store.release_idempotency_key_for(&key, &task_id).await;
             }
             // Only now may a concurrent send for this context look for its
             // task.
@@ -197,12 +197,13 @@ mod tests {
 
     use a2a_protocol_types::task::TaskId;
 
+    use super::super::super::locks::{KeyKind, KeyLockGuard, ShardedKeyLocks};
     use super::CommitGuard;
     use crate::push::InMemoryPushConfigStore;
     use crate::store::InMemoryTaskStore;
     use crate::streaming::EventQueueManager;
 
-    fn guard(context: Arc<tokio::sync::Mutex<()>>) -> CommitGuard {
+    fn guard(context: KeyLockGuard) -> CommitGuard {
         CommitGuard::new(
             TaskId::new("t"),
             EventQueueManager::new(),
@@ -210,7 +211,7 @@ mod tests {
             Arc::new(InMemoryTaskStore::new()),
             Arc::new(InMemoryPushConfigStore::new()),
             None,
-            Some(context.try_lock_owned().expect("free")),
+            Some(context),
         )
     }
 
@@ -219,23 +220,27 @@ mod tests {
     /// held is released with the unrun release.
     #[test]
     fn dropped_outside_a_runtime_it_does_not_panic_and_frees_the_context_lock() {
-        let context = Arc::new(tokio::sync::Mutex::new(()));
-        let held = guard(Arc::clone(&context));
+        let locks = ShardedKeyLocks::new(8);
+        let key_lock = locks.acquire("", KeyKind::Context, "ctx").unwrap();
+        let probe = locks.acquire("", KeyKind::Context, "ctx").unwrap();
+        let held = guard(key_lock.try_lock_owned().expect("free"));
         std::thread::spawn(move || {
             assert!(tokio::runtime::Handle::try_current().is_err());
             drop(held);
         })
         .join()
         .expect("dropping outside a runtime must not panic");
-        assert!(context.try_lock().is_ok(), "the context lock was released");
+        assert!(!probe.is_locked(), "the context lock was released");
     }
 
     /// Inside a runtime the release runs and frees the context lock.
     #[tokio::test]
     async fn dropped_inside_a_runtime_it_releases_and_frees_the_context_lock() {
-        let context = Arc::new(tokio::sync::Mutex::new(()));
-        drop(guard(Arc::clone(&context)));
-        let freed = tokio::time::timeout(std::time::Duration::from_secs(5), context.lock())
+        let locks = ShardedKeyLocks::new(8);
+        let key_lock = locks.acquire("", KeyKind::Context, "ctx").unwrap();
+        let probe = locks.acquire("", KeyKind::Context, "ctx").unwrap();
+        drop(guard(key_lock.try_lock_owned().expect("free")));
+        let freed = tokio::time::timeout(std::time::Duration::from_secs(5), probe.lock())
             .await
             .is_ok();
         assert!(freed, "the release ran");

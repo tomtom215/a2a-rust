@@ -36,8 +36,16 @@ card (spec §5.2). See
 - The upgrade request's HTTP headers reach the handler for every request on the connection, so authentication and tenant resolution work exactly as over HTTP; supply credentials at connect time (`WebSocketTransport::connect_with_config`)
 - There is no resumption: the server drops a `Last-Event-ID` on the upgrade
   request, so a resubscribe starts from the task's snapshot
-- Each call's span links to the trace the upgrade request carried rather than
-  continuing it; a frame has no header to carry a per-call `traceparent`
+- **Per-frame W3C trace propagation:** `WebSocketTransport` injects per-call
+  W3C `traceparent` / `tracestate` in-band inside each JSON-RPC frame's
+  `params._meta` object (automatically driven by the client's OpenTelemetry
+  `CallSpan` because `WebSocketTransport::propagates_trace_context()` returns
+  `true`, or by `TracePropagationInterceptor`), and `WebSocketDispatcher`
+  extracts it from `params._meta` (with fallback to `params.metadata`) while
+  preserving the HTTP upgrade request's trace as a span link
+- **Version negotiation:** `WebSocketDispatcher::with_supported_versions`
+  configures accepted `ProtocolVersion` values during upgrade negotiation
+  (`[ProtocolVersion::V1_0]` by default)
 
 The binding's full specification, including how it differs from JSON-RPC over
 HTTP, is [WebSocket binding](../../bindings/websocket.md).
@@ -72,14 +80,18 @@ let client = ClientBuilder::new("wss://agent.example.com:3002")
 ```
 
 Because the transport is built before the client and handed to
-`with_custom_transport`, it never sees the `ClientConfig` — so `with_timeout`,
-`with_connection_timeout` and `with_max_response_size` on the builder do not
-reach it. Its equivalents are these:
+`with_custom_transport`, it never sees `ClientConfig` — so `with_timeout`,
+`with_send_timeout`, `with_connection_timeout`, and `with_max_response_size` on
+`ClientBuilder` do not reach it (whereas `with_trace_propagation` and client
+OpenTelemetry `CallSpan` trace headers **do** flow into each frame via
+`params._meta`). Configure the transport's own bounds on
+`WebSocketTransportConfig`:
 
 | Knob | Default | Bounds |
 |------|---------|--------|
 | `connect_timeout` | 10s | the whole handshake — a server that accepts TCP and never upgrades |
-| `request_timeout` | 30s | waiting for one response on an established connection, and for queueing the request and writing each frame: a peer that stopped reading ends the call (and the connection) at this bound, where the 64th call used to wait for a slot for ever |
+| `request_timeout` | 30s | non-blocking calls on an established connection, queueing/writing each frame, and the stream first-event wait: a peer that stops reading ends the call (and the connection) at this bound |
+| `send_timeout` | 10m (`DEFAULT_SEND_TIMEOUT`, `with_send_timeout`) | blocking `SendMessage` turns, which wait for the agent's full execution rather than failing at the 30s `request_timeout` |
 | `ping_interval` | 15s (`without_ping()` turns it off) | how often an idle connection is pinged; a peer that sends nothing, pongs included, through two intervals in a row (so two to three intervals after its last frame) is taken to be gone, every pending call fails at once as a dropped connection does (retryable), and the next call reconnects. Without it a connection the network dropped silently (a NAT or balancer that forgot the flow) timed out every call on the same socket until the kernel gave up, about 15 minutes |
 | `max_message_size` | 32 MiB | an incoming frame, at the protocol level |
 | `max_pending_requests` | 64 | requests awaiting a response on one connection; the next is refused with `ClientError::TooManyPendingRequests` (retryable) rather than queued |

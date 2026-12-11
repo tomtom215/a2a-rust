@@ -48,7 +48,19 @@ When a thread panics while holding a `std::sync::RwLock`, the lock becomes "pois
 1. **Silent ignore** (`lock.read().ok()?`) — returns `None`/no-op on poisoned locks. This hides bugs.
 2. **Fail-fast** (`lock.read().expect("poisoned")`) — panics immediately, surfacing the problem.
 
-a2a-rust uses both, on purpose. Where a poisoned lock could hide a security-relevant failure it fails fast: `InMemoryCredentialsStore` panics, because a lookup that quietly returned `None` would be a silent auth downgrade. Where the guarded value cannot be left half-updated (a whole-value assignment, one `HashMap` insert or remove) it recovers with `unwrap_or_else(PoisonError::into_inner)`, as the hot-reload card handler and the WebSocket client's pending-request map do, because one panic must not turn every later request into a panic, or, in an application built with `panic = "abort"`, into a process abort. If you see a "lock poisoned" panic, the root cause is a prior panic in another thread. Fix that panic first.
+a2a-rust prefers poison recovery (`unwrap_or_else(PoisonError::into_inner)`) whenever the guarded state cannot be left half-updated — including `InMemoryCredentialsStore` (which wraps stored secrets in `Zeroizing<String>` so credentials are scrubbed on drop, and reports `<lock poisoned>` in `Debug` without exposing secrets), the hot-reload card handler, and the WebSocket client's pending-request map — because one unrelated thread panic must not turn every later request into a cascade of panics (or, under `panic = "abort"`, a process abort). Reserve fail-fast `.expect("poisoned")` only for invariants that could be left structurally corrupt after a panic, and always fix the root panic that poisoned the lock first.
+
+### Avoid a single global per-key lock map
+
+Using one global `Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>` to serialize per-context or per-task check-then-act sequences creates cross-tenant contention on the outer mutex and leaks entries forever unless explicitly swept.
+
+**Solution:** `RequestHandler` uses 256-shard tenant-scoped `ShardedKeyLocks` storing `Weak<LockSlot>` handles: slots are reclaimed automatically as soon as the last waiter drops its guard, and distinct active keys are capped by `HandlerLimits::max_context_locks` (failing closed with `503 Overloaded` when saturated).
+
+### Never run blocking filesystem I/O on Tokio async worker threads
+
+Calling synchronous `std::fs` APIs (reading PEM files, scanning skill directories, or appending to a local WAL file) directly inside an `async fn` stalls the Tokio worker thread and starves unrelated tasks on the same worker.
+
+**Solution:** Offload synchronous filesystem I/O via `tokio::task::spawn_blocking` (as the SDK does for file-backed reloaders and disk WAL operations).
 
 ### Rate limiter atomics under read lock — CAS loop required
 

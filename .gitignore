@@ -1,6 +1,8 @@
 /target
 # Out-of-workspace binding crates keep their own target/ (and their own lock).
 bindings/*/target/
+# Standalone example crates outside the root workspace keep their own target/.
+examples/*/target/
 # The type generator is outside the workspace too (ADR 0016).
 tools/a2a-codegen/target/
 verification/*/target/

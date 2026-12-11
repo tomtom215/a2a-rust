@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions};
 use a2a_protocol_client::error::ClientError;
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
-use a2a_protocol_types::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::delegation_journal::{DelegationJournal, InMemoryDelegationJournal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

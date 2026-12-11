@@ -89,6 +89,7 @@ impl Write for PlainConn {
 pub struct PlainConnector {
     tcp: Tcp,
     rules: Arc<Matcher>,
+    allow_direct_on_unsupported_proxy: bool,
     said_unsupported: Arc<AtomicBool>,
 }
 
@@ -99,8 +100,18 @@ impl PlainConnector {
         Self {
             tcp,
             rules,
+            allow_direct_on_unsupported_proxy: false,
             said_unsupported: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Opts in to falling back to a direct connection (with a one-shot
+    /// warning) when an unsupported proxy scheme is configured.
+    #[cfg(all(test, feature = "tracing"))]
+    #[must_use]
+    pub const fn allow_direct_on_unsupported_proxy(mut self) -> Self {
+        self.allow_direct_on_unsupported_proxy = true;
+        self
     }
 }
 
@@ -122,13 +133,24 @@ impl Service<http::Uri> for PlainConnector {
         let (target, forwarded) = if let Some(proxy) = intercept(&self.rules, &dst) {
             (proxy.uri().clone(), true)
         } else {
-            if let Some(_scheme) = unsupported(&self.rules, &dst)
-                && !self.said_unsupported.swap(true, Ordering::Relaxed)
-            {
-                trace_warn!(
-                    "the proxy for {dst} is `{_scheme}://`, which is not supported \
-                     (only `http://` proxies are); connecting directly"
-                );
+            if let Some(scheme) = unsupported(&self.rules, &dst) {
+                if !self.allow_direct_on_unsupported_proxy {
+                    let msg = format!(
+                        "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+                         (only `http://` proxies are supported); refusing to bypass proxy"
+                    );
+                    return Box::pin(std::future::ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        msg,
+                    )
+                    .into())));
+                }
+                if !self.said_unsupported.swap(true, Ordering::Relaxed) {
+                    trace_warn!(
+                        "the proxy for {dst} is `{scheme}://`, which is not supported \
+                         (only `http://` proxies are); connecting directly"
+                    );
+                }
             }
             (dst, false)
         };

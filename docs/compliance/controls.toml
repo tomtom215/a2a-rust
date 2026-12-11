@@ -149,7 +149,7 @@ requirement = "Providers of high-risk AI systems may exceptionally process speci
 sdk = "The SDK processes no data set and detects no bias. What passes through it is the integrator's data: audit records hold content only as digests, and with the `encryption` feature both the audit trail and the task store protect what they hold (GDPR-25-1)."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::a_handler_over_the_wrapper_stores_no_plaintext_and_serves_it_whole",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::a_protected_record_names_no_one_and_still_verifies",
 ]
@@ -243,7 +243,7 @@ requirement = "Providers of high-risk AI systems ensure compliance with Chapter 
 sdk = "Toward (e): the audit trail of AIA-12-1 and its retention under AIA-19-26-6 are logs a provider can keep. Toward (d), (k) and Art. 25(2): the technical material of AIA-11. Nothing toward the rest, which are the provider's acts about the system as a whole."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/src/audit/tests.rs::purge_deletes_only_what_is_past_the_floor_and_the_rest_still_verifies",
 ]
 ci = [
@@ -275,8 +275,8 @@ requirement = "Deployers use high-risk systems according to the instructions for
 sdk = "The monitoring signals of AIA-12-2 and AIA-14-4a, and the logs of AIA-19-26-6."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
-  "crates/a2a-protocol-server/tests/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
   "crates/a2a-protocol-sdk/tests/observability_e2e/main.rs::one_server_three_bindings_what_an_operator_sees",
   "crates/a2a-protocol-server/src/audit/tests.rs::purge_deletes_only_what_is_past_the_floor_and_the_rest_still_verifies",
 ]
@@ -290,8 +290,8 @@ requirement = "Deployers of emotion recognition or biometric categorisation syst
 sdk = "The provenance marking of AIA-50-2 can carry the 'artificially generated' fact on a message or artifact."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-types/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
-  "crates/a2a-protocol-types/src/provenance/tests.rs::artifacts_carry_it_too",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::artifacts_carry_it_too",
 ]
 gap = "The disclosure is to the persons exposed or shown the content, through an interface the SDK never renders."
 
@@ -306,14 +306,14 @@ code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
   "crates/a2a-protocol-server/src/audit/interceptor.rs::AuditInterceptor",
   "crates/a2a-protocol-server/src/audit/task_store.rs::AuditedTaskStore",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::with_audit",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::each_tenant_gets_its_own_chain",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::each_tenant_gets_its_own_chain",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
   "crates/a2a-protocol-server/src/audit/tests.rs::concurrent_appends_to_one_chain_never_fork_it",
 ]
 evidence = ["docs/adr/0015-audit-trail.md", "docs/adr/0012-event-log-and-resumption.md"]
@@ -330,7 +330,7 @@ code = [
   "crates/a2a-protocol-server/src/metrics/mod.rs::Metrics",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/tests/event_processing_tests/state_transitions.rs::sync_mode_working_to_canceled",
 ]
 evidence = ["docs/adr/0015-audit-trail.md", "docs/adr/0013-observability.md"]
@@ -342,11 +342,11 @@ requirement = "For high-risk AI systems referred to in point 1(a) of Annex III (
 sdk = "The audit trail (AIA-12-1) records each call and run with its time, caller and outcome, and each admitted approval with its approver; `AuditRecord::detail` carries kind-specific fields an executor adds, so a reference database or a matched input's digest can be recorded in the same chain."
 status = "integrator"
 code = [
-  "crates/a2a-protocol-types/src/audit/record.rs::AuditRecord",
+  "crates/a2a-protocol-extensions/src/audit/record.rs::AuditRecord",
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/src/approval/tests.rs::an_admitted_decision_is_audited_with_the_approver",
   "crates/a2a-protocol-server/src/audit/executor_detail_tests.rs::an_executors_own_fields_are_recorded_in_the_tenants_chain",
 ]
@@ -387,7 +387,7 @@ tests = [
   "crates/a2a-protocol-server/src/approval/tests.rs::an_approval_flows_through_the_gate_to_the_executor",
   "crates/a2a-protocol-server/tests/edge_case_tests/handler_basics.rs::cancel_task_signals_cancellation_token",
   "crates/a2a-protocol-server/src/handler/halt/tests.rs::halting_a_tenant_cancels_its_tasks_and_refuses_its_sends",
-  "crates/a2a-protocol-server/tests/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
   "crates/a2a-protocol-sdk/tests/observability_e2e/main.rs::one_server_three_bindings_what_an_operator_sees",
 ]
 gap = "The human-machine interface, the choice of oversight measures for a given risk, and guarding against automation bias are the provider's and deployer's; the SDK renders nothing to a person."
@@ -401,7 +401,7 @@ sdk = "Robustness and cybersecurity of the protocol layer are rows AIA-15-4 and 
 status = "integrator"
 tests = [
   "crates/a2a-protocol-server/tests/audit_tests/public_api.rs::executor_timeout_causes_failure",
-  "crates/a2a-protocol-server/tests/shutdown_in_flight_tests.rs::an_executor_that_ignores_its_token_is_reported_not_waited_for_forever",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/shutdown_in_flight_tests.rs::an_executor_that_ignores_its_token_is_reported_not_waited_for_forever",
   "crates/a2a-protocol-server/src/auth/jwt.rs::alg_none_is_rejected",
   "crates/a2a-protocol-types/src/signing.rs::verify_rejects_tampered_card",
 ]
@@ -420,7 +420,7 @@ code = [
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::with_executor_timeout",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
   "crates/a2a-protocol-server/tests/executor_failure_logged.rs::a_failed_executor_is_logged_at_error_with_its_task_and_cause",
   "crates/a2a-protocol-server/tests/audit_tests/public_api.rs::executor_timeout_causes_failure",
   "crates/a2a-protocol-server/src/handler/messaging/tests.rs::executor_timeout_returns_failed_task",
@@ -494,9 +494,9 @@ tests = [
   "crates/a2a-protocol-server/src/handler/shutdown/tests/mod.rs::shutdown_with_timeout_cancels_tokens",
   "crates/a2a-protocol-server/src/handler/halt/tests.rs::halting_a_tenant_cancels_its_tasks_and_refuses_its_sends",
   "crates/a2a-protocol-server/src/handler/halt/tests.rs::no_send_racing_a_halt_is_left_running",
-  "crates/a2a-protocol-server/tests/halt_e2e.rs::a_halted_server_refuses_sends_on_both_http_bindings",
-  "crates/a2a-protocol-client/tests/delegation_tests.rs::the_parent_cancelling_cancels_the_child",
-  "crates/a2a-protocol-client/tests/delegation_tests.rs::aborting_the_parent_task_cancels_the_child",
+  "crates/a2a-protocol-server/tests/observability_and_ops/halt_e2e.rs::a_halted_server_refuses_sends_on_both_http_bindings",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs::the_parent_cancelling_cancels_the_child",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs::aborting_the_parent_task_cancels_the_child",
   "crates/a2a-protocol-server/tests/cross_replica_cancel/main.rs::in_memory_streaming_cancel_on_the_other_replica_sticks",
   "crates/a2a-protocol-server/src/handler/halt/store_tests.rs::a_halt_on_one_replica_stops_and_refuses_on_the_other",
   "crates/a2a-protocol-server/src/handler/halt/store_tests.rs::a_restarted_process_comes_back_halted",
@@ -504,8 +504,8 @@ tests = [
   "crates/a2a-protocol-server/src/handler/halt/push_tests.rs::a_halt_is_pushed_to_the_other_replica",
   "crates/a2a-protocol-server/src/handler/halt/push_tests.rs::a_cancel_is_pushed_to_the_replica_running_the_task",
   "crates/a2a-protocol-server/src/store/halt/tests.rs::postgres_pushes_between_replicas",
-  "crates/a2a-protocol-server/tests/kill_switch_conformance.rs::the_in_memory_halt_store_conforms",
-  "crates/a2a-protocol-server/tests/kill_switch_conformance.rs::the_sqlite_halt_store_conforms",
+  "crates/a2a-protocol-server/tests/postgres_suites/kill_switch_conformance.rs::the_in_memory_halt_store_conforms",
+  "crates/a2a-protocol-server/tests/postgres_suites/kill_switch_conformance.rs::the_sqlite_halt_store_conforms",
   "crates/a2a-protocol-server/src/conformance/halt/tests.rs::each_flaw_is_named",
   "crates/a2a-protocol-server/src/handler/messaging/steer_tests.rs::an_executor_that_reads_its_inbox_sees_the_messages_sent_while_it_works",
   "crates/a2a-protocol-server/src/handler/messaging/steer_bounds_tests.rs::a_full_inbox_answers_503_with_the_executor_blocked",
@@ -535,11 +535,11 @@ code = [
 ]
 tests = [
   "crates/a2a-protocol-server/tests/audit_tests/public_api.rs::executor_timeout_causes_failure",
-  "crates/a2a-protocol-server/tests/validation_edge_tests.rs::shutdown_with_timeout",
-  "crates/a2a-protocol-server/tests/shutdown_in_flight_tests.rs::an_executor_that_ignores_its_token_is_reported_not_waited_for_forever",
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::retries_on_server_error_and_eventually_fails",
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::non_retryable_client_error_fails_without_retry",
-  "crates/a2a-protocol-server/tests/executor_event_fields.rs::an_executor_event_missing_a_required_field_is_refused",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/validation_edge_tests.rs::shutdown_with_timeout",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/shutdown_in_flight_tests.rs::an_executor_that_ignores_its_token_is_reported_not_waited_for_forever",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::retries_on_server_error_and_eventually_fails",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::non_retryable_client_error_fails_without_retry",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/executor_event_fields.rs::an_executor_event_missing_a_required_field_is_refused",
   "crates/a2a-protocol-server/tests/multi_replica.rs::a_task_created_on_one_replica_is_readable_on_the_other",
   "crates/a2a-protocol-server/tests/multi_replica.rs::the_single_writer_refusal_crosses_replicas",
   "crates/a2a-protocol-server/tests/turn_claims/backends.rs::sqlite_a_send_to_a_task_another_replica_runs_is_refused",
@@ -570,7 +570,7 @@ tests = [
   "crates/a2a-protocol-types/src/signing.rs::verify_rejects_tampered_card",
   "crates/a2a-protocol-server/src/push/sender.rs::rejects_loopback_ipv4",
   "crates/a2a-protocol-server/src/handler/tenant_isolation_tests.rs::the_default_store_refuses_a_client_named_tenant",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::a_plaintext_request_gets_no_http_answer",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::a_plaintext_request_gets_no_http_answer",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
 ]
 ci = ["cargo +nightly fuzz run"]
@@ -592,7 +592,7 @@ tests = [
   "crates/a2a-protocol-server/src/audit/tests.rs::purge_deletes_only_what_is_past_the_floor_and_the_rest_still_verifies",
   "crates/a2a-protocol-server/src/audit/tests/holds.rs::a_legal_hold_stops_purge_until_released",
   "crates/a2a-protocol-server/src/audit/tests.rs::six_months_is_the_longest_six_calendar_months",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_signed_anchor_lets_a_purged_chain_verify",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_signed_anchor_lets_a_purged_chain_verify",
 ]
 evidence = ["docs/adr/0015-audit-trail.md", "docs/adr/0011-task-retention.md"]
 [[control]]
@@ -615,16 +615,16 @@ requirement = "Synthetic audio, image, video or text outputs are marked in a mac
 sdk = "The provenance extension: `mark_ai_generated` marks a message or artifact as AI-generated, naming the generator, in metadata under a declared extension URI; `sign_content` signs the whole content with ES256 or EdDSA, marker included, so the marker cannot be stripped without breaking the signature; `verify_content` checks it against a JWK Set. Signed content survives a round trip through a server, and file bytes (a C2PA manifest inside them included) pass through unchanged."
 status = "partial"
 code = [
-  "crates/a2a-protocol-types/src/provenance.rs::mark_ai_generated",
-  "crates/a2a-protocol-types/src/provenance.rs::provenance_of",
-  "crates/a2a-protocol-types/src/provenance.rs::Provenance",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::sign_content",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/provenance.rs::mark_ai_generated",
+  "crates/a2a-protocol-extensions/src/provenance.rs::provenance_of",
+  "crates/a2a-protocol-extensions/src/provenance.rs::Provenance",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::sign_content",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
 ]
 tests = [
-  "crates/a2a-protocol-types/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
-  "crates/a2a-protocol-server/tests/content_provenance_e2e.rs::bytes_pass_through_untouched_and_a_signed_artifact_still_verifies",
+  "crates/a2a-protocol-extensions/src/provenance/tests.rs::the_marker_is_machine_readable_in_the_declared_shape",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-server/tests/auth_and_security/content_provenance_e2e.rs::bytes_pass_through_untouched_and_a_signed_artifact_still_verifies",
 ]
 gap = "The agent must call the marker; the SDK cannot tell generated content from any other. The marker is in A2A metadata, so it does not travel with a file once saved: marking inside the content itself (a watermark, a C2PA manifest) is the generator's. It is an a2a-rust extension (`https://a2a-rust.com/extensions/provenance/v1`), not part of A2A v1.0: another implementation carries it as metadata without reading it, and content it extended with fields these types do not model does not verify after a round trip through them."
 
@@ -651,7 +651,7 @@ code = [
   "crates/a2a-protocol-server/src/otel/mod.rs::OtelMetrics",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-client/src/call_span/tests.rs::the_traceparent_names_the_call_span",
   "crates/a2a-protocol-server/src/handler/helpers.rs::a_traceparent_header_reaches_the_call_context",
 ]
@@ -664,7 +664,7 @@ sdk = "Typed failures, error metrics and spans give a provider the signals to de
 status = "integrator"
 tests = [
   "crates/a2a-protocol-sdk/tests/observability_e2e/main.rs::one_server_three_bindings_what_an_operator_sees",
-  "crates/a2a-protocol-server/tests/failure_class_tests.rs::an_internal_error_is_classified_as_internal",
+  "crates/a2a-protocol-server/tests/observability_and_ops/failure_class_tests.rs::an_internal_error_is_classified_as_internal",
   "crates/a2a-protocol-server/tests/executor_failure_logged.rs::a_failed_executor_is_logged_at_error_with_its_task_and_cause",
 ]
 gap = "Deciding that an incident is serious, and reporting it, is the provider's act."
@@ -741,11 +741,11 @@ code = [
   "crates/a2a-protocol-server/src/push/sender.rs::validate_webhook_url",
 ]
 tests = [
-  "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
   "crates/a2a-protocol-client/src/plaintext_tests.rs::without_refuse_the_call_goes_and_is_logged_once",
   "crates/a2a-protocol-client/src/plaintext_tests.rs::a_credential_to_a_plaintext_remote_endpoint_is_refused",
   "crates/a2a-protocol-server/src/auth/declared_tests.rs::a_card_requiring_credentials_needs_an_authenticator",
-  "crates/a2a-protocol-server/tests/file_url_ssrf.rs::build_refuses_a_card_carrying_a_credential",
+  "crates/a2a-protocol-server/tests/auth_and_security/file_url_ssrf.rs::build_refuses_a_card_carrying_a_credential",
   "crates/a2a-protocol-server/tests/auth_before_params/main.rs::jsonrpc_handler_checks_run_after_admission",
   "crates/a2a-protocol-server/tests/auth_before_params/http_json.rs::rest_malformed_request_is_refused_401_without_credential",
   "crates/a2a-protocol-server/tests/auth_before_params/grpc.rs::grpc_malformed_request_is_refused_unauthenticated_without_credential",
@@ -753,7 +753,7 @@ tests = [
   "crates/a2a-protocol-server/src/dispatch/mod.rs::default_values",
   "crates/a2a-protocol-server/src/builder.rs::builder_default_caps_concurrent_streams",
   "crates/a2a-protocol-server/src/handler/tenant_isolation_tests.rs::the_default_store_refuses_a_client_named_tenant",
-  "crates/a2a-protocol-server/tests/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
   "crates/a2a-protocol-server/src/push/sender.rs::http_push_sender_default",
   "crates/a2a-protocol-server/src/push/sender.rs::rejects_loopback_ipv4",
 ]
@@ -785,15 +785,15 @@ code = [
   "crates/a2a-protocol-server/src/audit/interceptor.rs::AuditInterceptor",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/auth_every_method.rs::every_method_is_refused_without_a_valid_credential_on_both_http_bindings",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_every_method.rs::every_method_is_refused_without_a_valid_credential_on_both_http_bindings",
   "crates/a2a-protocol-server/src/auth/jwt.rs::alg_none_is_rejected",
   "crates/a2a-protocol-server/src/auth/jwt.rs::algorithm_confusion_rejected",
   "crates/a2a-protocol-server/src/auth/jwt.rs::hs256_secret_shorter_than_32_bytes_fails_closed",
-  "crates/a2a-protocol-server/tests/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_https",
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
-  "crates/a2a-protocol-server/tests/authorization_per_task.rs::an_authorizer_sees_the_task_every_method_names_and_can_refuse_it",
-  "crates/a2a-protocol-server/tests/auth_failure_throttle.rs::json_rpc_throttles_a_peer_after_its_failed_credentials",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_https",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
+  "crates/a2a-protocol-server/tests/auth_and_security/authorization_per_task.rs::an_authorizer_sees_the_task_every_method_names_and_can_refuse_it",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_failure_throttle.rs::json_rpc_throttles_a_peer_after_its_failed_credentials",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
 ]
 gap = "None of it applies until the integrator installs it (CRA-AI-I-2b). Reporting is a record, not a report: refused calls reach the audit chain only when the handler is built with `with_audit`, and nothing raises an alert on them. Who may do what beyond tenant, caller and the per-task authorizer, and access to the stores outside the protocol, are the integrator's."
 
@@ -810,15 +810,15 @@ code = [
   "crates/a2a-protocol-server/src/audit/privacy/log.rs::AuditLog::with_privacy",
 ]
 tests = [
-  "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::an_https_only_sender_refuses_http_before_connecting",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::an_https_only_sender_refuses_http_before_connecting",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::a_handler_over_the_wrapper_stores_no_plaintext_and_serves_it_whole",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::the_same_ring_seals_push_configs",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::a_protected_record_names_no_one_and_still_verifies",
   "crates/a2a-protocol-server/src/auth/jwt.rs::debug_impls_render_type_and_redact_secrets",
-  "crates/a2a-protocol-server/tests/crypto_nist_gcm.rs::nist_decrypt_cases_open_or_are_refused_as_nist_says",
+  "crates/a2a-protocol-server/tests/auth_and_security/crypto_nist_gcm.rs::nist_decrypt_cases_open_or_are_refused_as_nist_says",
 ]
 ci = ["Sealed formats open under an independent implementation"]
 gap = "What the stores query stays in the clear: ids, roles, states, timestamps, artifact names, `metadata`, and the number and size of parts. Encryption at rest is off until the integrator enables it, and the in-memory stores hold plaintext in process memory. TLS on the server is off by default (CRA-AI-I-2b), and a plaintext credential is only logged by default. Key management is the integrator's (`ContentCipher` is the hook for a KMS)."
@@ -832,18 +832,18 @@ sdk = "Agent cards can be signed and verified (ES256 or EdDSA, against a key or 
 status = "partial"
 code = [
   "crates/a2a-protocol-types/src/signing.rs::verify_agent_card",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/store/encrypted/mod.rs::EncryptedTaskStore",
 ]
 tests = [
   "crates/a2a-protocol-types/src/signing.rs::verify_rejects_tampered_card",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::a_value_moved_within_its_task_is_refused",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
-  "crates/a2a-protocol-server/tests/executor_event_fields.rs::an_executor_event_missing_a_required_field_is_refused",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/executor_event_fields.rs::an_executor_event_missing_a_required_field_is_refused",
 ]
 gap = "Each is opt-in: the server never signs the card it serves, content signing and its verification are the agents', sealing needs the `encryption` feature and the audit chain needs `with_audit`. The sealed store does not detect messages or artifacts reordered or removed, parts dropped from the end of one, or a store rolled back to an earlier record. A failed open or a broken chain is returned as an error to whoever asked; nothing alerts on it. The integrity of the product's own programs and configuration is the integrator's."
 
@@ -855,10 +855,10 @@ requirement = "Products process only data, personal or other, that are adequate,
 sdk = "Audit records hold message content only as digests; the executor span carries no message content unless the operator opts in; debug output of the JWT validator, push configuration and call context names fields without their secret values; with `AuditLog::with_privacy` a record carries a random handle in place of the person it names. The in-memory task store evicts terminal tasks after an hour by default."
 status = "supported"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/tests/telemetry_export/agent_spans.rs::the_executor_span_is_invoke_agent_without_content_by_default",
   "crates/a2a-protocol-server/src/auth/jwt.rs::debug_impls_render_type_and_redact_secrets",
-  "crates/a2a-protocol-server/tests/audit_privacy.rs::a_served_call_is_recorded_naming_no_one_and_erasable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_privacy.rs::a_served_call_is_recorded_naming_no_one_and_erasable",
   "crates/a2a-protocol-server/src/store/task_store/tests.rs::task_store_config_default_values",
 ]
 remainder = "What a task carries is what the agents exchange, and the SQL stores keep it until the integrator's retention removes it (`purge_expired`, CRA-AI-I-2m); deciding what is necessary for the product's purpose, and keeping personal data out of the fields the stores query, is the integrator's."
@@ -876,14 +876,14 @@ code = [
   "crates/a2a-protocol-server/src/push/sender.rs::HttpPushSender",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/jsonrpc_dispatch_coverage_tests.rs::oversized_body_is_refused_before_reading_and_names_the_size",
+  "crates/a2a-protocol-server/tests/http_and_transports/jsonrpc_dispatch_coverage_tests.rs::oversized_body_is_refused_before_reading_and_names_the_size",
   "crates/a2a-protocol-server/src/builder.rs::builder_default_caps_concurrent_streams",
   "crates/a2a-protocol-server/src/handler/messaging/tests.rs::executor_timeout_returns_failed_task",
   "crates/a2a-protocol-server/src/handler/tenant_limits_tests.rs::a_tenant_at_its_concurrency_limit_is_refused",
   "crates/a2a-protocol-server/src/rate_limit/tests.rs::fast_path_rate_limit_exceeded",
-  "crates/a2a-protocol-server/tests/auth_failure_throttle.rs::json_rpc_throttles_a_peer_after_its_failed_credentials",
+  "crates/a2a-protocol-server/tests/auth_and_security/auth_failure_throttle.rs::json_rpc_throttles_a_peer_after_its_failed_credentials",
   "crates/a2a-protocol-server/src/handler/halt/store_tests.rs::a_restarted_process_comes_back_halted",
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::backoff_is_paid_between_attempts_but_not_after_the_last",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::backoff_is_paid_between_attempts_but_not_after_the_last",
   "crates/a2a-protocol-server/src/push/sender.rs::rejects_loopback_ipv4",
   "crates/a2a-protocol-client/src/retry.rs::jittered_backoff_in_expected_range",
 ]
@@ -897,10 +897,10 @@ requirement = "Products are designed, developed and produced to limit attack sur
 sdk = "Every optional transport, store and integration is behind a Cargo feature: gRPC, WebSocket, the Axum adapter, the SQL stores, JWT, signing and encryption are off unless enabled, and the server's default features are tracing and OpenTelemetry only. The extended card is refused to an unauthenticated caller; a card carrying a credential in a URL is refused, and one naming an internal host is reported; the REST dispatcher refuses path traversal; `refuse_private_file_urls` refuses messages whose file references point inward; the URL guard used for webhooks is public for executors that fetch."
 status = "partial"
 tests = [
-  "crates/a2a-protocol-server/tests/extended_card_per_caller.rs::an_unauthenticated_request_is_refused_before_the_provider",
-  "crates/a2a-protocol-server/tests/file_url_ssrf.rs::build_refuses_a_card_carrying_a_credential",
+  "crates/a2a-protocol-server/tests/auth_and_security/extended_card_per_caller.rs::an_unauthenticated_request_is_refused_before_the_provider",
+  "crates/a2a-protocol-server/tests/auth_and_security/file_url_ssrf.rs::build_refuses_a_card_carrying_a_credential",
   "crates/a2a-protocol-server/tests/dispatch_tests/hardening.rs::rest_rejects_path_traversal",
-  "crates/a2a-protocol-server/tests/file_url_ssrf.rs::refuse_private_file_urls_refuses_a_message_pointing_inward",
+  "crates/a2a-protocol-server/tests/auth_and_security/file_url_ssrf.rs::refuse_private_file_urls_refuses_a_message_pointing_inward",
 ]
 ci = ["Clippy (each feature of every published crate)", "Test (no default features)"]
 gap = "File references are not checked unless `refuse_private_file_urls()` is called, and the SDK cannot know whether an executor fetches them. Which bindings, listeners, ports and health endpoints a product exposes, and to whom, is the integrator's choice. The client's and the SDK facade's default features include TLS, tracing, OpenTelemetry and the webhook receiver."
@@ -929,9 +929,9 @@ code = [
   "crates/a2a-protocol-server/src/otel/mod.rs::OtelMetrics",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::a_required_log_refuses_calls_it_cannot_record_and_an_optional_one_does_not",
-  "crates/a2a-protocol-server/tests/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::a_required_log_refuses_calls_it_cannot_record_and_an_optional_one_does_not",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_on_complete.rs::every_handler_method_reports_its_outcome",
   "crates/a2a-protocol-sdk/tests/observability_e2e/main.rs::one_server_three_bindings_what_an_operator_sees",
 ]
 gap = "The audit trail is opt-in, where the point reads as recording on by default with an opt-out. Monitoring, meaning someone or something watching the records and acting on them, is the integrator's. Access to the stores outside the protocol (a database console, a backup) is not recorded."
@@ -953,8 +953,8 @@ code = [
 tests = [
   "crates/a2a-protocol-server/src/store/sqlite_store/event_log_tests.rs::deleting_a_task_removes_its_log",
   "crates/a2a-protocol-server/src/store/sqlite_store/retention_tests.rs::purges_terminal_tasks_past_the_age_and_nothing_else",
-  "crates/a2a-protocol-server/tests/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
-  "crates/a2a-protocol-server/tests/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_sqlite_stores",
+  "crates/a2a-protocol-server/tests/postgres_suites/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
+  "crates/a2a-protocol-server/tests/postgres_suites/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_sqlite_stores",
   "crates/a2a-protocol-server/src/audit/tests.rs::purge_deletes_only_what_is_past_the_floor_and_the_rest_still_verifies",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::erasure_destroys_one_persons_key_and_leaves_the_chain_whole",
   "crates/a2a-protocol-server/src/sqlite_pool.rs::a_deleted_row_does_not_stay_in_the_database_file",
@@ -1050,8 +1050,8 @@ sdk = "SECURITY.md tells a manufacturer that its legal deadlines win over the pr
 status = "integrator"
 tests = [
   "crates/a2a-protocol-sdk/tests/observability_e2e/main.rs::one_server_three_bindings_what_an_operator_sees",
-  "crates/a2a-protocol-server/tests/failure_class_tests.rs::an_internal_error_is_classified_as_internal",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/observability_and_ops/failure_class_tests.rs::an_internal_error_is_classified_as_internal",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
 ]
 ci = [
   "python3 scripts/check_compliance_map.py --check",
@@ -1096,7 +1096,7 @@ requirement = "Data protection by design: measures such as pseudonymisation, imp
 sdk = "Minimisation: audit records hold content only as digests; message content is kept out of spans unless the operator opts in; `CallContext` debug output names headers but never prints their values; the JWT validator, push configuration and token provider redact their secrets in debug output. Pseudonymisation, with the `encryption` feature: `AuditLog::with_privacy` seals each person an audit record names under a key of their own, records carry only a random handle, and each digest is an HMAC bound to its record that confirms no guess without the key (ADR 0015, amended 2026-10-16); `EncryptedTaskStore` seals every part of a task and of its event log; the SQL push-config stores seal each config."
 status = "supported"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/tests/telemetry_export/agent_spans.rs::the_executor_span_is_invoke_agent_without_content_by_default",
   "crates/a2a-protocol-server/src/call_context_tests.rs::debug_prints_header_names_and_never_their_values",
   "crates/a2a-protocol-server/src/auth/jwt.rs::debug_impls_render_type_and_redact_secrets",
@@ -1104,7 +1104,7 @@ tests = [
   "crates/a2a-protocol-client/src/token_provider.rs::debug_redacts_secrets",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::a_handler_over_the_wrapper_stores_no_plaintext_and_serves_it_whole",
   "crates/a2a-protocol-server/src/push/cipher_tests.rs::with_a_cipher_no_secret_is_stored_and_the_config_reads_back",
-  "crates/a2a-protocol-server/tests/audit_privacy.rs::a_served_call_is_recorded_naming_no_one_and_erasable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_privacy.rs::a_served_call_is_recorded_naming_no_one_and_erasable",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::a_digest_is_checked_with_the_key_and_cannot_be_confirmed_without_it",
   "crates/a2a-protocol-server/src/audit/privacy/tests/erasure.rs::one_content_in_two_records_carries_two_tags",
 ]
@@ -1118,11 +1118,11 @@ requirement = "Security of processing, including pseudonymisation and encryption
 sdk = "In transit: the client speaks TLS through rustls with certificate validation, and the HTTP listener (`Server::with_tls`) and the gRPC listener terminate TLS, mutual TLS included. At rest, with the `encryption` feature: `EncryptedTaskStore` seals every part of a task and its event log with AES-256-GCM (or a cipher of the operator's), each bound to its tenant partition, task, record or log position, container and index, so an altered, moved or unsealed part fails the read; the SQL push-config stores seal each config, token and credentials included; `AuditLog::with_privacy` seals who each audit record names and keys its digests, the chain still verifying without a key."
 status = "supported"
 tests = [
-  "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
-  "crates/a2a-protocol-client/tests/grpc_tls_apply_tests.rs::https_endpoint_completes_a_tls_handshake_with_the_pinned_ca",
-  "crates/a2a-protocol-sdk/tests/grpc_mtls_caller_e2e.rs::the_client_certificate_names_the_caller_over_grpc",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/grpc_tls_apply_tests.rs::https_endpoint_completes_a_tls_handshake_with_the_pinned_ca",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_mtls_caller_e2e.rs::the_client_certificate_names_the_caller_over_grpc",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::the_agent_card_is_served_over_https_on_http1_and_http2",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::the_postgres_stores_hold_only_sealed_parts",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::a_value_moved_within_its_task_is_refused",
   "crates/a2a-protocol-server/tests/encrypted_store.rs::the_same_ring_seals_push_configs",
@@ -1147,8 +1147,8 @@ tests = [
   "crates/a2a-protocol-server/src/store/sqlite_store/event_log_tests.rs::deleting_a_task_removes_its_log",
   "crates/a2a-protocol-server/src/store/sqlite_store/artifact_delta_tests.rs::deleting_a_task_discards_its_journalled_parts",
   "crates/a2a-protocol-server/src/store/tenant_sqlite_store.rs::deleting_a_task_removes_its_log_and_leaves_other_tenants_alone",
-  "crates/a2a-protocol-server/tests/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
-  "crates/a2a-protocol-server/tests/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_sqlite_stores",
+  "crates/a2a-protocol-server/tests/postgres_suites/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
+  "crates/a2a-protocol-server/tests/postgres_suites/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_sqlite_stores",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::erasure_destroys_one_persons_key_and_leaves_the_chain_whole",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::erasure_is_refused_under_a_legal_hold_and_stays_in_its_chain",
   "crates/a2a-protocol-server/src/audit/privacy/tests/erasure.rs::retention_drops_the_keys_no_record_names_any_longer",
@@ -1163,8 +1163,8 @@ requirement = "Personal data are processed lawfully and fairly: only where at le
 sdk = "The identity an authenticating interceptor establishes reaches the executor (`RequestContext`), and an interceptor that returns an error refuses the call before anything else runs, so a deployment can check its own record of a legal basis or a consent per caller before an agent acts. Nothing in the SDK records, checks or withdraws consent."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/request_context_tests.rs::an_executor_sees_the_caller_identity_the_interceptor_established",
-  "crates/a2a-protocol-server/tests/interceptor_tests.rs::error_in_before_stops_chain",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/request_context_tests.rs::an_executor_sees_the_caller_identity_the_interceptor_established",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_tests.rs::error_in_before_stops_chain",
 ]
 gap = "Choosing and documenting a legal basis, collecting and withdrawing consent, and verifying a child's age or a parent's authorisation are the controller's decisions about its purposes. A library carrying messages between agents does not know why a message is sent or whom its content concerns."
 
@@ -1180,9 +1180,9 @@ code = [
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::isolate_tasks_by_caller",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/tenant_store_tests.rs::tenant_task_store_isolation",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/tenant_store_tests.rs::tenant_task_store_isolation",
   "crates/a2a-protocol-server/src/handler/tenant_isolation_tests.rs::the_default_store_refuses_a_client_named_tenant",
-  "crates/a2a-protocol-server/tests/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
 ]
 gap = "Purposes are the controller's to specify, and whether a later use is compatible with them is its judgement (Art. 6(4)). Partitions keep one tenant's or caller's data from another; they do not stop an executor, or an integrator's own code, from using data in one partition for a new purpose."
 
@@ -1195,11 +1195,11 @@ sdk = "What is stored is what was sent: with the `encryption` feature a stored p
 status = "partial"
 code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
 ]
 tests = [
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
   "crates/a2a-protocol-server/src/audit/tests.rs::appends_form_a_verifiable_chain_per_tenant",
 ]
 gap = "No operation corrects a stored task. The protocol has no method that edits a message or an artifact; a terminal state is final in every shipped store; an operator can write a corrected task through `TaskStore::save` in the same state, but the task's event log keeps the events as first written (`the_log_survives_a_snapshot_rewrite`), so the inaccurate copy survives there until the task is deleted. Audit records cannot be changed without breaking the chain, so they are supplemented, not rectified. Whether data are accurate is the controller's judgement."
@@ -1214,21 +1214,21 @@ status = "partial"
 code = [
   "crates/a2a-protocol-server/src/builder.rs::RequestHandlerBuilder::isolate_tasks_by_caller",
   "crates/a2a-protocol-server/src/store/encrypted/mod.rs::EncryptedTaskStore",
-  "crates/a2a-protocol-types/src/provenance/sign.rs::verify_content",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/provenance/sign.rs::verify_content",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/rate_limit/mod.rs::RateLimitInterceptor",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
-  "crates/a2a-protocol-server/tests/tenant_store_tests.rs::tenant_task_store_isolation",
-  "crates/a2a-protocol-server/tests/credential_rotation.rs::a_bearer_token_is_rotated_and_revoked_while_serving",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::another_callers_push_config_cannot_be_read_or_deleted",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/tenant_store_tests.rs::tenant_task_store_isolation",
+  "crates/a2a-protocol-server/tests/auth_and_security/credential_rotation.rs::a_bearer_token_is_rotated_and_revoked_while_serving",
   "crates/a2a-protocol-server/src/store/encrypted/tests.rs::an_altered_value_is_refused",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_deleted_record_is_a_gap",
-  "crates/a2a-protocol-server/tests/dispatch_rest_coverage.rs::oversized_body_is_refused_before_reading_and_names_the_size",
-  "crates/a2a-protocol-server/tests/rate_limit_wire.rs::a_throttled_rest_call_is_429_with_retry_after",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::any_change_after_signing_breaks_it",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_deleted_record_is_a_gap",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/dispatch_rest_coverage.rs::oversized_body_is_refused_before_reading_and_names_the_size",
+  "crates/a2a-protocol-server/tests/auth_and_security/rate_limit_wire.rs::a_throttled_rest_call_is_429_with_retry_after",
 ]
 gap = "Several measures are off until the operator turns them on: rate limiting and the failed-credential throttle need their interceptors installed, encryption at rest needs the wrapper, and push delivery goes to `http://` webhooks unless the sender is `https_only`. Encryption leaves the structure the stores query readable and does not detect whole messages or artifacts removed or reordered, or a store rolled back to an earlier record. Callers an interceptor does not name share the tenant's tasks. The in-memory stores lose everything on a restart, and two replicas sharing a store can both run one continuation (AIA-15-4). Restoring after an incident is GDPR-32-1c."
 
@@ -1242,14 +1242,14 @@ status = "partial"
 code = [
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::append",
   "crates/a2a-protocol-server/src/audit/log.rs::AuditLog::verify",
-  "crates/a2a-protocol-types/src/audit/chain.rs::verify_chain",
+  "crates/a2a-protocol-extensions/src/audit/chain.rs::verify_chain",
   "crates/a2a-protocol-server/src/audit/privacy/log.rs::AuditLog::erase_subject",
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::place_hold",
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::release_hold",
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::record_erasure",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/src/audit/task_store/tests.rs::deleting_a_task_is_a_chain_record_and_deleting_nothing_is_not",
   "crates/a2a-protocol-server/src/audit/tests/holds.rs::placing_and_releasing_a_hold_are_chain_records_naming_the_person",
   "crates/a2a-protocol-server/src/audit/privacy/tests/erasure.rs::an_operator_erasure_names_the_operator_and_seals_the_caller",
@@ -1271,7 +1271,7 @@ sdk = "The SDK neither detects nor treats specially any category of data. What i
 status = "integrator"
 tests = [
   "crates/a2a-protocol-server/tests/encrypted_store.rs::a_handler_over_the_wrapper_stores_no_plaintext_and_serves_it_whole",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::a_protected_record_names_no_one_and_still_verifies",
   "crates/a2a-protocol-server/tests/telemetry_export/agent_spans.rs::the_executor_span_is_invoke_agent_without_content_by_default",
 ]
@@ -1302,8 +1302,8 @@ code = [
   "crates/a2a-protocol-server/src/audit/privacy/log.rs::AuditLog::reveal",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
-  "crates/a2a-protocol-server/tests/list_tasks_artifacts.rs::artifacts_are_omitted_unless_asked_for",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation.rs::isolated_another_callers_task_is_not_found_by_any_operation",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/list_tasks_artifacts.rs::artifacts_are_omitted_unless_asked_for",
   "crates/a2a-protocol-server/src/audit/tests.rs::an_export_returns_every_record_across_pages",
   "crates/a2a-protocol-server/src/audit/privacy/tests.rs::reveal_gives_back_what_was_written",
 ]
@@ -1317,7 +1317,7 @@ requirement = "A controller that made personal data public and must erase them t
 sdk = "None toward recipients. The A2A protocol has no method that deletes a task, so an erasure reaches only this server's stores (GDPR-5-1e). The client's `Delegation` cancels the tasks a task delegated to other agents; it does not erase them."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-client/tests/delegation_tests.rs::the_parent_cancelling_cancels_the_child",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs::the_parent_cancelling_cancels_the_child",
 ]
 gap = "Telling recipients is the controller's act toward the parties it disclosed data to: peer agents a task was delegated to, webhook receivers, telemetry back ends. The SDK keeps no list of what was sent where, beyond the audit trail's records of calls received and the trace id that joins one request's records across agents that are both audited."
 
@@ -1333,8 +1333,8 @@ code = [
   "crates/a2a-protocol-server/src/audit/retention.rs::AuditLog::place_hold",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/interceptor_tests.rs::error_in_before_stops_chain",
-  "crates/a2a-protocol-server/tests/credential_rotation.rs::a_bearer_token_is_rotated_and_revoked_while_serving",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/interceptor_tests.rs::error_in_before_stops_chain",
+  "crates/a2a-protocol-server/tests/auth_and_security/credential_rotation.rs::a_bearer_token_is_rotated_and_revoked_while_serving",
   "crates/a2a-protocol-server/src/handler/halt/tests.rs::halting_a_tenant_cancels_its_tasks_and_refuses_its_sends",
   "crates/a2a-protocol-server/src/audit/tests/holds.rs::a_legal_hold_stops_purge_until_released",
 ]
@@ -1373,12 +1373,12 @@ code = [
 ]
 tests = [
   "crates/a2a-protocol-server/tests/telemetry_export/agent_spans.rs::the_executor_span_is_invoke_agent_without_content_by_default",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
-  "crates/a2a-protocol-server/tests/list_tasks_artifacts.rs::artifacts_are_omitted_unless_asked_for",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/list_tasks_artifacts.rs::artifacts_are_omitted_unless_asked_for",
   "crates/a2a-protocol-server/src/store/task_store/in_memory/mod.rs::default_config_has_expected_values",
   "crates/a2a-protocol-server/src/store/task_store/in_memory/eviction/expiry_tests.rs::a_terminal_task_expires_exactly_at_ttl_and_not_a_tick_before",
-  "crates/a2a-protocol-server/tests/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
-  "crates/a2a-protocol-server/tests/caller_isolation_default.rs::by_default_a_store_that_cannot_partition_is_refused",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation_default.rs::by_default_only_identified_callers_are_isolated",
+  "crates/a2a-protocol-server/tests/auth_and_security/caller_isolation_default.rs::by_default_a_store_that_cannot_partition_is_refused",
   "crates/a2a-protocol-server/src/handler/tenant_isolation_tests.rs::the_default_store_refuses_a_client_named_tenant",
 ]
 gap = "Off by default: the SQLite and PostgreSQL task stores and the audit store keep everything until the operator calls a purge (a settled decision, `store/retention/mod.rs`); encryption at rest and `AuditLog::with_privacy` must be switched on, so by default audit records name each caller in the clear; push delivery accepts `http://` webhooks. Accessibility: without an authenticating interceptor every caller shares every task, and the bundled interceptors name nobody for an unlabelled credential, so its holders share the tenant's tasks (`by_default_unlabelled_tokens_keep_sharing`). Which data are necessary for a purpose is the controller's to decide."
@@ -1394,9 +1394,9 @@ code = [
   "crates/a2a-protocol-server/src/push/sender.rs::HttpPushSender::with_allowed_hosts",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::the_host_allowlist_refuses_other_hosts_before_connecting",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::the_host_allowlist_refuses_other_hosts_before_connecting",
   "crates/a2a-protocol-server/src/handler/push_config.rs::set_push_config_refuses_a_host_outside_the_allowlist",
-  "crates/a2a-protocol-server/tests/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
+  "crates/a2a-protocol-server/tests/postgres_suites/erase_caller.rs::erase_caller_removes_a_callers_data_from_the_in_memory_stores",
 ]
 gap = "Art. 28 governs the relationship between a controller and a processor: the contract, sub-processor authorisation, and the processor's conduct. The SDK is software either of them runs, not a party (see the preamble). Whether a peer agent, a webhook receiver or a telemetry back end is a processor, and what the contract with it says, is the integrator's to settle."
 
@@ -1408,7 +1408,7 @@ requirement = "Each controller and processor keeps a written record of processin
 sdk = "The audit trail is a log of processing operations (who called, which task ran, what it emitted), not the record of processing activities Art. 30 describes. Toward the general description of security measures (30(1)(g), 30(2)(d)), the SDK's documents state what it protects and what it does not: the security chapter, ADR 0015 and this control map."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
 ]
 ci = [
   "python3 scripts/check_compliance_map.py --check",
@@ -1441,7 +1441,7 @@ requirement = "A process for regularly testing, assessing and evaluating the eff
 sdk = "The SDK's own measures are tested on every pull request and on a schedule: fuzz targets over the parsers and over every reader of sealed values at rest, nightly; mutation testing, incremental on pull requests and a full sweep weekly; the sealed formats decrypted by an independent implementation, and AES-256-GCM checked against NIST test vectors; CodeQL and OSV-Scanner; and this map's citations checked to exist."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-server/tests/crypto_nist_gcm.rs::nist_decrypt_cases_open_or_are_refused_as_nist_says",
+  "crates/a2a-protocol-server/tests/auth_and_security/crypto_nist_gcm.rs::nist_decrypt_cases_open_or_are_refused_as_nist_says",
 ]
 ci = [
   "cargo +nightly fuzz run",
@@ -1462,11 +1462,11 @@ requirement = "A personal data breach (a breach of security leading to the destr
 sdk = "Evidence for detecting and documenting one: the audit chain, verified with `log.verify` or offline with `a2a audit verify`, names the first record edited, deleted or reordered, and a tail cut past a signed checkpoint; refused calls are recorded with their outcome. Toward Art. 34(3)(a), `EncryptedTaskStore` and `AuditLog::with_privacy` leave content and the people records name unintelligible without the keys (GDPR-32-1a)."
 status = "integrator"
 tests = [
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
-  "crates/a2a-protocol-types/src/audit/tests.rs::a_deleted_record_is_a_gap",
-  "crates/a2a-protocol-types/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_resealed_edit_breaks_the_next_link",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::a_deleted_record_is_a_gap",
+  "crates/a2a-protocol-extensions/src/audit/tests.rs::truncating_the_tail_past_a_checkpoint_is_found",
   "tools/a2a-cli/tests/offline.rs::an_exported_chain_verifies_and_an_edited_one_names_where_it_breaks",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
 ]
 gap = "Detecting a breach, assessing its risk, and notifying the authority and the people concerned are the controller's acts, and a processor's notice to the controller is the processor's. The SDK verifies a chain only when asked and raises no alert. Encryption leaves ids, states, timestamps and `metadata` readable, so whether a breach of an encrypted store left the personal data unintelligible depends on what the integrator put in those fields."
 
@@ -1497,7 +1497,7 @@ code = [
   "crates/a2a-protocol-server/src/push/sender.rs::HttpPushSender::with_allowed_hosts",
 ]
 tests = [
-  "crates/a2a-protocol-server/tests/push_sender_tests.rs::the_host_allowlist_refuses_other_hosts_before_connecting",
+  "crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs::the_host_allowlist_refuses_other_hosts_before_connecting",
 ]
 gap = "Whether a destination is in a third country, and the legal ground for sending data there, are the controller's and processor's to establish; a host name says nothing about where data are processed. Peer agents and webhook receivers may transfer onward."
 
@@ -1510,8 +1510,8 @@ sdk = "Authenticated callers are named, and the name reaches the executor throug
 status = "partial"
 tests = [
   "crates/a2a-protocol-server/src/auth/identity_tests.rs::a_labelled_api_key_names_its_caller",
-  "crates/a2a-protocol-server/tests/request_context_tests.rs::an_executor_sees_the_caller_identity_the_interceptor_established",
-  "crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
+  "crates/a2a-protocol-server/tests/handler_and_lifecycle/request_context_tests.rs::an_executor_sees_the_caller_identity_the_interceptor_established",
+  "crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable",
   "crates/a2a-protocol-server/src/auth/jwt.rs::a_delegated_token_names_its_principal_and_its_actors",
   "crates/a2a-protocol-server/src/audit/actors_tests.rs::a_record_names_the_agents_that_acted_for_its_caller",
   "crates/a2a-protocol-client/src/token_provider/exchange/tests.rs::an_exchange_sends_rfc_8693_parameters_and_reads_the_issued_token",
@@ -1532,10 +1532,10 @@ tests = [
   "crates/a2a-protocol-types/src/signing/keys/tests.rs::removing_a_key_from_the_set_revokes_it",
   "crates/a2a-protocol-types/src/signing/keys/tests.rs::an_expired_key_is_not_used",
   "crates/a2a-protocol-types/src/signing/keys/tests.rs::the_rfc_8037_ed25519_example_verifies",
-  "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs::a_card_verifies_under_a_fetched_set",
+  "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs::a_card_verifies_under_a_fetched_set",
   "crates/a2a-protocol-types/src/signing/keys/x5c/tests.rs::x5c_expired_leaf_is_not_used",
   "crates/a2a-protocol-types/src/signing/keys/x5c/tests.rs::x5c_leaf_holding_another_key_is_not_used",
-  "crates/a2a-protocol-client/tests/jwks_fetch_tests.rs::a_fetched_key_whose_certificate_has_expired_is_not_used",
+  "crates/a2a-protocol-client/tests/http_and_streams/jwks_fetch_tests.rs::a_fetched_key_whose_certificate_has_expired_is_not_used",
 ]
 gap = "Not built: validating an `x5c` chain to a trust anchor, its certificates' signatures, and CRL/OCSP revocation. Which key set to trust is the caller's decision: the SDK never follows a `jku` taken from the card itself. A key's expiry is honoured from `exp` (which RFC 7517 does not define) and from its `x5c` leaf's validity period. Tools and schemas an agent imports outside A2A are out of scope."
 
@@ -1547,12 +1547,12 @@ requirement = "Messages between agents are authenticated and protected against i
 sdk = "TLS on every client transport and on the server's HTTP, WebSocket and gRPC listeners, mutual TLS on each with the client certificate naming the caller (MutualTlsAuthInterceptor), authenticated calls, signed agent cards, and signed messages and artifacts (the provenance extension) that a receiver can verify end to end, across intermediaries."
 status = "partial"
 tests = [
-  "crates/a2a-protocol-client/tests/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
-  "crates/a2a-protocol-types/src/provenance/sign/tests.rs::a_signed_message_verifies_under_either_algorithm",
-  "crates/a2a-protocol-server/tests/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
-  "crates/a2a-protocol-server/tests/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_https",
-  "crates/a2a-protocol-server/tests/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_wss",
-  "crates/a2a-protocol-sdk/tests/grpc_mtls_caller_e2e.rs::the_client_certificate_names_the_caller_over_grpc",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs::tls_client_rejects_unknown_ca",
+  "crates/a2a-protocol-extensions/src/provenance/sign/tests.rs::a_signed_message_verifies_under_either_algorithm",
+  "crates/a2a-protocol-server/tests/http_and_transports/serve_tls.rs::a_listener_requiring_client_certificates_serves_only_clients_with_one",
+  "crates/a2a-protocol-server/tests/auth_and_security/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_https",
+  "crates/a2a-protocol-server/tests/auth_and_security/mtls_caller_identity.rs::the_client_certificate_names_the_caller_over_wss",
+  "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_mtls_caller_e2e.rs::the_client_certificate_names_the_caller_over_grpc",
 ]
 gap = "Signing messages and artifacts (the provenance extension) is opt-in, and verifying them is the receiver's call; unsigned content can still be altered by an intermediary that terminates TLS. Behind a TLS-terminating proxy the listener sees no client certificate, so mutual TLS names the caller only on a listener that terminates TLS itself (ADR 0018)."
 
@@ -1566,14 +1566,14 @@ status = "partial"
 tests = [
   "crates/a2a-protocol-server/src/rate_limit/tests.rs::fast_path_rate_limit_exceeded",
   "crates/a2a-protocol-server/src/handler/tenant_limits_tests.rs::a_tenant_at_its_concurrency_limit_is_refused",
-  "crates/a2a-protocol-client/tests/delegation_tests.rs::a_lost_stream_cancels_the_child",
-  "crates/a2a-protocol-client/tests/delegation_tests.rs::dropping_an_unsettled_handle_cancels_the_child",
-  "crates/a2a-protocol-client/tests/delegation_lease_tests.rs::a_child_whose_parent_goes_quiet_stops",
-  "crates/a2a-protocol-client/tests/delegation_lease_tests.rs::a_live_parent_keeps_its_child_running",
-  "crates/a2a-protocol-client/tests/delegation_budget_tests.rs::a_grandchilds_deadline_is_inside_its_parents",
-  "crates/a2a-protocol-client/tests/delegation_budget_tests.rs::the_parent_is_charged_what_the_child_spent",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs::a_lost_stream_cancels_the_child",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs::dropping_an_unsettled_handle_cancels_the_child",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_lease_tests.rs::a_child_whose_parent_goes_quiet_stops",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_lease_tests.rs::a_live_parent_keeps_its_child_running",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_budget_tests.rs::a_grandchilds_deadline_is_inside_its_parents",
+  "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_budget_tests.rs::the_parent_is_charged_what_the_child_spent",
   "crates/a2a-protocol-server/src/handler/budget/tests.rs::the_callers_deadline_ends_the_turn_before_the_servers_timeout",
-  "crates/a2a-protocol-types/src/budget/handle/tests.rs::ten_children_cannot_each_be_given_the_whole",
+  "crates/a2a-protocol-extensions/src/budget/handle/tests.rs::ten_children_cannot_each_be_given_the_whole",
 ]
 gap = "Leases are opt-in on both sides: a child on an agent that grants none, or sent without one, runs on after its parent crashes. A peer that does not implement the budget extension ignores the budget, a meter's unit means only what the agents agree, and a child that under-reports its spend is refunded more than it should be."
 
@@ -1610,8 +1610,8 @@ tests = [
   "crates/a2a-protocol-server/src/handler/halt/store_tests.rs::a_halt_on_one_replica_stops_and_refuses_on_the_other",
   "crates/a2a-protocol-server/src/handler/halt/push_tests.rs::a_halt_is_pushed_to_the_other_replica",
   "crates/a2a-protocol-server/src/handler/halt/push_tests.rs::a_cancel_is_pushed_to_the_replica_running_the_task",
-  "crates/a2a-protocol-server/tests/kill_switch_conformance.rs::the_in_memory_halt_store_conforms",
-  "crates/a2a-protocol-server/tests/kill_switch_conformance.rs::the_sqlite_halt_store_conforms",
+  "crates/a2a-protocol-server/tests/postgres_suites/kill_switch_conformance.rs::the_in_memory_halt_store_conforms",
+  "crates/a2a-protocol-server/tests/postgres_suites/kill_switch_conformance.rs::the_sqlite_halt_store_conforms",
   "crates/a2a-protocol-server/src/conformance/halt/tests.rs::each_flaw_is_named",
 ]
 gap = "Nothing detects a rogue agent: deciding to halt is a person's or an integrator's monitor's. A halt reaches other replicas only through a halt store; one that does not push (SQLite, a custom store) is followed within its poll interval. A custom store is graded by `conformance::halt`. A pushed cancel fires the running executor's token, and an executor that ignores its token runs on."
@@ -1651,7 +1651,7 @@ provision = "Annex A.6.2.8, AI system recording of event logs (numbering unverif
 requirement = "The organisation determines at which life-cycle phases event logging is enabled, at minimum while the AI system is in use."
 sdk = "As for AIA-12-1: the audit trail, on whenever the handler is built with it."
 status = "supported"
-tests = ["crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable"]
+tests = ["crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable"]
 [[control]]
 id = "ISO42001-AIMS"
 source = "iso42001"
@@ -1660,4 +1660,4 @@ requirement = "An AI management system: policy, roles, risk assessment, impact a
 sdk = "Nothing beyond the records above."
 status = "integrator"
 gap = "A management system is an organisation's; a library cannot hold one."
-tests = ["crates/a2a-protocol-server/tests/audit_trail.rs::every_call_and_event_is_recorded_and_attributable"]
+tests = ["crates/a2a-protocol-server/tests/auth_and_security/audit_trail.rs::every_call_and_event_is_recorded_and_attributable"]

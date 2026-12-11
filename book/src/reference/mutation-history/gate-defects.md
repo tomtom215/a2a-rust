@@ -152,8 +152,10 @@ The check conflated "a shard did not finish" (score is not a measurement) with
 "a shard finished and did its job" (score is exactly what we want). Each shard
 now writes a `COMPLETED` marker inline at the end of its run step, so it exists
 if and only if cargo-mutants returned; the summary requires one per matrix
-entry (21 when a2a-types and a2a-client were sharded; 69 since 2026-10-20) and
-ignores the matrix conclusion. The marker cannot live in an `always()` step —
+entry (21 when `a2a-types` and `a2a-client` were sharded; 69 on 2026-10-20; 73
+after adding `a2a-discovery`, `a2a-net`, `a2a-extensions`, and
+`a2a-telemetry`) and ignores the matrix conclusion. The marker cannot live in
+an `always()` step —
 those still run on cancellation, as run 30236603180 proved by uploading
 artifacts from cancelled shards.
 
@@ -225,21 +227,24 @@ been a weaker statement than it looked for every PR touching only top-level
 modules.**
 
 **A guard now exists, and it is itself proven able to fail.** Fixing the
-pathspec fixes today's tree and nothing else; the next person to edit that line
-has the same trap waiting. So `scripts/check_mutation_scope.sh` reads the
-pathspec **out of `mutants.yml`** — not a copy, or it could drift from the thing
-that runs — and asserts it matches exactly the tracked `.rs` files under
-`crates/*/src/`, failing in both directions (a missed file hides code from the
-gate; an over-matched one can balloon a PR run past its timeout). It runs in
-`ci.yml`'s `static-checks` job (formerly `fmt`), costs one `git ls-files` call
-per crate in the incremental matrix plus one for the intended set, and prints
-`N of N tracked sources … are reachable by the PR gate` (141 of 141 when it was
-added, 568 of 568 at 0.15.0).
+pathspec fixes today's tree and nothing else; the next person to edit that
+selector has the same trap waiting. Originally, `scripts/check_mutation_scope.sh`
+read the `:(glob)` pathspec straight out of `mutants.yml` — not a copy, so it
+could not drift from the thing that ran — and asserted it matched exactly the
+tracked `.rs` files under `crates/*/src/`, failing in both directions (a
+missed file hides code from the gate; an over-matched one can balloon a PR run
+past its timeout). Since 2026-12-03, the incremental plan delegates
+file-to-mutant selection to `scripts/mutants/impact.py`, so
+`check_mutation_scope.sh` now exercises `impact.py`'s product and test-module
+reach rules directly in `ci.yml`'s `static-checks` job (formerly `fmt`),
+confirming that every tracked source file under `crates/*/src/` is reachable by
+the PR gate (141 of 141 when it was added, 568 of 568 at 0.15.0).
 
 It is registered in `scripts/prove_gates_fail.sh` as the `mutation_scope`
-injection, whose defect is the historical bug restored verbatim — drop the
-`:(glob)` prefix — and whose marker is `MUTATION SCOPE GAP`. Verified: with the
-prefix removed the check exits 1 and names all 41 files; with it, exits 0.
+injection, whose marker is `MUTATION SCOPE GAP`. Originally it dropped the
+`:(glob)` prefix from `mutants.yml`; since the 2026-12-03 move, it injects the
+same subdirectory-only defect into `scripts/mutants/impact.py`'s source rule
+and verifies the check exits 1 naming the missed top-level files.
 
 Worth being precise about why this is a `ci.yml` gate and not a probe in
 `scripts/prove_workflow_gates_fail.py`, since that harness owns the other
@@ -318,13 +323,15 @@ What this changes about reading the [ledger](./sweeps.md#the-ledger):
 * **What does govern a sweep** is the command line in `mutants.yml`. On
   2026-08-14 it was `-p <crate> --output . --shard K/N --jobs 4
   --test-tool=nextest --profile=mutants -- --all-features --run-ignored all`.
-  It is now `-p <crate> --output . --build-timeout 1800 --shard K/N
-  --sharding round-robin --jobs 4 --test-tool=nextest --profile=mutants
-  --all-features -- --run-ignored all -E 'not (binary(soak) or …)'`:
-  `--all-features` is given to cargo-mutants itself (since 2026-09-23), and
-  `--build-timeout`, `--sharding` and the `-E` test filter were added.
-  `.config/nextest.toml` also applies, which nextest reads normally and which
-  now supplies the per-test kill described in the 2026-08-14 row.
+  It is now `-p <crate> --no-config --all-features --output . --build-timeout
+  1800 --shard K/N --sharding round-robin --jobs 4 --test-tool=nextest
+  --profile=mutants -- --profile mutation --run-ignored all`: `--all-features`
+  is given to cargo-mutants itself (since 2026-09-23), `--no-config` makes the
+  command line the sole cargo-mutants configuration, and `--build-timeout`,
+  `--sharding`, and nextest's `mutation` profile (replacing the earlier inline
+  `-E` filter) were added. `.config/nextest.toml` also applies, which nextest
+  reads normally and which supplies both the `mutation` profile filter and the
+  per-test kill described in the 2026-08-14 row.
 
 Not fixed here, deliberately: activating the config changes what the sweep
 measures, in both scope and budget, and that belongs on a sweep of its own
@@ -340,7 +347,7 @@ Measured 2026-08-19, cargo-mutants 27.1.0, `-p a2a-protocol-types
 | `mutants.toml` copied to `.cargo/` verbatim | tool refuses to start: ``unknown field `cap_timeout` `` | — |
 | the same file without `cap_timeout` and `jobs` | 576 | 0 |
 
-**Retired 2026-11-28 (FND-08).** The root `mutants.toml` and
+**Retired 2026-11-28.** The root `mutants.toml` and
 `scripts/check_mutants_config.py`, the gate that held its banner true, are
 deleted. The sweep was never governed by them, so nothing it measures changed:
 the test filter is the nextest profile `mutation` in `.config/nextest.toml`,

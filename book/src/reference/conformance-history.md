@@ -21,15 +21,16 @@ To run these suites yourself, see [Conformance Testing](./conformance-testing.md
 What the most recent recorded runs show. The pages below have every run and
 how each figure was taken.
 
-- **Official `a2aproject/a2a-tck`.** The full profile grades 88 MUST
-  requirements and the minimal profile 66, which are the gate's floors. Seven
-  requirements fail, on nine (requirement, binding) pairs, and all seven are
-  baselined as defects in the suite: six because it grades against a stale
-  copy of the specification, one because it demands success where §3.1.1
-  requires an error ([W9](./conformance-history/suppressions.md)). Quote
-  "85 of 114 passing and 7 failing" across the three profiles; the full
-  profile alone is 81 and 7. Latest recorded run: 2026-10-18, both gates
-  passed with no regression.
+- **Official `a2aproject/a2a-tck`.** At the pinned `a2a-tck@5e6f37c`, the full
+  profile grades 87 MUST requirements (87 `PASS`, 0 `FAIL`, 5 `SKIPPED`,
+  7 manual, 16 `NOT TESTED` of 115) and the minimal profile grades 65 (65
+  `PASS`, 0 `FAIL`), which are the gate's floors. The baseline
+  ([W9](./conformance-history/suppressions.md)) is empty since
+  `a2aproject/a2a-tck#276` cleared the last two suite defects
+  (`CORE-SEND-003` and `HTTP_JSON-ERR-001`). Quote **"87 of 115 passing and 0
+  failing"** on the full profile (91 passing and 0 failing across all three
+  profiles: 87 full, 3 minimal, and 1 extension). Latest recorded run:
+  2026-11-22.
 - **ACTS (`a2aproject/a2a-itk`).** Every test passed on 2026-10-08:
   JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94, at every level. Since
   2026-10-09 `acts.yml` runs it on every pull request and push to `main` and
@@ -38,8 +39,8 @@ how each figure was taken.
   the four §5.1 cross-binding equivalence requirements, including the
   enforcement half of `BIND-EQUIV-004`; gated in `tck.yml`.
 - **Suppressions.** No suppression in the register applies to an official
-  SDK's agent any more; the ones left are measurement caveats, scoping, jobs
-  that are not gates, and the baseline above.
+  SDK's agent any more, and the official TCK baseline (`W9`) is empty; the
+  entries left are measurement caveats, scoping, and jobs that are not gates.
 
 ## Pages in this chapter
 
@@ -137,13 +138,15 @@ The workspace implements four transports (a fifth, SLIMRPC, lives outside it).
 TCK coverage is not uniform across them, and a transport with no conformance
 job is a gap, not a pass.
 
-| Transport | Spec | Official TCK | In-repo TCK | Other evidence |
+| Transport | Spec | Official TCK\* | In-repo TCK | Other evidence |
 |---|---|---|---|---|
 | JSON-RPC | §9 | yes — 73 MUSTs | yes — 21 graded, 1 N/A (since 2026-08-30) | cross-SDK matrix; ACTS (every PR) |
 | HTTP+JSON / REST | §11 | yes — 69 MUSTs | yes — 21 graded, 1 N/A | cross-SDK matrix; ACTS (every PR) |
 | gRPC | §10 | yes — 53 MUSTs | yes — 20 graded, 2 N/A (since 2026-08-10) | golden wire fixtures vs official Python SDK; ACTS (every PR) |
 | WebSocket | §12 *custom binding* | **no** | yes — 21 graded, 1 N/A (since 2026-08-10) | unit/integration tests |
 | SLIMRPC (`bindings/a2a-protocol-slimrpc`, outside the workspace) | not in v1.0 | **no** | **no** | the binding's own tests (`ci.yml`'s `slimrpc-binding` job); outside the TCK conformance claim (`README.md`) |
+
+\*Per-transport MUST entry totals (`73` / `69` / `53`) were measured at `a2a-tck@5996b79` (2026-08-12, 114 MUSTs); the pinned suite at `5e6f37c` now tracks 115 MUSTs (see [Official TCK runs](./conformance-history/official-tck.md)).
 
 WebSocket is a §12 custom binding, so the official suite has no notion of it —
 its absence there is expected, not a defect. Its absence from the in-repo
@@ -161,30 +164,25 @@ the SUT. That is deliberate: the example stays an example.
 
 Ranked by what is within this project's control.
 
-1. **Nothing, for MUST-level conformance as the suite can measure it** — as
-   written when this list was made, when 88/88 graded MUSTs passed and the
-   baseline was empty. **Superseded:** since A2A v1.0.1 rewrote §5.4's error
-   table, four MUSTs fail against the suite's stale v1.0.0 copy and are
-   baselined (§20 and §21 of `docs/official-tck-findings.md`). Since
-   2026-09-26 a fifth, `CORE-SEND-003`, is baselined as a defect in the suite
-   (§22); quote "87 of 114 passing and 5 failing", as
-   [the 2026-09-26 measurement](./conformance-history/official-tck.md#the-2026-09-26-measurement-on-the-0140-release-pr)
-   says.
-   Since 2026-10-16 two more are baselined, §11.1's media type graded against
-   the same stale copy (§23); quote "85 of 114 passing and 7 failing" across the
-   three profiles (the full profile alone is 81 and 7, as `README.md` and
-   `ROADMAP.md` quote).
-   Corrected 2026-09-24 and 2026-09-26.
+1. **Nothing, for MUST-level conformance as the suite can measure it** —
+   originally written when 88/88 graded MUSTs passed at `a2a-tck@5996b79` and
+   the baseline was empty. Between 2026-09-01 and 2026-10-16, up to seven
+   upstream suite defects accumulated in `tck/conformance-baseline.json` (six
+   against the suite's stale v1.0.0 spec copy, plus `CORE-SEND-003`; §20–§23
+   of `docs/official-tck-findings.md`). **Cleared 2026-11-22:** upstream
+   `#258` (v1.0.1 spec refresh) and `#276` cleared all seven baselined
+   failures. At `a2a-tck@5e6f37c`, the baseline is empty again, and `README.md`
+   and `ROADMAP.md` quote **87 of 115 passing and 0 failing** on the full
+   profile (91 passing and 0 failing across all three profiles).
 2. **~~W6's REST half.~~ Done 2026-10-12** — `a2a-java` 1.4.0.Final accepts
    `application/a2a+json`; the skip went with the pin move, and `tck.yml` sets
    no skip. W5 was removed 2026-08-30.
 2.5. **~~`BIND-EQUIV-004`'s enforcement half.~~ Done 2026-08-11** — the last
-   in-scope conformance claim this repo had recorded as unmeasured (as of
-   2026-08-11; `docs/compliance/spec-ledger.md` lists four `PARTIAL`
-   requirements — §3.5.2, §5.7, §7.6.1 and §12.4 — as open items, which are
-   partly met rather than unmeasured). A credential-requiring `tck/sut`
-   profile now exists and both the rejection and acceptance sweeps are graded
-   and gated.
+   in-scope conformance claim this repo had recorded as unmeasured (`docs/compliance/spec-ledger.md` now lists three `PARTIAL` requirements —
+   §3.5.2, §5.7, and §12.4; §7.6.1 was resolved to `TESTED` on 2026-10-18 —
+   which are partly met rather than unmeasured). A credential-requiring
+   `tck/sut` profile now exists and both the rejection and acceptance sweeps
+   are graded and gated.
 3. **W4 — an upstream TCK defect, filed.** It cannot be closed here without
    patching the harness, which this repo declines to do (§18). Removing it is
    gated on `#193`. (W3 was removed 2026-09-01, when upstream `#226` closed
@@ -192,17 +190,18 @@ Ranked by what is within this project's control.
 4. **WebSocket and gRPC legs in the in-repo runner.** ~~The only genuinely
    open, in-scope coverage gap in the table above.~~ **Done 2026-08-10** —
    both legs exist and are gated in `tck.yml`.
-5. **The 21 `NOT TESTED` MUSTs.** Not closable by this SDK at all — the suite
-   has no tests for them. Closing them means contributing tests upstream.
-   Four of them (`BIND-EQUIV-001..004`) are now graded *here* by
+5. **The 7 manual and 16 `NOT TESTED` MUSTs** (of 115 at `a2a-tck@5e6f37c`;
+   previously 21 `NOT TESTED` of 114). Not closable by this SDK at all — the
+   suite has no automated tests for them. Closing them means contributing tests
+   upstream. Four of them (`BIND-EQUIV-001..004`) are now graded *here* by
    `--equivalence`, which does not change the upstream count: the suite still
    reports them `NOT TESTED`, because the tests that would change that have to
    live in `a2aproject/a2a-tck`. What changed is that this repo no longer ships
    a multi-binding server with nothing checking the bindings agree.
 
-Items 1, 3 and 5 mean a literal "100% with nothing skipped" is **not currently
+Items 3 and 5 mean a literal "100% with nothing skipped" is **not currently
 reachable** from inside this repository. Any claim that it has been reached
-should be read as a claim that one of those three rows changed upstream.
+should be read as a claim that one of those two rows changed upstream.
 
 ## Not verified
 

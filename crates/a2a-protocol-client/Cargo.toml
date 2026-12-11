@@ -51,7 +51,7 @@ tls-rustls = ["dep:a2a-protocol-net", "a2a-protocol-net/tls-rustls", "dep:hyper-
 ## trust with `CardFetchOptions::with_signature_keys` to the `_with_options`
 ## variants and the fetch verifies the card, refusing an unsigned one unless
 ## `with_require_signature(false)`; `fetch_jwks` fetches a key set.
-signing = ["a2a-protocol-types/signing"]
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
 tracing = ["dep:tracing", "a2a-protocol-net?/tracing"]
@@ -86,6 +86,7 @@ testing = []
 
 [dependencies]
 a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 # The proxy rules, the proxy connector and the root store (`tls-rustls`), one
 # implementation shared with the server crate (until 0.16.0 each held a copy).
 a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net", optional = true, default-features = false }
@@ -144,13 +145,13 @@ tokio-stream   = { workspace = true, optional = true }
 # names the advisory and the path). Each is switched on only by the features that
 # bring the crate in, and adds no crate to any build.
 h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
-anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
 rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
 
 [build-dependencies]
 tonic-prost-build   = { workspace = true, optional = true }
 protoc-bin-vendored = { workspace = true, optional = true }
-# Floors (see the block above `[build-dependencies]`): build scripts only.
+# Floors (see the block above `[build-dependencies]`): build/proc-macro graph only.
+anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
 hashbrown = { version = ">=0.15.1, <0.16", default-features = false, optional = true }  # RUSTSEC-2024-0402
 pulldown-cmark = { version = ">=0.13.6, <0.14", default-features = false, optional = true }  # RUSTSEC-2026-0414, RUSTSEC-2026-0433
 rustix = { version = ">=1.1.6, <2", default-features = false, optional = true }  # RUSTSEC-2026-0486
@@ -180,6 +181,8 @@ hyper = { workspace = true }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true, features = ["server", "server-auto"] }
 a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
+a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net" }
 # `signing`: `tests/content_end_to_end.rs`, where this server signs what the
 # client verifies.
 a2a-protocol-server = { version = "0.17.0", path = "../a2a-protocol-server", features = ["websocket", "signing", "tls-rustls"] }

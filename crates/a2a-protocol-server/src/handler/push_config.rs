@@ -16,6 +16,7 @@ use crate::error::{ServerError, ServerResult};
 
 use super::RequestHandler;
 use super::helpers::build_call_context;
+use super::locks::KeyKind;
 
 /// Unsets a push config's proto3 strings that hold their default, `""`:
 /// `id`, so the store mints one (a config stored under `""` could never be
@@ -106,24 +107,10 @@ impl RequestHandler {
         // backend (the SQL stores do not self-enforce). Creating a new
         // config for a task already at the cap is rejected; updating an
         // existing config (matching id) is always allowed.
-        let task_key = config.task_id.clone().unwrap_or_default();
+        let task_key = target_task.0.as_str();
+        let _cap_guard = self.keyed_lock(KeyKind::PushConfig, task_key)?.lock().await;
 
-        // Held across the read → decide → write below, because that sequence
-        // spans two `.await` points and the cap is only as good as its
-        // atomicity. Without it, concurrent creates each read a count under
-        // the cap and each store: MEASURED 2026-08-19 against a cap of 5 with
-        // 32 concurrent creates, three runs admitted 12, 17 and 32 — the last
-        // being every single one, a documented ceiling doing nothing at all.
-        // Unlike the task store's transient overshoot this one is permanent:
-        // nothing re-checks or evicts a config once it is stored.
-        //
-        // Keyed per task, so creates for different tasks still run
-        // concurrently. The `push:` prefix keeps this out of the way of
-        // `SendMessage`'s context-keyed locks in the same map.
-        let cap_lock = self.keyed_lock(&format!("push:{task_key}")).await;
-        let _cap_guard = cap_lock.lock().await;
-
-        let existing = self.push_config_store.list(&task_key).await?;
+        let existing = self.push_config_store.list(task_key).await?;
         let is_update = config
             .id
             .as_deref()
@@ -182,10 +169,10 @@ impl RequestHandler {
         // (all of them, if each recounts before any withdraws); the caller gets
         // the same "maximum" refusal and may retry. A refusal leaves nothing
         // stored.
-        let total = self.push_config_store.list(&task_key).await?.len();
+        let total = self.push_config_store.list(task_key).await?.len();
         if total > self.limits.max_push_configs_per_task {
             if let Some(id) = stored.id.as_deref() {
-                self.push_config_store.delete(&task_key, id).await?;
+                self.push_config_store.delete(task_key, id).await?;
             }
             return Err(ServerError::InvalidParams(format!(
                 "task {task_key} already has the maximum of {} push notification configs",

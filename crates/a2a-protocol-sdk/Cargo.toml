@@ -20,21 +20,20 @@ categories             = ["network-programming", "web-programming", "api-binding
 [features]
 ## HTTPS is on by default: the A2A spec serves agents over HTTPS, so both the
 ## client (reaching agents) and the bundled push sender (delivering webhooks)
-## must speak TLS out of the box. `tracing` is on by default too, so a default
-## build logs through the application's subscriber. `otel` and `otlp` are on
-## too (decided 2026-10-14): the client and server record OpenTelemetry spans
-## and metrics, and `server::otel::Telemetry` exports them over OTLP; this is
-## the one crate whose defaults include the exporter. `webhook` (the client's
-## push-notification receiver) costs nothing `tls-rustls` does not already
-## link. Opt out with `default-features = false`: the three crates below are
-## taken without their own defaults, so this list is the only one in force.
-default = ["tls-rustls", "tracing", "otel", "otlp", "webhook"]
-## Make `a2a_protocol_types::signing` available across the three crates.
-##
-## Signing is a primitive you call. Verification is too, except that card
-## discovery verifies a fetched card's signatures when given the keys to trust
-## (`CardFetchOptions::with_signature_keys`); see the client's `signing` entry.
-signing = ["a2a-protocol-types/signing", "a2a-protocol-server/signing", "a2a-protocol-client/signing"]
+## must speak TLS out of the box. `tracing` and `otel` are on by default so
+## client and server record structured logs, spans, and metrics through the
+## OpenTelemetry API (no-op until an exporter is installed). OTLP export
+## (`otlp`, which links tonic and the OTLP exporters) is opt-in so minimal
+## builds stay lean. `webhook` (the client's push-notification receiver) costs
+## nothing `tls-rustls` does not already link. Opt out with
+## `default-features = false`.
+default = ["tls-rustls", "tracing", "otel", "webhook"]
+## Make `a2a_protocol_types::signing` and `a2a_protocol_extensions` signing
+## helpers available across the crates.
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "a2a-protocol-server/signing", "a2a-protocol-client/signing"]
+## Canonical A2A protobuf types (`lf.a2a.v1`, prost-generated) and lossless
+## conversions in `a2a_protocol_types::proto` without pulling in `tonic`.
+proto = ["a2a-protocol-types/proto"]
 ## Structured logging via the `tracing` crate, in the client and server (on by
 ## default).
 tracing = ["a2a-protocol-client/tracing", "a2a-protocol-server/tracing"]
@@ -54,7 +53,7 @@ grpc-tls = ["grpc", "tls-rustls", "a2a-protocol-client/grpc-tls", "a2a-protocol-
 ## `OtelMetrics`, recorded through the API (on by default).
 otel = ["a2a-protocol-server/otel", "a2a-protocol-client/otel"]
 ## OTLP export: `server::otel::Telemetry`, the `Langfuse` preset and
-## `init_otlp_pipeline` (on by default).
+## `init_otlp_pipeline` (opt-in; pulls in tonic/OTLP exporters).
 otlp = ["otel", "a2a-protocol-server/otlp"]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics`; off by
 ## default, as in the server crate, whose entry says why.
@@ -86,8 +85,14 @@ skills = ["tool-loop", "a2a-protocol-server/skills"]
 ## feature.
 auth-jwt = ["a2a-protocol-server/auth-jwt"]
 ## A tamper-evident audit trail (server `RequestHandlerBuilder::with_audit`;
-## the record types and `verify_chain` in `a2a_protocol_types::audit`).
-audit = ["a2a-protocol-types/audit", "a2a-protocol-server/audit"]
+## the record types and `verify_chain` in `a2a_protocol_extensions::audit`).
+audit = ["a2a-protocol-extensions/audit", "a2a-protocol-server/audit"]
+## `client::testing::ScriptedPeer`: a loopback fault-injecting A2A peer for
+## client resilience tests.
+testing = ["a2a-protocol-client/testing"]
+## `server::conformance`: harness that grades an `AgentExecutor` against A2A
+## protocol invariants.
+conformance = ["a2a-protocol-server/conformance"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -96,9 +101,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 # Without their own defaults, so the `default` list above decides what a
 # default build enables and `default-features = false` removes it (audit K1).
-a2a-protocol-types  = { version = "0.17.0", path = "../a2a-protocol-types" }
-a2a-protocol-client = { version = "0.17.0", path = "../a2a-protocol-client", default-features = false }
-a2a-protocol-server = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
+a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
+a2a-protocol-client     = { version = "0.17.0", path = "../a2a-protocol-client", default-features = false }
+a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
 
 [dev-dependencies]
 tokio       = { workspace = true, features = ["rt-multi-thread", "macros"] }

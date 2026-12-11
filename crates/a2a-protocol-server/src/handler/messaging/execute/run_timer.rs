@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use a2a_protocol_extensions::failure::FailureClass;
 use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::failure::FailureClass;
 
 use crate::metrics::{Metrics, executor_outcome};
 

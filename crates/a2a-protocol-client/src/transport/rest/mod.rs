@@ -40,15 +40,14 @@ pub(crate) mod request;
 mod routing;
 mod streaming;
 
+pub use routing::SubscribeMethod;
+
+#[cfg(test)]
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::{ClientError, ClientResult};
-use crate::streaming::EventStream;
-use crate::transport::Transport;
 
 // ── Type aliases ──────────────────────────────────────────────────────────────
 
@@ -66,14 +65,16 @@ pub struct RestTransport {
 }
 
 #[derive(Debug, Clone)]
-struct Inner {
-    client: HttpClient,
-    base_url: String,
-    request_timeout: Duration,
+pub(super) struct Inner {
+    pub(super) client: HttpClient,
+    pub(super) base_url: String,
+    pub(super) request_timeout: Duration,
     /// How long a blocking `SendMessage` may wait for the turn.
-    send_timeout: Duration,
-    stream_connect_timeout: Duration,
-    max_response_size: usize,
+    pub(super) send_timeout: Duration,
+    pub(super) stream_connect_timeout: Duration,
+    pub(super) max_response_size: usize,
+    pub(super) subscribe_method: SubscribeMethod,
+    pub(super) load_origin: Option<Arc<crate::origin::OriginState>>,
 }
 
 /// The one place a REST base URL is validated and normalised, for every way a
@@ -143,10 +144,8 @@ impl RestTransport {
         )
     }
 
-    /// Creates a new transport with all timeout parameters.
-    ///
-    /// `connection_timeout` is applied to the underlying TCP connector (DNS +
-    /// handshake), preventing indefinite hangs when the server is unreachable.
+    /// Creates a new transport with all timeout parameters (`connection_timeout`
+    /// bounds TCP connect/DNS/TLS handshake).
     ///
     /// # Errors
     ///
@@ -157,20 +156,8 @@ impl RestTransport {
         stream_connect_timeout: Duration,
         connection_timeout: Duration,
     ) -> ClientResult<Self> {
-        let base_url = canonical_base_url(&base_url.into())?;
-
         let client = crate::transport::default_http_client(connection_timeout);
-
-        Ok(Self {
-            inner: Arc::new(Inner {
-                client,
-                base_url,
-                request_timeout,
-                stream_connect_timeout,
-                max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
-                send_timeout: super::DEFAULT_SEND_TIMEOUT,
-            }),
-        })
+        Self::from_client(base_url, client, request_timeout, stream_connect_timeout)
     }
 
     /// A transport to `base_url` over `client`, as the builder makes one.
@@ -189,6 +176,8 @@ impl RestTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                subscribe_method: SubscribeMethod::default(),
+                load_origin: None,
             }),
         })
     }
@@ -213,6 +202,22 @@ impl RestTransport {
         self
     }
 
+    /// Feeds observed server `endpoint-load-metrics` headers into `origin`
+    /// for load-aware EWMA P2C routing (`F-016`).
+    pub(crate) fn with_load_origin(
+        mut self,
+        origin: Option<Arc<crate::origin::OriginState>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.inner).load_origin = origin;
+        self
+    }
+
+    pub(super) fn record_load(&self, headers: &hyper::HeaderMap) {
+        if let Some(origin) = &self.inner.load_origin {
+            origin.record_http_load(headers);
+        }
+    }
+
     /// Returns the base URL this transport targets.
     #[must_use]
     pub fn base_url(&self) -> &str {
@@ -220,45 +225,8 @@ impl RestTransport {
     }
 }
 
-impl Transport for RestTransport {
-    fn send_request<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request(method, params, extra_headers))
-    }
-
-    fn send_streaming_request<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-        Box::pin(self.execute_streaming_request(method, params, extra_headers))
-    }
-
-    fn send_request_with_query<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-        query: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
-    }
-
-    fn send_streaming_request_with_query<'a>(
-        &'a self,
-        method: &'a str,
-        params: serde_json::Value,
-        extra_headers: &'a HashMap<String, String>,
-        query: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-        Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
-    }
-}
+// `impl Transport for RestTransport` lives in `request.rs` to keep this file
+// below the 500-line module ceiling.
 
 #[cfg(test)]
 mod tests {

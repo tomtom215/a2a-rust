@@ -49,7 +49,7 @@ run one or the other on a machine, or remap one.
 ## Point an agent at it
 
 ```toml
-a2a-protocol-sdk   = "0.17"   # `otlp`, which Langfuse needs, is a default feature
+a2a-protocol-sdk   = { version = "0.17", features = ["otlp"] }   # `otlp` is opt-in (for standalone use without the server crate, use `a2a-protocol-telemetry = "0.17"`)
 tokio              = { version = "1", features = ["full"] }
 tracing-subscriber = "0.3"
 ```

@@ -44,6 +44,11 @@ impl ServerInterceptor for LoggingInterceptor {
 }
 ```
 
+Key read-only accessors on `CallContext` include `method()`, `caller_identity()`,
+`tenant()`, `task_id()`, `protocol_version()` (returning the strictly parsed
+`ProtocolVersion`, `V1_0` or `V1_1`, negotiated for the call), `http_headers()`,
+`peer_addr()`, and `received_at()`.
+
 ## Adding interceptors
 
 ```rust
@@ -212,3 +217,8 @@ impl ServerInterceptor for SessionAuthInterceptor {
 Refuse an authenticated caller who lacks permission with
 `A2aError::permission_denied(message)` (`403` / `PERMISSION_DENIED`). Any other
 error keeps its usual status, so a client never learns to refresh its token.
+When `before` refuses a call for a non-auth reason — such as rejecting a
+`CancelTask` before the handler touches the task or fires its cancellation
+token — wrap the error with
+`a2a_protocol_extensions::acceptance::refused_before_work(...)` so callers can
+distinguish a pre-work refusal from a failure after acceptance.

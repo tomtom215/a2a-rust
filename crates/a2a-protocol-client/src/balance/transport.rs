@@ -8,13 +8,13 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
 use super::members::{Member, Members, Set, next_pick};
-use super::selection::choose;
+use super::selection::choose_with_seed;
 use super::{BalancePolicy, EndpointSource};
 use crate::error::ClientResult;
 use crate::origin::{CallGuard, transport as origin_calls};
@@ -33,6 +33,8 @@ pub struct BalancedTransport {
     hedge: Option<(Duration, Ledger)>,
     peer_honours_idempotency: bool,
     picks: AtomicU64,
+    p2c_seed: AtomicU64,
+    warned_unhonoured_key: AtomicBool,
 }
 
 impl BalancedTransport {
@@ -50,6 +52,8 @@ impl BalancedTransport {
             hedge: policy.hedge.map(|h| (h.delay, Ledger::new(h.budget))),
             peer_honours_idempotency,
             picks: AtomicU64::new(0),
+            p2c_seed: AtomicU64::new(0),
+            warned_unhonoured_key: AtomicBool::new(false),
         }
     }
 
@@ -59,12 +63,14 @@ impl BalancedTransport {
         set: &Set,
         exclude: Option<&Arc<Member>>,
     ) -> ClientResult<(Arc<Member>, CallGuard)> {
-        let choice = choose(
+        let seed = self.p2c_seed.fetch_add(1, Ordering::Relaxed);
+        let choice = choose_with_seed(
             set,
             exclude,
             self.max_ejected_percent,
             &self.name,
             Instant::now(),
+            seed,
         )?;
         let guard = choice.member.state.enter(choice.ticket)?;
         choice
@@ -76,6 +82,12 @@ impl BalancedTransport {
 
     /// Whether a call of `method` with `params` may be sent twice.
     fn hedgeable(&self, method: &str, params: &serde_json::Value) -> bool {
+        crate::retry::warn_if_unhonoured_idempotency_key(
+            method,
+            params,
+            self.peer_honours_idempotency,
+            &self.warned_unhonoured_key,
+        );
         crate::retry::is_idempotent_method(method)
             || crate::retry::carries_idempotency_key(method, params, self.peer_honours_idempotency)
     }
@@ -116,6 +128,43 @@ impl Transport for BalancedTransport {
         self.send_streaming_request_with_query(method, params, extra_headers, &[])
     }
 
+    fn supports_borrowed_params(&self) -> bool {
+        true
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.execute_borrowed(method, params, extra_headers, query))
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let set = self.members.get().await?;
+            let (member, guard) = self.pick(&set, None)?;
+            origin_calls::stream(
+                guard,
+                member.transport.send_borrowed_streaming_request_with_query(
+                    method,
+                    params,
+                    extra_headers,
+                    query,
+                ),
+            )
+            .await
+        })
+    }
+
     fn send_request_with_query<'a>(
         &'a self,
         method: &'a str,
@@ -129,56 +178,21 @@ impl Transport for BalancedTransport {
                 .hedge
                 .as_ref()
                 .filter(|_| self.hedgeable(method, &params));
-            let copy = hedge.map(|_| params.clone());
-            let (first_member, guard) = self.pick(&set, None)?;
-            let first = origin_calls::unary(
-                guard,
-                first_member.transport.send_request_with_query(
-                    method,
-                    params,
-                    extra_headers,
-                    query,
-                ),
-            );
-            let (Some((delay, ledger)), Some(copy)) = (hedge, copy) else {
-                return first.await;
+            let Some((delay, ledger)) = hedge else {
+                let (first_member, guard) = self.pick(&set, None)?;
+                return origin_calls::unary(
+                    guard,
+                    first_member.transport.send_request_with_query(
+                        method,
+                        params,
+                        extra_headers,
+                        query,
+                    ),
+                )
+                .await;
             };
-            ledger.deposit();
-            tokio::pin!(first);
-            tokio::select! {
-                result = &mut first => return result,
-                () = tokio::time::sleep(*delay) => {}
-            }
-            if !ledger.withdraw() {
-                return first.await;
-            }
-            let Ok((second_member, guard)) = self.pick(&set, Some(&first_member)) else {
-                ledger.refund();
-                return first.await;
-            };
-            trace_debug!(
-                method,
-                "no answer within the hedge delay; sent a second copy"
-            );
-            let second = origin_calls::unary(
-                guard,
-                second_member
-                    .transport
-                    .send_request_with_query(method, copy, extra_headers, query),
-            );
-            tokio::pin!(second);
-            // The first answer that is not an error wins and the other call
-            // is dropped; when both fail, the first call's error is returned.
-            tokio::select! {
-                result = &mut first => match result {
-                    Ok(value) => Ok(value),
-                    Err(e) => second.await.map_err(|_| e),
-                },
-                result = &mut second => match result {
-                    Ok(value) => Ok(value),
-                    Err(_) => first.await,
-                },
-            }
+            self.execute_hedged(&set, method, &params, extra_headers, query, *delay, ledger)
+                .await
         })
     }
 
@@ -203,5 +217,102 @@ impl Transport for BalancedTransport {
             )
             .await
         })
+    }
+}
+
+impl BalancedTransport {
+    async fn execute_borrowed(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<serde_json::Value> {
+        let set = self.members.get().await?;
+        let hedge = self
+            .hedge
+            .as_ref()
+            .filter(|_| self.hedgeable(method, params));
+        if let Some((delay, ledger)) = hedge {
+            return self
+                .execute_hedged(&set, method, params, extra_headers, query, *delay, ledger)
+                .await;
+        }
+        let (first_member, guard) = self.pick(&set, None)?;
+        origin_calls::unary(
+            guard,
+            first_member.transport.send_borrowed_request_with_query(
+                method,
+                params,
+                extra_headers,
+                query,
+            ),
+        )
+        .await
+    }
+
+    /// Runs a hedgeable unary call borrowing `params`: bundled transports pay
+    /// zero `serde_json::Value` clones whether or not the hedge timer fires,
+    /// and a second copy is only ever dispatched after `delay` elapses.
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_hedged(
+        &self,
+        set: &Set,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+        delay: Duration,
+        ledger: &Ledger,
+    ) -> ClientResult<serde_json::Value> {
+        let (first_member, guard) = self.pick(set, None)?;
+        let first = origin_calls::unary(
+            guard,
+            first_member.transport.send_borrowed_request_with_query(
+                method,
+                params,
+                extra_headers,
+                query,
+            ),
+        );
+        ledger.deposit();
+        tokio::pin!(first);
+        tokio::select! {
+            result = &mut first => return result,
+            () = tokio::time::sleep(delay) => {}
+        }
+        if !ledger.withdraw() {
+            return first.await;
+        }
+        let Ok((second_member, guard)) = self.pick(set, Some(&first_member)) else {
+            ledger.refund();
+            return first.await;
+        };
+        trace_debug!(
+            method,
+            "no answer within the hedge delay; sent a second copy"
+        );
+        let second = origin_calls::unary(
+            guard,
+            second_member.transport.send_borrowed_request_with_query(
+                method,
+                params,
+                extra_headers,
+                query,
+            ),
+        );
+        tokio::pin!(second);
+        // The first answer that is not an error wins and the other call
+        // is dropped; when both fail, the first call's error is returned.
+        tokio::select! {
+            result = &mut first => match result {
+                Ok(value) => Ok(value),
+                Err(e) => second.await.map_err(|_| e),
+            },
+            result = &mut second => match result {
+                Ok(value) => Ok(value),
+                Err(_) => first.await,
+            },
+        }
     }
 }

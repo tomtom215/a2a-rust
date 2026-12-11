@@ -259,7 +259,7 @@ fn a_failed_task_event_marks_the_span_failed() {
 /// `error.type`; a turn that ends otherwise does not.
 #[test]
 fn a_failed_turn_records_its_failure_class_as_the_error_type() {
-    use a2a_protocol_types::failure::{FailureClass, set_class};
+    use a2a_protocol_extensions::failure::{FailureClass, set_class};
     let mut note = Message::agent("a", vec![Part::text("executor timed out after 1s")]);
     set_class(&mut note, FailureClass::BudgetExhausted);
     let classified = executor_fields(&[status(TaskState::Failed, Some(note))]);
@@ -373,7 +373,7 @@ fn the_executor_span_records_the_turns_lineage() {
             },
             &Message::user("m", vec![Part::text("question")]),
         );
-        let lineage = a2a_protocol_types::lineage::Lineage::origin("job-42")
+        let lineage = a2a_protocol_extensions::lineage::Lineage::origin("job-42")
             .child("p")
             .unwrap();
         span.record_lineage(&lineage);

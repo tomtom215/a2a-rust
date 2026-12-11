@@ -219,10 +219,10 @@ All architecture, ergonomics, observability, performance, and durability issues 
 
 | Feature | Location |
 |---|---|
-| **OpenTelemetry integration** | `crates/a2a-protocol-server/src/otel/` — `OtelMetrics`, `OtelMetricsBuilder` (`otel` feature), `init_otlp_pipeline` (`otlp` feature) |
+| **OpenTelemetry integration** | `crates/a2a-protocol-telemetry/` (`Telemetry`, `TelemetryBuilder` for OTLP traces/metrics/logs) and `crates/a2a-protocol-server/src/otel/` (`OtelMetrics`, `OtelMetricsBuilder` under `otel`; server `Telemetry` facade under `otlp`) |
 | **Connection pooling metrics** | `crates/a2a-protocol-server/src/metrics/mod.rs` — `ConnectionPoolStats`, `on_connection_pool_stats` |
 | **Hot-reload agent cards** | `crates/a2a-protocol-server/src/agent_card/hot_reload.rs` — file polling + SIGHUP reload |
-| **Store migration tooling** | `crates/a2a-protocol-server/src/store/migration/` — `MigrationRunner`, V1–V8 migrations |
+| **Store migration tooling** | `crates/a2a-protocol-server/src/store/migration/` (`MigrationRunner`, SQLite V1–V12 migrations) and `crates/a2a-protocol-server/src/store/pg_migration.rs` (`PgMigrationRunner`, PostgreSQL V1–V13 migrations) |
 | **Per-tenant configuration** | `crates/a2a-protocol-server/src/tenant_config/mod.rs` — `PerTenantConfig`, `TenantLimits` |
 | **TenantResolver trait** | `crates/a2a-protocol-server/src/tenant_resolver.rs` — header, bearer token, path segment strategies |
 | **Agent card signing E2E** | `examples/agent-team/src/tests/coverage_gaps/feature_gated.rs` — test 79 (`signing` feature) |
@@ -231,6 +231,7 @@ All architecture, ergonomics, observability, performance, and durability issues 
 
 - **[Bugs Found & Fixed](./dogfooding-bugs.md)** — All 68 bugs discovered across thirteen dogfooding passes
 - **[Test Coverage Matrix](./dogfooding-tests.md)** — Complete E2E coverage map — 100 tests plus the surface sweep (102 results) on the default feature set, 87 with `--no-default-features`
+- **[Dogfooding Against a Real Model](./dogfooding-real-model.md)** — End-to-end runs of the LLM-backed examples and `live-model` against real open-weights models
 
 ## See Also
 

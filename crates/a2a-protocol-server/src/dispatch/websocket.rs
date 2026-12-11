@@ -64,6 +64,7 @@ mod params;
 mod serve_config;
 mod shutdown;
 mod stream;
+mod trace;
 
 pub use http_upgrade::WebSocketUpgrades;
 use io::WsIo;
@@ -154,6 +155,7 @@ pub struct WebSocketDispatcher {
     handler: Arc<RequestHandler>,
     handshake_timeout: Duration,
     require_version_header: bool,
+    supported_versions: std::borrow::Cow<'static, [a2a_protocol_types::ProtocolVersion]>,
     /// The listener settings it shares with `Server` (ADR 0052), the idle
     /// bound among them: see [`with_serve_config`](Self::with_serve_config).
     serve: crate::serve::ServeConfig,
@@ -196,6 +198,7 @@ impl WebSocketDispatcher {
             handler,
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             require_version_header: true,
+            supported_versions: std::borrow::Cow::Borrowed(super::DEFAULT_SUPPORTED_VERSIONS),
             serve: crate::serve::ServeConfig::defaults()
                 .with_idle_timeout(Some(DEFAULT_WS_IDLE_TIMEOUT)),
             write_timeout: DEFAULT_WS_WRITE_TIMEOUT,
@@ -214,6 +217,21 @@ impl WebSocketDispatcher {
     #[must_use]
     pub const fn with_agent_card_max_age(mut self, seconds: u32) -> Self {
         self.agent_card_max_age = seconds;
+        self
+    }
+
+    /// Sets the A2A protocol versions this WebSocket listener accepts during
+    /// upgrade negotiation (`F-019`).
+    ///
+    /// Defaults to `[ProtocolVersion::V1_0]`. Deduplicates while preserving
+    /// order; an empty iterator falls back to `[ProtocolVersion::V1_0]`.
+    #[must_use]
+    pub fn with_supported_versions(
+        mut self,
+        versions: impl IntoIterator<Item = a2a_protocol_types::ProtocolVersion>,
+    ) -> Self {
+        self.supported_versions =
+            std::borrow::Cow::Owned(super::normalize_supported_versions(versions));
         self
     }
 
@@ -633,6 +651,7 @@ impl WebSocketDispatcher {
                     super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                     self.handler.inbound_trace_policy,
                     crate::rpc_span::CardConnection { peer, tls: true },
+                    self.handshake_timeout,
                 )
                 .await;
                 return Ok(());
@@ -648,6 +667,7 @@ impl WebSocketDispatcher {
                 super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                 self.handler.inbound_trace_policy,
                 crate::rpc_span::CardConnection { peer, tls: false },
+                self.handshake_timeout,
             )
             .await;
             return Ok(());
@@ -672,11 +692,13 @@ impl WebSocketDispatcher {
         // do on the HTTP bindings. Also validates the A2A-Version header.
         let mut upgrade_headers: Option<HashMap<String, String>> = None;
         let require_version = self.require_version_header;
+        let supported_versions = &self.supported_versions;
         let origins = &self.origins;
         let callback = |req: &WsUpgradeRequest, resp: WsUpgradeResponse| {
             origins.check(req)?;
-            check_a2a_version(req, require_version)?;
+            let version = check_a2a_version(req, require_version, supported_versions)?;
             let mut headers = extract_upgrade_headers(req);
+            super::record_protocol_version(&mut headers, version);
             super::record_peer_addr(&mut headers, peer);
             super::record_peer_certificate(&mut headers, certificate.as_ref().map(|c| &*c.0));
             upgrade_headers = Some(headers);
@@ -994,19 +1016,23 @@ fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
 
 /// Validates the `A2A-Version` header (or `?A2A-Version=` parameter, §3.6.1)
 /// on the upgrade request with the same check the HTTP bindings use
-/// (`validate_version_header`): absent or empty is interpreted as protocol
+/// (`negotiate_version_header`): absent or empty is interpreted as protocol
 /// 0.3 per spec §3.6.2 and rejected under the strict default, and any version
-/// but this server's `Major.Minor` is rejected, with HTTP 400 during the
-/// handshake.
+/// outside `supported` is rejected with HTTP 400 during the handshake.
 // The Err type (an HTTP response) is dictated by tungstenite's `Callback`
 // trait contract — it cannot be boxed or shrunk here.
 #[allow(clippy::result_large_err)]
-fn check_a2a_version(req: &WsUpgradeRequest, require: bool) -> Result<(), ErrorResponse> {
+fn check_a2a_version(
+    req: &WsUpgradeRequest,
+    require: bool,
+    supported: &[a2a_protocol_types::ProtocolVersion],
+) -> Result<a2a_protocol_types::ProtocolVersion, ErrorResponse> {
     // A browser cannot set headers on a WebSocket upgrade, so the §3.6.1
     // request parameter is the only way it can name a version at all.
     let value = super::requested_version(req.headers(), req.uri());
-    let Err(a2a_err) = super::validate_version_header(value.as_deref(), require) else {
-        return Ok(());
+    let a2a_err = match super::negotiate_version_header(value.as_deref(), require, supported) {
+        Ok(version) => return Ok(version),
+        Err(err) => err,
     };
     // Emit the same AIP-193 error shape (code/status/message/details with
     // google.rpc.ErrorInfo) as the REST binding, so a version-rejected
@@ -1213,6 +1239,10 @@ async fn process_ws_message(
     };
 
     let id = rpc_req.id.to_response_id();
+    // Overlay per-frame W3C trace context (`params._meta` / `params.metadata`),
+    // borrowing connection `headers` unchanged when none is present (F-027).
+    let frame_headers = trace::overlay_frame_trace(headers, rpc_req.params.as_ref());
+    let headers = frame_headers.as_ref();
     // A notification (no `id` member) is run and sent nothing (JSON-RPC 2.0
     // §4.1, audit register R21); until 2026-10-14 it was answered with a
     // null id. A streaming method is refused rather than run, as in an HTTP
@@ -1368,9 +1398,10 @@ async fn process_ws_message(
 const UPGRADE_TRACEPARENT: &str = ":upgrade-traceparent";
 const UPGRADE_TRACESTATE: &str = ":upgrade-tracestate";
 
-/// The span one WebSocket call runs in: JSON-RPC frames, so `jsonrpc`. A
-/// frame carries no trace context, so the span is no remote child; it links
-/// to the trace the upgrade request carried, if any (`rpc_span/link.rs`).
+/// The span one WebSocket call runs in: JSON-RPC frames, so `jsonrpc`. When
+/// the frame carried per-request W3C trace context (`params._meta`), the span
+/// parents on it (subject to `InboundTracePolicy`); it always links to any
+/// trace the upgrade request carried (`rpc_span/link.rs`).
 fn ws_span(
     handler: &RequestHandler,
     rpc_req: &JsonRpcRequest,

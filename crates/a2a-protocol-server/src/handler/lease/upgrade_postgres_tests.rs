@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use a2a_protocol_types::lease::Lease;
+use a2a_protocol_extensions::lease::Lease;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{ListTasksParams, MessageSendParams};
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -136,7 +136,7 @@ async fn an_interrupted_upgrade_refuses_leased_sends_until_the_old_leases_are_dr
         .expect_err("refused while 0.16.0 leases remain");
     let error = refused.to_a2a_error();
     assert!(
-        a2a_protocol_types::acceptance::is_not_accepted(&error),
+        a2a_protocol_extensions::acceptance::is_not_accepted(&error),
         "{error:?}"
     );
     assert!(error.message.contains("drained"), "{error:?}");

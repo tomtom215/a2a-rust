@@ -81,7 +81,9 @@ async fn a_streamed_completion_is_handed_on_as_it_arrives() {
         ),
     );
     let (base, seen) = streaming_provider(piece("Checkout"), rest, released).await;
-    let model = OpenAiChatModel::new(&base, "m").unwrap();
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = TextSink::new(1, tx);
     let messages = [ChatMessage::User("how is checkout?".to_owned())];
@@ -129,6 +131,7 @@ async fn a_streamed_answer_past_the_cap_is_refused() {
     .await;
     let model = OpenAiChatModel::new(&base, "m")
         .unwrap()
+        .allow_private_urls()
         .with_max_response_bytes(100);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = TextSink::new(1, tx);
@@ -153,6 +156,7 @@ async fn a_streamed_answer_of_exactly_the_cap_is_read() {
     let (base, _seen) = streaming_provider(body, String::new(), released).await;
     let model = OpenAiChatModel::new(&base, "m")
         .unwrap()
+        .allow_private_urls()
         .with_max_response_bytes(cap);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = TextSink::new(1, tx);
@@ -184,7 +188,9 @@ async fn a_server_that_answers_whole_is_read_whole() {
         stream.write_all(response.as_bytes()).await.unwrap();
         let _ = stream.shutdown().await;
     });
-    let model = OpenAiChatModel::new(&base, "m").unwrap();
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = TextSink::new(1, tx);
     let messages = [ChatMessage::User("hi".to_owned())];
@@ -235,7 +241,10 @@ async fn closing_provider() -> String {
 /// it, failed "connection closed before message completed".
 #[tokio::test]
 async fn turn_after_turn_against_a_server_that_closes_after_streaming() {
-    let model = OpenAiChatModel::new(&closing_provider().await, "m").unwrap();
+    let model = OpenAiChatModel::new(&closing_provider().await, "m")
+        .unwrap()
+        .allow_private_urls()
+        .with_close_after_stream(true);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = TextSink::new(1, tx);
     let messages = [ChatMessage::User("hi".to_owned())];
@@ -295,7 +304,7 @@ impl ToolModel for Streams {
         Box::pin(async move {
             let turn = self.complete(request).await?;
             for word in turn.text.split_inclusive(' ') {
-                text.push(word);
+                text.send(word).await;
             }
             Ok(turn)
         })

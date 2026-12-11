@@ -27,7 +27,7 @@ use hyper::header;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use a2a_protocol_types::{JsonRpcRequest, JsonRpcResponse};
+use a2a_protocol_types::JsonRpcResponse;
 
 use crate::error::{ClientError, ClientResult};
 use crate::streaming::EventStream;
@@ -57,6 +57,7 @@ struct Inner {
     send_timeout: Duration,
     stream_connect_timeout: Duration,
     max_response_size: usize,
+    load_origin: Option<Arc<crate::origin::OriginState>>,
 }
 
 impl JsonRpcTransport {
@@ -130,6 +131,7 @@ impl JsonRpcTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                load_origin: None,
             }),
         })
     }
@@ -151,6 +153,7 @@ impl JsonRpcTransport {
                 stream_connect_timeout,
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
+                load_origin: None,
             }),
         })
     }
@@ -175,6 +178,22 @@ impl JsonRpcTransport {
         self
     }
 
+    /// Feeds observed server `endpoint-load-metrics` headers into `origin`
+    /// for load-aware EWMA P2C routing (`F-016`).
+    pub(crate) fn with_load_origin(
+        mut self,
+        origin: Option<Arc<crate::origin::OriginState>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.inner).load_origin = origin;
+        self
+    }
+
+    fn record_load(&self, headers: &hyper::HeaderMap) {
+        if let Some(origin) = &self.inner.load_origin {
+            origin.record_http_load(headers);
+        }
+    }
+
     /// Returns the endpoint URL this transport targets.
     #[must_use]
     pub fn endpoint(&self) -> &str {
@@ -184,20 +203,35 @@ impl JsonRpcTransport {
     // ── internals ─────────────────────────────────────────────────────────────
 
     /// Builds the request, with `query` appended to the endpoint URL (audit
-    /// register R67).
+    /// register R67), serializing `&params` directly without owning or cloning
+    /// the JSON value tree.
     fn build_request(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         accept_sse: bool,
         query: &[(String, String)],
     ) -> ClientResult<(serde_json::Value, hyper::Request<Full<Bytes>>)> {
-        let id = serde_json::Value::String(Uuid::new_v4().to_string());
+        #[derive(serde::Serialize)]
+        struct JsonRpcRequestRef<'a> {
+            jsonrpc: a2a_protocol_types::jsonrpc::JsonRpcVersion,
+            id: &'a str,
+            method: &'a str,
+            params: &'a serde_json::Value,
+        }
+
+        let id_str = Uuid::new_v4().to_string();
+        let rpc_req = JsonRpcRequestRef {
+            jsonrpc: a2a_protocol_types::jsonrpc::JsonRpcVersion,
+            id: &id_str,
+            method,
+            params,
+        };
+        let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
+        let id = serde_json::Value::String(id_str);
         #[cfg(feature = "tracing")]
         crate::call_span::note_request_id(&id);
-        let rpc_req = JsonRpcRequest::with_params(id.clone(), method, params);
-        let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
 
         let accept = if accept_sse {
             "text/event-stream"
@@ -232,7 +266,7 @@ impl JsonRpcTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<serde_json::Value> {
-        self.execute_request_with_query(method, params, extra_headers, &[])
+        self.execute_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
@@ -240,13 +274,13 @@ impl JsonRpcTransport {
     async fn execute_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<serde_json::Value> {
         trace_debug!(method, endpoint = %self.inner.endpoint, "sending JSON-RPC request");
 
-        let waits = super::waits_for_turn(method, &params);
+        let waits = super::waits_for_turn(method, params);
         let budget = if waits {
             self.inner.send_timeout
         } else {
@@ -273,6 +307,7 @@ impl JsonRpcTransport {
 
         let status = resp.status();
         trace_debug!(method, %status, "received response");
+        self.record_load(resp.headers());
 
         // Capture Retry-After before the response is consumed, so the retry
         // layer can honor a rate-limiter's requested delay.
@@ -339,13 +374,20 @@ impl JsonRpcTransport {
                 Ok(ok.result)
             }
             JsonRpcResponse::Error(err) => {
-                // Validate error response ID matches request ID (spec compliance).
-                if !response_id_matches(err.id.as_ref(), &request_id) {
+                // Validate error response ID matches request ID (JSON-RPC 2.0 §5).
+                // `"id": null` is allowed when the server could not detect the
+                // request id (parse error, invalid request, or pre-body
+                // refusal); a missing or non-null mismatched id indicates a
+                // cross-request response mismatch and MUST be rejected.
+                if !error_response_id_valid(err.id.as_ref(), &request_id) {
                     trace_warn!(
                         method,
                         "JSON-RPC error response id mismatch (expected {request_id}, got {:?})",
                         err.id
                     );
+                    return Err(ClientError::Transport(
+                        "JSON-RPC error response id does not match request id".into(),
+                    ));
                 }
                 trace_warn!(method, code = err.error.code, "JSON-RPC error response");
                 let a2a =
@@ -361,14 +403,14 @@ impl JsonRpcTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
-        self.execute_streaming_request_with_query(method, params, extra_headers, &[])
+        self.execute_streaming_request_with_query(method, &params, extra_headers, &[])
             .await
     }
 
     async fn execute_streaming_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<EventStream> {
@@ -394,6 +436,7 @@ impl JsonRpcTransport {
             })?;
 
         let status = resp.status();
+        self.record_load(resp.headers());
         if !status.is_success() {
             // Capture Retry-After before the body is consumed, matching the
             // unary path — a rate-limited stream start must honor the
@@ -489,6 +532,10 @@ impl JsonRpcTransport {
 }
 
 impl Transport for JsonRpcTransport {
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,
@@ -514,13 +561,43 @@ impl Transport for JsonRpcTransport {
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
+        Box::pin(async move {
+            self.execute_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
     }
 
     fn send_streaming_request_with_query<'a>(
         &'a self,
         method: &'a str,
         params: serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            self.execute_streaming_request_with_query(method, &params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn supports_borrowed_params(&self) -> bool {
+        true
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(self.execute_request_with_query(method, params, extra_headers, query))
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
@@ -580,6 +657,23 @@ fn response_id_matches(
     request_id: &serde_json::Value,
 ) -> bool {
     response_id == Some(request_id)
+}
+
+/// Returns `true` when a JSON-RPC error response `id` is valid for
+/// `request_id` per JSON-RPC 2.0 §5: either the exact request id, or `null`
+/// (which the spec permits when the server could not determine the request id).
+///
+/// `JsonRpcResponse::deserialize` rejects responses that omit the required
+/// `id` member altogether, so `None` here represents an explicit wire `"id": null`.
+/// A non-null id belonging to a different request is rejected.
+fn error_response_id_valid(
+    response_id: Option<&serde_json::Value>,
+    request_id: &serde_json::Value,
+) -> bool {
+    match response_id {
+        None | Some(serde_json::Value::Null) => true,
+        Some(id) => id == request_id,
+    }
 }
 
 /// Maps a non-SSE response body on a streaming request to the error it
@@ -1184,21 +1278,103 @@ mod tests {
         );
     }
 
-    // ── Error-response id validation (log-only branch) ───────────────────
-    //
-    // `if !response_id_matches(..)` guards a `trace_warn!` and nothing else:
-    // both arms return the same `ClientError::Protocol`, so no behavioural
-    // test can separate them and `delete !` survived the 2026-08-13 sweep.
-    // `response_id_matches` itself is well covered — the gap was that nothing
-    // checked the caller acted on its answer, the same shape as several other
-    // survivors on this branch.
-    //
-    // JSON-RPC 2.0 §5 requires the response id to equal the request id. This
-    // client deliberately does not *fail* on a mismatch — a server that
-    // scrambles ids is broken, but the error it sent is still the useful
-    // signal — so the warning is the only place the violation is recorded.
-    // Inverted, it fires on every well-formed response and stays silent on the
-    // malformed one: precisely backwards, and invisible without reading logs.
+    // ── Error-response id validation (JSON-RPC 2.0 §5) ───────────────────
+
+    #[test]
+    fn error_response_id_valid_accepts_matching_and_null_and_rejects_mismatch() {
+        let rid = serde_json::json!("req-1");
+        let other = serde_json::json!("req-2");
+        let bad_type = serde_json::json!(true);
+
+        assert!(error_response_id_valid(Some(&rid), &rid));
+        assert!(error_response_id_valid(None, &rid));
+        assert!(error_response_id_valid(
+            Some(&serde_json::Value::Null),
+            &rid
+        ));
+        assert!(!error_response_id_valid(Some(&other), &rid));
+        assert!(!error_response_id_valid(Some(&bad_type), &rid));
+    }
+
+    #[tokio::test]
+    async fn matching_error_response_id_returns_protocol_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":"__ID__","error":{"code":-32001,"message":"not found"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("protocol error");
+        assert!(
+            matches!(
+                err,
+                ClientError::Protocol(ref e)
+                    if e.code == a2a_protocol_types::error::ErrorCode::TaskNotFound
+            ),
+            "expected TaskNotFound protocol error, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn mismatched_error_response_id_is_rejected_as_transport_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":"not-the-request-id","error":{"code":-32000,"message":"boom"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("mismatched error response id must fail");
+        assert!(
+            matches!(err, ClientError::Transport(ref msg) if msg.contains("id does not match")),
+            "expected Transport id mismatch error, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn null_error_response_id_is_accepted_as_protocol_error() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("parse error");
+        assert!(
+            matches!(err, ClientError::Protocol(_)),
+            "JSON-RPC 2.0 §5 allows id: null on error responses; got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_error_response_id_is_rejected() {
+        let addr = start_server(
+            200,
+            r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"}}"#,
+        )
+        .await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let transport = JsonRpcTransport::new(&url).expect("transport");
+        let err = transport
+            .execute_request("GetTask", serde_json::json!({}), &HashMap::new())
+            .await
+            .expect_err("missing id must fail");
+        assert!(
+            matches!(err, ClientError::Serialization(_)),
+            "JSON-RPC 2.0 §5 requires id member on responses; got {err:?}"
+        );
+    }
 
     /// Installs a capturing subscriber for the duration of the returned
     /// guard and hands back the shared buffer.

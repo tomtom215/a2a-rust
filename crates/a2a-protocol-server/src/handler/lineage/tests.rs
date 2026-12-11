@@ -57,7 +57,7 @@ fn a_new_task_without_one_starts_a_job_named_by_its_context() {
 fn a_malformed_lineage_is_invalid_params() {
     let mut m = Message::user_text("m", "hi");
     m.metadata = Some(serde_json::json!({
-        a2a_protocol_types::lineage::LINEAGE_METADATA_KEY: {"root": "job", "depth": 17}
+        a2a_protocol_extensions::lineage::LINEAGE_METADATA_KEY: {"root": "job", "depth": 17}
     }));
     for continued in [None, Some(&stored(None))] {
         match of_turn(&m, continued, "ctx") {
@@ -106,7 +106,7 @@ fn a_continuation_of_a_task_with_none_recorded_takes_the_messages_or_its_context
     );
     let mut broken = stored(None);
     broken.metadata = Some(serde_json::json!({
-        a2a_protocol_types::lineage::LINEAGE_METADATA_KEY: "junk"
+        a2a_protocol_extensions::lineage::LINEAGE_METADATA_KEY: "junk"
     }));
     assert_eq!(
         of_turn(&message(None), Some(&broken), "ctx").unwrap(),

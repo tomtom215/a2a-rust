@@ -67,13 +67,20 @@ pub async fn recorders_of_many_tenants_admit_exactly_the_total(url: &str, a: Pos
     assert_eq!(a.pending().await.unwrap(), 5);
 }
 
-/// A recorder waits on the quota's lock while another transaction holds it,
-/// and records once that one ends: it does not read room another is filling.
-/// One lock for every tenant (the total is one bound).
+/// A recorder for tenant `"t"` waits on `"t"`'s per-tenant advisory lock while
+/// another transaction holds it, while a concurrent recorder for a different
+/// tenant `"other"` completes immediately without blocking (`F-005`).
 pub async fn a_recorder_waits_for_the_quotas_lock(url: &str, a: PostgresPushOutbox) {
+    // Prime the replica's pre-allocated global quota lease so subsequent writes
+    // run on the per-tenant advisory lock fast path without taking the global
+    // `a2a_push_outbox_quota` lock.
+    a.record(vec![delivery("seed", "s0", TaskState::Working)], usize::MAX)
+        .await
+        .expect("prime global lease");
+
     let holder = sqlx::PgPool::connect(url).await.unwrap();
     let mut tx = holder.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('a2a_push_outbox_quota', 0))")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('a2a_push_outbox:t', 0))")
         .execute(&mut *tx)
         .await
         .unwrap();
@@ -85,14 +92,13 @@ pub async fn a_recorder_waits_for_the_quotas_lock(url: &str, a: PostgresPushOutb
                 .await
         }
     });
-    // Until the server shows it waiting on an advisory lock: a condition, not
-    // a length of time.
+    // Until the server shows it waiting on the per-tenant advisory lock.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
              WHERE l.locktype = 'advisory' AND NOT l.granted
-               AND a.query LIKE '%a2a_push_outbox_quota%'",
+               AND a.query LIKE '%a2a_push_outbox:%'",
         )
         .fetch_one(&holder)
         .await
@@ -102,19 +108,88 @@ pub async fn a_recorder_waits_for_the_quotas_lock(url: &str, a: PostgresPushOutb
         }
         assert!(
             !recording.is_finished(),
-            "the recorder finished while another transaction held the quota's lock"
+            "the recorder finished while another transaction held tenant t's lock"
         );
         assert!(tokio::time::Instant::now() < deadline, "never waited");
         tokio::task::yield_now().await;
     }
+    // Meanwhile, a different tenant proceeds without blocking on tenant t.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        a.record(vec![delivery("other", "a", TaskState::Working)], usize::MAX),
+    )
+    .await
+    .expect("different tenant must not block on tenant t's lock")
+    .expect("other tenant recorded");
     assert!(!recording.is_finished());
     tx.commit().await.unwrap();
     recording
         .await
         .unwrap()
-        .expect("recorded once the lock was free");
-    assert_eq!(a.pending().await.unwrap(), 1);
+        .expect("recorded once tenant t's lock was free");
+    assert_eq!(a.pending().await.unwrap(), 3);
     holder.close().await;
+}
+
+/// Thirty-two tenants recording concurrently across two replicas under the
+/// default production quota scale without global-lock serialization, preserve
+/// exact per-tenant and global trigger counts, and batch multi-row inserts via
+/// `unnest` (`F-005`).
+pub async fn thirty_two_tenants_scale_concurrently_without_global_lock(
+    url: &str,
+    a: PostgresPushOutbox,
+) {
+    let b = PostgresPushOutbox::new(url).await.unwrap();
+    // Prime both replicas' global quota leases.
+    a.record(
+        vec![delivery("warm-a", "w", TaskState::Working)],
+        usize::MAX,
+    )
+    .await
+    .unwrap();
+    b.record(
+        vec![delivery("warm-b", "w", TaskState::Working)],
+        usize::MAX,
+    )
+    .await
+    .unwrap();
+
+    // Hold the global lock in a separate session: leased replicas MUST still
+    // admit 32 concurrent tenants' batches without touching the global lock!
+    let holder = sqlx::PgPool::connect(url).await.unwrap();
+    let mut tx = holder.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('a2a_push_outbox_quota', 0))")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    let results = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        futures_util::future::join_all((0..32).map(|t| {
+            let outbox = if t % 2 == 0 { &a } else { &b };
+            async move {
+                let batch: Vec<_> = (0..8)
+                    .map(|i| delivery(&format!("t{t:02}"), &format!("c{i}"), TaskState::Working))
+                    .collect();
+                outbox.record(batch, usize::MAX).await
+            }
+        })),
+    )
+    .await
+    .expect("32 leased tenants completed while global lock was held");
+
+    tx.commit().await.unwrap();
+    holder.close().await;
+
+    for r in &results {
+        assert!(r.is_ok(), "unexpected refusal: {r:?}");
+    }
+    assert_eq!(a.pending().await.unwrap(), 32 * 8 + 2);
+    assert_eq!(
+        counts_differ(&a.pool).await,
+        0,
+        "trigger counts match all 258 rows"
+    );
 }
 
 /// A row an earlier build wrote has no `bytes`: its body's length counts.

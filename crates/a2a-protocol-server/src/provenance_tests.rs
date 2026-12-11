@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::provenance::{ContentSigner, provenance_of};
+use a2a_protocol_extensions::provenance::{ContentSigner, provenance_of};
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 
 use super::*;

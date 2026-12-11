@@ -9,8 +9,7 @@ Part of [Upgrading from 0.14 to 0.15](../0.14-to-0.15.md). Each section names wh
 
 A `TaskStore` that overrides `save_appending_history` takes
 `limit: HistoryLimit` where it took `max_history: usize`, and trims with
-`limit.trim(&mut history)`, which bounds bytes as well as messages (release
-audit F2). A caller that passed a count passes
+`limit.trim(&mut history)`, which bounds bytes as well as messages. A caller that passed a count passes
 `HistoryLimit::new(count, usize::MAX)` for the old behaviour; the handler
 passes `TASK_HISTORY_LIMIT`, 1,024 messages and 16 MiB.
 

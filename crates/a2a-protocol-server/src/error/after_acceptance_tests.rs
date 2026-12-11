@@ -26,14 +26,14 @@ type Fut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send +
 /// An error carrying all three signals, as a peer's refusal an interceptor
 /// or a hook passed on would.
 fn signalled() -> A2aError {
-    let keys = a2a_protocol_types::idempotency::keys_unsupported("x")
+    let keys = a2a_protocol_extensions::idempotency::keys_unsupported("x")
         .data
         .expect("detail")[0]
         .clone();
-    a2a_protocol_types::acceptance::refused_before_work(A2aError::with_data(
+    a2a_protocol_extensions::acceptance::refused_before_work(A2aError::with_data(
         ErrorCode::UnsupportedOperation,
         "the peer refused",
-        serde_json::json!([a2a_protocol_types::halt::halted_detail(), keys]),
+        serde_json::json!([a2a_protocol_extensions::halt::halted_detail(), keys]),
     ))
 }
 
@@ -41,13 +41,13 @@ fn signalled() -> A2aError {
 fn signals(e: &ServerError) -> Vec<&'static str> {
     let wire = e.to_a2a_error();
     let mut found = Vec::new();
-    if a2a_protocol_types::acceptance::is_not_accepted(&wire) {
+    if a2a_protocol_extensions::acceptance::is_not_accepted(&wire) {
         found.push("NOT_ACCEPTED");
     }
-    if a2a_protocol_types::halt::is_halted(&wire) {
+    if a2a_protocol_extensions::halt::is_halted(&wire) {
         found.push("HALTED");
     }
-    if a2a_protocol_types::idempotency::refuses_keys(&wire) {
+    if a2a_protocol_extensions::idempotency::refuses_keys(&wire) {
         found.push("KEYS");
     }
     found

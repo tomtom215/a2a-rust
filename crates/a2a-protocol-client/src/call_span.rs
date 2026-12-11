@@ -24,9 +24,9 @@
 //!
 //! With the `otel` feature and a `tracing-opentelemetry` layer recording,
 //! the call's `traceparent` names this span — so the agent called is a child
-//! of the call, not of whatever was current — on the transports this crate
-//! builds for a binding with per-request headers (JSON-RPC, HTTP+JSON,
-//! gRPC). [`ClientConfig::with_trace_propagation`](crate::ClientConfig::with_trace_propagation)
+//! of the call, not of whatever was current — on transports that propagate
+//! per-request W3C Trace Context (JSON-RPC, HTTP+JSON, gRPC headers, and
+//! WebSocket in-band `params._meta`). [`ClientConfig::with_trace_propagation`](crate::ClientConfig::with_trace_propagation)
 //! turns that off for a client calling agents that should not learn its
 //! trace ids.
 
@@ -387,7 +387,7 @@ pub fn propagate(
     {
         let _ = call.span.set_parent(parent);
     }
-    if !(enabled && peer.carries_headers) {
+    if !(enabled && peer.carries_trace_context) {
         return;
     }
     let context = call.span.context();

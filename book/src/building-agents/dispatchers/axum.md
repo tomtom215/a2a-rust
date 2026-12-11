@@ -80,12 +80,27 @@ let app = axum::Router::new()
 
 ## Routes
 
-All 11 A2A REST methods are mapped, plus health check and agent card discovery.
-Streaming methods return SSE responses. The router delegates entirely to
-`RequestHandler` — zero business logic duplication.
+All 11 A2A REST methods are mapped, plus agent card discovery
+(`/.well-known/agent-card.json`) and health, readiness, and load probes
+(`/health`, `/ready`, and `/load` when `with_load_reporting()` is enabled —
+which also stamps `endpoint-load-metrics` onto responses). Streaming methods
+return SSE responses. The router delegates entirely to `RequestHandler` — zero
+business logic duplication.
 
-Unlike `RestDispatcher`, the router has no `/{tenant}/…` or
-`/tenants/{tenant}/…` routes: a tenant-prefixed path is a 404. Resolve
-tenants with a `TenantResolver` (for example `HeaderTenantResolver`) plus
-`require_resolved_tenant()`; with no resolver a GET or DELETE names its
-tenant in `?tenant=` and a POST in the body's `tenant` field.
+`RestRouter` honours `DispatchConfig::base_path` (nesting the same routes under
+the configured reverse-proxy prefix alongside the root) and can share `/` for
+WebSocket upgrades via `RestRouter::with_websocket` (see
+[On the HTTP port](./websocket.md#on-the-http-port)).
+
+`RestRouter` matches `RestDispatcher` on multi-tenant routing:
+
+- Canonical proto `additional_bindings`: `/{tenant}/message:send`,
+  `/{tenant}/message:stream`, `/{tenant}/tasks`, `/{tenant}/tasks/{id}`,
+  `/{tenant}/extendedAgentCard`, and push-config subroutes.
+- Explicit prefix form: `/tenants/{tenant}/…`.
+- Query and body fallback: `?tenant=` on GET/DELETE or `"tenant"` in POST
+  bodies (a path prefix wins over query and body).
+- Authoritative resolution: any configured `TenantResolver` (for example
+  `HeaderTenantResolver` or `PathSegmentTenantResolver`, reading forwarded
+  headers plus `:path`) overrides client-supplied values. Pair it with
+  `require_resolved_tenant()` to reject requests without a resolved tenant.

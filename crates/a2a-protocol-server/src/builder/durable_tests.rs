@@ -198,8 +198,9 @@ mod key_binding_tests;
 fn a_disabled_guarantee_is_not_also_listed_as_checked() {
     let pkcs8 =
         ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
-    let signer =
-        || a2a_protocol_types::provenance::ContentSigner::ed25519("k", pkcs8.as_ref()).unwrap();
+    let signer = || {
+        a2a_protocol_extensions::provenance::ContentSigner::ed25519("k", pkcs8.as_ref()).unwrap()
+    };
     let production = || {
         RequestHandlerBuilder::new(Idle)
             .without_agent_card()

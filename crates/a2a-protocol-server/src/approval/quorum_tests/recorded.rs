@@ -11,7 +11,7 @@ use super::*;
 #[cfg(feature = "audit")]
 #[tokio::test]
 async fn each_approval_toward_a_quorum_is_audited() {
-    use a2a_protocol_types::audit::kind;
+    use a2a_protocol_extensions::audit::kind;
 
     use crate::audit::{AuditLog, InMemoryAuditStore};
 
@@ -67,7 +67,7 @@ async fn each_approval_toward_a_quorum_is_audited() {
 #[cfg(feature = "audit")]
 #[tokio::test]
 async fn a_single_approval_records_no_quorum() {
-    use a2a_protocol_types::audit::kind;
+    use a2a_protocol_extensions::audit::kind;
 
     use crate::audit::{AuditLog, InMemoryAuditStore};
 

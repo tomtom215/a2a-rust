@@ -44,6 +44,15 @@ pub trait AgentExecutor: Send + Sync + 'static {
         queue: &'a dyn EventQueueWriter,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;
 
+    /// Whether a turn this executor did not finish may be re-run from its
+    /// input so graceful shutdown hands it back instead of failing it
+    /// (ADR 0054). Only return `true` when re-running is safe (idempotent
+    /// tool calls / side effects) on a handler with turn claims.
+    /// Default: `false`.
+    fn resumes_after_hand_off(&self) -> bool {
+        false
+    }
+
     /// Called by `RequestHandler::shutdown()` (bounded to 10 s) or
     /// `shutdown_with_timeout()`, which your shutdown code calls after the
     /// server has drained. `Server::serve_with_shutdown` does not call it.
@@ -59,6 +68,7 @@ pub trait AgentExecutor: Send + Sync + 'static {
 #         -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
 #     fn cancel<'a>(&'a self, _: &'a RequestContext, _: &'a dyn EventQueueWriter)
 #         -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
+#     fn resumes_after_hand_off(&self) -> bool { false }
 #     fn on_shutdown<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
 #         Box::pin(async {})
 #     }

@@ -142,7 +142,7 @@ async fn the_log_names_a_task_the_executor_left_working() {
             &ctx,
             Err((
                 a2a_protocol_types::error::A2aError::internal("x"),
-                a2a_protocol_types::failure::FailureClass::Internal,
+                a2a_protocol_extensions::failure::FailureClass::Internal,
             )),
             super::Stop::No,
         )

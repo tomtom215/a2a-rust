@@ -130,7 +130,7 @@ fn model_from_env() -> Result<OpenAiChatModel, Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "http://127.0.0.1:8080/v1".to_owned());
     let name = std::env::var("TOOL_LOOP_MODEL").unwrap_or_else(|_| "qwen3:1.7b".to_owned());
     println!("model: {name} at {base}");
-    let mut model = OpenAiChatModel::new(&base, name)?;
+    let mut model = OpenAiChatModel::new(&base, name)?.allow_private_urls();
     if let Ok(key) = std::env::var("TOOL_LOOP_API_KEY") {
         model = model.with_api_key(key);
     }

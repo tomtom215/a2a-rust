@@ -89,6 +89,10 @@ pub const OVERSIZED: &str = "oversized";
 /// dying mid-event. A reservation that two replicas settle at once is
 /// counted by each.
 pub const RESERVATION_SETTLED: &str = "reservation_settled";
+/// A push outbox row whose payload could not be decrypted or decoded was
+/// quarantined (dead-lettered) so subsequent deliveries for the same webhook
+/// are not head-of-line blocked.
+pub const DEAD_LETTERED: &str = "dead_lettered";
 /// No longer reported.
 ///
 /// It counted configs the per-event delivery budget never reached; since

@@ -41,7 +41,10 @@ pub(crate) use history::{MAX_TASK_HISTORY_BYTES, MAX_TASK_HISTORY_MESSAGES};
 pub use parked::{ParkedPage, ParkedTask};
 mod fingerprint;
 pub use fingerprint::RequestFingerprint;
-pub use records::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent};
+pub use records::{
+    ArtifactDelta, DEFAULT_IDEMPOTENCY_PENDING_LEASE, IdempotencyClaim, IdempotencyHolder,
+    RecordedEvent,
+};
 
 /// Trait for persisting and retrieving [`Task`] objects.
 ///
@@ -552,6 +555,59 @@ pub trait TaskStore: Send + Sync + 'static {
         })
     }
 
+    /// Releases `key` only if it is currently held for `task_id` (F-015).
+    ///
+    /// # What taking the default costs
+    ///
+    /// The default delegates to
+    /// [`release_idempotency_key`](TaskStore::release_idempotency_key) without
+    /// checking `task_id`. In a store that uses pending claim leases, a slow
+    /// replica whose pending lease expired and was reclaimed by another
+    /// replica would otherwise delete the new winner's live key when rolling
+    /// back its own failure. Every bundled store overrides this method, and a
+    /// wrapper forwarding to another store must forward it too.
+    ///
+    /// # Errors
+    ///
+    /// As [`release_idempotency_key`](TaskStore::release_idempotency_key).
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        let _ = task_id;
+        self.release_idempotency_key(key)
+    }
+
+    /// Marks a pending idempotency claim for `(key, task_id)` as committed
+    /// once the initial task row has been persisted (F-015).
+    ///
+    /// Returns `Ok(true)` when `(key, task_id)` still owns the claim and is
+    /// now durably committed (including when already committed for `task_id`),
+    /// or `Ok(false)` when the pending lease expired and another replica took
+    /// over or released the key — in which case the caller MUST roll back and
+    /// refuse to spawn a duplicate turn.
+    ///
+    /// # What taking the default costs
+    ///
+    /// The default returns `Ok(true)` without updating stored state, leaving
+    /// claims permanently committed at claim time; a process crash between
+    /// claiming the key and saving the initial task row then orphans the key
+    /// until its full 24-hour TTL expires. Every bundled store overrides this
+    /// method, and a wrapper forwarding to another store must forward it too.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying store update fails.
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        let _ = (key, task_id);
+        Box::pin(async { Ok(true) })
+    }
+
     /// Reads who holds `key`, without claiming it: `None` when it is free.
     ///
     /// # Why this exists
@@ -837,19 +893,13 @@ pub trait TaskStore: Send + Sync + 'static {
     /// can append without rewriting: the in-memory one extends a `Vec` in
     /// place.
     ///
-    /// The SQL stores take this default: a read and a write of the whole
-    /// document, so an append costs in proportion to the history kept, which
-    /// `limit` bounds. They do not splice the tail in the database, because a
-    /// JSON column is rewritten whole by any update: measured on PostgreSQL
-    /// 16.15 with a task holding 1.04 MB of history (91 KB stored, TOAST
-    /// compressed), appending one message with `jsonb_set` in the database
-    /// wrote 200,712 bytes of WAL and replacing the whole document 190,448,
-    /// three runs alike (audit NEW-h-designs-6, ADR 0044). A splice would save
-    /// the read and the transfer of the history, not the write, and would have
-    /// to repeat the byte trim and the write rules of `save` in SQL. That trim
-    /// counts bytes of serde's compact JSON, which a trim computed in SQL would
-    /// not agree with, and one computed in Rust needs the history it was meant
-    /// not to ship (ADR 0047).
+    /// The SQL stores (`SqliteTaskStore`, `TenantAwareSqliteTaskStore`,
+    /// `PostgresTaskStore`, and `TenantAwarePostgresTaskStore`) override this
+    /// using normalized `a2a_task_messages` / `a2a_tenant_task_messages` tables
+    /// (`F-014`), appending new rows and trimming by count and exact prefix-sum
+    /// byte length in O(1) without reading or rewriting prior history. Pre-v12
+    /// rows carrying embedded `history` in `tasks.data` remain readable and
+    /// migrate lazily on their next write.
     ///
     /// An override **must** leave the store holding exactly what the default
     /// would have left it holding, including the trim, and must fall back to

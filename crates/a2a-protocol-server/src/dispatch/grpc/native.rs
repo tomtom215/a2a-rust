@@ -110,6 +110,7 @@ fn reader_to_native_stream(
 ) -> NativeStream {
     use crate::streaming::EventQueueReader;
     let (tx, rx) = mpsc::channel(capacity);
+    let subscriber = crate::streaming::subscribers::Subscriber::new(reader.protocol_version(), tx);
     tokio::spawn(crate::rpc_span::spanning_stream(async move {
         loop {
             // Also watch for the client going away: a send is the only other
@@ -119,19 +120,24 @@ fn reader_to_native_stream(
             // Safe to drop `read()` here: it is cancel-safe (N25).
             let next = tokio::select! {
                 biased;
-                () = tx.closed() => break StreamOutcome::Abandoned,
+                () = subscriber.tx.closed() => break StreamOutcome::Abandoned,
                 next = reader.read() => next,
             };
             let (status, failed) = match next {
-                Some(Ok(event)) => match apb::StreamResponse::try_from(event.event) {
-                    Ok(item) => {
-                        if tx.send(Ok(item)).await.is_err() {
-                            break StreamOutcome::Abandoned;
-                        }
+                Some(Ok(event)) => {
+                    if !subscriber.accepts(&event.event) {
                         continue;
                     }
-                    Err(e) => (bad_response(e), None),
-                },
+                    match apb::StreamResponse::try_from(event.event) {
+                        Ok(item) => {
+                            if subscriber.tx.send(Ok(item)).await.is_err() {
+                                break StreamOutcome::Abandoned;
+                            }
+                            continue;
+                        }
+                        Err(e) => (bad_response(e), None),
+                    }
+                }
                 // The error as a unary call answers it, `streamLagged`
                 // marker included (§5.1); it was a bare internal error.
                 Some(Err(e)) => (
@@ -141,7 +147,7 @@ fn reader_to_native_stream(
                 None => break StreamOutcome::Completed,
             };
             let failed = failed.unwrap_or_else(|| A2aError::internal(status.message()));
-            let _ = tx.send(Err(status)).await;
+            let _ = subscriber.tx.send(Err(status)).await;
             break StreamOutcome::Failed(failed);
         }
     }));
@@ -158,6 +164,72 @@ pub struct A2aServiceImpl {
 }
 
 impl A2aServiceImpl {
+    /// Stamps `endpoint-load-metrics` onto `meta` when load reporting is enabled.
+    fn attach_load_metadata(&self, meta: &mut tonic::metadata::MetadataMap) {
+        if self.handler.reports_load()
+            && let Ok(val) =
+                tonic::metadata::MetadataValue::try_from(self.handler.load().header_value())
+        {
+            meta.insert(
+                tonic::metadata::MetadataKey::from_static(crate::handler::LOAD_HEADER),
+                val,
+            );
+        }
+    }
+
+    /// Attaches response metadata shared by every gRPC RPC: negotiated
+    /// `a2a-version` (`F-019`), activated `a2a-extensions` (spec §4.6), and,
+    /// when load reporting is enabled, `endpoint-load-metrics` (ADR 0046).
+    fn attach_response_metadata(
+        &self,
+        headers: &std::collections::HashMap<String, String>,
+        meta: &mut tonic::metadata::MetadataMap,
+    ) {
+        let version = crate::dispatch::protocol_version_from_headers(Some(headers));
+        meta.insert(
+            tonic::metadata::MetadataKey::from_static(crate::dispatch::A2A_VERSION_METADATA_KEY),
+            tonic::metadata::MetadataValue::from_static(version.as_str()),
+        );
+        if let Some(hval) = self
+            .handler
+            .activated_extensions_header_value(headers.get("a2a-extensions").map(String::as_str))
+            && let Ok(val) = tonic::metadata::MetadataValue::try_from(hval)
+        {
+            meta.insert(
+                tonic::metadata::MetadataKey::from_static("a2a-extensions"),
+                val,
+            );
+        }
+        self.attach_load_metadata(meta);
+    }
+
+    /// Wraps a successful gRPC payload and stamps standard response metadata.
+    fn finish_response<P>(
+        &self,
+        headers: &std::collections::HashMap<String, String>,
+        payload: P,
+    ) -> Response<P> {
+        let mut resp = Response::new(payload);
+        self.attach_response_metadata(headers, resp.metadata_mut());
+        resp
+    }
+
+    /// Stamps standard response metadata onto a gRPC error [`Status`].
+    pub(super) fn finish_status(
+        &self,
+        headers: &std::collections::HashMap<String, String>,
+        mut status: Status,
+    ) -> Status {
+        self.attach_response_metadata(headers, status.metadata_mut());
+        status
+    }
+
+    /// Stamps `endpoint-load-metrics` onto a pre-admission error [`Status`].
+    pub(super) fn stamp_load_status(&self, mut status: Status) -> Status {
+        self.attach_load_metadata(status.metadata_mut());
+        status
+    }
+
     /// Runs `call` in the method's span, its answer converted inside it.
     async fn unary<F, T, P>(
         &self,
@@ -172,8 +244,8 @@ impl A2aServiceImpl {
         self.rpc_span(method, headers)
             .run(async { to_proto(call.await?) })
             .await
-            .map(Response::new)
-            .map_err(Status::from)
+            .map(|payload| self.finish_response(headers, payload))
+            .map_err(|err| self.finish_status(headers, Status::from(err)))
     }
 
     /// The span one gRPC call runs in (ADR 0013).
@@ -239,13 +311,16 @@ impl A2aService for A2aServiceImpl {
                     .map_err(|e| Failure::Response(bad_response(e))),
             }
         };
-        let then = |out: Result<_, Failure>| match out? {
-            Err(reader) => Ok(Response::new(reader_to_native_stream(reader, capacity))),
-            Ok(payload) => {
+        let then = |out: Result<_, Failure>| match out {
+            Ok(Err(reader)) => {
+                Ok(self.finish_response(&headers, reader_to_native_stream(reader, capacity)))
+            }
+            Ok(Ok(payload)) => {
                 // Wrap single response as a one-element stream.
                 let stream = Box::pin(tokio_stream::once(Ok(payload)));
-                Ok(Response::new(stream as NativeStream))
+                Ok(self.finish_response(&headers, stream as NativeStream))
             }
+            Err(err) => Err(self.finish_status(&headers, Status::from(err))),
         };
         self.rpc_span("SendStreamingMessage", &headers)
             .run_with(call, then)
@@ -298,8 +373,10 @@ impl A2aService for A2aServiceImpl {
             .run_with(
                 self.handler.on_subscribe_to_task(params, Some(&headers)),
                 |out| {
-                    out.map(|reader| Response::new(reader_to_native_stream(reader, capacity)))
-                        .map_err(|e| server_error_to_status(&e))
+                    out.map(|reader| {
+                        self.finish_response(&headers, reader_to_native_stream(reader, capacity))
+                    })
+                    .map_err(|e| self.finish_status(&headers, server_error_to_status(&e)))
                 },
             )
             .await
@@ -323,8 +400,8 @@ impl A2aService for A2aServiceImpl {
             .run(self.handler.on_create_push_config(config, Some(&headers)))
             .await
         {
-            Ok(cfg) => Ok(Response::new(cfg.into())),
-            Err(e) => Err(server_error_to_status(&e)),
+            Ok(cfg) => Ok(self.finish_response(&headers, cfg.into())),
+            Err(e) => Err(self.finish_status(&headers, server_error_to_status(&e))),
         }
     }
 
@@ -340,8 +417,8 @@ impl A2aService for A2aServiceImpl {
             .run(self.handler.on_get_push_config(params, Some(&headers)))
             .await
         {
-            Ok(cfg) => Ok(Response::new(cfg.into())),
-            Err(e) => Err(server_error_to_status(&e)),
+            Ok(cfg) => Ok(self.finish_response(&headers, cfg.into())),
+            Err(e) => Err(self.finish_status(&headers, server_error_to_status(&e))),
         }
     }
 
@@ -360,13 +437,14 @@ impl A2aService for A2aServiceImpl {
             )
             .await
         {
-            Ok(page) => Ok(Response::new(
+            Ok(page) => Ok(self.finish_response(
+                &headers,
                 apb::ListTaskPushNotificationConfigsResponse {
                     configs: page.configs.into_iter().map(Into::into).collect(),
                     next_page_token: page.next_page_token.unwrap_or_default(),
                 },
             )),
-            Err(e) => Err(server_error_to_status(&e)),
+            Err(e) => Err(self.finish_status(&headers, server_error_to_status(&e))),
         }
     }
 
@@ -386,8 +464,8 @@ impl A2aService for A2aServiceImpl {
             .run(self.handler.on_delete_push_config(params, Some(&headers)))
             .await
         {
-            Ok(()) => Ok(Response::new(())),
-            Err(e) => Err(server_error_to_status(&e)),
+            Ok(()) => Ok(self.finish_response(&headers, ())),
+            Err(e) => Err(self.finish_status(&headers, server_error_to_status(&e))),
         }
     }
 

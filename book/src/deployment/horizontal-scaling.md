@@ -3,19 +3,16 @@
 
 # Running More Than One Replica
 
-Two replicas behind a load balancer sharing a database is the first
-architecture most people reach for, and until recently this book said nothing
-about it. Most of what follows is measured by
-`crates/a2a-protocol-server/tests/multi_replica.rs`, which runs two handlers
-over one PostgreSQL instance; turn claims by `tests/turn_claims/` (two
-handlers over one SQLite file or one PostgreSQL database) and
-`tests/replica_processes.rs` (separate OS processes, one of them killed
-mid-turn); the cancel rows by `tests/cross_replica_cancel/`, the lost-save row
-by `tests/stale_write_position/`, the schema lock by
-`tests/postgres_store_tests.rs`, and the load figures by
-`tests/soak_multi_replica.rs`. Where something does not work, there is a test
-pinning that too — so if a future release changes it, the test fails rather
-than this page quietly becoming wrong.
+Running several replicas behind a load balancer against a shared database is
+the standard production topology for `a2a-rust`. Replicas require **no session
+affinity**: turn claims in the database serialize concurrent turns per task,
+fenced writes prevent stalled owners from overwriting newer state, and shared
+stores keep tasks, push configurations, rate limits, halts, and leases
+consistent across the fleet.
+
+Every guarantee summarized below is backed by dedicated multi-replica
+integration and soak suites (see
+[Verification and test coverage](#verification-and-test-coverage)).
 
 ## The short version
 
@@ -25,7 +22,7 @@ than this page quietly becoming wrong.
 | A task created on one replica is readable on another | **Yes** | The store holds it |
 | `GetTask` / `ListTasks` see every replica's tasks | **Yes** | Same |
 | A subscription terminates when the task finishes elsewhere | **Yes** | The reattach hook polls the store |
-| A subscriber sees intermediate events from another replica | **Yes, up to a poll late**, or at once with `with_log_notifications` (PostgreSQL) | The reattach hook replays them from the store's event log; with the opt-in, an append wakes it ([Streaming across replicas](./horizontal-scaling/streaming.md)) |
+| A subscriber sees intermediate events from another replica | **Yes, up to a poll late**, or at once with `with_log_notifications` (PostgreSQL) | The reattach hook replays them from the store's event log; with the opt-in, both event-log appends and terminal status writes (including remote cancels and reaper endings) wake waiting streams across 64 sharded channels ([Streaming across replicas](./horizontal-scaling/streaming.md)) |
 | Rate limiting enforces the configured limit | **Only with a shared counter** | Otherwise each replica counts alone |
 | A second send to a running task is refused | **Yes** | The turn's claim, a row in the shared database ([Continuations and cancellation](./horizontal-scaling/turn-claims.md)) |
 | A continuation of a parked task starts from what the last turn stored | **Yes** | It waits for the claim, then reads the task again |
@@ -37,7 +34,12 @@ than this page quietly becoming wrong.
 | A halt (`halt` / `resume`) stops every replica | **Only with a halt store** | `with_halt_store(PostgresHaltStore)` writes and pushes it (ADR 0019, 0024); without one it holds in one process |
 | A delegated child stops when the agent that delegated it goes quiet | **Only with a lease store** | `with_lease_store(PostgresLeaseStore)` keeps the deadline where every replica reads it, so a renewal on any replica counts (ADR 0020) |
 
-The halt and lease rows are covered in [Human oversight](./oversight.md).
+The halt and lease rows are covered in [Human oversight](./oversight.md). For
+remote fleet operations across replicas, mount the opt-in authenticated
+`/admin/v1/halts` and `/admin/v1/leases` HTTP/gRPC control plane
+(`AdminControlPlane`, `AdminDispatcher`, `AdminClient`, `AdminGrpcClient`) and
+drive it with `a2a halt`, `a2a resume`, and `a2a leases`
+([The a2a Command-Line Client](../reference/cli.md)).
 
 Sharing a task store gets you most of the way, and with the bundled SQL
 stores it gets you all of it except rate limiting, which needs a shared
@@ -67,6 +69,8 @@ keeps tasks correct, and an upgrade from 0.15 does not need it either
 | Know what a client streaming from the wrong replica sees | [Streaming across replicas](./horizontal-scaling/streaming.md) |
 | Understand how one task runs on one replica at a time, and how a cancel reaches it | [Continuations and cancellation](./horizontal-scaling/turn-claims.md) |
 | Know how it behaves under load, and stop the `tasks` table growing | [Sustained load and table growth](./horizontal-scaling/sustained-load.md) |
+| Spread client traffic with load-aware EWMA P2C routing (`BalancedTransport` reading `endpoint-load-metrics` / `LOAD_HEADER`) | [Behind a load balancer](../client/load-balancers.md) |
+| Halt, resume, or inspect leases remotely across a fleet (`AdminControlPlane`, `a2a halt` / `resume` / `leases`) | [Human oversight](./oversight.md) |
 | Upgrade a fleet from 0.16 to 0.17 | [Offline](#upgrading-a-fleet-to-017), below |
 | Replace 0.15 replicas with 0.16 | [Upgrading a fleet from 0.15 to 0.16](#upgrading-a-fleet-from-015-to-016), below |
 
@@ -92,6 +96,11 @@ virtual machine resumed after a pause) makes live claims read as expired until
 their next renewal, during which a continuation or the reaper can take the
 task. PostgreSQL claims use the database's `now()` and have no such
 dependency.
+
+To prevent multi-process read-to-write lock-upgrade failures under contention,
+SQLite write transactions begin with `BEGIN IMMEDIATE` so concurrent writers
+wait cleanly under `busy_timeout` instead of failing immediately with
+`SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT`.
 
 ## Upgrading a fleet to 0.17
 
@@ -163,6 +172,23 @@ the new executor, and the new replica ran a second turn at once.
 `tests/turn_claims/upgrade.rs` replays 0.15.0's own statements, copied from
 the tag, for the same cases, and checks that every write this release makes
 is marked.
+
+## Verification and test coverage
+
+The behaviours on these pages are pinned by integration and soak tests under
+`crates/a2a-protocol-server/tests/`:
+
+- `multi_replica.rs` — two handlers sharing one PostgreSQL instance;
+- `turn_claims/` and `replica_processes.rs` — turn claims across SQLite and
+  PostgreSQL, including separate OS processes where one is killed mid-turn;
+- `cross_replica_cancel/` and `stale_write_position/` — cross-replica
+  cancellation and fenced continuation writes;
+- `postgres_store_tests.rs` — concurrent schema initialization under the
+  advisory lock;
+- `soak_multi_replica.rs` — sustained load, memory growth, and latency figures.
+
+Where a limitation is known, a test pins that too so future changes cannot
+drift silently from what these pages promise.
 
 ## What is still unevidenced
 

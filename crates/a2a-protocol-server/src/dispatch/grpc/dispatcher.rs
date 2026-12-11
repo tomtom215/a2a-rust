@@ -41,6 +41,7 @@ pub struct GrpcDispatcher {
     /// [`with_serve_config`](Self::with_serve_config).
     pub(super) serve: crate::serve::ServeConfig,
     agent_card_max_age: u32,
+    admin: Option<crate::dispatch::AdminControlPlane>,
     #[cfg(feature = "grpc-tls")]
     tls: Option<tonic::transport::ServerTlsConfig>,
     #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -61,6 +62,7 @@ impl GrpcDispatcher {
             max_connection_age: None,
             serve: crate::serve::ServeConfig::defaults(),
             agent_card_max_age: crate::dispatch::DEFAULT_AGENT_CARD_MAX_AGE,
+            admin: None,
             #[cfg(feature = "grpc-tls")]
             tls: None,
             #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -76,6 +78,14 @@ impl GrpcDispatcher {
     #[must_use]
     pub const fn with_agent_card_max_age(mut self, seconds: u32) -> Self {
         self.agent_card_max_age = seconds;
+        self
+    }
+
+    /// Opts into serving the authenticated admin control plane on this gRPC
+    /// listener (`a2a.admin.v1.AdminService` plus HTTP `/admin/v1/*`, `F-016`).
+    #[must_use]
+    pub fn with_admin(mut self, admin: crate::dispatch::AdminControlPlane) -> Self {
+        self.admin = Some(admin);
         self
     }
 
@@ -138,6 +148,23 @@ impl GrpcDispatcher {
         self.rustls = Some(crate::tls::Tls::new(config, &[b"h2", b"http/1.1"]));
         self.tls = None;
         self
+    }
+
+    /// [`with_rustls`](Self::with_rustls) from a PEM certificate chain (leaf
+    /// first) and private key, advertising `["h2", "http/1.1"]` ALPN so both
+    /// HTTP/2 gRPC clients and HTTP/1.1 `/.well-known/agent-card.json` fetchers
+    /// connect over TLS on the same port.
+    ///
+    /// Mirrors [`Server::with_tls_pem`](crate::serve::Server::with_tls_pem) and
+    /// `WebSocketDispatcher::with_tls_pem`.
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable or
+    /// the key does not match the leaf certificate.
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    pub fn with_tls_pem(self, cert_chain: &[u8], key: &[u8]) -> std::io::Result<Self> {
+        Ok(self.with_rustls(crate::tls::config_from_pem(cert_chain, key)?))
     }
 
     /// Sends an HTTP/2 PING every `interval` on an idle connection and closes
@@ -235,7 +262,7 @@ impl GrpcDispatcher {
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
         let mut server = tonic::transport::Server::builder()
             .concurrency_limit_per_connection(self.config.concurrency_limit)
-            .accept_http1(card.is_some());
+            .accept_http1(card.is_some() || self.admin.is_some());
         if let Some((interval, timeout)) = self.keepalive {
             server = server
                 .http2_keepalive_interval(Some(interval))
@@ -251,15 +278,24 @@ impl GrpcDispatcher {
                 std::io::Error::other(format!("gRPC TLS configuration rejected: {e}"))
             })?;
         }
-        let router = server.add_service(self.into_service());
-        Ok(match card {
-            Some(card) => router.add_service(super::well_known::WellKnownCard {
+        let mut router = server.add_service(self.into_service());
+        if let Some(card) = card {
+            router = router.add_service(super::well_known::WellKnownCard {
                 card,
                 policy: self.handler.inbound_trace_policy,
                 tls: self.serves_tls(),
-            }),
-            None => router,
-        })
+            });
+        }
+        if let Some(admin) = &self.admin {
+            router = router
+                .add_service(crate::dispatch::admin::grpc::AdminGrpcService::new(
+                    admin.clone(),
+                ))
+                .add_service(crate::dispatch::admin::grpc::AdminHttpService::new(
+                    admin.clone(),
+                ));
+        }
+        Ok(router)
     }
 }
 
@@ -296,6 +332,11 @@ impl GrpcDispatcher {
 #[cfg(feature = "grpc-tls")]
 fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[cfg(feature = "tls-rustls")]
+        let _ = a2a_protocol_net::roots::default_crypto_provider().install_default();
+        #[cfg(not(feature = "tls-rustls"))]
+        #[allow(deprecated)]
+        // rustls 0.23.48 deprecates ring::default_provider; fallback when net/tls-rustls is off
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }

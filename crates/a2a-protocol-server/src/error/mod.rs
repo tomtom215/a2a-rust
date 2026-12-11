@@ -263,7 +263,7 @@ impl ServerError {
             // The mark of a refusal before any work goes too: this error
             // may follow work.
             Self::Protocol(e) if e.is_unavailable() => {
-                let e = a2a_protocol_types::acceptance::without_mark(e);
+                let e = a2a_protocol_extensions::acceptance::without_mark(e);
                 Self::Protocol(match e.data {
                     Some(data) => A2aError::with_data(e.code, e.message, data),
                     None => A2aError::new(e.code, e.message),
@@ -279,7 +279,7 @@ impl ServerError {
     /// delay without the mark [`to_a2a_error`](Self::to_a2a_error) gives it,
     /// a halt its code and text without its detail, and an A2A error loses
     /// those details and the refusal of idempotency keys
-    /// ([`a2a_protocol_types::acceptance::without_refusal_signals`]); every
+    /// ([`a2a_protocol_extensions::acceptance::without_refusal_signals`]); every
     /// other detail stays.
     ///
     /// Applied where an error can follow acceptance: an interceptor's
@@ -288,7 +288,7 @@ impl ServerError {
     /// hook. An executor's own failure never reaches the caller as an error.
     #[must_use]
     pub(crate) fn after_acceptance(self) -> Self {
-        use a2a_protocol_types::acceptance::without_refusal_signals;
+        use a2a_protocol_extensions::acceptance::without_refusal_signals;
         match self {
             Self::Protocol(e) => Self::Protocol(without_refusal_signals(e)),
             Self::Overloaded(msg) => {
@@ -383,7 +383,7 @@ impl ServerError {
             // Every `Overloaded` is raised before the request stored or ran
             // anything (each site says why), so it is marked as such: the one
             // refusal a client may read as proof the work was not accepted.
-            Self::Overloaded(msg) => a2a_protocol_types::acceptance::refused_before_work(
+            Self::Overloaded(msg) => a2a_protocol_extensions::acceptance::refused_before_work(
                 A2aError::rate_limited(msg.clone(), OVERLOAD_RETRY_AFTER),
             ),
             // No A2A code means "stopped by an operator" either; the message
@@ -401,16 +401,16 @@ impl ServerError {
 }
 
 /// The `ErrorInfo` `reason` a halt refusal carries (ADR 0049); the same as
-/// [`a2a_protocol_types::halt::HALTED_REASON`], which a caller reads it by.
-pub const HALTED_REASON: &str = a2a_protocol_types::halt::HALTED_REASON;
+/// [`a2a_protocol_extensions::halt::HALTED_REASON`], which a caller reads it by.
+pub const HALTED_REASON: &str = a2a_protocol_extensions::halt::HALTED_REASON;
 
 /// The `ErrorInfo` `domain` of the reasons this SDK defines, where A2A
 /// defines none (ADR 0049).
-pub const A2A_RUST_ERROR_DOMAIN: &str = a2a_protocol_types::halt::A2A_RUST_ERROR_DOMAIN;
+pub const A2A_RUST_ERROR_DOMAIN: &str = a2a_protocol_extensions::halt::A2A_RUST_ERROR_DOMAIN;
 
 /// The typed detail of a halt refusal.
 fn halted_detail() -> serde_json::Value {
-    a2a_protocol_types::halt::halted_detail()
+    a2a_protocol_extensions::halt::halted_detail()
 }
 
 /// How long a caller refused by [`ServerError::Overloaded`] is asked to wait

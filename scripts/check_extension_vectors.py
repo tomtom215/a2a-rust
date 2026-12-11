@@ -21,7 +21,7 @@ import sys
 
 import jsonschema
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else "crates/a2a-protocol-types/extensions"
+ROOT = sys.argv[1] if len(sys.argv) > 1 else "crates/a2a-protocol-extensions/extensions"
 failed = 0
 for schema_path in sorted(glob.glob(f"{ROOT}/*/*schema.json")):
     vectors_path = schema_path.replace("schema.json", "vectors.json")

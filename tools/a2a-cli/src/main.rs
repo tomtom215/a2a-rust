@@ -32,6 +32,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::all, clippy::pedantic)]
 
+mod admin;
 mod cli;
 mod commands;
 mod connect;
@@ -81,6 +82,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 commands::task_subscribe(global, &url, &task_id, from.as_deref()).await
             }
         },
+        Command::Halt(args) => admin::halt(global, &args).await,
+        Command::Resume(args) => admin::resume(global, &args).await,
+        Command::Leases(args) => admin::leases(global, &args).await,
     }
 }
 
@@ -116,8 +120,8 @@ async fn main() -> ExitCode {
 /// was not honoured) and, because this is a command whose every run would
 /// otherwise carry one more line there, not the startup line a server logs.
 /// Keep it for the life of the process: dropping it flushes.
-fn telemetry() -> a2a_protocol_server::otel::Telemetry {
-    let telemetry = a2a_protocol_server::otel::Telemetry::builder()
+fn telemetry() -> a2a_protocol_telemetry::Telemetry {
+    let telemetry = a2a_protocol_telemetry::Telemetry::builder()
         .with_default_service_name(env!("CARGO_BIN_NAME"))
         .with_export_where_configured()
         .without_startup_summary()

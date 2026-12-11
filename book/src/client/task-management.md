@@ -11,7 +11,7 @@ Retrieve a task by ID:
 # use std::sync::Arc;
 # use std::time::Duration;
 # async fn doc() -> Result<(), Box<dyn std::error::Error>> {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 # let params = MessageSendParams::new(Message::user_text("m1", "hi"));
 # let (params1, params2) = (params.clone(), params.clone());
 # let client = ClientBuilder::new(url).build()?;
@@ -36,6 +36,39 @@ if let Some(history) = &task.history {
 # }
 ```
 
+## Follow a Task to Completion
+
+After a send with `return_immediately(true)` — or when picking up a task
+waiting in `input-required` or `auth-required` — use `A2aClient::follow_task`
+to track the task until it settles. It subscribes via `SubscribeToTask` when
+the agent supports streaming (automatically reopening from `last_event_id` on
+transient disconnects, configurable via `TaskFollow::with_resume`), and
+transparently falls back to `GetTask` polling every `poll_every` when the agent
+cannot stream or the task has already ended:
+
+```rust,no_run
+# use a2a_protocol_sdk::prelude::*;
+# use std::time::Duration;
+# async fn doc(client: A2aClient) -> ClientResult<()> {
+let mut follow = client
+    .follow_task("task-abc", Duration::from_secs(2))
+    .await?;
+
+while let Some(event) = follow.next().await {
+    match event? {
+        StreamResponse::StatusUpdate(ev) => {
+            println!("State: {:?}", ev.status.state);
+        }
+        StreamResponse::Task(task) => {
+            println!("Snapshot: {} ({:?})", task.id, task.status.state);
+        }
+        _ => {}
+    }
+}
+# Ok(())
+# }
+```
+
 ## List Tasks
 
 Query tasks with filtering and pagination:
@@ -45,7 +78,7 @@ Query tasks with filtering and pagination:
 # use std::sync::Arc;
 # use std::time::Duration;
 # async fn doc() -> Result<(), Box<dyn std::error::Error>> {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 # let params = MessageSendParams::new(Message::user_text("m1", "hi"));
 # let (params1, params2) = (params.clone(), params.clone());
 # let client = ClientBuilder::new(url).build()?;
@@ -103,7 +136,7 @@ Request cancellation of a running task:
 # use std::sync::Arc;
 # use std::time::Duration;
 # async fn doc() -> Result<(), Box<dyn std::error::Error>> {
-# let url = "http://agent.example.com";
+# let url = "https://agent.example.com";
 # let params = MessageSendParams::new(Message::user_text("m1", "hi"));
 # let (params1, params2) = (params.clone(), params.clone());
 # let client = ClientBuilder::new(url).build()?;
@@ -117,6 +150,29 @@ println!("Task state: {:?}", task.status.state);
 ```
 
 Cancellation is cooperative. The handler triggers the task's cancellation token, which a running `execute` should observe, and then calls `AgentExecutor::cancel`; the default records `Canceled`. Override `cancel` to release what the task holds or to stop downstream work; if the override writes no terminal state, the handler writes `Canceled` after it returns. A task already in a terminal state answers `TaskNotCancelable`.
+
+### Inspecting why a task was canceled
+
+A task can reach `TaskState::Canceled` for three distinct reasons. When the
+server records a structured cause (`a2a_protocol_extensions::cancel_cause`),
+read it off `task.status.message` with `cause_of`:
+
+```rust,no_run
+# use a2a_protocol_sdk::prelude::*;
+use a2a_protocol_sdk::extensions::cancel_cause::{CancelCause, cause_of};
+
+# fn inspect(task: &Task) {
+if task.status.state == TaskState::Canceled {
+    match task.status.message.as_ref().and_then(cause_of) {
+        Some(CancelCause::CancelRequested) => println!("Canceled by caller"),
+        Some(CancelCause::Halted) => println!("Stopped by operator halt — do not retry"),
+        Some(CancelCause::LeaseLapsed) => println!("Parent lease lapsed before completion"),
+        Some(_) => println!("Canceled for another recorded cause"),
+        None => println!("Canceled without a structured cause"),
+    }
+}
+# }
+```
 
 ### Cancellation States
 
@@ -133,5 +189,7 @@ Cancellation is cooperative. The handler triggers the task's cancellation token,
 
 ## Next Steps
 
+- **[Why a Task Failed](./failure-classes.md)** — Acting on structured failure classes
+- **[Delegating to Another Agent](./delegation.md)** — Supervising child tasks with leases, budgets, and recovery
 - **[Error Handling](./error-handling.md)** — Handling API errors
 - **[Streaming Responses](./streaming.md)** — Real-time event streams

@@ -66,9 +66,7 @@ a2a-protocol-server = "0.17"
 
 ## Feature Flags
 
-Features are defined on individual crates. The SDK umbrella forwards all of them
-except `proto`, `conformance` and `testing`; depend on those crates directly to
-enable them:
+Features are defined on individual crates and forwarded by `a2a-protocol-sdk`:
 
 | Feature | Crate(s) | Purpose |
 |---------|----------|---------|
@@ -81,9 +79,9 @@ enable them:
 | `grpc` | client, server | Protobuf-native gRPC (canonical `lf.a2a.v1.A2AService`) via tonic |
 | `grpc-tls` | client, server | gRPC over TLS. Client: tonic's rustls connector with the bundled Mozilla roots, or a pinned CA / client certificate. Server: TLS on its own gRPC listener via `GrpcDispatcher::with_tls` (server certificate and key, optional client CA for mutual TLS); the listener then speaks TLS only. Implies `grpc` |
 | `proto` | types | Canonical protobuf message types + JSON⇄proto conversion layer (enabled transitively by `grpc`) |
-| `audit` | types, server | Tamper-evident audit trail: hash-chained, checkpoint-signed records of every call, run, task event and cancel request, per tenant (ADR 0015) |
+| `audit` | server | Tamper-evident audit trail: hash-chained, checkpoint-signed records of every call, run, task event and cancel request, per tenant (ADR 0015; record types live in `a2a-protocol-extensions`) |
 | `otel` | client, server | On by default. Server: `OtelMetrics` and the spans' OpenTelemetry bridge. Client: each call's `traceparent` names the call's own span. The OpenTelemetry API only |
-| `otlp` | server | `Telemetry`, OTLP export of traces, metrics and logs over gRPC or HTTP/protobuf, with a Langfuse preset; on by default in the SDK only |
+| `otlp` | server | `Telemetry`, OTLP export of traces, metrics and logs over gRPC or HTTP/protobuf, with a Langfuse preset (backed by `a2a-protocol-telemetry`; opt-in) |
 | `otlp-json` | server | OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`); off by default everywhere (implies `otlp`) |
 | `otel-prometheus` | server | `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` for a Prometheus that scrapes; off by default everywhere (implies `otlp`) |
 | `axum` | server | Axum framework integration |

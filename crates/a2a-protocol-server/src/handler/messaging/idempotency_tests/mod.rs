@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY;
 
 use super::*;
 
@@ -332,7 +332,7 @@ async fn a_key_is_refused_when_the_store_cannot_honour_it() {
         .expect_err("a keyed send must be refused by a store that cannot dedupe");
     assert!(
         matches!(err, ServerError::Protocol(ref e)
-            if a2a_protocol_types::idempotency::refuses_keys(e) && e.message.contains("cannot honour")),
+            if a2a_protocol_extensions::idempotency::refuses_keys(e) && e.message.contains("cannot honour")),
         "unhelpful error: {err}"
     );
     assert_eq!(
@@ -394,9 +394,11 @@ async fn an_operators_own_declaration_is_left_alone() {
     use a2a_protocol_types::extensions::AgentExtension;
     let mut c = card();
     c.capabilities.extensions = Some(vec![
-        AgentExtension::new(a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI.to_owned())
-            .with_description("operator wording".to_owned())
-            .with_required(true),
+        AgentExtension::new(
+            a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI.to_owned(),
+        )
+        .with_description("operator wording".to_owned())
+        .with_required(true),
     ]);
 
     let handler = RequestHandlerBuilder::new(CountingExecutor(Arc::new(AtomicUsize::new(0))))
@@ -414,7 +416,7 @@ async fn an_operators_own_declaration_is_left_alone() {
         .unwrap();
     assert_eq!(
         exts.iter()
-            .filter(|e| e.uri == a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+            .filter(|e| e.uri == a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
             .count(),
         1,
         "the entry must not be duplicated"

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use a2a_protocol_sdk::types::budget::Budget;
+use a2a_protocol_sdk::extensions::budget::Budget;
 use a2a_protocol_sdk::types::message::Message;
 use a2a_protocol_sdk::types::task::TaskState;
 

@@ -64,19 +64,21 @@ A summary: the `pub use` lines of `prelude` in `src/lib.rs` are the complete lis
 ## Features
 
 Each feature forwards to the constituent crates named; `tls-rustls`,
-`tracing`, `otel`, `otlp` and `webhook` are the defaults. The SDK takes those
+`tracing`, `otel` and `webhook` are the defaults (`otlp` is opt-in so minimal
+SDK builds do not link tonic and the OTLP exporters). The SDK takes those
 crates without their own defaults, so `default-features = false` here removes
-all five.
+all four.
 
 | Feature | Default | Forwards to |
 |---------|---------|-------------|
 | `tls-rustls` | Yes | `a2a-protocol-client`, `a2a-protocol-server` |
-| `signing` | No | `a2a-protocol-types`, `a2a-protocol-client`, `a2a-protocol-server` |
+| `signing` | No | `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-client`, `a2a-protocol-server` |
+| `proto` | No | `a2a-protocol-types` |
 | `tracing` | Yes | `a2a-protocol-client`, `a2a-protocol-server` |
 | `grpc` | No | `a2a-protocol-client`, `a2a-protocol-server` |
 | `grpc-tls` | No | `a2a-protocol-client`, `a2a-protocol-server` (and turns on `grpc`, `tls-rustls`) |
 | `otel` | Yes | `a2a-protocol-server`, `a2a-protocol-client` |
-| `otlp` | Yes | `a2a-protocol-server` (implies `otel`) |
+| `otlp` | No | `a2a-protocol-server` (implies `otel`) |
 | `otlp-json` | No | `a2a-protocol-server` (implies `otlp`) |
 | `otel-prometheus` | No | `a2a-protocol-server` (implies `otlp`) |
 | `websocket` | No | `a2a-protocol-client`, `a2a-protocol-server` |
@@ -87,11 +89,10 @@ all five.
 | `skills` | No | `a2a-protocol-server` (implies `tool-loop`) |
 | `auth-jwt` | No | `a2a-protocol-server` |
 | `encryption` | No | `a2a-protocol-server` |
-| `audit` | No | `a2a-protocol-types`, `a2a-protocol-server` |
+| `audit` | No | `a2a-protocol-extensions`, `a2a-protocol-server` |
 | `webhook` | Yes | `a2a-protocol-client` |
-
-The server's `conformance` feature, the client's `testing` feature and the
-types crate's `proto` feature are not forwarded; depend on those crates directly to enable them.
+| `testing` | No | `a2a-protocol-client` |
+| `conformance` | No | `a2a-protocol-server` |
 
 ## When to Use
 

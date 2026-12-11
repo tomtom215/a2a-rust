@@ -129,7 +129,7 @@ impl CombinedDispatcher {
         let segment = path.strip_prefix('/').unwrap_or("/");
         let ours = matches!(
             segment,
-            ".well-known" | "tasks" | "extendedAgentCard" | "health" | "ready"
+            ".well-known" | "tasks" | "extendedAgentCard" | "health" | "ready" | "admin"
         );
         if ours || segment.contains(['/', ':', '?', '#']) {
             return Err(ServerError::InvalidParams(format!(
@@ -146,6 +146,14 @@ impl CombinedDispatcher {
     pub fn with_cors(mut self, cors: CorsConfig) -> Self {
         self.jsonrpc = self.jsonrpc.with_cors(cors.clone());
         self.rest = self.rest.with_cors(cors);
+        self
+    }
+
+    /// Opts into serving the authenticated admin control plane
+    /// (`/admin/v1/halts`, `/admin/v1/leases`) on this listener (`F-016`).
+    #[must_use]
+    pub fn with_admin(mut self, admin: super::AdminControlPlane) -> Self {
+        self.rest = self.rest.with_admin(admin);
         self
     }
 

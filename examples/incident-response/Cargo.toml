@@ -2,21 +2,22 @@
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 [package]
-name        = "incident-response"
-version     = "0.0.0"
-description = "Three-agent incident-response team: multi-turn triage with input-required, agent-to-agent delegation over A2A, deterministic tool agents, streaming progress, and cancellation — runs fully local"
-publish     = false
+name         = "incident-response"
+version      = "0.0.0"
+description  = "Three-agent incident-response team: multi-turn triage with input-required, agent-to-agent delegation over A2A, deterministic tool agents, streaming progress, and cancellation — runs fully local"
+publish      = false
+edition      = "2024"
+rust-version = "1.94"
+license      = "Apache-2.0"
 
-edition.workspace    = true
-rust-version.workspace = true
-license.workspace    = true
+# Standalone: kept outside the root workspace so `genai`'s
+# `serde_json/preserve_order` feature does not unify into workspace builds.
+[workspace]
 
 [features]
 ## Everything Act 5 can demonstrate without an external service, so the
-## documented `cargo run -p incident-response` exercises the whole example
-## rather than a subset. A narrowed build still reports honestly — every
-## capability compiled out prints `[NOT BUILT]` with the feature it needs
-## instead of disappearing from the report.
+## documented `cargo run --manifest-path examples/incident-response/Cargo.toml`
+## exercises the whole example rather than a subset.
 default = ["sqlite", "postgres", "signing", "otel", "auth-jwt", "tls-rustls"]
 ## SQLite-backed task store, plain and tenant-partitioned (Act 5).
 sqlite = ["a2a-protocol-server/sqlite"]
@@ -25,7 +26,7 @@ sqlite = ["a2a-protocol-server/sqlite"]
 ## example cannot start for itself.
 postgres = ["a2a-protocol-server/postgres"]
 ## Agent-card signing (Act 5: sign, verify, detect tampering).
-signing = ["a2a-protocol-types/signing", "dep:ring"]
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "dep:ring"]
 ## JWT bearer auth validated against a JWKS the example serves (Act 5).
 auth-jwt = ["a2a-protocol-server/auth-jwt", "dep:ring", "dep:base64"]
 ## HTTPS push delivery with a caller-supplied rustls trust store (Act 5).
@@ -37,36 +38,26 @@ tls-rustls = [
 otel = ["a2a-protocol-server/otlp", "dep:opentelemetry", "dep:opentelemetry_sdk"]
 
 [dependencies]
-a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
-a2a-protocol-client = { path = "../../crates/a2a-protocol-client", features = ["websocket", "grpc"] }
+a2a-protocol-types      = { path = "../../crates/a2a-protocol-types" }
+a2a-protocol-extensions = { path = "../../crates/a2a-protocol-extensions" }
+a2a-protocol-client     = { path = "../../crates/a2a-protocol-client", features = ["websocket", "grpc"] }
 # All four bindings are hard dependencies, not features: this example asserts
 # a complete method x binding matrix, and behind a feature flag the default
 # build would quietly shrink the matrix and still report it full.
-# `otlp`: the SDK's `Telemetry`, which exports each
-# signal an OTLP endpoint is configured for (`OTEL_EXPORTER_OTLP_ENDPOINT` or
-# the signal's own `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`).
-a2a-protocol-server = { path = "../../crates/a2a-protocol-server", features = ["websocket", "grpc", "otlp"] }
-a2a-example-harness = { path = "../harness" }
+a2a-protocol-server     = { path = "../../crates/a2a-protocol-server", features = ["websocket", "grpc", "otlp"] }
+a2a-example-harness     = { path = "../harness" }
 
-serde_json     = { workspace = true }
-tokio          = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
-hyper          = { workspace = true }
-hyper-util     = { workspace = true, features = ["server", "server-auto"] }
-http-body-util = { workspace = true }
+serde_json     = { version = ">=1.0.157, <2" }
+tokio          = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
+hyper          = { version = ">=1.4, <2", features = ["client", "server", "http1", "http2"] }
+hyper-util     = { version = ">=0.1.6, <0.2", features = ["client", "client-legacy", "http1", "http2", "tokio", "server", "server-auto"] }
+http-body-util = { version = ">=0.1, <0.2" }
 bytes          = "1"
-uuid           = { workspace = true }
+uuid           = { version = ">=1.8, <2", features = ["v4"] }
 
-# Act 5 only. `ring` generates the throwaway P-256 key the signing check signs
-# with; the OpenTelemetry crates let the check read its own exported datapoint
-# back instead of trusting that a no-op provider recorded something.
-# `experimental_metrics_custom_reader` is what makes `ManualReader` public — it
-# is requested here rather than relied on from the server's feature set, so this
-# example does not depend on another crate's choices to compile.
+# Act 5 only.
 ring              = { version = "0.17", optional = true }
 base64            = { version = "0.23", optional = true }
-# HTTPS push: `rcgen` mints the throwaway certificate, `tokio-rustls` runs
-# the TLS webhook sink, and `rustls` builds the trust store the sender is
-# handed. All four are already in the workspace lockfile via the server.
 rustls            = { version = "0.23", optional = true, default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pki-types  = { version = "1", optional = true }
 tokio-rustls      = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }

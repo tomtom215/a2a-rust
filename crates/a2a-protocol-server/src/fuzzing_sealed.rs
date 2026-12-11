@@ -116,7 +116,7 @@ pub use audit::{AuditFixture, audit_digest_matches, audit_fixture, audit_reveal}
 mod audit {
     use std::sync::{Arc, OnceLock};
 
-    use a2a_protocol_types::audit::{Actor, AuditRecord, digest_value};
+    use a2a_protocol_extensions::audit::{Actor, AuditRecord, digest_value};
 
     use super::{block_on, ring};
     use crate::audit::{AuditLog, AuditPrivacy, AuditStore, InMemoryAuditStore, SubjectKey};

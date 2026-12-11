@@ -8,7 +8,7 @@
 //! runs on the one connection of its transaction: none asks the pool for a
 //! second (A2).
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::postgres::PgPool;

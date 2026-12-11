@@ -36,17 +36,20 @@ pub trait TaskStore: Send + Sync + 'static {
 
     /// Returns the total number of tasks. Default returns 0.
     fn count<'a>(&'a self)
-        -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>>;
+        -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        Box::pin(async { Ok(0) })
+    }
 
-    // Further provided methods have defaults; see the API docs: idempotency
-    // keys, delta saves, `isolates_tenants`, `get_with_position`, `database`,
-    // an event log for stream resumption, and
+    // Further provided methods have defaults; see the API docs and the
+    // capability summary below: durability, readiness health, fenced
+    // idempotency keys, parked-task listing, delta saves, `isolates_tenants`,
+    // `get_with_position`, `database`, an event log for stream resumption, and
     // `save_appending_history(task, messages, limit: HistoryLimit)`. A store
     // that overrides the last one trims with `limit.trim(&mut history)`, which
     // bounds the history by messages and by bytes.
 }
-# // The signatures above are the real trait's, and they are all it requires:
-# // this impl of it defines exactly these methods.
+# // The signatures above are the real trait's, and the five without defaults
+# // (`save`, `get`, `list`, `insert_if_absent`, `delete`) are all it requires.
 # struct Probe;
 # impl a2a_protocol_sdk::server::store::TaskStore for Probe {
 #     fn save<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
@@ -54,9 +57,42 @@ pub trait TaskStore: Send + Sync + 'static {
 #     fn list<'a>(&'a self, _: &'a ListTasksParams) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> { Box::pin(async { Ok(TaskListResponse::new(vec![])) }) }
 #     fn insert_if_absent<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> { Box::pin(async { Ok(true) }) }
 #     fn delete<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
-#     fn count<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> { Box::pin(async { Ok(0) }) }
 # }
 ```
+
+### Production-profile and wrapper capabilities
+
+The five methods above are enough to compile, but `Profile::Production`,
+`Profile::DurableProduction`, and `Profile::RegulatedData` check additional
+provided methods — and any wrapper store that delegates to an inner `TaskStore`
+must forward them:
+
+- **Durability (`durability`, `is_process_local`)** — Defaults to
+  `Durability::Unknown`, which `Profile::Production` and
+  `Profile::DurableProduction` reject. A durable store returns
+  `Durability::Persistent`.
+- **Readiness (`health`, `health_verified`)** — `health()` defaults to calling
+  `count()` (which defaults to `Ok(0)` without touching the backend), so
+  `health_verified()` defaults to `false`. Override `health()` with a cheap
+  write-capable check and return `true` from `health_verified()`, or production
+  profiles reject the store.
+- **Fenced idempotency (`supports_idempotency`, `binds_request_content`,
+  `claim_idempotency_key_for`, `commit_idempotency_key`,
+  `release_idempotency_key_for`)** — Production profiles require stores that
+  honour idempotency keys to also bind request content (`binds_request_content`
+  returns `true`) so reusing one key and message ID for a different body is
+  refused. Fenced `Pending -> Committed` claims (`commit_idempotency_key` and
+  `release_idempotency_key_for`) prevent a crash before the initial task write
+  from orphaning the key until its TTL expires.
+- **Halt support (`parked_tasks`, `lists_parked_tasks`)** — Required by
+  `Profile::Production` so a fleet halt can reach and end tasks parked in
+  `input-required` or `auth-required`.
+- **Encryption at rest (`seals_content`)** — Returns `true` when the store
+  seals task content before persistence (as `EncryptedTaskStore` does); checked
+  by `Profile::RegulatedData`.
+- **Metrics adoption (`adopt_metrics`)** — Called by
+  `RequestHandlerBuilder::build` so store-level retries and event-log warnings
+  report through the handler's `Metrics`.
 
 ## What a store error answers
 

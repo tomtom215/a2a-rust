@@ -39,7 +39,7 @@ default = ["tracing", "otel", "tls-rustls"]
 ## message and artifact the server serves (ADR 0027). The server never signs
 ## the card it serves: sign it with `sign_card_es256` before handing it to
 ## `RequestHandlerBuilder`, as `examples/incident-response` does.
-signing = ["a2a-protocol-types/signing"]
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
 tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
@@ -91,10 +91,9 @@ otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry", "dep:bumpal
 ## `a2a-protocol-sdk` turns it on.
 otlp = [
     "otel",
+    "dep:a2a-protocol-telemetry",
     "dep:opentelemetry_sdk", "dep:opentelemetry-otlp",
-    "dep:opentelemetry-http", "dep:opentelemetry-appender-tracing", "dep:tracing-subscriber", "dep:async-trait",
     "dep:tonic",
-    "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types",
     "dep:anyhow", "dep:rand", "dep:rustls-webpki", "dep:ring",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` in the
@@ -104,14 +103,14 @@ otlp = [
 ## it adds `opentelemetry-prometheus` and `prometheus` to the lockfile (their
 ## other dependencies are in the graph already), and a listener most processes
 ## do not want.
-otel-prometheus = ["otlp", "dep:opentelemetry-prometheus", "dep:prometheus"]
+otel-prometheus = ["otlp", "a2a-protocol-telemetry/prometheus"]
 ## OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`,
 ## `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`), for a collector or proxy that
 ## takes only JSON. Off by default, here and in `a2a-protocol-sdk`:
 ## `opentelemetry-otlp`'s `http-json` feature also makes JSON the protocol
 ## of any exporter in the process built without one, and Cargo would impose
 ## that on an application's own exporters.
-otlp-json = ["otlp", "opentelemetry-otlp/http-json"]
+otlp-json = ["otlp", "a2a-protocol-telemetry/otlp-json"]
 ## A harness that grades an `AgentExecutor` against the protocol invariants
 ## that hold for any agent — terminal states, legal transitions, cooperative
 ## cancellation, parking. Intended as a dev-dependency: the TCK grades
@@ -148,22 +147,24 @@ encryption = ["dep:ring", "dep:zeroize"]
 ## ES256/Ed25519-signed checkpoints, legal holds and a six-month retention
 ## floor. `RequestHandlerBuilder::with_audit` switches it on. Stores: in
 ## memory, and on SQLite or PostgreSQL with those features.
-audit = ["a2a-protocol-types/audit"]
+audit = ["a2a-protocol-extensions/audit"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 # The proxy rules (every build), and with `tls-rustls` or `otlp` the proxy
 # connector and the root store: one implementation shared with the client
 # crate (until 0.16.0 each held a copy). The connector is generic over its
 # resolver, so this crate's pinning resolver stays this crate's.
 a2a-protocol-net        = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
+a2a-protocol-telemetry  = { version = "0.17.0", path = "../a2a-protocol-telemetry", optional = true }
 serde           = { workspace = true }
 # `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006,
 # "Equivalent mutants"). Attribute-only, zero transitive dependencies, MIT,
 # published by the cargo-mutants author; a regular dependency because
 # cargo-mutants builds the library outside `cfg(test)`.
 mutants         = { version = ">=0.0.4, <0.1" }
-serde_json     = { workspace = true }
+serde_json     = { workspace = true, features = ["raw_value"] }
 # The field path of a request that does not deserialize, for the
 # google.rpc.BadRequest detail §11.6 asks for. MIT OR Apache-2.0, by the
 # serde_json author; its own dependencies (itoa, serde_core) are already in
@@ -232,11 +233,7 @@ opentelemetry     = { version = "0.33", optional = true }
 # the id sent downstream names a span the exporter has (ADR 0013). 0.34 is the
 # release built on opentelemetry 0.33 (`opentelemetry = "^0.33.0"`, crates.io).
 tracing-opentelemetry = { version = ">=0.34, <0.35", optional = true, default-features = false }
-# `experimental_metrics_custom_reader` exposes `ManualReader` + the `MetricReader`
-# trait for the unit tests in `src/otel/mod.rs` that verify instrument emission
-# end-to-end. The feature only *adds* API surface — it does not change runtime
-# behaviour — so its "experimental" status only matters to the test code.
-opentelemetry_sdk = { version = "0.33", optional = true, features = ["metrics", "trace", "logs", "experimental_metrics_custom_reader"] }
+opentelemetry_sdk = { version = "0.33", optional = true, features = ["metrics", "trace", "logs"] }
 # `http-proto` without a bundled HTTP client: `Telemetry` supplies its own
 # (hyper + rustls, `otel/telemetry/http.rs`), because `deny.toml` keeps
 # reqwest out of this crate's graph. `tls-ring` + `tls-webpki-roots` give the
@@ -249,20 +246,7 @@ opentelemetry_sdk = { version = "0.33", optional = true, features = ["metrics", 
 # TLS compiled in, tonic refuses every `https://` channel it was not given a
 # TLS config for, which broke a dependent dialling TLS through a connector of
 # its own (the SLIMRPC binding's SLIM client, 2026-10-23).
-opentelemetry-otlp = { version = "0.33", optional = true, default-features = false, features = ["grpc-tonic", "http-proto", "gzip-http", "gzip-tonic", "metrics", "trace", "logs"] }
-opentelemetry-http = { version = "0.33", optional = true, default-features = false }
-# `otel-prometheus`: the reader that keeps the Prometheus registry current, and
-# the registry and text encoder it fills. `prometheus` without its default
-# `protobuf` feature: the text format needs none.
-opentelemetry-prometheus = { version = "0.33", optional = true }
-prometheus = { version = "0.14", optional = true, default-features = false }
-opentelemetry-appender-tracing = { version = "0.33", optional = true, default-features = false }
-# Not the workspace's `>=0.3.18`: this is a dependency of the published crate,
-# and 0.3.18-0.3.19 carry RUSTSEC-2025-0055 (`check_advisory_floors.py`).
-# `fmt` is the stderr layer `Telemetry::install_subscriber` adds; without the `ansi`
-# feature it writes no colour codes and pulls no crate the registry did not.
-tracing-subscriber = { version = ">=0.3.20, <0.4", optional = true, default-features = false, features = ["registry", "std", "fmt"] }
-async-trait = { version = ">=0.1.80, <0.2", optional = true }
+opentelemetry-otlp = { version = "0.33", optional = true, default-features = false, features = ["grpc-tonic", "metrics"] }
 # `net::proxy` (every build); the crate hyper re-exports its types from.
 http = { version = ">=1.1, <2" }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
@@ -273,7 +257,6 @@ axum = { version = "0.8", optional = true, default-features = false, features = 
 # names the advisory and the path). Each is switched on only by the features that
 # bring the crate in, and adds no crate to any build.
 h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
-anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
 ctutils = { version = ">=0.4.4, <0.5", default-features = false, optional = true }  # RUSTSEC-2026-0385
 event-listener = { version = ">=5.4.2, <6", default-features = false, optional = true }  # RUSTSEC-2026-0221
 libsqlite3-sys = { version = ">=0.39", default-features = false, optional = true }  # RUSTSEC-2026-0459
@@ -284,7 +267,8 @@ url = { version = ">=2.5.9, <3", default-features = false, optional = true }  # 
 [build-dependencies]
 tonic-prost-build   = { workspace = true, optional = true }
 protoc-bin-vendored = { workspace = true, optional = true }
-# Floors (see the block above `[build-dependencies]`): build scripts only.
+# Floors (see the block above `[build-dependencies]`): build/proc-macro graph only.
+anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
 hashbrown = { version = ">=0.15.1, <0.16", default-features = false, optional = true }  # RUSTSEC-2024-0402
 pulldown-cmark = { version = ">=0.13.6, <0.14", default-features = false, optional = true }  # RUSTSEC-2026-0414, RUSTSEC-2026-0433
 rustix = { version = ">=1.1.6, <2", default-features = false, optional = true }  # RUSTSEC-2026-0486

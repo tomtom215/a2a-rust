@@ -44,11 +44,12 @@ env:
   RUSTFLAGS: "-D warnings"
   RUSTDOCFLAGS: "-D warnings"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # No debuginfo in CI test builds: the 9-combination test matrix shares one
-  # target dir per runner, and full debuginfo pushed linker memory/disk far
-  # enough that `ld` died with SIGBUS on the MSRV leg after rig-core joined
-  # the workspace. Tests don't need debuginfo to pass or to report failures.
+  # No debuginfo or incremental artifacts in CI test builds: the 16-leg matrix
+  # shares one target dir per runner, and full debuginfo / incremental caches
+  # pushed linker memory/disk far enough that `ld` died with SIGBUS on the MSRV
+  # leg after rig-core joined the workspace.
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 
 jobs:
   # ── Static checks ────────────────────────────────────────────────────────
@@ -75,7 +76,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The lint jobs (this one's rustfmt, `clippy`, `features`) run the toolchain
+      # The lint and packaging jobs (this one's rustfmt, `clippy`, `features`,
+      # `doc`, `semver`, `package`, `slimrpc-binding`) run the toolchain
       # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
       # verdict is its version's, and `scripts/preflight.sh` refuses to run under
       # another, so a session and CI judge with one rustfmt and one clippy (FND-06,
@@ -750,7 +752,7 @@ jobs:
       - name: Install cargo-hack
         run: cargo install cargo-hack --locked --version 0.6.46
       - name: Clippy (each feature of every published crate)
-        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
+        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-extensions -p a2a-protocol-net -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
 
   # ── Tests ────────────────────────────────────────────────────────────────
   test:
@@ -825,6 +827,19 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
         run: scripts/ci/leg.sh tracing cargo nextest run --profile ci --workspace --features tracing
+      # Dedicated websocket/grpc legs: --all-features also compiles these,
+      # but a feature-specific regression (missing gate, dep drift) only
+      # surfaces when the feature is built in isolation. Placed right after
+      # `default`/`signing`/`tracing` so their shared workspace test binaries
+      # stay warm without redundant relinking.
+      - name: Test (websocket feature)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
+      - name: Test (grpc feature)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (tls-rustls feature)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
@@ -853,17 +868,6 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
         run: scripts/ci/leg.sh skills cargo nextest run --profile ci -p a2a-protocol-server --features skills
-      # Dedicated websocket/grpc legs: --all-features also compiles these,
-      # but a feature-specific regression (missing gate, dep drift) only
-      # surfaces when the feature is built in isolation.
-      - name: Test (websocket feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
-      - name: Test (grpc feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
       - name: Test (auth-jwt feature)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         shell: bash
@@ -880,6 +884,14 @@ jobs:
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         shell: bash
         run: scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features
+      # Standalone example outside the root workspace (M2.3): runs its own
+      # 13 unit/wiring tests (including R-016 closing test A27) on all three
+      # platforms and MSRV 1.94 using its locked manifest while sharing
+      # `$CARGO_TARGET_DIR` via `leg.sh`.
+      - name: Test (deploy-agent, standalone)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ci/leg.sh deploy-agent cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
       - name: Doctests (default features)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace
@@ -889,6 +901,20 @@ jobs:
       - name: Doctests (no default features)
         if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --no-default-features
+      # Per-crate doctests without workspace feature unification: a workspace-wide
+      # run unifies `a2a-protocol-server/signing` on through dev-dependencies and
+      # `book-tests`, hiding doctests that fail for standalone crates.io consumers.
+      - name: Doctests (per-crate default and no-default-features)
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for crate in a2a-protocol-types a2a-protocol-extensions a2a-protocol-net \
+                       a2a-protocol-telemetry a2a-protocol-client \
+                       a2a-protocol-server a2a-protocol-sdk; do
+            cargo test --doc -p "$crate"
+            cargo test --doc -p "$crate" --no-default-features
+          done
       # Every leg left its own report, of this commit, recording every test its
       # command selects, none failed (scripts/ci/check_leg_reports.py, which
       # reads the legs from this job). A failed leg already fails the job;
@@ -1117,9 +1143,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Rustdoc warnings under `RUSTDOCFLAGS=-D warnings` are version-dependent
+      # lint verdicts, so build docs with the pinned lint toolchain (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build docs (zero warnings)
         run: cargo doc --workspace --no-deps
@@ -1140,7 +1172,8 @@ jobs:
       - name: Build docs per crate, in each crate's own default features
         run: |
           set -euo pipefail
-          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client \
+          for crate in a2a-protocol-types a2a-protocol-extensions a2a-protocol-net \
+                       a2a-protocol-telemetry a2a-protocol-client \
                        a2a-protocol-server a2a-protocol-sdk; do
             echo "::group::cargo doc -p $crate --no-deps"
             cargo doc -p "$crate" --no-deps
@@ -1215,9 +1248,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Blocking API-lint gate: `cargo-semver-checks` parses rustdoc JSON from
+      # this toolchain under `RUSTFLAGS=-D warnings` / `RUSTDOCFLAGS=-D warnings`,
+      # so pin it to `.github/ci-stable.txt` (see `static-checks`).
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check semver (types, client, server, sdk; all features)
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
@@ -1238,9 +1278,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Match release.yml's `package` and `publish-dry-run` jobs: validate `.crate`
+      # archives with the same pinned cargo/rustc version that builds the release.
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # `--locked`: the archives resolve what Cargo.lock approves, or the job
       # fails. Then the check release.yml runs on the archives it attests, and
@@ -1251,7 +1297,7 @@ jobs:
       # archives this step just built.
       - name: Package all publishable crates
         run: |
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
           (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
           python3 scripts/release_publish.py check --version "$version" --artifacts "${CARGO_TARGET_DIR:-target}/package" \
@@ -1544,7 +1590,7 @@ jobs:
       # Ctrl+C for a human to poke at; without it the job would hit its
       # timeout after a successful run, which is a red job for a green result.
       - name: incident-response — narrative demo, then every method over every binding
-        run: cargo run -p incident-response --release
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release
         env:
           INCIDENT_EXIT_WHEN_DONE: "1"
       # Act 5 again, on its own. The demo step above already runs it, so this
@@ -1555,7 +1601,7 @@ jobs:
       # that they can fail would rest on the demo step, whose proof is already
       # spoken for by the method x binding matrix.
       - name: incident-response — production hardening checks
-        run: cargo run -p incident-response --release -- harden
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release -- harden
         env:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
           # Turns a `[NOT RUN]` into exit 4. Without it, a Postgres service that
@@ -1575,7 +1621,7 @@ jobs:
       # complete", never "the model works" or "four languages round-tripped" —
       # a distinction that only holds because the runs assert it out loud.
       - name: genai-agent — every method over every binding
-        run: cargo run -p genai-a2a-agent --release
+        run: cargo run --manifest-path examples/genai-agent/Cargo.toml --release
       - name: rig-agent — every method over every binding
         run: cargo run -p rig-a2a-agent --release
 

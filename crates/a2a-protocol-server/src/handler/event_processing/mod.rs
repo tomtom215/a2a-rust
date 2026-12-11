@@ -13,6 +13,7 @@ mod background;
 pub use background::deliver_push_bg;
 pub mod end_status;
 pub mod ending;
+pub mod reducer;
 pub use background::PushLanes;
 #[cfg(test)]
 mod stale_reads;

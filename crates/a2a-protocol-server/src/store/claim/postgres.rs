@@ -6,6 +6,8 @@
 //! [`TurnClaimStore`] in PostgreSQL, in the task store's own database: the
 //! fence in each task write reads this table.
 
+#[path = "postgres_reap.rs"]
+pub mod reap;
 #[path = "postgres_release.rs"]
 mod release;
 
@@ -15,7 +17,14 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::PgPool;
 
 use super::postgres_steering as steering;
-use super::{Fut, Handed, HeldClaim, PendingSteering, TurnClaimStore};
+use super::{ClaimedAbandoned, Fut, Handed, HeldClaim, PendingSteering, TurnClaimStore};
+#[cfg(test)]
+pub(super) use reap::ABANDONED_TENANT_SQL;
+pub use reap::{
+    ADD_HAND_OFF_PLAIN_SQL, ADD_HAND_OFF_TENANT_SQL, ADD_HEARTBEAT_MANAGED_SQL,
+    CREATE_EXPIRES_INDEX_SQL, CREATE_HAND_OFF_PLAIN_INDEX_SQL, CREATE_HAND_OFF_TENANT_INDEX_SQL,
+    CREATE_HEARTBEATS_TABLE_SQL, MIGRATION_13_SQL,
+};
 
 /// The table's DDL as a literal, so the migration can join it to the index.
 macro_rules! create_table {
@@ -50,51 +59,6 @@ pub const MIGRATION_SQL: &str = concat!(create_table!(), ";", create_owner_index
 /// Inserts, or takes over an expired claim, unless a write from an earlier
 /// release holds the task (`upgrade`). `now()` is the database's clock.
 const CLAIM_SQL: &str = "SELECT a2a_claim_turn($1, $2, $3, $4, $5)";
-
-/// Tasks left `submitted` or `working` with no live claim, in each table,
-/// except a turn handed back to its caller less than the hand-off window
-/// (`$3` milliseconds) ago, which waits for its caller, not the reaper (ADR 0054).
-/// The database's clock decides both the claim's expiry and the quiet time.
-const ABANDONED_PLAIN_SQL: &str = "SELECT '' AS scope, t.id FROM tasks t
-    WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
-      AND t.updated_at < now() - $1 * interval '1 millisecond'
-      AND NOT EXISTS (SELECT 1 FROM a2a_task_claims c
-                      WHERE c.scope = '' AND c.task_id = t.id AND c.expires_at > now())
-      AND NOT COALESCE(t.data->'status'->'message'->'metadata'->'a2a-rust.com/hand-off' = 'true'::jsonb
-                       AND t.updated_at > now() - $3 * interval '1 millisecond', FALSE)
-    ORDER BY t.updated_at LIMIT $2";
-
-pub(super) const ABANDONED_TENANT_SQL: &str = "SELECT t.tenant_id, t.id FROM tenant_tasks t
-    WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
-      AND t.updated_at < now() - $1 * interval '1 millisecond'
-      AND NOT EXISTS (SELECT 1 FROM a2a_task_claims c
-                      WHERE c.scope = t.tenant_id AND c.task_id = t.id AND c.expires_at > now())
-      AND NOT COALESCE(t.data->'status'->'message'->'metadata'->'a2a-rust.com/hand-off' = 'true'::jsonb
-                       AND t.updated_at > now() - $3 * interval '1 millisecond', FALSE)
-    ORDER BY t.updated_at LIMIT $2";
-
-/// Finished tasks whose claim is still there and expired for at least `$1`
-/// milliseconds, in each table: a turn whose replica stopped before it
-/// released the claim (see `TurnClaimStore::ended_unreleased`). The claim row
-/// is the evidence, so this starts from the claims and not from the tasks.
-const ENDED_UNRELEASED_PLAIN_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_task_claims c
-    JOIN tasks t ON c.scope = '' AND t.id = c.task_id
-    WHERE t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
-                      'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')
-      AND c.expires_at < now() - $1 * interval '1 millisecond'
-    ORDER BY c.expires_at LIMIT $2";
-
-const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_task_claims c
-    JOIN tenant_tasks t ON t.tenant_id = c.scope AND t.id = c.task_id
-    WHERE t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
-                      'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')
-      AND c.expires_at < now() - $1 * interval '1 millisecond'
-    ORDER BY c.expires_at LIMIT $2";
-
-const RENEW_SQL: &str = "UPDATE a2a_task_claims
-    SET expires_at = now() + $2 * interval '1 millisecond'
-    WHERE owner = $1 AND token = ANY($3)
-    RETURNING token, cancel_requested";
 
 /// Connections kept for renewals and the sweep: one statement a second per
 /// replica needs no more.
@@ -165,6 +129,9 @@ impl PostgresTurnClaims {
             &[
                 CREATE_TABLE_SQL,
                 CREATE_OWNER_INDEX_SQL,
+                CREATE_HEARTBEATS_TABLE_SQL,
+                ADD_HEARTBEAT_MANAGED_SQL,
+                CREATE_EXPIRES_INDEX_SQL,
                 check,
                 record,
                 claim,
@@ -323,8 +290,11 @@ impl TurnClaimStore for PostgresTurnClaims {
         ttl: Duration,
     ) -> Fut<'a, Vec<HeldClaim>> {
         Box::pin(async move {
+            if tokens.is_empty() {
+                return Ok(Vec::new());
+            }
             let rows: Vec<(String, bool)> = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query_as(RENEW_SQL)
+                sqlx::query_as(reap::RENEW_SQL)
                     .bind(owner)
                     .bind(millis(ttl))
                     .bind(tokens)
@@ -343,35 +313,19 @@ impl TurnClaimStore for PostgresTurnClaims {
     }
 
     fn request_cancel<'a>(&'a self, scope: &'a str, task_id: &'a str) -> Fut<'a, bool> {
-        Box::pin(async move {
-            let done = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(
-                    "UPDATE a2a_task_claims SET cancel_requested = TRUE
-                 WHERE scope = $1 AND task_id = $2 AND expires_at >= now()",
-                )
-                .bind(scope)
-                .bind(task_id)
-                .execute(&self.pool)
-            })
-            .await
-            .map_err(|e| failed("cancel", &e))?;
-            Ok(done.rows_affected() > 0)
-        })
+        Box::pin(reap::request_cancel(self, scope, task_id))
     }
 
     fn sweep(&self, older_than: Duration) -> Fut<'_, u64> {
         Box::pin(async move {
-            let done = crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(
-                    "DELETE FROM a2a_task_claims
-                 WHERE expires_at < now() - $1 * interval '1 millisecond'",
-                )
-                .bind(millis(older_than))
-                .execute(self.renewal_pool())
+            let older_ms = millis(older_than);
+            let mut swept = reap::sweep_claims(self, older_ms).await?;
+            let _ = crate::store::pg_retry::retry(&*self.metrics, || {
+                sqlx::query(reap::SWEEP_HEARTBEATS_SQL)
+                    .bind(older_ms)
+                    .execute(self.renewal_pool())
             })
-            .await
-            .map_err(|e| failed("sweep", &e))?;
-            let mut swept = done.rows_affected();
+            .await;
             if self.steering_ready.initialized() {
                 swept += steering::sweep(self.renewal_pool(), &*self.metrics).await?;
             }
@@ -426,8 +380,8 @@ impl TurnClaimStore for PostgresTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => ENDED_UNRELEASED_PLAIN_SQL,
-                super::ClaimedTasks::Tenant => ENDED_UNRELEASED_TENANT_SQL,
+                super::ClaimedTasks::Plain => reap::ENDED_UNRELEASED_PLAIN_SQL,
+                super::ClaimedTasks::Tenant => reap::ENDED_UNRELEASED_TENANT_SQL,
             };
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
             crate::store::pg_retry::retry(&*self.metrics, || {
@@ -456,8 +410,8 @@ impl TurnClaimStore for PostgresTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => ABANDONED_PLAIN_SQL,
-                super::ClaimedTasks::Tenant => ABANDONED_TENANT_SQL,
+                super::ClaimedTasks::Plain => reap::ABANDONED_PLAIN_SQL,
+                super::ClaimedTasks::Tenant => reap::ABANDONED_TENANT_SQL,
             };
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
             crate::store::pg_retry::retry(&*self.metrics, || {
@@ -470,5 +424,25 @@ impl TurnClaimStore for PostgresTurnClaims {
             .await
             .map_err(|e| failed("abandoned", &e))
         })
+    }
+
+    fn take_abandoned_batch<'a>(
+        &'a self,
+        owner: &'a str,
+        ttl: Duration,
+        quiet: Duration,
+        hand_off_window: Duration,
+        exclude_task_ids: &'a [String],
+        limit: usize,
+    ) -> Fut<'a, Vec<ClaimedAbandoned>> {
+        Box::pin(reap::take_abandoned_batch(
+            self,
+            owner,
+            ttl,
+            quiet,
+            hand_off_window,
+            exclude_task_ids,
+            limit,
+        ))
     }
 }

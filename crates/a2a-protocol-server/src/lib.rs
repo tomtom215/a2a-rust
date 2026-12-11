@@ -212,8 +212,9 @@ pub use call_context::{
 #[cfg(feature = "axum")]
 pub use dispatch::axum_adapter::{A2aRouter, RestRouter};
 pub use dispatch::{
-    A2A_VERSION_METADATA_KEY, CombinedDispatcher, CorsConfig, DispatchConfig, JsonRpcDispatcher,
-    RestDispatcher, validate_version_metadata,
+    A2A_VERSION_METADATA_KEY, AdminControlPlane, AdminDispatcher, CombinedDispatcher, CorsConfig,
+    DispatchConfig, JsonRpcDispatcher, RestDispatcher, negotiate_version_metadata,
+    validate_version_metadata,
 };
 #[cfg(feature = "grpc")]
 pub use dispatch::{GrpcConfig, GrpcDispatcher};
@@ -221,7 +222,7 @@ pub use dispatch::{GrpcConfig, GrpcDispatcher};
 pub use dispatch::{WebSocketDispatcher, WebSocketUpgrades};
 pub use error::{A2A_RUST_ERROR_DOMAIN, HALTED_REASON, ServerError, ServerResult};
 pub use executor::AgentExecutor;
-pub use executor_helpers::{ArtifactChunk, EventEmitter, boxed_future};
+pub use executor_helpers::{ArtifactChunk, AuthWaitOutcome, EventEmitter, boxed_future};
 pub use handler::{
     HaltReport, HaltScope, HandlerLimits, InFlightReport, InboundTracePolicy, LOAD_HEADER,
     LoadReport, RequestHandler, SendMessageResult, ShutdownReport, TerminalConfirmation,
@@ -237,8 +238,9 @@ pub use push::{
 #[cfg(feature = "postgres")]
 pub use rate_limit::PostgresRateLimitCounter;
 pub use rate_limit::{
-    ForwardedHeader, InvalidTrustedProxy, RateLimitConfig, RateLimitCounter, RateLimitInterceptor,
-    TrustedProxy,
+    ForwardedHeader, InMemoryQuotaBackend, InvalidTrustedProxy, QuotaBackend, QuotaDecision,
+    QuotaGuard, QuotaPermit, RateLimitConfig, RateLimitCounter, RateLimitFailureMode,
+    RateLimitInterceptor, TrustedProxy,
 };
 pub use request_context::RequestContext;
 pub use rpc_span::{BindingSpan, CustomBinding, StreamEnd, StreamOutcome};
@@ -271,7 +273,7 @@ pub use push::{PostgresPushConfigStore, TenantAwarePostgresPushConfigStore};
 pub use store::{PgMigration, PgMigrationRunner, PostgresTaskStore, TenantAwarePostgresTaskStore};
 pub use streaming::{
     EventQueueManager, EventQueueReader, EventQueueWriter, InMemoryQueueReader,
-    InMemoryQueueWriter, StreamEvent,
+    InMemoryQueueWriter, StreamEvent, Subscriber,
 };
 pub use tenant_config::{PerTenantConfig, TenantLimits};
 pub use tenant_resolver::{

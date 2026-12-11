@@ -406,20 +406,7 @@ impl GrpcTransport {
             None => endpoint,
         };
         let endpoint = Self::apply_tls(endpoint, &endpoint_str, &config)?;
-        let channel = Self::dial(&endpoint, &endpoint_str, &config)
-            .await
-            .map_err(|e| {
-                if tls_by_policy {
-                    ClientError::Transport(format!(
-                        "gRPC connect failed: {e} (`{raw}` was dialled with TLS by \
-                         {:?}; if this peer speaks plaintext, set \
-                         GrpcBareAddressScheme::Http)",
-                        config.bare_address_scheme
-                    ))
-                } else {
-                    ClientError::Transport(format!("gRPC connect failed: {e}"))
-                }
-            })?;
+        let channel = Self::dial(&endpoint, &endpoint_str, &raw, tls_by_policy, &config).await?;
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -610,7 +597,7 @@ impl GrpcTransport {
             ),
             status,
         );
-        if a2a_protocol_types::halt::is_halted(&halted) {
+        if a2a_protocol_extensions::halt::is_halted(&halted) {
             return ClientError::Protocol(halted);
         }
         if let Some(refused) = marked_refusal(status) {
@@ -629,6 +616,25 @@ impl GrpcTransport {
             )
     }
 
+    /// Formats a `tonic` connect error, adding a bare-address TLS hint when the
+    /// policy chose `https://` implicitly.
+    fn format_connect_error(
+        err: &tonic::transport::Error,
+        raw: &str,
+        tls_by_policy: bool,
+        bare_address_scheme: GrpcBareAddressScheme,
+    ) -> ClientError {
+        if tls_by_policy {
+            ClientError::Transport(format!(
+                "gRPC connect failed: {err} (`{raw}` was dialled with TLS by \
+                 {bare_address_scheme:?}; if this peer speaks plaintext, set \
+                 GrpcBareAddressScheme::Http)"
+            ))
+        } else {
+            ClientError::Transport(format!("gRPC connect failed: {err}"))
+        }
+    }
+
     /// Connects `endpoint`: straight, or through the proxy `HTTPS_PROXY` /
     /// `HTTP_PROXY` names for it, as a `CONNECT` tunnel with tonic's TLS and
     /// HTTP/2 inside (`crate::proxy::grpc_tunnel`). The connection to the
@@ -636,18 +642,33 @@ impl GrpcTransport {
     async fn dial(
         endpoint: &tonic::transport::Endpoint,
         endpoint_str: &str,
+        raw: &str,
+        tls_by_policy: bool,
         config: &GrpcTransportConfig,
-    ) -> Result<tonic::transport::Channel, tonic::transport::Error> {
+    ) -> ClientResult<tonic::transport::Channel> {
         #[cfg(feature = "tls-rustls")]
         if let Ok(dst) = endpoint_str.parse::<hyper::Uri>() {
             let tcp = super::connector::http_connector(config.connect_timeout);
-            if let Some(tunnel) = crate::proxy::grpc_tunnel(&dst, tcp) {
-                return endpoint.connect_with_connector(tunnel).await;
+            match crate::proxy::grpc_tunnel(&dst, tcp) {
+                Ok(Some(tunnel)) => {
+                    return endpoint.connect_with_connector(tunnel).await.map_err(|e| {
+                        Self::format_connect_error(
+                            &e,
+                            raw,
+                            tls_by_policy,
+                            config.bare_address_scheme,
+                        )
+                    });
+                }
+                Ok(None) => {}
+                Err(msg) => return Err(ClientError::Transport(msg)),
             }
         }
         #[cfg(not(feature = "tls-rustls"))]
-        let _ = (endpoint_str, config);
-        endpoint.connect().await
+        let _ = endpoint_str;
+        endpoint.connect().await.map_err(|e| {
+            Self::format_connect_error(&e, raw, tls_by_policy, config.bare_address_scheme)
+        })
     }
 
     fn status_to_error(status: &tonic::Status) -> ClientError {
@@ -997,6 +1018,11 @@ impl Transport for GrpcTransport {
         Some(&self.inner.endpoint)
     }
 
+    /// Propagates per-request W3C trace context as gRPC metadata.
+    fn propagates_trace_context(&self) -> bool {
+        true
+    }
+
     fn send_request<'a>(
         &'a self,
         method: &'a str,
@@ -1083,7 +1109,7 @@ async fn grpc_stream_reader_task<S>(
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 /// A `RESOURCE_EXHAUSTED` (`429`) or `UNAVAILABLE` (`503`) that carries this
-/// SDK's mark of a refusal before any work ([`a2a_protocol_types::acceptance`]):
+/// SDK's mark of a refusal before any work ([`a2a_protocol_extensions::acceptance`]):
 /// the same HTTP-equivalent status an unmarked one gets, so a caller matching
 /// on it is unaffected, with the mark in `body` as the HTTP+JSON binding
 /// carries it (an AIP-193 error), where `proves_not_accepted` reads it; `None`
@@ -1097,7 +1123,7 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
         ),
         status,
     );
-    if !a2a_protocol_types::acceptance::is_not_accepted(&err) {
+    if !a2a_protocol_extensions::acceptance::is_not_accepted(&err) {
         return None;
     }
     let delay = status
@@ -1112,7 +1138,7 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
     let body = serde_json::json!({ "error": {
         "code": code,
         "message": status.message(),
-        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
     } });
     Some(ClientError::UnexpectedStatus {
         status: code,

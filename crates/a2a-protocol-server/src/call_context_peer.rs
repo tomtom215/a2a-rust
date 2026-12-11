@@ -34,3 +34,23 @@ pub const PEER_CERTIFICATE_KEY: &str = ":peer-certificate";
 /// extension; see the [module docs](crate::call_context).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PeerCertificate(pub std::sync::Arc<[u8]>);
+
+impl crate::call_context::CallContext {
+    /// Sets the address of the connection the call arrived on (the
+    /// [`PEER_ADDR_KEY`] entry of the headers map).
+    #[must_use]
+    pub fn with_peer_addr(self, addr: SocketAddr) -> Self {
+        self.with_http_header(PEER_ADDR_KEY, addr.to_string())
+    }
+
+    /// Sets the certificate the client presented (the [`PEER_CERTIFICATE_KEY`]
+    /// entry of the headers map), DER-encoded.
+    #[must_use]
+    pub fn with_peer_certificate(self, der: &[u8]) -> Self {
+        use base64::Engine as _;
+        self.with_http_header(
+            PEER_CERTIFICATE_KEY,
+            base64::engine::general_purpose::STANDARD.encode(der),
+        )
+    }
+}

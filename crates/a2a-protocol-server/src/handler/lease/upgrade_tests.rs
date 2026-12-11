@@ -183,7 +183,7 @@ async fn leased_send(h: &RequestHandler) -> Result<(), crate::error::ServerError
         a2a_protocol_types::message::MessageRole::User,
         vec![a2a_protocol_types::message::Part::text("work")],
     );
-    a2a_protocol_types::lease::Lease::new(super::MIN_LEASE_TTL * 30).attach(&mut message);
+    a2a_protocol_extensions::lease::Lease::new(super::MIN_LEASE_TTL * 30).attach(&mut message);
     let headers = std::collections::HashMap::from([(
         "authorization".to_owned(),
         "Bearer t-alice".to_owned(),
@@ -211,7 +211,7 @@ async fn a_strict_handler_refuses_a_grant_it_cannot_check_against_the_drain() {
             .expect_err("refused when the drain cannot be checked");
         let error = refused.to_a2a_error();
         assert!(
-            a2a_protocol_types::acceptance::is_not_accepted(&error),
+            a2a_protocol_extensions::acceptance::is_not_accepted(&error),
             "{error:?}"
         );
         assert!(

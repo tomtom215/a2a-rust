@@ -137,22 +137,27 @@ async fn client_running(
     client_of(addr)
 }
 
-/// An address that accepts a connection and never answers it, so a call to
-/// it ends only when the caller gives up.
-async fn silent_peer() -> std::net::SocketAddr {
+/// An address that accepts a connection and never answers it, notifying
+/// `accepted` on each accepted connection so the caller can wait a known
+/// duration strictly after the RPC has started (`InFlight::open`) before
+/// dropping it.
+async fn silent_peer() -> (std::net::SocketAddr, Arc<tokio::sync::Notify>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
+    let accepted = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&accepted);
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
+            notify.notify_one();
             tokio::spawn(async move {
                 let _held = socket;
                 std::future::pending::<()>().await;
             });
         }
     });
-    addr
+    (addr, accepted)
 }
 
 fn send() -> MessageSendParams {
@@ -239,6 +244,21 @@ async fn a_streaming_call_is_measured_until_its_stream_is_dropped() {
     );
 }
 
+async fn cancel_after_accept<F, T>(call: F, accepted: &tokio::sync::Notify, wait: Duration)
+where
+    F: std::future::Future<Output = T> + Send,
+    T: std::fmt::Debug,
+{
+    tokio::pin!(call);
+    tokio::select! {
+        res = &mut call => panic!("the peer never answers: {res:?}"),
+        () = async {
+            accepted.notified().await;
+            tokio::time::sleep(wait).await;
+        } => {}
+    }
+}
+
 /// A call the caller gives up on — its future dropped by a timeout or a
 /// `select!` — is recorded, as `cancelled` and with the time it ran, as the
 /// server records a call whose peer went away. Unary and streaming alike: a
@@ -252,14 +272,15 @@ async fn a_call_the_caller_drops_is_recorded_as_cancelled() {
     // is half the wait: it still fails for a duration that is zero, or
     // measured from the wrong clock.
     const FLOOR: Duration = Duration::from_millis(30);
-    let addr = silent_peer().await;
+    let (addr, accepted) = silent_peer().await;
     let (client, reader, _provider, port) = client_of(addr);
     let port = port.to_string();
 
-    let sent = tokio::time::timeout(WAITED, client.send_message(send())).await;
-    assert!(sent.is_err(), "the peer never answers");
-    let streamed = tokio::time::timeout(WAITED, client.stream_message(send())).await;
-    assert!(streamed.is_err(), "the peer never answers");
+    // Wait for `silent_peer` to accept each TCP connection before starting
+    // `sleep(WAITED)`, so `WAITED` always runs strictly after `InFlight::open`
+    // regardless of scheduler preemption.
+    cancel_after_accept(client.send_message(send()), &accepted, WAITED).await;
+    cancel_after_accept(client.stream_message(send()), &accepted, WAITED).await;
 
     let seen = points(&reader);
     let want = |method: &str| {

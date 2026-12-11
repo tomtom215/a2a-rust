@@ -111,7 +111,7 @@ async fn a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe()
 /// the wait between them; its meters are the lost send's.
 #[tokio::test(start_paused = true)]
 async fn a_continuation_sent_again_gets_no_new_time_or_grant() {
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let parent = BudgetHandle::start(
         &Budget::new()
             .with_time(Duration::from_secs(60))

@@ -15,7 +15,10 @@ a2a-rust follows [Semantic Versioning](https://semver.org/):
   behaviour ([STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
   §2)
 
-The five published crates (`a2a-protocol-types`, `-net`, `-server`, `-client` and `-sdk`) share one version number and are released together; `a2a-protocol-discovery` shares it unpublished.
+The seven publishable lockstep crates (`a2a-protocol-types`, `-extensions`,
+`-net`, `-telemetry`, `-server`, `-client`, and `-sdk`) share one version number
+and are released together; `a2a-protocol-discovery` and `tools/a2a-cli` share
+the version unpublished.
 
 ## Release Process
 
@@ -46,8 +49,12 @@ The [release workflow](https://github.com/tomtom215/a2a-rust/blob/main/.github/w
    `tools/a2a-cli`'s versions, CHANGELOG.md, CITATION.cff, SECURITY.md and the
    provenance manifest
 2. Runs CI (tests on Linux, macOS and Windows, clippy, fmt, doc, and an MSRV
-   1.94 check) and a security audit (cargo-deny)
-3. Packages all crates with SLSA build provenance and a CycloneDX SBOM
+   1.94 check), a security audit (cargo-deny), and the `ci-evidence` job, which
+   verifies that `ci.yml` concluded `success` for the exact tagged commit and
+   produces `ci-evidence.json`
+3. Generates and verifies the release evidence manifest (`release-evidence.json`,
+   running the repository's static gates against the tagged commit), packages
+   all publishable crates with SLSA build provenance and a CycloneDX SBOM
    attestation per crate, and checks each `.crate` was built from the tagged
    commit in a clean tree
 4. Runs the A2A conformance suite (ACTS) on the tagged commit over JSON-RPC,
@@ -59,25 +66,38 @@ The [release workflow](https://github.com/tomtom215/a2a-rust/blob/main/.github/w
 5. Runs a publish dry run (`cargo package --workspace`) to verify the packages
    are publishable
 6. Creates a GitHub release with notes extracted from CHANGELOG.md and the
-   `.crate`, checksum and SBOM files attached. GitHub refuses a release body
-   over 125,000 characters, so a section longer than 120,000 is released as its
-   Known Limitations, Breaking Changes, Deprecated and Security sections plus a
-   link to the whole section at the tag (0.15.0's section is about 289,000)
+   `.crate`, checksum, SBOM, `release-evidence.json`, and `ci-evidence.json`
+   files attached. GitHub refuses a release body over 125,000 characters, so a
+   section longer than 120,000 is released as its Known Limitations, Breaking
+   Changes, Deprecated and Security sections plus a link to the whole section
+   at the tag (0.15.0's section is about 289,000)
 7. Publishes crates to crates.io in dependency order (behind a manually
    approved `crates-io` environment; it authenticates with crates.io Trusted
-   Publishing, falling back to the environment secret)
+   Publishing, falling back to the environment secret) and builds and pushes
+   the signed `deploy-agent` container image to GHCR
+   (`deploy-agent-image`, tagged with the exact release version, carrying
+   BuildKit SBOM/provenance and a verified Sigstore SLSA attestation; on by
+   default unless `PUBLISH_DEPLOY_AGENT_IMAGE=false`), alongside opt-in
+   multi-target CLI release binaries when `PUBLISH_CLI_BINARIES=true`
 
 ### Publish Order
 
 ```text
-a2a-protocol-types → a2a-protocol-net → a2a-protocol-server → a2a-protocol-client → a2a-protocol-sdk
+a2a-protocol-types → a2a-protocol-extensions ┐
+                                             ├→ a2a-protocol-server → a2a-protocol-client → a2a-protocol-sdk
+a2a-protocol-net   → a2a-protocol-telemetry  ┘
 ```
 
-Topological order over **all** dependency edges: net precedes server and
-client, which depend on it; server precedes client because the client has a
-versioned dev-dependency on the server, which the published manifest names as
-a crates.io version. `a2a-protocol-net` is first published with 0.17.0, by the
-maintainer, before the release workflow publishes the rest (RELEASING.md).
+Topological order over **all** dependency edges: `a2a-protocol-types` and
+`a2a-protocol-net` have no workspace dependencies; `a2a-protocol-extensions`
+depends on `a2a-protocol-types`, and `a2a-protocol-telemetry` depends on
+`a2a-protocol-net`. All four precede `a2a-protocol-server`, which depends on
+them; `a2a-protocol-server` precedes `a2a-protocol-client` because the client
+has a versioned dev-dependency on the server (named as a crates.io version in
+the published manifest); and `a2a-protocol-sdk` sits at the top. Newly created
+crates (`a2a-protocol-net`, `a2a-protocol-extensions`, and
+`a2a-protocol-telemetry`) require a first-time manual publish by the maintainer
+before crates.io Trusted Publishing can be configured for them (`RELEASING.md`).
 
 The SLIMRPC binding (`bindings/a2a-protocol-slimrpc`) is versioned
 independently and is not part of the tagged release; `release.yml` does not
@@ -85,31 +105,84 @@ touch it.
 
 ## v0.17.0 (2026-12-05)
 
-A minor release with breaking changes, none of them in the Rust API that
-`cargo-semver-checks` reads: what the deployment profiles refuse, what a server
-or a client answers, and the data. Read
-[Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md) before you deploy
-it. [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
-has every item in full. What the release is about:
+A minor release (prepared on `main`, awaiting its signed tag) carrying breaking
+Rust API, default-feature, fail-closed security, wire-conformance, and
+persistence changes alongside major scalability and fleet control-plane
+upgrades. Read [Upgrading from 0.16 to 0.17](./upgrading/0.16-to-0.17.md)
+before you build or deploy against it.
+[CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
+carries the detailed release record. What the release is about:
 
-- **Upgrade offline.** Durable writers of 0.16 and 0.17 must not share a
-  database, on SQLite or PostgreSQL; [Operations](../deployment/operations.md#upgrade-from-016-to-017)
-  has the procedure and what a rollback can do, and the
-  [Support Matrix](./support-matrix.md) what is supported at which schema.
-- **The strict profiles ask stores to declare what they rely on**: durability,
-  fenced lease grants, the claim reaper, parked tasks, idempotency keys bound
-  to the request, a push-outbox quota.
-- **An idempotency key claimed by 0.17 answers only the request that claimed
-  it**; a key 0.16 wrote, with no fingerprint, is answered by message id as
-  before. The push outbox is bounded per tenant and in total, refusing what
-  does not fit.
-- **With persistent task, turn-claim and push-outbox stores, a task's ending
-  is logged once and owed to each webhook under one delivery id** across a
-  writer stopped at each step the recovery tests cover, a store outage and
-  shutdown. Delivery is at least once: deduplicate on `A2A-Delivery-Id`. A turn
-  releases only its own lease.
-- **The client resends fewer sends**: not after an unmarked `429` or `503`.
-- **`a2a-protocol-net`** is published for the first time.
+- **Crate decomposition and leaner SDK defaults.** Extracted three publishable
+  crates: `a2a-protocol-net` (shared outbound HTTP proxy rules, proxy connector,
+  and TLS root store), `a2a-protocol-extensions` (13 optional control-plane
+  extension modules plus `TaskFailureExt` moved out of `a2a-protocol-types`,
+  alongside new `admin` DTOs and the moved `audit` feature), and
+  `a2a-protocol-telemetry` (standalone OTLP traces, metrics, and logs exporter
+  with zero dependency on `a2a-protocol-server`). Removed `otlp` from
+  `a2a-protocol-sdk`'s default features so lean builds do not pull tonic/OTLP
+  exporters, and moved heavy standalone examples (`deploy-agent`, `genai-agent`,
+  `incident-response`) outside the root workspace.
+- **Fail-closed security defaults & client ergonomics.** `ProxyConnector` fails
+  closed on unsupported proxy schemes (`allow_direct_on_unsupported_proxy()`
+  opts out); `HttpPushSender::with_tls_config` defaults `https_only = true`
+  (`allow_http()` opts out); `RequestHandlerBuilder` refuses private/loopback
+  file reference URLs by default (`allow_private_file_urls()` opts out);
+  `OpenAiChatModel` applies SSRF DNS-pinning guards (`allow_private_urls()`
+  opts out) and reuses pooled connections by default
+  (`with_close_after_stream(true)` opts into `Connection: close`); and the
+  client refuses non-loopback plaintext credentials by default
+  (`ClientBuilder::allow_plaintext_credentials()` opts out). Added
+  `ClientBuilder::connect(url)` for card-discovered client setup.
+- **A2A v1.0.1 conformance & wire hardening.** Axum `A2aRouter` / `RestRouter`
+  mounts canonical `/{tenant}/...` and `/tenants/{tenant}/...` routes and
+  propagates `:path` for `PathSegmentTenantResolver`; the REST client adds
+  `SubscribeMethod` (default `PostWithGetFallback` for `POST` → `GET` on HTTP
+  `405`); gRPC propagates `a2a-extensions` and `endpoint-load-metrics` metadata
+  and adds `GrpcDispatcher::with_tls_pem`; the JSON-RPC client verifies error
+  response `id`s; throttling refusals carry `Retry-After`; blocking sends yield
+  cleanly on `TASK_STATE_AUTH_REQUIRED`; strict profiles require stores to
+  declare durability, fenced lease grants, reaper support, parked-task listing,
+  request-bound idempotency, and outbox quotas; and the client stops resending
+  non-idempotent sends after unmarked `429`/`503` refusals.
+- **Zero-DOM dispatch, unified reducer, and normalized SQL history.** Zero-DOM
+  JSON-RPC and REST hot paths paired with a unified `TaskReducer` shared by
+  blocking and streaming collectors; normalized per-task message history tables
+  (`a2a_task_messages`, `a2a_tenant_task_messages`, Migration 12) for `O(1)`
+  continuation appends; and sharded tenant-scoped per-key locks (`ShardedKeyLocks`)
+  with fail-closed `max_context_locks` (`503 Overloaded`).
+- **Crash-safe idempotency, outbox hardening, and offline upgrades.** Request-bound
+  idempotency fingerprints (Migration 10) and fenced `Pending` → `Committed`
+  claims (`pending_until`, Migration 11); hard per-tenant and total push-outbox
+  quotas (`OutboxQuota`), poison-pill dead-letter quarantine, SQLite
+  `BEGIN IMMEDIATE` write serialization, and PostgreSQL replica-local quota
+  leases (`a2a_push_outbox_leases`). Durable writers of 0.16 and 0.17 must not
+  share a database — upgrade offline (SQLite migrations 9 → 12, PostgreSQL
+  9 → 13; see [Operations](../deployment/operations.md#upgrade-from-016-to-017)
+  and the [Support Matrix](./support-matrix.md)).
+- **Horizontal scaling & fleet orchestration.** 64-shard PostgreSQL
+  `LISTEN`/`NOTIFY` (`a2a_task_log_0`..`a2a_task_log_63`) with lazy shard
+  subscriptions; amortized replica-heartbeat turn claims
+  (`a2a_replica_heartbeats`, `heartbeat_managed`, indexed `hand_off_until`,
+  Migration 13) and parallel `SKIP LOCKED` `Reaper`; `DelegationGroup` fan-out
+  policies, hierarchical `LeaseGroup` (`LEASE_GROUP_EXTENSION_URI`),
+  `RenewalWheel` and deadline-wheel `LeaseWatch`, and fenced `DelegationJournal`
+  with `SupervisorRecovery`.
+- **Fleet operations, rate limiting, audit & observability.** EWMA
+  `endpoint-load-metrics` (`LOAD_HEADER`) load-aware routing; opt-in
+  fail-closed authenticated `/admin/v1/halts` and `/admin/v1/leases`
+  (`AdminControlPlane` / `AdminDispatcher`, HTTP + gRPC, and
+  `a2a halt`/`resume`/`leases` CLI commands); fail-closed
+  `RateLimitFailureMode::FailClosed` and `QuotaBackend`; per-replica sharded
+  signed `AuditLog` (`with_replica_id`, `verify_logical`) with bounded
+  checksummed disk WAL spool (`AuditWalSpool`); and `_OTHER` cardinality caps
+  on `rpc.client.call.duration` (`server.address`/`server.port`) and
+  `a2a.tenant`.
+- **Forward protocol compatibility & trace propagation.** Strictly parsed
+  `ProtocolVersion` (`V1_0`, `V1_1`) on `DispatchConfig` and `GrpcConfig`,
+  fail-open `EventStream` skipping unrecognized future `StreamResponse` frames
+  (`skipped_frames()`), and per-frame WebSocket / per-item JSON-RPC batch W3C
+  `traceparent`/`tracestate` propagation.
 
 ## v0.16.0 (2026-11-19)
 
@@ -239,9 +312,11 @@ A patch release for one security advisory. No API changes. Full detail in
   (GHSA-hr9h-6jvf-wvg6).** From 0.7.0 through 0.14.0 it fell back to a
   `path` request header, which any client can send, so on JSON-RPC,
   HTTP+JSON, gRPC and the Axum adapter a caller could choose its own tenant.
-  On gRPC and the Axum adapter, which carry no tenant in the URL, it now
-  resolves none: use `BearerTokenTenantResolver` or `HeaderTenantResolver`
-  there.
+  On gRPC and (in 0.14.1 through 0.16) the Axum adapter, which carried no
+  tenant in the URL, it resolved none: use `BearerTokenTenantResolver` or
+  `HeaderTenantResolver` there. (In 0.17, `A2aRouter` / `RestRouter` added
+  `/{tenant}/...` and `/tenants/{tenant}/...` routes and `:path` propagation,
+  so `PathSegmentTenantResolver` works on Axum as well.)
 - Internal: the vendored SLIMRPC specification follows upstream's
   2026-09-29 merge (the binding is unchanged), and two intermittent server
   tests are fixed.
@@ -295,10 +370,7 @@ same calendar month as 0.13.0 under a declared cadence exception
 A minor release that makes the event log the record, and spends it on stream
 resumption. Carries nine deliberate breaking changes, batched as
 [STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
-requires. This page said three until 2026-09-23; eight were labelled in the
-changelog at release, and the ninth, the `#[non_exhaustive]` marking of
-`RetentionPolicy` and `PurgeReport`, shipped under `[Unreleased]` — see the
-correction at the top of CHANGELOG.md's 0.13.0 section. Full detail in
+requires. Full detail in
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md).
 
 - **An append-only event log, beside the snapshot.** A task's state is a fold,
@@ -377,14 +449,11 @@ documentation fixes. No API changes. Full detail in
 
 ## v0.12.0 (2026-09-10)
 
-The deliberate breaking minor before the two clean minors
-[STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
-requires; the migration for every item is in
-[Upgrading from 0.11 to 0.12](./upgrading/0.11-to-0.12.md). (0.13.0, 0.14.0 and 0.15.0
-each carried breaking changes too, so those two clean minors have not yet
-started.) Highlights — see
+A breaking minor release that converted fifteen configuration structs to
+`#[non_exhaustive]`; the migration for every item is in
+[Upgrading from 0.11 to 0.12](./upgrading/0.11-to-0.12.md). Highlights — see
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
-for the full list (the Gates item also draws on ROADMAP.md's 0.12 table):
+for the full list:
 
 - **Fifteen public configuration structs are `#[non_exhaustive]`** with a
   `with_*` setter for every field, so a field can be added later without a
@@ -414,10 +483,7 @@ for the full list (the Gates item also draws on ROADMAP.md's 0.12 table):
 Not summarised here; each release's section in
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
 is the record, and the breaking items are in
-[Upgrading Between Minor Versions](./upgrading.md). (This page carried a
-"v0.7.0 upcoming" section until 2026-09-10, four releases after 0.7.0
-shipped — the decay the sitemap and API-reference gates exist to catch, and
-which nothing checks for this page.)
+[Upgrading Between Minor Versions](./upgrading.md).
 
 ## Releases 0.2 to 0.6
 

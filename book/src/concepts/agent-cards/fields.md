@@ -25,7 +25,7 @@ signature needs `protected` and `signature`. `AgentCard::validate` checks
 these, and `AgentCard::validate_security_schemes` checks the REQUIRED strings
 of the security schemes (an API key's `name`, an HTTP scheme's `scheme`,
 `openIdConnectUrl`, the flow URLs). `RequestHandlerBuilder::build` runs both on
-the public and the extended card and fails with `ServerError::InvalidParams`
+the public and the extended card and fails with `ServerError::Config`
 naming the rule; `StaticAgentCardHandler::new` refuses an invalid card,
 `DynamicAgentCardHandler` answers `500` for one, and
 `HotReloadAgentCardHandler` refuses to reload one and keeps serving the
@@ -114,7 +114,7 @@ let caps = AgentCapabilities::none()
 > still needs a sender.
 >
 > **The client reads the same flags (spec §3.3.4).** A client built with
-> `ClientBuilder::from_card` refuses those calls itself, before sending, when
+> `ClientBuilder::connect(url)` or `ClientBuilder::from_card` refuses those calls itself, before sending, when
 > the card does not set the flag to `true`, with
 > `ClientError::CapabilityNotDeclared`; a send carrying an inline push config
 > counts as a push call. `ClientBuilder::without_capability_checks` sends them

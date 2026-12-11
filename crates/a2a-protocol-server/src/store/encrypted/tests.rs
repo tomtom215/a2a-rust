@@ -422,24 +422,29 @@ async fn the_capabilities_are_the_wrapped_stores() {
     }
     assert_eq!(short.earliest_event_seq(&id).await.unwrap(), Some(3));
     assert!(!short.event_log_covers(&id, 0).await.unwrap());
+    assert_idempotency_forwarding(&store, &id).await;
+    store.delete(&id).await.unwrap();
+    assert_eq!(store.get(&id).await.unwrap().map(|_| ()), None);
+}
+
+async fn assert_idempotency_forwarding(store: &EncryptedTaskStore, id: &TaskId) {
     let m = MessageId::new("m");
     assert_eq!(
-        store.claim_idempotency_key("k", &m, &id).await.unwrap(),
+        store.claim_idempotency_key("k", &m, id).await.unwrap(),
         IdempotencyClaim::Claimed
     );
     store.release_idempotency_key("k").await.unwrap();
     assert_eq!(
-        store.claim_idempotency_key("k", &m, &id).await.unwrap(),
+        store.claim_idempotency_key("k", &m, id).await.unwrap(),
         IdempotencyClaim::Claimed
     );
-    // The key just claimed is read through the wrapper, which a store taking
-    // the default answer ("free") would not show.
+    let expected = crate::store::IdempotencyHolder::new(m, id.clone());
     assert_eq!(
         store.idempotency_holder("k").await.unwrap(),
-        Some(crate::store::IdempotencyHolder::new(m.clone(), id.clone()))
+        Some(expected.clone().with_pending(true))
     );
-    store.delete(&id).await.unwrap();
-    assert_eq!(store.get(&id).await.unwrap().map(|_| ()), None);
+    assert!(store.commit_idempotency_key("k", id).await.unwrap());
+    assert_eq!(store.idempotency_holder("k").await.unwrap(), Some(expected));
 }
 
 /// Every `TaskStore` method is overridden, so a method added to the trait

@@ -19,6 +19,11 @@ Add the `conformance` feature as a dev-dependency:
 a2a-protocol-server = { version = "0.17", features = ["conformance"] }
 ```
 
+If you depend on the umbrella crate instead, you can equivalently enable
+`a2a-protocol-sdk = { version = "0.17", features = ["conformance"] }` and
+import `a2a_protocol_sdk::server::conformance` without adding a separate
+`a2a-protocol-server` dev-dependency.
+
 ```rust
 # use std::sync::Arc;
 # use a2a_protocol_server::conformance;

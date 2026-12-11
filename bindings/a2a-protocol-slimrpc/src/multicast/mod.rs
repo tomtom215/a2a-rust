@@ -62,6 +62,7 @@ use crate::codec::Pb;
 use crate::error::rpc_error_to_client_error;
 use crate::method;
 
+mod delegation;
 mod fanout;
 mod outcome;
 
@@ -70,6 +71,8 @@ pub use outcome::{MemberOutcome, MulticastOutcome};
 
 /// A group of A2A agents addressable with one message.
 pub struct SlimRpcMulticast {
+    app: Arc<SlimApp<AuthProvider, AuthVerifier>>,
+    connection_id: Option<u64>,
     channel: Channel,
     members: Vec<SlimName>,
     timeout: Option<Duration>,
@@ -139,13 +142,14 @@ impl SlimRpcMulticast {
             return Err(TransportBuildError::NoMembers);
         }
         let names: Vec<ProtoName> = members.iter().map(SlimName::to_proto_name).collect();
-        let channel = Channel::new_with_members(app, names, true, connection_id).map_err(|e| {
-            TransportBuildError::Channel {
+        let channel = Channel::new_with_members(Arc::clone(&app), names, true, connection_id)
+            .map_err(|e| TransportBuildError::Channel {
                 name: format!("group of {}", members.len()),
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
         Ok(Self {
+            app,
+            connection_id,
             channel,
             members,
             timeout: None,

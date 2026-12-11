@@ -111,7 +111,7 @@ async fn main() -> std::io::Result<()> {
     // Build the handler with our executor and agent card
     let handler = Arc::new(
         RequestHandlerBuilder::new(CalcExecutor)
-            .with_agent_card(make_agent_card("http://localhost:3000"))
+            .with_agent_card(make_agent_card("http://127.0.0.1:3000"))
             .build()
             .expect("build handler"),
     );
@@ -150,20 +150,21 @@ Save the client as `src/bin/client.rs`:
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::client::ClientBuilder;
 
 #[tokio::main]
-async fn main() {
-    let client = ClientBuilder::new("http://127.0.0.1:3000".to_string())
-        .build()
-        .expect("build client");
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Discovers /.well-known/agent-card.json, selects the binding, and
+    // enables capability checks, security preflight, and idempotency support.
+    let client = ClientBuilder::connect("http://127.0.0.1:3000")
+        .await?
+        .build()?;
 
     let params = MessageSendParams::new(Message::user_text(
         uuid::Uuid::new_v4().to_string(),
         "42 + 58",
     ));
 
-    match client.send_message(params).await.unwrap() {
+    match client.send_message(params).await? {
         SendMessageResponse::Task(task) => {
             println!("Result: {:?}", task.status.state);
             for art in task.artifacts.iter().flatten() {
@@ -176,8 +177,11 @@ async fn main() {
         }
         other => println!("Unexpected response: {other:?}"),
     }
+    Ok(())
 }
 ```
+
+`ClientBuilder::connect(url)` closes the loop with the `AgentCard` you built in Step 2: it fetches and validates `/.well-known/agent-card.json`, selects the agent's advertised binding, and configures capability checks, security preflight, and idempotency support automatically. Use `ClientBuilder::new(url)` instead when you already know the exact binding and endpoint and want to skip card discovery.
 
 Run it in a second terminal while the agent is running:
 

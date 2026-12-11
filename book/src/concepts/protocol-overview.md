@@ -12,7 +12,7 @@ An A2A interaction follows this flow:
 <figcaption>Discovery, then communication, then management.</figcaption>
 </figure>
 
-1. **Discovery** — The client fetches the agent's card from `/.well-known/agent-card.json`
+1. **Discovery** — The client fetches the agent's card from `/.well-known/agent-card.json` (in one step via `ClientBuilder::connect(url)`, or manually with `resolve_agent_card` + `ClientBuilder::from_card`)
 2. **Communication** — The client sends a message and receives results
 3. **Management** — The client can query, cancel, or subscribe to tasks
 
@@ -107,9 +107,15 @@ Tasks exist within a **Context** — a conversation thread. Multiple tasks can s
 
 When a client sends a message with a `context_id`, the server groups that task with previous tasks in the same context. If the message names only a `task_id`, the server takes that task's context. If it names neither, the server creates a new context. A `context_id` that differs from the named task's is `InvalidParams`.
 
+## Protocol Versioning
+
+Per spec §3.6, requests, responses, and Agent Cards negotiate protocol versions as `Major.Minor` strings (ignoring optional `.Patch` segments) via the `A2A-Version` HTTP header or `a2a-version` gRPC metadata. In Rust, `ProtocolVersion` (`ProtocolVersion::V1_0` and `ProtocolVersion::V1_1`) represents the strictly parsed negotiated version carried into `CallContext::protocol_version()`.
+
+Servers default strictly to `[ProtocolVersion::V1_0]` and require an explicit version header by default (omitting it is rejected with `VersionNotSupported`, since §3.6.2 interprets a missing header as `0.3`). To opt into dual-version negotiation, configure `DispatchConfig::with_supported_versions`, `GrpcConfig::with_supported_versions`, or `WebSocketDispatcher::with_supported_versions`.
+
 ## Multi-Tenancy
 
-A2A supports **multi-tenancy** via an optional `tenant` field on all requests. This allows a single agent server to serve multiple isolated tenants, each with their own tasks and configurations. A client **must** send the tenant its selected `AgentInterface` declares on every request (spec §8.3.2 rule 4); `ClientBuilder::from_card` does this for all eleven methods.
+A2A supports **multi-tenancy** via an optional `tenant` field on all requests. This allows a single agent server to serve multiple isolated tenants, each with their own tasks and configurations. A client **must** send the tenant its selected `AgentInterface` declares on every request (spec §8.3.2 rule 4); `ClientBuilder::connect(url)` and `ClientBuilder::from_card(&card)` configure this automatically for all eleven methods.
 
 In the REST transport the client sends the tenant as the leading path segment, `/{tenant}/tasks/...`, and the server also accepts `?tenant=` on `GET`/`DELETE` and the body field on `POST`. See [Transport Layers](./transport-layers/rest.md#multi-tenant-paths).
 

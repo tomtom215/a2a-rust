@@ -86,8 +86,9 @@ RIG_MODEL=qwen3:1.7b A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p rig-a2a-agent
 
 In a container, bind every address and say where callers reach it:
 `A2A_BIND_ADDR=0.0.0.0:8080 A2A_PUBLIC_URL=https://agent.example.com`. The
-card advertises `A2A_PUBLIC_URL`; unset, it names the bound address, and
-`http://localhost:<port>` for a bind to every address (audit NEW-a-l-5).
+card advertises `A2A_PUBLIC_URL`; unset, it names the bound address, or
+`http://localhost:<port>` for a wildcard bind so clients do not dial `0.0.0.0`
+or `[::]` as their own loopback.
 
 `--jinja` is load-bearing: without it `llama-server` applies no chat template,
 and no model emits a tool call however capable it is.

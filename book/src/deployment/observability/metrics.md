@@ -3,27 +3,31 @@
 
 # Metrics reference
 
-Every instrument the SDK records — 27 in all — with its type, unit,
+Every instrument the SDK records — 43 in all — with its type, unit,
 attributes, the values each attribute takes, its histogram buckets and its
 Prometheus name; then the `Metrics` trait the server's instruments are fed
 through, and what is not measured. The [catalogue on the landing
 page](../observability.md#the-catalogue) is the short list of the server's
-own instruments.
+core instruments.
 
 All of them are recorded through the OpenTelemetry API (the `otel` feature)
 and exported by `Telemetry` ([Configuring `Telemetry`](./telemetry.md)). The
 server's are under the instrumentation scope `a2a.server` (Prometheus label
-`otel_scope_name="a2a.server"`), the client's under `a2a.client`. Metric names
+`otel_scope_name="a2a.server"`), the client's under `a2a.client`, and
+`Telemetry`'s process/runtime and self-health metrics under
+`a2a-protocol-server`. Metric names
 are not listed as stable in `STABILITY.md`, so a rename is announced in the
 CHANGELOG.
 
 | Group | Instruments | Recorded by |
 |---|---|---|
-| [Server calls and handler](#server-calls-and-handler) | 14 | `OtelMetrics` (the handler's default) |
+| [Server calls and handler](#server-calls-and-handler) | 21 (14 core + 7 control-plane counters) | `OtelMetrics` (the handler's default) |
 | [Client calls](#client-calls) | 1 | Every client call |
 | [Agent card and webhooks](#agent-card-and-webhooks) | 2 | The card route; the push sender |
 | [Task store](#task-store) | 1 | A store that names its database |
 | [The tool loop](#the-tool-loop) | 9 | `ToolLoop` (feature `tool-loop`) |
+| [Process and runtime](#process-and-runtime) | 8 (5 process + 3 Tokio runtime) | `Telemetry` when metrics are exported |
+| Telemetry pipeline health | 1 (`a2a.telemetry.export.failed`) | `Telemetry` when metrics are exported ([Debugging telemetry](./debugging.md#when-something-is-wrong)) |
 
 ## Server calls and handler
 
@@ -47,6 +51,13 @@ what a handler records to.
 | `a2a.server.pool.idle` | gauge | `{connection}` | none |
 | `a2a.server.pool.created` | counter | `{connection}` | none |
 | `a2a.server.pool.closed` | counter | `{connection}` | none |
+| `a2a.server.refusals` | counter | `{request}` | `cause` (plus `a2a.tenant`, `gen_ai.agent.name` when enabled) |
+| `a2a.server.lease.events` | counter | `{event}` | `event` (plus `gen_ai.agent.name` when enabled) |
+| `a2a.server.halts` | counter | `{action}` | `scope`, `action` (plus `gen_ai.agent.name` when enabled) |
+| `a2a.server.halt.stopped_tasks` | counter | `{task}` | `scope` (plus `gen_ai.agent.name` when enabled) |
+| `a2a.server.steering` | counter | `{message}` | `outcome` (plus `gen_ai.agent.name` when enabled) |
+| `a2a.server.claim.events` | counter | `{event}` | `event` (plus `gen_ai.agent.name` when enabled) |
+| `a2a.server.subscribe.wakes` | counter | `{wake}` | `cause` (plus `gen_ai.agent.name` when enabled) |
 
 The catalogue's fifteenth row, `db.client.operation.duration`, is recorded by
 the task store, not `OtelMetrics` ([below](#task-store)). The three duration
@@ -66,11 +77,11 @@ reads as 100 s.
 | Attribute | Values |
 |---|---|
 | `method` | The A2A method: `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, `CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig`, `GetExtendedAgentCard` |
-| `error` on `a2a.server.errors` | `ServerError::metric_label`: `task_not_found`, `task_not_cancelable`, `invalid_params`, `serialization`, `http`, `http_client`, `transport`, `push_not_supported`, `internal`, `method_not_found`, `payload_too_large`, `unsupported_operation`, `invalid_state_transition`, `overloaded`, `halted`; for an A2A error the binding answers as it is, `unauthenticated` or `permission_denied` for a refused credential, else its code's label (below); `executor_drain_timeout` on `SendMessage` when `HandlerLimits::executor_drain_timeout` elapses; and `push_throttled` on `PushDelivery`, once for each webhook delivery that waited for a permit under `HandlerLimits::push_max_in_flight` or `push_max_in_flight_per_host` |
+| `error` on `a2a.server.errors` | `ServerError::metric_label`: `task_not_found`, `task_not_cancelable`, `invalid_params`, `serialization`, `http`, `http_client`, `transport`, `push_not_supported`, `internal`, `config`, `method_not_found`, `payload_too_large`, `unsupported_operation`, `invalid_state_transition`, `overloaded`, `halted`; for an A2A error the binding answers as it is, `unauthenticated` or `permission_denied` for a refused credential, else its code's label (below); `executor_drain_timeout` on `SendMessage` when `HandlerLimits::executor_drain_timeout` elapses; and `push_throttled` on `PushDelivery`, once for each webhook delivery that waited for a permit under `HandlerLimits::push_max_in_flight` or `push_max_in_flight_per_host` |
 | A2A code labels | `parse_error`, `invalid_request`, `method_not_found`, `invalid_params`, `internal_error`, `task_not_found`, `task_not_cancelable`, `push_notification_not_supported`, `unsupported_operation`, `content_type_not_supported`, `invalid_agent_response`, `extended_agent_card_not_configured`, `extension_support_required`, `version_not_supported` |
 | `outcome` on `a2a.server.executor.duration` | `completed`, `error`, `budget_exhausted`, `canceled`, `aborted` (`executor_outcome`) |
-| `outcome` on `a2a.server.push_deliveries` | `delivered`, `failed` (also once for an event whose task's webhook list could not be read), `timeout`, `timeout_truncated`, `dropped`, `suspended`, `gone`, `throttled`, `expired`, `reservation_settled`, `oversized` (an event no room could hold, X4-4) (`push_outcome`) |
-| `operation` on `persistence_errors` and `store_retries` | `status_update`, `artifact_append`, `artifact_push`, `event_append`, `task_snapshot`, `failed_state`, `history_append`, `event_log_catchup`, `queue_handoff`, `statement`, `audit_append`, `push_config_list` (`persistence_operation`) |
+| `outcome` on `a2a.server.push_deliveries` | `delivered`, `failed` (also once for an event whose task's webhook list could not be read), `timeout`, `timeout_truncated`, `dropped`, `suspended`, `gone`, `throttled`, `expired`, `reservation_settled`, `oversized` (an event no room could hold), `dead_lettered` (a poison-pill row quarantined by the push outbox) (`push_outcome`) |
+| `operation` on `persistence_errors` and `store_retries` | `status_update`, `artifact_append`, `artifact_push`, `event_append`, `task_snapshot`, `failed_state`, `history_append`, `event_log_catchup`, `queue_handoff`, `statement`, `audit_append`, `push_config_list`, `rate_limit_store`, `quota_store` (`persistence_operation`) |
 | `error` on `persistence_errors` | The A2A code label of the store's error, or one of the sub-kinds below |
 | `cause` on `store_retries` | `unavailable` (the store said not now; a turn's write, retried for up to `HandlerLimits::store_write_retry`), `connection_lost` (with `operation` `statement`: a PostgreSQL statement ran once more on a new connection), `read_only` (with `operation` `statement`: a write a read-only server refused, after a failover, ran once more on a connection opened since) |
 
@@ -180,7 +191,9 @@ suspended          not attempted: the webhook failed push_suspend_after deliveri
 gone               the webhook answered 410 Gone and its config was removed
 throttled          not attempted: it waited push_delivery_timeout for a slot in the push gate
 expired            the push outbox gave up: older than push_outbox_max_age, not delivered
+oversized          refused by the push outbox: larger than OutboxQuota allows even when empty
 reservation_settled  not a delivery: a worker settled the rows a stopped replica reserved
+dead_lettered      quarantined by the push outbox: payload could not be decrypted or decoded
 ```
 
 `timeout_truncated` is not a network failure. It means `push_delivery_timeout`
@@ -230,6 +243,14 @@ records once it is installed, under the meter `a2a.client`. A call on a custom
 transport that names no `rpc.system.name` (`Transport::rpc_system`) is not
 recorded, since that attribute is required.
 
+**Cardinality bounds.** To prevent ephemeral pod fleets or single-host port
+fan-out from exploding metric series, `rpc.client.call.duration` bounds
+`server.address` process-wide to **64 distinct hosts** (each at most
+**128 bytes**): excess or oversized hosts collapse to `_OTHER` (and omit
+`server.port`), and once **64 distinct `(server.address, server.port)`
+endpoints** have been recorded, `server.port` is omitted for new endpoints.
+Client spans preserve the original `server.address` and `server.port` verbatim.
+
 ## Agent card and webhooks
 
 **`http.server.request.duration`** (histogram, `s`) times each request for the
@@ -248,7 +269,12 @@ response came back, and `error.type` when the attempt failed: the status for a
 4xx or 5xx, `timeout`, or `transport` for no response. The URL is not an
 attribute, because it would carry the receiver's secret and unbounded values.
 `a2a.server.push_deliveries` counts each delivery's final outcome; this
-metric times each attempt.
+metric times each attempt. Because webhook URLs are caller-controlled,
+`server.address` is bounded process-wide to **64 distinct hosts** (at most
+**128 bytes** each) — collapsing excess or oversized hosts to `_OTHER` and
+omitting `server.port` — and `(server.address, server.port)` is bounded to
+**64 distinct endpoints** before `server.port` is omitted. Push spans keep the
+original host and port verbatim.
 
 Both use the HTTP conventions' advisory buckets, 5 ms to 10 s:
 
@@ -282,7 +308,11 @@ operation whose future is dropped before it finishes records no duration.
 In Prometheus, fed over OTLP, it is `db_client_operation_duration_seconds`,
 with labels `db_system_name`, `db_operation_name` and, on failures,
 `error_type` (measured 2026-10-24 against Prometheus 3.15.1 with a SQLite
-store).
+store). As on client and webhook metrics, `server.address` is bounded
+process-wide to **64 distinct hosts** (at most **128 bytes** each) — collapsing
+excess or oversized hosts to `_OTHER` and omitting `server.port` — and
+`(server.address, server.port)` is bounded to **64 distinct endpoints** before
+`server.port` is omitted; task-store spans keep the original values verbatim.
 
 ## The tool loop
 
@@ -307,18 +337,23 @@ Their attributes:
 
 | Instruments | Attributes |
 |---|---|
-| A turn's duration and token histograms | `gen_ai.operation.name` (`chat`), `gen_ai.provider.name`, `gen_ai.request.model`; when known `gen_ai.response.model` (the first 16 names a process sees, `_OTHER` after, or for one over 128 bytes), `server.address`, `server.port`; `error.type` on failure |
+| A turn's duration and token histograms | `gen_ai.operation.name` (`chat`), `gen_ai.provider.name`, `gen_ai.request.model` (capped at 16 distinct names per meter, ≤ 128 bytes, `_OTHER` after); when known `gen_ai.response.model` (16 names, ≤ 128 bytes, `_OTHER` after), `server.address` (64 hosts, ≤ 128 bytes, `_OTHER` after), `server.port` (omitted once `server.address` overflows or past 64 distinct `(address, port)` endpoints); `error.type` on failure |
 | The usage counters | The same without `error.type`, plus `gen_ai.token.modality` (`text`) |
-| `gen_ai.execute_tool.duration` | `gen_ai.tool.name`, `gen_ai.tool.type` (`function`); `error.type` on failure |
-| `gen_ai.invoke_agent.duration` | `gen_ai.request.model`, `gen_ai.agent.name` (from `ToolLoop::with_agent_name`, when set); `error.type` on failure |
-| The two per-run counts | `gen_ai.agent.name` only |
+| `gen_ai.execute_tool.duration` | `gen_ai.tool.name` (`_OTHER` for unknown tools outside the agent's catalogue), `gen_ai.tool.type` (`function`); `error.type` on failure |
+| `gen_ai.invoke_agent.duration` | `gen_ai.request.model` (16 names, ≤ 128 bytes, `_OTHER` after), `gen_ai.agent.name` (from `ToolLoop::with_agent_name`, when set; 64 names, ≤ 128 bytes, `_OTHER` after); `error.type` on failure |
+| The two per-run counts | `gen_ai.agent.name` only (same 64-name / 128-byte `_OTHER` bound) |
+
+Spans always preserve the raw model, agent, tool, and server values verbatim;
+only the metric labels apply the `_OTHER` cardinality and 128-byte caps above.
 
 `error.type` is, for a turn, the provider's failure (`ModelError::error_type`:
 the HTTP status, `timeout`, `transport`, `invalid_response`,
 `response_too_large`, `configuration`, `_OTHER`); for a call, `unknown_tool`,
 `invalid_arguments`, `tool_error` or `tool_fatal`; for a run, the turn's type
-when the model failed, `tool_fatal`, `turn_limit`, `budget_exhausted` or
-`empty_answer`; and `cancelled` for any of them abandoned before it ended —
+when the model failed, `tool_fatal`, `turn_limit`, `budget_exhausted`,
+`empty_answer`, `awaiting_approval`, `journal`, `pin_mismatch`,
+`indeterminate_call`, `ambiguous_calls`, or `too_large`; and `cancelled` for
+any of them abandoned before it ended —
 its cancellation token fired, or the future running it was dropped, as an
 executor timeout does. `gen_ai.client.operation.duration` is not recorded: the
 conventions say it "SHOULD NOT be reported for inference operations".
@@ -330,7 +365,7 @@ so `Telemetry` installed after the loop is built still receives them;
 ## Process and runtime
 
 When metrics are exported, `Telemetry` also reports the process itself, under
-the semantic conventions' process metrics (audit C-13):
+the semantic conventions' process metrics:
 
 | Instrument | Kind, unit | What |
 |---|---|---|
@@ -384,6 +419,13 @@ a live Prometheus or follows from that rule.
 | `a2a.server.pool.idle` | `a2a_server_pool_idle` | measured |
 | `a2a.server.pool.created` | `a2a_server_pool_created_total` | measured |
 | `a2a.server.pool.closed` | `a2a_server_pool_closed_total` | measured |
+| `a2a.server.refusals` | `a2a_server_refusals_total` | derived |
+| `a2a.server.lease.events` | `a2a_server_lease_events_total` | derived |
+| `a2a.server.halts` | `a2a_server_halts_total` | derived |
+| `a2a.server.halt.stopped_tasks` | `a2a_server_halt_stopped_tasks_total` | derived |
+| `a2a.server.steering` | `a2a_server_steering_total` | derived |
+| `a2a.server.claim.events` | `a2a_server_claim_events_total` | derived |
+| `a2a.server.subscribe.wakes` | `a2a_server_subscribe_wakes_total` | derived |
 | `db.client.operation.duration` | `db_client_operation_duration_seconds` | measured |
 | `rpc.client.call.duration` | `rpc_client_call_duration_seconds` | measured |
 | `http.server.request.duration` | `http_server_request_duration_seconds` | derived |
@@ -397,6 +439,15 @@ a live Prometheus or follows from that rule.
 | `gen_ai.invoke_agent.duration` | `gen_ai_invoke_agent_duration_seconds` | measured |
 | `gen_ai.invoke_agent.inference_calls` | `gen_ai_invoke_agent_inference_calls` | measured |
 | `gen_ai.invoke_agent.tool_calls` | `gen_ai_invoke_agent_tool_calls` | measured |
+| `process.cpu.time` | `process_cpu_time_seconds_total` | derived |
+| `process.memory.usage` | `process_memory_usage_bytes` | derived |
+| `process.memory.virtual` | `process_memory_virtual_bytes` | derived |
+| `process.thread.count` | `process_thread_count` | derived |
+| `process.unix.file_descriptor.count` | `process_unix_file_descriptor_count` | derived |
+| `tokio.runtime.worker.count` | `tokio_runtime_worker_count` | derived |
+| `tokio.runtime.task.count` | `tokio_runtime_task_count` | derived |
+| `tokio.runtime.global_queue.depth` | `tokio_runtime_global_queue_depth` | derived |
+| `a2a.telemetry.export.failed` | `a2a_telemetry_export_failed_total` | derived |
 
 The server rows marked measured were rendered through `opentelemetry-prometheus`
 0.33.1, the version matching this crate's `opentelemetry_sdk` (re-measured
@@ -432,8 +483,8 @@ implements it; so can you, to count something of your own
 | `on_persistence_error(operation, error_kind)` | A task write could not be persisted | `a2a.server.persistence_errors` |
 | `on_store_retry(operation, cause)` | A store operation is run again after a failure that passed | `a2a.server.store_retries` |
 | `on_push_delivery(outcome)` | A push delivery ends | `a2a.server.push_deliveries` |
-| `on_refusal(cause)` | A request is refused before any work: `stream_cap`, `tenant_cap`, `push_config_cap`, `idempotency_store`, `event_log`, `halt_store` | `a2a.server.refusals` |
-| `on_lease(event)` | A task lease event: `lapsed` | `a2a.server.lease.events` |
+| `on_refusal(cause)` | A request is refused before any work: `stream_cap`, `tenant_cap`, `push_config_cap`, `context_lock_cap`, `idempotency_store`, `event_log`, `halt_store`, `rate_limit_store`, `quota_store` | `a2a.server.refusals` |
+| `on_lease(event)` | A task lease event: `lapsed`, `unresolved` | `a2a.server.lease.events` |
 | `on_halt(scope, action, stopped)` | A halt or resume is applied: scope `all` \| `tenant` \| `root` (a job), action `halt` \| `resume`, and the running tasks it stopped | `a2a.server.halts`, `a2a.server.halt.stopped_tasks` |
 | `on_steering(outcome)` | A steering message is decided about (ADR 0036): `delivered`, `handed_off`, `replayed`, `full`, `ended`, `too_large`, `halted`, `unread`, `received` | `a2a.server.steering` |
 | `on_claim(event)` | A turn-claim event: `reaped` (the reaper ended a task its replica left), `finished` (the reaper logged and pushed the ending of a task that was terminal in the store when its replica stopped) | `a2a.server.claim.events` |
@@ -444,16 +495,18 @@ implements it; so can you, to count something of your own
 handler resolved), the values above. The label constants are public modules:
 `executor_outcome`, `persistence_operation`, `push_outcome`,
 `event_append_error`, `event_log_catchup_error`, `queue_handoff_error`,
-`control` (`refusal`, `lease`, `halt_scope`, `halt_action`, `claim`) and
-`subscribe_wake` (`notification`, `resync`, `timeout`). The four
-control-plane hooks, and `on_subscribe_wake`, are new in 0.16.0 with empty
-default bodies, so an existing `Metrics` implementation compiles unchanged
-(audit H11, E-F25).
+`control` (`refusal`, `lease`, `halt_scope`, `halt_action`, `steering`,
+`claim`) and
+`subscribe_wake` (`notification`, `resync`, `timeout`). The five
+control-plane hooks (`on_refusal`, `on_lease`, `on_halt`, `on_steering`,
+`on_claim`), and `on_subscribe_wake`, were added in 0.16.0 with empty
+default bodies, so an existing `Metrics` implementation compiles unchanged.
 
 ### Tenant and agent dimensions
 
 Off by default, so no series an existing dashboard reads changes. On
-`OtelMetrics` (from `OtelMetricsBuilder::build()` or `Telemetry::otel_metrics()`):
+`OtelMetrics` (from `OtelMetricsBuilder::build()`, or `Telemetry::otel_metrics()`
+with `a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`):
 
 ```rust,no_run
 # use a2a_protocol_sdk::server::otel::Telemetry;
@@ -507,10 +560,16 @@ Stated so a green dashboard is not mistaken for a complete one:
   ones at the default `INFO` log level, every one with
   `TelemetryBuilder::with_log_level(Level::DEBUG)`. A custom store that does
   not override `TaskStore::database` has neither span nor duration.
-* **There is no per-tenant metric dimension.** A tenant hitting
-  `max_concurrent_tasks` shows as `Overloaded` errors in the aggregate; see
-  [Multi-Tenancy](../multi-tenancy.md) for what the limits actually are.
-  (The call's span does carry `a2a.tenant`.)
+* **Per-tenant labels are opt-in and scoped; per-task and per-job metric
+  dimensions are intentionally absent.** By default no metric carries
+  `a2a.tenant`; opt in with `OtelMetrics::with_tenant_dimension(allowed)`
+  ([above](#tenant-and-agent-dimensions)), which attaches `a2a.tenant`
+  (bounded to `allowed` plus `_OTHER`) to `rpc.server.call.duration`,
+  `a2a.server.executor.duration`, and `a2a.server.refusals` (including
+  `cause="tenant_cap"` when a tenant hits `max_concurrent_tasks`), and not to
+  every `a2a.server.*` counter. Task, context, and lineage-root IDs are
+  unbounded and appear on spans only, never as metric labels. See
+  [Multi-Tenancy](../multi-tenancy.md) for tenant limits.
 * **Model calls are seen only through the tool loop.** An executor built on
   `server::tool_loop` (feature `tool-loop`) records a `chat` span per model
   call and an `execute_tool` span per tool call, under `invoke_agent`, and

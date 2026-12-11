@@ -69,9 +69,18 @@ Retries are a policy on the builder, not an interceptor:
 # }
 use a2a_protocol_sdk::client::{ClientBuilder, RetryPolicy};
 
-let client = ClientBuilder::new("http://agent.example.com")
+let client = ClientBuilder::new("https://agent.example.com")
     .with_interceptor(RequestIdInterceptor)
     .with_retry_policy(RetryPolicy::default().with_max_retries(3))
     .build()
     .unwrap();
 ```
+
+When pointing at an agent URL, prefer
+`ClientBuilder::connect("https://agent.example.com").await?` over `new`: it
+discovers the agent card automatically and enables binding selection,
+capability checks, security-scheme preflight, and idempotency-key support.
+Always use `https://` for non-loopback endpoints — `A2aClient` fails closed on
+credentials sent over non-loopback `http://` or `ws://` with
+`ClientError::InsecureTransport` unless explicitly opted out (see
+[Refusing plaintext](../authentication/client-tokens.md#refusing-plaintext)).

@@ -13,9 +13,9 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::steering::{Delivery, Receipt};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;
-use a2a_protocol_types::steering::{Delivery, Receipt};
 use a2a_protocol_types::task::{Task, TaskId, TaskState};
 
 use super::super::{CancellationEntry, ExecutorTurn, RequestHandler};
@@ -57,7 +57,7 @@ impl RequestHandler {
     pub(super) fn asks_to_steer(&self, message: &Message) -> bool {
         self.steering.is_some()
             && message.task_id.is_some()
-            && a2a_protocol_types::steering::declares_extension(message)
+            && a2a_protocol_extensions::steering::declares_extension(message)
     }
 
     /// Delivers `params.message` to the turn running its task, if one does:
@@ -96,7 +96,7 @@ impl RequestHandler {
         }
         self.check_size(message, &config)?;
 
-        let key = match self.claim_send_key(params, task_id).await? {
+        let key = match self.claim_send_key(params, task_id, None).await? {
             SendKey::Absent => None,
             SendKey::Claimed(key) => Some(key),
             SendKey::Replay(earlier) => return self.replayed(*earlier, task_id),
@@ -106,11 +106,14 @@ impl RequestHandler {
             Ok(placed) => placed,
             Err(refusal) => {
                 if let Some(key) = key {
-                    self.release_send_key(&key).await;
+                    self.release_send_key_for(&key, task_id).await;
                 }
                 return Err(refusal);
             }
         };
+        if let Some(ref key) = key {
+            let _ = self.task_store.commit_idempotency_key(key, task_id).await;
+        }
         let delivery = match placed {
             Placed::Inbox => Delivery::Inbox,
             Placed::HandedOff => Delivery::HandedOff,

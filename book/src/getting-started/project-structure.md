@@ -1,6 +1,6 @@
 # Project Structure
 
-a2a-rust is organized around four published library crates in one Cargo workspace, each with a clear responsibility. Understanding this structure helps you choose the right dependency for your use case.
+a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`) and an out-of-workspace SLIMRPC binding, each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
 
 ## Workspace Layout
 
@@ -8,25 +8,29 @@ The top of the repository, with the directories a reader of this book needs:
 
 ```text
 a2a-rust/
-├── Cargo.toml                  # Workspace root
+├── Cargo.toml                      # Workspace root (excludes 3 standalone examples)
 ├── crates/
-│   ├── a2a-protocol-types/     # Wire types (serde, no I/O)
-│   ├── a2a-protocol-client/    # Client: transports, streaming, discovery, retry, delegation
-│   ├── a2a-protocol-server/    # Server: handler, dispatchers, stores, push, telemetry
-│   └── a2a-protocol-sdk/       # Umbrella crate: re-exports + prelude
+│   ├── a2a-protocol-types/         # Pure A2A v1.0 wire types + ProtocolVersion (serde, no I/O)
+│   ├── a2a-protocol-extensions/    # Optional a2a-rust.com control-plane extensions (13+ modules)
+│   ├── a2a-protocol-net/           # Shared outbound HTTP proxy rules, ProxyConnector, rustls roots
+│   ├── a2a-protocol-telemetry/     # Standalone OTLP traces/metrics/logs exporter (hyper + rustls)
+│   ├── a2a-protocol-client/        # Client: transports, streaming, discovery, balancing, delegation, admin
+│   ├── a2a-protocol-server/        # Server: handler, dispatchers, stores, admin, audit, push, tool loop
+│   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports (types, extensions, client, server) + prelude
+│   └── a2a-protocol-discovery/     # Local-network mDNS / DNS-SD discovery (publish = false)
 ├── bindings/
-│   └── a2a-protocol-slimrpc/   # SLIMRPC binding (outside the workspace, own lockfile)
-├── examples/                   # One directory per runnable example, plus their shared harness
-├── tools/                      # a2a-cli (the `a2a` command-line client), a2a-codegen
-├── proto/                      # a2a_v1/a2a.proto, the specification's proto
-├── book/                       # This book
-├── book-tests/                 # Compiles the book's Rust blocks as doctests
-├── benches/                    # Criterion benchmarks
-├── tck/                        # In-repo conformance runner (the official TCK is a2aproject/a2a-tck)
-├── itk/                        # Interoperability tests against the other SDKs
-├── fuzz/                       # Fuzz testing targets
-├── deploy/observability/       # A local OpenTelemetry, Prometheus and Grafana stack
-└── docs/                       # Architecture Decision Records (adr/), compliance records, reviews
+│   └── a2a-protocol-slimrpc/       # SLIMRPC binding (outside the workspace, own lockfile)
+├── examples/                       # Runnable examples (deploy-agent, genai-agent, incident-response are standalone manifests)
+├── tools/                          # a2a-cli (the `a2a` CLI; links client + telemetry, no server), a2a-codegen
+├── proto/                          # a2a_v1/a2a.proto, the specification's proto
+├── book/                           # This book
+├── book-tests/                     # Compiles the book's Rust blocks as doctests
+├── benches/                        # Criterion benchmarks
+├── tck/                            # In-repo conformance runner (the official TCK is a2aproject/a2a-tck)
+├── itk/                            # Interoperability tests against the other SDKs
+├── fuzz/                           # Fuzz testing targets
+├── deploy/observability/           # Local OpenTelemetry, Prometheus, and Grafana stack
+└── docs/                           # Architecture Decision Records (adr/), compliance records, reviews
 ```
 
 The [Examples](../examples/overview.md) chapter has a page for each directory
@@ -47,52 +51,66 @@ names, which adds the hand-written methods ([ADR 0016](https://github.com/tomtom
 | `Message`, `Part`, `PartContent`, `MessageRole` | types | `message.rs` |
 | `AgentCard`, `AgentInterface`, `AgentSkill` | types | `agent_card/` |
 | `StreamResponse` and the status and artifact events | types | `events.rs` |
+| `ProtocolVersion` (`V1_0`, `V1_1`) | types | `version.rs` |
 | Request parameters, responses | types | `params/`, `responses.rs` |
 | `A2aError`, `ErrorCode`, `A2aResult` | types | `error.rs` |
 | Agent card signing (JWS) | types | `signing.rs`, `signing/` |
-| `A2aClient`, `ClientBuilder` | client | `client.rs`, `builder/` |
+| Control-plane extensions (`acceptance`, `admin`, `approval`, `audit`, `budget`, `cancel_cause`, `delegation_journal`, `failure`, `halt`, `idempotency`, `lease`, `lineage`, `provenance`, `steering`) | extensions | `lib.rs` (one submodule per extension) |
+| Shared outbound HTTP proxy rules, fail-closed `ProxyConnector`, rustls roots | net | `proxy.rs`, `connector.rs`, `roots.rs` |
+| `Telemetry`, OTLP/Prometheus/Langfuse export | telemetry | `lib.rs` (re-exported via `server::otel` under `otlp`) |
+| Local-network mDNS / DNS-SD announce & browse | discovery | `lib.rs` |
+| `A2aClient`, `ClientBuilder` (`connect`, `from_card`, `new`) | client | `client.rs`, `builder/` |
 | JSON-RPC, REST, WebSocket and gRPC transports | client | `transport/` |
+| Load-aware balancing (`BalancePolicy`, `DnsEndpoints`, `Hedge`, `LOAD_HEADER`) | client | `balance.rs` |
 | `EventStream` and the SSE parser | client | `streaming/` |
-| `RetryPolicy` | client | `retry.rs` |
+| `RetryPolicy`, `RetryBudget` | client | `retry.rs` |
 | Card discovery | client | `discovery.rs` |
-| `Delegation` | client | `delegation/` |
+| `Delegation`, `DelegationGroup`, `LeaseGroup`, `RenewalWheel`, `SupervisorRecovery` | client | `delegation/` |
+| `AdminClient`, `AdminGrpcClient` | client | `admin/` |
 | `ClientError`, `ClientResult` | client | `error/` |
 | `RequestHandler` | server | `handler/` |
 | `RequestHandlerBuilder` | server | `builder.rs` |
-| `AgentExecutor`; `agent_executor!`, `EventEmitter`, `boxed_future` | server | `executor.rs`, `executor_helpers.rs` |
-| Dispatchers (JSON-RPC, REST, WebSocket, gRPC, Axum) | server | `dispatch/` |
-| `TaskStore` and its backends | server | `store/` |
-| `PushConfigStore`, `PushSender` | server | `push/` |
-| `serve`, `Server`, `ServeConfig` | server | `serve/` |
-| `OtelMetrics`, `Telemetry` | server | `otel/` |
+| `AgentExecutor`; `agent_executor!`, `EventEmitter`, `ArtifactChunk`, `boxed_future` | server | `executor.rs`, `executor_helpers.rs` |
+| Dispatchers (JSON-RPC, REST, Combined, WebSocket, gRPC, Axum) | server | `dispatch/` |
+| `AdminControlPlane`, `AdminDispatcher` (`/admin/v1/halts`, `/admin/v1/leases`) | server | `dispatch/admin/` |
+| `RateLimitInterceptor`, `RateLimitFailureMode`, `PostgresRateLimitCounter`, `QuotaBackend`, `QuotaGuard` | server | `rate_limit/` |
+| `TaskStore` and its backends (in-memory, SQLite, PostgreSQL, encrypted) | server | `store/` |
+| `AuditLog`, `AuditStore`, `AuditWalSpool` (`audit`) | server | `audit/` |
+| `PushConfigStore`, `PushSender`, `PushOutbox` | server | `push/` |
+| `Server`, `ServeConfig`, `shutdown_signal` | server | `serve/` |
+| `OtelMetrics` (and re-exported `Telemetry` under `otlp`) | server | `otel/` |
 | The prelude | sdk | `lib.rs` |
 
 ## Crate Dependencies
 
 <figure class="diagram">
-<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="The SDK crate and the SLIMRPC binding each depend on the client and server crates, both of which depend on the types crate; each crate's default features are listed in its box."></a>
+<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
 <a href="../images/diagrams/gs-crate-map.dark.svg"><img class="diagram-dark" src="../images/diagrams/gs-crate-map.dark.svg" alt=""></a>
-<figcaption>The crates and their default features.</figcaption>
+<figcaption>Workspace crate layering, default features, and the out-of-workspace SLIMRPC binding.</figcaption>
 </figure>
 
-The SDK and the SLIMRPC binding also depend on the types crate directly. The SDK takes the client and server with `default-features = false` and forwards its own features to them.
+The SDK takes the client and server with `default-features = false` and forwards its own features to them. The dependency graph is intentionally shallow and modular:
 
-The dependency graph is intentionally shallow:
-
-- **`a2a-protocol-types`** has no internal dependencies — just `serde` and `serde_json`
-- **`a2a-protocol-client`** depends on `a2a-protocol-types` plus HTTP crates (`hyper`, `hyper-util`, `http-body-util`)
-- **`a2a-protocol-server`** depends on `a2a-protocol-types` plus the same HTTP stack
-- **`a2a-protocol-sdk`** depends on all three, adding nothing of its own
+- **`a2a-protocol-types`** has no internal dependencies — just `serde` and `serde_json` (plus optional `proto` and `signing`)
+- **`a2a-protocol-extensions`** depends on `a2a-protocol-types` (plus optional `signing` and `audit`)
+- **`a2a-protocol-net`** has no internal dependencies — shared proxy rules, fail-closed `ProxyConnector`, and rustls root store
+- **`a2a-protocol-telemetry`** depends on `a2a-protocol-net` and OpenTelemetry OTLP crates, with zero dependency on `a2a-protocol-server`
+- **`a2a-protocol-client`** depends on `a2a-protocol-types`, `a2a-protocol-extensions`, optional `a2a-protocol-net` (`tls-rustls`), and the HTTP stack (`hyper`, `hyper-util`, `http-body-util`)
+- **`a2a-protocol-server`** depends on `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, optional `a2a-protocol-telemetry` (`otlp`), and the same HTTP stack
+- **`a2a-protocol-sdk`** depends on `types`, `extensions`, `client`, and `server`, adding only the unified `prelude`
+- **`a2a-protocol-discovery`** (`publish = false`) depends on `a2a-protocol-types`, `a2a-protocol-client`, and `mdns-sd`
+- **`a2a-protocol-slimrpc`** lives outside the workspace with its own lockfile
 
 ## Choosing Your Dependency
 
 | Use Case | Crate |
 |----------|-------|
-| Just want the types (e.g., for a custom transport) | `a2a-protocol-types` |
-| Building a client that calls remote agents | `a2a-protocol-client` |
+| Just want A2A wire types (e.g., for a custom transport) | `a2a-protocol-types` |
+| Want optional `a2a-rust.com` extension types only | `a2a-protocol-extensions` |
+| Building a client or CLI that calls remote agents | `a2a-protocol-client` (plus `a2a-protocol-telemetry` for OTLP export) |
 | Building an agent (server) | `a2a-protocol-server` |
-| Building both client and server | `a2a-protocol-sdk` |
-| Quick prototyping / examples | `a2a-protocol-sdk` (use the `prelude`) |
+| Building both client and server, or quick prototyping | `a2a-protocol-sdk` (use `prelude::*`) |
+| Local-network mDNS agent discovery | `a2a-protocol-discovery` (workspace / git) |
 
 ## The Prelude
 
@@ -107,15 +125,15 @@ This gives you:
 - ID types: `TaskId`, `ContextId`, `MessageId`
 - Events: `StreamResponse`, `TaskStatusUpdateEvent`, `TaskArtifactUpdateEvent`
 - Agent card: `AgentCard`, `AgentInterface`, `AgentCapabilities`, `AgentSkill`
-- Params: `MessageSendParams`, `TaskQueryParams`, `ListTasksParams`
-- Responses: `SendMessageResponse`, `TaskListResponse`
-- Errors: `A2aError`, `A2aResult`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`
-- Client: `A2aClient`, `ClientBuilder`, `EventStream`, `RetryPolicy`
-- Server: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`, `RequestContext`, `EventQueueWriter`, `EventEmitter`, `Dispatcher`
-- Dispatchers: `JsonRpcDispatcher`, `RestDispatcher`, and `RestRouter` (`axum` feature)
+- Params & responses: `MessageSendParams`, `TaskQueryParams`, `ListTasksParams`, `SendMessageResponse`, `TaskListResponse`
+- Errors & extensions: `A2aError`, `A2aResult`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`, `TaskFailureExt`
+- Client: `A2aClient`, `ClientBuilder`, `EventStream`, `RetryPolicy`, `RetryBudget`, `new_message_id`
+- Server: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`, `RequestContext`, `EventQueueWriter`, `EventEmitter`, `ArtifactChunk`, `Dispatcher`
+- Dispatchers: `JsonRpcDispatcher`, `RestDispatcher`, and `RestRouter` / `A2aRouter` (`axum` feature)
 - Macros and helpers: `agent_executor!`, `boxed_future`
 - Discovery and auth: `resolve_agent_card`, `ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`, `BearerAuthInterceptor`, `OAuth2ClientCredentials`, `StaticTokenProvider`, `TokenProvider`
-- Telemetry and webhooks (default features): `Telemetry`, `WebhookReceiver`, `WebhookOutcome`
+- Connection pooling & webhooks (default features): `HttpPool`, `HttpPoolBuilder` (`tls-rustls`), `WebhookReceiver`, `WebhookOutcome` (`webhook`)
+- Telemetry (opt-in `otlp` feature): `Telemetry`
 - Utilities: `Server`, `ServeConfig`, `shutdown_signal`, `RateLimitInterceptor`, `RateLimitConfig` (and the deprecated `serve` and `serve_with_addr`)
 
 ## External Dependencies
@@ -131,7 +149,7 @@ a2a-rust keeps its dependency tree lean:
 | `uuid` | Task and message ID generation |
 | `bytes` | Efficient byte buffers |
 
-No web framework is required by default — the dispatchers work directly with hyper. However, the optional `axum` feature provides an `RestRouter` for projects that already use Axum.
+No web framework is required by default — the dispatchers work directly with hyper. However, the optional `axum` feature provides a `RestRouter` (also exported as `A2aRouter`) for projects that already use Axum.
 
 ## Next Steps
 

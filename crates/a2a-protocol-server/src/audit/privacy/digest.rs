@@ -7,7 +7,7 @@
 
 use ring::hmac;
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::{AuditPrivacy, KEYED_DIGEST_PREFIX, context, refused, unhex};
@@ -25,7 +25,7 @@ impl AuditPrivacy {
         let Some(stored) = record.digests.get(name) else {
             return Ok(false);
         };
-        let plain = a2a_protocol_types::audit::digest_value(content)?;
+        let plain = a2a_protocol_extensions::audit::digest_value(content)?;
         let Some(keyed) = stored.strip_prefix(KEYED_DIGEST_PREFIX) else {
             return Ok(*stored == plain);
         };

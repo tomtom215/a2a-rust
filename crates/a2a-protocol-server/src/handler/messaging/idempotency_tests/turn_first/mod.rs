@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY;
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::params::{ListTasksParams, MessageSendParams};
 use a2a_protocol_types::responses::TaskListResponse;

@@ -16,9 +16,12 @@ capabilities, an agent card and a push config.
 | Crate | What you find there |
 |---|---|
 | [`a2a-protocol-types`](#wire-types-a2a-protocol-types) | Wire types: tasks, messages, artifacts, agent cards, security schemes, errors, JSON-RPC envelopes |
-| [`a2a-protocol-client`](#client-a2a-protocol-client) | The client, discovery, interceptors, authentication helpers, transports |
-| [`a2a-protocol-server`](#server-a2a-protocol-server) | The handler and its builder, executors, dispatchers, stores, configuration |
-| [`a2a-protocol-sdk`](#sdk-a2a-protocol-sdk) | The umbrella crate: re-exports, telemetry, the prelude |
+| [`a2a-protocol-extensions`](#extensions-a2a-protocol-extensions) | Optional `a2a-rust.com` control-plane extensions: leases, budgets, halts, lineage, steering, provenance, approvals, audit, admin DTOs |
+| [`a2a-protocol-net`](#outbound-networking-a2a-protocol-net) | Shared outbound HTTP primitives: proxy rules, fail-closed `ProxyConnector`, and TLS root store |
+| [`a2a-protocol-telemetry`](#telemetry-a2a-protocol-telemetry) | Standalone OpenTelemetry OTLP traces, metrics, and logs exporter (`Telemetry`, `Langfuse`, `PrometheusScrape`) |
+| [`a2a-protocol-client`](#client-a2a-protocol-client) | The client, discovery, delegation, balancing, interceptors, authentication helpers, transports |
+| [`a2a-protocol-server`](#server-a2a-protocol-server) | The handler and its builder, executors, dispatchers, admin control plane, stores, configuration |
+| [`a2a-protocol-sdk`](#sdk-a2a-protocol-sdk) | The umbrella crate: re-exports (`types`, `extensions`, `client`, `server`), telemetry, the prelude |
 
 Every name below is checked against the crates by
 `scripts/check_api_reference.py` in CI, so a type that gets renamed cannot leave
@@ -33,28 +36,16 @@ are rustdoc's job.
 
 | Module | Contents |
 |--------|----------|
-| `acceptance` | A refusal made before any work, said so on the wire: `NOT_ACCEPTED_REASON`, `refused_before_work`, `is_not_accepted`, `body_says_not_accepted` |
 | `agent_card` | Agent card and capability discovery types |
-| `approval` | The approval extension: `ApprovalRequest`, `ApprovalDecision`, and `action_digest` (`signing` feature) for binding a person's answer to an exact action |
 | `artifact` | Artifact types for the A2A protocol |
-| `audit` | Tamper-evident audit records: schema, hash chains, signed checkpoints, `verify_chain` (`audit` feature) |
 | `auth_rejection` | Why a request was refused on authentication or authorization grounds |
-| `budget` | The budget extension: `Budget`, a deadline and named meters a delegated turn may spend, and `BudgetStatus`, what is left and spent (ADR 0023) |
-| `cancel_cause` | Who stopped a canceled task (a `CancelTask`, a halt, a lapsed lease), as a cause a caller can match on (extension `cancel/v1`) |
-| `delegation_journal` | A supervisor's record of the children it delegated to, so a restart can find them: the `DelegationJournal` trait, `DelegationRecord` and an in-memory journal (ADR 0030) |
 | `error` | A2A protocol error types |
 | `events` | Server-sent event types for A2A streaming |
 | `extensions` | Agent extension and card-signature types |
-| `failure` | Why a task failed, as a class a caller can match on |
-| `halt` | A halted server's refusal as a caller reads it: `HALTED_REASON`, `is_halted` (ADR 0049) |
-| `idempotency` | Client-supplied idempotency keys for `message/send`, as a declared extension |
 | `jsonrpc` | JSON-RPC 2.0 envelope types |
-| `lease` | The lease extension: `Lease`, a delegated task's time to live, granted on the message that starts it and renewed by a `GetTask` that activates the extension |
-| `lineage` | The lineage extension: `Lineage` (its root, depth and parent task id), the job a task belongs to; `Lineage::child` for a delegated task; `tree` arranges tasks into a job's tree (ADR 0034) |
 | `message` | Message types for the A2A protocol |
 | `method` | The A2A v1.0 service methods, mirrored from the ratified specification |
 | `params` | JSON-RPC method parameter types |
-| `provenance` | Marks messages and artifacts as AI-generated and signs them (`mark_ai_generated`; `sign_content`, `verify_content` with the `signing` feature) |
 | `proto` | Canonical A2A protobuf message types (`lf.a2a.v1`) and conversions (`proto` feature) |
 | `push` | Push notification configuration types |
 | `required` | The REQUIRED fields of `a2a.proto` neither wire format's parser enforces, checked the same way at both ends (spec §5.7) |
@@ -62,9 +53,9 @@ are rustdoc's job.
 | `security` | Security scheme types for A2A agent authentication |
 | `serde_helpers` | Serialization helpers for reducing allocation overhead |
 | `signing` | Agent card signing and verification (spec §8.4) (`signing` feature) |
-| `steering` | The steering extension: `declare` marks a message as a message to a running task, `Receipt` and `Delivery` say where the server put it (ADR 0036) |
 | `task` | Task types for the A2A protocol |
-| `trace_context` | W3C `traceparent` / `tracestate`: parse, validate, derive a child |
+| `trace_context` | W3C `traceparent` / `tracestate`: parse, validate, derive a child, and in-band JSON-RPC `trace_context::metadata` helpers |
+| `version` | Strictly parsed A2A protocol version (`ProtocolVersion`, `ParseProtocolVersionError`) |
 
 ### Protocol Constants
 
@@ -87,6 +78,8 @@ are rustdoc's job.
 | `TaskStatus` | State + optional message + timestamp |
 | `TaskVersion` | Monotonically increasing version number |
 | `ContextId` | Conversation context identifier |
+| `ProtocolVersion` | Strictly parsed A2A `Major.Minor` protocol version (`V1_0`, future `V1_1`) |
+| `ParseProtocolVersionError` | Error returned when parsing an unrecognized or malformed `A2A-Version` string |
 
 ### Messages
 
@@ -223,19 +216,80 @@ are rustdoc's job.
 | `JsonRpcRequestId` | A JSON-RPC 2.0 request identifier with three distinct states |
 | `JsonRpcId` | A JSON-RPC 2.0 response identifier |
 
+## Extensions (`a2a-protocol-extensions`)
+
+Optional `a2a-rust.com` control-plane extensions kept separate from the pure A2A v1.0 wire crate. Reachable directly as `a2a_protocol_extensions::<mod>` or through the umbrella crate as `a2a_protocol_sdk::extensions::<mod>`.
+
+### Extension Modules
+
+| Module | Contents |
+|--------|----------|
+| `acceptance` | A refusal made before any work, said so on the wire: `NOT_ACCEPTED_REASON`, `refused_before_work`, `is_not_accepted`, `body_says_not_accepted` |
+| `admin` | Opt-in authenticated admin control-plane DTOs for `/admin/v1/halts` and `/admin/v1/leases` (`CreateHaltRequest`, `ResumeHaltRequest`, `AdminHaltScope`, `AdminHaltEntry`, `AdminLeaseEntry`) |
+| `approval` | The approval extension: `ApprovalRequest`, `ApprovalDecision`, and `action_digest` (`signing` feature) for binding a person's answer to an exact action |
+| `audit` | Tamper-evident audit records: schema, hash chains, signed checkpoints, `verify_chain`, and per-replica sharded verification with `MERKLE_CHECKPOINT_KIND` (`audit` feature) |
+| `budget` | The budget extension: `Budget`, a deadline and named meters a delegated turn may spend, and `BudgetStatus`, what is left and spent (ADR 0023) |
+| `cancel_cause` | Who stopped a canceled task (a `CancelTask`, a halt, a lapsed lease), as a cause a caller can match on (extension `cancel/v1`) |
+| `delegation_journal` | Durable supervisor record of delegated children: `DelegationJournal`, `DelegationRecord`, `InMemoryDelegationJournal`, fenced ownership (`ClaimOpenRequest`, `JournalFence`), and optional AEAD sealing via `JournalCipher` (ADR 0030) |
+| `failure` | Structured failure classification (`FailureClass`, `TaskFailureExt`) so callers can distinguish invalid-request, transient, policy-refusal, budget-exhausted, and internal failures |
+| `halt` | A halted server's refusal as a caller reads it: `HALTED_REASON`, `is_halted` (ADR 0049) |
+| `idempotency` | Client-supplied idempotency keys for `SendMessage`, as a declared extension |
+| `lease` | Cooperative task work leases: `Lease` (per-task grant) and `LeaseGroupGrant` (hierarchical parent-group heartbeat via `LEASE_GROUP_EXTENSION_URI`) (ADR 0020) |
+| `lineage` | Task ancestry: `Lineage` (root, depth, and parent task id), `Lineage::child` for delegated tasks, and `tree` to reconstruct a job tree (ADR 0034) |
+| `prelude` | Convenience re-exports of `FailureClass` and `TaskFailureExt` |
+| `provenance` | Marks messages and artifacts as AI-generated and signs them (`mark_ai_generated`; `sign_content`, `verify_content` with the `signing` feature) |
+| `steering` | The steering extension: `declare` marks a message to a running task; `Receipt` and `Delivery` report inbox delivery (ADR 0036) |
+
+### Root Re-exports
+
+| Item | Description |
+|------|-------------|
+| `FailureClass` | Structured failure class carried on a failed task's metadata (`InvalidRequest`, `Transient`, `PolicyRefusal`, `BudgetExhausted`, `Internal`) |
+| `TaskFailureExt` | Extension trait adding `Task::failure_class()` to inspect a task's classified failure reason |
+
+## Outbound Networking (`a2a-protocol-net`)
+
+Shared outbound-HTTP primitives used by both `a2a-protocol-client` and `a2a-protocol-server`.
+
+### Networking Modules
+
+| Module | Contents |
+|--------|----------|
+| `connector` | `ProxyConnector` (direct, `HTTP CONNECT` tunnel with end-to-end TLS, or forward proxy; fails closed on unsupported proxy schemes unless `allow_direct_on_unsupported_proxy()` is called) and `Conn` (`tls-rustls` feature, on by default) |
+| `proxy` | HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, and NO_PROXY rules with loopback exemption and IPv6/wildcard matching |
+| `roots` | Outbound TLS root store combining bundled Mozilla roots with SSL_CERT_FILE / SSL_CERT_DIR, plus `default_crypto_provider` and `ring_provider` (`tls-rustls` feature, on by default) |
+
+## Telemetry (`a2a-protocol-telemetry`)
+
+Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper and rustls (also re-exported by `a2a-protocol-server` behind the opt-in `otlp` feature).
+
+### Telemetry Exports
+
+| Item | Description |
+|------|-------------|
+| `Telemetry` | `#[must_use]` guard owning the trace, metric, and log providers plus private export runtime; flushes on `shutdown()` or drop (`Telemetry::init`, `Telemetry::init_where_configured`, `Telemetry::builder`) |
+| `TelemetryBuilder` | Fluent builder for service name, OTLP protocol/compression, console format, Langfuse preset, Prometheus scrape listener, and export-where-configured mode |
+| `OtlpProtocol` | Wire protocol for OTLP export: gRPC, HTTP/protobuf, or HTTP/JSON (`otlp-json` feature) |
+| `OtlpCompression` | OTLP payload compression: none or gzip (controlled by OTEL_EXPORTER_OTLP_COMPRESSION) |
+| `ConsoleFormat` | Format of stderr logs installed by `Telemetry`: compact text or JSON with trace context |
+| `Langfuse` | Preset configuring OTLP export and Basic authentication for Langfuse Cloud or self-hosted instances |
+| `LANGFUSE_SELF_HOSTED` | Default self-hosted Langfuse base URL constant (`http://localhost:3000`) |
+| `PrometheusScrape` | Handle rendering Prometheus text-format metrics so an application can serve `/metrics` on its own listener (`prometheus` feature) |
+| `TelemetryError` | Errors returned during telemetry initialization, flush, or shutdown |
+
 ## Client (`a2a-protocol-client`)
 
 ### Modules
 
 | Module | Contents |
 |--------|----------|
+| `admin` | Authenticated HTTP (`AdminClient`) and gRPC (`AdminGrpcClient`, `grpc` feature) client for `/admin/v1/halts` and `/admin/v1/leases` |
 | `auth` | Authentication interceptor and credential storage |
-| `balance` | Calls spread over the endpoints of one agent (`EndpointSource`, `StaticEndpoints`, `DnsEndpoints`), with ejection and opt-in hedging (`BalancePolicy`, `Ejection`, `Hedge`; `ClientBuilder::with_balancing`, ADR 0050) |
-| `builder` | Fluent builder for `A2aClient` |
+| `balance` | Calls spread over the endpoints of one agent (`EndpointSource`, `StaticEndpoints`, `DnsEndpoints`), with calls-in-flight + EWMA Power-of-Two-Choices load-aware routing (`EndpointLoad`, `LOAD_HEADER`, `parse_load_header`), ejection, and opt-in hedging (`BalancePolicy`, `Ejection`, `Hedge`; `ClientBuilder::with_balancing`, ADR 0050) |
+| `builder` | Fluent builder for `A2aClient` (`ClientBuilder::connect(url)` for one-step card discovery, `ClientBuilder::from_card`, `ClientBuilder::new`) |
 | `client` | The `A2aClient` itself |
 | `config` | Client configuration types |
-| `delegation` | `Delegation`: a task sent to another agent and cancelled with its parent — on the parent's cancel, a lost stream, or a dropped handle; `DelegationOptions::with_lineage` gives the child its job's lineage |
-| `delegation` | `Delegation`: a task sent to another agent and cancelled with its parent — on the parent's cancel, a lost stream, or a dropped handle; `HandOffPolicy` bounds how often it continues a child whose server handed its turn back (ADR 0054) |
+| `delegation` | `Delegation` and fan-out `DelegationGroup` (`GroupPolicy::{CollectAll, FailFast, Quorum, FirstSuccess}`), hierarchical `LeaseGroup` and jittered `RenewalWheel`, tracked `CancellationDrain`, fenced crash recovery (`SupervisorRecovery`, `Aes256GcmJournalCipher`), `DelegationOptions::with_lineage`, and `HandOffPolicy` (ADRs 0020, 0030, 0033, 0054) |
 | `discovery` | Agent card discovery with HTTP caching |
 | `error` | Client error types |
 | `interceptor` | Request/response interceptor infrastructure |
@@ -257,12 +311,12 @@ are rustdoc's job.
 | Type | Description |
 |------|-------------|
 | `A2aClient` | Main client for calling remote agents |
-| `ClientBuilder` | Fluent builder for client configuration |
+| `ClientBuilder` | Fluent builder for client configuration; prefer `ClientBuilder::connect(url)` for one-step card discovery, binding selection, and idempotency negotiation |
 | `ClientConfig` | Configuration for an `A2aClient` instance |
-| `EventStream` | Async SSE event stream |
+| `EventStream` | Async SSE event stream; skips unrecognized future `StreamResponse` frames fail-open (counted by `skipped_frames()`) while surfacing unknown enum values as `ClientError::UnrecognizedValue` |
 | `RetryPolicy` | Configurable retry with exponential backoff |
 | `RetryBudget` | Retries as a bounded fraction of calls, so retries cannot multiply an overload (`RetryPolicy::with_budget`) |
-| `RefusalTrust` | Which refusals prove a request was not accepted: a peer's marked refusal too (`PeerMarked`, the default) or only one this client made before sending (`LocalOnly`); read by the retry layer's resend of a non-idempotent call and a delegation's refund (`ClientBuilder::with_refusal_trust`, R-012) |
+| `RefusalTrust` | Which refusals prove a request was not accepted: a peer's marked refusal too (`PeerMarked`, the default) or only one this client made before sending (`LocalOnly`); read by the retry layer's resend of a non-idempotent call and a delegation's refund (`ClientBuilder::with_refusal_trust`) |
 | `HttpPool` | One set of HTTP connections many clients share, with an optional maximum connection lifetime, HTTP/2 PING and idle limits (`ClientBuilder::with_pool`, `HttpPool::shared()`), and per-origin state: a circuit breaker, an in-flight cap and a retry budget shared by its clients (`HttpPool::origins()`); needs `tls-rustls` |
 | `HttpPoolBuilder` | Builds an `HttpPool`: TLS configuration, connect and idle timeouts, idle connections per host, connection lifetime, HTTP/2 keep-alive (`HttpPool::builder()`) |
 | `OriginSnapshot` | One origin's state from `HttpPool::origins()`: calls in flight, how much longer it is ejected, failures and ejections in a row |
@@ -279,6 +333,7 @@ are rustdoc's job.
 
 | Function | Description |
 |----------|-------------|
+| `ClientBuilder::connect(base_url)` | `async` — fetches the agent card and returns a `ClientBuilder` pre-configured with its binding, capabilities, security preflight, and idempotency support |
 | `new_message_id()` | A fresh UUID v4 `MessageId` for a message about to be sent (in the SDK prelude too) |
 | `resolve_agent_card(base_url)` | `async` — fetches the `AgentCard` from the standard well-known path; no headers, 30 s budget |
 | `resolve_agent_card_with_options(base_url, &options)` | `async` — the same with the headers and budget in a `CardFetchOptions` (`discovery` module; `fetch_card_from_url_with_options` for an absolute URL) |
@@ -297,7 +352,7 @@ are rustdoc's job.
 | `subscribe_to_task(id)` | `EventStream` | Re-subscribe to task events |
 | `follow_task(id, poll_every)` | `TaskFollow` | Follow a task to its end: subscribe when the agent streams, poll `GetTask` when it does not (§7.6.2) |
 | `subscribe_to_task_from(id, last_event_id)` | `EventStream` | Resume a broken stream from its last SSE `id:` (sends `Last-Event-ID`) |
-| `set_push_config(config)` | `TaskPushNotificationConfig` | Create push config |
+| `create_push_config(config)` | `TaskPushNotificationConfig` | Create push config (`set_push_config(config)` is a deprecated alias since 0.16.0) |
 | `get_push_config(task_id, id)` | `TaskPushNotificationConfig` | Get push config |
 | `list_push_configs(params)` | `ListPushConfigsResponse` | List push configs |
 | `delete_push_config(task_id, id)` | `()` | Delete push config |
@@ -340,6 +395,7 @@ are rustdoc's job.
 | `Transport` | Pluggable transport trait |
 | `JsonRpcTransport` | JSON-RPC 2.0 transport |
 | `RestTransport` | REST/HTTP transport |
+| `SubscribeMethod` | HTTP verb strategy for REST `SubscribeToTask` (`/tasks/{id}:subscribe`): `PostWithGetFallback` (default), `PostOnly`, or `GetOnly` |
 | `WebSocketTransport` | WebSocket transport (`websocket` feature) |
 | `WebSocketTransportConfig` | Configuration for `WebSocketTransport::connect_with_config` (`websocket` feature) |
 | `GrpcTransport` | gRPC transport (`grpc` feature); dials `host:port` targets and `http(s)://` URLs |
@@ -354,7 +410,7 @@ are rustdoc's job.
 | `admission` | `Admission`, the opt-in gate in front of the send path set with `RequestHandlerBuilder::with_admission`: a capacity, `TenantShare` reservations, a bounded wait inside the send's budget, priority classes and weighted rounds; `AdmissionLoad` is what `RequestHandler::admission_load` reports (ADR 0045) |
 | `agent_card` | Agent card HTTP handlers (static, dynamic, and caching utilities) |
 | `approval` | `ApprovalGate`: admits an approval decision only from an allowed, authenticated approver, for the pending request and its digest, and with `with_quorum(n)` only once `n` distinct approvers have approved (recorded under `QUORUM_METADATA_KEY`); `VerifiedApproval` is what the executor sees |
-| `audit` | `AuditLog`, its stores, retention and legal holds; records every call, run, task event and cancel request (`audit` feature); `AuditPrivacy`, `AuditLog::with_privacy`, `reveal`, `digest_matches` and `erase_subject` protect who and what records name and erase a person (`audit` and `encryption`) |
+| `audit` | `AuditLog`, its stores, retention, legal holds, per-replica sharded streams (`with_replica_id`, `merkle_checkpoint`, `verify_logical`), and bounded disk WAL fallback spool (`AuditWalSpool`, `AuditWalConfig`) (`audit` feature); `AuditPrivacy`, `AuditLog::with_privacy`, `reveal`, `digest_matches`, and `erase_subject` protect PII and support subject erasure (`audit` and `encryption`) |
 | `auth` | Server-side authentication interceptors |
 | `builder` | Builder for `RequestHandler` |
 | `call_context` | Call context for server-side interceptors |
@@ -389,14 +445,16 @@ are rustdoc's job.
 | `A2A_VERSION_METADATA_KEY` | The service parameter naming the A2A protocol version, spelled the way a non-HTTP binding carries it |
 | `PEER_ADDR_KEY` | The headers-map key (`":peer-addr"`) under which a binding records the connection's address for `CallContext::peer_addr` |
 | `PEER_CERTIFICATE_KEY` | The headers-map key (`":peer-certificate"`) under which a binding records the client's mutual-TLS certificate, base64 DER, for `CallContext::peer_certificate` |
+| `HALTED_REASON` | The `ErrorInfo` reason (`"HALTED"`) a halt refusal carries on every binding (ADR 0049) |
+| `A2A_RUST_ERROR_DOMAIN` | The `ErrorInfo` domain (`"a2a-rust.com"`) attached to `a2a-rust.com` structured error details (ADR 0049) |
 
 ### Core Types
 
 | Type | Description |
 |------|-------------|
-| `RequestHandler` | Central protocol orchestrator |
+| `RequestHandler` | Central protocol orchestrator; includes `running_in_root` and `halt_reason_for_root` for per-job lineage and halt inspection |
 | `RequestHandlerBuilder` | Fluent builder for handler configuration |
-| `RequestContext` | Per-execution context (task ID, message, etc.) |
+| `RequestContext` | Per-execution context (task ID, message, cancellation token); includes `lineage` and `child_lineage` for delegation ancestry |
 | `CancellationToken` | The type of `RequestContext::cancellation_token`, re-exported so an executor need not depend on `tokio-util` to name it |
 | `CallContext` | Per-request metadata (request ID, headers, tenant) |
 | `SteeringConfig` | Turns steering on and bounds it: the inbox's capacity (16), the message size (64 KiB), and whether a handed-off message is announced with PostgreSQL notifications |
@@ -410,10 +468,6 @@ are rustdoc's job.
 | `ShutdownReport` | What a shutdown actually managed to do (live queues it had to destroy, whether executor cleanup completed) |
 | `InFlightReport` | What `RequestHandler::finish_in_flight` / `cancel_in_flight` did: tasks that completed on their own, tasks cancelled, still running at the end of the grace period, whether everything finished |
 | `HaltScope` | What `RequestHandler::halt` applies to: one job (`HaltScope::root(tenant, root)`, ADR 0034), one tenant, or all |
-| `RequestHandler::running_in_root` / `halt_reason_for_root` | The turns of one job running in this process, with their lineage; why a job's sends are refused |
-| `RequestContext::lineage` / `child_lineage` | The turn's job, and the lineage to give a task it delegates |
-| `HALTED_REASON`, `A2A_RUST_ERROR_DOMAIN` | The `ErrorInfo` reason (HALTED) and domain (a2a-rust.com) a halt refusal carries on every binding (ADR 0049) |
-| `HaltScope` | What `RequestHandler::halt` applies to: one tenant, or all |
 | `LoadReport` | What `RequestHandler::load` reports: turns running, sends queued at the admission gate, the capacity, `draining`, `halted`; `utilization_permille`, `to_json` (the `/load` body) and `header_value` (ADR 0046) |
 | `LOAD_HEADER` | `endpoint-load-metrics`, the response header carrying the load in ORCA's text form when the handler is built `with_load_reporting()` |
 | `HaltReport` | What a halt did: `stopped`, the ids of the tasks whose token it fired, and `persisted`, whether the halt store took it (`None` without a store) |
@@ -441,6 +495,7 @@ are rustdoc's job.
 | `Metrics` | Pluggable metrics observer (requests, latency, errors) |
 | `TenantResolver` | Extracts tenant from request context |
 | `RateLimitCounter` | A request counter every replica shares |
+| `QuotaBackend` | Distributed lease-backed quota backend trait (`acquire` / `release`) shared across replicas |
 | `ToolModel` | One completion turn of a model that can call tools: preamble, conversation and tool specs in, text and tool calls out, with the usage, model, id and finish reason the provider reported; `server()` says where it is served, for the spans (`tool-loop` feature) |
 | `Tool` | Something a model may call: a name, a description, a JSON Schema, `read_only` (default `false`) and `call(invocation)`, given the arguments and an idempotency key (`tool-loop` feature, ADR 0026) |
 
@@ -449,13 +504,15 @@ are rustdoc's job.
 | Type | Description |
 |------|-------------|
 | `JsonRpcDispatcher` | JSON-RPC 2.0 HTTP dispatcher (implements `Dispatcher`) |
-| `RestDispatcher` | RESTful HTTP dispatcher (implements `Dispatcher`) |
-| `CombinedDispatcher` | JSON-RPC and REST on one listener: a `POST` to the JSON-RPC path is JSON-RPC, the rest is REST (implements `Dispatcher`); `with_websocket` adds the WebSocket binding on the same port, upgraded at the JSON-RPC path (`websocket` feature, ADR 0055) |
+| `RestDispatcher` | RESTful HTTP dispatcher (implements `Dispatcher`); mounts an optional `AdminControlPlane` via `.with_admin(...)` |
+| `CombinedDispatcher` | JSON-RPC and REST on one listener: a `POST` to the JSON-RPC path is JSON-RPC, the rest is REST (implements `Dispatcher`); `with_websocket` adds the WebSocket binding on the same port (`websocket` feature, ADR 0055), and `.with_admin(AdminControlPlane)` mounts `/admin/v1/*` |
 | `WebSocketUpgrades` | The connections an HTTP dispatcher upgraded to WebSockets: `open()`, and `close(within)`, which `Server::serve_with_shutdown` calls in its drain and an axum application calls itself (`RestRouter::websocket_upgrades`) |
 | `WebSocketDispatcher` | WebSocket dispatcher (`websocket` feature); `with_serve_config(ServeConfig)` takes the listener settings `Server` takes, and `serve_with_shutdown(listener, signal)` on an `Arc` of it serves (ADR 0052) |
-| `GrpcDispatcher` | gRPC dispatcher (`grpc` feature); `with_serve_config(ServeConfig)` takes the listener settings `Server` takes, and `serve_with_shutdown(listener, signal)` serves (ADR 0052); `with_rustls(rustls::ServerConfig)` serves TLS through this crate's handshake, so a `ReloadingCertResolver` rotates it (`grpc-tls` and `tls-rustls`) |
+| `GrpcDispatcher` | gRPC dispatcher (`grpc` feature); `with_serve_config(ServeConfig)` takes the listener settings `Server` takes, `serve_with_shutdown(listener, signal)` serves (ADR 0052), `.with_admin(AdminControlPlane)` mounts `a2a.admin.v1.AdminService`, and `with_rustls(rustls::ServerConfig)` serves TLS through this crate's handshake so a `ReloadingCertResolver` rotates it (`grpc-tls` and `tls-rustls`) |
 | `RestRouter` | Axum framework adapter (`axum` feature): an axum `Router` for the HTTP+JSON binding (`into_router`), and a `Dispatcher` that `Server` serves; `A2aRouter` is the same type under its original name (ADR 0053) |
 | `A2aRouter` | The type `RestRouter` names (`axum` feature), under its original name; not deprecated (ADR 0053) |
+| `AdminControlPlane` | Opt-in authenticated control plane for `/admin/v1/halts`, `/admin/v1/leases`, and gRPC `a2a.admin.v1.AdminService` (fail-closed without an authenticating `ServerInterceptor`) |
+| `AdminDispatcher` | Standalone HTTP `Dispatcher` serving an `AdminControlPlane` on an internal or loopback listener |
 
 ### Server Startup
 
@@ -470,6 +527,7 @@ are rustdoc's job.
 | `DispatchConfig` | Configuration for dispatch-layer limits shared by both JSON-RPC and REST dispatchers; `with_base_path` names a reverse proxy's path prefix |
 | `GrpcConfig` | Configuration for the gRPC dispatcher (`grpc` feature) |
 | `validate_version_metadata(metadata, required)` | Validates the A2A version carried in a binding's request metadata |
+| `negotiate_version_metadata(metadata, required, supported)` | Validates and parses the A2A version carried in a binding's request metadata against a set of `ProtocolVersion` values |
 
 ### Executor Helpers
 
@@ -546,6 +604,9 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `PathSegmentTenantResolver` | `TenantResolver` that parses tenant from a configurable path segment |
 | `RateLimitInterceptor` | Per-caller rate limiting interceptor |
 | `PostgresRateLimitCounter` | A `RateLimitCounter` backed by a PostgreSQL table (`postgres` feature) |
+| `InMemoryQuotaBackend` | Atomic TTL-bounded in-memory `QuotaBackend` implementation |
+| `QuotaGuard` | Fail-closed-by-default distributed quota enforcer wrapping a `QuotaBackend` |
+| `QuotaPermit` | Active quota reservation returned by `QuotaGuard::try_acquire` |
 | `ApiKeyAuthInterceptor` | Rejects requests whose API-key header is absent or not in the allowed set |
 | `BearerTokenAuthInterceptor` | Rejects requests whose bearer token is absent or not in the allowed set |
 | `AuthFailureThrottle` | Refuses a peer whose credentials were refused too often, until its window ends |
@@ -568,12 +629,14 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 |------|------|-------------|
 | `EventEmitter` | struct | Ergonomic event emission helper (wraps an `EventQueueWriter`): `status`, `text_artifact`, `artifact_chunk`, `complete_with` and `complete_with_text` (the result artifact then `Completed`), `fail`, `auth_required`, `request_approval` |
 | `ArtifactChunk` | struct | Where an artifact update sits in its artifact (`append`, `last`), for `EventEmitter::artifact_chunk`: `whole()`, `first()`, `append()`, `last()` |
+| `AuthWaitOutcome` | enum | Outcome of `EventEmitter::wait_for_auth_or_yield`: `Authorized`, `ContinuationRequested`, or `Cancelled` |
 | `EventQueueWriter` | trait | Write events to a task's event stream |
 | `EventQueueReader` | trait | Read events from a task's event stream |
 | `EventQueueManager` | struct | Per-task queue lifecycle manager (create / lookup / destroy); `with_max_buffered_bytes` bounds the bytes all its queues hold at once and `buffered_bytes` reports them (ADR 0047) |
 | `InMemoryQueueWriter` | struct | Bounded-channel `EventQueueWriter` implementation |
 | `InMemoryQueueReader` | struct | Bounded-channel `EventQueueReader` implementation |
 | `StreamEvent` | struct | One queued event and its position in the task's event log (the SSE `id:`) |
+| `Subscriber` | struct | Version-tagged stream subscriber pairing a negotiated `ProtocolVersion` with its delivery channel |
 
 ### Configuration
 
@@ -586,6 +649,8 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `PerTenantConfig` | Per-tenant configuration for timeouts, capacity limits, and executor selection |
 | `TenantLimits` | Resource limits declared for a single tenant |
 | `RateLimitConfig` | Configuration for `RateLimitInterceptor` |
+| `RateLimitFailureMode` | Behaviour when a shared `RateLimitCounter` or `QuotaBackend` errors: `FallbackLocal` or `FailClosed` |
+| `QuotaDecision` | Outcome of `QuotaBackend::acquire`: `Granted` or `Denied` |
 | `TrustedProxy` | An address range (`10.0.0.0/8`) of reverse proxies whose forwarded header is believed; set on `RateLimitConfig` and `AuthFailureThrottleConfig`, and on `ForwardedClientCert` |
 | `ForwardedHeader` | The header the trusted proxies write the client address into: `XForwardedFor` (default) or RFC 7239 `Forwarded`; `with_forwarded_header` on `RateLimitConfig` and `AuthFailureThrottleConfig` |
 | `InvalidTrustedProxy` | Why a string is not a `TrustedProxy` |
@@ -601,19 +666,21 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | Module | Re-exports |
 |--------|-----------|
 | `a2a_protocol_sdk::types` | All `a2a-protocol-types` exports |
+| `a2a_protocol_sdk::extensions` | All `a2a-protocol-extensions` exports |
 | `a2a_protocol_sdk::client` | All `a2a-protocol-client` exports |
 | `a2a_protocol_sdk::server` | All `a2a-protocol-server` exports |
 | `a2a_protocol_sdk::prelude` | Most commonly used types |
 
-### Telemetry
+### Extensions & Telemetry
 
 | Item | Description |
 |------|-------------|
-| `Telemetry` | OpenTelemetry for the process, from the standard `OTEL_*` environment: every signal is exported (to `localhost` when nothing names an endpoint) unless `with_export_where_configured()` limits it to the signals an endpoint names (`otlp`, on by default; `a2a_protocol_server::otel::Telemetry`) |
+| `TaskFailureExt` | Extension trait adding `Task::failure_class()` to inspect classified failure reasons (`a2a_protocol_extensions::failure::TaskFailureExt`) |
+| `Telemetry` | OpenTelemetry for the process, from the standard `OTEL_*` environment: every signal is exported (to `localhost` when nothing names an endpoint) unless `with_export_where_configured()` limits it to the signals an endpoint names (opt-in `otlp` feature; `a2a_protocol_server::otel::Telemetry`) |
 
 ### Prelude Contents
 
-The prelude includes the most commonly used types from all three crates — see [Project Structure](../getting-started/project-structure.md#the-prelude) for the full list.
+The prelude includes the most commonly used types from all four re-exported crates (`types`, `extensions`, `client`, and `server`) — see [Project Structure](../getting-started/project-structure.md#the-prelude) for the full list.
 
 ## Constructors Cheatsheet
 

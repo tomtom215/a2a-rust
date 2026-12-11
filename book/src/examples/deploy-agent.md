@@ -29,10 +29,13 @@ to production and finds it answers only to itself.
 ## Run it
 
 Locally it needs nothing but Rust; Docker, Kubernetes and PostgreSQL are for
-the deployment steps further down.
+the deployment steps further down. `examples/deploy-agent` uses a standalone
+manifest outside the root workspace (so `tikv-jemalloc-sys` does not pull
+`make` into workspace-wide builds), so pass `--manifest-path` from the
+repository root (or run inside `examples/deploy-agent/`):
 
 ```bash
-cargo run -p deploy-agent
+cargo run --manifest-path examples/deploy-agent/Cargo.toml
 curl localhost:8080/health
 curl localhost:8080/ready
 curl localhost:8080/.well-known/agent-card.json
@@ -68,7 +71,7 @@ refuses to start, because the misconfiguration survives the deploy.
 With the defaults, the log reads (the first line is the telemetry setup's):
 
 ```text
-INFO a2a_protocol_server::otel::telemetry: telemetry: nothing is exported; set OTEL_EXPORTER_OTLP_ENDPOINT to send it to a collector, or OTEL_TRACES_EXPORTER=console to print spans
+INFO a2a_protocol_telemetry::subscriber: telemetry: nothing is exported; set OTEL_EXPORTER_OTLP_ENDPOINT to send it to a collector, or OTEL_TRACES_EXPORTER=console to print spans
 WARN deploy_agent: A2A_DATABASE_URL is unset: tasks are kept in this process's memory, so run one replica, or set A2A_DATABASE_URL to a PostgreSQL database every replica shares
 INFO deploy_agent: deploy-agent serving JSON-RPC and HTTP+JSON listening=[::]:8080 advertising=http://localhost:8080
 ```
@@ -143,11 +146,13 @@ docker build -f examples/deploy-agent/Dockerfile -t deploy-agent .
 docker run --rm -p 8080:8080 -e AGENT_URL=http://localhost:8080 deploy-agent
 ```
 
-Two stages: build with the toolchain, ship without it. The dependencies are
-built in a layer of their own (cargo-chef), which Docker reuses until a
-manifest or `Cargo.lock` changes: after a change to the source only, a rebuild
-took 221 s against 428 s from nothing. The runtime image is Debian slim and
-runs as uid 10001.
+Four stages (`chef`, `planner`, `build`, and `runtime`): install `cargo-chef`,
+prepare the dependency recipe, cook the dependencies in a cached layer before
+compiling the release binary, and ship only the binary without the Rust
+toolchain. Docker reuses the cooked dependency layer until a manifest or
+`Cargo.lock` changes: after a change to the source only, a rebuild took 221 s
+against 428 s from nothing. The `runtime` image is Debian slim and runs as
+uid 10001.
 
 The `ENTRYPOINT` is exec form, so the binary is PID 1 and receives `SIGTERM`
 directly. The shell form puts `/bin/sh` there, which does not forward signals
@@ -169,7 +174,12 @@ docker run --rm -p 8080:8080 --network a2a-observability_default \
 ## Kubernetes
 
 ```bash
+kubectl create secret generic deploy-agent-db \
+  --from-literal=url='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full&sslrootcert=/path/ca.pem'
 kubectl apply -f examples/deploy-agent/deployment.yaml
+# Optional: restrict ingress to the ingress controller and terminate TLS for AGENT_URL's host
+# (edit the two marked values in network.yaml first):
+kubectl apply -f examples/deploy-agent/network.yaml
 ```
 
 <figure class="diagram">
@@ -178,23 +188,32 @@ kubectl apply -f examples/deploy-agent/deployment.yaml
 <figcaption>What <code>deployment.yaml</code> sets up: two replicas, their probes, one shared store.</figcaption>
 </figure>
 
-Three edits first (as shipped, `kubectl apply` fails twice: the Secret is
-missing, then the image cannot be pulled):
+The shipped manifest pins the published release image
+(`ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0` — tagged per release, with no
+`:latest`) and sets `imagePullPolicy: IfNotPresent`. Before applying it:
 
-- **The image.** The manifest names `deploy-agent:latest` and sets no
-  `imagePullPolicy`, and Kubernetes pulls a `:latest` image by default, so a
-  locally built image is not used. Push it to a registry the cluster can reach
-  and set `image:` to it, or on kind run `kind load docker-image deploy-agent`
-  and set `imagePullPolicy: IfNotPresent`.
-- **`AGENT_URL`.** The manifest sets the in-cluster Service URL in the pod's
-  own namespace. Set it to the URL callers will use.
-- **The database.** The manifest runs two replicas and takes `A2A_DATABASE_URL`
-  from the Secret `deploy-agent-db`, which you create:
-  `kubectl create secret generic deploy-agent-db --from-literal=url='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full&sslrootcert=/path/ca.pem'`.
-  A pod without it does not start (`CreateContainerConfigError`), on purpose:
-  two replicas on in-memory stores answer `TaskNotFound` for every task the
-  other one created. For one replica and no database, delete the entry and
-  set `replicas: 1`.
+- **The database Secret.** The manifest runs two replicas and takes
+  `A2A_DATABASE_URL` from the Secret `deploy-agent-db` created in the first
+  command above. A pod without it does not start (`CreateContainerConfigError`),
+  on purpose: two replicas on in-memory stores answer `TaskNotFound` for every
+  task the other one created. For one replica and no database, delete the
+  `A2A_DATABASE_URL` entry and set `replicas: 1`.
+- **`AGENT_URL`.** The manifest defaults to the in-cluster Service URL in the
+  pod's own namespace. Set it to the external URL callers will use when
+  exposing the agent through an Ingress.
+- **Custom image (optional).** To run a locally built image instead of the
+  published GHCR release, push it to a registry the cluster can reach and
+  update `image:`, or on kind run `kind load docker-image deploy-agent:dev` and
+  set `image: deploy-agent:dev` (`imagePullPolicy: IfNotPresent` is already set
+  so kind uses the loaded image).
+
+Each published GHCR image carries a Sigstore-signed SLSA build-provenance
+attestation that you can verify before deploying:
+
+```bash
+gh attestation verify oci://ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0 \
+  --repo tomtom215/a2a-rust
+```
 
 Two replicas on one database need no session affinity: each turn of a task
 takes a claim in the database, so a continuation that reaches the other pod
@@ -216,11 +235,17 @@ The manifest also sets:
 - the Pod Security **restricted** settings: non-root, `seccompProfile:
   RuntimeDefault`, a read-only root filesystem, every capability dropped,
   and no service-account token;
+- `TOKIO_WORKER_THREADS=2` and `_RJEM_MALLOC_CONF=narenas:2,background_thread:true`,
+  sizing runtime workers and jemalloc arenas to the pod's CPU budget rather
+  than the host node's core count (raise both with the pod's CPU allocation);
 - `DRAIN_DELAY_SECONDS=5`.
 
-The OTLP variables are in the manifest, commented out; uncommented, they set
-`service.instance.id` from the pod name, which is what tells the replicas
-apart.
+The companion `examples/deploy-agent/network.yaml` adds a `NetworkPolicy`
+admitting only the ingress controller's namespace to port `8080` and an
+`Ingress` terminating TLS for `AGENT_URL`'s host (with proxy buffering disabled
+and a 3600 s read timeout so SSE streams stay open). The OTLP variables are in
+`deployment.yaml`, commented out; uncommented, they set `service.instance.id`
+from the pod name, which is what tells the replicas apart.
 
 ## Shutdown timeline
 
@@ -250,14 +275,19 @@ other replica.
 ## Tests and allocator
 
 ```bash
-cargo test -p deploy-agent
+cargo test --manifest-path examples/deploy-agent/Cargo.toml
 ```
 
-Seven tests. Five drive the real server over a real socket rather than
-calling the handler directly — the point of this example is the wiring, and
-asserting on the handler would skip precisely the part that can be wrong. Two
-check that a configuration it cannot use is refused and that the database URL
-is logged without its password.
+Fourteen tests in total (thirteen run by default, plus one `#[ignore]`
+PostgreSQL retention sweep test). Five drive the real server over a real socket
+rather than calling the handler directly — the point of this example is the
+wiring, and asserting on the handler would skip precisely the part that can be
+wrong. The other eight default tests verify configuration refusal, password
+redaction in both URL userinfo and query parameters, `A2A_DATABASE_URL` vs
+`DATABASE_URL` precedence and warning, configured pool sizes reaching the
+stores, `AGENT_VERSION` reporting, and `TASK_RETENTION_HOURS` parsing; the
+fourteenth (`-- --ignored` with `A2A_TEST_POSTGRES_URL` set) exercises the
+hourly retention sweep against a live PostgreSQL instance.
 
 The binary runs on jemalloc (`tikv-jemallocator`), not glibc's allocator. A
 long-running server's bounded task store keeps a fixed-size heap full of freed

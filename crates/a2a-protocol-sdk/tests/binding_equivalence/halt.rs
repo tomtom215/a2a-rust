@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use a2a_protocol_client::retry::RetryPolicy;
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_server::HaltScope;
-use a2a_protocol_types::idempotency;
 use a2a_protocol_types::{Message, MessageSendParams, Part};
 
 use super::harness::{Binding, serve};

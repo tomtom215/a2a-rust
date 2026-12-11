@@ -75,15 +75,30 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// Takes one `data:` payload, handing `sink` the text it adds.
+    /// Takes one `data:` payload, handing `sink` the text it adds without
+    /// awaiting. Async readers should call [`data_piece`](Self::data_piece)
+    /// and await [`TextSink::send`] to preserve bounded-channel backpressure.
     ///
     /// # Errors
     ///
     /// [`ModelError::InvalidResponse`] when it is not a chunk.
+    #[cfg(test)]
     pub fn data(&mut self, payload: &str, sink: &TextSink) -> Result<(), ModelError> {
+        if let Some(piece) = self.data_piece(payload)? {
+            sink.push(&piece);
+        }
+        Ok(())
+    }
+
+    /// Takes one `data:` payload and returns any non-empty text delta it adds.
+    ///
+    /// # Errors
+    ///
+    /// [`ModelError::InvalidResponse`] when it is not a chunk.
+    pub fn data_piece(&mut self, payload: &str) -> Result<Option<String>, ModelError> {
         if payload.trim() == "[DONE]" {
             self.done = true;
-            return Ok(());
+            return Ok(None);
         }
         let chunk: Chunk = serde_json::from_str(payload)
             .map_err(|e| ModelError::InvalidResponse(format!("not a completion chunk: {e}")))?;
@@ -100,7 +115,7 @@ impl Turn {
             ));
         }
         let Some(choice) = chunk.choices.into_iter().next() else {
-            return Ok(());
+            return Ok(None);
         };
         let piece = match choice.delta.content {
             Some(Value::String(text)) => text,
@@ -110,7 +125,6 @@ impl Turn {
                 .collect(),
             _ => String::new(),
         };
-        sink.push(&piece);
         self.text.push_str(&piece);
         for call in choice.delta.tool_calls {
             let (id, name, arguments) = self.calls.entry(call.index).or_default();
@@ -131,7 +145,7 @@ impl Turn {
         if choice.finish_reason.is_some() {
             self.finish_reason = choice.finish_reason;
         }
-        Ok(())
+        Ok((!piece.is_empty()).then_some(piece))
     }
 
     /// The turn the chunks made.
@@ -198,7 +212,9 @@ pub async fn read(
             let line: Vec<u8> = buffer.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line);
             if let Some(payload) = line.trim_end().strip_prefix("data:") {
-                turn.data(payload.trim_start(), sink)?;
+                if let Some(piece) = turn.data_piece(payload.trim_start())? {
+                    sink.send(&piece).await;
+                }
                 if turn.done {
                     return turn.finish();
                 }
@@ -208,8 +224,9 @@ pub async fn read(
     if let Some(payload) = String::from_utf8_lossy(&buffer)
         .trim_end()
         .strip_prefix("data:")
+        && let Some(piece) = turn.data_piece(payload.trim_start())?
     {
-        turn.data(payload.trim_start(), sink)?;
+        sink.send(&piece).await;
     }
     turn.finish()
 }

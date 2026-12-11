@@ -8,9 +8,10 @@
 //! Spec §13.4: "Credentials SHOULD be transmitted only over encrypted
 //! connections". The interceptor chain checks each request after its
 //! `before` hooks run: a credential bound for an `http://` or `ws://`
-//! endpoint on a host other than loopback is logged once, or refused when
-//! the client was built with
-//! [`require_https_credentials`](crate::ClientBuilder::require_https_credentials).
+//! endpoint on a host other than loopback is refused by default (fail-closed,
+//! matching [`require_https_credentials`](crate::ClientBuilder::require_https_credentials)),
+//! or logged once when the client explicitly opts in via
+//! [`allow_plaintext_credentials`](crate::ClientBuilder::allow_plaintext_credentials).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,17 +23,32 @@ const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "proxy-authorization", "
 
 /// Where credentials go, and what to do when the endpoint is plaintext.
 /// Its `Debug` shows names and an origin, never a credential.
-#[derive(Debug, Default)]
+///
+/// Defaults to failing closed (`refuse = true`) for non-loopback plaintext
+/// endpoints; call [`allow_plaintext`](Self::allow_plaintext) to opt in to
+/// warn-once plaintext credentials.
+#[derive(Debug)]
 pub struct Guard {
     /// Header (lowercase) and query parameter names an
     /// [`AuthInterceptor`](crate::auth::AuthInterceptor) in the chain writes
     /// an API key to, beyond [`CREDENTIAL_HEADERS`].
     headers: Vec<String>,
     params: Vec<String>,
-    /// Refuse rather than warn.
+    /// Refuse rather than warn. Defaults to `true` (fail-closed).
     refuse: bool,
     /// Set when the endpoint is plaintext to a remote host.
     peer: Option<Peer>,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            headers: Vec::new(),
+            params: Vec::new(),
+            refuse: true,
+            peer: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -51,9 +67,15 @@ impl Guard {
         self.params.push(name.to_owned());
     }
 
-    /// Refuse a credential to a plaintext remote endpoint, not just warn.
+    /// Refuse a credential to a plaintext remote endpoint (the default).
     pub const fn refuse(&mut self) {
         self.refuse = true;
+    }
+
+    /// Opt in to allowing credentials over a plaintext remote endpoint,
+    /// logging a warning once instead of refusing.
+    pub const fn allow_plaintext(&mut self) {
+        self.refuse = false;
     }
 
     /// Arms the check for `endpoint`, if it is plaintext to a remote host.

@@ -41,7 +41,7 @@ If your executor encounters an error, transition to `Failed` with a descriptive 
 ```rust
 # use a2a_protocol_sdk::prelude::*;
 # async fn do_work(_: &Message) -> Result<String, std::io::Error> { Ok(String::new()) }
-use a2a_protocol_sdk::types::failure::FailureClass;
+use a2a_protocol_sdk::extensions::failure::FailureClass;
 
 struct MyAgent;
 
@@ -65,7 +65,7 @@ agent_executor!(MyAgent, |ctx, queue| async {
 
 Returning `Err` also ends the task `Failed`; the class is then inferred from
 its code, which can only say `InvalidRequest` or `Internal`, unless the error
-carries one recorded with `a2a_protocol_types::failure::set_error_class`.
+carries one recorded with `a2a_protocol_extensions::failure::set_error_class`.
 
 What the caller reads depends on the code. An error of any code but
 `InternalError` is the executor's message to its caller, and its text is
@@ -74,10 +74,9 @@ caller reads `internal error (reference 3f9c0a1b2d4e)`, and the text is
 logged under that reference with the task id (feature `tracing`). That text
 is whatever the failure wrote, often a URL with its API key, a database's
 table names or a downstream agent's address, and every later `GetTask`
-returns it (audit SEC-07; before 2026-10-30 it was sent as it was). What
-`emit.fail` writes is sent as written: it is what you chose to tell the
-caller. `RequestHandlerBuilder::expose_internal_errors()` sends internal
-errors' text too, for development or an agent whose callers are its
+returns it. What `emit.fail` writes is sent as written: it is what you chose
+to tell the caller. `RequestHandlerBuilder::expose_internal_errors()` sends
+internal errors' text too, for development or an agent whose callers are its
 operators. The same rule holds for an internal error a store, an
 interceptor or a database returns to any call; the SDK's own messages (an
 executor's deadline, a refused configuration) are sent as written.

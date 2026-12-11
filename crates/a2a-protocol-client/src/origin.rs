@@ -18,6 +18,7 @@
 //! rotation sends it *forced* calls: a success closes it, a failure changes
 //! nothing (it is already out).
 
+mod load;
 pub mod transport;
 
 use std::collections::HashMap;
@@ -118,6 +119,7 @@ pub struct OriginState {
     in_flight: AtomicUsize,
     cap: Option<(Arc<Semaphore>, usize)>,
     budget: Option<Ledger>,
+    pub(super) load: crate::balance::load::LoadTracker,
 }
 
 impl OriginState {
@@ -134,6 +136,7 @@ impl OriginState {
             in_flight: AtomicUsize::new(0),
             cap: cap.map(|n| (Arc::new(Semaphore::new(n)), n)),
             budget: budget.map(Ledger::new),
+            load: crate::balance::load::LoadTracker::default(),
         }
     }
 

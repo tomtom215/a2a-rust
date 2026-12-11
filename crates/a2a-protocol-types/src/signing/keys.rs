@@ -89,9 +89,14 @@ impl VerifyingKey {
         }
     }
 
-    /// Verifies `signature` over `input` for the JWS `alg` in the header.
+    /// Verifies `sig` over `input` for the JWS `alg` in the header.
     /// A key is never tried under an algorithm other than its own.
-    pub(crate) fn verify(&self, alg: &str, input: &[u8], sig: &[u8]) -> A2aResult<()> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError`] with `InvalidParams` if `alg` does not match this
+    /// key's algorithm or if cryptographic verification fails.
+    pub fn verify(&self, alg: &str, input: &[u8], sig: &[u8]) -> A2aResult<()> {
         if alg != self.alg() {
             return Err(A2aError::invalid_params(format!(
                 "the signature is {alg}, the key is {}",

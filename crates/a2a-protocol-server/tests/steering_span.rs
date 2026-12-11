@@ -15,13 +15,13 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
+use a2a_protocol_extensions::steering;
 use a2a_protocol_server::{
     EventEmitter, RequestContext, RequestHandlerBuilder, SendMessageResult, SteeringConfig,
 };
 use a2a_protocol_types::Message;
 use a2a_protocol_types::params::{MessageSendParams, SendMessageConfiguration};
 use a2a_protocol_types::responses::SendMessageResponse;
-use a2a_protocol_types::steering;
 use a2a_protocol_types::task::TaskState;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::error::OTelSdkResult;

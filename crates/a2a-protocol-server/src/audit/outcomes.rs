@@ -26,11 +26,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use a2a_protocol_types::audit::{AuditRecord, kind};
+use a2a_protocol_extensions::audit::{AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;
 use super::store::record_millis;
+use super::wal::AuditWalSpool;
 
 /// Records a log holds for a store that is refusing them. A record past it is
 /// counted as lost.
@@ -63,6 +64,8 @@ pub(super) struct Outcomes {
     /// A retry task exists.
     retrying: AtomicBool,
     lost: AtomicU64,
+    /// Optional bounded disk WAL spool backing `pending` across restarts.
+    wal: Option<Arc<AuditWalSpool>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,6 +91,41 @@ fn call_id_of(record: &AuditRecord) -> Option<&str> {
 }
 
 impl AuditLog {
+    /// Attaches a bounded disk WAL fallback spool (`F-021`).
+    ///
+    /// Any intact records recovered when `spool` was opened are immediately
+    /// queued into [`pending_outcomes`](Self::pending_outcomes) so
+    /// [`flush_pending`](Self::flush_pending) (or the next required call)
+    /// replays them to the primary store.
+    #[must_use]
+    pub fn with_wal_spool(mut self, spool: AuditWalSpool) -> Self {
+        let recovered = spool.take_recovered();
+        if !recovered.is_empty() {
+            let mut pending = lock(&self.outcomes.pending);
+            for record in recovered {
+                pending.push_back(Spooled { record, refused: 0 });
+            }
+        }
+        self.outcomes.wal = Some(Arc::new(spool));
+        self
+    }
+
+    /// Whether a bounded disk WAL fallback spool is attached.
+    #[must_use]
+    pub const fn has_wal_spool(&self) -> bool {
+        self.outcomes.wal.is_some()
+    }
+
+    /// Appends `record` to the primary store, spooling it (to the configured
+    /// disk WAL or bounded in-memory spool) when the primary store fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns the primary store's error after spooling the record for replay.
+    pub async fn append_or_spool(self: &Arc<Self>, record: AuditRecord) -> A2aResult<AuditRecord> {
+        self.append_required(record).await
+    }
+
     /// Records waiting for the store to take them; see
     /// [`require_record`](Self::require_record).
     #[must_use]
@@ -131,7 +169,7 @@ impl AuditLog {
             match log.append(record.clone()).await {
                 Ok(sealed) => Ok(sealed),
                 Err(e) => {
-                    log.spool(record);
+                    log.spool(record).await;
                     Err(e)
                 }
             }
@@ -140,7 +178,37 @@ impl AuditLog {
         .unwrap_or_else(|e| Err(A2aError::internal(format!("an audit write failed: {e}"))))
     }
 
-    fn spool(self: &Arc<Self>, record: AuditRecord) {
+    async fn spool(self: &Arc<Self>, mut record: AuditRecord) {
+        record.chain = self.stream_chain(&record.chain);
+        if let Some(wal) = &self.outcomes.wal {
+            let committed = wal
+                .append_and_commit(&record, || {
+                    lock(&self.outcomes.pending).push_back(Spooled {
+                        record: record.clone(),
+                        refused: 1,
+                    });
+                })
+                .await;
+            match committed {
+                Ok(true) => self.ensure_retrying(),
+                Ok(false) => {
+                    self.outcomes.lost.fetch_add(1, Ordering::Relaxed);
+                    trace_error!(
+                        kind = %record.kind,
+                        "audit: disk WAL spool is full, a record is lost"
+                    );
+                }
+                Err(_err) => {
+                    self.outcomes.lost.fetch_add(1, Ordering::Relaxed);
+                    trace_error!(
+                        kind = %record.kind,
+                        error = %_err,
+                        "audit: disk WAL spool write failed, a record is lost"
+                    );
+                }
+            }
+            return;
+        }
         {
             let mut pending = lock(&self.outcomes.pending);
             if pending.len() >= MAX_PENDING {
@@ -174,21 +242,44 @@ impl AuditLog {
         let Ok(_one) = self.outcomes.draining.try_lock() else {
             return self.pending_outcomes();
         };
+        let mut changed = false;
         loop {
             let Some(record) = lock(&self.outcomes.pending)
                 .front()
                 .map(|s| s.record.clone())
             else {
+                self.compact_wal_if_changed(changed).await;
                 return 0;
             };
-            if self.append(record).await.is_ok() {
+            if self.append_verbatim(record).await.is_ok() {
                 lock(&self.outcomes.pending).pop_front();
+                changed = true;
                 continue;
             }
             if self.give_up_on_head().await {
+                changed = true;
                 continue;
             }
+            self.compact_wal_if_changed(changed).await;
             return self.pending_outcomes();
+        }
+    }
+
+    async fn compact_wal_if_changed(&self, changed: bool) {
+        if !changed {
+            return;
+        }
+        if let Some(wal) = &self.outcomes.wal
+            && let Err(_err) = wal
+                .sync_with(|| {
+                    lock(&self.outcomes.pending)
+                        .iter()
+                        .map(|s| s.record.clone())
+                        .collect()
+                })
+                .await
+        {
+            trace_error!(error = %_err, "audit: failed to compact disk WAL spool");
         }
     }
 
@@ -229,6 +320,14 @@ impl AuditLog {
     #[cfg(test)]
     pub(super) fn retry_task_running(&self) -> bool {
         self.outcomes.retrying.load(Ordering::SeqCst)
+    }
+
+    /// Starts the retry task if spooled records (e.g. recovered from a disk
+    /// WAL on restart) are waiting to be flushed.
+    pub(crate) fn ensure_retrying_if_pending(self: &Arc<Self>) {
+        if self.pending_outcomes() > 0 {
+            self.ensure_retrying();
+        }
     }
 
     /// Starts the task that retries the spool, unless one is running.
@@ -330,6 +429,15 @@ impl AuditLog {
         ids
     }
 
+    /// Appends `record` onto `record.chain` verbatim without `stream_chain`
+    /// rerouting, used by WAL replay and `reconcile_unresolved` so records
+    /// targeting a legacy unsharded chain land on that exact chain even when
+    /// replica sharding is active.
+    async fn append_verbatim(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
+        let _guard = self.lock_chain(&record.chain).await;
+        self.append_locked(record).await
+    }
+
     /// Closes every call [`unresolved_calls`](Self::unresolved_calls) finds
     /// with a `call.unresolved` record, and returns the records it wrote.
     ///
@@ -359,7 +467,9 @@ impl AuditLog {
                 .insert("callId".to_owned(), call.call_id.clone().into());
             r.detail
                 .insert("startedSeq".to_owned(), call.started_seq.into());
-            written.push(self.append(r).await?);
+            // Append onto `chain` verbatim so reconciling a legacy unsharded
+            // chain from a sharded `AuditLog` closes the call in the same chain.
+            written.push(self.append_verbatim(r).await?);
         }
         Ok(written)
     }

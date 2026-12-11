@@ -163,7 +163,7 @@ shared one:
 # use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 # fn secret_from_your_vault() -> [u8; 32] { [7; 32] }
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-# let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+# let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?.allow_private_urls();
 let tool_loop = ToolLoop::new(model, ToolSet::new())
     .with_idempotency_secret(secret_from_your_vault());
 # Ok(())

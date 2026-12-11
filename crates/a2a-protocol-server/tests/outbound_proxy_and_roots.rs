@@ -70,14 +70,13 @@ fn pki() -> Pki {
 /// a webhook (`/hook`), an OIDC discovery document and a chat completion, and
 /// counts the webhook posts.
 async fn receiver(pki: &Pki, hooks: Arc<AtomicUsize>) -> u16 {
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![pki.server_cert.clone()], pki.server_key.clone_key())
-    .unwrap();
+    let config =
+        rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![pki.server_cert.clone()], pki.server_key.clone_key())
+            .unwrap();
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -269,7 +268,9 @@ fn push_oidc_and_the_model_client_follow_ssl_cert_file_and_the_proxy_variables()
         assert!(found.is_ok(), "oidc discovery: {:?}", found.err());
 
         // The tool loop's model client.
-        let model = OpenAiChatModel::new(&format!("https://localhost:{port}/v1"), "m").unwrap();
+        let model = OpenAiChatModel::new(&format!("https://localhost:{port}/v1"), "m")
+            .unwrap()
+            .allow_private_urls();
         let messages = [ChatMessage::User("ping".to_owned())];
         let turn = model
             .complete(ChatRequest::new("", &messages, &[]))

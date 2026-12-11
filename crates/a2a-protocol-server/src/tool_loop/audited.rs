@@ -16,7 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, digest_of, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, digest_of, kind};
 
 use super::policy::{PolicyDecision, PolicyRequest, ToolPolicy};
 use crate::audit::AuditLog;

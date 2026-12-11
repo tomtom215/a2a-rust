@@ -101,9 +101,33 @@ The gRPC dispatcher had the same placeholder-URL bug as the HTTP dispatchers: th
 
 In a `tokio::spawn`-ed task, errors have no caller to return to. Using `let _ = store.save(...).await` silently drops failures, causing task state to diverge between the event queue and the persistent store.
 
-**Solution:** Use `if let Err(e) = store.save(...).await { trace_error!(...) }` so failures are observable via logs and metrics.
+**Solution:** Use `if let Err(e) = store.save(...).await { tracing::error!(error = %e, "task store save failed"); }` so failures are observable via logs and metrics.
+
+### REST `SubscribeToTask` POST vs GET 405 mismatch
+
+A2A v1.0.1 prose (§11.3.2) specifies `POST /tasks/{id}:subscribe`, whereas `a2a.proto`'s `google.api.http` annotation (and grpc-gateway / older v1.0.0 servers) binds `GET /tasks/{id}:subscribe`. Hard-coding a single HTTP verb produces `405 Method Not Allowed` against peers on the opposite side of that split.
+
+**Solution:** `ClientBuilder` defaults to `SubscribeMethod::PostWithGetFallback` — it sends `POST` first and retries once with `GET` on HTTP `405`. Override with `ClientBuilder::with_subscribe_method(SubscribeMethod::PostOnly | GetOnly)` only when you control both ends.
+
+### `ProxyConnector` fails closed on unsupported proxy schemes
+
+`a2a-protocol-net`'s `ProxyConnector` supports `http://` proxies (for forward HTTP and `HTTP CONNECT` HTTPS tunnels). If `HTTPS_PROXY`, `HTTP_PROXY`, or `ALL_PROXY` names an unsupported scheme such as `socks5://` or `https://`, silently falling back to a direct connection would bypass corporate egress policy.
+
+**Solution:** `ProxyConnector` fails closed with an error by default. Fix the proxy scheme in the environment, or explicitly opt in to direct fallback with a one-shot warning via `ProxyConnector::allow_direct_on_unsupported_proxy()`.
+
+### Per-operation W3C trace context over WebSocket and JSON-RPC batches
+
+A WebSocket connection upgrades once (so HTTP headers exist only on the handshake) and a JSON-RPC 2.0 batch packs many independent logical calls into one HTTP `POST`. Relying on HTTP `traceparent`/`tracestate` headers alone collapses distinct logical calls into one trace.
+
+**Solution:** Carry per-operation W3C `traceparent` and `tracestate` in-band in JSON-RPC `params._meta` (or `params.metadata`). This SDK's WebSocket and JSON-RPC batch dispatchers automatically extract per-operation trace context from `params._meta` and link the operation span back to the outer upgrade or batch transport span.
 
 ## gRPC Pitfalls
+
+### Echo `a2a-extensions` and `endpoint-load-metrics` in gRPC response metadata
+
+On HTTP bindings, activated extensions (`A2A-Extensions`) and ORCA load reports (`endpoint-load-metrics`) ride in HTTP response headers; on gRPC they ride in gRPC initial response metadata (`a2a-extensions`, `endpoint-load-metrics`). Custom gRPC proxies or middleware that strip unknown response metadata break extension negotiation and client-side EWMA P2C load balancing.
+
+**Solution:** Preserve `a2a-extensions` and `endpoint-load-metrics` across gRPC proxies and interceptors (`GrpcDispatcher` emits both automatically when extensions are active or `with_load_reporting()` is enabled).
 
 ### The `grpc` and `proto` features need no system `protoc`
 
@@ -131,4 +155,4 @@ Without a message size check, a client can send arbitrarily large WebSocket fram
 
 ### Tenant must be passed through all handler calls
 
-When extracting a tenant from the URL path (e.g., `/tenants/{tenant}/tasks/{taskId}`), the extracted tenant must be forwarded to every handler method call. Missing the tenant on any method causes requests to be processed in the wrong tenant context or with no tenant at all.
+When extracting a tenant from the URL path, remember that `RestDispatcher` and the Axum adapters (`RestRouter` / `A2aRouter`) support **both** the canonical A2A v1.0 §11.3 shape (`/{tenant}/tasks/{taskId}`) and the explicit prefix shape (`/tenants/{tenant}/tasks/{taskId}` — required if a tenant ID happens to match a literal route head such as `tasks` or `message`). Path segments must match one of those two shapes, and the extracted tenant must be forwarded to every handler method call; missing the tenant on any method causes requests to be processed in the wrong tenant context or with no tenant at all.

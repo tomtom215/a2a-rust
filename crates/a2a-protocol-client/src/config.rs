@@ -326,6 +326,17 @@ pub struct ClientConfig {
     /// keeps its reservation and its journal record open after one, and a
     /// delegation does not resend unkeyed after a refusal of its key.
     pub refusal_trust: crate::RefusalTrust,
+
+    /// HTTP verb strategy used by the REST transport for `SubscribeToTask`
+    /// (`/tasks/{id}:subscribe`).
+    ///
+    /// Spec §11.3.2 prose defines `POST /tasks/{id}:subscribe`, whereas
+    /// upstream `a2a.proto`'s `google.api.http` annotation specifies `GET`.
+    /// Defaults to
+    /// [`SubscribeMethod::PostWithGetFallback`](crate::transport::SubscribeMethod::PostWithGetFallback),
+    /// which sends `POST` and automatically retries once with `GET` on HTTP
+    /// `405 Method Not Allowed`.
+    pub subscribe_method: crate::transport::SubscribeMethod,
 }
 
 impl ClientConfig {
@@ -377,6 +388,7 @@ impl ClientConfig {
             propagators: crate::Propagators::from_env(),
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
+            subscribe_method: crate::transport::SubscribeMethod::default(),
         }
     }
 }
@@ -406,6 +418,7 @@ impl Default for ClientConfig {
             propagators: crate::Propagators::from_env(),
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
+            subscribe_method: crate::transport::SubscribeMethod::default(),
         }
     }
 }

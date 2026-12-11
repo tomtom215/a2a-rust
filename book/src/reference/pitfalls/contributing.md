@@ -9,7 +9,11 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md). These concern working in t
 
 ### `cargo-fuzz` needs its own workspace
 
-The `fuzz/` directory contains its own `Cargo.toml` with `[workspace]` to prevent cargo-fuzz from conflicting with the main workspace. The fuzz crate references `a2a-protocol-types` via a relative path dependency.
+The `fuzz/` directory contains its own `Cargo.toml` with `[workspace]` to prevent cargo-fuzz from conflicting with the main workspace. The fuzz crate references `a2a-protocol-types`, `a2a-protocol-client`, and `a2a-protocol-server` via relative path dependencies across 18 fuzz targets.
+
+### Standalone examples and bindings outside the root workspace
+
+`examples/deploy-agent`, `examples/genai-agent`, `examples/incident-response`, and `bindings/a2a-protocol-slimrpc` declare their own `[workspace]` manifests and are excluded from the root `Cargo.toml`. Keeping them separate prevents their extra dependencies or feature flags (such as `serde_json/preserve_order`, `aws-lc-sys`, or native allocator build tooling) from unifying across the main SDK workspace. Because they are not root workspace members, `cargo run -p ...` or `cargo test -p ...` from the repository root will fail; pass `--manifest-path <dir>/Cargo.toml` (or run from inside their directory) instead.
 
 ### Feature unification across workspace
 
@@ -19,7 +23,7 @@ Enabling a feature in one crate (e.g., `signing` in `a2a-protocol-types`) enable
 
 ### Collection iteration order and determinism
 
-The `InMemoryTaskStore` uses a `HashMap<TaskId, TaskEntry>` for O(1) get/save, plus a `BTreeMap` keyed by a monotonic per-write sequence and a `HashMap<String, BTreeMap<…>>` context index. `list` walks them in reverse, so tasks come back most-recently-updated first (spec §3.1.4) in O(log n + page\_size) with a collision-free cursor, without the O(n log n) per-call sort that previously caused 20-70× regressions at scale. Other in-memory stores (e.g., `InMemoryPushConfigStore`) also use a `HashMap`, whose iteration order is arbitrary. Always sort results before applying pagination or returning them to clients.
+The `InMemoryTaskStore` uses a `HashMap<TaskId, TaskEntry>` for O(1) get/save, plus a `BTreeMap<(i64, u64), TaskId>` keyed by `(status_timestamp_ms, write_seq)` — the status timestamp in Unix milliseconds plus a monotonic write sequence — and a `HashMap<String, BTreeMap<…>>` context index. `list` walks them in reverse, so tasks come back most-recently-updated first (spec §3.1.4) in O(log n + page\_size) with a collision-free cursor, without the O(n log n) per-call sort that previously caused 20-70× regressions at scale. Other in-memory stores (e.g., `InMemoryPushConfigStore`) also use a `HashMap`, whose iteration order is arbitrary. Always sort results before applying pagination or returning them to clients.
 
 ### Percent-encoded path traversal
 
@@ -60,9 +64,10 @@ while a hung test is still running, so tests that *do* catch the mutant fail in
 milliseconds and never get to report.
 
 **Solution:** bound it at the harness, not test by test. `.config/nextest.toml`
-kills any single test at 45 seconds, so the hang becomes a named failure and the
-mutant is scored. Read the timeout column on every sweep, and treat a non-zero
-one as unfinished work.
+kills any single test at 60 seconds (raised from 45 seconds on 2026-10-29), so
+the hang becomes a named failure and the mutant is scored. The incremental PR
+mutation gate also fails closed on timeouts rather than ignoring them; read the
+timeout column on every full sweep, and treat a non-zero one as unfinished work.
 
 ### The config file a tool ignores is worse than no config file
 
@@ -76,7 +81,7 @@ Two checks tell you which situation you are in, and neither takes a full run:
 compare `--list` output with and without `--no-config` (identical output means
 the config is not being read, because disabling something inert changes
 nothing), and pass the file explicitly with `--config <file>` (a config that is
-never discovered can carry a fatal parse error indefinitely — this one does).
+never discovered can carry a fatal parse error indefinitely — this one did).
 
 **Solution:** treat "is this configuration loaded?" as a question with an
 answer, separate from "is this configuration right?" — the same distinction as

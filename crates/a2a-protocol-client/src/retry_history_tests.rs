@@ -44,7 +44,7 @@ fn nothing_is_kept_when_nothing_is_unknown() {
     let marked = |status| ClientError::UnexpectedStatus {
         status,
         body: serde_json::json!({ "error": {
-            "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+            "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
         } })
         .to_string(),
         retry_after: Some(std::time::Duration::from_secs(1)),
@@ -84,7 +84,7 @@ fn the_first_unknown_attempt_is_kept() {
 /// A marked refusal: this SDK's mark of a refusal before any work.
 fn marked(status: u16) -> ClientError {
     let body = serde_json::json!({ "error": {
-        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
     } });
     ClientError::UnexpectedStatus {
         status,

@@ -12,9 +12,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_types::agent_card::AgentCard;
 use a2a_protocol_types::extensions::AgentExtension;
-use a2a_protocol_types::idempotency;
 
 use crate::error::ServerResult;
 use crate::executor::AgentExecutor;
@@ -276,7 +276,7 @@ impl RequestHandlerBuilder {
                 upstream: false,
             },
             allow_undeclared_input_modes: false,
-            refuse_private_file_urls: false,
+            refuse_private_file_urls: true,
             approval_gate: None,
             admission: None,
             load_reporting: false,
@@ -370,7 +370,7 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub fn with_content_signer(
         mut self,
-        signer: a2a_protocol_types::provenance::ContentSigner,
+        signer: a2a_protocol_extensions::provenance::ContentSigner,
     ) -> Self {
         self.outbound = crate::provenance::Outbound::signing(signer);
         self
@@ -558,7 +558,7 @@ impl RequestHandlerBuilder {
     /// (ADR 0020; the lease extension, which the agent card then declares).
     ///
     /// A send whose message carries a grant
-    /// ([`Lease::attach`](a2a_protocol_types::lease::Lease::attach)) has it
+    /// ([`Lease::attach`](a2a_protocol_extensions::lease::Lease::attach)) has it
     /// stored here; a `GetTask` that activates the extension renews it, on
     /// any handler sharing the store; a task whose deadline passes is
     /// stopped as a [`halt`](RequestHandler::halt) stops it. Use
@@ -1149,20 +1149,32 @@ impl RequestHandlerBuilder {
 
     /// Refuses a message carrying a file reference (a part whose content is
     /// a `url`) that points into a private, loopback, link-local or internal
-    /// network, with `InvalidParams` naming the part. Default: accepted.
+    /// network, with `InvalidParams` naming the part. Default: refused
+    /// (fail-closed per spec §14).
     ///
     /// Spec §14: "File references within A2A messages MUST be validated to
-    /// prevent SSRF". The SDK never fetches a file reference; an agent that
-    /// does fetches whatever a caller names, from inside the deployment's
-    /// network. This applies [`url_guard::check_public_url`](crate::url_guard::check_public_url)
-    /// to every one on arrival, with no DNS lookup: an agent should still
-    /// connect through [`url_guard::resolve_public_url`](crate::url_guard::resolve_public_url),
-    /// since a public name can resolve inward. Off by default because an
-    /// agent on a private network may be meant to read internal files.
-    /// Since 2026-10-18.
+    /// prevent SSRF". This applies
+    /// [`url_guard::check_public_url`](crate::url_guard::check_public_url)
+    /// to every file reference on arrival, with no DNS lookup; an executor that
+    /// fetches should also connect through
+    /// [`url_guard::resolve_public_url`](crate::url_guard::resolve_public_url).
+    /// Call [`allow_private_file_urls`](Self::allow_private_file_urls) to opt
+    /// in to private/internal file URLs on a trusted private network.
     #[must_use]
     pub const fn refuse_private_file_urls(mut self) -> Self {
         self.refuse_private_file_urls = true;
+        self
+    }
+
+    /// Opts in to accepting file references (`Part` URLs) pointing to private,
+    /// loopback, link-local, or internal hosts.
+    ///
+    /// By default [`RequestHandlerBuilder`] refuses private file URLs
+    /// (fail-closed per spec §14). Use this only when the agent runs on a
+    /// trusted private network and is intended to read internal files.
+    #[must_use]
+    pub const fn allow_private_file_urls(mut self) -> Self {
+        self.refuse_private_file_urls = false;
         self
     }
 
@@ -1357,21 +1369,36 @@ impl RequestHandlerBuilder {
                         .with_required(false),
                 );
             }
-            if self.lease_store.is_some() {
+            if let Some(lease_store) = &self.lease_store {
                 wanted.push(
-                    AgentExtension::new(a2a_protocol_types::lease::LEASE_EXTENSION_URI.to_owned())
-                        .with_description(
-                            "A delegated task is stopped when its parent stops renewing \
+                    AgentExtension::new(
+                        a2a_protocol_extensions::lease::LEASE_EXTENSION_URI.to_owned(),
+                    )
+                    .with_description(
+                        "A delegated task is stopped when its parent stops renewing \
                          its lease; a GetTask activating this extension renews it."
+                            .to_owned(),
+                    )
+                    .with_required(false),
+                );
+                if lease_store.supports_lease_groups() {
+                    wanted.push(
+                        AgentExtension::new(
+                            a2a_protocol_extensions::lease::LEASE_GROUP_EXTENSION_URI.to_owned(),
+                        )
+                        .with_description(
+                            "Hierarchical lease groups: one GetTask heartbeat renews every \
+                             child task bound to the group in O(1) RPCs."
                                 .to_owned(),
                         )
                         .with_required(false),
-                );
+                    );
+                }
             }
             if self.approval_gate.is_some() {
                 wanted.push(
                     AgentExtension::new(
-                        a2a_protocol_types::approval::APPROVAL_EXTENSION_URI.to_owned(),
+                        a2a_protocol_extensions::approval::APPROVAL_EXTENSION_URI.to_owned(),
                     )
                     .with_description(
                         "An agent asks before it acts; the answer is bound to the \
@@ -1384,7 +1411,7 @@ impl RequestHandlerBuilder {
             if self.steering.is_some() {
                 wanted.push(
                     AgentExtension::new(
-                        a2a_protocol_types::steering::STEERING_EXTENSION_URI.to_owned(),
+                        a2a_protocol_extensions::steering::STEERING_EXTENSION_URI.to_owned(),
                     )
                     .with_description(
                         "A message to a running task, naming it and this extension, is \
@@ -1633,6 +1660,7 @@ impl RequestHandlerBuilder {
                 Some(crate::admission::gate::AdmissionGate::new(admission))
             }
         };
+        let max_context_locks = self.handler_limits.max_context_locks;
         let handler = RequestHandler {
             profile_report,
             executor: self.executor,
@@ -1705,7 +1733,9 @@ impl RequestHandlerBuilder {
             cancellation_tokens: Arc::new(tokio::sync::RwLock::new(
                 std::collections::HashMap::new(),
             )),
-            context_locks: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            context_locks: Arc::new(crate::handler::locks::ShardedKeyLocks::new(
+                max_context_locks,
+            )),
             tenant_slots: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             in_flight,
             halts: Arc::default(),
@@ -1715,6 +1745,7 @@ impl RequestHandlerBuilder {
                 max_ttl: self.max_lease_ttl,
                 watch: Arc::default(),
                 strict: crate::handler::lease::strict_drain(&self.profiles),
+                pre_partition_drained: std::sync::atomic::AtomicBool::new(false),
             }),
             halt_sync: self.halt_store.map(|store| {
                 Arc::new(crate::handler::halt::sync::HaltSync::new(
@@ -2364,7 +2395,7 @@ mod tests {
     /// extension reads the prose as before.
     #[test]
     fn the_failure_extension_is_advertised_and_never_required() {
-        use a2a_protocol_types::failure::FAILURE_EXTENSION_URI;
+        use a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI;
 
         let card = a2a_protocol_types::agent_card::AgentCard::new(
             "t",
@@ -2402,8 +2433,8 @@ mod tests {
     /// rule idempotency follows.
     #[test]
     fn an_operators_own_failure_declaration_is_left_alone() {
+        use a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI;
         use a2a_protocol_types::extensions::AgentExtension;
-        use a2a_protocol_types::failure::FAILURE_EXTENSION_URI;
 
         let mut card = a2a_protocol_types::agent_card::AgentCard::new(
             "t",
@@ -2477,7 +2508,7 @@ mod tests {
 
         let msg = err.to_string();
         assert!(
-            msg.contains(a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
+            msg.contains(a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
             "the error must name the extension to declare: {msg}"
         );
         assert!(
@@ -2496,9 +2527,9 @@ mod tests {
         let mut card = unsigned_card();
         card.capabilities.extensions = Some(vec![
             AgentExtension::new(idempotency::IDEMPOTENCY_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::failure::FAILURE_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::budget::BUDGET_EXTENSION_URI),
-            AgentExtension::new(a2a_protocol_types::lineage::LINEAGE_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::budget::BUDGET_EXTENSION_URI),
+            AgentExtension::new(a2a_protocol_extensions::lineage::LINEAGE_EXTENSION_URI),
         ]);
         card.signatures = Some(vec![a_signature()]);
 
@@ -2540,7 +2571,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|e| e
                     .iter()
-                    .any(|x| x.uri == a2a_protocol_types::failure::FAILURE_EXTENSION_URI)),
+                    .any(|x| x.uri == a2a_protocol_extensions::failure::FAILURE_EXTENSION_URI)),
             "the failure extension must still be advertised"
         );
     }

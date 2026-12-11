@@ -85,15 +85,30 @@ deployment does. These are the measures the map's rows name as off by default:
 | Pseudonymised audit records | `AuditLog::with_privacy` (`audit` and `encryption`) | By default audit records name each caller in the clear |
 | Encryption of stored tasks | `EncryptedTaskStore` (the `encryption` feature) | The SQL stores hold task content in the clear until you wrap them |
 | Retention | Call `purge_expired` and `AuditLog::purge` | The SQLite and PostgreSQL task stores and the audit store keep everything until you purge |
-| TLS on the server | `Server::with_tls`, which needs the `tls-rustls` feature (on by default in `a2a-protocol-sdk`, off in `a2a-protocol-server`), or terminate TLS in front of the server | The server's own listeners have no TLS until you enable it |
+| TLS on the server | `Server::with_tls` / `Server::with_tls_pem` or `WebSocketDispatcher::with_tls` (`tls-rustls`, on by default in both `a2a-protocol-sdk` and `a2a-protocol-server`), `GrpcDispatcher::with_tls` (opt-in `grpc-tls`), or terminate TLS in front of the server | The server's own listeners serve plaintext until you configure TLS |
 | Rate limiting and the failed-credential throttle | Install their interceptors | Neither applies until installed |
-| `https`-only webhooks | An `https_only()` push sender | Push delivery accepts `http://` webhooks by default |
+| `https`-only webhooks | `HttpPushSender::new().https_only()`, or `HttpPushSender::with_tls_config(...)` (which defaults `https_only = true`; opt out via `.allow_http()`) | `HttpPushSender::new()` accepts `http://` webhooks until you require HTTPS |
 | Authentication | An authenticating interceptor, and a card that declares its security requirement | An agent whose card declares no requirement serves every caller |
 
 What *is* on by default: message content stays out of spans (the executor span
 carries none unless you opt in), audit records hold content only as digests,
-the in-memory task store evicts terminal tasks after an hour, and a store that
-cannot keep tenants apart refuses a tenant instead of sharing.
+the in-memory task store evicts terminal tasks after an hour, a store that
+cannot keep tenants apart refuses a tenant instead of sharing, file URLs
+pointing into private or loopback networks are refused at ingress
+(`refuse_private_file_urls` defaults to `true`), clients refuse to send
+credentials over non-loopback plaintext `http://` or `ws://` unless opted in
+via `ClientBuilder::allow_plaintext_credentials()`, and `ProxyConnector` fails
+closed on unsupported proxy schemes (`https://`, `socks5://`, …) unless
+`allow_direct_on_unsupported_proxy()` is explicitly set.
+
+> **Enforce opt-ins at startup with deployment profiles.** Instead of tracking
+> these controls by checklist, pass `Profile::Auditable` (in
+> [Audit Trail](../deployment/audit.md#or-as-one-profile)) or
+> `Profile::RegulatedData` (in [GDPR](./gdpr.md#enforcing-regulated-data-controls-at-build-time))
+> to `RequestHandlerBuilder::with_profile`. `build()` refuses to start until
+> every required control is configured and every out-of-process dependency is
+> declared via `declare_external_control`, and `RequestHandler::profile_report()`
+> prints what was checked alongside what the deployment declared.
 
 ## Other frameworks
 

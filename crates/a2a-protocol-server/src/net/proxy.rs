@@ -43,15 +43,12 @@
 
 use hyper_util::client::proxy::matcher::Matcher;
 
-// The OTLP/gRPC exporter's tunnel; the other clients go through the connector.
-#[cfg(feature = "otlp")]
-pub use a2a_protocol_net::connector::tunnel;
 pub use a2a_protocol_net::proxy::intercept;
 
 /// The connector every TLS-capable outbound client of this crate dials
 /// through: `a2a-protocol-net`'s, over [`Tcp`](super::resolver::Tcp), whose
 /// resolver answers a pinned host with the checked addresses only.
-#[cfg(any(feature = "tls-rustls", feature = "otlp"))]
+#[cfg(feature = "tls-rustls")]
 pub type ProxyConnector = a2a_protocol_net::connector::ProxyConnector<super::resolver::PinResolver>;
 
 /// Where variables come from: the process environment, or a test's table.
@@ -69,7 +66,7 @@ pub fn process_env(name: &str) -> Option<String> {
 /// `Url` and `Off` are set only by the OTLP builder (`with_proxy_url`,
 /// `without_proxy`); the other outbound clients read the environment.
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(not(feature = "otlp"), allow(dead_code))]
+#[allow(dead_code)]
 pub enum ProxySetting {
     /// `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, in either case.
     #[default]

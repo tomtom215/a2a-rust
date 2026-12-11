@@ -30,6 +30,8 @@
 //! | 8 | Add `applied_seq` to `tasks` and `task_artifact_appends` — the log position each write stores |
 //! | 9 | Add `a2a_task_claims` — which process runs each task's current turn |
 //! | 10 | Add `fingerprint` to `idempotency_keys` — what the send that claimed a key asked for |
+//! | 11 | Add `pending_until` to `idempotency_keys` — lease expiry for uncommitted pre-save claims (F-015) |
+//! | 12 | Add `a2a_task_messages` — normalized per-task history table for O(1) continuation appends (F-014) |
 //!
 //! This table listed 1 to 3 while seven existed — the failure mode of a list
 //! maintained by hand beside one maintained by the compiler. The test below
@@ -170,6 +172,21 @@ ALTER TABLE task_artifact_appends ADD COLUMN applied_seq INTEGER;",
         // (`key_claim::sqlite::add_fingerprint`). A `NULL` is a key claimed
         // by an earlier release, answered by message identity alone (X4-13).
         sql: "ALTER TABLE idempotency_keys ADD COLUMN fingerprint BLOB;",
+    },
+    Migration {
+        version: 11,
+        description: "Add pending_until: lease expiry for uncommitted idempotency claims (F-015)",
+        // `from_pool` adds the same column (`key_claim::sqlite::add_pending_until`).
+        // `NULL` marks a committed key (and every key written by earlier releases).
+        sql: "ALTER TABLE idempotency_keys ADD COLUMN pending_until INTEGER;",
+    },
+    Migration {
+        version: 12,
+        description: "Add a2a_task_messages: normalized per-task message history for O(1) appends (F-014)",
+        // Shared with `from_pool`'s inline DDL (`task_messages::SQLITE_PLAIN_CREATE_TABLE_SQL`).
+        // Pre-Migration-12 rows with embedded `tasks.data.history` stay readable and migrate
+        // lazily on their next `save_appending_history` or `save`.
+        sql: super::task_messages::SQLITE_PLAIN_CREATE_TABLE_SQL,
     },
 ];
 

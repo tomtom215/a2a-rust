@@ -23,7 +23,7 @@ fn a_halt_after_an_ambiguous_attempt_is_still_a_halt() {
     let halted = ClientError::Protocol(A2aError::with_data(
         ErrorCode::InternalError,
         "halted: oncall",
-        a2a_protocol_types::halt::halted_detail(),
+        a2a_protocol_extensions::halt::halted_detail(),
     ));
     assert!(after(halted).is_halted());
     assert!(!after(ClientError::Protocol(A2aError::internal("no"))).is_halted());

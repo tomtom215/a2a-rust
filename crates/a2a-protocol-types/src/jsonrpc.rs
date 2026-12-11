@@ -282,6 +282,11 @@ where
         let obj = value
             .as_object()
             .ok_or_else(|| D::Error::custom("JSON-RPC response must be a JSON object"))?;
+        if !obj.contains_key("id") {
+            return Err(D::Error::custom(
+                "JSON-RPC 2.0 response is missing required `id` member",
+            ));
+        }
         let has_result = obj.contains_key("result");
         let has_error = obj.contains_key("error");
 
@@ -523,6 +528,22 @@ mod tests {
             msg.contains("invalid type") || msg.contains("string"),
             "error should name the real cause, got: {msg}"
         );
+    }
+
+    /// A response omitting the required `id` member (JSON-RPC 2.0 §5) is rejected.
+    #[test]
+    fn response_missing_id_is_rejected() {
+        for wire in [
+            r#"{"jsonrpc":"2.0","result":{"ok":true}}"#,
+            r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"bad"}}"#,
+        ] {
+            let err = serde_json::from_str::<JsonRpcResponse<serde_json::Value>>(wire)
+                .expect_err("missing id must fail");
+            assert!(
+                err.to_string().contains("missing required `id`"),
+                "unexpected error for {wire}: {err}"
+            );
+        }
     }
 
     /// A non-object top-level response is rejected with a clear message.

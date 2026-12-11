@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::approval::ApprovalRequest;
+use a2a_protocol_extensions::approval::ApprovalRequest;
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
@@ -33,6 +33,10 @@ pub const ANSWER_ARTIFACT_ID: &str = "answer";
 /// made up.
 pub const TRACE_ARTIFACT_ID: &str = "tool-trace";
 
+/// Bounded draft streaming channel capacity (F-026) so a fast streaming model
+/// cannot accumulate unbounded chunks in memory ahead of a slow event queue.
+const DRAFT_CHANNEL_CAPACITY: usize = 64;
+
 /// An [`AgentExecutor`] that answers each message by running a [`ToolLoop`].
 ///
 /// The loop is wholly inside one A2A task: the caller sees `Working`, the
@@ -42,7 +46,7 @@ pub const TRACE_ARTIFACT_ID: &str = "tool-trace";
 /// refused as an invalid request.
 ///
 /// A run that ends without an answer fails the task with the failure-class
-/// extension (`a2a_protocol_types::failure`): `transient` when the model
+/// extension (`a2a_protocol_extensions::failure`): `transient` when the model
 /// provider may come back (HTTP 429, 502, 503 or 504, a timeout, no
 /// connection), `internal` for any other provider failure or a tool that
 /// returned [`ToolError::Fatal`], `budget-exhausted` when the model was
@@ -163,7 +167,7 @@ impl ToolLoopExecutor {
                 .run_drafting(&scope, prompt, cancel, ctx.budget(), side)
                 .await);
         }
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(DRAFT_CHANNEL_CAPACITY);
         let side = Side {
             drafts: Some(&tx),
             inbox,

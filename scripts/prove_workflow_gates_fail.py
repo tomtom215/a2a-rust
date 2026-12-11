@@ -470,7 +470,7 @@ def sealed_plan(root: Path, *, tamper: str = "", wrong_digest: bool = False) -> 
     or another one; `tamper` names a file changed after sealing."""
     tools = root / "scripts" / "mutants"
     tools.mkdir(parents=True, exist_ok=True)
-    for name in ("manifest.py", "impact.py", "incremental.py", "allowance.py"):
+    for name in ("manifest.py", "impact.py", "integration.py", "incremental.py", "allowance.py"):
         (tools / name).write_text((REPO / "scripts" / "mutants" / name).read_text(encoding="utf-8"))
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     plan = root / "plan"
@@ -1034,6 +1034,9 @@ def build_registry() -> dict[str, Probe | Exempt]:
 
     ALL_DOC_CRATES = [
         "a2a_protocol_types",
+        "a2a_protocol_extensions",
+        "a2a_protocol_net",
+        "a2a_protocol_telemetry",
         "a2a_protocol_client",
         "a2a_protocol_server",
         "a2a_protocol_sdk",
@@ -1056,7 +1059,6 @@ def build_registry() -> dict[str, Probe | Exempt]:
             if template_edit:
                 head = template_edit(head)
             desc = '<meta name="description" content="site-wide">'
-            para = "<p>" + "A paragraph long enough to become the description. " * 2 + "</p>"
             for rel, title in (
                 ("index.html", "Introduction"),
                 ("introduction.html", "Introduction"),
@@ -1064,6 +1066,7 @@ def build_registry() -> dict[str, Probe | Exempt]:
                 ("print.html", "Print"),
                 ("404.html", "Not Found"),
             ):
+                para = f"<p>{title}: " + "A paragraph long enough to become the description. " * 2 + "</p>"
                 robots = '<meta name="robots" content="noindex">' if rel == "print.html" else ""
                 page = (
                     f"<html><head>{desc}{robots}{head}<title>{title} - a2a-rust</title>"
@@ -1082,6 +1085,11 @@ def build_registry() -> dict[str, Probe | Exempt]:
                 "the template lost its canonical link, so no page can carry its own",
                 _seo_site(lambda h: re.sub(r'<link rel="canonical"[^>]*>', "", h)),
                 "expected one #a2a-canonical",
+            ),
+            Defect(
+                "the template lost its JSON-LD block, so structured data cannot be rewritten",
+                _seo_site(lambda h: re.sub(r'<script type="application/ld\+json"[^>]*>.*?</script>', "", h, flags=re.S)),
+                "expected one #a2a-jsonld",
             ),
             Defect(
                 "the book build produced no pages",
@@ -1175,6 +1183,39 @@ def build_registry() -> dict[str, Probe | Exempt]:
         page = site / "guide" / "page.html"
         text = re.sub(r'<script defer src="[^"]*version-switcher\.js"[^>]*></script>', "", page.read_text(encoding="utf-8"))
         page.write_text(text, encoding="utf-8")
+
+    def _static_assets_site(drift_llms=False, drop_static=None):
+        def setup(d):
+            for rel in ("scripts/gen_llms_txt.py", "Cargo.toml", "crates/a2a-protocol-sdk/Cargo.toml"):
+                (d / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO / rel, d / rel)
+            shutil.copytree(REPO / "book/src", d / "book/src")
+            shutil.copytree(REPO / "book/static", d / "book/static")
+            (d / "book/book/reference").mkdir(parents=True, exist_ok=True)
+            (d / "book/book/reference/benchmark-dashboard.html").write_text("<html></html>", encoding="utf-8")
+            if drift_llms:
+                (d / "book/static/llms.txt").write_text("# stale\n", encoding="utf-8")
+            if drop_static:
+                (d / "book/static" / drop_static).unlink(missing_ok=True)
+            return {}
+
+        return setup
+
+    reg["docs.yml::build::Copy static assets into build output"] = Probe(
+        healthy=_static_assets_site(),
+        defects=[
+            Defect(
+                "book/static/llms.txt drifted from book sources",
+                _static_assets_site(drift_llms=True),
+                "llms.txt is out of sync",
+            ),
+            Defect(
+                "sitemap.xml is missing from book/static",
+                _static_assets_site(drop_static="sitemap.xml"),
+                "",
+            ),
+        ],
+    )
 
     reg["docs.yml::build::Build every release line's book and assemble the versioned site"] = Exempt(
         "needs the repository's release tags (full history) and the mdBook binary; "
@@ -2103,6 +2144,8 @@ RELEASE_FILES = (
     "SECURITY.md",
     "crates/a2a-protocol-types/Cargo.toml",
     "crates/a2a-protocol-net/Cargo.toml",
+    "crates/a2a-protocol-extensions/Cargo.toml",
+    "crates/a2a-protocol-telemetry/Cargo.toml",
     "crates/a2a-protocol-client/Cargo.toml",
     "crates/a2a-protocol-server/Cargo.toml",
     "crates/a2a-protocol-sdk/Cargo.toml",
@@ -2546,8 +2589,15 @@ def _release_set_fixture(defect: str | None = None) -> Setup:
         subprocess.run([*git, "commit", "-q", "-m", "fixture"], cwd=d, check=True)
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, check=True, capture_output=True,
                              text=True).stdout.strip()
-        crates = ["a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-server", "a2a-protocol-client",
-                  "a2a-protocol-sdk"]
+        crates = [
+            "a2a-protocol-types",
+            "a2a-protocol-net",
+            "a2a-protocol-extensions",
+            "a2a-protocol-telemetry",
+            "a2a-protocol-server",
+            "a2a-protocol-client",
+            "a2a-protocol-sdk",
+        ]
         archives = st.release(crates=crates, commit=sha)
         sums = {c: st.ra.sha256(b) for c, b in archives.items()}
         if defect == "other-commit":

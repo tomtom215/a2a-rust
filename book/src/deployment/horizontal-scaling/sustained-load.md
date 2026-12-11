@@ -70,6 +70,20 @@ artifacts is bigger by however large the artifacts are. At a million completed
 tasks you are under a gigabyte; the point at which this needs attention is
 volume, not time.
 
+### Normalized message history (`a2a_task_messages`)
+
+On SQL stores (Migration 12), `Task.history` is stored in a dedicated
+normalized table — `a2a_task_messages` (plain stores) or
+`a2a_tenant_task_messages` (tenant-aware stores) — instead of being embedded
+inside `tasks.data`. Multi-turn continuations append new messages in **O(1)**
+via `save_appending_history` without reading, re-serializing, or WAL-logging
+the full prior conversation on every turn. Each row records its exact compact
+JSON `byte_len` and monotonic prefix sum `cum_bytes`, so both count- and
+byte-bounded `HistoryLimit` trimming reduce to indexed B-tree prefix deletes
+without reading stored messages. Pre-Migration-12 rows with embedded history
+stay readable and migrate lazily on their next write, and `purge_expired`
+cascades deletions across tasks, event logs, and message tables.
+
 ### Turning it on
 
 ```rust
@@ -148,6 +162,7 @@ Three details worth knowing rather than discovering:
 The naive form of this — `DELETE FROM tasks WHERE updated_at < now() -
 interval '30 days'` — is what this page used to recommend. It is fine at small
 scale and has two teeth at large: it is unbatched, and on SQLite it leaves
-`task_artifact_appends` rows behind if the pool was built without
-`foreign_keys=ON`, where they would be spliced onto the next task to reuse the
-id.
+`task_artifact_appends` and `a2a_task_messages` / `a2a_tenant_task_messages`
+orphan rows behind if the pool was built without `foreign_keys=ON`, where they
+would be spliced onto the next task to reuse the id. `purge_expired` cleans up
+both tables cleanly in batches.

@@ -57,11 +57,11 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::approval::ApprovalRequest;
+use a2a_protocol_extensions::approval::ApprovalRequest;
+use a2a_protocol_extensions::failure::{FailureClass, set_class};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::{FailureClass, set_class};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::message::Part;
 use a2a_protocol_types::task::{TaskState, TaskStatus};
@@ -118,6 +118,21 @@ mod agent_executor_macro;
 
 mod artifacts;
 pub use artifacts::ArtifactChunk;
+
+/// Outcome of [`EventEmitter::wait_for_auth_or_yield`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum AuthWaitOutcome<T> {
+    /// The out-of-band credential future completed first; the executor may
+    /// transition back to `Working` and continue on the active stream.
+    Authorized(T),
+    /// A client sent a follow-up `SendMessage` targeting this task while it
+    /// was parked in `TASK_STATE_AUTH_REQUIRED` (spec §7.6.1). Return
+    /// `Ok(())` without writing a terminal state so the continuation turn
+    /// starts immediately.
+    ContinuationRequested,
+    /// The task's cancellation token fired while waiting.
+    Cancelled,
+}
 
 // ── EventEmitter ─────────────────────────────────────────────────────────────
 
@@ -209,14 +224,15 @@ impl<'a> EventEmitter<'a> {
     /// error code, which can only ever be `InvalidRequest` or `Internal` —
     /// no [`ErrorCode`](a2a_protocol_types::error::ErrorCode) means
     /// "transient" or "refused on policy" — unless it recorded one on the
-    /// error with [`set_error_class`](a2a_protocol_types::failure::set_error_class).
+    /// error with [`set_error_class`](a2a_protocol_extensions::failure::set_error_class).
     /// An agent that knows it was rate limited upstream, or declined on a
     /// safety rule, is the only thing that can say so; this is one way, and
     /// the one that lets it keep writing its own status text.
     ///
     /// ```rust
     /// # use a2a_protocol_server::EventEmitter;
-    /// # use a2a_protocol_types::{error::A2aResult, failure::FailureClass};
+    /// # use a2a_protocol_extensions::failure::FailureClass;
+    /// # use a2a_protocol_types::error::A2aResult;
     /// # async fn run(emit: &EventEmitter<'_>) -> A2aResult<()> {
     /// // Retry me: the model was rate limited, not wrong.
     /// emit.fail(FailureClass::Transient, "upstream model returned 429").await?;
@@ -260,10 +276,16 @@ impl<'a> EventEmitter<'a> {
     ///
     /// ```rust
     /// # use a2a_protocol_server::EventEmitter;
-    /// # use a2a_protocol_types::{approval::ApprovalRequest, error::A2aResult};
+    /// # use a2a_protocol_extensions::approval::ApprovalRequest;
+    /// # use a2a_protocol_types::error::A2aResult;
     /// # async fn run(emit: &EventEmitter<'_>) -> A2aResult<()> {
-    /// let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });
-    /// let digest = a2a_protocol_types::approval::action_digest(&action)?;
+    /// # #[cfg(feature = "signing")]
+    /// # let digest = {
+    /// #     let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });
+    /// #     a2a_protocol_extensions::approval::action_digest(&action)?
+    /// # };
+    /// # #[cfg(not(feature = "signing"))]
+    /// let digest = "sha256:..."; // with the `signing` feature: `approval::action_digest(&action)?`
     /// emit.request_approval(
     ///     ApprovalRequest::new(uuid::Uuid::new_v4().to_string(), "Refund EUR 40 to order 1182", digest),
     ///     "May I issue this refund?",
@@ -405,6 +427,30 @@ impl<'a> EventEmitter<'a> {
                 status,
             )))
             .await
+    }
+
+    /// Waits for an out-of-band authorization signal (`credential`) while the
+    /// task is parked in `TASK_STATE_AUTH_REQUIRED`, keeping any open response
+    /// stream alive **without** blocking follow-up messages directed to the
+    /// task (spec §7.6.1).
+    ///
+    /// - If `credential` resolves first, returns [`AuthWaitOutcome::Authorized`];
+    ///   the executor can continue processing on the same turn and active stream.
+    /// - If a client sends a follow-up `SendMessage` to this task while waiting,
+    ///   returns [`AuthWaitOutcome::ContinuationRequested`]; return `Ok(())`
+    ///   without writing a terminal status so the continuation turn is admitted
+    ///   immediately instead of failing with `UnsupportedOperation`.
+    /// - If the task is cancelled, returns [`AuthWaitOutcome::Cancelled`].
+    pub async fn wait_for_auth_or_yield<F, T>(&self, credential: F) -> AuthWaitOutcome<T>
+    where
+        F: std::future::Future<Output = T>,
+    {
+        tokio::select! {
+            biased;
+            () = self.ctx.cancellation_token.cancelled() => AuthWaitOutcome::Cancelled,
+            () = self.ctx.continuation_requested.cancelled() => AuthWaitOutcome::ContinuationRequested,
+            value = credential => AuthWaitOutcome::Authorized(value),
+        }
     }
 
     /// Returns `true` if the task has been cancelled.

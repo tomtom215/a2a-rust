@@ -12,11 +12,10 @@
 
 use std::collections::HashMap;
 
-use a2a_protocol_types::jsonrpc::JsonRpcRequest;
 use a2a_protocol_types::params::AcceptedFields;
 
 use super::JsonRpcDispatcher;
-use super::response::parse_params;
+use super::response::{RawJsonRpcRequest, parse_raw_params};
 use crate::error::ServerError;
 
 impl JsonRpcDispatcher {
@@ -24,7 +23,7 @@ impl JsonRpcDispatcher {
     /// one: the request's one field (adversarial review P3, 2026-11-12).
     pub(super) async fn extended_card_tenant(
         &self,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: Option<&HashMap<String, String>>,
     ) -> Result<Option<String>, ServerError> {
         let params: a2a_protocol_types::params::GetExtendedAgentCardParams =
@@ -32,17 +31,17 @@ impl JsonRpcDispatcher {
         Ok(params.tenant.filter(|t| !t.is_empty()))
     }
 
-    /// [`parse_params`], with the interceptor chain's refusal in place of
+    /// [`parse_raw_params`], with the interceptor chain's refusal in place of
     /// the parse error when the chain does not admit the caller.
     pub(super) async fn params<T>(
         &self,
-        rpc_req: &JsonRpcRequest,
+        rpc_req: &RawJsonRpcRequest<'_>,
         headers: Option<&HashMap<String, String>>,
     ) -> Result<T, ServerError>
     where
         T: serde::de::DeserializeOwned + AcceptedFields,
     {
-        match parse_params::<T>(rpc_req) {
+        match parse_raw_params::<T>(rpc_req) {
             Ok(params) => Ok(params),
             Err(unreadable) => Err(self
                 .handler

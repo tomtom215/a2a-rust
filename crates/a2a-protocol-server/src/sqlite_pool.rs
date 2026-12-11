@@ -104,6 +104,17 @@ pub fn is_in_memory(pool: &SqlitePool) -> bool {
     format!("{:?}", pool.connect_options()).contains("in_memory: true")
 }
 
+/// Begins a `SQLite` write transaction with `BEGIN IMMEDIATE`.
+///
+/// Acquires the reserved write lock up front so concurrent writers wait under
+/// `busy_timeout` instead of taking a deferred read snapshot and failing
+/// immediately with `SQLITE_BUSY` / `SQLITE_BUSY_SNAPSHOT` on write upgrade.
+pub async fn begin_immediate(
+    pool: &SqlitePool,
+) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
+    pool.begin_with("BEGIN IMMEDIATE").await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use a2a_protocol_types::budget::{Budget, BudgetHandle, BudgetStatus};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle, BudgetStatus};
 
 use super::ChildBudget;
 

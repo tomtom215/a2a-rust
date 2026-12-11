@@ -5,7 +5,7 @@
 # Run: cargo deny check
 
 [graph]
-all-features    = false
+all-features    = true
 no-default-features = false
 
 # ---------------------------------------------------------------------------
@@ -151,12 +151,13 @@ skip = [
     { crate = "rand_core", reason = "fanout of the rand 0.8 -> 0.9 migration" },
     { crate = "r-efi", reason = "pulled by the split getrandom versions" },
 
-    # --- Ordinary build-tooling version skew in transitive trees (4) ---
+    # --- Ordinary build-tooling version skew in transitive trees (3) ---
     # Six entries were retired 2026-09-10 on cargo-deny's own
     # `unnecessary-skip` warning after the dependency refresh for 0.12: the
     # TOML stack (`toml_edit`, `toml_datetime`, `winnow`, `proc-macro-crate`)
-    # and `heck`, `strsim` each resolve to one version now.
-    { crate = "convert_case", reason = "derive-macro helper skew in transitive deps" },
+    # and `heck`, `strsim` each resolve to one version now. `convert_case`
+    # retired 2026-12-10 on the same warning after the M2.3 standalone-example
+    # split.
     { crate = "core-foundation", reason = "macOS-only; 0.9 vs 0.10 skew in TLS stacks" },
     { crate = "hashbrown", reason = "indexmap generations pull 0.15 and 0.17" },
     # `itertools` retired 2026-11-14 on the same warning: one version after
@@ -203,8 +204,10 @@ skip = [
 
 deny = [
     # reqwest carries 30+ transitive deps we do not need.
-    # Allowed transitively via rig-core and genai.
-    { name = "reqwest", wrappers = ["rig-core", "genai"] },
+    # Allowed transitively via rig-core (`genai` wrapper retired 2026-12-10
+    # after M2.3 moved `examples/genai-agent` and `examples/incident-response`
+    # out of the root workspace).
+    { name = "reqwest", wrappers = ["rig-core"] },
 ]
 
 # ---------------------------------------------------------------------------

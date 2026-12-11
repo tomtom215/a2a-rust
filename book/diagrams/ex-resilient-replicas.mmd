@@ -3,13 +3,13 @@
 flowchart TB
     cl["Client"]
     subgraph A["Replica A: RequestHandler"]
-        qa["Event queues<br/>in memory"]
+        qa["Live event queue<br/>in memory"]
     end
     subgraph B["Replica B: RequestHandler"]
-        qb["Event queues<br/>in memory"]
+        qb["Replay from shared<br/>event log"]
     end
-    pg[("PostgresTaskStore<br/>shared")]
+    pg[("PostgresTaskStore<br/>tasks + durable event log")]
     cl -->|"SendStreamingMessage<br/>sees every frame"| A
-    cl -->|"SubscribeToTask<br/>sees only the end"| B
-    A -->|"writes the task"| pg
-    B -->|"reads the task"| pg
+    cl -->|"SubscribeToTask<br/>replays A's frames"| B
+    A -->|"writes task + event log"| pg
+    pg -->|"replays frames (+ optional LISTEN/NOTIFY)"| B

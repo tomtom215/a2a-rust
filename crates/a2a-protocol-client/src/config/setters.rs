@@ -124,6 +124,17 @@ impl ClientConfig {
         self
     }
 
+    /// Sets [`subscribe_method`](Self::subscribe_method) for REST
+    /// `SubscribeToTask` requests (`/tasks/{id}:subscribe`).
+    #[must_use]
+    pub const fn with_subscribe_method(
+        mut self,
+        method: crate::transport::SubscribeMethod,
+    ) -> Self {
+        self.subscribe_method = method;
+        self
+    }
+
     /// Sets the default tenant; `None` sends none unless a request names one.
     #[must_use]
     pub fn with_tenant(mut self, tenant: Option<String>) -> Self {

@@ -6,18 +6,20 @@
 //! The send path's half of client-supplied idempotency keys.
 //!
 //! The wire shape and the key rules live in
-//! [`a2a_protocol_types::idempotency`]; the atomic claim lives on
+//! [`a2a_protocol_extensions::idempotency`]; the atomic claim lives on
 //! [`TaskStore`](crate::store::TaskStore). This module is what connects them
 //! to a send.
 
-use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::idempotency::{
+use a2a_protocol_extensions::idempotency::{
     IDEMPOTENCY_EXTENSION_URI, IDEMPOTENCY_METADATA_KEY, key_of,
 };
+use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::message::{Message, MessageId};
 use a2a_protocol_types::params::MessageSendParams;
+use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::{Task, TaskId};
 
+use super::super::locks::ContextLock;
 use crate::error::{ServerError, ServerResult};
 use crate::handler::RequestHandler;
 use crate::store::RequestFingerprint;
@@ -97,7 +99,7 @@ impl RequestHandler {
     ///   store binds what a key was claimed for
     ///   ([`binds_request_content`](crate::store::TaskStore::binds_request_content)).
     /// * [`ServerError::Protocol`], `UnsupportedOperation` with the typed
-    ///   detail [`keys_unsupported`](a2a_protocol_types::idempotency::keys_unsupported),
+    ///   detail [`keys_unsupported`](a2a_protocol_extensions::idempotency::keys_unsupported),
     ///   when the configured store cannot honour keys. Ignoring the key instead would give the caller
     ///   silent at-least-once delivery, which is the outcome presenting a key
     ///   is meant to rule out.
@@ -107,6 +109,7 @@ impl RequestHandler {
         &self,
         params: &MessageSendParams,
         task_id: &TaskId,
+        context_lock: Option<&mut ContextLock>,
     ) -> ServerResult<SendKey> {
         let message = &params.message;
         let Some(key) = self.send_key_of(message)? else {
@@ -122,7 +125,13 @@ impl RequestHandler {
         match claim {
             IdempotencyClaim::Claimed => Ok(SendKey::Claimed(key.to_owned())),
             IdempotencyClaim::Replay(existing) => {
-                let task = self.await_claimed_task(&existing).await?;
+                // Release the per-context lock before polling for the winner's
+                // task row so unrelated sends in this context never block behind
+                // the up-to-225ms replay wait (F-015).
+                if let Some(lock) = context_lock {
+                    lock.release();
+                }
+                let task = self.await_claimed_task(key, &existing, false).await?;
                 Ok(SendKey::Replay(Box::new(task)))
             }
             IdempotencyClaim::Conflict { held_by } => Err(key_reused(&held_by)),
@@ -149,7 +158,7 @@ impl RequestHandler {
             // Typed, so a client that added the key itself can send again
             // without it: nothing was claimed or run (COR-06).
             return Err(ServerError::Protocol(
-                a2a_protocol_types::idempotency::keys_unsupported(format!(
+                a2a_protocol_extensions::idempotency::keys_unsupported(format!(
                     "this server's task store cannot honour `{IDEMPOTENCY_METADATA_KEY}`, so the \
                      send was refused rather than executed without deduplication; the agent card \
                      does not advertise `{IDEMPOTENCY_EXTENSION_URI}`"
@@ -189,9 +198,12 @@ impl RequestHandler {
         let Some(holder) = holder else {
             return Ok(None);
         };
+        let holder_pending = holder.pending;
         match holder.answer(&message.id, Some(&fingerprint_of(params))) {
             IdempotencyClaim::Replay(task_id) => {
-                let task = self.await_claimed_task(&task_id).await?;
+                let task = self
+                    .await_claimed_task(key, &task_id, holder_pending)
+                    .await?;
                 Ok(Some(Box::new(task)))
             }
             IdempotencyClaim::Changed { held_by, task } => Err(key_changed(&held_by, &task)),
@@ -222,7 +234,12 @@ impl RequestHandler {
     /// swept still lands on `TaskNotFound`. That is the conservative
     /// direction — dropping the key instead would let the send execute a
     /// second time.
-    async fn await_claimed_task(&self, existing: &TaskId) -> ServerResult<Task> {
+    async fn await_claimed_task(
+        &self,
+        key: &str,
+        existing: &TaskId,
+        known_pending: bool,
+    ) -> ServerResult<Task> {
         // Ten attempts over ~250ms. The window is one lock acquisition plus
         // the store writes between the claim and `persist_initial_task`, so
         // the first or second read resolves it in practice; the budget is for
@@ -242,28 +259,96 @@ impl RequestHandler {
         if let Some(task) = self.task_store.get(existing).await? {
             return Ok(task);
         }
+        let was_pending = known_pending
+            || self
+                .task_store
+                .idempotency_holder(key)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.pending);
         for _ in 1..ATTEMPTS {
             tokio::time::sleep(INTERVAL).await;
             if let Some(task) = self.task_store.get(existing).await? {
                 return Ok(task);
             }
         }
+        if was_pending
+            || self
+                .task_store
+                .idempotency_holder(key)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.pending)
+        {
+            return Err(ServerError::Overloaded(
+                "idempotency key claim is still pending commit; retry shortly".into(),
+            ));
+        }
         Err(ServerError::TaskNotFound(existing.clone()))
     }
 
-    /// Releases a key this send claimed, because the send then failed.
+    /// Commits a pending idempotency claim after the initial task row and
+    /// inline push config have been persisted (F-015).
     ///
-    /// Best effort by design: the caller is already returning an error, and a
-    /// store failure here must not replace it with a less useful one. A key
-    /// that survives a failed release is still recoverable — the caller's
-    /// retry sees [`ServerError::TaskNotFound`] rather than a silent second
-    /// execution — so the conservative direction is to log and move on.
-    pub(super) async fn release_send_key(&self, key: &str) {
-        if let Err(_err) = self.task_store.release_idempotency_key(key).await {
+    /// If the pending lease expired and another replica reclaimed the key,
+    /// rolls back the unpublished task row, inline push config, and admission
+    /// resources so a duplicate executor is never spawned.
+    pub(super) async fn commit_send_key(
+        &self,
+        key: &str,
+        task_id: &TaskId,
+        continues: bool,
+        registered: Option<TaskPushNotificationConfig>,
+    ) -> ServerResult<()> {
+        let committed = match self.task_store.commit_idempotency_key(key, task_id).await {
+            Ok(committed) => committed,
+            Err(err) => {
+                self.rollback_uncommitted_turn(task_id, continues, registered)
+                    .await;
+                return Err(unavailable_or(&*self.metrics, err));
+            }
+        };
+        if !committed {
+            self.rollback_uncommitted_turn(task_id, continues, registered)
+                .await;
+            return Err(ServerError::Overloaded(
+                "idempotency key claim expired before commit; retry request".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn rollback_uncommitted_turn(
+        &self,
+        task_id: &TaskId,
+        continues: bool,
+        registered: Option<TaskPushNotificationConfig>,
+    ) {
+        self.withdraw_inline_push_config(registered).await;
+        if !continues {
+            let _ = self.task_store.delete(task_id).await;
+        }
+        self.release_admission(task_id).await;
+    }
+
+    /// Releases a key this send claimed for `task_id`, because the send failed.
+    ///
+    /// Task-fenced via [`TaskStore::release_idempotency_key_for`] so a stale
+    /// replica whose pending lease expired can never delete a newer replica's
+    /// live claim (F-015). Best effort by design: the caller is already
+    /// returning an error.
+    pub(super) async fn release_send_key_for(&self, key: &str, task_id: &TaskId) {
+        if let Err(_err) = self
+            .task_store
+            .release_idempotency_key_for(key, task_id)
+            .await
+        {
             trace_warn!(
                 error = %_err,
                 "failed to release an idempotency key after a failed send; a retry of \
-                 that key will report its task as missing rather than re-executing"
+                 that key will recover once its pending lease expires"
             );
         }
     }

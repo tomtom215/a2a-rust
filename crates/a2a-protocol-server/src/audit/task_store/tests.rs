@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::audit::{AuditRecord, kind};
 use a2a_protocol_types::artifact::Artifact;
-use a2a_protocol_types::audit::{AuditRecord, kind};
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
@@ -210,6 +210,16 @@ async fn a_key_is_read_from_the_wrapped_store() {
         .claim_idempotency_key("k", &MessageId::new("m-1"), &TaskId::new("t-1"))
         .await
         .unwrap();
+    assert_eq!(
+        store.idempotency_holder("k").await.unwrap(),
+        Some(IdempotencyHolder::new(MessageId::new("m-1"), TaskId::new("t-1")).with_pending(true))
+    );
+    assert!(
+        store
+            .commit_idempotency_key("k", &TaskId::new("t-1"))
+            .await
+            .unwrap()
+    );
     assert_eq!(
         store.idempotency_holder("k").await.unwrap(),
         Some(IdempotencyHolder::new(

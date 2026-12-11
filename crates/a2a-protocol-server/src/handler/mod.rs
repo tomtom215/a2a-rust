@@ -38,7 +38,7 @@ mod lifecycle;
 pub(crate) mod lineage;
 mod load;
 /// Per-key locks shared by the messaging and push-config paths.
-mod locks;
+pub(crate) mod locks;
 mod messaging;
 mod push_config;
 mod push_config_page;
@@ -203,11 +203,11 @@ pub struct RequestHandler {
     pub(crate) declared_extensions: Vec<String>,
     /// Cancellation tokens for in-flight tasks (keyed by [`TaskId`]).
     pub(crate) cancellation_tokens: Arc<tokio::sync::RwLock<HashMap<TaskId, CancellationEntry>>>,
-    /// Per-key locks that serialise a check-then-act sequence, for the two
-    /// callers that need one. See [`locks`](self::locks) for who, why, and
-    /// how the map is bounded.
-    pub(crate) context_locks:
-        Arc<tokio::sync::RwLock<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Sharded, tenant-scoped per-key locks that serialise check-then-act
+    /// sequences for the messaging and push-config paths. See
+    /// [`locks`](self::locks) for striping, automatic drop reclamation, and
+    /// active-lock admission capping.
+    pub(crate) context_locks: Arc<locks::ShardedKeyLocks>,
     /// One semaphore per tenant, enforcing `TenantLimits::max_concurrent_tasks`.
     /// See [`concurrency`](self::concurrency) for how it is sized and bounded.
     pub(crate) tenant_slots: Arc<tokio::sync::RwLock<HashMap<String, Arc<tokio::sync::Semaphore>>>>,
@@ -267,7 +267,7 @@ pub(crate) struct CancellationEntry {
     /// [`halt`](RequestHandler::halt) of one tenant finds its tasks.
     pub(crate) tenant: String,
     /// The turn's lineage (ADR 0034), so a halt of one job finds its tasks.
-    pub(crate) lineage: a2a_protocol_types::lineage::Lineage,
+    pub(crate) lineage: a2a_protocol_extensions::lineage::Lineage,
 }
 
 impl RequestHandler {

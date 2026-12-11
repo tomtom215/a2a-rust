@@ -215,6 +215,24 @@ impl ClientBuilder {
         }
     }
 
+    /// Discovers the agent's [`AgentCard`] at `base_url` (fetching
+    /// `/.well-known/agent-card.json`) and returns a [`ClientBuilder`]
+    /// pre-configured from that card via [`from_card`](Self::from_card).
+    ///
+    /// Prefer this over [`new`](Self::new) when pointing at an agent URL:
+    /// card discovery automatically configures binding selection, capability
+    /// checks, security preflight, and idempotency-key support
+    /// (`peer_honours_idempotency`) so keyed `SendMessage` retries work safely.
+    ///
+    /// # Errors
+    ///
+    /// Returns any card-fetch or validation error from
+    /// [`crate::discovery::resolve_agent_card`] or [`Self::from_card`].
+    pub async fn connect(base_url: impl AsRef<str>) -> ClientResult<Self> {
+        let card = crate::discovery::resolve_agent_card(base_url.as_ref()).await?;
+        Self::from_card(&card)
+    }
+
     /// Creates a builder pre-configured from an [`AgentCard`], using the
     /// first interface the card lists that this client supports.
     ///
@@ -297,7 +315,7 @@ impl ClientBuilder {
         // second task.
         let peer_honours_idempotency = card.capabilities.extensions.as_ref().is_some_and(|exts| {
             exts.iter()
-                .any(|e| e.uri == a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+                .any(|e| e.uri == a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
         });
 
         Ok(Self {
@@ -794,20 +812,44 @@ impl ClientBuilder {
         self
     }
 
+    /// Sets [`ClientConfig::subscribe_method`]: the HTTP verb strategy the
+    /// REST transport uses for `SubscribeToTask` (`/tasks/{id}:subscribe`).
+    ///
+    /// Defaults to [`SubscribeMethod::PostWithGetFallback`](crate::SubscribeMethod::PostWithGetFallback)
+    /// (send `POST` per spec §11.3.2 prose; retry once with `GET` on HTTP 405
+    /// for `a2a.proto` / grpc-gateway peers).
+    #[must_use]
+    pub const fn with_subscribe_method(mut self, method: crate::SubscribeMethod) -> Self {
+        self.config.subscribe_method = method;
+        self
+    }
+
     /// Refuses a call that carries a credential to an `http://` or `ws://`
     /// endpoint on a host other than loopback, before sending it (spec
     /// §13.4: "Credentials SHOULD be transmitted only over encrypted
     /// connections").
     ///
-    /// A credential is an `Authorization`, `Proxy-Authorization` or `Cookie`
-    /// header, whichever interceptor wrote it, or the header or query
-    /// parameter an [`AuthInterceptor::api_key`](crate::auth::AuthInterceptor::api_key)
-    /// writes. Without this such a call is sent and a warning logged, once
-    /// per client. Loopback (`localhost`, `127.0.0.0/8`, `::1`) is allowed
+    /// This is now the default fail-closed behavior; call
+    /// [`allow_plaintext_credentials`](Self::allow_plaintext_credentials) to
+    /// explicitly opt in to warn-once plaintext credentials on non-loopback
+    /// endpoints. Loopback (`localhost`, `127.0.0.0/8`, `::1`) is allowed
     /// either way.
     #[must_use]
     pub const fn require_https_credentials(mut self) -> Self {
         self.interceptors.refuse_plaintext_credentials();
+        self
+    }
+
+    /// Explicitly opts in to sending credentials over `http://` or `ws://` to
+    /// non-loopback hosts, logging a warning once per client instead of
+    /// returning [`ClientError::InsecureTransport`].
+    ///
+    /// By default the client refuses non-loopback plaintext credentials
+    /// (spec §13.4). Use this only in trusted private networks or local lab
+    /// setups where TLS terminates outside the client.
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.interceptors.allow_plaintext_credentials();
         self
     }
 
@@ -878,7 +920,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Verifies the provenance signature (`a2a_protocol_types::provenance`)
+    /// Verifies the provenance signature (`a2a_protocol_extensions::provenance`)
     /// of every artifact and agent message received from the agent against
     /// `keys` (ADR 0027): in stream events, and in what `send_message`,
     /// `get_task`, `list_tasks` and `cancel_task` return. Content whose
@@ -1352,7 +1394,8 @@ mod tests {
 
     #[test]
     fn a_card_advertising_the_idempotency_extension_marks_the_peer_as_honouring_keys() {
-        let card = card_advertising(&[a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI]);
+        let card =
+            card_advertising(&[a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI]);
 
         assert!(
             peer_honours(&card),
@@ -1598,5 +1641,36 @@ mod tests {
             .build()
             .expect("build");
         assert_eq!(off.config().stream_idle_timeout, None);
+    }
+
+    #[test]
+    fn builder_with_subscribe_method_sets_config() {
+        use crate::SubscribeMethod;
+
+        let client = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .build()
+            .expect("build");
+        assert_eq!(
+            client.config().subscribe_method,
+            SubscribeMethod::PostWithGetFallback
+        );
+
+        let get_only = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .with_subscribe_method(SubscribeMethod::GetOnly)
+            .build()
+            .expect("build");
+        assert_eq!(get_only.config().subscribe_method, SubscribeMethod::GetOnly);
+
+        let post_only = ClientBuilder::new("http://localhost:8080")
+            .with_protocol_binding("HTTP+JSON")
+            .with_subscribe_method(SubscribeMethod::PostOnly)
+            .build()
+            .expect("build");
+        assert_eq!(
+            post_only.config().subscribe_method,
+            SubscribeMethod::PostOnly
+        );
     }
 }

@@ -13,8 +13,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use a2a_protocol_extensions::idempotency::set_key;
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::idempotency::set_key;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
@@ -98,7 +98,7 @@ pub(super) fn advertised(
         .extensions
         .as_ref()?
         .iter()
-        .find(|e| e.uri == a2a_protocol_types::idempotency::IDEMPOTENCY_EXTENSION_URI)
+        .find(|e| e.uri == a2a_protocol_extensions::idempotency::IDEMPOTENCY_EXTENSION_URI)
 }
 /// A store that does not implement the idempotency index, delegating
 /// everything else to the in-memory one.
@@ -327,6 +327,32 @@ impl crate::store::TaskStore for WithholdingStore {
         key: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.release_idempotency_key(key)
+    }
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.release_idempotency_key_for(key, task_id)
+    }
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        self.inner.commit_idempotency_key(key, task_id)
+    }
+    fn idempotency_holder<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Option<crate::store::task_store::IdempotencyHolder>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        self.inner.idempotency_holder(key)
     }
 }
 

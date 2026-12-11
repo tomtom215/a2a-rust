@@ -6,7 +6,7 @@
 //! arguments a [`Tool`](super::Tool) is given. Free functions, kept out of
 //! `run.rs` (the 500-line ratchet) so the loop itself stays in one file.
 
-use a2a_protocol_types::budget::{BudgetHandle, Exhausted, TOKENS_METER};
+use a2a_protocol_extensions::budget::{BudgetHandle, Exhausted, TOKENS_METER};
 use serde_json::Value;
 
 use super::model::ToolCall;

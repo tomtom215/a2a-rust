@@ -88,6 +88,34 @@ fn bench_serialize_message(c: &mut Criterion) {
     });
 }
 
+#[cfg(feature = "signing")]
+fn bench_jcs_canonicalize_floats(c: &mut Criterion) {
+    let payload = serde_json::json!({
+        "a": 0.3,
+        "b": 1_424_953_923_781_206.0_f64 + 0.25,
+        "c": 1.797_693_134_862_315_7e308_f64,
+        "d": 5e-324_f64,
+        "e": 9_007_199_254_740_992_u64,
+        "f": -0.000_003_333_333_333_333_333_3_f64,
+        "g": 333_333_333.333_333_3_f64,
+    });
+    c.bench_function("jcs_canonicalize_floats", |b| {
+        b.iter(|| a2a_protocol_types::signing::canonicalize(black_box(&payload)).unwrap());
+    });
+}
+
+#[cfg(feature = "signing")]
+criterion_group!(
+    benches,
+    bench_serialize_agent_card,
+    bench_deserialize_agent_card,
+    bench_serialize_task,
+    bench_deserialize_task,
+    bench_serialize_message,
+    bench_jcs_canonicalize_floats,
+);
+
+#[cfg(not(feature = "signing"))]
 criterion_group!(
     benches,
     bench_serialize_agent_card,

@@ -7,7 +7,7 @@
 //! see [the approval module](super) for who counts and what the record
 //! survives.
 
-use a2a_protocol_types::approval::Decision;
+use a2a_protocol_extensions::approval::Decision;
 use a2a_protocol_types::task::Task;
 use serde::Deserialize;
 
@@ -16,7 +16,7 @@ use super::{ApprovalGate, VerifiedApproval};
 /// Where an [`ApprovalGate`] with a quorum records who has approved so far.
 ///
 /// The key is in the metadata of the status message that carries the pending
-/// [`ApprovalRequest`](a2a_protocol_types::approval::ApprovalRequest); its
+/// [`ApprovalRequest`](a2a_protocol_extensions::approval::ApprovalRequest); its
 /// value is `{"requestId", "digest", "required", "approvedBy": [identity,
 /// ...]}`. The server writes it and reads it back; a client may read it to show how
 /// many approvals are still needed. It is not part of the approval

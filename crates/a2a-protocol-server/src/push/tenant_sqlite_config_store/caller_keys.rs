@@ -32,9 +32,7 @@ impl TenantAwareSqlitePushConfigStore {
     ) -> A2aResult<CallerKeyMigration> {
         // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
         // write fails at once beside another writer (`SQLITE_BUSY`).
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
+        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let partitions: Vec<(String,)> =
@@ -95,9 +93,7 @@ impl TenantAwareSqlitePushConfigStore {
     pub async fn erase_caller(&self, caller: &str) -> A2aResult<CallerErasure> {
         // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
         // write fails at once beside another writer (`SQLITE_BUSY`).
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
+        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let partitions: Vec<(String,)> =

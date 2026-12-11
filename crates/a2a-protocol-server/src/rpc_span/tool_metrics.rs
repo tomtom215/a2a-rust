@@ -26,11 +26,11 @@
 //! only. `gen_ai.client.operation.duration` is not reported: the conventions
 //! say it "SHOULD NOT be reported for inference operations".
 //!
-//! `gen_ai.response.model` is whatever the provider says answered, so a
-//! meter keeps the first [`MAX_RESPONSE_MODELS`] names it sees and records
-//! any later one, or one over [`MAX_RESPONSE_MODEL_LEN`] bytes, as `_OTHER`:
-//! 200 names made 200 series on each turn instrument before (live campaign
-//! W2-LIVE-9, 2026-11-08). The span keeps the name as given.
+//! `gen_ai.response.model`, `gen_ai.request.model`, `gen_ai.agent.name`, and
+//! `server.address` are bounded per meter (`F-027`): each keeps up to its cap
+//! of distinct values (at most [`MAX_LABEL_LEN`] bytes each) and collapses
+//! later or oversized values to `_OTHER` (omitting `server.port` when
+//! `server.address` overflows). Spans keep the values as given.
 //!
 //! `error.type`, on every instrument that takes it, is one of: for a turn,
 //! [`ModelError::error_type`] (the HTTP status, `timeout`, `transport`,
@@ -52,8 +52,9 @@
 //! [`ChatRequest`]: crate::tool_loop::ChatRequest
 //! [`ModelError::error_type`]: crate::tool_loop::ModelError::error_type
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use opentelemetry::KeyValue;
@@ -90,16 +91,60 @@ const TOKEN_BUCKETS: [f64; 14] = [
 /// `gen_ai.invoke_agent.{inference,tool}_calls`.
 const CALL_COUNT_BUCKETS: [f64; 8] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
 
+/// Overflow label used when a bounded metric attribute exceeds its cardinality
+/// or byte-length cap (`F-027`).
+const OVERFLOW_LABEL: &str = "_OTHER";
 /// How many distinct `gen_ai.response.model` values one meter records.
 const MAX_RESPONSE_MODELS: usize = 16;
-/// The longest `gen_ai.response.model` value recorded as given, in bytes.
-const MAX_RESPONSE_MODEL_LEN: usize = 128;
+/// How many distinct `gen_ai.request.model` values one meter records.
+const MAX_REQUEST_MODELS: usize = 16;
+/// How many distinct `gen_ai.agent.name` values one meter records.
+const MAX_AGENT_NAMES: usize = 64;
+/// How many distinct `server.address` values one meter records.
+const MAX_SERVER_ADDRESSES: usize = 64;
+/// The longest bounded metric attribute value recorded verbatim, in bytes.
+const MAX_LABEL_LEN: usize = 128;
+
+/// Bounded per-meter label budget collapsing excess or oversized values to
+/// [`OVERFLOW_LABEL`] (`_OTHER`).
+struct BoundedLabelSet {
+    cap: usize,
+    seen: Mutex<HashSet<String>>,
+}
+
+impl BoundedLabelSet {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            seen: Mutex::new(HashSet::new()),
+        }
+    }
+
+    fn admit(&self, value: &str) -> bool {
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let admitted =
+            seen.contains(value) || (seen.len() < self.cap && seen.insert(value.to_owned()));
+        drop(seen);
+        admitted
+    }
+
+    /// Returns `(label, overflowed)`.
+    fn record(&self, value: &str) -> (String, bool) {
+        if value.len() <= MAX_LABEL_LEN && self.admit(value) {
+            (value.to_owned(), false)
+        } else {
+            (OVERFLOW_LABEL.to_owned(), true)
+        }
+    }
+}
 
 /// Every instrument the loop records to, built from one meter.
 struct Instruments {
-    /// The `gen_ai.response.model` values recorded so far, at most
-    /// [`MAX_RESPONSE_MODELS`].
-    response_models: Mutex<std::collections::HashSet<String>>,
+    response_models: BoundedLabelSet,
+    request_models: BoundedLabelSet,
+    agent_names: BoundedLabelSet,
+    server_addresses: BoundedLabelSet,
+    server_endpoints: BoundedLabelSet,
     inference_duration: Histogram<f64>,
     tool_duration: Histogram<f64>,
     /// `gen_ai.client.inference.operation.{input,output}_tokens`.
@@ -118,20 +163,6 @@ impl std::fmt::Debug for Instruments {
 }
 
 impl Instruments {
-    /// `model` as a metric attribute value: as given while it is one of the
-    /// first [`MAX_RESPONSE_MODELS`] seen and no longer than
-    /// [`MAX_RESPONSE_MODEL_LEN`], `_OTHER` otherwise.
-    fn response_model_label(&self, model: &str) -> String {
-        if model.len() <= MAX_RESPONSE_MODEL_LEN
-            && let Ok(mut seen) = self.response_models.lock()
-            && (seen.contains(model) || seen.len() < MAX_RESPONSE_MODELS)
-        {
-            seen.insert(model.to_owned());
-            return model.to_owned();
-        }
-        "_OTHER".to_owned()
-    }
-
     fn build(meter: &Meter) -> Arc<Self> {
         let duration = |name: &'static str| {
             meter
@@ -157,7 +188,11 @@ impl Instruments {
                 .build()
         };
         Arc::new(Self {
-            response_models: Mutex::default(),
+            response_models: BoundedLabelSet::new(MAX_RESPONSE_MODELS),
+            request_models: BoundedLabelSet::new(MAX_REQUEST_MODELS),
+            agent_names: BoundedLabelSet::new(MAX_AGENT_NAMES),
+            server_addresses: BoundedLabelSet::new(MAX_SERVER_ADDRESSES),
+            server_endpoints: BoundedLabelSet::new(MAX_SERVER_ADDRESSES),
             inference_duration: duration("gen_ai.client.inference.duration"),
             tool_duration: duration("gen_ai.execute_tool.duration"),
             operation_tokens: [
@@ -242,16 +277,25 @@ impl Measure {
         model: &str,
         server: Option<(&str, u16)>,
     ) -> Self {
+        let instruments = meter.get();
+        let bounded_model = instruments.request_models.record(model).0;
         let mut attributes = vec![
             KeyValue::new("gen_ai.operation.name", "chat"),
             KeyValue::new("gen_ai.provider.name", provider.to_owned()),
-            KeyValue::new("gen_ai.request.model", model.to_owned()),
+            KeyValue::new("gen_ai.request.model", bounded_model),
         ];
         if let Some((address, port)) = server {
-            attributes.push(KeyValue::new("server.address", address.to_owned()));
-            attributes.push(KeyValue::new("server.port", i64::from(port)));
+            let (bounded_addr, overflowed) = instruments.server_addresses.record(address);
+            attributes.push(KeyValue::new("server.address", bounded_addr));
+            if !overflowed
+                && instruments
+                    .server_endpoints
+                    .admit(&format!("{address}:{port}"))
+            {
+                attributes.push(KeyValue::new("server.port", i64::from(port)));
+            }
         }
-        Self::new(meter, Op::Chat, attributes)
+        Self::with_instruments(instruments, Op::Chat, attributes)
     }
 
     /// A call to tool `name`.
@@ -260,12 +304,12 @@ impl Measure {
             KeyValue::new("gen_ai.tool.name", name.to_owned()),
             KeyValue::new("gen_ai.tool.type", "function"),
         ];
-        Self::new(meter, Op::Tool, attributes)
+        Self::with_instruments(meter.get(), Op::Tool, attributes)
     }
 
-    fn new(meter: &GenAiMeter, op: Op, attributes: Vec<KeyValue>) -> Self {
+    fn with_instruments(instruments: Arc<Instruments>, op: Op, attributes: Vec<KeyValue>) -> Self {
         Self {
-            instruments: meter.get(),
+            instruments,
             started: Instant::now(),
             op,
             attributes,
@@ -298,7 +342,7 @@ impl Measure {
         let seconds = self.started.elapsed().as_secs_f64();
         let mut attributes = self.attributes.clone();
         if let Some(model) = &outcome.response_model {
-            let label = self.instruments.response_model_label(model);
+            let label = self.instruments.response_models.record(model).0;
             attributes.push(KeyValue::new("gen_ai.response.model", label));
         }
         let usage_attributes = attributes.clone();
@@ -373,12 +417,17 @@ enum Ending {
 impl AgentRun {
     /// A run of an agent named `agent` over `model`.
     pub fn start(meter: &GenAiMeter, agent: Option<&str>, model: &str) -> Self {
-        let mut attributes = vec![KeyValue::new("gen_ai.request.model", model.to_owned())];
+        let instruments = meter.get();
+        let bounded_model = instruments.request_models.record(model).0;
+        let mut attributes = vec![KeyValue::new("gen_ai.request.model", bounded_model)];
         if let Some(agent) = agent {
-            attributes.push(KeyValue::new("gen_ai.agent.name", agent.to_owned()));
+            attributes.push(KeyValue::new(
+                "gen_ai.agent.name",
+                instruments.agent_names.record(agent).0,
+            ));
         }
         Self {
-            instruments: meter.get(),
+            instruments,
             started: Instant::now(),
             attributes,
             inference_calls: AtomicU64::new(0),
@@ -438,3 +487,7 @@ impl Drop for AgentRun {
             .record(self.tool_calls.load(Ordering::Relaxed), &counts);
     }
 }
+
+#[cfg(test)]
+#[path = "tool_metrics_cardinality_tests.rs"]
+mod cardinality_tests;

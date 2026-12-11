@@ -472,6 +472,8 @@ injection_for() {
             echo "ignored_suite:$TURN_CLAIMS:the turn-claim suites" ;;
         # Doctests run in their own step since the matrix moved to nextest,
         # which does not run them.
+        *'cargo test --doc -p "$crate"'*)
+            echo "doctest:$TYPES_LIB" ;;
         "cargo test --doc"*)
             echo "doctest:$TYPES_LIB" ;;
         # `--check` before the run: both commands name the same script.
@@ -520,10 +522,10 @@ injection_for() {
             echo "go_interop" ;;
         # Before the general incident-response arm: `-- harden` runs Act 5
         # alone, and its defect is a hardening one, not a matrix one.
-        "cargo run -p incident-response"*"harden"*)
+        "cargo run --manifest-path examples/incident-response/Cargo.toml"*"harden"*)
             echo "example_hardening" ;;
-        "cargo run -p echo-agent"*|"cargo run -p incident-response"*|\
-        "cargo run -p genai-a2a-agent"*|"cargo run -p rig-a2a-agent"*|\
+        "cargo run -p echo-agent"*|"cargo run --manifest-path examples/incident-response/Cargo.toml"*|\
+        "cargo run --manifest-path examples/genai-agent/Cargo.toml"*|"cargo run -p rig-a2a-agent"*|\
         "cargo run -p multi-lang-team"*)
             echo "example_surface" ;;
         "cargo clippy"*"--all-features"*)
@@ -576,6 +578,8 @@ injection_for() {
             echo "test:$CLIENT_LIB:grpc" ;;
         "cargo test"*"--features auth-jwt,tls-rustls"*|"cargo test"*"--features auth-jwt"*)
             echo "test:$SERVER_LIB:auth-jwt" ;;
+        "cargo test"*"--manifest-path examples/deploy-agent/Cargo.toml"*)
+            echo "test_always:examples/deploy-agent/src/main.rs" ;;
         "cargo test --workspace")
             echo "test_always:$TYPES_LIB" ;;
         *)

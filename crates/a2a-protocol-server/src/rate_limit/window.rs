@@ -22,7 +22,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
-use super::{CLEANUP_INTERVAL, CallerBucket, RateLimitInterceptor};
+use super::{
+    CLEANUP_INTERVAL, CallerBucket, RateLimitCounter, RateLimitFailureMode, RateLimitInterceptor,
+};
+use crate::metrics::{control, persistence_operation};
 
 /// The bucket callers beyond `max_buckets` share (audit H16). It has no prefix
 /// of the kinds a caller key carries (`id:`, `ip:`, `tenant:`), so no caller
@@ -45,7 +48,7 @@ impl RateLimitInterceptor {
             .as_secs();
         let remaining = Self::seconds_to_window_end(self.config.window_secs, now_secs);
         // Refused before the request reached the handler: nothing was done.
-        a2a_protocol_types::acceptance::refused_before_work(A2aError::rate_limited(
+        a2a_protocol_extensions::acceptance::refused_before_work(A2aError::rate_limited(
             message,
             Duration::from_secs(remaining),
         ))
@@ -221,6 +224,48 @@ impl RateLimitInterceptor {
         Ok(())
     }
 
+    /// Queries the shared counter; returns `Some(decision)` when the shared
+    /// counter settled the request (admitted, rate-limited, or failed closed)
+    /// and `None` when the caller should fall through to process-local counting.
+    async fn check_shared(
+        &self,
+        counter: &dyn RateLimitCounter,
+        key: &str,
+        current_window: u64,
+        limit: u64,
+    ) -> Option<A2aResult<()>> {
+        match counter
+            .count(key, current_window, self.config.window_secs)
+            .await
+        {
+            Ok(count) => Some(self.admit_shared_count(count, limit)),
+            Err(err) => {
+                self.shared_errors.fetch_add(1, Ordering::Relaxed);
+                let label = err.metric_label();
+                if let Some(metrics) = &self.metrics {
+                    metrics.on_persistence_error(persistence_operation::RATE_LIMIT_STORE, label);
+                }
+                if self.config.failure_mode == RateLimitFailureMode::FailClosed {
+                    if let Some(metrics) = &self.metrics {
+                        metrics.on_refusal(control::refusal::RATE_LIMIT_STORE);
+                    }
+                    trace_warn!(
+                        error = %err,
+                        "shared rate-limit counter unavailable; rejecting request (fail-closed)"
+                    );
+                    return Some(Err(self.refusal(
+                        "shared rate-limit counter unavailable (fail-closed)".into(),
+                    )));
+                }
+                trace_warn!(
+                    error = %err,
+                    "shared rate-limit counter unavailable; counting in this process only"
+                );
+                None
+            }
+        }
+    }
+
     pub(super) async fn check(&self, key: &str, limit: u64) -> A2aResult<()> {
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -228,23 +273,15 @@ impl RateLimitInterceptor {
             .as_secs();
         let current_window = self.window_number(now_secs);
 
-        // The shared counter is the authority when there is one. On failure
-        // this falls through to the local path rather than returning, so an
-        // unreachable counter degrades to per-process limiting instead of
-        // refusing traffic — see `with_shared_counter`.
-        if let Some(counter) = &self.shared {
-            match counter
-                .count(key, current_window, self.config.window_secs)
+        // The shared counter is the authority when there is one. Under
+        // `FallbackLocal` an error falls through to the local path; under
+        // `FailClosed` it rejects immediately.
+        if let Some(counter) = &self.shared
+            && let Some(decision) = self
+                .check_shared(&**counter, key, current_window, limit)
                 .await
-            {
-                Ok(count) => return self.admit_shared_count(count, limit),
-                Err(_e) => {
-                    trace_warn!(
-                        error = %_e,
-                        "shared rate-limit counter unavailable; counting in this process only"
-                    );
-                }
-            }
+        {
+            return decision;
         }
 
         // Amortized stale-bucket cleanup to prevent unbounded memory growth.

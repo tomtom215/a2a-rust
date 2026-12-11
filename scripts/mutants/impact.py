@@ -52,8 +52,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
-MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-net", "a2a-protocol-client", "a2a-protocol-sdk",
-                  "a2a-protocol-discovery", "a2a-protocol-server")
+MUTATED_CRATES = ("a2a-protocol-types", "a2a-protocol-extensions", "a2a-protocol-net", "a2a-protocol-telemetry",
+                  "a2a-protocol-client", "a2a-protocol-sdk", "a2a-protocol-discovery", "a2a-protocol-server")
 
 SRC = re.compile(r"^crates/([^/]+)/src/(.+)$")
 TEST_MODULE = re.compile(r"(^|/)(tests\.rs$|[^/]+_tests\.rs$|tests/|[^/]+_tests/)")
@@ -326,10 +326,8 @@ def map_rust(path: str, text: str | None, tree: Tree, why: str) -> Decision:
         return (Decision(path, "whole_file", f"{why}; a test module of {files[0]}", files) if files
                 else Decision(path, "unexamined", f"{why}; a test module whose module under test is not found"))
     if crate and path.startswith(f"crates/{crate}/tests/"):
-        files = used_modules(crate, text or "", tree)
-        parent = re.sub(r"/[^/]+$", ".rs", path[len(f"crates/{crate}/tests/"):])
-        if not files and "/" in path[len(f"crates/{crate}/tests/"):]:
-            files = used_modules(crate, tree.head(f"crates/{crate}/tests/{parent}") or "", tree)
+        import integration
+        files = integration.integration_modules(crate, path, text, tree, used_modules)
         return (Decision(path, "whole_file", f"{why}; an integration test using these modules", files) if files
                 else Decision(path, "unexamined", f"{why}; an integration test naming no module of {crate}"))
     return Decision(path, "unexamined", f"{why}; no rule maps this Rust file")
@@ -439,6 +437,9 @@ def decide(c: Change, tree: Tree) -> list[Decision]:
         text = tree.head(path) if c.status != "D" else tree.base(c.old_path)
         if c.status == "R" and not c.hunks:
             return [Decision(path, "none", "renamed, no content change")]
+        import integration
+        if files := integration.main_mod_targets(c, crate, tree, used_modules):
+            return [Decision(path, "whole_file", "a test harness changed; modules of the touched submodules", files)]
         return [map_rust(path, text, tree, "a test changed" if c.status != "D" else "a test deleted")]
     tokens = fixture_tokens(path)
     users = [f for f in tree.files if f.startswith(f"crates/{crate}/") and f.endswith(".rs")

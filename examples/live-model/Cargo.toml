@@ -12,7 +12,7 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["tool-loop", "grpc", "websocket", "signing"] }
+a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["tool-loop", "grpc", "websocket", "signing", "otlp"] }
 # An Ed25519 key for the content signer; ring is already in the SDK's graph.
 ring             = "0.17"
 serde_json       = { workspace = true }

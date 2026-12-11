@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
 
 use super::*;
 use crate::tool_loop::ModelRetry;

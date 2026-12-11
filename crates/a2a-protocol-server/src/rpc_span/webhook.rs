@@ -183,15 +183,23 @@ const DURATION_BUCKETS: [f64; 14] = [
 #[cfg(feature = "otel")]
 const MAX_METRIC_HOSTS: usize = 64;
 
+/// Longest `server.address` value recorded verbatim on webhook metrics.
+#[cfg(feature = "otel")]
+const MAX_METRIC_HOST_LEN: usize = 128;
+
 /// `host` as the duration metric names it: itself for the first
-/// [`MAX_METRIC_HOSTS`] hosts this process has delivered to, `_OTHER` after.
-/// A push config's URL is the caller's choice, so a caller registering a
-/// webhook per task on hosts of its own made a series per host, without
-/// bound (audit C-03). The span keeps the host.
+/// [`MAX_METRIC_HOSTS`] hosts this process has delivered to (at most
+/// [`MAX_METRIC_HOST_LEN`] bytes each), `_OTHER` after. A push config's URL is
+/// the caller's choice, so a caller registering a webhook per task on hosts of
+/// its own made a series per host, without bound (audit C-03, `F-027`). The
+/// span keeps the host.
 #[cfg(feature = "otel")]
 fn bounded_host(host: &str) -> String {
     static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
         std::sync::Mutex::new(None);
+    if host.len() > MAX_METRIC_HOST_LEN {
+        return "_OTHER".to_owned();
+    }
     let mut guard = SEEN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -204,6 +212,27 @@ fn bounded_host(host: &str) -> String {
     } else {
         "_OTHER".to_owned()
     }
+}
+
+/// Bounds both `server.address` and `(server.address, server.port)` so
+/// overflow hosts or single-host ephemeral port fan-out cannot create
+/// unbounded series on `http.client.request.duration` (`F-027`).
+#[cfg(feature = "otel")]
+fn bounded_endpoint(host: &str, port: u16) -> (String, Option<u16>) {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(String, u16)>>> =
+        std::sync::Mutex::new(None);
+    let addr = bounded_host(host);
+    if addr == "_OTHER" {
+        return (addr, None);
+    }
+    let mut guard = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let seen = guard.get_or_insert_with(std::collections::HashSet::new);
+    let key = (addr.clone(), port);
+    let admitted = seen.contains(&key) || (seen.len() < MAX_METRIC_HOSTS && seen.insert(key));
+    drop(guard);
+    (addr, admitted.then_some(port))
 }
 
 /// Records one attempt in `http.client.request.duration`.
@@ -226,11 +255,14 @@ fn record_duration(
                 .build()
         });
     let histogram = HISTOGRAM.get();
+    let (addr, bounded_port) = bounded_endpoint(host, *port);
     let mut attributes = vec![
         KeyValue::new("http.request.method", "POST"),
-        KeyValue::new("server.address", bounded_host(host)),
-        KeyValue::new("server.port", i64::from(*port)),
+        KeyValue::new("server.address", addr),
     ];
+    if let Some(p) = bounded_port {
+        attributes.push(KeyValue::new("server.port", i64::from(p)));
+    }
     if let Some(status) = status {
         attributes.push(KeyValue::new(
             "http.response.status_code",
@@ -420,7 +452,7 @@ mod tests {
 
 #[cfg(all(test, feature = "otel"))]
 mod bounded_host_tests {
-    use super::{MAX_METRIC_HOSTS, bounded_host};
+    use super::{MAX_METRIC_HOST_LEN, MAX_METRIC_HOSTS, bounded_endpoint, bounded_host};
 
     /// However many hosts a caller's webhooks name, the metric names at most
     /// `MAX_METRIC_HOSTS` of them (audit C-03). The set is per process, so
@@ -432,9 +464,13 @@ mod bounded_host_tests {
             .filter(|i| bounded_host(&format!("h{i}.{run}.example")) != "_OTHER")
             .count();
         assert!(named <= MAX_METRIC_HOSTS, "{named} hosts named");
+        let overflow = format!("h{}.{run}.example", MAX_METRIC_HOSTS * 2);
+        assert_eq!(bounded_host(&overflow), "_OTHER");
         assert_eq!(
-            bounded_host(&format!("h{}.{run}.example", MAX_METRIC_HOSTS * 2)),
-            "_OTHER"
+            bounded_endpoint(&overflow, 8443),
+            ("_OTHER".to_owned(), None)
         );
+        let long = "x".repeat(MAX_METRIC_HOST_LEN + 1);
+        assert_eq!(bounded_endpoint(&long, 443), ("_OTHER".to_owned(), None));
     }
 }

@@ -40,7 +40,7 @@ fn marked_response(status: StatusCode) -> Response<Full<Bytes>> {
         "code": status.as_u16(),
         "status": "RESOURCE_EXHAUSTED",
         "message": "busy",
-        "details": [a2a_protocol_types::acceptance::not_accepted_detail()],
+        "details": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
     } });
     let mut resp = Response::new(Full::new(Bytes::from(body.to_string())));
     *resp.status_mut() = status;
@@ -129,7 +129,7 @@ pub enum Fault {
     Status(StatusCode),
     /// The same, with the body this SDK's server sends when it refuses before
     /// any work: an AIP-193 error carrying the `NOT_ACCEPTED` mark
-    /// (`a2a_protocol_types::acceptance`), which lets a client re-send even a
+    /// (`a2a_protocol_extensions::acceptance`), which lets a client re-send even a
     /// non-idempotent call (decision D-1, register X2-23).
     MarkedStatus(StatusCode),
     /// Accept the connection and close it without answering — the transport

@@ -40,6 +40,12 @@ request outside the prefix (a health probe that reaches the pod directly) is
 routed as before. The card's interface URLs must include the prefix, since
 they are what clients call.
 
+To support protocol-version transitions across gateways or rolling client
+upgrades, configure accepted protocol versions on `DispatchConfig::with_supported_versions`
+(HTTP/WebSocket/Axum) and `GrpcConfig::with_supported_versions` (gRPC), passing
+values from `a2a_protocol_types::ProtocolVersion` (`ProtocolVersion::V1_0`,
+`ProtocolVersion::V1_1`; defaults to `[ProtocolVersion::V1_0]`).
+
 ## Who the client is
 
 Behind proxies, the rate limiter and `AuthFailureThrottle` key an
@@ -90,11 +96,35 @@ of that name the client sent (Envoy `forward_client_cert_details:
 SANITIZE_SET`; nginx `proxy_set_header` replaces), since the agent does not
 verify the forwarded certificate: the proxy did.
 
+## Outbound HTTP proxies
+
+Outbound HTTP calls—client transports, card discovery, OAuth2/OIDC discovery,
+JWKS fetches, push webhook delivery, and the tool loop's model client—read
+`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` through
+`a2a_protocol_net::ProxyConnector` (supporting `http://` forward proxies and
+`CONNECT` tunnels for `https://` targets).
+
+- **Fail-closed on unsupported schemes:** If a proxy rule names an unsupported
+  scheme such as `https://` or `socks5://`, `ProxyConnector` refuses the
+  connection with an `Unsupported` I/O error by default so a misconfigured
+  corporate proxy is never silently bypassed. Opt in to falling back to a direct
+  connection (with a one-shot warning) only where intended via
+  `ProxyConnector::allow_direct_on_unsupported_proxy()`.
+- **Webhooks behind DNS-resolving proxies:** In locked-down networks where the
+  agent cannot resolve external DNS itself and every external call goes through
+  a proxy, call `HttpPushSender::with_proxy_resolved_names()`. The sender still
+  applies syntactic SSRF screening and blocks private answers for any name that
+  *does* resolve locally, while handing unresolvable proxied names to the proxy
+  (configure the proxy itself to deny private, loopback, link-local, and
+  metadata addresses).
+
 ## Rotating certificates without a restart
 
 `ReloadingCertResolver` serves the certificate in two PEM files and replaces
 it when they change. Every listener that takes a `rustls::ServerConfig` can use
-it, the gRPC one through `GrpcDispatcher::with_rustls`:
+it—`Server::with_tls`, `WebSocketDispatcher::with_tls`, and
+`GrpcDispatcher::with_rustls` (or `GrpcDispatcher::with_tls_pem` for static PEM
+bytes without hot reload):
 
 ```rust,no_run
 use std::sync::Arc;
@@ -121,12 +151,21 @@ async fn run(
 }
 ```
 
-`watch` re-reads the files every interval; `reload()` does it once (call it
-from a `SIGHUP` handler of your own). A pair that does not load, as when the
-two files are caught between their writes, keeps the certificate already
-served and is retried. New handshakes get the new certificate; established
-connections keep theirs. For mutual TLS, build the configuration yourself with
+`watch` re-reads the files every interval on `tokio::task::spawn_blocking` (so
+slow disks or mounted secret volumes never stall async runtime worker threads);
+`reload()` performs a synchronous reload on demand (for example from a `SIGHUP`
+handler). A pair that does not load, as when the two files are caught between
+their writes, keeps the certificate already served and is retried. New
+handshakes get the new certificate; established connections keep theirs. For
+mutual TLS, build the configuration yourself with
 `with_client_cert_verifier(..)` and `.with_cert_resolver(certs)`.
+
+On gRPC listeners, prefer `GrpcDispatcher::with_rustls` or
+`GrpcDispatcher::with_tls_pem` (`grpc-tls` + `tls-rustls`) over tonic's
+`GrpcDispatcher::with_tls` when serving `/.well-known/agent-card.json` on the
+same port: `with_rustls` and `with_tls_pem` advertise `["h2", "http/1.1"]` ALPN
+so both HTTP/2 gRPC clients and HTTP/1.1 card fetchers connect cleanly over
+TLS, whereas tonic's `with_tls` advertises `h2` only.
 
 ## The crypto provider, FIPS and revocation
 

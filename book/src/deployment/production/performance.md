@@ -10,9 +10,19 @@ the SDK itself are on [Benchmark Results](../../reference/benchmarks.md).
 
 ## Connection handling
 
-Both dispatchers use hyper's HTTP/1.1 and HTTP/2 support via `hyper_util::server::conn::auto::Builder`. This automatically negotiates the best protocol version.
+All HTTP dispatchers (`JsonRpcDispatcher`, `RestDispatcher`, `CombinedDispatcher`, `AdminDispatcher`, and Axum `RestRouter` served on `Server`) use hyper's HTTP/1.1 and HTTP/2 support via `hyper_util::server::conn::auto::Builder`, automatically negotiating the best protocol version.
 
-`TCP_NODELAY` is enabled on the sockets of `serve::Server` (and the axum router served on it), of the WebSocket listener, of the push sender and of the client's HTTP transports. The gRPC listener does not set it, and a listener you own (`axum::serve`) is yours to configure. This disables Nagle's algorithm, eliminating the ~40ms delayed-ACK latency that would otherwise penalize small SSE frames and JSON-RPC responses on loopback and low-latency networks.
+`TCP_NODELAY` is enabled on the sockets of `serve::Server` (and the Axum router served on it), of the WebSocket listener, of the push sender, and of the client's HTTP and WebSocket transports. The gRPC listener does not set it, and a listener you own (`axum::serve`) is yours to configure. This disables Nagle's algorithm, eliminating the ~40ms delayed-ACK latency that would otherwise penalize small SSE frames and JSON-RPC responses on loopback and low-latency networks.
+
+## Wire, locking, and storage hot paths
+
+Several hot-path designs keep per-request CPU and allocation costs low without requiring configuration:
+
+- **Zero-DOM wire pipeline & zero-alloc reducer** — JSON-RPC borrows request parameters via `serde_json::value::RawValue` and serializes replies directly through `JsonRpcSuccessRef` without building an intermediate `serde_json::Value` tree; REST extracts path/query fields via `PathBindable`; and a unified zero-allocation `TaskReducer` applies status and artifact updates across sync and streaming paths.
+- **Shared coarse connection timers** — `Server` backs hyper's per-request HTTP/1 header-read deadlines with a single shared `CoarseTimer` per listener, replacing per-request Tokio timer-wheel insertions (`eventfd` / `epoll_wait`) with an atomic nanosecond store.
+- **256-shard context locking** — `ShardedKeyLocks` stripes per-context and per-task check-then-act locks across 256 shards keyed by `(partition, key)`, avoiding global lock contention and cross-tenant head-of-line blocking.
+- **`O(1)` normalized SQL history appends** — SQLite and PostgreSQL task stores store message history in dedicated `a2a_task_messages` / `a2a_tenant_task_messages` tables (`save_appending_history`) with prefix-sum byte counters, eliminating `O(H)` full-history JSON rewrites and enabling exact indexed `HistoryLimit` prefix trimming.
+- **Multi-replica PostgreSQL scaling** — Streaming subscribers wake over 64-shard `a2a_task_log_{0..63}` `LISTEN`/`NOTIFY` channels (subscribed lazily per active shard with debounced `UNLISTEN` and jittered reconnect resyncs), turn claims amortize renewals via per-replica heartbeats (`a2a_replica_heartbeats`), and abandoned-task reaping runs in parallel with `FOR UPDATE SKIP LOCKED`.
 
 ## Task store performance
 
@@ -56,8 +66,8 @@ let builder = builder.with_event_queue_capacity(64);
 > the queue holds and a reader falls behind: the reader then catches up from the
 > task's event log (see [Streaming](../../concepts/streaming/server.md#queue-limits)),
 > which is more work than reading the live channel. Set capacity to at least
-> your expected peak event count per task. The `serde_helpers::SerBuffer`
-> module can further reduce per-event serialization overhead via thread-local
+> your expected peak event count per task. `a2a_protocol_types::serde_helpers::SerBuffer`
+> can further reduce per-event serialization overhead via thread-local
 > buffer reuse.
 
 ## Allocator
@@ -99,18 +109,20 @@ to copy.
 
 ## Client retry & reuse
 
-When calling remote agents, build clients once and reuse them. Connection reuse is critical for performance — creating a new client per request bypasses HTTP keep-alive and connection pooling, adding about 130-180 µs of overhead per call on loopback (more over TLS, where the handshake dominates):
+When calling remote agents, build clients once and reuse them. Connection reuse is critical for performance — creating a new client per request bypasses HTTP keep-alive and connection pooling, adding about 130-180 µs of overhead per call on loopback (more over TLS, where the handshake dominates). Prefer `ClientBuilder::connect(url)` when discovering an agent card once at startup, and share one `HttpPool` across multiple clients (`ClientBuilder::with_pool(&pool)`) when calling many peers with the same TLS identity:
 
 ```rust,no_run
 # use a2a_protocol_sdk::prelude::*;
-# async fn f(params: MessageSendParams) {
-// Build once at startup
-let client = ClientBuilder::new("http://agent.example.com")
+# async fn f(params: MessageSendParams) -> Result<(), Box<dyn std::error::Error>> {
+// Build once at startup (or discover the card via `ClientBuilder::connect(url).await?`)
+let client = ClientBuilder::new("https://agent.example.com")
     .with_retry_policy(RetryPolicy::default())
-    .build()
-    .unwrap();
+    .build()?;
 
 // Reuse across all requests — client holds a connection pool
-let result = client.send_message(params).await;
+let _result = client.send_message(params).await?;
+# Ok(())
 # }
 ```
+
+On the client hot path, `RetryTransport` serializes request bodies once into a shared `Arc<Bytes>` across retry attempts, and `BalancedTransport` clones request payloads lazily only if a hedge attempt actually fires while using EWMA Power-of-Two-Choices (P2C) routing driven by the server's `endpoint-load-metrics` ORCA header ([Health checks](../health-checks.md#load-for-balancers)).

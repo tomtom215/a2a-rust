@@ -14,7 +14,7 @@ mod stores;
 
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, digest_of, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, digest_of, kind};
 
 use super::*;
 use crate::audit::AuditLog;

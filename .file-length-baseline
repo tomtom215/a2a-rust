@@ -1,95 +1,6 @@
 # Files over 500 lines, recorded so the list can only shrink.
 # Regenerate with scripts/check_file_lengths.sh --update.
 # See CONTRIBUTING.md "500-line maximum per file".
-#
-# store/task_store/mod.rs is one trait. It crossed the limit on 2026-09-21 at
-# 528 lines, adding `save_status_delta` beside `save_artifact_delta`, and it
-# is listed rather than split because a trait definition cannot be split
-# without splitting the API it defines. Everything in the file but the module
-# docs and six re-export lines is `pub trait TaskStore`, and its length is
-# doc comments stating the contract each method's overrides must honour.
-# Splitting those away from the signatures they bind is the "harm cohesion"
-# case CONTRIBUTING names. The measurements behind the new method live in
-# docs/swarm-scale-findings.md rather than in the doc comment, for this
-# reason.
-#
-# postgres_store/store_impl.rs is one `impl TaskStore for PostgresTaskStore`.
-# It crossed the limit on 2026-09-21 at 550 lines, adding `save_status_delta`
-# beside `save_artifact_delta`, and it is listed rather than split for a
-# blunter reason than the trait above: a single `impl Trait for Type` block
-# cannot be split across files at all. What can be extracted is free helper
-# functions -- the SQLite store does that with `artifact_delta_sql` -- and
-# doing it here would move about twenty lines while scattering the SQL away
-# from the method whose contract explains it. The measurements behind the new
-# method live in docs/swarm-scale-findings.md.
-#
-# `tests/swarm_scale/harness.rs` is NOT listed, and that is the point of
-# recording this here: it crossed at 519 on the same day and was split instead,
-# because the agent card it had grown was a static document the server hands
-# out rather than part of how the server is started. It now lives in
-# `tests/swarm_scale/fixtures.rs` and the harness is 475 lines. Exempt what
-# genuinely cannot be split; split what can.
-#
-# NOTE: `--update` regenerates this file from scratch and drops every comment
-# below, including this one. Add an entry by hand.
-# handler/messaging/ is split, and one entry remains from it:
-#
-#   messaging.rs was 2,395 lines. 1,674 of those were its test module, now
-#   messaging/tests.rs — long, and legitimately so; the suite covers the
-#   destroy/CleanupGuard coupling case by case, and grew again on 2026-09-10
-#   with the tests that pin each phase of the split below on its own.
-#
-#   messaging/mod.rs came OFF this list on 2026-09-10. It was 681, and the
-#   reason was one function: `send_message_inner` was ~415 lines carrying the
-#   whole send path. That path is now a sequence of phases, each in a
-#   submodule named for what it does — validation.rs (ids, parts, metadata),
-#   continuation.rs (which context and task), admission.rs (in-flight
-#   rejection and the queue lease), eviction.rs (the three-phase stale-token
-#   sweep and the insert), create.rs (the task, its request context, the
-#   store write and the inline push config, with the rollback), execute.rs
-#   (the spawned executor and CleanupGuard, whose arm/disarm lifetime is now
-#   spelled out on the type) — and mod.rs holds the sequence itself, 354
-#   lines. Every one of those files is under the limit; none is listed here.
-#
-# store/sqlite_store.rs became store/sqlite_store/ when the artifact journal was
-# added — those entries are renamed, not new:
-#
-#   sqlite_store/mod.rs is 714, down from 1,529, after the two test modules and
-#   the journal moved to their own files. What is left is the store itself, and
-#   splitting `TaskStore`'s methods across files would separate `save` from the
-#   `save_artifact_delta` that falls back to it — the coupling a reader most
-#   needs to see in one place.
-#
-#   sqlite_store/tests.rs is 721, and is here for the same reason
-#   messaging/tests.rs is: the content did not grow, it moved out of a file
-#   already recorded. It is long because what it pins is broad — schema, CRUD,
-#   listing, pagination, filters and concurrency, each against real SQLite —
-#   and splitting it by feature would scatter the fixtures they share.
-#
-# rate_limit.rs came OFF this list when the shared counter was added, and stayed
-# off when caller identity was fixed — the direction it is supposed to move. It
-# was 1,272 lines; the implementation is 462 after the counter went to shared.rs,
-# caller-key derivation to identity.rs, the config to config.rs, the
-# unwind-safety assertion to unwind_safety.rs, and the tests to their own files.
-# rate_limit/tests.rs (833) is the extracted suite, recorded on the same
-# reasoning as the two above.
-#
-# auth/mod.rs likewise stayed off it: the identity work took it to 732 and the
-# two test modules moved to auth/tests.rs and auth/identity_tests.rs, leaving
-# 386.
-#
-# The two multi-replica test files are the entries here that are not splits:
-#
-#   tests/multi_replica.rs (531) and tests/soak_multi_replica.rs (560). Most of
-#   their length is the paragraph above each test saying which multi-replica
-#   claim it pins and why anyone should care, plus — in the soak — the sampling
-#   and reporting that make a run's numbers readable rather than a bare
-#   pass/fail. For files whose whole purpose is to replace assumptions about
-#   two-replica behaviour with measurements, cutting that prose to save a few
-#   dozen lines would remove the part that makes them useful.
-#
-# Regenerating with --update drops every comment above. If you run it, put them
-# back.
 benches/benches/advanced_scenarios.rs
 benches/benches/enterprise_scenarios.rs
 benches/benches/production_scenarios.rs
@@ -105,7 +16,7 @@ crates/a2a-protocol-client/src/transport/grpc.rs
 crates/a2a-protocol-client/src/transport/jsonrpc.rs
 crates/a2a-protocol-client/src/transport/rest/request.rs
 crates/a2a-protocol-client/src/transport/websocket.rs
-crates/a2a-protocol-client/tests/client_method_tests.rs
+crates/a2a-protocol-client/tests/http_and_streams/client_method_tests.rs
 crates/a2a-protocol-server/src/agent_card/caching.rs
 crates/a2a-protocol-server/src/agent_card/hot_reload.rs
 crates/a2a-protocol-server/src/auth/jwt.rs
@@ -135,18 +46,18 @@ crates/a2a-protocol-server/src/store/tenant_sqlite_store.rs
 crates/a2a-protocol-server/src/streaming/event_queue/in_memory.rs
 crates/a2a-protocol-server/src/streaming/event_queue/manager.rs
 crates/a2a-protocol-server/src/streaming/sse.rs
-crates/a2a-protocol-server/tests/axum_adapter_tests.rs
-crates/a2a-protocol-server/tests/dispatch_rest_coverage.rs
 crates/a2a-protocol-server/tests/dispatch_tests/jsonrpc.rs
 crates/a2a-protocol-server/tests/dispatch_tests/rest.rs
-crates/a2a-protocol-server/tests/event_queue_tests.rs
-crates/a2a-protocol-server/tests/jsonrpc_dispatch_coverage_tests.rs
+crates/a2a-protocol-server/tests/handler_and_lifecycle/dispatch_rest_coverage.rs
+crates/a2a-protocol-server/tests/handler_and_lifecycle/event_queue_tests.rs
+crates/a2a-protocol-server/tests/handler_and_lifecycle/validation_edge_tests.rs
+crates/a2a-protocol-server/tests/http_and_transports/axum_adapter_tests.rs
+crates/a2a-protocol-server/tests/http_and_transports/jsonrpc_dispatch_coverage_tests.rs
 crates/a2a-protocol-server/tests/multi_replica.rs
 crates/a2a-protocol-server/tests/postgres_store_tests.rs
-crates/a2a-protocol-server/tests/push_sender_tests.rs
 crates/a2a-protocol-server/tests/soak_multi_replica.rs
-crates/a2a-protocol-server/tests/tenant_sqlite_store_tests.rs
-crates/a2a-protocol-server/tests/validation_edge_tests.rs
+crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs
+crates/a2a-protocol-server/tests/stores_and_persistence/tenant_sqlite_store_tests.rs
 crates/a2a-protocol-types/src/error.rs
 crates/a2a-protocol-types/src/jsonrpc.rs
 crates/a2a-protocol-types/src/lib.rs

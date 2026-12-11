@@ -40,8 +40,12 @@ with `url_guard::resolve_public_addrs` and connect to the addresses it returns,
 not to the name (a client that looks the name up again at connect, as most do,
 reopens DNS rebinding); should not follow redirects (a `3xx` to an internal
 address is the same attack by another route); and should send the notification
-token and `Authorization` as the config specifies, and an `A2A-Delivery-Id`
-(`push::webhook::DELIVERY_ID_HEADER`) that is the same on its retries. The handler still screens a URL when
-the config is created, and bounds each `send` with `push_delivery_timeout`
-(30 s). Override `requires_https`, `allows_webhook_url` and
-`max_delivery_duration` when they apply.
+token and `Authorization` as the config specifies, along with an
+`A2A-Delivery-Id` (`push::webhook::DELIVERY_ID_HEADER`) that stays the same
+across retries — read `push::current_delivery_id()` so deliveries from a
+durable `PushOutbox` carry the outbox row's stable id across retries and
+replicas, falling back to a fresh UUID when no outbox is active. The handler
+still screens a URL when the config is created, and bounds each `send` with
+`push_delivery_timeout` (30 s). Override `allows_private_urls`,
+`requires_https`, `allows_webhook_url`, and `max_delivery_duration` when they
+apply.

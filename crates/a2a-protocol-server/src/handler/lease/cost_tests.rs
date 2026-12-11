@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::lease::Lease;
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::lease::Lease;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::TaskState;

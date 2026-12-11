@@ -95,17 +95,19 @@ impl EventStream {
                     // of a kind this client does not know, skipped by policy
                     // (AA22-T5): never for a frame that ends in an error, so
                     // a resume from it replays that frame (R-010).
-                    Ok(frame) => match self.decode_frame(&frame.data) {
-                        Ok(None) => {
-                            self.last_event_id = frame.id;
-                            continue;
+                    Ok(frame) => {
+                        match self.decode_frame(&frame.data, frame.event_type.as_deref()) {
+                            Ok(None) => {
+                                self.last_event_id = frame.id;
+                                continue;
+                            }
+                            Ok(Some(event)) => {
+                                self.last_event_id = frame.id;
+                                Ok(event)
+                            }
+                            Err(e) => Err(e),
                         }
-                        Ok(Some(event)) => {
-                            self.last_event_id = frame.id;
-                            Ok(event)
-                        }
-                        Err(e) => Err(e),
-                    },
+                    }
                     Err(e) => Err(ClientError::Transport(e.to_string())),
                 };
                 // A terminal event or an error frame finished the stream:

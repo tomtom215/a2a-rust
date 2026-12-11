@@ -234,11 +234,22 @@ async fn reading_a_key_names_its_holder_and_takes_nothing() {
     );
     assert_eq!(
         store.idempotency_holder(KEY).await.unwrap(),
+        Some(IdempotencyHolder::new(MessageId::new("m1"), TaskId::new("t1")).with_pending(true)),
+        "the holder is pending until committed"
+    );
+    assert!(
+        store
+            .commit_idempotency_key(KEY, &TaskId::new("t1"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.idempotency_holder(KEY).await.unwrap(),
         Some(IdempotencyHolder::new(
             MessageId::new("m1"),
             TaskId::new("t1")
         )),
-        "the holder is the message that claimed the key and the task it named"
+        "the holder is committed with the message and task it named"
     );
     assert_eq!(
         store

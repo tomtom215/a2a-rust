@@ -15,9 +15,9 @@ license.workspace      = true
 # The umbrella crate only. This example exists to prove the prelude is
 # sufficient on its own: if `hello-agent` ever needs a second dependency or a
 # fully-qualified path to say hello, the prelude has a gap.
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk" }
+a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["otlp"] }
 tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 
 [dev-dependencies]
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk" }
+a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["otlp"] }
 tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }

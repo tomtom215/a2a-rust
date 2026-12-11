@@ -66,7 +66,8 @@ impl Tool for Clock {
 
 # #[tokio::main]
 # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?;
+let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?
+    .allow_private_urls(); // SSRF guard is on by default; opt in for local loopback endpoints
 let tools = ToolSet::new().with(Clock)?;
 let tool_loop = ToolLoop::new(model, tools)
     .with_preamble("Call the tools yourself to answer.");

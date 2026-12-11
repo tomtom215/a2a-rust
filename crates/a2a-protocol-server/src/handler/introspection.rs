@@ -161,8 +161,16 @@ impl RequestHandler {
             return Ok(());
         }
         match leases.store.pre_partition_leases().await {
-            Ok(Some(0)) => Ok(()),
+            Ok(Some(0)) => {
+                leases
+                    .pre_partition_drained
+                    .store(true, std::sync::atomic::Ordering::Release);
+                Ok(())
+            }
             Ok(Some(_n)) => {
+                leases
+                    .pre_partition_drained
+                    .store(false, std::sync::atomic::Ordering::Release);
                 trace_warn!(
                     leases = _n,
                     "the lease store holds leases granted before leases were kept under the \
@@ -172,8 +180,16 @@ impl RequestHandler {
             }
             // A strict profile promises the drain: not ready while it cannot
             // be checked (X2-27, 2026-11-29 review).
-            Ok(None) if leases.strict => Err("pre_partition_leases_unknown"),
+            Ok(None) if leases.strict => {
+                leases
+                    .pre_partition_drained
+                    .store(false, std::sync::atomic::Ordering::Release);
+                Err("pre_partition_leases_unknown")
+            }
             Ok(None) => {
+                leases
+                    .pre_partition_drained
+                    .store(false, std::sync::atomic::Ordering::Release);
                 if first_time(&UNKNOWN_REPORTED) {
                     trace_warn!(
                         "the lease store cannot say whether it holds leases granted before leases \
@@ -182,7 +198,12 @@ impl RequestHandler {
                 }
                 Ok(())
             }
-            Err(_) => Err("lease_store"),
+            Err(_) => {
+                leases
+                    .pre_partition_drained
+                    .store(false, std::sync::atomic::Ordering::Release);
+                Err("lease_store")
+            }
         }
     }
 

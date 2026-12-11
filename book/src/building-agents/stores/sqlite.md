@@ -33,7 +33,21 @@ store with `sqlx` ([Implementing a store](./custom.md)), depends on `sqlx = "0.9
 
 Features:
 - Auto-creates schema on first use
-- Stores tasks as JSON blobs with indexed `context_id` and `state` columns
+- Stores task envelopes as JSON with indexed `context_id` and `state` columns,
+  and stores message history in a normalized `a2a_task_messages` table
+  (Migration 12; `a2a_tenant_task_messages` for tenant-aware stores) with
+  per-row `byte_len` and prefix sums (`cum_bytes`), enabling `O(1)`
+  `save_appending_history` appends and exact count/byte `HistoryLimit` trimming
+  without rewriting the `tasks.data` JSON blob (pre-Migration-12 embedded
+  history stays readable and migrates lazily on write)
+- Uses `BEGIN IMMEDIATE` write transactions (`sqlite_pool::begin_immediate`),
+  acquiring the reserved write lock up front so concurrent writers wait under
+  `busy_timeout` instead of failing immediately with `SQLITE_BUSY_SNAPSHOT` on
+  write upgrade
+- Fenced `Pending -> Committed` idempotency claims (Migration 11,
+  `with_idempotency_pending_lease`) so a crash between claiming a key and
+  saving the initial task row lets retries reclaim the key once the pending
+  lease expires
 - Cursor-based pagination ordered by `(updated_at DESC, id DESC)` — tasks
   most-recently-updated first (spec §3.1.4), with a composite row-value cursor
   that never drops or repeats a row even when timestamps tie
@@ -49,9 +63,9 @@ Features:
 ## Open only database files you own
 
 Release 0.16.0 and earlier build in a SQLite older than 3.54.0 (`libsqlite3-sys`
-0.37, pinned by `sqlx` 0.9.0): RUSTSEC-2026-0459 / CVE-2026-119375. From the
-release after 0.16.0, the `sqlite` feature requires `libsqlite3-sys` 0.39 or
-later, which `sqlx` 0.9.1 allows and which fixes it. On an affected build, a
+0.37, pinned by `sqlx` 0.9.0): RUSTSEC-2026-0459 / CVE-2026-119375. Since
+0.17.0, the `sqlite` feature requires `libsqlite3-sys` 0.39 or later, which
+`sqlx` 0.9.1 allows and which fixes it. On an affected build, a
 process that opens a database file together with a sibling `-wal` file whose page size differs from the database's can be made to return
 stale bytes from its own memory. The attack is local and needs a file pair that
 someone else wrote, so open only paths the process's own user controls (the

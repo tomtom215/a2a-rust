@@ -6,9 +6,13 @@
 A browser refuses a cross-origin call unless the server answers with CORS
 headers. This page shows how to turn them on for the HTTP dispatchers.
 
-Both dispatchers support CORS for browser-based clients. It is off until
+`JsonRpcDispatcher`, `RestDispatcher`, and `CombinedDispatcher` all support CORS
+for browser-based clients via `with_cors(CorsConfig)`. It is off until
 configured: without `with_cors`, no response carries CORS headers — an
 `OPTIONS` preflight included — so a browser refuses the cross-origin call.
+(`RestRouter` does not take `CorsConfig`; compose a `tower` layer such as
+`tower_http::cors::CorsLayer` onto the `axum::Router` returned by
+`into_router()` instead.)
 
 ```rust
 # fn card() -> a2a_protocol_types::agent_card::AgentCard {
@@ -31,3 +35,21 @@ let dispatcher = JsonRpcDispatcher::new(handler)
 # Ok(())
 # }
 ```
+
+## Defaults and setters
+
+`CorsConfig::new(origin)` pins `Access-Control-Allow-Origin` to `origin`;
+`CorsConfig::permissive()` sets `*` for local development or public APIs. Both
+populate the remaining headers with A2A-ready defaults:
+
+| Field | Setter | Default |
+|---|---|---|
+| `allow_origin` | `with_allow_origin` | Argument to `new` (or `*` for `permissive()`) |
+| `allow_methods` | `with_allow_methods` | `GET, POST, PUT, DELETE, OPTIONS` |
+| `allow_headers` | `with_allow_headers` | `content-type, authorization, a2a-version, a2a-extensions, last-event-id, x-a2a-notification-token` |
+| `max_age_secs` | `with_max_age_secs` | `86400` (24 hours) |
+
+> **Note on `with_allow_headers`:** `with_allow_headers` **replaces** the
+> default list rather than appending to it. Keep `content-type` and
+> `a2a-version` (plus `authorization`, `a2a-extensions`, and `last-event-id`
+> when used) in your custom list, or browser preflights will fail.

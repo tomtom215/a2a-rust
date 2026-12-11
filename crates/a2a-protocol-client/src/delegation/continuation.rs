@@ -27,8 +27,8 @@
 
 use std::time::Duration;
 
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_types::MessageSendParams;
-use a2a_protocol_types::idempotency;
 use a2a_protocol_types::message::{Message, MessageId};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
 

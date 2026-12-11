@@ -104,13 +104,15 @@ often fixable in the source, and deleting the mutant beats teaching the gate to
 ignore it.
 
 While it existed it was passed on the command line, not as a `mutants.toml`
-`exclude_re` entry. That detail outlives the exclusion and still governs any
-future one, because **cargo-mutants 27.1.0 silently ignores that config key** — verified
-with `--list` on 2026-08-09, after a precise pattern added there still produced
-the mutant it named. The same version ignores `test_tool` and `profile`
-identically. The pre-existing `^tracing::` and `^log::` entries in that file
-are therefore inert, which nothing had noticed because neither ever matched a
-real mutant. If you add an exclusion, confirm it took effect with
+`exclude_re` entry. On 2026-08-09 that looked like cargo-mutants 27.1.0
+silently ignoring individual keys (`exclude_re`, `test_tool`, `profile`),
+leaving the pre-existing `^tracing::` and `^log::` entries inert. As proved on
+2026-08-14 (see [How the ledger came to be empty](./mutation-history/gate-defects.md)),
+the cause was not per-key at all: cargo-mutants 27.1.0 discovers
+`.cargo/mutants.toml` and never read the root `mutants.toml` in the first
+place. That root file was deleted on 2026-11-28, and every workflow invocation
+now passes `--no-config`. The operational habit still holds: if you ever add a
+CLI exclusion, confirm it took effect with
 `cargo mutants --file <path> --list | wc -l` before and after; an exclusion you
 believe in but that does nothing is the same class of defect as a gate that
 cannot fail.
@@ -143,28 +145,33 @@ len.saturating_sub(n)` — and the branch has nothing left to decide. `drain(..0
 is genuinely free: `Drain::drop` skips its memmove when the tail does not move,
 so this is O(1) rather than an O(n) shift.
 
-**This does not generalise to every guard, and the two survivors above are
-where it stops.** `evict`'s guard skips an O(n log n) collect-and-sort, not a
-no-op. Deleting it to retire a mutation-testing artefact would put a sort on
-every write that is exactly at capacity — paying real cycles to improve a
-score, which is the wrong trade and the reason those two rows remain.
+**On 2026-08-08, that technique stopped at the two `eviction.rs` rows above**
+(before the 2026-08-09 `saturating_sub` rewrite above retired them by changing
+the operator while keeping the guard). `evict`'s guard skips an O(n log n)
+collect-and-sort, not a no-op. Simply deleting it to retire a mutation-testing
+artefact would put a sort on every write that is exactly at capacity — paying
+real cycles to improve a score, which was the wrong trade and the reason those
+two rows remained after the 2026-08-08 pass.
 
 The rule worth carrying forward: **when the guarded work is a no-op at the
-boundary, delete the guard; when it is expensive, keep it and record the
-equivalence.** The mutant is a symptom either way — sometimes of redundant
-code, sometimes of a deliberate optimisation.
+boundary, delete the guard; when it is expensive, keep the short-circuit — and
+rewrite the operator or record the equivalence rather than paying the cost.**
+The mutant is a symptom either way — sometimes of redundant code, sometimes of
+a deliberate optimisation.
 
 It is not a reason to relax the target, and the equivalence rate is nowhere
-near uniform. `messaging.rs` went from 17 survivors to **0**, `eviction.rs`
-from 13 to 2, `dispatch/grpc/native.rs` from 11 to **0**, and
+near uniform. In that 2026-08-08 pass, `messaging.rs` went from 17 survivors to
+**0**, `eviction.rs` from 13 to 2 (later 0 on 2026-08-09),
+`dispatch/grpc/native.rs` from 11 to **0**, and
 `handler/lifecycle/list_tasks.rs` from 10 to **0**. `native.rs` produced no
 equivalents at all because its survivors were not boundary conditions: ten of
 its eleven were whole-method replacements, and a method survives being replaced
 by `Ok(Response::new(Default::default()))` only when nothing calls it.
 
-Of the 51 survivors across those four files, 49 were ordinary test gaps or
-removable branches. Two remain, both in `eviction.rs`, both for the deliberate
-reason given below.
+Of the 51 survivors across those four files on 2026-08-08, 49 were ordinary
+test gaps or removable branches; the two left standing then were both in
+`eviction.rs`, for the deliberate reason given in the table above (and retired
+the next day without dropping the guard).
 
 ### Whole-method survivors name an untested layer, not a missing edge case
 

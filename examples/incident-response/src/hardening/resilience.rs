@@ -45,7 +45,7 @@ async fn faulting_proxy(upstream: String, status: u16) -> String {
                         if seen.fetch_add(1, Ordering::SeqCst) < FAULTS {
                             // A 503 here stands for a server refusing before any
                             // work, which says so on the wire with this SDK's
-                            // mark (`a2a_protocol_types::acceptance`). A retry
+                            // mark (`a2a_protocol_extensions::acceptance`). A retry
                             // hint alone (`Retry-After`) says "try later", not
                             // "nothing was done": a gateway answers 503 after its
                             // upstream ran the request, and a client does not
@@ -58,7 +58,7 @@ async fn faulting_proxy(upstream: String, status: u16) -> String {
                                     "error": {
                                         "code": -32603,
                                         "message": "upstream unavailable",
-                                        "data": [a2a_protocol_types::acceptance::not_accepted_detail()],
+                                        "data": [a2a_protocol_extensions::acceptance::not_accepted_detail()],
                                     },
                                 })
                                 .to_string()
@@ -152,7 +152,7 @@ async fn forward(
 ///    faulting. Without this, a retrying client that succeeded would prove
 ///    nothing: maybe nothing ever failed.
 /// 2. **Policy, `503` marked as refused before any work → succeeds.** The
-///    mark (`a2a_protocol_types::acceptance`) is the server saying it stored
+///    mark (`a2a_protocol_extensions::acceptance`) is the server saying it stored
 ///    and ran nothing, so re-sending a non-idempotent `SendMessage` cannot
 ///    double-execute it. A `503` without it, `Retry-After` or not, may come
 ///    from a gateway after the request ran, and is not re-sent (2026-11-28

@@ -3,6 +3,10 @@
 
 # Sharing connections: `HttpPool`
 
+> Requires the `tls-rustls` feature (enabled by default on `a2a-protocol-client`
+> and `a2a-protocol-sdk`; unavailable when compiling with
+> `default-features = false`).
+
 Every client built by `ClientBuilder` has a connection pool of its own. A
 program that holds a client for each of fifty peers holds fifty pools, and
 two clients that call the same host share nothing. When you can, share the
@@ -52,7 +56,11 @@ or `.with_connect_timeout(..)`. Everything else stays the client's: its
 request and send timeouts, retry policy, in-flight cap and interceptors.
 
 The proxy is read from `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and
-`NO_PROXY` once, when the pool is built.
+`NO_PROXY` once, when the pool is built. Only `http://` proxy URLs are
+supported (using forward-proxy requests for `http://` targets and `HTTP
+CONNECT` tunnels for `https://` targets). Unsupported proxy schemes such as
+`https://` or `socks5://` **fail closed** with an error rather than silently
+bypassing the proxy to connect directly.
 
 A pool serves the JSON-RPC and HTTP+JSON bindings. gRPC and WebSocket clients
 keep the connections they have.
@@ -77,7 +85,7 @@ Everything is off, or what a client without a pool has, until asked for.
 ### Per-origin state
 
 A pool keeps, for each origin (scheme, host and port) its clients call, the
-calls in flight and whether the origin is failing (ADR 0050). The three
+calls in flight and whether the origin is failing ([ADR 0050](../../reference/adrs.md)). The three
 settings above use it, and each is off by default. `HttpPool::origins()`
 returns a snapshot per origin: calls in flight, how much longer it is ejected,
 and how many failures and ejections in a row. A

@@ -70,13 +70,14 @@ macro_rules! deadline_after {
 /// in `VALUES`, written whether the row is inserted or replaced, and
 /// returned.
 pub(super) const GRANT_SQL: &str = concat!(
-    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation)
+    "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation, group_id)
     VALUES ($1, $2, $3, ",
     deadline_after!("$3::bigint"),
-    ", 2, nextval('a2a_lease_generation'))
+    ", 2, nextval('a2a_lease_generation'), NULL)
     ON CONFLICT (tenant, task_id) DO UPDATE
     SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms,
-        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation
+        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation,
+        group_id = NULL
     RETURNING generation"
 );
 
@@ -89,13 +90,14 @@ pub(super) const GRANT_CLAIMED_SQL: &str = concat!(
     "WITH held AS (
         SELECT 1 FROM a2a_task_claims WHERE token = $4 AND task_id = $2 FOR SHARE
     )
-    INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation)
+    INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, key_version, generation, group_id)
     SELECT $1, $2, $3, ",
     deadline_after!("$3::bigint"),
-    ", 2, nextval('a2a_lease_generation') FROM held
+    ", 2, nextval('a2a_lease_generation'), NULL FROM held
     ON CONFLICT (tenant, task_id) DO UPDATE
     SET ttl_ms = EXCLUDED.ttl_ms, deadline_ms = EXCLUDED.deadline_ms,
-        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation
+        expired_deadline_ms = NULL, key_version = 2, generation = EXCLUDED.generation,
+        group_id = NULL
     RETURNING generation"
 );
 
@@ -116,13 +118,20 @@ pub(super) const RENEW_SQL: &str = concat!(
       AND expired_deadline_ms IS DISTINCT FROM deadline_ms"
 );
 
-/// Marks the lease expired at its deadline, if that is still `$3` and has
-/// passed on the database's clock (`LeaseStore::expire`).
+/// Marks the lease expired at its deadline, if that is still `$3` and its
+/// effective deadline (including any parent lease group) has passed on the
+/// database's clock (`LeaseStore::expire`).
 pub(super) const EXPIRE_SQL: &str = concat!(
-    "UPDATE a2a_leases SET expired_deadline_ms = deadline_ms
-    WHERE tenant = $1 AND task_id = $2 AND deadline_ms = $3 AND ",
+    "UPDATE a2a_leases l SET expired_deadline_ms = l.deadline_ms
+    WHERE l.tenant = $1 AND l.task_id = $2 AND l.deadline_ms = $3 AND ",
     now_ms!(),
-    " > deadline_ms"
+    " > l.deadline_ms
+      AND (l.group_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM a2a_lease_groups g
+          WHERE g.tenant = l.tenant AND g.group_id = l.group_id AND ",
+    now_ms!(),
+    " <= g.deadline_ms
+      ))"
 );
 
 /// The rows a 0.16.0 replica granted, keyed by the tenant alone: it names
@@ -131,57 +140,91 @@ pub(super) const PRE_PARTITION_SQL: &str =
     "SELECT count(*) FROM a2a_leases WHERE key_version IS NULL";
 
 /// Whether the deadline has passed: it holds through its own millisecond,
-/// as [`deadline_lapsed`](super::super::deadline_lapsed) does.
+/// as [`deadline_lapsed`](super::super::deadline_lapsed) does, honoring any
+/// parent lease group's renewed deadline unless already expired.
 pub(super) const LAPSED_SQL: &str = concat!(
-    "SELECT ",
+    "SELECT (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR ",
     now_ms!(),
-    " > deadline_ms FROM a2a_leases WHERE tenant = $1 AND task_id = $2"
+    " > GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)))
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE l.tenant = $1 AND l.task_id = $2"
 );
 
 /// Whether each of a list of leases has lapsed, in one statement
 /// (`LeaseStore::lapsed_many`); a lease that is gone has no row.
 pub(super) const LAPSED_MANY_SQL: &str = concat!(
-    "SELECT l.tenant, l.task_id, ",
+    "SELECT l.tenant, l.task_id, (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR ",
     now_ms!(),
-    " > l.deadline_ms FROM a2a_leases l
+    " > GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)))
+    FROM a2a_leases l
     JOIN unnest($1::text[], $2::text[]) AS k(tenant, task_id)
-      ON l.tenant = k.tenant AND l.task_id = k.task_id"
+      ON l.tenant = k.tenant AND l.task_id = k.task_id
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id"
 );
 
-/// Leases whose deadline passed more than `$1` milliseconds ago, on the
-/// database's clock (`LeaseStore::sweep`).
+/// Leases whose effective deadline passed more than `$1` milliseconds ago, on
+/// the database's clock (`LeaseStore::sweep`).
 pub(super) const SWEEP_SQL: &str = concat!(
-    "DELETE FROM a2a_leases WHERE deadline_ms < ",
+    "DELETE FROM a2a_leases l
+    WHERE l.deadline_ms < ",
     now_ms!(),
-    " - $1"
+    " - $1
+      AND (l.group_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM a2a_lease_groups g
+          WHERE g.tenant = l.tenant AND g.group_id = l.group_id
+            AND g.deadline_ms >= ",
+    now_ms!(),
+    " - $1
+      ))"
 );
 
-/// The first page of leases whose deadline has passed on the database's
-/// clock, the most recently lapsed first (`LeaseStore::lapsed_leases`), read
-/// along `a2a_leases_deadline` in its order.
+/// The first page of leases whose effective deadline has passed on the
+/// database's clock, the most recently lapsed first (`LeaseStore::lapsed_leases`),
+/// read along `a2a_leases_deadline` in its order.
 pub(super) const LAPSED_HEAD_SQL: &str = concat!(
-    "SELECT tenant, task_id, deadline_ms, generation FROM a2a_leases WHERE ",
+    "SELECT l.tenant, l.task_id, l.deadline_ms, l.generation
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE ",
     now_ms!(),
-    " > deadline_ms ORDER BY deadline_ms DESC, tenant, task_id LIMIT $1"
+    " > l.deadline_ms
+      AND (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR g.deadline_ms IS NULL OR ",
+    now_ms!(),
+    " > g.deadline_ms)
+    ORDER BY l.deadline_ms DESC, l.tenant, l.task_id LIMIT $1"
 );
 
 /// The page after a lease whose deadline is `$1`: `deadline_ms <= $1` is an
 /// index condition, so the scan starts at that lease.
 pub(super) const LAPSED_AFTER_SQL: &str = concat!(
-    "SELECT tenant, task_id, deadline_ms, generation FROM a2a_leases WHERE ",
+    "SELECT l.tenant, l.task_id, l.deadline_ms, l.generation
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE ",
     now_ms!(),
-    " > deadline_ms AND deadline_ms <= $1 ",
-    "AND (deadline_ms < $1 OR (tenant, task_id) > ($2::TEXT, $3::TEXT)) ",
-    "ORDER BY deadline_ms DESC, tenant, task_id LIMIT $4"
+    " > l.deadline_ms
+      AND (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR g.deadline_ms IS NULL OR ",
+    now_ms!(),
+    " > g.deadline_ms)
+      AND l.deadline_ms <= $1
+      AND (l.deadline_ms < $1 OR (l.tenant, l.task_id) > ($2::TEXT, $3::TEXT))
+    ORDER BY l.deadline_ms DESC, l.tenant, l.task_id LIMIT $4"
 );
 
 /// [`EXPIRE_SQL`], while the row is still the grant of generation `$4`
 /// (`LeaseStore::expire_grant`, R-032).
 pub(super) const EXPIRE_GRANT_SQL: &str = concat!(
-    "UPDATE a2a_leases SET expired_deadline_ms = deadline_ms
-    WHERE tenant = $1 AND task_id = $2 AND deadline_ms = $3 AND generation = $4 AND ",
+    "UPDATE a2a_leases l SET expired_deadline_ms = l.deadline_ms
+    WHERE l.tenant = $1 AND l.task_id = $2 AND l.deadline_ms = $3 AND l.generation = $4 AND ",
     now_ms!(),
-    " > deadline_ms"
+    " > l.deadline_ms
+      AND (l.group_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM a2a_lease_groups g
+          WHERE g.tenant = l.tenant AND g.group_id = l.group_id AND ",
+    now_ms!(),
+    " <= g.deadline_ms
+      ))"
 );
 
 /// The cleanup of a lapsed lease read with deadline `$3` and, when not NULL,

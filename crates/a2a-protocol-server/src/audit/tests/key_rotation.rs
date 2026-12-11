@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{CheckpointSigner, SigningAlg};
+use a2a_protocol_extensions::audit::{CheckpointSigner, SigningAlg};
 use ring::rand::SystemRandom;
 use ring::signature::Ed25519KeyPair;
 

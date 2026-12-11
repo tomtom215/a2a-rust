@@ -144,7 +144,7 @@ pub(super) fn load_response(
 /// `application/a2a+json` on the way out unless the request asked for
 /// `application/json` or for an event stream (§11.1; see
 /// `dispatch::rest::media_type` for the rule and why it is not unconditional).
-pub(super) fn build_json_response(
+pub(in crate::dispatch) fn build_json_response(
     status: u16,
     body: Vec<u8>,
 ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
@@ -171,7 +171,7 @@ pub(super) fn build_json_response(
 /// over `max_size`, `408` for one not received within `read_timeout` (RFC
 /// 9110 §15.5.9, as the axum router answers it), `400` for a body stream
 /// hyper could not read. Until 2026-10-13 all three were `413`.
-pub(super) async fn read_body_limited(
+pub(in crate::dispatch) async fn read_body_limited(
     body: Incoming,
     max_size: usize,
     read_timeout: std::time::Duration,
@@ -197,7 +197,22 @@ pub(super) async fn read_body_limited(
     // memory-amplification DoS bounded only by `read_timeout`. `Limited` aborts
     // the read as soon as the accumulated body would exceed `max_size`.
     let limited = Limited::new(body, max_size);
-    match tokio::time::timeout(read_timeout, limited.collect()).await {
+    let mut collect_fut = std::pin::pin!(limited.collect());
+    // Fast path: request bodies already buffered by hyper finish on the first
+    // poll without constructing or arming a Tokio timer entry.
+    let polled =
+        std::future::poll_fn(
+            |cx| match std::future::Future::poll(collect_fut.as_mut(), cx) {
+                std::task::Poll::Ready(res) => std::task::Poll::Ready(Some(res)),
+                std::task::Poll::Pending => std::task::Poll::Ready(None),
+            },
+        )
+        .await;
+    let res = match polled {
+        Some(res) => Ok(res),
+        None => tokio::time::timeout(read_timeout, collect_fut).await,
+    };
+    match res {
         Err(_) => Err((408, "request body read timed out".to_owned())),
         Ok(Ok(collected)) => Ok(collected.to_bytes()),
         Ok(Err(err)) => Err(if err.downcast_ref::<LengthLimitError>().is_some() {

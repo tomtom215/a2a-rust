@@ -235,18 +235,40 @@ async fn one_streamed_turn(model: impl FnOnce(&str) -> OpenAiChatModel) -> Strin
     server.await.unwrap()
 }
 
-/// By default a streamed turn asks for its connection to be closed, for
-/// llama-server; `with_stream_connection_reuse` leaves it to the pool
-/// (adversarial review N16, 2026-11-13).
+/// By default a streamed turn reuses its pooled connection; opting in via
+/// `with_close_after_stream(true)` sends `Connection: close` for servers such
+/// as older `llama-server` builds.
 #[tokio::test]
-async fn a_streamed_turn_closes_its_connection_unless_reuse_is_asked_for() {
-    let sent = one_streamed_turn(|base| OpenAiChatModel::new(base, "m").unwrap()).await;
-    assert!(sent.contains("connection: close"), "{sent}");
+async fn a_streamed_turn_reuses_connection_unless_close_after_stream_is_set() {
     let sent = one_streamed_turn(|base| {
         OpenAiChatModel::new(base, "m")
             .unwrap()
-            .with_stream_connection_reuse()
+            .allow_private_urls()
     })
     .await;
     assert!(!sent.contains("connection: close"), "{sent}");
+    let sent = one_streamed_turn(|base| {
+        OpenAiChatModel::new(base, "m")
+            .unwrap()
+            .allow_private_urls()
+            .with_close_after_stream(true)
+    })
+    .await;
+    assert!(sent.contains("connection: close"), "{sent}");
+}
+
+/// By default `OpenAiChatModel` refuses private/loopback/metadata endpoints
+/// (SSRF guard) until `.allow_private_urls()` is opted into.
+#[tokio::test]
+async fn openai_chat_model_refuses_private_endpoints_by_default() {
+    let model = OpenAiChatModel::new("http://169.254.169.254/v1", "m").unwrap();
+    let messages = vec![crate::tool_loop::ChatMessage::User("hi".to_owned())];
+    let err = model
+        .complete(crate::tool_loop::ChatRequest::new("", &messages, &[]))
+        .await
+        .expect_err("metadata endpoint must be refused by default");
+    assert!(
+        matches!(err, ModelError::Config(_)),
+        "expected ModelError::Config SSRF refusal, got {err:?}"
+    );
 }

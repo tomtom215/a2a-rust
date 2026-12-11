@@ -48,6 +48,15 @@ LIVE_BASE_URL=http://127.0.0.1:8080/v1 \
 | `LIVE_MODEL_TIMEOUT_SECS` | 600: how long one model turn may take |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and the other standard `OTEL_*` variables | unset: nothing is built. Set, the run exports every binding's client and server spans and call durations, and the tool loop's `invoke_agent`, `chat` and `execute_tool` spans and `gen_ai.*` metrics |
 
+> **Local/private model URLs and streaming drafts.** `OpenAiChatModel`
+> enforces an SSRF guard by default (`allow_private_urls: false`), so
+> loopback and private-network URLs such as `http://127.0.0.1:8080/v1` require
+> `.allow_private_urls()` on the model client (otherwise requests fail with
+> `ModelError::Config`). `OpenAiChatModel` also defaults `close_after_stream`
+> to `false` to reuse connections across streamed turns; if you stream drafts
+> against an older `llama-server` build that closes connections after SSE,
+> chain `.with_close_after_stream(true)`.
+
 ## What you'll see
 
 One line per check as it finishes, `[ok]`, `[FAIL]` or `[NOT EXERCISED]`
@@ -119,6 +128,14 @@ match stream(&client, ask, || None).await {
   are SDK checks, not a model evaluation.
 - **Halt mid-turn.** The halt lands before the model has answered its first
   turn: it shows a working run cancelled, not a model request aborted.
+- **Networked admin control plane.** The Halt check calls
+  `worker.handler.halt(...)` in-process. In production deployments, expose
+  fleet halts and lease inspection over the authenticated HTTP/gRPC admin
+  control plane (`/admin/v1/halts`, `/admin/v1/leases`, and gRPC
+  `a2a.admin.v1.AdminService`, wired with `AdminControlPlane` /
+  `AdminDispatcher` and called with `AdminClient`) and operate them from the
+  command line with `a2a halt`, `a2a resume`, and `a2a leases`
+  ([The a2a Command-Line Client](../reference/cli.md)).
 - **Why the requester's approval is refused.** Any error counts.
 
 ### Read the answers
@@ -134,7 +151,11 @@ gave the same verdicts in both sets of runs.
 
 - [Dogfooding Against a Real Model](../deployment/dogfooding-real-model.md)
   tells the story of these runs.
-- [Human Oversight](../deployment/oversight.md) covers the halt and the quorum.
+- [Human Oversight](../deployment/oversight.md) covers halts, the
+  authenticated `/admin/v1/halts` & `/admin/v1/leases` control plane, and
+  approval quorums.
+- [The a2a Command-Line Client](../reference/cli.md) documents `a2a halt`,
+  `a2a resume`, and `a2a leases`.
 - [Provenance and Signatures](../deployment/provenance.md) covers the signed
   parts and the key check.
 - [Delegating to Another Agent](../client/delegation.md) covers budgeted

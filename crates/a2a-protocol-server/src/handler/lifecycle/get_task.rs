@@ -44,35 +44,7 @@ impl RequestHandler {
                     // SPEC §3.3.4: reject clients that do not declare support for
                     // extensions the agent card marks required.
                     self.ensure_required_extensions(&call_ctx)?;
-
-                    let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
-                    let mut task = self
-                        .task_store
-                        .get(&task_id)
-                        .await?
-                        .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
-                    self.ensure_review_sees_a_waiting_task(&call_ctx, &task)?;
-                    // A read that activates the lease extension renews the
-                    // task's lease (`lease`, ADR 0020).
-                    let terminal = task.status.state.is_terminal();
-                    if self
-                        .renew_lease_if_asked(&call_ctx, &task_id.0, terminal)
-                        .await?
-                    {
-                        // A renewal that asks for the lease alone is answered
-                        // with the status alone, before anything is signed
-                        // (ADR 0044): its caller reads only whether the task
-                        // has ended.
-                        return Ok(super::super::lease::renewal_only(task));
-                    }
-
-                    // Apply historyLength: truncate history to the requested number
-                    // of most recent messages. A value of 0 means "no history".
-                    if let Some(history_length) = params.history_length {
-                        task.history = truncate_history(task.history, history_length);
-                    }
-
-                    Ok(task)
+                    self.fetch_or_renew_task(&call_ctx, &params).await
                 }
                 .await;
                 call.finish(result).await
@@ -102,6 +74,34 @@ impl RequestHandler {
             }
         }
         result
+    }
+
+    async fn fetch_or_renew_task(
+        &self,
+        call_ctx: &crate::call_context::CallContext,
+        params: &TaskQueryParams,
+    ) -> ServerResult<Task> {
+        let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
+        if let Some(group_task) = self.try_renew_lease_group(call_ctx, &task_id.0).await? {
+            return Ok(group_task);
+        }
+        let mut task = self
+            .task_store
+            .get(&task_id)
+            .await?
+            .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+        self.ensure_review_sees_a_waiting_task(call_ctx, &task)?;
+        let terminal = task.status.state.is_terminal();
+        if self
+            .renew_lease_if_asked(call_ctx, &task_id.0, terminal)
+            .await?
+        {
+            return Ok(super::super::lease::renewal_only(task));
+        }
+        if let Some(history_length) = params.history_length {
+            task.history = truncate_history(task.history, history_length);
+        }
+        Ok(task)
     }
 }
 

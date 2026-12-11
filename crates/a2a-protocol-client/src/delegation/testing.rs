@@ -42,5 +42,7 @@ pub(super) fn parked() -> Delegation {
         continued: 0,
         hand_off_policy: super::HandOffPolicy::default(),
         journal: None,
+        capture: super::capture::CapturedTask::default(),
+        drain: None,
     }
 }

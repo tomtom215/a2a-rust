@@ -71,6 +71,8 @@ pub struct SqliteTaskStore {
     /// Where an append that recorded nothing is reported. See
     /// [`with_metrics`](SqliteTaskStore::with_metrics).
     metrics: MetricsHandle,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl SqliteTaskStore {
@@ -98,6 +100,14 @@ impl SqliteTaskStore {
     #[must_use]
     pub fn with_metrics(mut self, metrics: MetricsHandle) -> Self {
         self.metrics = metrics;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -132,6 +142,7 @@ impl SqliteTaskStore {
             claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -170,12 +181,18 @@ impl SqliteTaskStore {
         sqlx::query(idempotency::CREATE_TABLE_SQL)
             .execute(&pool)
             .await?;
-        // The other half of migration 10 (X4-13).
+        // The other half of migration 10 (X4-13) and migration 11 (F-015).
         crate::store::key_claim::sqlite::add_fingerprint(&pool, "idempotency_keys").await?;
+        crate::store::key_claim::sqlite::add_pending_until(&pool, "idempotency_keys").await?;
 
         // The other half of migration 7. After `tasks`, like the journal,
         // because it carries the same foreign key.
         sqlx::query(event_log::CREATE_TABLE_SQL)
+            .execute(&pool)
+            .await?;
+
+        // The other half of migration 12 (F-014): normalized per-task history.
+        sqlx::query(super::task_messages::SQLITE_PLAIN_CREATE_TABLE_SQL)
             .execute(&pool)
             .await?;
 
@@ -223,6 +240,7 @@ impl SqliteTaskStore {
             claim_authority,
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: MetricsHandle::default(),
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -341,7 +359,11 @@ impl SqliteTaskStore {
             &self.pool,
             "tasks",
             "''",
-            &[journal::DELETE_ORPHANS_SQL, event_log::DELETE_ORPHANS_SQL],
+            &[
+                journal::DELETE_ORPHANS_SQL,
+                event_log::DELETE_ORPHANS_SQL,
+                super::task_messages::SQLITE_PLAIN_DELETE_ORPHANS_SQL,
+            ],
             idempotency::EXPIRE_SQL,
             policy,
         )
@@ -386,6 +408,7 @@ impl SqliteTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::sqlite::claim(&self.pool, &idempotency::KEY_SQL, claim).await
     }
@@ -709,6 +732,39 @@ impl TaskStore for SqliteTaskStore {
         })
     }
 
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            sqlx::query(idempotency::RELEASE_FOR_SQL)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
+            Ok(())
+        })
+    }
+
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let committed = sqlx::query(idempotency::COMMIT_SQL)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(to_a2a_error)?
+                .rows_affected();
+            Ok(committed > 0)
+        })
+    }
+
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,
@@ -720,7 +776,7 @@ impl TaskStore for SqliteTaskStore {
         >,
     > {
         Box::pin(async move {
-            let row = sqlx::query(idempotency::HOLDER_SQL)
+            let row = sqlx::query(idempotency::PEEK_SQL)
                 .bind(key)
                 .fetch_optional(&self.pool)
                 .await
@@ -738,28 +794,17 @@ impl TaskStore for SqliteTaskStore {
             let id = task.id.0.as_str();
             let context_id = task.context_id.0.as_str();
             let state = task.status.state.to_string();
-            let data = serde_json::to_string(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
+            let (data, history_msgs) = super::task_messages::serialize_task_for_save_string(task)?;
             // `updated_at` carries the status timestamp (spec §3.1.4 ordering
             // + statusTimestampAfter); write wall-clock is the fallback for
             // tasks without one.
             let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
 
-            // A write outside a position scope keeps the stored position,
-            // and the journal rows it supersedes below may hold the latest
-            // one (an append stamps its rows, not the task row), so the upsert
-            // keeps the larger of the two. Without that, the position the
-            // journal held went with its rows, and the task read back as
-            // reflecting fewer events than it did.
-            //
-            // One transaction, because the document and the journal are two
-            // halves of one fact. `data` now contains every part, so the
-            // journal rows are superseded; a crash between the two statements
-            // would leave them to be spliced on again, duplicating nothing
-            // (splice skips positions the document already holds) but only
-            // because that overlap is handled. Committing them together means
-            // not relying on it.
-            let mut tx = self.pool.begin().await.map_err(to_a2a_error)?;
+            // One transaction so `tasks`, `task_artifact_appends`, and
+            // `a2a_task_messages` stay mutually consistent across crashes.
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
 
             // `SAVE_SQL` refuses a terminal row's change and a fenced-out turn.
             let fence = crate::store::claim::current_fence();
@@ -777,7 +822,6 @@ impl TaskStore for SqliteTaskStore {
                 .rows_affected();
 
             if written == 0 {
-                // The fence refused it: another replica took the claim over.
                 if crate::store::claim::sqlite::lost_in(
                     &mut tx,
                     fence.as_deref(),
@@ -788,9 +832,6 @@ impl TaskStore for SqliteTaskStore {
                     tx.rollback().await.map_err(to_a2a_error)?;
                     return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
                 }
-                // Read inside the transaction that was refused, so the state
-                // reported is the one that refused it. Rolled back so the
-                // journal rows of the stored task are not deleted below.
                 let stored: Option<(String,)> =
                     sqlx::query_as("SELECT state FROM tasks WHERE id = ?1")
                         .bind(id)
@@ -807,8 +848,85 @@ impl TaskStore for SqliteTaskStore {
                 .await
                 .map_err(to_a2a_error)?;
 
+            super::task_messages::sqlite::replace_in_tx(&mut tx, None, id, history_msgs).await?;
+
             tx.commit().await.map_err(to_a2a_error)?;
 
+            Ok(())
+        })
+    }
+
+    /// Appends `messages` directly into `a2a_task_messages` in O(1) without
+    /// reading or rewriting previously stored history (`F-014`).
+    fn save_appending_history<'a>(
+        &'a self,
+        task: &'a Task,
+        messages: &'a [a2a_protocol_types::message::Message],
+        limit: crate::store::HistoryLimit,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let id = task.id.0.as_str();
+            let context_id = task.context_id.0.as_str();
+            let state = task.status.state.to_string();
+            let data = super::task_messages::serialize_task_for_append_string(task)?;
+            let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
+
+            // Check for any pre-Migration-12 embedded `$.history` before
+            // overwriting `tasks.data` (O(1) NULL once migrated).
+            let legacy =
+                super::task_messages::sqlite::read_legacy_history_in_tx(&mut tx, None, id).await?;
+
+            let fence = crate::store::claim::current_fence();
+            let written = sqlx::query(SAVE_SQL)
+                .bind(id)
+                .bind(context_id)
+                .bind(&state)
+                .bind(&data)
+                .bind(&status_ts)
+                .bind(crate::store::applied::current_for_sql())
+                .bind(&fence)
+                .execute(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?
+                .rows_affected();
+
+            if written == 0 {
+                if crate::store::claim::sqlite::lost_in(
+                    &mut tx,
+                    fence.as_deref(),
+                    task.id.0.as_str(),
+                )
+                .await?
+                {
+                    tx.rollback().await.map_err(to_a2a_error)?;
+                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
+                }
+                let stored: Option<(String,)> =
+                    sqlx::query_as("SELECT state FROM tasks WHERE id = ?1")
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(to_a2a_error)?;
+                tx.rollback().await.map_err(to_a2a_error)?;
+                return Err(refusal(task, stored.map(|(s,)| s).as_deref()));
+            }
+
+            sqlx::query(journal::DELETE_FOR_TASK_SQL)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?;
+
+            super::task_messages::sqlite::append_and_trim_in_tx(
+                &mut tx, None, id, legacy, messages, limit,
+            )
+            .await?;
+
+            tx.commit().await.map_err(to_a2a_error)?;
             Ok(())
         })
     }
@@ -994,33 +1112,29 @@ impl TaskStore for SqliteTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
         Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(to_a2a_error)?;
             let row: Option<(String,)> = sqlx::query_as("SELECT data FROM tasks WHERE id = ?1")
                 .bind(id.0.as_str())
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(to_a2a_error)?;
 
-            match row {
-                Some((data,)) => {
-                    let mut task: Task = serde_json::from_str(&data).map_err(|e| {
-                        A2aError::internal(format!("failed to deserialize task: {e}"))
-                    })?;
-                    // A second round trip on every read, which is the price of
-                    // the append being O(1). It is the right way round: a
-                    // streaming task is appended to once per event and read
-                    // rarely, and this query returns nothing at all for a task
-                    // whose last write was a full `save` — which is every
-                    // finished task.
-                    let rows: Vec<journal::Row> = sqlx::query_as(journal::SELECT_FOR_TASK_SQL)
-                        .bind(id.0.as_str())
-                        .fetch_all(&self.pool)
-                        .await
-                        .map_err(to_a2a_error)?;
-                    journal::splice(&mut task, rows)?;
-                    Ok(Some(task))
-                }
-                None => Ok(None),
-            }
+            let Some((data,)) = row else {
+                tx.commit().await.map_err(to_a2a_error)?;
+                return Ok(None);
+            };
+            let rows: Vec<journal::Row> = sqlx::query_as(journal::SELECT_FOR_TASK_SQL)
+                .bind(id.0.as_str())
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?;
+            let mut task: Task = serde_json::from_str(&data)
+                .map_err(|e| A2aError::internal(format!("failed to deserialize task: {e}")))?;
+            super::task_messages::sqlite::hydrate_in_conn(&mut tx, None, &mut task).await?;
+            tx.commit().await.map_err(to_a2a_error)?;
+
+            journal::splice(&mut task, rows)?;
+            Ok(Some(task))
         })
     }
 
@@ -1055,10 +1169,11 @@ impl TaskStore for SqliteTaskStore {
             .fetch_one(&mut *tx)
             .await
             .map_err(to_a2a_error)?;
-            tx.commit().await.map_err(to_a2a_error)?;
-
             let mut task: Task = serde_json::from_str(&data)
                 .map_err(|e| A2aError::internal(format!("failed to deserialize task: {e}")))?;
+            super::task_messages::sqlite::hydrate_in_conn(&mut tx, None, &mut task).await?;
+            tx.commit().await.map_err(to_a2a_error)?;
+
             journal::splice(&mut task, rows)?;
             let applied = crate::store::applied::from_sql(row_applied.max(journal_applied));
             Ok(Some((task, applied)))
@@ -1173,14 +1288,19 @@ impl TaskStore for SqliteTaskStore {
                 })
                 .collect::<A2aResult<Vec<_>>>()?;
 
-            // `list` splices too. Easy to forget, and the failure is quiet: a
-            // task listed mid-stream would come back missing its most recent
-            // parts while `get` on the same id returned them.
-            //
-            // One query for the whole page, not one per task. A page holds up
-            // to 1,000 tasks, and the point of this table is to stop paying per
-            // event — replacing that with paying per row listed would be a poor
-            // trade.
+            let next_page_token =
+                if super::pagination::has_next_page(rows.len(), page_size as usize) {
+                    rows.truncate(page_size as usize);
+                    rows.last()
+                        .map(|(ua, task)| super::cursor::encode(ua, task.id.0.as_str()))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+
+            // `list` splices the artifact journal and hydrates normalized
+            // history for the page in O(1) batched queries (skipping the
+            // history table completely when `history_length == Some(0)`).
             if !rows.is_empty() {
                 let mut journal_query = sqlx::QueryBuilder::new(
                     "SELECT task_id, artifact, seq, part FROM task_artifact_appends WHERE task_id IN (",
@@ -1212,17 +1332,15 @@ impl TaskStore for SqliteTaskStore {
                         }
                     }
                 }
-            }
 
-            let next_page_token =
-                if super::pagination::has_next_page(rows.len(), page_size as usize) {
-                    rows.truncate(page_size as usize);
-                    rows.last()
-                        .map(|(ua, task)| super::cursor::encode(ua, task.id.0.as_str()))
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
+                super::task_messages::sqlite::hydrate_page(
+                    &self.pool,
+                    None,
+                    &mut rows,
+                    params.history_length,
+                )
+                .await?;
+            }
 
             let tasks: Vec<Task> = rows.into_iter().map(|(_, task)| task).collect();
             let mut response = TaskListResponse::new(tasks);
@@ -1241,10 +1359,35 @@ impl TaskStore for SqliteTaskStore {
             let id = task.id.0.as_str();
             let context_id = task.context_id.0.as_str();
             let state = task.status.state.to_string();
-            let data = serde_json::to_string(task)
-                .map_err(|e| A2aError::internal(format!("failed to serialize task: {e}")))?;
-
+            let (data, history_msgs) = super::task_messages::serialize_task_for_save_string(task)?;
             let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+
+            if let Some(msgs) = history_msgs {
+                let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                    .await
+                    .map_err(to_a2a_error)?;
+                let inserted = sqlx::query(
+                    "INSERT OR IGNORE INTO tasks (id, context_id, state, data, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, COALESCE(?5, strftime('%Y-%m-%d %H:%M:%f','now')))",
+                )
+                .bind(id)
+                .bind(context_id)
+                .bind(&state)
+                .bind(&data)
+                .bind(&status_ts)
+                .execute(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?
+                .rows_affected()
+                    > 0;
+                if inserted {
+                    super::task_messages::sqlite::insert_initial_in_tx(&mut tx, None, id, msgs)
+                        .await?;
+                }
+                tx.commit().await.map_err(to_a2a_error)?;
+                return Ok(inserted);
+            }
+
             let result = sqlx::query(
                 "INSERT OR IGNORE INTO tasks (id, context_id, state, data, updated_at)
                  VALUES (?1, ?2, ?3, ?4, COALESCE(?5, strftime('%Y-%m-%d %H:%M:%f','now')))",
@@ -1400,6 +1543,8 @@ impl TaskStore for SqliteTaskStore {
                 .execute(&self.pool)
                 .await
                 .map_err(to_a2a_error)?;
+
+            super::task_messages::sqlite::delete_for_task(&self.pool, None, id.0.as_str()).await?;
 
             sqlx::query("DELETE FROM tasks WHERE id = ?1")
                 .bind(id.0.as_str())

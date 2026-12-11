@@ -39,6 +39,7 @@ pub mod websocket;
 #[cfg(feature = "grpc")]
 pub use grpc::GrpcTransport;
 pub use jsonrpc::JsonRpcTransport;
+pub use rest::SubscribeMethod;
 
 /// The HTTP client the JSON-RPC and HTTP+JSON transports share.
 #[cfg(feature = "tls-rustls")]
@@ -166,7 +167,19 @@ pub(crate) async fn collect_response_limited(
     }
 
     let limited = Limited::new(body, max_size);
-    match tokio::time::timeout(read_timeout, limited.collect()).await {
+    let mut collect_fut = std::pin::pin!(limited.collect());
+    // Fast path: small response bodies already buffered in hyper finish on the
+    // first poll without constructing or registering a Tokio timer entry.
+    let polled = std::future::poll_fn(|cx| match collect_fut.as_mut().poll(cx) {
+        std::task::Poll::Ready(res) => std::task::Poll::Ready(Some(res)),
+        std::task::Poll::Pending => std::task::Poll::Ready(None),
+    })
+    .await;
+    let res = match polled {
+        Some(res) => Ok(res),
+        None => tokio::time::timeout(read_timeout, collect_fut).await,
+    };
+    match res {
         Err(_) => Err(crate::error::ClientError::Timeout(
             "response body read timed out".into(),
         )),
@@ -378,6 +391,35 @@ pub trait Transport: Send + Sync + 'static {
         Box::pin(async { Err(query_unsupported()) })
     }
 
+    /// Returns `true` when this transport handles borrowed `&serde_json::Value`
+    /// parameters directly without cloning them.
+    fn supports_borrowed_params(&self) -> bool {
+        false
+    }
+
+    /// Sends a non-streaming request borrowing `params` so middleware (retry,
+    /// hedging) avoids deep `serde_json::Value` clones or double serialization.
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        self.send_request_with_query(method, params.clone(), extra_headers, query)
+    }
+
+    /// Sends a streaming request borrowing `params`.
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        self.send_streaming_request_with_query(method, params.clone(), extra_headers, query)
+    }
+
     /// The `rpc.system.name` of this transport's calls, which each call's
     /// `CLIENT` span carries when the transport was given to
     /// [`ClientBuilder::with_custom_transport`](crate::ClientBuilder::with_custom_transport)
@@ -399,6 +441,17 @@ pub trait Transport: Send + Sync + 'static {
     /// card's binding is addressed by the builder, not by this.
     fn server_url(&self) -> Option<&str> {
         None
+    }
+
+    /// Whether this transport delivers per-request W3C Trace Context
+    /// (`traceparent` / `tracestate`) from `extra_headers` to the peer —
+    /// either via HTTP/gRPC metadata or in-band (such as WebSocket
+    /// `params._meta`, `F-027`).
+    ///
+    /// Defaults to `false` so custom transports that ignore `extra_headers`
+    /// are not given unused trace headers from client OpenTelemetry spans.
+    fn propagates_trace_context(&self) -> bool {
+        false
     }
 }
 
@@ -434,41 +487,4 @@ mod tests;
 
 /// Test support shared by the transports and the token provider.
 #[cfg(test)]
-pub(crate) mod test_support {
-    /// A server that answers every request with `status_line` after
-    /// `header_delay`, with a `content-length` it never honours: the headers
-    /// arrive late, the body never does, and the connection stays open. What
-    /// a slow-then-stalled upstream looks like from the client's side. The
-    /// delay is the point: a second timeout on the body read only shows once
-    /// the headers have spent most of the first, which is how the doubled
-    /// bound went unnoticed by every test that answered at once.
-    pub async fn spawn_stalling_server(
-        status_line: &'static str,
-        header_delay: std::time::Duration,
-    ) -> std::net::SocketAddr {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    break;
-                };
-                tokio::spawn(async move {
-                    // Read the request head, answer with headers only, then
-                    // hold the socket until the peer gives up.
-                    let mut buf = [0u8; 4096];
-                    let _ = stream.read(&mut buf).await;
-                    tokio::time::sleep(header_delay).await;
-                    let head = format!(
-                        "{status_line}\r\ncontent-type: application/json\r\n\
-                         content-length: 4096\r\n\r\n"
-                    );
-                    let _ = stream.write_all(head.as_bytes()).await;
-                    let _ = stream.read(&mut buf).await;
-                });
-            }
-        });
-        addr
-    }
-}
+pub(crate) mod test_support;

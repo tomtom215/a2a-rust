@@ -8,7 +8,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::A2aResult;
 
 use super::fields::{PERSON_LISTS, Slot, TEXT_FIELDS, people_in};

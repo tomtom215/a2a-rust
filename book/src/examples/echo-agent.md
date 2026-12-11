@@ -150,8 +150,9 @@ A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p echo-agent
 
 In a container, bind every address and say where callers reach it:
 `A2A_BIND_ADDR=0.0.0.0:8080 A2A_PUBLIC_URL=https://agent.example.com`. The
-card advertises `A2A_PUBLIC_URL`; unset, it names the bound address, and
-`http://localhost:<port>` for a bind to every address (audit NEW-a-l-5).
+card advertises `A2A_PUBLIC_URL`; unset, it names the bound address, or
+`http://localhost:<port>` for a wildcard bind so clients do not dial `0.0.0.0`
+or `[::]` as their own loopback.
 
 It serves JSON-RPC and HTTP+JSON on that one address, the shape this
 repository's TCK (`tck/`, `cargo run -p a2a-tck`) drives. Optional:
@@ -160,7 +161,8 @@ repository's TCK (`tck/`, `cargo run -p a2a-tck`) drives. Optional:
 |---|---|
 | `A2A_GRPC_BIND_ADDR` | Also serve gRPC on that `host:port`, and advertise it on the card |
 | `A2A_WS_BIND_ADDR` | Also serve WebSocket there, and advertise it on the card |
-| `A2A_INTEROP_CARD=1` | Advertise (not enforce) API-key security requirements on the card, for `scripts/go_sdk_interop.sh` |
+| `A2A_INTEROP_CARD=1` | Advertise **and enforce** `X-API-Key` authentication (with tenant-aware task and push-config stores) for `scripts/go_sdk_interop.sh`; the handler builder refuses a card whose `securityRequirements` nothing checks |
+| `A2A_INTEROP_API_KEY` | Expected `X-API-Key` value when `A2A_INTEROP_CARD=1` is set (default: `interop-api-key`) |
 
 The card names only the bindings actually listening. This mode permits push
 webhooks on loopback and private addresses, so it is a test server, not a
@@ -169,9 +171,10 @@ deployment template. `genai-agent` names the gRPC and WebSocket variables
 
 ## What it does not cover
 
-No model, no authentication (the extended card is served unauthenticated by
-an explicit `allow_unauthenticated_extended_card()`), no persistence and no
-multi-turn tasks. For those:
+No model, no persistence, no multi-turn tasks, and no authentication in the
+default demo run (the extended card is served unauthenticated by an explicit
+`allow_unauthenticated_extended_card()`; server-only mode enables API-key
+authentication when `A2A_INTEROP_CARD=1` is set). For those:
 
 - [Incident-Response Team](./incident-response.md): multi-turn
   `INPUT_REQUIRED`, delegation and cancellation, then the same matrix and

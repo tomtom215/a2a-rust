@@ -16,8 +16,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use a2a_protocol_extensions::failure::{FailureClass, set_error_class};
 use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::failure::{FailureClass, set_error_class};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::{CancelTaskParams, MessageSendParams, SendMessageConfiguration};
 use a2a_protocol_types::task::TaskState;

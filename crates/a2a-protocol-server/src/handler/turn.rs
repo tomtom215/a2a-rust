@@ -17,6 +17,13 @@ pub struct ExecutorTurn {
     /// Cancelled once the executor's queue and token have been released —
     /// the moment a continuation can be admitted.
     pub(crate) finished: tokio_util::sync::CancellationToken,
+    /// Cancelled when a follow-up `SendMessage` targets this task while the
+    /// turn is parked (e.g. `TASK_STATE_AUTH_REQUIRED`, spec §7.6.1). An
+    /// executor waiting on an out-of-band credential can observe this token
+    /// (via `EventEmitter::wait_for_auth_or_yield` or
+    /// `RequestContext::continuation_requested`) and return `Ok(())` so the
+    /// continuation turn starts immediately without hitting `UnsupportedOperation`.
+    pub(crate) continuation_requested: tokio_util::sync::CancellationToken,
     /// A [`halt`](RequestHandler::halt) stopped this turn. Set before the
     /// task's token is cancelled, so an executor that returns on the token
     /// sees it, and its task is ended `Canceled` as on shutdown.
@@ -59,6 +66,18 @@ impl ExecutorTurn {
     /// Whether the executor's latest state asks the client for input.
     pub(crate) fn is_parked(&self) -> bool {
         self.parked.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Signals a parked executor that a client sent a continuation message
+    /// for this task so it can yield cooperatively (spec §7.6.1).
+    pub(crate) fn request_continuation(&self) {
+        self.continuation_requested.cancel();
+    }
+
+    /// Returns a clone of the continuation-requested signal passed into
+    /// [`RequestContext`](crate::RequestContext).
+    pub(crate) fn continuation_token(&self) -> tokio_util::sync::CancellationToken {
+        self.continuation_requested.clone()
     }
 
     /// Closes the inbox once the executor has returned, and counts what it

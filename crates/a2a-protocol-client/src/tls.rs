@@ -38,7 +38,8 @@
 /// own to hold one.
 pub use rustls::ClientConfig;
 
-use a2a_protocol_net::roots::{config_with_roots, ring_provider, root_cert_store};
+use a2a_protocol_net::roots::{config_with_roots, root_cert_store};
+pub use a2a_protocol_net::roots::{default_crypto_provider, ring_provider};
 
 pub use crate::https_client::{
     HttpsClient, build_https_client_with_config, build_https_client_with_connect_timeout,
@@ -64,6 +65,13 @@ pub fn default_tls_config() -> ClientConfig {
     // Built once per process and shared with the server crate's outbound
     // clients (`a2a-protocol-net`, audit N-B-6).
     a2a_protocol_net::roots::default_tls_config()
+}
+
+/// Async counterpart of [`default_tls_config`] that offloads `SSL_CERT_FILE` /
+/// `SSL_CERT_DIR` reads to Tokio's blocking pool.
+#[must_use]
+pub async fn default_tls_config_async() -> ClientConfig {
+    a2a_protocol_net::roots::default_tls_config_async().await
 }
 
 /// Builds a [`ClientConfig`] with extra CA certificates added to the

@@ -25,36 +25,97 @@ impl RestTransport {
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
-        self.execute_streaming_request_with_query(method, params, extra_headers, &[])
+        self.execute_streaming_request_with_query(method, &params, extra_headers, &[])
             .await
+    }
+
+    async fn send_stream_request(
+        &self,
+        req: hyper::Request<http_body_util::Full<hyper::body::Bytes>>,
+        deadline: tokio::time::Instant,
+        _method: &str,
+    ) -> ClientResult<hyper::Response<hyper::body::Incoming>> {
+        tokio::time::timeout_at(deadline, self.inner.client.request(req))
+            .await
+            .map_err(|_| {
+                trace_error!(method = _method, "stream connect timed out");
+                ClientError::Timeout("stream connect timed out".into())
+            })?
+            .map_err(|e| {
+                trace_error!(method = _method, error = %e, "HTTP client error");
+                ClientError::HttpClient(crate::error::chain(&e))
+            })
+    }
+
+    /// Sends a streaming request, applying `SubscribeToTask`'s configured HTTP
+    /// verb strategy (including one-shot `GET` fallback on HTTP `405`).
+    async fn open_stream_response(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+        deadline: tokio::time::Instant,
+    ) -> ClientResult<hyper::Response<hyper::body::Incoming>> {
+        let subscribe = method == "SubscribeToTask";
+        let initial_override = (subscribe
+            && self.inner.subscribe_method == super::SubscribeMethod::GetOnly)
+            .then_some(super::routing::HttpMethod::Get);
+        let req = self.build_request_with_method_override(
+            method,
+            params,
+            extra_headers,
+            true,
+            query,
+            initial_override,
+        )?;
+        let resp = self.send_stream_request(req, deadline, method).await?;
+
+        // Interop fallback (spec §11.3.2 POST vs a2a.proto GET): if a peer
+        // strictly implements `GET /tasks/{id}:subscribe` and answers 405 to
+        // POST, retry once with GET inside the same connect deadline.
+        if subscribe
+            && self.inner.subscribe_method == super::SubscribeMethod::PostWithGetFallback
+            && resp.status() == hyper::StatusCode::METHOD_NOT_ALLOWED
+        {
+            trace_debug!(
+                method,
+                "SubscribeToTask POST answered 405 Method Not Allowed; retrying once with GET"
+            );
+            drop(resp);
+            let fallback_req = self.build_request_with_method_override(
+                method,
+                params,
+                extra_headers,
+                true,
+                query,
+                Some(super::routing::HttpMethod::Get),
+            )?;
+            return self
+                .send_stream_request(fallback_req, deadline, method)
+                .await;
+        }
+        Ok(resp)
     }
 
     pub(super) async fn execute_streaming_request_with_query(
         &self,
         method: &str,
-        params: serde_json::Value,
+        params: &serde_json::Value,
         extra_headers: &HashMap<String, String>,
         query: &[(String, String)],
     ) -> ClientResult<EventStream> {
         trace_debug!(method, base_url = %self.inner.base_url, "opening REST SSE stream");
 
-        let req = self.build_request(method, &params, extra_headers, true, query)?;
-
         // One deadline for the headers and, when the answer is not a stream,
         // the error body — see the JSON-RPC transport for why.
         let deadline = tokio::time::Instant::now() + self.inner.stream_connect_timeout;
-        let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
-            .await
-            .map_err(|_| {
-                trace_error!(method, "stream connect timed out");
-                ClientError::Timeout("stream connect timed out".into())
-            })?
-            .map_err(|e| {
-                trace_error!(method, error = %e, "HTTP client error");
-                ClientError::HttpClient(crate::error::chain(&e))
-            })?;
+        let resp = self
+            .open_stream_response(method, params, extra_headers, query, deadline)
+            .await?;
 
         let status = resp.status();
+        self.record_load(resp.headers());
         if !status.is_success() {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             return Err(self.stream_error_status(status, resp, remaining).await);
@@ -296,5 +357,125 @@ mod tests {
             ),
             "event should be a Completed status update, got: {result:?}"
         );
+    }
+
+    /// Spawns a strict `a2a.proto` peer that rejects `POST /tasks/{id}:subscribe`
+    /// with 405 Method Not Allowed and accepts only `GET /tasks/{id}:subscribe`.
+    async fn start_get_only_subscribe_server(
+        seen_methods: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> std::net::SocketAddr {
+        use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
+        use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
+
+        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+            TaskId::new("t1"),
+            ContextId::new("c1"),
+            TaskStatus::new(TaskState::Completed),
+        ));
+        let sse_body = format!("data: {}\n\n", serde_json::to_string(&event).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let io = hyper_util::rt::TokioIo::new(stream);
+                let body = sse_body.clone();
+                let seen = std::sync::Arc::clone(&seen_methods);
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |req| {
+                        let body = body.clone();
+                        let seen = std::sync::Arc::clone(&seen);
+                        async move {
+                            seen.lock().unwrap().push(req.method().to_string());
+                            let resp = if req.method() == hyper::Method::GET {
+                                hyper::Response::builder()
+                                    .status(200)
+                                    .header("content-type", "text/event-stream")
+                                    .body(Full::new(Bytes::from(body)))
+                                    .unwrap()
+                            } else {
+                                hyper::Response::builder()
+                                    .status(405)
+                                    .header("allow", "GET")
+                                    .body(Full::new(Bytes::from("Method Not Allowed")))
+                                    .unwrap()
+                            };
+                            Ok::<_, hyper::Error>(resp)
+                        }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn subscribe_to_task_auto_falls_back_from_post_405_to_get() {
+        use a2a_protocol_types::events::StreamResponse;
+        use a2a_protocol_types::task::TaskState;
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let addr = start_get_only_subscribe_server(std::sync::Arc::clone(&seen)).await;
+        let url = format!("http://127.0.0.1:{}", addr.port());
+
+        // Default: PostWithGetFallback -> tries POST (405), retries GET (200).
+        let transport = RestTransport::new(&url).unwrap();
+        let mut stream = transport
+            .execute_streaming_request(
+                "SubscribeToTask",
+                serde_json::json!({"id": "t1", "tenant": "acme"}),
+                &HashMap::new(),
+            )
+            .await
+            .expect("GET fallback should succeed on 405");
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            item,
+            StreamResponse::StatusUpdate(ref ev) if ev.status.state == TaskState::Completed
+        ));
+        assert_eq!(*seen.lock().unwrap(), vec!["POST", "GET"]);
+
+        // PostOnly: surfaces 405 directly without retrying.
+        seen.lock().unwrap().clear();
+        let post_only = RestTransport::new(&url)
+            .unwrap()
+            .with_subscribe_method(SubscribeMethod::PostOnly);
+        let err = post_only
+            .execute_streaming_request(
+                "SubscribeToTask",
+                serde_json::json!({"id": "t1"}),
+                &HashMap::new(),
+            )
+            .await
+            .expect_err("PostOnly should fail on 405");
+        assert!(matches!(
+            err,
+            ClientError::UnexpectedStatus { status: 405, .. }
+        ));
+        assert_eq!(*seen.lock().unwrap(), vec!["POST"]);
+
+        // GetOnly: sends GET immediately on attempt 1.
+        seen.lock().unwrap().clear();
+        let get_only = RestTransport::new(&url)
+            .unwrap()
+            .with_subscribe_method(SubscribeMethod::GetOnly);
+        let _ = get_only
+            .execute_streaming_request(
+                "SubscribeToTask",
+                serde_json::json!({"id": "t1"}),
+                &HashMap::new(),
+            )
+            .await
+            .expect("GetOnly should succeed directly");
+        assert_eq!(*seen.lock().unwrap(), vec!["GET"]);
     }
 }

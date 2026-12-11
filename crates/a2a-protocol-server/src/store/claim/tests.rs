@@ -5,6 +5,8 @@ use super::*;
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::task::TaskId;
 
+#[cfg(feature = "postgres")]
+mod heartbeat_and_reap;
 mod release_unless_ended;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod steering_sql;

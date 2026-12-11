@@ -58,6 +58,8 @@ pub struct TenantAwarePostgresTaskStore {
     /// Announcing and listening for event-log appends, when opted into. See
     /// [`with_log_notifications`](TenantAwarePostgresTaskStore::with_log_notifications).
     log: Option<std::sync::Arc<super::log_notify::LogNotify>>,
+    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    pending_lease: std::time::Duration,
 }
 
 impl TenantAwarePostgresTaskStore {
@@ -71,6 +73,14 @@ impl TenantAwarePostgresTaskStore {
     #[must_use]
     pub const fn with_max_page_size(mut self, max: u32) -> Self {
         self.max_page_size = max;
+        self
+    }
+
+    /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
+    /// before a retry may reclaim it after a crash (F-015).
+    #[must_use]
+    pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
+        self.pending_lease = lease;
         self
     }
 
@@ -176,23 +186,31 @@ impl TenantAwarePostgresTaskStore {
                 // when a sweep removed its task, letting that send run a second
                 // time.
                 idem::PG_CREATE_TABLE,
-                // What each key's send asked for (X4-13), on a table an
-                // earlier release made too.
+                // What each key's send asked for (X4-13) and pending lease (F-015).
                 idem::PG_ADD_FINGERPRINT,
+                idem::PG_ADD_PENDING_UNTIL,
                 // Keyed `(tenant_id, task_id, seq)` for the same reason, and with
                 // a sharper consequence: an unscoped log would hand one tenant's
                 // resuming subscriber another tenant's messages. Unlike the key
                 // table this one *does* cascade — see `tenant_event_log` for why
                 // the safe direction is the opposite one here.
                 evlog::PG_CREATE_TABLE,
+                // Normalized per-task message history (F-014), scoped by `(tenant_id, task_id, seq)`.
+                super::task_messages::PG_TENANT_CREATE_TABLE_SQL,
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx ON tenant_tasks(tenant_id, context_id)",
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
                 // Supports per-tenant most-recently-updated-first ordering and
                 // the composite (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
-                // Read by the fence in every task write (`crate::store::claim`).
+                // Read by the fence in every task write (`crate::store::claim`),
+                // plus O(R) replica heartbeats and indexed `hand_off_until` (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,
                 crate::store::claim::postgres::CREATE_OWNER_INDEX_SQL,
+                crate::store::claim::postgres::CREATE_HEARTBEATS_TABLE_SQL,
+                crate::store::claim::postgres::ADD_HEARTBEAT_MANAGED_SQL,
+                crate::store::claim::postgres::CREATE_EXPIRES_INDEX_SQL,
+                crate::store::claim::postgres::ADD_HAND_OFF_TENANT_SQL,
+                crate::store::claim::postgres::CREATE_HAND_OFF_TENANT_INDEX_SQL,
                 // What keeps a replica of an earlier release off a task a
                 // replica of this one runs, during a rolling upgrade
                 // (`crate::store::claim::upgrade`).
@@ -212,6 +230,7 @@ impl TenantAwarePostgresTaskStore {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         })
     }
 
@@ -304,28 +323,6 @@ fn to_a2a_error(e: &sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Postgres, "postgres error", e)
 }
 
-#[allow(clippy::manual_async_fn)]
-/// The upsert `save` makes: the terminal guard (`crate::store::terminal`)
-/// and the claim's fence in its `WHERE`.
-const SAVE_SQL: &str = concat!(
-    crate::store::terminal::sql_write_allowed!(
-        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq)
-                 SELECT $1, $2, $3, $4, $5, COALESCE(($6)::timestamptz, now()), $7
-                 WHERE set_config('a2a.claims', 'on', true) = 'on'
-                 ON CONFLICT(tenant_id, id) DO UPDATE SET
-                     context_id = EXCLUDED.context_id,
-                     state = EXCLUDED.state,
-                     data = EXCLUDED.data,
-                     updated_at = EXCLUDED.updated_at,
-                     applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq)
-                 WHERE ",
-        "tenant_tasks.state",
-        "EXCLUDED.state",
-        " AND "
-    ),
-    crate::store::claim::fence_sql!(postgres "$8::text", "$2")
-);
-
 mod caller_keys;
 mod list;
 mod log_bounds;
@@ -351,8 +348,46 @@ impl TenantAwarePostgresTaskStore {
             message_id,
             task_id,
             fingerprint,
+            pending_lease: self.pending_lease,
         };
         crate::store::key_claim::postgres::claim(tx, &idem::PG_KEYS, claim).await
+    }
+
+    async fn release_key_for(
+        &self,
+        key: &str,
+        task_id: &a2a_protocol_types::task::TaskId,
+    ) -> a2a_protocol_types::error::A2aResult<()> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        crate::store::pg_retry::retry(&*self.metrics, || {
+            sqlx::query(idem::PG_RELEASE_FOR)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
+        Ok(())
+    }
+
+    async fn commit_key(
+        &self,
+        key: &str,
+        task_id: &a2a_protocol_types::task::TaskId,
+    ) -> a2a_protocol_types::error::A2aResult<bool> {
+        let tenant = crate::store::tenant::TenantContext::partition();
+        let committed = crate::store::pg_retry::retry(&*self.metrics, || {
+            sqlx::query(idem::PG_COMMIT)
+                .bind(&tenant)
+                .bind(key)
+                .bind(task_id.0.as_str())
+                .execute(&self.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?
+        .rows_affected();
+        Ok(committed > 0)
     }
 }
 
@@ -372,6 +407,7 @@ mod tests {
             max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
             metrics: crate::metrics::MetricsHandle::default(),
             log: None,
+            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
         };
         assert_eq!(
             store.database(),

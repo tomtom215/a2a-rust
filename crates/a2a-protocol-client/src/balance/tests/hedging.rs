@@ -39,7 +39,7 @@ async fn an_answer_within_the_delay_is_not_hedged() {
 /// peer not known to honour keys; a keyed one to a peer that does is.
 #[tokio::test(start_paused = true)]
 async fn only_sends_that_carry_an_honoured_key_are_hedged() {
-    let key = a2a_protocol_types::idempotency::IDEMPOTENCY_METADATA_KEY;
+    let key = a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY;
     let keyed = serde_json::json!({"message": {"metadata": {key: "k-0123456789abcdef"}}});
     let unkeyed = serde_json::json!({"message": {}});
     for (params, honours, copies) in [

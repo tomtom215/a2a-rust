@@ -13,7 +13,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{AuditRecord, CheckpointSigner, SigningAlg, kind, verify_chain};
+use a2a_protocol_extensions::audit::{
+    AuditRecord, CheckpointSigner, SigningAlg, kind, verify_chain,
+};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;

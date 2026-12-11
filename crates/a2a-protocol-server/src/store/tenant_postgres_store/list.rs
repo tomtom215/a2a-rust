@@ -30,7 +30,7 @@ impl TenantAwarePostgresTaskStore {
     ) -> A2aResult<TaskListResponse> {
         let tenant = TenantContext::partition();
         let mut conditions = vec!["tenant_id = $1".to_string()];
-        let mut bind_values: Vec<String> = vec![tenant];
+        let mut bind_values: Vec<String> = vec![tenant.clone()];
 
         if let Some(ref ctx) = params.context_id {
             bind_values.push(ctx.clone());
@@ -142,6 +142,15 @@ impl TenantAwarePostgresTaskStore {
             } else {
                 String::new()
             };
+
+        crate::store::task_messages::postgres::hydrate_page(
+            &self.pool,
+            &*self.metrics,
+            Some(&tenant),
+            &mut rows,
+            params.history_length,
+        )
+        .await?;
 
         let tasks: Vec<Task> = rows.into_iter().map(|(_, task)| task).collect();
         let mut response = TaskListResponse::new(tasks);

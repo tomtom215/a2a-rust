@@ -51,14 +51,14 @@ fn withhold_text(detail: &str) -> String {
 /// else is the caller's to read, and is left as it is.
 ///
 /// The mark of a refusal before any work
-/// ([`a2a_protocol_types::acceptance`]) is kept: this SDK writes it, it says
+/// ([`a2a_protocol_extensions::acceptance`]) is kept: this SDK writes it, it says
 /// nothing of the request, and without it a client cannot tell the rate
 /// limiter's refusal from a failure after work.
 pub fn withhold(e: &mut A2aError) {
     if e.code == ErrorCode::InternalError {
         e.message = withhold_text(&e.message);
-        let marked = a2a_protocol_types::acceptance::is_not_accepted(e);
-        e.data = marked.then(a2a_protocol_types::acceptance::not_accepted_detail);
+        let marked = a2a_protocol_extensions::acceptance::is_not_accepted(e);
+        e.data = marked.then(a2a_protocol_extensions::acceptance::not_accepted_detail);
     }
 }
 

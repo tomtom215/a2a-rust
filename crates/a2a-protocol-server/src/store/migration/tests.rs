@@ -73,6 +73,15 @@ async fn run_pending_applies_all_builtin_migrations() {
         "a migrated schema must carry task_artifact_appends"
     );
 
+    let messages = sqlx::query("PRAGMA table_info(a2a_task_messages)")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !messages.is_empty(),
+        "a migrated schema must carry a2a_task_messages"
+    );
+
     // Verify the tasks table exists with the expected columns.
     let row = sqlx::query("PRAGMA table_info(tasks)")
         .fetch_all(&pool)
@@ -140,15 +149,16 @@ async fn a_column_from_pool_already_added_does_not_fail_its_migration() {
         .await
         .expect("from_pool adds the column");
 
-    // v9's table `from_pool` also created, and its `IF NOT EXISTS` lets it
-    // apply over it, which is the same property for the turn claims table;
-    // v10's column `from_pool` also added, as v8's.
+    // v9's and v12's tables `from_pool` also created, and their `IF NOT EXISTS`
+    // lets them apply cleanly; v10's and v11's columns `from_pool` also added,
+    // as v8's.
     let applied = MigrationRunner::new(pool.clone()).run_pending().await;
-    assert_eq!(applied.expect("v8 to v10 apply"), [8, 9, 10]);
+    assert_eq!(applied.expect("v8 to v12 apply"), [8, 9, 10, 11, 12]);
     for (table, column) in [
         ("tasks", "applied_seq"),
         ("task_artifact_appends", "applied_seq"),
         ("idempotency_keys", "fingerprint"),
+        ("idempotency_keys", "pending_until"),
     ] {
         let columns: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2")

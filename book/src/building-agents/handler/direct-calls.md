@@ -26,14 +26,15 @@ middleware, and server lifecycle:
 | `on_list_tasks(params, headers)` | `ListTasks` |
 | `on_cancel_task(params, headers)` | `CancelTask` |
 | `on_subscribe_to_task(params, headers)` | `SubscribeToTask` |
-| `on_get_extended_agent_card(headers)` | `GetExtendedAgentCard` |
+| `on_get_extended_agent_card(headers)` | `GetExtendedAgentCard` (default tenant) |
+| `on_get_extended_agent_card_for_tenant(tenant, headers)` | `GetExtendedAgentCard` scoped to `tenant` (resolves the tenant, enforces halts, and passes `ctx.tenant()` to `ExtendedCardProvider`; what every dispatcher calls) |
 | `on_create_push_config(config, headers)` | `CreateTaskPushNotificationConfig` |
 | `on_get_push_config(params, headers)` | `GetTaskPushNotificationConfig` |
 | `on_list_push_configs_page(&params, headers)` | `ListTaskPushNotificationConfigs`, with `pageSize` and `pageToken`; what every dispatcher calls |
 | `on_list_push_configs(task_id, tenant, headers)` | `ListTaskPushNotificationConfigs`, unpaged: every config of the task |
 | `on_delete_push_config(params, headers)` | `DeleteTaskPushNotificationConfig` |
 
-Those eleven methods are the whole protocol surface. Everything the
+Those methods cover the entire eleven-operation A2A protocol surface. Everything the
 dispatchers do on top is decoding the wire format and encoding the reply.
 
 ```rust
@@ -88,14 +89,17 @@ credential). Pass header names in lowercase, as the handler looks them up.
 
 What you give up by skipping the dispatchers is exactly what they implement:
 JSON-RPC envelope parsing and error mapping, REST path and query binding, SSE
-framing, the agent-card endpoint, `A2A-Version` negotiation, the body-size
-and read-time limits of `DispatchConfig` and the `Content-Type` check, CORS,
-the `A2A-Extensions` response header, and the connection facts they add to
-the header map: the `:path` entry a `PathSegmentTenantResolver` reads, and
-the peer address a `RateLimitInterceptor` keys unidentified callers by. What
-you keep is every protocol guarantee — task lifecycle, idempotency, streaming, push delivery,
-interceptors, multi-tenancy, and limits — because all of it lives here, below
-the transport.
+framing, the agent-card endpoint, `/health`, `/ready`, and `/load` probes,
+`A2A-Version` negotiation and response echoing, the body-size and read-time
+limits of `DispatchConfig` and the `Content-Type` check, CORS, the
+`A2A-Extensions` and `endpoint-load-metrics` (`LOAD_HEADER`) response headers,
+and the connection facts they add to the header map: `:path` (for
+`PathSegmentTenantResolver`), `:peer-addr` (for `CallContext::peer_addr` and
+`AuthFailureThrottle`), `:peer-certificate` (for mTLS client certificates), and
+`:protocol-version` (for `CallContext::protocol_version`). What you keep is
+every protocol guarantee — task lifecycle, idempotency, streaming, push
+delivery, interceptors, multi-tenancy, and limits — because all of it lives
+here, below the transport.
 
 ## Sharing the handler
 

@@ -8,7 +8,7 @@
 //!
 //! [`ApprovalGate::with_review_grants`]: crate::approval::ApprovalGate::with_review_grants
 
-use a2a_protocol_types::approval::{ApprovalDecision, ApprovalRequest};
+use a2a_protocol_extensions::approval::{ApprovalDecision, ApprovalRequest};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{Task, TaskState};

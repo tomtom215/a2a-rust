@@ -5,7 +5,7 @@
 
 //! Leases on delegated tasks: a child whose parent stops renewing it is
 //! stopped (ADR 0020, the lease extension in
-//! [`a2a_protocol_types::lease`]).
+//! [`a2a_protocol_extensions::lease`]).
 //!
 //! With a [`LeaseStore`]
 //! ([`RequestHandlerBuilder::with_lease_store`](crate::RequestHandlerBuilder::with_lease_store)),
@@ -36,11 +36,14 @@
 //! store answers or its own timeout ends it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use a2a_protocol_types::lease::{LEASE_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI, Lease};
+use a2a_protocol_extensions::lease::{
+    LEASE_EXTENSION_URI, LEASE_GROUP_EXTENSION_URI, LEASE_RENEWAL_ONLY_URI, Lease, LeaseGroupGrant,
+};
 use a2a_protocol_types::message::Message;
-use a2a_protocol_types::task::Task;
+use a2a_protocol_types::task::{Task, TaskState, TaskStatus};
 use tokio_util::sync::CancellationToken;
 
 use super::{ExecutorTurn, RequestHandler};
@@ -73,12 +76,25 @@ const MAX_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 pub struct Leases {
     pub store: Arc<dyn LeaseStore>,
     pub max_ttl: Duration,
-    /// Every lease this handler's turns hold, checked in one read per
-    /// interval (`watch`, audit H5).
+    /// Every lease this handler's turns hold, checked on a deadline wheel
+    /// (`watch`, `F-010`, audit H5).
     pub watch: Arc<watch::LeaseWatch>,
     /// Whether the drain check fails closed: a strict profile applies
     /// ([`strict_drain`]).
     pub strict: bool,
+    /// Latched to `true` once `pre_partition_leases()` returns `Ok(Some(0))`,
+    /// avoiding repeated `PRE_PARTITION_SQL` counts on every leased send
+    /// (`F-010`). Readiness probes refresh this latch so an interrupted
+    /// 0.16.0 rollout unlatches it immediately.
+    pub pre_partition_drained: AtomicBool,
+}
+
+/// Validated lease grant extracted from an inbound message: either standalone
+/// or attached to a hierarchical parent lease group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestedLease {
+    pub lease: Lease,
+    pub group_id: Option<String>,
 }
 
 /// Whether `profiles` make the check of leases granted before the partition
@@ -102,23 +118,37 @@ impl RequestHandler {
     ///
     /// [`ServerError::InvalidParams`] for a malformed grant or one outside
     /// [`MIN_LEASE_TTL`] and the handler's longest.
-    pub(crate) fn requested_lease(&self, message: &Message) -> ServerResult<Option<Lease>> {
+    pub(crate) fn requested_lease(
+        &self,
+        message: &Message,
+    ) -> ServerResult<Option<RequestedLease>> {
         let Some(leases) = &self.leases else {
             return Ok(None);
         };
-        let Some(lease) = Lease::read(message).map_err(ServerError::Protocol)? else {
-            return Ok(None);
-        };
-        let ttl = lease.ttl();
+        let requested =
+            if let Some(group) = LeaseGroupGrant::read(message).map_err(ServerError::Protocol)? {
+                RequestedLease {
+                    lease: Lease::new(group.ttl()),
+                    group_id: Some(group.group_id),
+                }
+            } else if let Some(lease) = Lease::read(message).map_err(ServerError::Protocol)? {
+                RequestedLease {
+                    lease,
+                    group_id: None,
+                }
+            } else {
+                return Ok(None);
+            };
+        let ttl = requested.lease.ttl();
         if ttl < MIN_LEASE_TTL || ttl > leases.max_ttl {
             return Err(ServerError::InvalidParams(format!(
                 "a lease must be between {} ms and {} ms; this one is {} ms",
                 MIN_LEASE_TTL.as_millis(),
                 leases.max_ttl.as_millis(),
-                lease.ttl_ms
+                requested.lease.ttl_ms
             )));
         }
-        Ok(Some(lease))
+        Ok(Some(requested))
     }
 
     /// Refuses a send that asks for a lease, before any work, while the lease
@@ -145,9 +175,18 @@ impl RequestHandler {
         if !self.caller_isolation.isolates() {
             return Ok(());
         }
+        if leases.pre_partition_drained.load(Ordering::Acquire) {
+            return Ok(());
+        }
         match leases.store.pre_partition_leases().await {
-            Ok(Some(0)) => Ok(()),
-            Ok(Some(_)) => Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned())),
+            Ok(Some(0)) => {
+                leases.pre_partition_drained.store(true, Ordering::Release);
+                Ok(())
+            }
+            Ok(Some(_)) => {
+                leases.pre_partition_drained.store(false, Ordering::Release);
+                Err(ServerError::Overloaded(DRAIN_UNFINISHED.to_owned()))
+            }
             // Unknown, or unreadable: refused under a strict profile, which
             // promises the drain; served otherwise, as documented (X2-27,
             // 2026-11-29 review).
@@ -158,19 +197,18 @@ impl RequestHandler {
         }
     }
 
-    /// Stores `lease` for `task` in the current partition and starts watching
-    /// it for `turn`.
+    /// Stores `requested` lease for `task` in the current partition and starts
+    /// watching it on the deadline wheel for `turn`.
     ///
     /// # Errors
     ///
     /// [`ServerError::Internal`] when the store cannot be written, or refused
     /// the grant because the send's claim on the task was taken over since
-    /// the send read it (FUP-05): the send is refused rather than run with a
-    /// lease nobody could renew, or one that replaced the newer turn's.
+    /// the send read it (FUP-05).
     pub(crate) async fn start_lease(
         &self,
         task: &str,
-        lease: Lease,
+        requested: RequestedLease,
         turn: &Arc<ExecutorTurn>,
         token: &CancellationToken,
     ) -> ServerResult<()> {
@@ -178,23 +216,87 @@ impl RequestHandler {
             return Ok(());
         };
         let tenant = TenantContext::partition();
-        let ttl_ms = i64::try_from(lease.ttl_ms).unwrap_or(i64::MAX);
-        let generation = leases
-            .store
-            .grant_fenced(&tenant, task, ttl_ms, now_unix_ms().saturating_add(ttl_ms))
-            .await
-            .map_err(|e| ServerError::Internal(format!("the lease could not be stored: {e}")))?;
+        let ttl_ms = i64::try_from(requested.lease.ttl_ms).unwrap_or(i64::MAX);
+        let deadline_ms = now_unix_ms().saturating_add(ttl_ms);
+        let generation = match requested.group_id.as_deref() {
+            Some(group_id) => leases
+                .store
+                .grant_grouped_fenced(&tenant, task, group_id, ttl_ms, deadline_ms)
+                .await
+                .map_err(|e| {
+                    ServerError::Internal(format!("the lease could not be stored: {e}"))
+                })?,
+            None => leases
+                .store
+                .grant_fenced(&tenant, task, ttl_ms, deadline_ms)
+                .await
+                .map_err(|e| {
+                    ServerError::Internal(format!("the lease could not be stored: {e}"))
+                })?,
+        };
         let _ = leases.watch.metrics.set(Arc::clone(&self.metrics));
-        leases.watch.watch(
+        leases.watch.watch_with_group(
             &leases.store,
             tenant,
             task.to_owned(),
-            lease.ttl(),
+            requested.group_id,
+            requested.lease.ttl(),
             generation,
             Arc::clone(turn),
             token.clone(),
         );
         Ok(())
+    }
+
+    /// Handles a hierarchical lease-group heartbeat `GetTask` addressed to
+    /// `a2a-lease-group--<group_id>` with [`LEASE_GROUP_EXTENSION_URI`]
+    /// activated (`F-010`). Returns `Ok(None)` for ordinary task reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::UnsupportedOperation`] when no live lease group
+    /// is held in this partition, or [`ServerError::Internal`] when the lease
+    /// store cannot be written (transient so clients keep retrying renewal).
+    pub(crate) async fn try_renew_lease_group(
+        &self,
+        call: &CallContext,
+        task_id: &str,
+    ) -> ServerResult<Option<Task>> {
+        let Some(leases) = &self.leases else {
+            return Ok(None);
+        };
+        if !call
+            .extensions()
+            .iter()
+            .any(|u| u == LEASE_GROUP_EXTENSION_URI)
+        {
+            return Ok(None);
+        }
+        let Some(group_id) = LeaseGroupGrant::parse_group_task_id(task_id) else {
+            return Ok(None);
+        };
+        match leases
+            .store
+            .renew_group(&TenantContext::partition(), group_id, now_unix_ms())
+            .await
+        {
+            Ok(true) => Ok(Some(Task::new(
+                task_id,
+                group_id,
+                TaskStatus::new(TaskState::Working),
+            ))),
+            Ok(false) => Err(ServerError::UnsupportedOperation(
+                "the lease group was not renewed: no live lease group is held in this partition"
+                    .to_owned(),
+            )),
+            Err(_e) => {
+                trace_warn!(group_id, error = %_e, "lease group renewal not stored");
+                Err(ServerError::Internal(
+                    "the lease group was not renewed: the lease store could not be written"
+                        .to_owned(),
+                ))
+            }
+        }
     }
 
     /// Renews the lease of `task` in the current partition when `call` activates
@@ -233,23 +335,50 @@ impl RequestHandler {
             .store
             .renew(&TenantContext::partition(), task, now_unix_ms())
             .await;
-        let missed = match &renewed {
+        match renewed {
             Ok(true) => return Ok(only),
             // An ended task's lease was released with its ending.
             Ok(false) if terminal => return Ok(only),
-            Ok(false) => "no live lease of the task is held in this partition",
-            Err(_e) => {
-                trace_warn!(task, error = %_e, "lease renewal not stored");
-                "the lease store could not be written"
+            Ok(false) => {
+                const WHY: &str = "no live lease of the task is held in this partition";
+                trace_warn!(task, why = WHY, "a lease renewal renewed nothing");
+                if only {
+                    let msg = format!("the lease was not renewed: {WHY}");
+                    return Err(ServerError::UnsupportedOperation(msg));
+                }
             }
-        };
-        trace_warn!(task, why = missed, "a lease renewal renewed nothing");
-        if only {
-            return Err(ServerError::UnsupportedOperation(format!(
-                "the lease was not renewed: {missed}"
-            )));
+            Err(_e) => {
+                const WHY: &str = "the lease store could not be written";
+                trace_warn!(task, error = %_e, why = WHY, "a lease renewal renewed nothing");
+                if only {
+                    let msg = format!("the lease was not renewed: {WHY}");
+                    return Err(ServerError::Internal(msg));
+                }
+            }
         }
         Ok(false)
+    }
+
+    /// Lists up to `limit` leases from this handler's [`LeaseStore`],
+    /// optionally filtered to `tenant` (`F-016`). Returns an empty list when
+    /// no lease store is configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Internal`] when the lease store cannot be read.
+    pub async fn list_leases(
+        &self,
+        tenant: Option<&str>,
+        limit: usize,
+    ) -> ServerResult<Vec<crate::store::lease::LeaseInfo>> {
+        let Some(leases) = &self.leases else {
+            return Ok(Vec::new());
+        };
+        leases
+            .store
+            .list_leases(tenant, limit)
+            .await
+            .map_err(|e| ServerError::Internal(format!("lease store list failed: {e}")))
     }
 }
 
@@ -270,10 +399,14 @@ fn check_interval(ttl: Duration) -> Duration {
     (ttl / 4).min(MAX_CHECK_INTERVAL)
 }
 
+mod release;
 mod watch;
+mod wheel;
 
 #[cfg(test)]
 mod cost_tests;
+#[cfg(test)]
+mod group_watch_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]

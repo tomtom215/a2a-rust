@@ -40,10 +40,9 @@
 //! the registered tokens. So either the walk finds the token, or the
 //! admission's second check runs after the flag was set.
 
-use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
-use a2a_protocol_types::lineage::Lineage;
+use a2a_protocol_extensions::lineage::Lineage;
 use a2a_protocol_types::task::TaskId;
 use tokio_util::sync::CancellationToken;
 
@@ -53,7 +52,9 @@ use crate::store::tenant::TenantContext;
 use super::{ExecutorTurn, RequestHandler};
 use crate::store::StoredHalt;
 
+mod state;
 pub mod sync;
+pub use state::Halts;
 pub use sync::DEFAULT_HALT_POLL_INTERVAL;
 
 pub use crate::store::halt::HaltScope;
@@ -69,89 +70,6 @@ pub struct HaltReport {
     /// every poll until the write succeeds, and other replicas do not see it
     /// until then.
     pub persisted: Option<bool>,
-}
-
-/// The halts in force, with the reason each was given.
-#[derive(Debug, Default)]
-pub struct Halts {
-    all: Option<String>,
-    tenants: HashMap<String, String>,
-    /// By `(tenant, root)`.
-    roots: HashMap<(String, String), String>,
-}
-
-impl Halts {
-    fn reason_for(&self, tenant: &str) -> Option<&str> {
-        self.all
-            .as_deref()
-            .or_else(|| self.tenants.get(tenant).map(String::as_str))
-    }
-
-    /// Whether no halt is in force.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.all.is_none() && self.tenants.is_empty() && self.roots.is_empty()
-    }
-
-    /// Whether a halt in force may cover a task of `tenant`: one of every
-    /// tenant, of `tenant`, or of a job of `tenant`.
-    pub(crate) fn may_cover(&self, tenant: &str) -> bool {
-        self.all.is_some()
-            || self.tenants.contains_key(tenant)
-            || self.roots.keys().any(|(t, _)| t == tenant)
-    }
-
-    /// Why a send of the job `root` in `tenant` is refused, if it is.
-    pub(crate) fn reason_for_root(&self, tenant: &str, root: &str) -> Option<&str> {
-        self.reason_for(tenant).or_else(|| {
-            self.roots
-                .get(&(tenant.to_owned(), root.to_owned()))
-                .map(String::as_str)
-        })
-    }
-
-    pub(crate) fn set(&mut self, scope: &HaltScope, reason: String) {
-        match scope {
-            HaltScope::All => self.all = Some(reason),
-            HaltScope::Tenant(t) => {
-                self.tenants.insert(t.clone(), reason);
-            }
-            HaltScope::Root { tenant, root } => {
-                self.roots.insert((tenant.clone(), root.clone()), reason);
-            }
-        }
-    }
-
-    pub(crate) fn clear(&mut self, scope: &HaltScope) -> bool {
-        match scope {
-            HaltScope::All => self.all.take().is_some(),
-            HaltScope::Tenant(t) => self.tenants.remove(t).is_some(),
-            HaltScope::Root { tenant, root } => {
-                self.roots.remove(&(tenant.clone(), root.clone())).is_some()
-            }
-        }
-    }
-
-    fn holds(&self, scope: &HaltScope) -> bool {
-        match scope {
-            HaltScope::All => self.all.is_some(),
-            HaltScope::Tenant(t) => self.tenants.contains_key(t),
-            HaltScope::Root { tenant, root } => {
-                self.roots.contains_key(&(tenant.clone(), root.clone()))
-            }
-        }
-    }
-
-    fn scopes(&self) -> impl Iterator<Item = HaltScope> + '_ {
-        self.all
-            .iter()
-            .map(|_| HaltScope::All)
-            .chain(self.tenants.keys().map(|t| HaltScope::Tenant(t.clone())))
-            .chain(
-                self.roots
-                    .keys()
-                    .map(|(tenant, root)| HaltScope::root(tenant, root)),
-            )
-    }
 }
 
 impl RequestHandler {
@@ -173,10 +91,11 @@ impl RequestHandler {
     pub async fn halt(&self, scope: HaltScope, by: &str, reason: &str) -> HaltReport {
         // Started first, so the poller it spawns finds this halt in place.
         let _ = self.sync_halts().await;
+        let stored = StoredHalt::new(scope.clone(), reason, by);
         let held = match &self.halt_sync {
             Some(sync) => {
                 let held = sync.lock.lock().await;
-                sync.hold(StoredHalt::new(scope.clone(), reason, by));
+                sync.hold(stored.clone());
                 Some(held)
             }
             None => None,
@@ -184,7 +103,7 @@ impl RequestHandler {
         self.halts
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .set(&scope, reason.to_owned());
+            .set_entry(stored.clone());
         trace_warn!(scope = ?scope, by, reason, "halted");
 
         let stopped: Vec<String> = {
@@ -199,10 +118,7 @@ impl RequestHandler {
                 .collect()
         };
         let persisted = match &self.halt_sync {
-            Some(sync) => Some(
-                sync.persist(&StoredHalt::new(scope.clone(), reason, by))
-                    .await,
-            ),
+            Some(sync) => Some(sync.persist(&stored).await),
             None => None,
         };
         drop(held);
@@ -293,6 +209,30 @@ impl RequestHandler {
         Ok(())
     }
 
+    /// Returns all halts currently in force, syncing from the shared halt
+    /// store when one is configured (`F-016`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Overloaded`] when a configured halt store cannot
+    /// be read.
+    pub async fn active_halts(&self) -> ServerResult<Vec<StoredHalt>> {
+        self.sync_halts().await?;
+        if let Some(sync) = &self.halt_sync {
+            let _held = sync.lock.lock().await;
+            sync.apply(&self.halts, &self.cancellation_tokens)
+                .await
+                .map_err(|e| {
+                    ServerError::Overloaded(format!("the halt store could not be read: {e}"))
+                })?;
+        }
+        Ok(self
+            .halts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries())
+    }
+
     /// Whether a halt of every tenant ([`HaltScope::All`]) is held, which
     /// `/ready` and the load report show (ADR 0046).
     #[must_use]
@@ -329,7 +269,7 @@ impl RequestHandler {
     /// The turns of the job `root` in `tenant` running in this process, with
     /// each one's lineage, in task-id order: what a halt of
     /// [`HaltScope::Root`] would stop here now. A live view of one replica;
-    /// [`a2a_protocol_types::lineage::tree`] arranges stored tasks from every
+    /// [`a2a_protocol_extensions::lineage::tree`] arranges stored tasks from every
     /// agent into the job's tree.
     pub async fn running_in_root(&self, tenant: &str, root: &str) -> Vec<(TaskId, Lineage)> {
         let scope = HaltScope::root(tenant, root);

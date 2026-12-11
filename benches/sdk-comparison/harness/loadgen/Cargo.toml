@@ -18,7 +18,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
 hdrhistogram = "7"
-serde_json = "1"
+serde_json = ">=1.0.157, <2"
 
 [profile.release]
 debug = false

@@ -225,10 +225,18 @@ In addition to the 100 agent-team E2E tests (87 with `--no-default-features`), t
 
 | Suite | Location | Tests | What it covers |
 |---|---|---|---|
-| **TLS/mTLS** | `crates/a2a-protocol-client/tests/tls_integration_tests.rs` | 7 | Client cert validation, SNI hostname verification, unknown CA rejection, mutual TLS |
-| **WebSocket server** | `crates/a2a-protocol-server/tests/websocket_tests.rs` | 10 | Send/stream, error handling, ping/pong, connection reuse, close frames |
-| **Memory & load stress** | `crates/a2a-protocol-server/tests/stress_tests.rs` | 5 | 200 concurrent requests, sustained load (500 requests/10 waves), eviction under load, multi-tenant isolation (10×50), rapid connect/disconnect |
+| **TLS/mTLS** | `crates/a2a-protocol-client/tests/transports_and_delegation/tls_integration_tests.rs` | 7 | Client cert validation, SNI hostname verification, unknown CA rejection, mutual TLS |
+| **WebSocket server** | `crates/a2a-protocol-server/tests/http_and_transports/websocket_tests.rs` | 10 | Send/stream, error handling, ping/pong, connection reuse, close frames |
+| **Memory & load stress** | `crates/a2a-protocol-server/tests/observability_and_ops/stress_tests.rs` | 5 | 200 concurrent requests, sustained load (500 requests/10 waves), eviction under load, multi-tenant isolation (10×50), rapid connect/disconnect |
 
 ## Features NOT Covered by E2E Tests
 
-All previously uncovered features now have E2E test coverage. Agent card signing is covered by test 79 (`#[cfg(feature = "signing")]`).
+Every item from the original `agent-team` dogfood checklist now has E2E coverage (including agent card signing in test 79 under `#[cfg(feature = "signing")]`).
+
+Because `agent-team` only enables `websocket`, `grpc`, `axum`, `sqlite`, `signing`, and `otel`, capabilities added since v0.3 are exercised in dedicated crate integration suites and specialized end-to-end examples rather than in `agent-team`:
+
+- **JWT/OIDC auth, PostgreSQL, OTLP telemetry, and TLS push notifications** — [Incident-Response Act 5](../examples/incident-response/hardening.md) and the live PostgreSQL integration suites
+- **Multi-replica durability, leases, and failover** — [Resilient Agent](../examples/resilient-agent.md)
+- **Multi-hop delegation (`DelegationGroup`) and cascading cancellation** — [Swarm](../examples/swarm.md)
+- **`ToolLoopExecutor`, token budgets, halts, and approval quorums** — [Live Model](../examples/live-model.md)
+- **Skills, audit trails, store encryption, and admin control plane** — covered by crate-level integration tests across `a2a-protocol-server` and `a2a-protocol-client`

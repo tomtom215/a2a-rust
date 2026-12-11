@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;

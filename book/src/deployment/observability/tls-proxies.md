@@ -11,13 +11,16 @@ is also in the [Environment variables](./environment.md) matrix.
 ## TLS
 
 `OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example:4318`. A certificate
-from a public CA needs nothing more: the exporter trusts Mozilla's roots and
-never reads the operating system's store, so a CA added to `/etc/ssl/certs`
-changes nothing.
+from a public CA needs nothing more: the exporter trusts Mozilla's bundled
+roots plus any PEM certificates pointed to by `SSL_CERT_FILE` and
+`SSL_CERT_DIR` (loaded once per process, matching curl, OpenSSL, and Go). It
+does not scan `/etc/ssl/certs` automatically unless `SSL_CERT_FILE` or
+`SSL_CERT_DIR` names it.
 
 | You have | Set |
 |---|---|
-| A private CA | `OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/otel/ca.pem` (a PEM file, trusted in addition to the Mozilla roots), or `with_ca_certificate_pem` in code |
+| A container or host CA bundle | `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` or `SSL_CERT_DIR` (applies to every outbound TLS client, including OTLP export) |
+| A collector-specific private CA | `OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/otel/ca.pem` (a PEM file, trusted in addition to the default roots), or `with_ca_certificate_pem` in code |
 | A collector that requires a client certificate | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` and `OTEL_EXPORTER_OTLP_CLIENT_KEY`, also PEM files, or `with_client_certificate_pem` |
 | A self-signed collector certificate | Make it with `-addext basicConstraints=critical,CA:FALSE` (and the collector's host in `subjectAltName`), then name the certificate itself in `OTEL_EXPORTER_OTLP_CERTIFICATE` |
 | An endpoint by IP address | The address in the certificate's `subjectAltName` |
@@ -58,9 +61,11 @@ both differently behaves differently here and in curl). The startup line says
 * **A login** goes in the proxy's URL (`http://user:password@proxy:3128`); the
   startup line and the warnings show the proxy without it. When the proxy
   refuses, the warning says it was the proxy.
-* **Only `http://` proxies are spoken.** A `socks5://` or `https://` value is
-  ignored with one warning and the export goes direct, rather than the process
-  refusing to start over a variable set for every other tool it runs.
+* **Only `http://` proxies are supported.** On OTLP/HTTP, an unsupported proxy
+  scheme (`https://` or `socks5://`) **fails closed** at connection time with
+  an error refusing to bypass the proxy rather than silently exporting direct.
+  (On OTLP/gRPC, tunnel interception matches `http://` proxy URLs only, so
+  unsupported schemes are not tunnelled.)
 * **In code**, `with_proxy(url)` names one proxy for every destination and,
   being explicit, does not consult `NO_PROXY`; `without_proxy()` ignores the
   environment.
@@ -110,8 +115,9 @@ OTLP/gRPC, and the startup line says `gzip`. On `hello-agent` the first traces
 export went from 6,031 to 1,607 bytes and the first metrics export from 2,484
 to 1,080 (body bytes on the wire, one run each; sizes vary a little with the
 process). `with_compression(OtlpCompression::Gzip)` asks for it in code; code
-cannot turn off what the variable turned on. `zstd` is an error, because it
-needs a C library.
+cannot turn off what the variable turned on. `zstd` is not supported (it needs
+a C library): setting `OTEL_EXPORTER_OTLP_COMPRESSION=zstd` records a notice in
+`Telemetry::notices` and sends exports uncompressed.
 
 ## How this was tested
 
@@ -130,7 +136,7 @@ compose stack's backends), and every failing case ended with a warning
 naming its cause. Five of those warnings had no hint, and three hints never
 fired because they matched words rustls does not print; both are fixed, with
 the failures' own text as their tests
-(`crates/a2a-protocol-server/src/otel/telemetry/hints/tests.rs`).
+(`crates/a2a-protocol-telemetry/src/hints/tests.rs`).
 
 Not run: IPv6 on the wire (the `NO_PROXY` handling of IPv6 addresses is
 unit-tested) and an endpoint with a public CA.

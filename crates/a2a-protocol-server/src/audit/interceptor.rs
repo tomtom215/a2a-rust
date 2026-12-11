@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use a2a_protocol_types::audit::{Actor, AuditRecord, Outcome, TraceRef, kind};
+use a2a_protocol_extensions::audit::{Actor, AuditRecord, Outcome, TraceRef, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;
@@ -71,7 +71,7 @@ pub async fn append_or_report(
     metrics: &dyn Metrics,
     record: AuditRecord,
 ) -> Option<AuditRecord> {
-    let written = if log.is_required() {
+    let written = if log.is_required() || log.has_wal_spool() {
         log.append_required(record).await
     } else {
         log.append(record).await
@@ -109,6 +109,9 @@ impl ServerInterceptor for AuditInterceptor {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             if !self.log.is_required() {
+                if self.log.has_wal_spool() {
+                    self.log.ensure_retrying_if_pending();
+                }
                 return Ok(());
             }
             // What the store refused earlier is written before this call is

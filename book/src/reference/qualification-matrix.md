@@ -57,14 +57,14 @@ PostgreSQL 17 in Docker, the replica built in release mode (`scripts/live/`).
 | A body or a stream cut mid-JSON | Held. `failed`, class `transient` |
 | A 429 with a `Retry-After` of a year, a date in the past, 0, -5, `abc`, `1e10` or twenty nines | Held. `failed`, class `transient`, without waiting a year |
 | A 502 whose body carries a canary, a forged log line and ANSI codes | Held. The body is not in the task |
-| 200 replies naming 200 different models | Held, after a fix in this release: 17 series per metric (the first 16 names and `_OTHER`); 200 before |
+| 200 replies naming 200 different models | Held, after a fix in 0.16: 17 series per metric (the first 16 names and `_OTHER`); 200 before |
 | A real `llama-server` not running when a task is sent | Held. `failed` at once, class `transient` |
 | A real `llama-server` killed with `SIGKILL` while generating | Held. `failed`, class `transient`, by the first poll after the kill; the agent stayed up |
 | The same `llama-server` started again | Held. A new task completed |
 
 ## Rolling upgrade
 
-A replica built from v0.15.0 beside one of this release, on one PostgreSQL 17 database: 4 of 4 scenarios held (an old
+A replica built from v0.15.0 beside one of 0.16, on one PostgreSQL 17 database: 4 of 4 scenarios held (an old
 replica cannot write a task a new one runs; a cancel sent to the old replica stops the new replica's executor, in
 1.01 s; the new replica refuses a continuation while the old one runs the task; a task the old replica parked
 continues on the new one with its artifacts). With the database's upgrade guard disabled, as a control, 1 of 4 held.

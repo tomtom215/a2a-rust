@@ -69,11 +69,11 @@ server, such as one in a test.
 | Set storage, push, interceptors, limits or tenancy, and know what `build()` refuses | [Configuring the handler](./handler/configuration.md) |
 | Look up a default value | [Configuration Reference](../reference/configuration.md#requesthandlerbuilder) |
 | Call the handler from your own HTTP framework, queue or test | [Calling the handler directly](./handler/direct-calls.md) |
-| Serve the handler over JSON-RPC, REST, WebSocket, gRPC or Axum | [Dispatchers](./dispatchers.md) |
+| Serve the handler over JSON-RPC, REST, Axum, WebSocket, gRPC, or Admin | [Dispatchers](./dispatchers.md) |
 | Back tasks with a database | [Task & Config Stores](./stores.md) |
 
 ## Next steps
 
-- **[Dispatchers](./dispatchers.md)** — HTTP dispatchers for JSON-RPC and REST
+- **[Dispatchers](./dispatchers.md)** — JSON-RPC, REST, Axum, WebSocket, gRPC, and Admin dispatchers
 - **[Interceptors & Middleware](./interceptors.md)** — Request/response hooks
 - **[Task & Config Stores](./stores.md)** — Custom storage backends

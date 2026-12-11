@@ -25,10 +25,11 @@ both SQL stores keep one. That client:
   ceiling equal to the interval to keep every frame within one interval and pay
   the load, or raise it to pay less.
 
-  **With the PostgreSQL stores, that wait can be cut short** (since 0.16.0, audit
-  E-F25 (b), ADR 0057): build the store with `with_log_notifications` and every
-  append to a task's log also runs `pg_notify`, in the append's own statement,
-  and a listener on each replica wakes the streams waiting on that task at once.
+  **With the PostgreSQL stores, that wait can be cut short** (since 0.16.0,
+  ADR 0057): build the store with `with_log_notifications` and every append to
+  a task's log — as well as every terminal status write — runs `pg_notify` on a
+  sharded channel in the same statement, so a listener on each replica wakes
+  the streams waiting on that task at once.
   Off by default; see [Waking a waiting stream](#waking-a-waiting-stream) below.
 
 The stream starts from a snapshot of the task and replays the log after the
@@ -76,16 +77,25 @@ the load in proportion. A stream also never reads faster than once per
 what polling did, not more (two events a few milliseconds apart reach it up to
 one interval apart).
 
-What it does not wake: a task made terminal, or cancelled, with **no event in
-the log**, such as a `CancelTask` of a parked task on another replica, or one
-the claim reaper ends. Those reach a waiting stream at its next poll, up to the
-ceiling later, as they did before. Measured on a local database (ADR 0057): an
-event written on one replica ended a stream's 8 s wait on the other in 260 ms; a
-cancel of a parked task took the whole 2 s of a 2 s ceiling.
+What it wakes: both event-log appends **and** terminal status writes —
+including a remote `CancelTask` of a parked task on another replica and endings
+written by the claim reaper. Each emits a sharded `pg_notify` in the same CTE
+statement as the write, waking waiting streams immediately instead of waiting
+for `subscribe_reattach_max_interval`. The polling timer remains only as a
+fallback for lost notifications or replicas running without
+`with_log_notifications`.
 
-The channel is `a2a_task_log`, and its payload names a task and its tenant
-partition, so it is worth keeping out of the way of other consumers of the
-database's notifications. Three things to know before turning it on:
+Notifications are sharded across 64 channels — `a2a_task_log_0` through
+`a2a_task_log_63` (base prefix `a2a_task_log`) — chosen by deterministic 64-bit
+FNV-1a hash of the task's partition and ID key, with the payload naming that
+key. Each replica's listener lazily runs `LISTEN` only on the shards that
+currently have active `SubscribeToTask` waiters, debounces `UNLISTEN` with a
+5 s grace window (`UNLISTEN_GRACE`) once a shard goes idle, reconnects with
+jittered exponential backoff (`250 ms` to `15 s`, `±50%`), and staggers
+reconnect resyncs across `0..500 ms` so a transient network drop does not
+trigger a thundering-herd poll storm. Keep the `a2a_task_log_*` channel prefix
+distinct from other consumers of the database's notifications. Three things to
+know before turning it on:
 
 * **Behind PgBouncer in transaction mode, use `LogListen::Direct(url)`** with the
   URL of PostgreSQL itself, as for the halt store ([Behind

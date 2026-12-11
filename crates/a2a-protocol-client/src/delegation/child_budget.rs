@@ -24,7 +24,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use a2a_protocol_types::budget::{Budget, BudgetStatus, ChildGrant};
+use a2a_protocol_extensions::budget::{Budget, BudgetStatus, ChildGrant};
+use a2a_protocol_extensions::delegation_journal::BudgetSnapshot;
 use tokio::time::Instant;
 
 /// A child's grant and what its turns have reported spending.
@@ -33,6 +34,8 @@ pub(super) struct ChildBudget {
     grant: ChildGrant,
     /// When the grant was made: the child's time is counted from here.
     granted_at: Instant,
+    /// Unix milliseconds when the grant was made (for durable snapshots).
+    granted_at_ms: i64,
     /// The report on the event that settled the child, if any.
     last: Option<BudgetStatus>,
     /// What the handed-back turns reported spending, summed by meter.
@@ -46,10 +49,22 @@ impl ChildBudget {
         Self {
             grant,
             granted_at: Instant::now(),
+            granted_at_ms: super::journal::now_ms(),
             last: None,
             earlier: BTreeMap::new(),
             unknown: BTreeSet::new(),
         }
+    }
+
+    /// Captures a serializable [`BudgetSnapshot`] for durable persistence in a
+    /// [`DelegationJournal`](a2a_protocol_extensions::delegation_journal::DelegationJournal).
+    pub(super) fn snapshot(&self) -> BudgetSnapshot {
+        BudgetSnapshot::new(
+            self.grant.budget().clone(),
+            self.granted_at_ms,
+            self.earlier.clone(),
+            self.unknown.clone(),
+        )
     }
 
     /// Notes the report on the event that settled the child.

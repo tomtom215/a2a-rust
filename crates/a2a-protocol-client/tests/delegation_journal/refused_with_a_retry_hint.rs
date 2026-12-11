@@ -12,7 +12,7 @@
 //! not send a start that is not idempotent again.
 //!
 //! What still proves it is a refusal this SDK's server marks as made before
-//! any work (`a2a_protocol_types::acceptance`): its rate limiter's refusal
+//! any work (`a2a_protocol_extensions::acceptance`): its rate limiter's refusal
 //! returns the grant and settles the record `not_started`.
 
 use std::net::SocketAddr;
@@ -22,9 +22,9 @@ use std::time::Duration;
 use a2a_protocol_client::delegation::{Delegation, DelegationOptions};
 use a2a_protocol_client::error::ClientError;
 use a2a_protocol_client::{ClientBuilder, RetryPolicy};
+use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 use a2a_protocol_server::rate_limit::{RateLimitConfig, RateLimitInterceptor};
-use a2a_protocol_types::budget::{Budget, BudgetHandle};
-use a2a_protocol_types::delegation_journal::DelegationJournal;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

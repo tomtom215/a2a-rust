@@ -20,7 +20,7 @@ can send them two places, independently:
 | Destination | Set up by | Filtered by | Default |
 |---|---|---|---|
 | Exported as OpenTelemetry log records | `Telemetry::layer()` (and so `install_subscriber`) | `TelemetryBuilder::with_log_level` | `INFO` and above |
-| Printed on standard error | `install_subscriber`'s printing layer | `RUST_LOG`, in `target=level` form | `WARN` and above, plus the startup line |
+| Printed on standard error | `install_subscriber`'s printing layer | `RUST_LOG`, in `target=level` form | `WARN` and above everywhere, plus the telemetry startup line and `INFO` from the application's crate (`with_default_service_name`) |
 | Printed by a subscriber of your own | You (`tracing_subscriber::fmt`, …) | Whatever you install, usually `EnvFilter` | Yours |
 
 ## What is exported
@@ -33,9 +33,9 @@ variables](./environment.md)). An event emitted inside a recorded span carries
 that span's trace and span ids, so a backend can show the log lines of one
 span: on the compose stack, Loki received `trace_id` and `span_id` on every
 line written inside a call (2026-10-28). Events from the exporter's own stack
-(`opentelemetry*`, `hyper`, `h2`, `tonic`, `tower`, `rustls` and the SDK's
-`otel::telemetry` module) are never exported, so an export failure cannot log
-a record whose export fails.
+(`opentelemetry*`, `hyper`, `h2`, `tonic`, `tower`, `rustls`,
+`a2a_protocol_telemetry`, and `a2a_protocol_server::otel::telemetry`) are never
+exported, so an export failure cannot log a record whose export fails.
 
 `TelemetryBuilder::with_log_level(level)` sets the least severe event
 exported (default `INFO`; `tracing::Level::DEBUG` exports debug events too).
@@ -52,8 +52,11 @@ an executor inherit it too.
 ## What is exported and what is printed
 
 `install_subscriber` installs the export layer and a printing layer on
-standard error. The printing layer shows warnings and errors from everywhere,
-plus the startup line (`info` for the SDK's own telemetry module). `RUST_LOG`
+standard error. With `RUST_LOG` unset, the printing layer shows warnings and
+errors from everywhere, the startup line (`info` for `a2a_protocol_telemetry`
+and `a2a_protocol_server::otel::telemetry`), and `INFO` lines from your
+application's own crate (derived from `with_default_service_name` with `-`
+replaced by `_`). `RUST_LOG`
 changes what it prints, in the `target=level` form (not the full `EnvFilter`
 syntax), and a value that is not understood is said, not ignored:
 
@@ -82,8 +85,9 @@ RUST_LOG=a2a_protocol_server=debug,a2a_protocol_client=debug cargo run
 Where you put the filter decides what it filters. Added to the registry as a
 layer of its own, it filters every layer, the export included — and
 `EnvFilter::from_default_env()` with `RUST_LOG` unset enables only `ERROR`,
-which would leave no `INFO` span to export. Attached to the printing layer
-alone, it filters only what is printed:
+which would leave no `INFO` span to export. Attached to the printing layer alone, it filters only what is printed (enable
+`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`, or use
+`a2a-protocol-telemetry = "0.17"` directly):
 
 ```rust,no_run
 use a2a_protocol_sdk::server::otel::Telemetry;
@@ -126,7 +130,7 @@ trace id, so linking a line to its trace needs the OTLP path below.
 `install_subscriber` prints `tracing`'s text by default. With
 `A2A_LOG_FORMAT=json`, or `TelemetryBuilder::with_console_format(ConsoleFormat::Json)`
 in code (which wins), it prints one JSON object per line on standard error, for
-a log shipper that parses JSON (audit C-06):
+a log shipper that parses JSON:
 
 ```json
 {"timestamp":"2026-11-05T10:12:03.418Z","level":"INFO","target":"deploy_agent","message":"handled","task":"t-1","trace_id":"0638744fb64c3d489f5a84e6f8a0c745","span_id":"9f5a84e6f8a0c745","trace_flags":"01"}
@@ -158,11 +162,12 @@ sources and links them both ways:
   a span in Tempo opens the log lines written inside its trace. The trace id
   is structured metadata in Loki, not part of the line, so a plain line filter
   (`|= "<trace id>"`) finds nothing; Grafana 13.2.4's link filters on the
-  metadata as well. Checked on 2026-11-04 (audit C-18): the span's *Links*
-  menu, *Logs for this trace*, opened Loki with
+  metadata as well. In Grafana 13.2+, the span's *Links*
+  menu, *Logs for this trace*, opens Loki with
   `{service_name="hello-agent"} | label_format log_line_contains_trace_id=… |
-  log_line_contains_trace_id="true" or trace_id="<trace id>"` and showed the
-  trace's line, while `|= "<trace id>"` alone returned none.
+  log_line_contains_trace_id="true" or trace_id="<trace id>"` and matches the
+  trace's structured metadata, whereas a plain line filter (`|= "<trace id>"`)
+  returns nothing.
 * **From a log line to its trace.** Loki's derived field `trace_id` points at
   Tempo, so a log line that carries a trace id opens its trace.
 

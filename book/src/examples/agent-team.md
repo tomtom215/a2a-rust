@@ -105,7 +105,7 @@ by hand:
 |---|---|
 | `[x]` | Every backing test ran and passed |
 | `[FAIL]` | At least one backing test ran and failed |
-| `[ ] NOT RUN` | The backing tests did not run (feature not compiled in) |
+| `[ ] NOT RUN —` | The backing tests did not run (feature not compiled in) |
 
 The table is checked in both directions: a claim with no test that ran, or a
 test that ran with no claim naming it, prints `CLAIM TABLE DRIFT` and exits
@@ -130,7 +130,10 @@ let builder = if name == "build_monitor" {
 # }
 ```
 
-The 100 tests are grouped by range:
+The 100 tests are grouped by range (test numbers are historical and sparse
+rather than contiguous `1..=100` — for example `59–60` are unused, while the
+coverage-gaps block also includes five v1.0 wire-format checks and Test 80
+for `OtelMetrics`):
 
 | Range | Category | What it covers |
 |-------|----------|---------------|
@@ -140,7 +143,7 @@ The 100 tests are grouped by range:
 | 31-40 | Stress | High concurrency, mixed transport, large payloads, event ordering |
 | 41-50 | Dogfood | Agent card correctness, push events, multiple artifacts, history |
 | 51-58 | Transport | WebSocket, gRPC, multi-tenancy |
-| 61-99 | Coverage gaps | Batch JSON-RPC, auth, dynamic cards, caching, backpressure, Axum, SQLite, signing |
+| 61-99 | Coverage gaps | Batch JSON-RPC, auth, dynamic cards, caching, backpressure, v1.0 wire format, OTel, Axum, SQLite, signing |
 
 For the full test matrix, see [Test Coverage Matrix](../deployment/dogfooding-tests.md).
 

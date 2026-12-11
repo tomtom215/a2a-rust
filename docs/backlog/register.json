@@ -347,7 +347,7 @@
    "docs/audits/0.16.0-release/findings.json",
    "ROADMAP.md",
    "docs/audits/2026-11-12-adversarial-review/findings.json",
-   "crates/a2a-protocol-server/src/otel/telemetry/counting.rs"
+   "crates/a2a-protocol-telemetry/src/counting.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -1203,7 +1203,7 @@
   "closed_by": {
    "commit": "6d746ddf",
    "test": {
-    "path": "crates/a2a-protocol-client/tests/token_provider_tls.rs",
+    "path": "crates/a2a-protocol-client/tests/transports_and_delegation/token_provider_tls.rs",
     "name": "client_credentials_present_a_client_certificate_when_given_one"
    }
   },
@@ -1364,7 +1364,7 @@
     "anchor": "| `--cacert <FILE>` |"
    },
    {
-    "path": "crates/a2a-protocol-client/tests/grpc_pem_config_tests.rs",
+    "path": "crates/a2a-protocol-client/tests/transports_and_delegation/grpc_pem_config_tests.rs",
     "anchor": "grpc::tls_config_from_pem"
    }
   ],
@@ -1471,7 +1471,7 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/exporters.rs",
+    "path": "crates/a2a-protocol-telemetry/src/exporters.rs",
     "anchor": "Target::rustls_config"
    },
    {
@@ -1552,7 +1552,7 @@
     "anchor": "trustworthy_url"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/prometheus.rs",
+    "path": "crates/a2a-protocol-telemetry/src/prometheus.rs",
     "anchor": "start"
    }
   ],
@@ -1768,11 +1768,11 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/config.rs",
+    "path": "crates/a2a-protocol-telemetry/src/config.rs",
     "anchor": "Notes"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/notice_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/notice_tests.rs",
     "anchor": "every_unusable_value_is_noted_with_what_was_used_instead"
    }
   ],
@@ -1784,7 +1784,7 @@
   "closed_by": {
    "commit": "4fd80d01",
    "test": {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/notice_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/notice_tests.rs",
     "name": "an_exporter_this_crate_lacks_is_noted_and_the_build_goes_on"
    }
   },
@@ -1892,7 +1892,7 @@
    "docs/audits/0.16.0-release/findings.json",
    "docs/audits/2026-11-01-triage/c.json",
    "ROADMAP.md",
-   "crates/a2a-protocol-server/src/otel/telemetry/config.rs"
+   "crates/a2a-protocol-telemetry/src/config.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -2147,7 +2147,7 @@
     "anchor": "TaskFollow::with_resume"
    },
    {
-    "path": "crates/a2a-protocol-client/tests/follow_task_resume.rs",
+    "path": "crates/a2a-protocol-client/tests/transports_and_delegation/follow_task_resume.rs",
     "anchor": "a_cut_subscription_is_reopened_and_the_follow_goes_on_to_the_end"
    }
   ],
@@ -2461,7 +2461,7 @@
     "anchor": "pg_advisory_xact_lock"
    },
    {
-    "path": "crates/a2a-protocol-server/tests/postgres_audit_append.rs",
+    "path": "crates/a2a-protocol-server/tests/postgres_suites/postgres_audit_append.rs",
     "anchor": "appenders_to_one_chain_are_serialised_and_to_different_chains_are_not"
    }
   ],
@@ -2764,7 +2764,7 @@
    },
    {
     "path": "crates/a2a-protocol-sdk/Cargo.toml",
-    "anchor": "default = [\"tls-rustls\", \"tracing\", \"otel\", \"otlp\", \"webhook\"]"
+    "anchor": "default = [\"tls-rustls\", \"tracing\", \"otel\", \"webhook\"]"
    }
   ],
   "sources": [
@@ -2873,7 +2873,7 @@
     "anchor": "timed_out"
    },
    {
-    "path": "crates/a2a-protocol-sdk/tests/grpc_blocking_send.rs",
+    "path": "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_blocking_send.rs",
     "anchor": "a_blocking_send_outlives_the_request_timeout"
    },
    {
@@ -2923,7 +2923,7 @@
   "closed_by": {
    "commit": "6d746ddf",
    "test": {
-    "path": "crates/a2a-protocol-sdk/tests/grpc_blocking_send.rs",
+    "path": "crates/a2a-protocol-sdk/tests/sdk_e2e/grpc_blocking_send.rs",
     "name": "a_blocking_send_outlives_the_request_timeout"
    }
   },
@@ -4064,7 +4064,7 @@
   "sources": [
    "docs/audits/0.16.0-release/findings.json",
    "ROADMAP.md",
-   "crates/a2a-protocol-client/tests/blocking_over_stream_e2e.rs"
+   "crates/a2a-protocol-client/tests/http_and_streams/blocking_over_stream_e2e.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -4892,7 +4892,7 @@
   "sources": [
    "ROADMAP.md",
    "docs/handoff.md",
-   "crates/a2a-protocol-server/tests/statement_count.rs"
+   "crates/a2a-protocol-server/tests/postgres_suites/statement_count.rs"
   ],
   "closed_by": null,
   "last_verified": {
@@ -6736,7 +6736,7 @@
     "anchor": "otlp = ["
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/mod.rs",
+    "path": "crates/a2a-protocol-telemetry/src/lib.rs",
     "anchor": "Telemetry"
    },
    {
@@ -6935,16 +6935,16 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/builder/resource.rs",
+    "path": "crates/a2a-protocol-telemetry/src/builder/resource.rs",
     "anchor": "TelemetryBuilder::sdk_resource"
    },
    {
-    "path": "crates/a2a-protocol-server/src/otel/telemetry/config_tests.rs",
+    "path": "crates/a2a-protocol-telemetry/src/config_tests.rs",
     "anchor": "OTEL_EXPORTER_OTLP_PROTOCOL"
    },
    {
     "path": "crates/a2a-protocol-server/Cargo.toml",
-    "anchor": "otel-prometheus = [\"otlp\", \"dep:opentelemetry-prometheus\", \"dep:prometheus\"]"
+    "anchor": "otel-prometheus = [\"otlp\", \"a2a-protocol-telemetry/prometheus\"]"
    },
    {
     "path": "crates/a2a-protocol-server/tests/telemetry_export/main.rs",
@@ -6988,7 +6988,7 @@
     "anchor": "JsonRpcDispatcher::dispatch"
    },
    {
-    "path": "crates/a2a-protocol-server/tests/rest_readiness.rs",
+    "path": "crates/a2a-protocol-server/tests/http_and_transports/rest_readiness.rs",
     "anchor": "ready_follows_the_store_and_health_does_not"
    }
   ],
@@ -7112,7 +7112,7 @@
     "anchor": "1b. a2a-go client -> Rust server, card with securityRequirements"
    },
    {
-    "path": "crates/a2a-protocol-client/tests/jsonrpc_stream_refusal_tests.rs",
+    "path": "crates/a2a-protocol-client/tests/http_and_streams/jsonrpc_stream_refusal_tests.rs",
     "anchor": "subscribe_refusal_from_this_server_is_an_immediate_protocol_error"
    }
   ],
@@ -7197,7 +7197,7 @@
     "anchor": "AgentExecutor::execute"
    },
    {
-    "path": "crates/a2a-protocol-client/tests/delegation_tests.rs",
+    "path": "crates/a2a-protocol-client/tests/transports_and_delegation/delegation_tests.rs",
     "anchor": "the_parent_cancelling_cancels_the_child"
    }
   ],
@@ -7346,7 +7346,7 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/tests/jsonrpc_header_refusal_ids.rs",
+    "path": "crates/a2a-protocol-server/tests/http_and_transports/jsonrpc_header_refusal_ids.rs",
     "anchor": "a_refused_request_is_answered_with_its_id"
    },
    {
@@ -7571,7 +7571,7 @@
     "anchor": "route_frame"
    },
    {
-    "path": "crates/a2a-protocol-client/tests/ws_transport_tests.rs",
+    "path": "crates/a2a-protocol-client/tests/transports_and_delegation/ws_transport_tests.rs",
     "anchor": "an_unread_stream_does_not_stall_a_unary_call_on_the_same_socket"
    }
   ],
@@ -7978,7 +7978,7 @@
     "anchor": "What a JSON binding accepts that the gRPC binding can also carry"
    },
    {
-    "path": "crates/a2a-protocol-server/tests/portable_content.rs",
+    "path": "crates/a2a-protocol-server/tests/stores_and_persistence/portable_content.rs",
     "anchor": "an_integer_protobuf_cannot_carry_exactly_is_refused_wherever_it_is"
    },
    {
@@ -8023,7 +8023,7 @@
     "anchor": "a_task_needs_id_and_status_but_not_context_id"
    },
    {
-    "path": "crates/a2a-protocol-server/tests/portable_content.rs",
+    "path": "crates/a2a-protocol-server/tests/stores_and_persistence/portable_content.rs",
     "anchor": "an_integer_protobuf_cannot_carry_exactly_is_refused_wherever_it_is"
    }
   ],
@@ -8239,7 +8239,7 @@
     "anchor": "prelude"
    },
    {
-    "path": "crates/a2a-protocol-sdk/tests/reexport_tests.rs",
+    "path": "crates/a2a-protocol-sdk/tests/sdk_e2e/reexport_tests.rs",
     "anchor": "prelude_includes_server_types"
    }
   ],
@@ -10335,7 +10335,7 @@
   ],
   "closed_by": {
    "test": {
-    "path": "crates/a2a-protocol-client/tests/resume_cursor_e2e.rs",
+    "path": "crates/a2a-protocol-client/tests/http_and_streams/resume_cursor_e2e.rs",
     "name": "a_resume_from_the_cursor_an_error_left_replays_the_event"
    }
   },
@@ -10437,11 +10437,11 @@
     "anchor": "a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe"
    },
    {
-    "path": "crates/a2a-protocol-server/tests/idempotency_fingerprint.rs",
+    "path": "crates/a2a-protocol-server/tests/postgres_suites/idempotency_fingerprint.rs",
     "anchor": "async fn sqlite_keys_are_bound_to_the_request("
    },
    {
-    "path": "crates/a2a-protocol-server/tests/idempotency_fingerprint.rs",
+    "path": "crates/a2a-protocol-server/tests/postgres_suites/idempotency_fingerprint.rs",
     "anchor": "async fn postgres_keys_of_an_earlier_release_answer_by_message_identity("
    },
    {
@@ -10601,7 +10601,7 @@
   "blocks": [],
   "evidence": [
    {
-    "path": "crates/a2a-protocol-server/tests/jsonrpc_edge_tests.rs",
+    "path": "crates/a2a-protocol-server/tests/http_and_transports/jsonrpc_edge_tests.rs",
     "anchor": "jsonrpc_options_returns_204"
    }
   ],

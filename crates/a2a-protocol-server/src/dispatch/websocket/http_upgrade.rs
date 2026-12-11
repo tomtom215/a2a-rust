@@ -113,14 +113,15 @@ impl WebSocketUpgrades {
     pub(crate) async fn upgrade<B: Send>(&self, mut req: hyper::Request<B>) -> Response {
         let inner = &self.inner;
         let head = head_of(&req);
-        let accept = match self.handshake(&head) {
-            Ok(accept) => accept,
+        let (accept, protocol_version) = match self.handshake(&head) {
+            Ok(pair) => pair,
             Err(refused) => return *refused,
         };
         let Ok(permit) = Arc::clone(&inner.limiter).try_acquire_owned() else {
             return plain(503, "this server's WebSocket connection limit is reached");
         };
         let mut headers = super::extract_upgrade_headers(&head);
+        crate::dispatch::record_protocol_version(&mut headers, protocol_version);
         crate::dispatch::record_peer_addr(
             &mut headers,
             req.extensions().get::<crate::PeerAddr>().map(|p| p.0),
@@ -162,7 +163,10 @@ impl WebSocketUpgrades {
     /// The checks before anything is admitted or held: not shutting down,
     /// a WebSocket version 13 handshake (RFC 6455 §4.2.1), the origin and
     /// the `A2A-Version`. The `Sec-WebSocket-Accept` value, or the refusal.
-    fn handshake(&self, head: &hyper::Request<()>) -> Result<String, Box<Response>> {
+    fn handshake(
+        &self,
+        head: &hyper::Request<()>,
+    ) -> Result<(String, a2a_protocol_types::ProtocolVersion), Box<Response>> {
         let ws = &self.inner.dispatcher;
         if self.inner.connections.closing.is_cancelled() {
             return Err(Box::new(plain(503, "the server is shutting down")));
@@ -187,9 +191,13 @@ impl WebSocketUpgrades {
                 .check(head)
                 .map_err(|r| Box::new(from_handshake(r)))?;
         }
-        super::check_a2a_version(head, ws.require_version_header)
-            .map_err(|r| Box::new(from_handshake(r)))?;
-        Ok(tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes()))
+        let version =
+            super::check_a2a_version(head, ws.require_version_header, &ws.supported_versions)
+                .map_err(|r| Box::new(from_handshake(r)))?;
+        Ok((
+            tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes()),
+            version,
+        ))
     }
 }
 

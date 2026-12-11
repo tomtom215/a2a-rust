@@ -32,14 +32,14 @@ defaults to `qwen3.5:0.8b`, a local model.
 ```bash
 # Hosted provider:
 export OPENAI_API_KEY=sk-...
-GENAI_MODEL=gpt-4o-mini cargo run -p genai-a2a-agent
+GENAI_MODEL=gpt-4o-mini cargo run --manifest-path examples/genai-agent/Cargo.toml
 
 # Fully local, no API key — verified with llama.cpp's llama-server:
 curl -L -o model.gguf \
   'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf'
 llama-server -m model.gguf --port 11434 --alias qwen3.5:0.8b \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
-GENAI_MODEL=qwen3.5:0.8b cargo run -p genai-a2a-agent
+GENAI_MODEL=qwen3.5:0.8b cargo run --manifest-path examples/genai-agent/Cargo.toml
 ```
 
 ### vLLM
@@ -59,7 +59,7 @@ string llama.cpp's `--alias` uses means the same env var works against either
 server, which is the point of both being OpenAI-compatible.
 
 (Ollama works too: `ollama pull qwen3.5:0.8b`, then
-`GENAI_MODEL=qwen3.5:0.8b cargo run -p genai-a2a-agent`.)
+`GENAI_MODEL=qwen3.5:0.8b cargo run --manifest-path examples/genai-agent/Cargo.toml`.)
 
 ### Two modes
 

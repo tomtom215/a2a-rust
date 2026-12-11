@@ -12,9 +12,9 @@
 
 use std::sync::Mutex;
 
+use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
 use a2a_protocol_server::SteeringConfig;
 use a2a_protocol_server::handler::HandlerLimits;
-use a2a_protocol_types::steering::{self, Delivery, Receipt};
 
 use super::*;
 

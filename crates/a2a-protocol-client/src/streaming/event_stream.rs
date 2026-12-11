@@ -611,92 +611,135 @@ impl EventStream {
         self.at_final_event = ends_stream(event);
     }
 
-    fn decode_frame(&mut self, data: &str) -> ClientResult<Option<StreamResponse>> {
-        if self.jsonrpc_envelope {
-            // JSON-RPC binding: each `data:` field is a JsonRpcResponse envelope.
-            let envelope: JsonRpcResponse<StreamResponse> = match serde_json::from_str(data) {
-                Ok(envelope) => envelope,
-                Err(e) => return self.undecoded_envelope(data, e),
-            };
-
-            match envelope {
-                JsonRpcResponse::Success(ok) => {
-                    if self
-                        .expected_id
-                        .as_ref()
-                        .is_some_and(|expected| ok.id.as_ref() != Some(expected))
-                    {
-                        // Taken, so the stream warns once.
-                        let _expected = self.expected_id.take();
-                        trace_warn!(
-                            expected = ?_expected,
-                            got = ?ok.id,
-                            "JSON-RPC stream frame id mismatch: the frame does not echo \
-                             the request id (spec §9.4.2); delivered, since the HTTP \
-                             response binds it to this request"
-                        );
-                    }
-                    self.record(&ok.result);
-                    if is_terminal(&ok.result) {
-                        self.phase = Phase::Finished;
-                    }
-                    Ok(Some(ok.result))
-                }
-                JsonRpcResponse::Error(err) => {
-                    self.phase = Phase::Finished;
-                    Err(crate::transport::jsonrpc_client_error(
-                        err.error.code,
-                        err.error.message,
-                        err.error.data,
-                    ))
-                }
-            }
-        } else {
-            // REST binding: each `data:` field is a bare StreamResponse
-            // (per A2A spec Section 11.7) — or an error the server reports
-            // mid-stream, which is tried only once the frame has failed to
-            // parse as an event, so the common path pays nothing for it.
-            let event: StreamResponse = match serde_json::from_str(data) {
-                Ok(event) => event,
-                Err(e) => {
-                    if let Some(a2a) =
-                        crate::transport::rest::error_frame::decode_stream_error_frame(data)
-                    {
-                        self.phase = Phase::Finished;
-                        return Err(ClientError::Protocol(a2a));
-                    }
-                    return match serde_json::from_str::<serde_json::Value>(data) {
-                        Ok(value) => self.undecoded(&value, e),
-                        Err(_) => Err(ClientError::Serialization(e)),
-                    };
-                }
-            };
-            self.record(&event);
-            if is_terminal(&event) {
-                self.phase = Phase::Finished;
-            }
-            Ok(Some(event))
+    fn warn_unexpected_id(&mut self, got: Option<&serde_json::Value>) {
+        if self
+            .expected_id
+            .as_ref()
+            .is_some_and(|expected| got != Some(expected))
+        {
+            // Taken, so the stream warns once.
+            let _expected = self.expected_id.take();
+            trace_warn!(
+                expected = ?_expected,
+                got = ?got,
+                "JSON-RPC stream frame id mismatch: the frame does not echo \
+                 the request id (spec §9.4.2); delivered, since the HTTP \
+                 response binds it to this request"
+            );
         }
     }
 
-    /// A JSON-RPC frame that did not decode: its `result`, decoded alone so
-    /// that its own error is read (the envelope's hides it), is judged as
-    /// [`undecoded`](Self::undecoded) judges a bare event.
+    fn decode_frame(
+        &mut self,
+        data: &str,
+        event_type: Option<&str>,
+    ) -> ClientResult<Option<StreamResponse>> {
+        let is_error_event = event_type.is_some_and(|t| t.eq_ignore_ascii_case("error"));
+        if self.jsonrpc_envelope {
+            self.decode_jsonrpc_frame(data, is_error_event)
+        } else {
+            self.decode_rest_frame(data, is_error_event)
+        }
+    }
+
+    fn decode_jsonrpc_frame(
+        &mut self,
+        data: &str,
+        is_error_event: bool,
+    ) -> ClientResult<Option<StreamResponse>> {
+        // JSON-RPC binding: each `data:` field is a JsonRpcResponse envelope.
+        let envelope: JsonRpcResponse<StreamResponse> = match serde_json::from_str(data) {
+            Ok(envelope) => envelope,
+            Err(e) => return self.undecoded_envelope(data, e, is_error_event),
+        };
+
+        match envelope {
+            JsonRpcResponse::Success(ok) => {
+                self.warn_unexpected_id(ok.id.as_ref());
+                self.record(&ok.result);
+                if is_terminal(&ok.result) {
+                    self.phase = Phase::Finished;
+                }
+                Ok(Some(ok.result))
+            }
+            JsonRpcResponse::Error(err) => {
+                self.phase = Phase::Finished;
+                Err(crate::transport::jsonrpc_client_error(
+                    err.error.code,
+                    err.error.message,
+                    err.error.data,
+                ))
+            }
+        }
+    }
+
+    fn decode_rest_frame(
+        &mut self,
+        data: &str,
+        is_error_event: bool,
+    ) -> ClientResult<Option<StreamResponse>> {
+        // REST binding: each `data:` field is a bare StreamResponse
+        // (per A2A spec Section 11.7) — or an error the server reports
+        // mid-stream, which is tried only once the frame has failed to
+        // parse as an event, so the common path pays nothing for it.
+        let event: StreamResponse = match serde_json::from_str(data) {
+            Ok(event) => event,
+            Err(e) => {
+                if let Some(a2a) =
+                    crate::transport::rest::error_frame::decode_stream_error_frame(data)
+                {
+                    self.phase = Phase::Finished;
+                    return Err(ClientError::Protocol(a2a));
+                }
+                if is_error_event {
+                    return Err(ClientError::Serialization(e));
+                }
+                return match serde_json::from_str::<serde_json::Value>(data) {
+                    Ok(value) => self.undecoded(&value, e),
+                    Err(_) => Err(ClientError::Serialization(e)),
+                };
+            }
+        };
+        self.record(&event);
+        if is_terminal(&event) {
+            self.phase = Phase::Finished;
+        }
+        Ok(Some(event))
+    }
+
+    /// A JSON-RPC frame that did not decode: validates the outer JSON-RPC 2.0
+    /// envelope first so malformed envelopes (wrong `"jsonrpc"`, missing `"id"`,
+    /// or both `"result"` and `"error"`) are never silently skipped, then
+    /// judges `result` as [`undecoded`](Self::undecoded) judges a bare event.
     fn undecoded_envelope(
         &mut self,
         data: &str,
         e: serde_json::Error,
+        is_error_event: bool,
     ) -> ClientResult<Option<StreamResponse>> {
-        let Some(result) = serde_json::from_str::<serde_json::Value>(data)
-            .ok()
-            .and_then(|mut v| v.get_mut("result").map(serde_json::Value::take))
-        else {
+        let Ok(envelope) = serde_json::from_str::<JsonRpcResponse<serde_json::Value>>(data) else {
             return Err(ClientError::Serialization(e));
         };
-        match serde_json::from_value::<StreamResponse>(result.clone()) {
-            // The result decodes: what failed was the envelope.
-            Ok(_) => Err(ClientError::Serialization(e)),
-            Err(inner) => self.undecoded(&result, inner),
+        match envelope {
+            JsonRpcResponse::Error(err) => {
+                self.phase = Phase::Finished;
+                Err(crate::transport::jsonrpc_client_error(
+                    err.error.code,
+                    err.error.message,
+                    err.error.data,
+                ))
+            }
+            JsonRpcResponse::Success(ok) => {
+                if is_error_event {
+                    return Err(ClientError::Serialization(e));
+                }
+                self.warn_unexpected_id(ok.id.as_ref());
+                match serde_json::from_value::<StreamResponse>(ok.result.clone()) {
+                    // The result decodes: what failed was the outer parse.
+                    Ok(_) => Err(ClientError::Serialization(e)),
+                    Err(inner) => self.undecoded(&ok.result, inner),
+                }
+            }
         }
     }
 

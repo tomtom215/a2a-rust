@@ -207,7 +207,10 @@ pub(super) fn parked_sql(table: &str, claim_scope: &str) -> String {
                 AND t.updated_at < now() - $2::interval \
                 AND NOT EXISTS (SELECT 1 FROM a2a_task_claims c \
                                  WHERE c.scope = {claim_scope} AND c.task_id = t.id \
-                                   AND c.expires_at > now()) \
+                                   AND CASE WHEN c.heartbeat_managed THEN EXISTS ( \
+                                       SELECT 1 FROM a2a_replica_heartbeats h \
+                                        WHERE h.owner = c.owner AND h.expires_at > now()) \
+                                     ELSE c.expires_at > now() END) \
               LIMIT $3 \
                 FOR UPDATE OF t SKIP LOCKED \
          )"

@@ -332,7 +332,9 @@ impl HttpPushSender {
     /// Use this to trust an internal/private CA for webhook endpoints, or to
     /// present a client certificate for mutual TLS. Uses the default per-request
     /// timeout and retry policy (chain [`with_retry_policy`](Self::with_retry_policy)
-    /// to change them). `http://` targets are still delivered in plaintext.
+    /// to change them). Defaults to `https_only = true` (fail-closed) so
+    /// plaintext `http://` targets are refused unless opted in via
+    /// [`allow_http`](Self::allow_http).
     ///
     /// Requires the `tls-rustls` feature.
     #[cfg(feature = "tls-rustls")]
@@ -348,7 +350,7 @@ impl HttpPushSender {
             dns_timeout: DEFAULT_DNS_LOOKUP_TIMEOUT,
             allow_private_urls: false,
             allowed_hosts: None,
-            https_only: false,
+            https_only: true,
             proxy_resolved_names: false,
         }
     }
@@ -415,6 +417,15 @@ impl HttpPushSender {
     #[must_use]
     pub const fn https_only(mut self) -> Self {
         self.https_only = true;
+        self
+    }
+
+    /// Explicitly opts in to delivering plaintext `http://` webhooks (reversing
+    /// [`https_only`](Self::https_only) or [`with_tls_config`](Self::with_tls_config)'s
+    /// default).
+    #[must_use]
+    pub const fn allow_http(mut self) -> Self {
+        self.https_only = false;
         self
     }
 

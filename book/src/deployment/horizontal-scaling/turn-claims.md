@@ -30,17 +30,23 @@ tasks, and the handler takes a row in it for each turn:
    wait for a parked turn has. If it is still held then, the send is refused
    exactly as on the replica running the task: `UnsupportedOperation`, "task …
    is already being processed". A send takes its idempotency key only once it
-   holds the turn, so a send that waits holds none, at any moment of the wait:
-   a retry of it that reaches a third replica meanwhile is not answered
+   holds the turn, using fenced `Pending -> Committed` claims with a
+   `pending_until` lease expiry (Migration 11; configurable via
+   `with_idempotency_pending_lease`). A send that waits holds no key at any
+   moment of the wait, and an uncommitted claim left behind by a mid-request
+   crash expires so a retry can reclaim it rather than blocking forever:
+   a retry of a waiting send that reaches a third replica meanwhile is not answered
    "accepted" for a send that is then refused. The retry waits its own turn,
    and the first of the two to hold the turn takes the key and runs; the other
    reads the key before each attempt and is answered with the first one's
    task. A retry of a send that is *running* is answered at once: it finds the
    task claimed, reads who holds the key (a read that takes nothing, on every
    bundled store) and replays.
-   The wait is not under the lock that serialises the sends of one context on
-   this replica, so a send to another task of the same context goes on
-   meanwhile.
+   The wait runs outside the per-context lock that serialises sends of one
+   context on this replica (backed by 256-stripe, tenant-scoped
+   `ShardedKeyLocks` capped at `HandlerLimits::max_context_locks`, 10,000 by
+   default, returning `503 Overloaded` when saturated), so sends to other tasks
+   or contexts proceed concurrently.
 3. **A continuation reads the task again** once it holds the claim, and starts
    from that read, so it keeps everything the last turn stored, wherever that
    turn ran.
@@ -59,13 +65,20 @@ tasks, and the handler takes a row in it for each turn:
    against the claim as it stood when the statement began, passed, and landed
    over the new turn's write (reproduced with two `psql` sessions). Renewals
    and cancel marks change no key column and never wait on the lock.
-6. **A replica renews the claims it holds** every second, in one statement
-   naming each one, while it holds any. A claim it no longer tracks (a release
-   the database did not answer, a request dropped while its claim was being
-   written) is not renewed and expires. A replica that dies stops renewing;
-   after the time to live (15 s by default) the next send for one of its tasks
-   takes the claim over and continues the task, which is still `Working` in
-   the store. That is the longest a task waits after its replica dies.
+6. **A replica renews its claims via amortized replica heartbeats (PostgreSQL)
+   or direct row renewal (SQLite).** On PostgreSQL (Migration 13), renewals are
+   **O(R)** in the number of replicas rather than O(N) in active tasks: once
+   per renewal tick each replica upserts one row in `a2a_replica_heartbeats`,
+   promotes newly acquired claims once (`heartbeat_managed = TRUE`), and
+   performs zero locks and zero updates on `a2a_task_claims` in steady state.
+   (On SQLite, a replica renews the claim rows it holds directly in one
+   statement every renewal interval.) A claim a replica no longer tracks (a
+   release the database did not answer, a request dropped while its claim was
+   being written) is demoted or stops renewing and expires. A replica that dies
+   stops refreshing its heartbeat; after the time to live (15 s by default) the
+   next send for one of its tasks takes the claim over and continues the task,
+   which is still `Working` in the store. That is the longest a task waits
+   after its replica dies.
 7. **A replica that shuts down releases its claims** (`shutdown`,
    `shutdown_with_timeout`), so a rolling restart does not hold its tasks for
    the time to live. An executor still running then has its next write
@@ -162,7 +175,15 @@ Three things go with it. Renewals use a pool of their own (two connections), so
 traffic cannot starve them. A replica's own reaper skips the tasks it holds, so
 after a database outage it does not end a turn it is still running. And the
 reaper starts when the handler is built, not at its first request, so an idle
-survivor of a dead peer still ends the peer's orphans.
+survivor of a dead peer still ends the peer's orphans. On PostgreSQL, the
+reaper claims abandoned tasks atomically in parallel batches with
+`FOR UPDATE OF t SKIP LOCKED` (`BATCH = 256`, `CONCURRENCY = 32`), draining
+full batches back-to-back (up to `MAX_DRAIN_BATCHES = 64` per tick) so a dead
+replica holding thousands of tasks recovers in seconds rather than waiting a
+full claim TTL between batches; it filters handed-off tasks via the indexed
+generated column `hand_off_until` (`idx_tasks_hand_off` /
+`idx_tenant_tasks_hand_off`) without reading or decompressing TOASTed
+`tasks.data` JSONB.
 
 Verified in process, with a claim store whose renewals can be made to fail
 (`tests/claim_lapse.rs`: a cut ends the turn transient, a 0.9 s blip stops
@@ -185,7 +206,7 @@ log, the webhooks, the audit record. The state can reach the store without the
 owner. A `CancelTask` that lands on a replica not running the turn stores
 `canceled` and leaves the ending to the owner's own event processor; an owner
 killed in between left a task that `GetTask` reported `canceled` while its log
-stopped short and its webhooks never heard (hostile campaign W2-hostile-3).
+stopped short and its webhooks never heard.
 
 Every look of the reaper now also takes over such a claim, once it has been
 expired for longer than the claim's time to live, and reads the log's last
@@ -202,8 +223,11 @@ finished tasks among them, 0.45 ms and 121 buffers, the planner reading the task
 table's state index and probing the claims by key; with 1,000,000 retained
 finished tasks, 20,000 live claims and 20 stale ones, 3.7 ms and 288 buffers,
 the planner reading the claims and probing the tasks by key. The cost follows the
-smaller side, not the retained tasks, and the claims table gets no new index (an
-index on `expires_at` would be written by every renewal, the hottest statement).
+smaller side, not the retained tasks. Migration 13 also adds
+`idx_a2a_task_claims_expires` on `a2a_task_claims(expires_at)` to accelerate
+expired-claim and ended-unreleased sweeps without renewal write amplification,
+because steady-state renewals update `a2a_replica_heartbeats` rather than
+rewriting `a2a_task_claims`.
 
 Run live (`scripts/live/finish_live.py`, two replicas on one PostgreSQL database,
 the default 15 s claim time to live): a task held on replica A, `CancelTask` sent
@@ -240,14 +264,13 @@ event through its own queue before anyone can take over. The reaper, the close-o
 of a finished task and a continuation already number from the later of the log's
 end and the stored position.
 
-It is accepted and documented, not fixed (audit F13, the maintainer's position
-2026-11-03): closing it means the claim carrying the owner's broadcast
-high-water mark in a schema change to two stores, or a takeover that jumps the
-numbering and shows every client a hole after every takeover, and neither is
-worth that for a window that needs a kill during a stall. It was read from the
-code, not reproduced by a test. A client whose stream ends without a terminal
-event should read the task with `GetTask` before it trusts a resumed stream, and
-resubscribe from the state that returns.
+This window is an accepted engineering trade-off: closing it would require
+storing the owner's broadcast high-water mark in every claim across both SQL
+stores, or having every takeover jump sequence numbering and expose synthetic
+gaps to clients after every failover — neither is justified for a window that
+requires a hard kill during an active persistence backlog. A client whose
+stream ends without a terminal event should read the task with `GetTask` before
+trusting a resumed stream, and resubscribe from the state that returns.
 
 ## Steering a task that runs elsewhere
 

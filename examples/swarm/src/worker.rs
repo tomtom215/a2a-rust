@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::failure::FailureClass;
 use a2a_protocol_server::{AgentExecutor, EventEmitter, EventQueueWriter, RequestContext};
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::{A2aResult, Part, TaskState};
 
 use crate::llm::Llm;

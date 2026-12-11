@@ -121,6 +121,12 @@ impl TaskStore for Dies {
     fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
         self.inner.release_idempotency_key(key)
     }
+    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
+        self.inner.release_idempotency_key_for(key, task_id)
+    }
+    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
+        self.inner.commit_idempotency_key(key, task_id)
+    }
     fn claim_idempotency_key_for<'a>(
         &'a self,
         key: &'a str,

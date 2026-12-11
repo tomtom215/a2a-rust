@@ -111,7 +111,7 @@ async fn in_memory_isolation_inner() -> Result<String, String> {
 // ── 2 and 3. PostgreSQL: shared ─────────────────────────────────────────────
 
 const STORE_LABEL: &str =
-    "PostgreSQL shared store: B reads A's task; B's subscriber sees the end only";
+    "PostgreSQL shared store: B reads A's task and replays A's frames via the shared event log";
 const LIMIT_LABEL: &str = "PostgreSQL shared rate-limit counter: one limit across two replicas";
 
 #[cfg(feature = "postgres")]
@@ -277,8 +277,8 @@ mod postgres {
 
         Ok(format!(
             "task {task_id}: GetTask on B -> {:?}, {parts} artifact part(s), identical to A's; \
-             A's stream carried {a_artifacts} artifact frame(s), B's subscription saw {b_artifacts} \
-             and ended with Completed — the store is shared, the event queues are not",
+             A's stream carried {a_artifacts} artifact frame(s), B's subscription replayed \
+             {b_artifacts} via the shared event log and ended with Completed",
             on_b.status.state
         ))
     }

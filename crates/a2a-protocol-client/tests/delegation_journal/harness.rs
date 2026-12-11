@@ -11,15 +11,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use a2a_protocol_client::delegation::Delegation;
 use a2a_protocol_client::{A2aClient, ClientBuilder};
+use a2a_protocol_extensions::delegation_journal::{
+    DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
+};
+use a2a_protocol_extensions::idempotency;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
 use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
 use a2a_protocol_server::{Dispatcher, EventEmitter, agent_executor};
-use a2a_protocol_types::delegation_journal::{
-    DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
-};
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::idempotency;
 use a2a_protocol_types::{Message, MessageSendParams, Part, TaskState};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;

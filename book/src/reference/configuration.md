@@ -35,7 +35,24 @@ Reference of the configuration options across a2a-rust crates; the builder and e
 | `allow_unauthenticated_extended_card()` | — | Off | Serve `GetExtendedAgentCard` with no authenticating interceptor (§13.3); by default it is refused |
 | `authenticated_upstream()` | — | Off | Accept a card whose `securityRequirements` ask for a credential although no interceptor here authenticates (a gateway does) |
 | `with_additional_metrics` | `impl Metrics` | — | Also report to this observer, keeping the default |
-| `refuse_private_file_urls()` | — | Off | Refuse file-part URLs into private, loopback or link-local networks |
+| `refuse_private_file_urls()` | — | **On** (`true`) | Refuse file-part URLs into private, loopback, or link-local networks (fail-closed per spec §14) |
+| `allow_private_file_urls()` | — | Off | Opt-out of the private-URL guard for trusted private networks where agents legitimately fetch internal file URLs |
+| `with_profile` | `Profile` | None | Apply composable deployment profiles (`Production`, `DurableProduction`, `MultiTenant`, `Auditable`, `RegulatedData`, `LocalDevelopment`) that enforce startup invariants |
+| `with_steering` | `SteeringConfig` | None (off) | Enable in-flight task steering (ADR 0036); default inbox capacity 16 messages, max message size 64 KiB |
+| `with_audit` | `Arc<AuditLog>` | None | Record calls, runs, task events, and cancels in a tamper-evident hash chain per tenant (`audit` feature; ADR 0015) |
+| `with_approval_gate` | `ApprovalGate` | None | Validate authenticated approver decisions and optional quorum before passing to the executor |
+| `with_halt_store` | `impl HaltStore` | None | Persist and propagate `RequestHandler::halt` across replicas (ADR 0019) |
+| `with_halt_poll_interval` | `Duration` | 1s | How often a handler polls its `HaltStore` (`DEFAULT_HALT_POLL_INTERVAL`; zero is refused) |
+| `with_lease_store` | `impl LeaseStore` | None | Track and expire delegated task and hierarchical group leases across replicas (ADR 0020) |
+| `with_max_lease_ttl` | `Duration` | 1 hour | Upper bound on a client-requested lease TTL (`DEFAULT_MAX_LEASE_TTL`) |
+| `with_turn_claims` / `without_turn_claims()` | `impl TurnClaimStore` | From store | Fence concurrent multi-replica execution of one task; SQL stores supply claims automatically unless `without_turn_claims()` opts out |
+| `with_turn_claim_timing` | `(Duration, Duration)` | 15s TTL / 1s renewal | Turn claim lifetime (`DEFAULT_TURN_CLAIM_TTL`) and renewal cadence (`DEFAULT_TURN_CLAIM_RENEWAL`) |
+| `with_replica_name` | `impl Into<String>` | `HOSTNAME` (or `"replica"`) | Replica label recorded in turn claims (PID + random suffix appended for uniqueness) |
+| `with_push_outbox` | `Arc<dyn PushOutbox>` | None | Durable at-least-once push notification outbox (`InMemoryPushOutbox`, `SqlitePushOutbox`, `PostgresPushOutbox`; ADR 0037) |
+| `with_content_signer` | `ContentSigner` | None | Sign served artifacts, status messages, and direct replies (`signing` feature; ADR 0027) |
+| `with_content_keys` / `require_signed_content()` | `Jwks` | None / Off | Verify inbound provenance signatures (`signing` feature); `require_signed_content()` refuses unsigned messages too |
+| `with_inbound_trace_policy` | `InboundTracePolicy` | `Continue` | Handling of untrusted inbound `traceparent` (`Continue`, `Restart`, or `Drop`; W3C Trace Context §7.2) |
+| `expose_internal_errors()` | — | Off | Send raw internal error messages to callers (by default internal errors are redacted with a log reference) |
 
 ### HandlerLimits
 
@@ -58,14 +75,14 @@ Reference of the configuration options across a2a-rust crates; the builder and e
 | `push_outbox_backoff_max` | `Duration` | 1 hour | With `with_push_outbox`: the longest wait between two attempts of one delivery; the wait doubles from 1 s up to this, less up to a fifth of jitter |
 | `executor_drain_timeout` | `Duration` | 5s | Bound on the blocking path's wait for the queue to close after the executor finished; also how long a continuation waits for a parked (`input-required`/`auth-required`) turn to finish: its executor to return and its events to be stored |
 | `max_artifacts_per_task` | `usize` | 1,000 | Maximum artifacts per task (prevents O(n²) serialization) |
-| `max_context_locks` | `usize` | 10,000 | Max per-context locks before cleanup |
+| `max_context_locks` | `usize` | 10,000 | Maximum concurrently active per-key locks (striped across tenant-scoped shards and reclaimed on drop; new keys at the cap fail closed with 503 Overloaded). Also bounds per-tenant concurrency semaphore sweeping |
 | `max_push_configs_per_task` | `usize` | 100 | Maximum push configs per task (uniform across store backends) |
 | `max_parts_per_artifact` | `usize` | 10,000 | Maximum parts a single artifact may accumulate |
 | `max_total_push_configs` | `usize` | 100,000 | Global push-config ceiling across all tasks |
 | `subscribe_reattach_interval` | `Duration` | 250ms | The first wait of a `SubscribeToTask` stream between turns before it checks the store: for the task finishing, the next turn's queue, or events logged meanwhile, which it replays. It doubles while nothing changes, up to the next row, and starts over at any change |
-| `subscribe_reattach_max_interval` | `Duration` | 4s | The longest wait between two checks of an idle `SubscribeToTask` stream (audit E-F25); below the interval, no back-off. The first frame after a long quiet can be this late, unless the store wakes the stream (`with_log_notifications`, PostgreSQL only: the interval is then the least between two checks, and this ceiling the fallback if a notification is lost). `subscribe_max_idle`, when set, is still met at its own time |
+| `subscribe_reattach_max_interval` | `Duration` | 4s | The longest wait between two checks of an idle `SubscribeToTask` stream; below the interval, no back-off. The first frame after a long quiet can be this late, unless the store wakes the stream (`with_log_notifications`, PostgreSQL only: the interval is then the least between two checks, and this ceiling the fallback if a notification is lost). `subscribe_max_idle`, when set, is still met at its own time |
 | `subscribe_max_idle` | `Option<Duration>` | none | If set, how long a `SubscribeToTask` stream waits on a parked task before ending without a terminal state; the client resubscribes. Unset, the stream ends at the terminal state or when the client goes (§3.1.6) |
-| `max_subscribers_per_task` | `usize` | 256 | The most `SubscribeToTask` streams open on one task; one more is refused before any work as overloaded, with a retry delay on every binding (audit H5, ADR 0044) |
+| `max_subscribers_per_task` | `usize` | 256 | The most `SubscribeToTask` streams open on one task; one more is refused before any work as overloaded, with a retry delay on every binding (ADR 0044) |
 | `max_subscribers` | `usize` | 10,000 | The most `SubscribeToTask` streams open on the handler, over all tasks, refused the same way; nothing else bounds them unless the server's `max_connections` is set |
 | `hand_off_window` | `Duration` | 600s | How long the reaper leaves a turn a graceful shutdown handed back to its caller (an executor with `resumes_after_hand_off`, on a store with turn claims) before it ends the task failed, class transient; the caller continues the task inside it (ADR 0054) |
 | `subscribe_replay_limit` | `usize` | 1,000 | Maximum logged events one read of the event log returns, for a lag's catch-up, a missed turn or a `Last-Event-ID` resumption. The offset is client-supplied, so the cap bounds each read; a longer replay is read a page at a time |
@@ -137,6 +154,7 @@ Shared configuration for JSON-RPC, REST, and Axum dispatchers. Pass to
 | `require_version_header` | `bool` | true | Reject a data-plane request with no `A2A-Version` header as `VersionNotSupported` (spec §3.6.2: absent means 0.3) |
 | `agent_card_max_age` | `u32` | 3600 | `Cache-Control: max-age`, in seconds, for the public agent card; set it to how often the card changes (spec §8.6.1) |
 | `base_path` | `Option<String>` | none | `with_base_path("/agents/billing")`: a path prefix a reverse proxy keeps, taken off a request's path before routing (the card is then under the prefix, a tenant segment after it); a request outside it is routed as before |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
 
 ### GrpcConfig
 
@@ -148,6 +166,7 @@ Configuration for the gRPC dispatcher (requires `grpc` feature).
 | `concurrency_limit` | `usize` | 256 | Max concurrent gRPC requests per connection |
 | `stream_channel_capacity` | `usize` | 64 | Bounded channel for streaming responses |
 | `require_version_header` | `bool` | true | Reject a call with no `a2a-version` metadata as `VersionNotSupported` |
+| `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this gRPC dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
 
 ### PushRetryPolicy
 
@@ -169,6 +188,7 @@ Configurable retry policy for `HttpPushSender`. Pass via
 | `trusted_proxies` | `Vec<TrustedProxy>` | `[]` | Address ranges the proxies connect from; when set, XFF is believed only from a peer in one (no effect while `trusted_proxy_hops` is 0). `RateLimitInterceptor::new` logs a warning when hops are set and this is empty |
 | `forwarded_header` | `ForwardedHeader` | `XForwardedFor` | The header the proxies write the client address into: `X-Forwarded-For` or RFC 7239 `Forwarded` (its `for=` parameter); only that one is read |
 | `max_buckets` | `usize` | 10,000 | Bound on tracked caller buckets. When full of live buckets, callers without one share a single `overflow` bucket holding one caller's limit (`RateLimitInterceptor::overflowed()` counts its requests); they used to be refused outright, which locked every new caller out while `max_buckets` callers stayed active |
+| `failure_mode` | `RateLimitFailureMode` | `FallbackLocal` | Behaviour when a shared `RateLimitCounter` returns an error: `FallbackLocal` degrades to process-local counting; `FailClosed` (`with_failure_mode` / `fail_closed`) refuses traffic with `429` / `RESOURCE_EXHAUSTED` |
 
 ### ServeConfig
 
@@ -192,6 +212,40 @@ and `with_drain_timeout` are deprecated since 0.16.0.
 | `idle_timeout` | `Option<Duration>` | 75s | How long a connection may carry no traffic before it is closed; `None` disables |
 | `production` | `bool` | false | `ServeConfig::production()`: the server returns at once, accepting nothing, with `ServeReport::refused` saying why, when it would serve plaintext beyond loopback (unless `tls_terminated_in_front`) or a binding the handler's agent card does not declare |
 | `tls_terminated_in_front` | `bool` | false | TLS ends before this listener (load balancer, ingress, mesh); silences the plaintext warning and lifts the `production` refusal for it (`with_tls_terminated_in_front()`) |
+| `drain_delay` | `Duration` | 0s | How long the server continues accepting requests after receiving shutdown while `/ready` reports unready (set e.g. 5s for Kubernetes endpoint propagation) |
+| `host_check` | `bool` | true | On loopback listeners, refuses with `403` any multi-label DNS `Host` outside `.localhost` and `allowed_hosts` (DNS rebinding defense) |
+| `allowed_hosts` | `Vec<String>` | `[]` | Additional `Host` names permitted on a loopback listener when `host_check` is enabled (`with_allowed_hosts`) |
+
+### AdminControlPlane
+
+Opt-in authenticated control plane for `/admin/v1/halts`, `/admin/v1/leases`, and gRPC `a2a.admin.v1.AdminService`. `AdminControlPlane::new` fails closed and refuses any interceptor whose `authenticates()` returns `false`.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| Authenticator (`new`) | Required (fail-closed) | Must satisfy `ServerInterceptor::authenticates() == true` |
+| `max_body_size` (`with_max_body_size`) | 64 KiB (`DEFAULT_ADMIN_MAX_BODY_SIZE`) | Maximum request body size on admin endpoints |
+| `body_read_timeout` | 10s | Bound on reading an admin request body |
+| `max_leases` (`with_max_leases`) | 1,000 (`DEFAULT_ADMIN_MAX_LEASES`; clamped to 1..=10,000) | Maximum leases returned per `GET /admin/v1/leases` / `ListLeases` call |
+| `require_caller_identity` | `false` | When `true`, refuses requests whose authenticator did not establish a non-empty `CallContext::caller_identity` with `403` / `PERMISSION_DENIED` |
+
+### AuditWalConfig (`audit` feature)
+
+Bounded local disk write-ahead log (WAL) fallback spool (`AuditWalSpool`) for `AuditLog` when the primary `AuditStore` is temporarily unreachable.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `max_records` | `usize` | 10,000 (`DEFAULT_WAL_MAX_RECORDS`) | Maximum queued records retained in the WAL file (must be > 0) |
+| `max_bytes` | `usize` | 16 MiB (`DEFAULT_WAL_MAX_BYTES`) | Maximum WAL file size on disk (must be > 0) |
+| `fsync` | `bool` | `true` | Calls `File::sync_data()` after every WAL append and compaction |
+
+### QuotaGuard & InMemoryQuotaBackend
+
+Lease-backed distributed quota enforcement wrapping any `QuotaBackend`.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `failure_mode` (`with_failure_mode`) | `RateLimitFailureMode::FailClosed` | Fails closed on backend errors so outages cannot silently multiply quota across replicas; pass `RateLimitFailureMode::FallbackLocal` to degrade to `InMemoryQuotaBackend` |
+| `default_retry_after` (`with_default_retry_after`) | 1s | Fallback `Retry-After` hint on denials or fail-closed backend errors |
 
 ### Other server types
 
@@ -202,8 +256,22 @@ and `with_drain_timeout` are deprecated since 0.16.0.
 | `WebSocketDispatcher` | on its own listener (`serve_with_shutdown`), or on the HTTP port through `CombinedDispatcher::with_websocket` / `RestRouter::with_websocket` (ADR 0055), where the listener settings (TLS, handshake timeout) are the HTTP server's and its own `ServeConfig::max_connections` (`with_serve_config`) caps upgrades; handshake timeout 10s (`with_handshake_timeout`); write timeout 30s (`with_write_timeout`: a peer that stops reading is dropped at it, and the connection with it); idle timeout `DEFAULT_WS_IDLE_TIMEOUT`, 75s, pinging at half (`ServeConfig::idle_timeout`, or `with_idle_timeout`, `without_idle_timeout`; off until 0.16.0); `ServeConfig::max_connections` unbounded; 64 concurrent requests per connection; 4 MiB messages |
 | `GrpcDispatcher` | HTTP/2 keep-alive: a PING after 60s idle (`DEFAULT_GRPC_KEEPALIVE_INTERVAL`), closing at 20s unanswered (`DEFAULT_GRPC_KEEPALIVE_TIMEOUT`; `with_http2_keepalive`, `without_http2_keepalive`; off until 0.16.0); `ServeConfig::max_connections` unbounded (`with_serve_config`); `with_max_connection_age` off; under `with_rustls` a 10s TLS handshake bound |
 | `ReloadingCertResolver` | nothing re-read until `reload()`, or every interval given to `watch(interval)` |
-| `HttpPushSender` | 10s request timeout (`HttpPushSender::with_timeout`), 5s DNS lookup bound (`with_dns_timeout`), `PushRetryPolicy` above; SSRF guard on unless `allow_private_urls()` |
+| `HttpPushSender` | 10s request timeout (`HttpPushSender::with_timeout`), 5s DNS lookup bound (`with_dns_timeout`), `PushRetryPolicy` above; SSRF guard + connect-time DNS pinning on unless `allow_private_urls()`; `HttpPushSender::with_tls_config` defaults `https_only = true` (fail-closed; `allow_http()` opts out) |
+| `OpenAiChatModel` (`tool-loop`) | 120s turn timeout (`DEFAULT_TIMEOUT`), 5s DNS timeout, 8 MiB max response body (`DEFAULT_MAX_RESPONSE_BYTES`), SSRF guard + DNS pinning on (`allow_private_urls = false`; opt out via `allow_private_urls()`), `close_after_stream = false` |
+| `ProxyConnector` (`a2a-protocol-net`) | Fails closed on unsupported proxy schemes (`https://`, `socks5://`) unless `allow_direct_on_unsupported_proxy()` is explicitly called |
 | `JwtValidator`, `JwtAuthInterceptor` | clock-skew leeway 60s (`JwtValidator::with_leeway`); a remote JWKS is cached for 3,600s (`JwtAuthInterceptor::with_jwks_ttl`) and refetched for an unknown key id at most every 10s (`with_jwks_refetch_interval`) |
+
+### Metric Cardinality Bounds
+
+High-cardinality metric attributes are bounded per meter (or process-wide for client `server.address`) so untrusted hostnames, model names, or agent names cannot cause time-series explosion. Excess or oversized values collapse to `_OTHER` (spans retain the original values):
+
+| Attribute | Distinct-value cap | Max label length | Overflow behavior |
+|-----------|--------------------|------------------|-------------------|
+| `server.address` (client `rpc.client.call.duration` & server `gen_ai.*`) | 64 | 128 B | Collapses to `_OTHER` and omits `server.port` |
+| `(server.address, server.port)` pairs (client `rpc.client.call.duration`) | 64 | 128 B (address) | Omits `server.port` once pair cap is reached |
+| `gen_ai.request.model` | 16 | 128 B | Collapses to `_OTHER` |
+| `gen_ai.response.model` | 16 | 128 B | Collapses to `_OTHER` |
+| `gen_ai.agent.name` | 64 | 128 B | Collapses to `_OTHER` |
 
 ### Internal Limits
 
@@ -212,11 +280,13 @@ and `with_drain_timeout` are deprecated since 0.16.0.
 | Event queue type | `broadcast` | Fan-out to multiple subscribers; a reader that falls behind the ring catches up from the task's event log, and when the log cannot supply what it missed it receives a `streamLagged` error and its stream ends (no silent gap) |
 | Rate limiter cleanup interval | 256 checks | Stale buckets (from departed callers) evicted every 256 `check()` calls |
 | Rate limiter window CAS | Lock-free | Window transitions use `compare_exchange` to avoid TOCTOU races |
-| Credential store poisoning | Fail-fast | `InMemoryCredentialsStore` panics on poisoned locks rather than returning `None` |
+| Credential store poisoning & memory hygiene | Poison-recovering + zeroizing | `InMemoryCredentialsStore` recovers poisoned `RwLock` guards via `PoisonError::into_inner` (never panicking on lookups/writes) and wraps stored secrets in `Zeroizing<String>` so credentials are scrubbed on drop |
 
 ## Client Configuration
 
 ### ClientBuilder
+
+Prefer `ClientBuilder::connect(url).await?` when starting from an agent URL: it fetches the agent card and pre-configures binding selection, capability checks, security preflight, and idempotency negotiation automatically.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -229,19 +299,31 @@ and `with_drain_timeout` are deprecated since 0.16.0.
 | `with_max_event_size` | `usize` | 16 MiB | Largest single stream event accepted; larger ones are refused and skipped |
 | `with_stream_idle_timeout` | `Option<Duration>` | 5 min | Longest an established stream may receive nothing — keep-alive comments count — after its first data; `None` disables |
 | `with_retry_policy` | `RetryPolicy` | None | Retry on transient errors with jittered backoff |
+| `with_max_in_flight` | `usize` | None (unbounded) | Per-client cap on concurrent calls awaiting a response; excess calls fail fast with `ClientError::TooManyPendingRequests` |
+| `with_refusal_trust` | `RefusalTrust` | `PeerMarked` | Which refusals prove a request was not accepted (`PeerMarked` or `LocalOnly`) for retry and budget-refund decisions |
+| `with_subscribe_method` | `SubscribeMethod` | `PostWithGetFallback` | HTTP verb strategy for REST `SubscribeToTask` (`/tasks/{id}:subscribe`): `PostWithGetFallback` (POST, retry once with GET on 405), `PostOnly`, or `GetOnly` |
+| `with_blocking_over_stream` | `bool` | false | Carry blocking `send_message` over `SendStreamingMessage` + `GetTask` to survive short proxy idle timeouts |
 | `with_accepted_output_modes` | `Vec<String>` | `["text/plain", "application/json"]` | MIME types accepted |
 | `with_history_length` | `u32` | None | Messages in responses |
 | `with_return_immediately` | `bool` | false | Don't wait for completion |
 | `with_tenant` | `impl Into<String>` | None (auto from `AgentCard`) | Tenant sent on **every** request (spec §8.3.2 rule 4); a per-request `tenant` overrides it |
+| `with_strict_interface_tenant()` | — | Off | Enforce that every request uses the exact tenant declared by the selected card interface |
+| `without_interface_fallback()` | — | Off | Refuse to fall back to subsequent card interfaces when the selected interface cannot be built |
 | `with_grpc_bare_address_scheme` | `GrpcBareAddressScheme` | `HttpsExceptLoopback` | How `build_grpc` dials a card's bare `host:port` gRPC target: TLS except for loopback (default), always TLS, or always plaintext |
+| `with_grpc_keep_alive` | `(Duration, Duration)` | None (off) | `(interval, timeout)` for HTTP/2 PING keep-alive on `build_grpc` connections |
 | `with_tls_config` | `rustls::ClientConfig` | Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR` | `tls-rustls` feature: the TLS the JSON-RPC and HTTP+JSON bindings use — a private CA, a pinned self-signed certificate, or a client certificate (`tls::tls_config_from_pem` builds one from PEM). Proxies come from `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`, for every binding: WebSocket and gRPC through a `CONNECT` tunnel |
 | `with_grpc_tls_config` | `ClientTlsConfig` | Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR`; one you give is exact (`transport::grpc::tls_config_from_pem` keeps the defaults) | `grpc-tls` feature: the TLS settings `build_grpc` uses for an `https://` endpoint, explicit or policy-chosen — a private CA, a client certificate, or a server name that differs from the host |
 | `with_interceptor` | `impl CallInterceptor` | Empty chain | Client middleware |
 | `with_max_response_size` | `usize` | 32 MiB | Largest buffered (non-streaming) response body; JSON-RPC and REST enforce it and gRPC takes it as its `max_message_size`. Not applied to a transport given to `with_custom_transport` (`WebSocketTransport` has its own `max_message_size`) |
 | `with_custom_transport` | `impl Transport` | None | Use this transport instead of the one built from the endpoint and binding |
 | `with_trace_propagation` | `bool` | true | Whether each call's `traceparent` names the call's own span (`otel`) |
+| `with_baggage_propagation` | `BaggagePolicy` | `Off` | Which W3C `baggage` entries cross outbound calls (`Off`, `Keys([...])`, `All`) |
+| `with_propagators` | `Propagators` | `OTEL_PROPAGATORS` (`tracecontext,baggage`) | Override which W3C propagators outbound calls inject |
+| `with_content_keys` / `require_signed_content()` | `Jwks` | None / Off | Verify provenance signatures on received agent messages and artifacts (`signing` feature); `require_signed_content()` rejects unsigned content too |
+| `with_peer_honouring_idempotency` | `bool` | `false` (`new`); auto from card (`connect` / `from_card`) | Declares whether the peer implements `idempotency/v1` so keyed `SendMessage` calls are retryable after ambiguous failures |
 | `require_https_webhooks()` | — | Off | Refuse a push config whose webhook URL is plain `http://` to a non-loopback host (`ClientError::InsecureWebhook`, spec §13.2) |
-| `require_https_credentials()` | — | Off | Refuse a call that carries a credential to a non-loopback `http://`/`ws://` endpoint (spec §13.4) |
+| `require_https_credentials()` | — | **On** (`true`) | Refuse a call that carries a credential to a non-loopback `http://`/`ws://` endpoint (fail-closed per spec §13.4) |
+| `allow_plaintext_credentials()` | — | Off | Explicit opt-out allowing credentials over non-loopback `http://`/`ws://` with a one-shot warning (for trusted private networks) |
 | `without_tls()` | — | TLS on with `tls-rustls` | Plain HTTP only; `build` refuses an `https://` endpoint |
 | `without_capability_checks()` | — | Off | A client built from a card refuses, before sending, a call that needs a capability the card does not declare (`ClientError::CapabilityNotDeclared`); this sends them anyway |
 | `with_extensions` / `skip_required_extension_check()` | extension URIs | none | Ask the agent to use these extensions on every request (`A2A-Extensions`). A client built from a card refuses to build when the card marks an extension `required` that it did not ask for; `skip_required_extension_check()` builds anyway |
@@ -307,7 +389,22 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | `max_ejected_percent` | `u8` | 50 | The most of the set out of rotation at once, rounded down; 100 lets every endpoint out, and calls then fail with `CircuitOpen` |
 | `hedge` | `Option<Hedge>` | None (off) | `Hedge { delay, budget }`: a slow idempotent unary call is copied to a second endpoint after `delay`, paid from `budget` (default 5% of calls, reserve 1) |
 
-`DnsEndpoints` resolves its name again every 30 s by default (`with_refresh_every`).
+`DnsEndpoints` resolves its name again every 30 s by default (`with_refresh_every`). When backend servers enable `with_load_reporting()` and emit ORCA `endpoint-load-metrics` (`LOAD_HEADER`), the balancer combines calls in flight with EWMA Power-of-Two-Choices load-aware routing (`DEFAULT_EWMA_DECAY` = 10 s, 30 s staleness cooling window).
+
+### DelegationGroup & SupervisorRecovery
+
+Defaults for client-side fan-out orchestration, multiplexed lease renewal, tracked cancellation draining, and fenced supervisor crash recovery (`a2a_protocol_client::delegation`):
+
+| Constant / Setting | Default | Description |
+|--------------------|---------|-------------|
+| `DEFAULT_GROUP_CONCURRENCY` | 32 | Bounded concurrent children launched by `DelegationGroup` |
+| `DEFAULT_DRAIN_TIMEOUT` | 10s | Maximum wait for `CancellationDrain` when `DelegationGroup::run` cancels siblings |
+| `DEFAULT_DRAIN_CONCURRENCY` / `DEFAULT_DRAIN_QUEUE_CAP` | 64 / 4,096 | Concurrent background `CancelTask` RPCs and queue cap in `CancellationDrain` |
+| `DEFAULT_WHEEL_CONCURRENCY` | 64 | Maximum concurrent lease-renewal RPCs in a `RenewalWheel` (`±15%` jitter) |
+| `DEFAULT_CLAIM_LEASE_TTL` | 30s | Ownership lease TTL for journal records claimed by `SupervisorRecovery` |
+| `DEFAULT_RECOVERY_BATCH_SIZE` | 32 | Maximum open journal records claimed per `claim_open` page |
+| `DEFAULT_RECOVERY_CONCURRENCY` | 32 | Maximum concurrent recovered delegations driven at once |
+| `DEFAULT_RECOVERY_POLL_INTERVAL` | 2s | Interval between continuous failover recovery scans |
 
 ### SSE Parser Limits
 
@@ -354,7 +451,7 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `signing` | Off | Forwards `a2a-protocol-types/signing`; the client itself neither signs nor verifies anything |
+| `signing` | Off | Forwards `a2a-protocol-types/signing` and `a2a-protocol-extensions/signing`; enables card signature verification (`CardFetchOptions::with_signature_keys`), JWKS fetching, and content provenance verification (`with_content_keys`) |
 | `tracing` | **On** | Structured logging via `tracing` crate, and a `CLIENT` span per call; `default-features = false` compiles both out |
 | `otel` | On | Each call's `traceparent` names the call's own span when a `tracing-opentelemetry` layer records it (implies `tracing`) |
 | `tls-rustls` | **On** | HTTPS via rustls (no OpenSSL dependency); `default-features = false` for a plaintext-only build |
@@ -368,15 +465,36 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `signing` | Off | JWS/ES256 agent card signing (RFC 8785 canonicalization) |
-| `audit` | Off | Audit record schema, hash chains, ES256/Ed25519-signed checkpoints and chain verification (`audit::verify_chain`); implies `signing` |
+| `signing` | Off | JWS/ES256 agent card signing (RFC 8785 canonicalization with `serde_json/float_roundtrip`) |
 | `proto` | Off | Canonical protobuf message types and the JSON⇄proto conversions (turned on by `grpc`) |
+
+### `a2a-protocol-extensions`
+
+| Feature | Default | Description |
+|---------|---------|-------------|
+| `signing` | Off | JWS signing and digest helpers for approval actions and content provenance (`a2a-protocol-types/signing`, `base64`, `ring`) |
+| `audit` | Off | Tamper-evident audit record schema, SHA-256 hash chains, ES256/Ed25519 checkpoints, and chain/Merkle verification (implies `signing`; ADR 0015) |
+
+### `a2a-protocol-net`
+
+| Feature | Default | Description |
+|---------|---------|-------------|
+| `tls-rustls` | **On** | `ProxyConnector` (direct, `CONNECT` tunnel, or forward proxy) and TLS root store (`roots`: Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR`); without it only `proxy` rules are compiled |
+| `tracing` | **On** | Diagnostic warnings for unsupported proxies, port-bearing `NO_PROXY` entries, and unreadable `SSL_CERT_FILE` paths |
+
+### `a2a-protocol-telemetry`
+
+| Feature | Default | Description |
+|---------|---------|-------------|
+| `prometheus` | Off | `OTEL_METRICS_EXPORTER=prometheus`: `/metrics` listener and `PrometheusScrape` handle |
+| `otlp-json` | Off | OTLP/HTTP with JSON payloads (`OtlpProtocol::HttpJson`) |
 
 ### `a2a-protocol-sdk` (umbrella)
 
 | Feature | Default | Description |
 |---------|---------|-------------|
 | `signing` | Off | Enables `signing` in all sub-crates |
+| `proto` | Off | Enables `proto` in `a2a-protocol-types` |
 | `tracing` | **On** | Enables `tracing` in client and server |
 | `tls-rustls` | **On** | Enables `tls-rustls` in client and server |
 | `grpc` | Off | Enables `grpc` in client and server |
@@ -385,7 +503,7 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | `sqlite` | Off | Enables `sqlite` in the server |
 | `postgres` | Off | Enables `postgres` in the server |
 | `otel` | On | Enables `otel` in the server and the client |
-| `otlp` | On | Enables the server's `otlp` (implies `otel`) |
+| `otlp` | Off | Enables the server's `otlp` (implies `otel`) |
 | `otlp-json` | Off | Enables the server's `otlp-json` (implies `otlp`) |
 | `otel-prometheus` | Off | Enables the server's `otel-prometheus`: `OTEL_METRICS_EXPORTER=prometheus` serves `/metrics` (off by default; implies `otlp`) |
 | `axum` | Off | Enables `axum` in the server |
@@ -393,8 +511,10 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 | `skills` | Off | Enables `skills` in the server (implies `tool-loop`) |
 | `auth-jwt` | Off | Enables `auth-jwt` in the server |
 | `encryption` | Off | Enables `encryption` in the server |
-| `audit` | Off | Enables `audit` in the server and in `a2a-protocol-types` |
+| `audit` | Off | Enables `audit` in the server and in `a2a-protocol-extensions` |
 | `webhook` | **On** | Enables `webhook` in the client |
+| `testing` | Off | Enables `testing` in the client |
+| `conformance` | Off | Enables `conformance` in the server |
 
 ## Environment Variables
 
@@ -402,7 +522,7 @@ How a client spreads calls over the endpoints of an `EndpointSource`
 |----------|-------------|
 | `RUST_LOG` | Log level filter (when the `tracing` feature is enabled — the client's, server's and SDK's default — and the application's subscriber reads it) |
 | `A2A_PROXY_LOOPBACK` | Read by the client and the server's outbound HTTP, gRPC and WebSocket paths. Loopback (`localhost`, `127.0.0.0/8`, `::1`) is never sent to the proxy named by `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` unless this is `1`, `true`, `yes` or `on`. `NO_PROXY` entries are read as Go reads them: `*.example.com` works, an entry with a port is ignored with a warning. |
-| `OTEL_*` | Read by `Telemetry` (server `otlp` feature, on in the SDK) and the OpenTelemetry crates beneath it: `OTEL_SDK_DISABLED`, `OTEL_TRACES_EXPORTER` / `OTEL_METRICS_EXPORTER` / `OTEL_LOGS_EXPORTER` (a list of `otlp`, `console` and, for metrics with the `otel-prometheus` feature, `prometheus`; or `none`), `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` / `_HEADERS` / `_COMPRESSION` / `_TIMEOUT` (10 s) / `_CERTIFICATE` / `_CLIENT_CERTIFICATE` / `_CLIENT_KEY` and their per-signal forms, `_INSECURE` (only for a scheme-less OTLP/gRPC endpoint), `OTEL_EXPORTER_PROMETHEUS_HOST` / `_PORT`, `OTEL_PROPAGATORS`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`; and `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` for the export; see [Observability](../deployment/observability.md) |
+| `OTEL_*` | Read by `Telemetry` (`a2a-protocol-telemetry`, re-exported behind the opt-in `otlp` feature in `a2a-protocol-server` and `a2a-protocol-sdk`) and the OpenTelemetry crates beneath it: `OTEL_SDK_DISABLED`, `OTEL_TRACES_EXPORTER` / `OTEL_METRICS_EXPORTER` / `OTEL_LOGS_EXPORTER` (a list of `otlp`, `console` and, for metrics with the `otel-prometheus` feature, `prometheus`; or `none`), `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` / `_HEADERS` / `_COMPRESSION` / `_TIMEOUT` (10 s) / `_CERTIFICATE` / `_CLIENT_CERTIFICATE` / `_CLIENT_KEY` and their per-signal forms, `_INSECURE` (only for a scheme-less OTLP/gRPC endpoint), `OTEL_EXPORTER_PROMETHEUS_HOST` / `_PORT`, `OTEL_PROPAGATORS`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`; and `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` for the export; see [Observability](../deployment/observability.md) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | Read by `Langfuse::from_env()`; the base URL defaults to `http://localhost:3000` |
 | `PROTOC` | The `proto`/`grpc` build scripts use a vendored `protoc` unless this names another |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | A PEM file, and a directory of PEM files, of CA certificates trusted beside the bundled Mozilla roots: by the client (every binding, gRPC included, card discovery, JWKS and the token provider) and by the server's push delivery, JWKS and OIDC discovery and the tool loop's model client (telemetry export takes `OTEL_EXPORTER_OTLP_CERTIFICATE` instead). Read once per process; a file that cannot be read is reported and skipped, never replacing the bundled roots |
@@ -418,13 +538,18 @@ its own, and they were named one binary at a time, so the same setting has
 more than one spelling ([ADR 0040](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0040-first-run-configuration-and-scope.md)
 records why none is renamed in 0.16.0, and the rule for new ones: a platform's
 name where a platform injects it, `A2A_` otherwise). Every one of them also
-reads `OTEL_*`. Read from each crate's source (`std::env::var` calls) on
-2026-11-04.
+reads `OTEL_*`.
+
+> **Standalone example manifests:** `deploy-agent`, `genai-agent`, and
+> `incident-response` are excluded from the root workspace so their extra
+> dependencies do not unify into workspace builds. Run them with
+> `cargo run --manifest-path examples/<name>/Cargo.toml`.
 
 | Setting | Variable | Read by |
 |---|---|---|
 | Where to listen | `PORT` (all addresses) | `deploy-agent` |
 | | `A2A_BIND_ADDR` (`host:port`) | `echo-agent`, `genai-agent`, `rig-agent`, `mcp-agent`, `multi-lang-team` (each starts its server mode when it is set) |
+| | `RUST_WORKER_ADDR` (default `127.0.0.1:9104`) | `multi-lang-team` (`--bin rust-worker`) |
 | | `SUT_HOST` | `tck/sut` |
 | | none: `127.0.0.1:3000` | `hello-agent` |
 | Extra listeners | `A2A_GRPC_BIND_ADDR`, `A2A_WS_BIND_ADDR` | `echo-agent` |
@@ -433,7 +558,7 @@ reads `OTEL_*`. Read from each crate's source (`std::env::var` calls) on
 | The URL on the agent card | `AGENT_URL` | `deploy-agent` |
 | | `A2A_PUBLIC_URL` | the five `A2A_BIND_ADDR` examples; unset, the card names the bound address, or `http://localhost:<port>` for a bind to every address (`0.0.0.0`, `[::]`), which a client elsewhere cannot use |
 | | `SUT_ADVERTISE_URL`, `SUT_GRPC_ADVERTISE_URL`, `SUT_WS_ADVERTISE_URL` | `tck/sut` |
-| Another agent to call | `A2A_AGENT_URL` (the remote agent: not the card URL above, despite the name) | `mcp-bridge` |
+| Another agent to call | `A2A_AGENT_URL` (the remote agent: not the card URL above, despite the name), `A2A_MCP_BRIDGE_ALLOW_PLAINTEXT` (opt-in to non-loopback `http://` targets) | `mcp-bridge` |
 | Database | `A2A_DATABASE_URL`, else `DATABASE_URL` with a warning; `DATABASE_POOL_SIZE`, `DATABASE_PUSH_POOL_SIZE`, `TASK_RETENTION_HOURS` | `deploy-agent` |
 | | `A2A_TEST_POSTGRES_URL` | `resilient-agent`, `incident-response` (their PostgreSQL acts) |
 | Shutdown and version | `DRAIN_DELAY_SECONDS`, `AGENT_VERSION` | `deploy-agent` |

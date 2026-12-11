@@ -90,7 +90,9 @@ impl TaskStore for Faulty {
         }
         if self.trips(Fault::StatusWriteRefused) {
             return Box::pin(async {
-                Err(a2a_protocol_types::acceptance::refused_before_work(down()))
+                Err(a2a_protocol_extensions::acceptance::refused_before_work(
+                    down(),
+                ))
             });
         }
         if self.trips(Fault::StatusWriteFails) {

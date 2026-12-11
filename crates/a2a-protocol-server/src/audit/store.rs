@@ -8,7 +8,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::audit::{AuditRecord, Checkpoint};
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint};
 use a2a_protocol_types::error::A2aResult;
 
 /// A boxed future, as every store trait in this crate returns.

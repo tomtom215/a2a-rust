@@ -96,7 +96,7 @@ pub fn roots(ca: &rustls_pki_types::CertificateDer<'static>) -> rustls::RootCert
 }
 
 pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    a2a_protocol_net::roots::ring_provider()
 }
 
 pub fn client_builder(

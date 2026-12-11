@@ -24,12 +24,15 @@ use sqlx::sqlite::SqlitePool;
 
 use super::{LapsedLeases, LeaseStore};
 
+mod group;
 mod sql;
 
 use sql::{
-    CLAIMS_HERE_SQL, CREATE_GENERATION_SQL, CREATE_INDEX_SQL, CREATE_TABLE_SQL, DEADLINES_SQL,
-    EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL, LAPSED_AFTER_SQL, LAPSED_HEAD_SQL,
-    NEXT_GENERATION_SQL, RELEASE_FENCED_SQL, RELEASE_LAPSED_SQL, RENEW_SQL, SEED_GENERATION_SQL,
+    CLAIMS_HERE_SQL, CREATE_GENERATION_SQL, CREATE_GROUP_INDEX_SQL,
+    CREATE_GROUPS_DEADLINE_INDEX_SQL, CREATE_GROUPS_TABLE_SQL, CREATE_INDEX_SQL, CREATE_TABLE_SQL,
+    DEADLINE_SQL, DEADLINES_SQL, EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL,
+    LAPSED_AFTER_SQL, LAPSED_HEAD_SQL, LAPSED_SQL, NEXT_GENERATION_SQL, RELEASE_FENCED_SQL,
+    RELEASE_LAPSED_SQL, RENEW_SQL, SEED_GENERATION_SQL, SWEEP_SQL,
 };
 
 /// Leases in a SQLite table, `a2a_leases`, created if absent.
@@ -71,7 +74,15 @@ impl SqliteLeaseStore {
             .await
             .map_err(migrate)?;
         add_generation(&pool).await.map_err(migrate)?;
-        for sql in [CREATE_INDEX_SQL, CREATE_GENERATION_SQL, SEED_GENERATION_SQL] {
+        group::add_group_id(&pool).await.map_err(migrate)?;
+        for sql in [
+            CREATE_GROUPS_TABLE_SQL,
+            CREATE_INDEX_SQL,
+            CREATE_GROUP_INDEX_SQL,
+            CREATE_GROUPS_DEADLINE_INDEX_SQL,
+            CREATE_GENERATION_SQL,
+            SEED_GENERATION_SQL,
+        ] {
             sqlx::query(sql).execute(&pool).await.map_err(migrate)?;
         }
         // Read now, so `build` can tell where the claims are; a database
@@ -118,7 +129,7 @@ impl SqliteLeaseStore {
 /// is read again rather than the error returned. One `ALTER` is one
 /// statement: interrupted, the column is there or it is not.
 async fn add_generation(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    if has_generation(pool).await? {
+    if group::has_column(pool, "generation").await? {
         return Ok(());
     }
     match sqlx::query("ALTER TABLE a2a_leases ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
@@ -126,24 +137,16 @@ async fn add_generation(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .await
     {
         Ok(_) => Ok(()),
-        Err(_) if has_generation(pool).await? => Ok(()),
+        Err(_) if group::has_column(pool, "generation").await? => Ok(()),
         Err(e) => Err(e),
     }
-}
-
-async fn has_generation(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    use sqlx::Row as _;
-    let columns = sqlx::query("PRAGMA table_info(a2a_leases)")
-        .fetch_all(pool)
-        .await?;
-    Ok(columns
-        .iter()
-        .any(|c| c.get::<String, _>("name") == "generation"))
 }
 
 fn failed(what: &str, e: &dyn std::fmt::Display) -> A2aError {
     A2aError::internal(format!("lease store {what}: {e}"))
 }
+
+type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
 impl LeaseStore for SqliteLeaseStore {
     fn serves_the_reaper(&self) -> bool {
@@ -167,6 +170,10 @@ impl LeaseStore for SqliteLeaseStore {
         true
     }
 
+    fn supports_lease_groups(&self) -> bool {
+        true
+    }
+
     /// The identity beside the claims in this database, read when opened.
     fn claim_authority(&self) -> Option<std::sync::Arc<str>> {
         self.claim_authority.clone()
@@ -178,7 +185,7 @@ impl LeaseStore for SqliteLeaseStore {
         task: &'a str,
         ttl_ms: i64,
         deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+    ) -> Fut<'a, ()> {
         Box::pin(async move {
             self.grant_fenced(tenant, task, ttl_ms, deadline_ms).await?;
             Ok(())
@@ -194,10 +201,12 @@ impl LeaseStore for SqliteLeaseStore {
         task: &'a str,
         ttl_ms: i64,
         deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+    ) -> Fut<'a, Option<u64>> {
         Box::pin(async move {
             let fence = self.grant_fence().await?;
-            let mut tx = self.pool.begin().await.map_err(|e| failed("grant", &e))?;
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(|e| failed("grant", &e))?;
             let generation: i64 = sqlx::query_scalar(NEXT_GENERATION_SQL)
                 .fetch_one(&mut *tx)
                 .await
@@ -235,7 +244,7 @@ impl LeaseStore for SqliteLeaseStore {
         tenant: &'a str,
         task: &'a str,
         generation: u64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = sqlx::query(RELEASE_FENCED_SQL)
                 .bind(tenant)
@@ -248,12 +257,7 @@ impl LeaseStore for SqliteLeaseStore {
         })
     }
 
-    fn renew<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        now_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    fn renew<'a>(&'a self, tenant: &'a str, task: &'a str, now_ms: i64) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = sqlx::query(RENEW_SQL)
                 .bind(tenant)
@@ -266,29 +270,32 @@ impl LeaseStore for SqliteLeaseStore {
         })
     }
 
-    fn deadline<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<i64>>> + Send + 'a>> {
+    fn deadline<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, Option<i64>> {
         Box::pin(async move {
-            let row: Option<(i64,)> = sqlx::query_as(
-                "SELECT deadline_ms FROM a2a_leases WHERE tenant = ?1 AND task_id = ?2",
-            )
-            .bind(tenant)
-            .bind(task)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| failed("read", &e))?;
+            let row: Option<(i64,)> = sqlx::query_as(DEADLINE_SQL)
+                .bind(tenant)
+                .bind(task)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| failed("read", &e))?;
             Ok(row.map(|(deadline,)| deadline))
         })
     }
 
-    fn release<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+    fn lapsed<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, Option<bool>> {
+        Box::pin(async move {
+            let row: Option<(i64, bool)> = sqlx::query_as(LAPSED_SQL)
+                .bind(tenant)
+                .bind(task)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| failed("read", &e))?;
+            let now = super::now_unix_ms();
+            Ok(row.map(|(deadline, expired)| expired || super::deadline_lapsed(deadline, now)))
+        })
+    }
+
+    fn release<'a>(&'a self, tenant: &'a str, task: &'a str) -> Fut<'a, ()> {
         Box::pin(async move {
             sqlx::query("DELETE FROM a2a_leases WHERE tenant = ?1 AND task_id = ?2")
                 .bind(tenant)
@@ -300,32 +307,26 @@ impl LeaseStore for SqliteLeaseStore {
         })
     }
 
-    fn sweep(
-        &self,
-        now_ms: i64,
-        lapsed_for_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + '_>> {
+    fn sweep(&self, now_ms: i64, lapsed_for_ms: i64) -> Fut<'_, u64> {
         let cutoff = now_ms.saturating_sub(lapsed_for_ms);
         Box::pin(async move {
-            let done = sqlx::query("DELETE FROM a2a_leases WHERE deadline_ms < ?1")
+            let done = sqlx::query(SWEEP_SQL)
                 .bind(cutoff)
                 .execute(&self.pool)
                 .await
                 .map_err(|e| failed("sweep", &e))?;
+            self.sweep_groups_impl(cutoff).await?;
             Ok(done.rows_affected())
         })
     }
 
-    fn lapsed_many<'a>(
-        &'a self,
-        leases: &'a [(String, String)],
-    ) -> Pin<Box<dyn Future<Output = A2aResult<LapsedLeases>> + Send + 'a>> {
+    fn lapsed_many<'a>(&'a self, leases: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
         Box::pin(async move {
             if leases.is_empty() {
                 return Ok(LapsedLeases::new());
             }
             let keys = serde_json::to_string(leases).map_err(|e| failed("read", &e))?;
-            let rows: Vec<(String, String, i64)> = sqlx::query_as(DEADLINES_SQL)
+            let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(DEADLINES_SQL)
                 .bind(keys)
                 .fetch_all(&self.pool)
                 .await
@@ -333,19 +334,17 @@ impl LeaseStore for SqliteLeaseStore {
             let now = super::now_unix_ms();
             Ok(rows
                 .into_iter()
-                .map(|(tenant, task, deadline)| {
-                    ((tenant, task), super::deadline_lapsed(deadline, now))
+                .map(|(tenant, task, deadline, expired)| {
+                    (
+                        (tenant, task),
+                        expired || super::deadline_lapsed(deadline, now),
+                    )
                 })
                 .collect())
         })
     }
 
-    fn expire<'a>(
-        &'a self,
-        tenant: &'a str,
-        task: &'a str,
-        deadline_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    fn expire<'a>(&'a self, tenant: &'a str, task: &'a str, deadline_ms: i64) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = sqlx::query(EXPIRE_SQL)
                 .bind(tenant)
@@ -361,9 +360,7 @@ impl LeaseStore for SqliteLeaseStore {
 
     /// Zero: the store is new in the release that keys leases by
     /// partition, so no row it holds was granted before.
-    fn pre_partition_leases(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + '_>> {
+    fn pre_partition_leases(&self) -> Fut<'_, Option<u64>> {
         Box::pin(async { Ok(Some(0)) })
     }
 
@@ -400,6 +397,7 @@ impl LeaseStore for SqliteLeaseStore {
                         .bind(after.tenant.as_str())
                         .bind(after.task_id.as_str())
                         .bind(limit)
+                        .bind(now_ms)
                         .fetch_all(&self.pool)
                         .await
                 }
@@ -415,7 +413,7 @@ impl LeaseStore for SqliteLeaseStore {
         task: &'a str,
         deadline_ms: i64,
         generation: u64,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = sqlx::query(EXPIRE_GRANT_SQL)
                 .bind(tenant)
@@ -436,7 +434,7 @@ impl LeaseStore for SqliteLeaseStore {
         task: &'a str,
         deadline_ms: i64,
         generation: Option<u64>,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+    ) -> Fut<'a, bool> {
         Box::pin(async move {
             let done = sqlx::query(RELEASE_LAPSED_SQL)
                 .bind(tenant)
@@ -448,5 +446,42 @@ impl LeaseStore for SqliteLeaseStore {
                 .map_err(|e| failed("release", &e))?;
             Ok(done.rows_affected() > 0)
         })
+    }
+
+    fn grant_grouped_fenced<'a>(
+        &'a self,
+        tenant: &'a str,
+        task: &'a str,
+        group_id: &'a str,
+        ttl_ms: i64,
+        deadline_ms: i64,
+    ) -> Fut<'a, Option<u64>> {
+        Box::pin(async move {
+            self.grant_grouped_fenced_impl(tenant, task, group_id, ttl_ms, deadline_ms)
+                .await
+        })
+    }
+
+    fn renew_group<'a>(&'a self, tenant: &'a str, group_id: &'a str, now_ms: i64) -> Fut<'a, bool> {
+        Box::pin(async move { self.renew_group_impl(tenant, group_id, now_ms).await })
+    }
+
+    fn group_lapsed_many<'a>(&'a self, groups: &'a [(String, String)]) -> Fut<'a, LapsedLeases> {
+        Box::pin(async move { self.group_lapsed_many_impl(groups).await })
+    }
+
+    fn release_fenced_many<'a>(
+        &'a self,
+        releases: &'a [(String, String, Option<u64>)],
+    ) -> Fut<'a, ()> {
+        Box::pin(async move { self.release_fenced_many_impl(releases).await })
+    }
+
+    fn list_leases<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        limit: usize,
+    ) -> Fut<'a, Vec<super::LeaseInfo>> {
+        Box::pin(async move { self.list_leases_impl(tenant, limit).await })
     }
 }

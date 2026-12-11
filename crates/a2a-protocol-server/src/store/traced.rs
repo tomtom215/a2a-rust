@@ -152,8 +152,9 @@ impl TracedTaskStore {
             attributes.push(KeyValue::new("db.namespace", namespace.clone()));
         }
         if let Some(address) = &self.db.address {
-            attributes.push(KeyValue::new("server.address", address.clone()));
-            if let Some(port) = self.db.port {
+            let (bounded, bounded_port) = bounded_db_endpoint(address, self.db.port);
+            attributes.push(KeyValue::new("server.address", bounded));
+            if let Some(port) = bounded_port {
                 attributes.push(KeyValue::new("server.port", i64::from(port)));
             }
         }
@@ -162,6 +163,44 @@ impl TracedTaskStore {
         }
         histogram.record(elapsed.as_secs_f64(), &attributes);
     }
+}
+
+/// Bounds `server.address` and `(server.address, server.port)` cardinality on
+/// `db.client.operation.duration` (`F-027`): records up to 64 distinct hosts
+/// (<= 128 bytes each) and 64 distinct endpoints, collapsing excess hosts to
+/// `_OTHER` and omitting `server.port` past the endpoint cap.
+#[cfg(feature = "otel")]
+fn bounded_db_endpoint(address: &str, port: Option<u16>) -> (String, Option<u16>) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, PoisonError};
+
+    const MAX_DB_ADDRESSES: usize = 64;
+    const MAX_DB_ADDRESS_LEN: usize = 128;
+    static SEEN_HOSTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    static SEEN_ENDPOINTS: Mutex<Option<HashSet<(String, u16)>>> = Mutex::new(None);
+
+    let admitted_host = address.len() <= MAX_DB_ADDRESS_LEN && {
+        let mut guard = SEEN_HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = guard.get_or_insert_with(HashSet::new);
+        let ok = seen.contains(address)
+            || (seen.len() < MAX_DB_ADDRESSES && seen.insert(address.to_owned()));
+        drop(guard);
+        ok
+    };
+    if !admitted_host {
+        return ("_OTHER".to_owned(), None);
+    }
+    let bounded_port = port.filter(|&p| {
+        let mut guard = SEEN_ENDPOINTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let seen = guard.get_or_insert_with(HashSet::new);
+        let key = (address.to_owned(), p);
+        let ok = seen.contains(&key) || (seen.len() < MAX_DB_ADDRESSES && seen.insert(key));
+        drop(guard);
+        ok
+    });
+    (address.to_owned(), bounded_port)
 }
 
 /// `error.type` for a failed operation: `unavailable` for a temporary
@@ -306,6 +345,20 @@ impl TaskStore for TracedTaskStore {
         self.run(
             "release_idempotency_key",
             self.inner.release_idempotency_key(key),
+        )
+    }
+
+    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
+        self.run(
+            "release_idempotency_key",
+            self.inner.release_idempotency_key_for(key, task_id),
+        )
+    }
+
+    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
+        self.run(
+            "commit_idempotency_key",
+            self.inner.commit_idempotency_key(key, task_id),
         )
     }
 

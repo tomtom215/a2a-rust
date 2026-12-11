@@ -49,6 +49,7 @@ env:
   # tests without it, sixteen feature sets in one target directory, and fits.
   # Tests need no debuginfo to pass or to report a failure.
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 
 # ── Job 1: Validate tag & extract metadata ────────────────────────────────────
 jobs:
@@ -204,7 +205,7 @@ jobs:
           FAILED=0
 
           echo "::group::Version consistency"
-          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-net/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
+          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-net/Cargo.toml crates/a2a-protocol-extensions/Cargo.toml crates/a2a-protocol-telemetry/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
             CARGO_VER=$(grep '^version' "$toml" | head -1 | sed 's/.*"\(.*\)".*/\1/')
             if [[ "$CARGO_VER" != "$TAG_VER" ]]; then
               echo "::error file=$toml::$toml version ($CARGO_VER) != tag ($TAG_VER)."
@@ -331,17 +332,22 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # Every non-MSRV row uses the toolchain ci.yml pins (.github/ci-stable.txt),
+          # matching `package`, `publish-dry-run`, and `cli-binaries`: this workflow
+          # runs under `RUSTFLAGS=-D warnings` and `RUSTDOCFLAGS=-D warnings`, so a
+          # newly released `stable` must not fail or diverge from the attested release
+          # build (ci.yml's `test` job keeps floating `stable`).
           - name: "test · Linux"
             os: ubuntu-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "test · macOS"
             os: macos-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "test · Windows"
             os: windows-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo test --workspace --all-features
           - name: "clippy"
             os: ubuntu-latest
@@ -361,7 +367,7 @@ jobs:
             command: cargo fmt --all -- --check
           - name: "doc"
             os: ubuntu-latest
-            toolchain: stable
+            toolchain: pin
             command: cargo doc --workspace --no-deps
           - name: "MSRV 1.94"
             os: ubuntu-latest
@@ -471,11 +477,11 @@ jobs:
         shell: bash
         run: |
           echo "::group::Package contents"
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --list --no-verify
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --list --no-verify
           echo "::endgroup::"
 
           echo "::group::Build .crate archives"
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --no-verify
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --no-verify
           echo "::endgroup::"
 
           echo "::group::Archive sizes"
@@ -506,7 +512,7 @@ jobs:
         run: |
           python3 scripts/release_publish.py check --version "${GITHUB_REF_NAME#v}" --artifacts target/package \
             --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
+            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
       # CycloneDX SBOM — a full dependency inventory alongside the provenance
       # attestation. Provenance answers "who built this and from what commit";
@@ -515,11 +521,11 @@ jobs:
       - name: Generate CycloneDX SBOMs
         shell: bash
         run: |
-          cargo install cargo-cyclonedx --version '^0.5' --locked
+          cargo install cargo-cyclonedx --version '=0.5.10' --locked
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
           # cargo-cyclonedx writes <crate>.cdx.json next to each Cargo.toml.
-          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
             src="crates/$crate/$crate.cdx.json"
             # Fail loudly rather than release with an incomplete SBOM set —
             # each crate is attested against its own SBOM below.
@@ -547,6 +553,16 @@ jobs:
         with:
           subject-path: target/package/a2a-protocol-net-*.crate
           sbom-path: target/package/sbom/a2a-protocol-net.cdx.json
+      - name: Attest SBOM — a2a-protocol-extensions
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: target/package/a2a-protocol-extensions-*.crate
+          sbom-path: target/package/sbom/a2a-protocol-extensions.cdx.json
+      - name: Attest SBOM — a2a-protocol-telemetry
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: target/package/a2a-protocol-telemetry-*.crate
+          sbom-path: target/package/sbom/a2a-protocol-telemetry.cdx.json
       - name: Attest SBOM — a2a-protocol-client
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -628,9 +644,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # protoc is bundled via the `protoc-bin-vendored` crate.
       - name: Verify packages are publishable
@@ -641,7 +661,7 @@ jobs:
           # which fails for workspace crates whose new versions aren't published yet.
           # `cargo package` resolves workspace dependencies locally.
           echo "::group::cargo package (all publishable crates)"
-          cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude deploy-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude genai-a2a-agent --exclude incident-response --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
           echo "::endgroup::"
           echo "::notice::Package verification succeeded — all crates pass validation"
 
@@ -779,9 +799,13 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.version }}
           targets: ${{ matrix.target }}
       # Cold, like the .crate archives: nothing restored from routine CI.
       - name: Build
@@ -982,7 +1006,7 @@ jobs:
           # `cargo yank --undo || true` (P241-02).
           python3 scripts/release_publish.py publish --version "$VERSION" --artifacts release-artifacts \
             --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
+            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
           echo "::notice::All crates published successfully"
 
@@ -992,11 +1016,13 @@ jobs:
             echo ""
             echo "| Crate | Link |"
             echo "|-------|------|"
-            echo "| a2a-protocol-types  | [crates.io](https://crates.io/crates/a2a-protocol-types/${VERSION}) |"
-            echo "| a2a-protocol-net    | [crates.io](https://crates.io/crates/a2a-protocol-net/${VERSION}) |"
-            echo "| a2a-protocol-client | [crates.io](https://crates.io/crates/a2a-protocol-client/${VERSION}) |"
-            echo "| a2a-protocol-server | [crates.io](https://crates.io/crates/a2a-protocol-server/${VERSION}) |"
-            echo "| a2a-protocol-sdk    | [crates.io](https://crates.io/crates/a2a-protocol-sdk/${VERSION}) |"
+            echo "| a2a-protocol-types      | [crates.io](https://crates.io/crates/a2a-protocol-types/${VERSION}) |"
+            echo "| a2a-protocol-net        | [crates.io](https://crates.io/crates/a2a-protocol-net/${VERSION}) |"
+            echo "| a2a-protocol-extensions | [crates.io](https://crates.io/crates/a2a-protocol-extensions/${VERSION}) |"
+            echo "| a2a-protocol-telemetry  | [crates.io](https://crates.io/crates/a2a-protocol-telemetry/${VERSION}) |"
+            echo "| a2a-protocol-client     | [crates.io](https://crates.io/crates/a2a-protocol-client/${VERSION}) |"
+            echo "| a2a-protocol-server     | [crates.io](https://crates.io/crates/a2a-protocol-server/${VERSION}) |"
+            echo "| a2a-protocol-sdk        | [crates.io](https://crates.io/crates/a2a-protocol-sdk/${VERSION}) |"
             echo ""
             echo "> docs.rs may take a few minutes to build and index the documentation."
           } >> "$GITHUB_STEP_SUMMARY"

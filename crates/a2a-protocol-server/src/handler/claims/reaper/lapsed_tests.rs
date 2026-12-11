@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use a2a_protocol_types::cancel_cause::{CancelCause, cause_of};
+use a2a_protocol_extensions::cancel_cause::{CancelCause, cause_of};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};

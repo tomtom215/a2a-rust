@@ -126,6 +126,16 @@ async fn two_replicas_settle_one_reservation(url: &str) {
     assert_eq!(a.pending().await.unwrap(), 1, "armed rows are not released");
 }
 
+const OLD_TABLE_DROPPED_COLUMNS: &[&str] = &[
+    "armed",
+    "reservation",
+    "log_seq",
+    "hold_until",
+    "bytes",
+    "dead_lettered_at",
+    "dead_letter_reason",
+];
+
 async fn an_older_table_is_upgraded(url: &str) {
     let lease = Duration::from_secs(60);
     // A table an earlier build created, without the two-phase columns, is
@@ -146,7 +156,7 @@ async fn an_older_table_is_upgraded(url: &str) {
         .await
         .unwrap();
     }
-    for column in ["armed", "reservation", "log_seq", "hold_until", "bytes"] {
+    for column in OLD_TABLE_DROPPED_COLUMNS {
         let drop_column = format!("ALTER TABLE a2a_push_outbox DROP COLUMN {column}");
         crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
             sqlx::query(sqlx::AssertSqlSafe(drop_column.clone())).execute(&a.pool)
@@ -203,6 +213,7 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     another_replica_settles_a_stopped_replicas_reservation(&url).await;
     two_replicas_settle_one_reservation(&url).await;
     an_older_table_is_upgraded(&url).await;
+    a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries(&url).await;
     contract::quota::run_all(|q| {
         let url = url.clone();
         async move { emptied(&url).await.with_quota(q) }
@@ -211,6 +222,8 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     quota::recorders_at_once_admit_exactly_the_quota(&url, emptied(&url).await).await;
     quota::recorders_of_many_tenants_admit_exactly_the_total(&url, emptied(&url).await).await;
     quota::a_recorder_waits_for_the_quotas_lock(&url, emptied(&url).await).await;
+    quota::thirty_two_tenants_scale_concurrently_without_global_lock(&url, emptied(&url).await)
+        .await;
     quota::a_row_an_earlier_build_wrote_counts_its_body(emptied(&url).await).await;
     quota::the_quota_holds_across_a_restart(&url, emptied(&url).await).await;
     quota::a_large_backlog_is_counted_and_never_scanned(emptied(&url).await, 20_000).await;
@@ -219,3 +232,56 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
 #[cfg(test)]
 #[path = "postgres_quota_tests.rs"]
 mod quota;
+
+/// A corrupt / undecryptable poison-pill row is dead-lettered once and never
+/// head-of-line blocks subsequent valid deliveries for the same webhook (F-008).
+async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries(url: &str) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountDeadLetter(AtomicUsize);
+    impl crate::metrics::Metrics for CountDeadLetter {
+        fn on_push_delivery(&self, outcome: &str) {
+            if outcome == crate::metrics::push_outcome::DEAD_LETTERED {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let metrics = Arc::new(CountDeadLetter(AtomicUsize::new(0)));
+    let outbox = emptied(url)
+        .await
+        .with_metrics(Arc::clone(&metrics) as Arc<dyn crate::metrics::Metrics>);
+    let d1 = delivery("t1", "wh-same", TaskState::Working);
+    let d2 = delivery("t1", "wh-same", TaskState::Completed);
+    let (id1, id2) = (d1.delivery_id.clone(), d2.delivery_id.clone());
+    outbox.record(vec![d1, d2], 10).await.unwrap();
+
+    sqlx::query("UPDATE a2a_push_outbox SET event = '{not-json' WHERE delivery_id = $1")
+        .bind(&id1)
+        .execute(&outbox.pool)
+        .await
+        .unwrap();
+
+    assert!(
+        outbox
+            .claim("w1", 10, Duration::ZERO)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(outbox.dead_lettered().await.unwrap(), 1);
+    assert_eq!(outbox.pending().await.unwrap(), 1);
+    assert_eq!(metrics.0.load(Ordering::Relaxed), 1);
+
+    let next = outbox
+        .claim("w1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].delivery.delivery_id, id2);
+    outbox.complete(next[0].seq).await.unwrap();
+    assert_eq!(outbox.pending().await.unwrap(), 0);
+    assert_eq!(outbox.dead_lettered().await.unwrap(), 1);
+    assert_eq!(metrics.0.load(Ordering::Relaxed), 1);
+}

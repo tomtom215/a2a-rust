@@ -22,6 +22,49 @@ use super::response::{
 use crate::error::ServerError;
 
 impl JsonRpcDispatcher {
+    /// Answers a request already refused on its headers (`Content-Type` or
+    /// `A2A-Version`) without buffering up to `max_request_body_size` (4 MiB).
+    ///
+    /// If `Content-Length` already exceeds the 64 KiB ID-extraction cap, no
+    /// body bytes are read; otherwise at most `min(max_request_body_size, 64 KiB)`
+    /// bytes are read within 5 s so ordinary JSON-RPC requests and batches still
+    /// echo their `id`s per JSON-RPC 2.0 §5.
+    pub(super) async fn refuse_headers(
+        &self,
+        started: std::time::Instant,
+        req: hyper::Request<hyper::body::Incoming>,
+        err: &ServerError,
+    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        const MAX_REFUSED_BODY_ID_BYTES: usize = 64 * 1024;
+        const MAX_REFUSED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+        let cap = self
+            .config
+            .max_request_body_size
+            .min(MAX_REFUSED_BODY_ID_BYTES);
+        let declared_too_big = req
+            .headers()
+            .get(hyper::header::CONTENT_LENGTH)
+            .is_some_and(|v| {
+                v.to_str()
+                    .ok()
+                    .and_then(|s| s.trim().parse::<usize>().ok())
+                    .is_none_or(|len| len > cap)
+            });
+        if declared_too_big {
+            return self.refuse(started, err);
+        }
+        let Ok(body_bytes) = super::response::read_body_limited(
+            req.into_body(),
+            cap,
+            self.config.body_read_timeout.min(MAX_REFUSED_BODY_TIMEOUT),
+        )
+        .await
+        else {
+            return self.refuse(started, err);
+        };
+        self.refuse_with_ids(started, &body_bytes, err)
+    }
+
     /// Answers a request refused before it named a method, and records it
     /// as a failed call (audit O11).
     pub(super) fn refuse(

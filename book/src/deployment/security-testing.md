@@ -45,7 +45,9 @@ passes proves nothing.
 
 ## The campaign
 
-The probe was run against the `genai-agent` example in server mode, backed by
+The probe was run against the `genai-agent` example in server mode (a
+standalone crate outside the root workspace, run with
+`cargo run --manifest-path examples/genai-agent/Cargo.toml`), backed by
 the same real model used for [end-to-end dogfooding](./dogfooding-real-model.md)
 — `Qwen/Qwen3.5-0.8B` served by `llama.cpp` on `127.0.0.1:11434`. Six
 categories, 69 cases:
@@ -271,7 +273,7 @@ each handler thread died before it ran and every mode behaved as a silent
 hang. A run there exercised the hang case only. The status-not-body and
 no-redirect properties are now also pinned in Rust, by
 `a_flooding_response_body_is_not_read` and `a_redirect_is_not_followed` in
-`crates/a2a-protocol-server/tests/push_sender_tests.rs`.
+`crates/a2a-protocol-server/tests/stores_and_persistence/push_sender_tests.rs`.
 
 ### The finding: sync delivery blocked the response
 
@@ -306,7 +308,15 @@ It did **not** exercise a real identity provider's rotating RSA keys under
 load, nor the HTTP+JSON binding, which has no probe, nor multi-node
 deployments behind a shared store, nor a formal throughput/latency benchmark
 (the numbers here characterise the SDK on one box, not a capacity guarantee).
-Those remain open surfaces; see
+Subsequent CI hardening closed several of these verification surfaces in
+deterministic Rust regression suites: concurrent JWKS refresh coalescing and
+key-rotation contention against a loopback provider
+(`crates/a2a-protocol-server/tests/auth_and_security/jwks_cold_cache_failures.rs`), 400-level
+nested `RawValue` depth DoS across JSON-RPC, REST, WebSocket, and Axum
+(`crates/a2a-protocol-server/tests/auth_and_security/raw_value_depth_dos.rs`), and full
+multi-certificate `x5c` X.509 chain validation
+(`crates/a2a-protocol-types/src/signing/keys/x5c/chain_tests.rs`). The
+remaining boundaries stay open surfaces; see
 [Security → Known gaps](./security.md#known-gaps). Stating the boundary is the
 point — a security page, or a security test, that lists only what it covered is
 not one.

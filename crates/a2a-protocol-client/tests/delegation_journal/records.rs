@@ -4,7 +4,7 @@
 //! What a record holds: the idempotency key, and what a refusal leaves behind.
 
 use a2a_protocol_client::delegation::Delegation;
-use a2a_protocol_types::delegation_journal::DelegationJournal;
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
 use a2a_protocol_types::{Message, MessageSendParams};
 
 use super::harness::*;
@@ -91,7 +91,7 @@ async fn a_message_refused_before_it_is_sent_writes_no_record() {
 #[tokio::test]
 async fn a_message_refused_before_it_is_sent_returns_its_grant() {
     use a2a_protocol_client::delegation::DelegationOptions;
-    use a2a_protocol_types::budget::{Budget, BudgetHandle};
+    use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
     let client = client_for(serve().await);
     let journal = Probe::new(false);
     let parent = BudgetHandle::start(&Budget::new().with_meter("tokens", 100).unwrap());

@@ -14,10 +14,10 @@
 
 use std::sync::Arc;
 
+use a2a_protocol_extensions::idempotency;
+use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::error::A2aError;
-use a2a_protocol_types::idempotency;
 use a2a_protocol_types::responses::SendMessageResponse;
-use a2a_protocol_types::steering::{self, Delivery, Receipt};
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
 use a2a_protocol_types::{Message, MessageSendParams};
 

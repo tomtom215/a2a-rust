@@ -10,7 +10,7 @@
 //! hook that wrote none. An executor's own status message keeps its text and
 //! gains the cause; a status with no message is given one that says it.
 
-use a2a_protocol_types::cancel_cause::{CancelCause, set_cause};
+use a2a_protocol_extensions::cancel_cause::{CancelCause, set_cause};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};

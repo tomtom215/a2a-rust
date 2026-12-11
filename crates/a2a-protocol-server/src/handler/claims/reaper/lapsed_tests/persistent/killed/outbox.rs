@@ -334,7 +334,7 @@ pub(super) async fn delivered_once(
         let endings = records
             .iter()
             .filter(|r| {
-                r.kind == a2a_protocol_types::audit::kind::TASK_EVENT
+                r.kind == a2a_protocol_extensions::audit::kind::TASK_EVENT
                     && r.task_id.as_deref() == Some(id)
                     && r.state.as_deref() == canceled.as_str()
             })

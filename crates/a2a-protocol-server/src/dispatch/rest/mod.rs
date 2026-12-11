@@ -23,10 +23,10 @@ pub(crate) use error_response::{error_json_response, server_error_to_response};
 pub(crate) use error_response::{params_from_slice, params_from_value};
 #[cfg(feature = "axum")]
 pub(crate) use params::Unreadable;
-pub(super) use response::probe;
 #[cfg(feature = "axum")]
 pub(crate) use response::ready_body;
 pub(crate) use response::{extended_card_response, json_ok_response};
+pub(super) use response::{probe, read_body_limited};
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -60,6 +60,7 @@ pub struct RestDispatcher {
     card_handler: Option<StaticAgentCardHandler>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
+    admin: Option<super::AdminControlPlane>,
 }
 
 impl RestDispatcher {
@@ -82,7 +83,16 @@ impl RestDispatcher {
             card_handler,
             cors: None,
             config,
+            admin: None,
         }
+    }
+
+    /// Opts into serving the authenticated admin control plane
+    /// (`/admin/v1/halts`, `/admin/v1/leases`) on this dispatcher (`F-016`).
+    #[must_use]
+    pub fn with_admin(mut self, admin: super::AdminControlPlane) -> Self {
+        self.admin = Some(admin);
+        self
     }
 
     /// Sets CORS configuration for this dispatcher.
@@ -164,6 +174,17 @@ impl RestDispatcher {
             return resp;
         }
 
+        if super::AdminControlPlane::matches_path(&path) {
+            let mut resp = match &self.admin {
+                Some(admin) => admin.dispatch_http(req).await,
+                None => refused(not_found_response()),
+            };
+            if let Some(ref cors) = self.cors {
+                cors.apply_headers(&mut resp);
+            }
+            return resp;
+        }
+
         // Validate Content-Type for POST/PUT/PATCH requests. 400, not 415:
         // `ContentTypeNotSupportedError` is the A2A error this is, §5.4
         // assigns it 400, and it carries its `ErrorInfo` like every other
@@ -208,14 +229,18 @@ impl RestDispatcher {
         // produce the real VersionNotSupportedError (with its ErrorInfo
         // detail), not an anonymous 400.
         let version_value = super::requested_version(req.headers(), req.uri());
-        if let Err(err) = super::validate_version_header(
+        let protocol_version = match super::negotiate_version_header(
             version_value.as_deref(),
             self.config.require_version_header,
+            &self.config.supported_versions,
         ) {
-            return refused(server_error_to_response(
-                &crate::error::ServerError::Protocol(err),
-            ));
-        }
+            Ok(version) => version,
+            Err(err) => {
+                return refused(server_error_to_response(
+                    &crate::error::ServerError::Protocol(err),
+                ));
+            }
+        };
 
         // Strip the optional tenant prefix — `/{tenant}/...` from the proto's
         // `additional_bindings`, or this SDK's explicit `/tenants/{tenant}/`.
@@ -234,6 +259,7 @@ impl RestDispatcher {
         // this name, so a client cannot supply it (the WebSocket dispatcher
         // inserts it the same way).
         headers.insert(":path".to_owned(), path.clone());
+        super::record_protocol_version(&mut headers, protocol_version);
         super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
         super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
@@ -244,6 +270,7 @@ impl RestDispatcher {
         let mut resp =
             Box::pin(self.dispatch_rest(req, method.as_str(), rest_path, &query, tenant, &headers))
                 .await;
+        super::stamp_response_version(resp.headers_mut(), protocol_version);
         // Echo the activated extension set (requested ∩ card-declared) so
         // clients see which requested extensions the agent honored
         // (official-SDK convention).
@@ -513,7 +540,7 @@ impl RestDispatcher {
             "SendMessage"
         };
         let params: a2a_protocol_types::params::MessageSendParams =
-            match self.read_params(req, method, tenant, &[], headers).await {
+            match self.read_params(req, method, tenant, None, headers).await {
                 Ok(p) => p,
                 Err(resp) => return resp,
             };
@@ -587,7 +614,7 @@ impl RestDispatcher {
         // and — under the primary binding — the `tenant`. Until 2026-09-09
         // the body was never read, so both were dropped on this binding.
         let params: a2a_protocol_types::params::CancelTaskParams = match self
-            .read_params(req, "CancelTask", tenant, &[("id", id)], headers)
+            .read_params(req, "CancelTask", tenant, Some(id), headers)
             .await
         {
             Ok(p) => p,
@@ -612,7 +639,7 @@ impl RestDispatcher {
         // Request` under the primary binding); a GET has none and its
         // `?tenant=` was read by the caller.
         let params: a2a_protocol_types::params::TaskIdParams = match self
-            .read_params(req, "SubscribeToTask", tenant, &[("id", id)], headers)
+            .read_params(req, "SubscribeToTask", tenant, Some(id), headers)
             .await
         {
             Ok(p) => p,
@@ -648,7 +675,7 @@ impl RestDispatcher {
         // and the config lands in the caller's partition.
         let method = "CreateTaskPushNotificationConfig";
         let config: a2a_protocol_types::push::TaskPushNotificationConfig = match self
-            .read_params(req, method, tenant, &[("taskId", task_id)], headers)
+            .read_params(req, method, tenant, Some(task_id), headers)
             .await
         {
             Ok(c) => c,

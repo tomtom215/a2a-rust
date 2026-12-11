@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use a2a_protocol_types::audit::AuditRecord;
+use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use zeroize::Zeroizing;
 

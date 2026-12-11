@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use a2a_protocol_extensions::failure::{FailureClass, TaskFailureExt as _};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{RequestHandler, SendMessageResult};
 use a2a_protocol_server::streaming::{EventQueueReader, InMemoryQueueReader};
@@ -18,7 +19,6 @@ use a2a_protocol_server::tool_loop::{
     ToolLoopExecutor, ToolModel, ToolSet,
 };
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::params::{CancelTaskParams, MessageSendParams};
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -228,8 +228,8 @@ async fn the_turn_bound_fails_the_task_as_budget_exhausted() {
 /// them, and the task fails `budget-exhausted` saying which meter.
 #[tokio::test]
 async fn a_spent_token_budget_fails_the_task_as_budget_exhausted() {
+    use a2a_protocol_extensions::budget::{Budget, TOKENS_METER};
     use a2a_protocol_server::tool_loop::TokenUsage;
-    use a2a_protocol_types::budget::{Budget, TOKENS_METER};
 
     let costly = || {
         asks("service_status", r#"{"service":"checkout"}"#)
@@ -263,8 +263,8 @@ async fn a_spent_token_budget_fails_the_task_as_budget_exhausted() {
 /// ever (found by the live campaign, 2026-11-08).
 #[tokio::test]
 async fn a_provider_reporting_an_absurd_token_count_still_ends_the_task() {
+    use a2a_protocol_extensions::budget::{Budget, TOKENS_METER};
     use a2a_protocol_server::tool_loop::TokenUsage;
-    use a2a_protocol_types::budget::{Budget, TOKENS_METER};
 
     let absurd = || {
         asks("service_status", r#"{"service":"checkout"}"#)

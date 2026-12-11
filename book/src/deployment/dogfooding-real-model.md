@@ -43,8 +43,8 @@ curl -L -o model.gguf \
   'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf'
 llama-server -m model.gguf --port 11434 --alias qwen3.5:0.8b \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
-cargo run -p genai-a2a-agent     # GENAI_MODEL defaults to qwen3.5:0.8b
-cargo run -p incident-response   # INCIDENT_MODEL defaults to qwen3.5:0.8b
+cargo run --manifest-path examples/genai-agent/Cargo.toml         # GENAI_MODEL defaults to qwen3.5:0.8b
+cargo run --manifest-path examples/incident-response/Cargo.toml   # INCIDENT_MODEL defaults to qwen3.5:0.8b
 ```
 
 Both send a model name that matches no hosted provider to

@@ -69,8 +69,18 @@ does not build, so build first or it stops with "could not spawn
 With no `A2A_BIND_ADDR` the example binds an ephemeral port, drives itself over
 a real `a2a-protocol-client`, prints what came back, exits non-zero if either
 question failed, and reports whether the MCP leg was exercised. With one, it
-serves until Ctrl-C. `MCP_SERVER_BIN` points the agent at any other MCP stdio
-server.
+serves until Ctrl-C.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `OPENAI_API_KEY` | `"local"` (placeholder) | API key for the OpenAI-compatible client (ignored by local servers; required by hosted providers) |
+| `OPENAI_BASE_URL` | OpenAI default | Base URL of the OpenAI-compatible chat completions endpoint (e.g. `http://127.0.0.1:11434/v1` for local servers) |
+| `RIG_MODEL` | `qwen3:1.7b` | Model name requested from the provider |
+| `MCP_SERVER_BIN` | sibling `mcp-tool-server` | Path to any MCP stdio server executable (run with no arguments) |
+| `MCP_MAX_TOKENS` | `1024` | Output token cap per model turn |
+| `MCP_THINKING` | unset | Unset, sends `chat_template_kwargs: {"enable_thinking": false}` (for `llama-server`/vLLM); set to `1` to omit it for hosted providers that reject `chat_template_kwargs` |
+| `A2A_BIND_ADDR` | unset (demo mode) | Serve JSON-RPC on this `host:port` until Ctrl-C instead of running the self-driving demo |
+| `A2A_PUBLIC_URL` | derived from bind address | Externally reachable URL advertised on the agent card in server mode (wildcard binds default to `http://localhost:<port>`) |
 
 ### Talking to the MCP server directly
 

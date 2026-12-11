@@ -32,6 +32,7 @@
 //! # }
 //! ```
 
+pub(crate) mod load;
 mod members;
 mod selection;
 mod transport;
@@ -46,6 +47,7 @@ use a2a_protocol_types::AgentCard;
 use crate::error::{ClientError, ClientResult};
 use crate::retry::RetryBudget;
 
+pub use load::{DEFAULT_EWMA_DECAY, EndpointLoad, LOAD_HEADER, parse_load_header};
 pub(crate) use transport::BalancedTransport;
 
 /// How often [`DnsEndpoints`] resolves its name again, by default.

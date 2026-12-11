@@ -6,23 +6,21 @@ Upstream source of truth for the `a2a-protocol-slimrpc` binding.
 |---|---|
 | Upstream | [`a2aproject/experimental-cpb-slimrpc`](https://github.com/a2aproject/experimental-cpb-slimrpc) |
 | Branch | `main` |
-| Vendored | 2026-11-04, at upstream `bd1dd37` (first vendored 2026-08-16; re-vendored 2026-09-30 at `1328426`) |
-| Files | every `spec/**/*.md` on upstream `main`: `spec/v1/slimrpc.md`, `spec/v1/slimrpc-multicast.md`, `spec/v1/a2a-collaborative-task.md`, `spec/v1/a2a-shared-task.md`, `spec/v1/slimrpc-collaborative-task.md` |
+| Vendored | 2026-12-10, at upstream `7a10fde` (first vendored 2026-08-16; re-vendored 2026-09-30 at `1328426`, 2026-11-04 at `bd1dd37`) |
+| Files | every `spec/**/*.md` on upstream `main`: `spec/v1/slimrpc.md`, `spec/v1/slimrpc-multicast.md`, `spec/v1/slimrpc-collaborative-task.md` |
 | Implemented | the A2A 1.0 surface of `slimrpc.md` and `slimrpc-multicast.md`; see below |
 
 ```
-9f41c9dc0e406323364b3cda310236ce387531a8db12719a7f8d25dc4f7052f9  a2a-collaborative-task.md
-09624ccafb7bba97e3a2dd729d3b717e56d996f4f9b38f4b592531e6b4feefb1  a2a-shared-task.md
-ef95099c806b9f4856364720dd3936a289ec53e12d4fd3b5d654df23061745f2  slimrpc-collaborative-task.md
+9ab46fef4a8bd1b78d5a6aab1da37a9565a717704a44474f635e6fe1a9a05dec  slimrpc-collaborative-task.md
 09842ae391d4265ddfadab303b063844516bf37e3fc8c0810a0f98830b2a195d  slimrpc-multicast.md
 ad52a877c965675a24552be118e4f81a6a9cf581c2c755232c22a8d90efec03f  slimrpc.md
 ```
 
 Every file upstream carries on `main` is vendored, because
 `scripts/check_slimrpc_spec.sh` takes its inventory from upstream rather than
-from a list kept here. Vendored is therefore not the same as implemented: the
-three collaborative-task documents are here so that a change to them fails CI,
-not because this binding follows them.
+from a list kept here. Vendored is therefore not the same as implemented:
+`slimrpc-collaborative-task.md` is here so that a change to it fails CI,
+not because this binding follows it.
 
 ## Why these are here
 
@@ -118,27 +116,60 @@ before, and neither `artifact_updates` nor `user_artifacts` appears in this
 repository's vendored A2A proto or types crate. `scripts/check_slimrpc_spec.sh`
 now reads: 5 files on upstream main, all vendored and matching.
 
+## The 2026-12-10 re-vendor, and why the binding did not follow
+
+The `Official TCK` run on PR #250 failed this check because upstream merged
+commit `7a10fde` (upstream PR #24, 2026-12-09: *"fix: move collaborative-task
+and shared-task specs to dedicated repo"*), which moved the two
+transport-independent documents (`spec/v1/a2a-collaborative-task.md` and
+`spec/v1/a2a-shared-task.md`) out of `a2aproject/experimental-cpb-slimrpc`
+`main` into [`a2aproject/experimental-ext-collaborative-task`](https://github.com/a2aproject/experimental-ext-collaborative-task)
+and rewrote the eleven relative markdown links in
+`spec/v1/slimrpc-collaborative-task.md` (sha-256 `ef95099c…` to `9ab46fef…`) to
+full GitHub URLs pointing there.
+
+The whole diff was read. Both implemented documents (`slimrpc.md` and
+`slimrpc-multicast.md`) are byte-identical to before, and
+`slimrpc-collaborative-task.md` has zero normative changes. The decision is
+that `bindings/a2a-protocol-slimrpc` does not change: the two withdrawn
+transport-independent copies are removed from `spec/slimrpc_v1/`,
+`slimrpc-collaborative-task.md` is re-vendored verbatim, and the nine
+pre-`7a10fde` upstream branches that still carry the pre-split copies of
+`a2a-collaborative-task.md` and `a2a-shared-task.md` (verified identical to the
+already-triaged copies from `1328426` / `bd1dd37`) are recorded in
+`KNOWN_BRANCH_SPECS` in `scripts/check_slimrpc_spec.sh`.
+
 ## Vendored, not implemented
 
 | file (on upstream `main` since 2026-09-29, `1328426`) | status |
 |---|---|
-| `spec/v1/a2a-collaborative-task.md` (since 2026-09-11, `cb245fc`, where it replaced `spec/v1/a2a-broadcast-live.md`: the transport-independent half, reframed around a relay that joins each agent's task to its peers) | **not implemented here.** It defers every transport question to the SLIMRPC profile below, so it is not this binding's to implement; and its §4.3 makes appending peer messages to A2A 1.1's `timeline` as `TimelineEntry(Message)` a MUST, while the `StreamRequest` vocabulary of its §5.1 translation table — `TaskMessageUpdateEvent` included — is absent from `proto/a2a_v1/a2a.proto`. (Since 2026-09-29 `slimrpc.md` and `slimrpc-multicast.md` name `StreamRequest`, but only as the request type of A2A 1.1's `SendLiveMessage`; neither names `TaskMessageUpdateEvent`.) Narrower than the objection to its predecessor: §2.1's basic relay tier does claim A2A 1.0+, so §4.3 is what blocks it, not the method surface. Re-triage when A2A 1.1 ships. Triaged in `scripts/check_slimrpc_spec.sh` while it was branch-only, and moved here when upstream merged it. |
-| `spec/v1/a2a-shared-task.md` (since 2026-09-10, `40c2360`: the shared-task extension the collaborative-task design builds on) | **not implemented here.** Transport-independent — an extension URI (`https://a2a-protocol.org/extensions/shared-task/v1`), a `message-sender` metadata key (renamed from `task-sender` and namespaced under that URI at `1679a1b`, 2026-09-10) and multi-sender rules, nothing SLIMRPC-specific — so it is not this binding's to implement; its §3.3 preserves the sender on 1.1's `TimelineEntry`, which no released A2A specification defines. Re-triage with `a2a-collaborative-task.md` when A2A 1.1 ships. Triaged in `scripts/check_slimrpc_spec.sh` while it was branch-only, and moved here when upstream merged it. |
-| `spec/v1/slimrpc-collaborative-task.md` (since 2026-09-11, `cb245fc`, a 54%-similar rename of `spec/v1/slimrpc-broadcast-live.md`, itself the 2026-09-02 `daddfb2` rename of `spec/v1/slimrpc-collaborative-channel.md` — earlier rows here dated that move 2026-09-03 and credited `0c38776`, which touches only `examples/` and was merely the branch tip this shallow-cloning check could see; neither predecessor exists on any upstream branch now) | **not implemented here** — for reasons that have changed, so the previous ones are not being reused. Its §§3.1 and 4 now activate a session with `SendLiveMessage` **or** 1.0's `SendStreamingMessage`, so it no longer requires an A2A 1.1 method. What blocks it now: it is the profile of `a2a-collaborative-task.md` above, whose §4.3 `TimelineEntry` MUST is 1.1-only; its native mode needs SLIM shared-responses group channels (§3.1, `Server.new_with_shared_responses_and_connection`), which this binding does not have — it implements `slimrpc-multicast.md` from `main`, a different operation; and until 2026-09-29 the document had never reached `main`, its text having changed seven further times on 2026-09-11 alone, after the reframe, through the tip `36b03a7` — the text upstream then merged unchanged. That last point was a reason while it held; the others still stand. The official `a2a-slimrpc` crate (v0.2.7) still implements the withdrawn Collaborate design — `experimental.slimrpc.collaborative_channel.v1.CollaborativeChannelService`, `Collaborate`, and `slim-src` sender attribution are all present in its source. Triaged in `scripts/check_slimrpc_spec.sh` while it was branch-only, and moved here when upstream merged it. |
+| `spec/v1/slimrpc-collaborative-task.md` (since 2026-09-11, `cb245fc`, a 54%-similar rename of `spec/v1/slimrpc-broadcast-live.md`, itself the 2026-09-02 `daddfb2` rename of `spec/v1/slimrpc-collaborative-channel.md` — earlier rows here dated that move 2026-09-03 and credited `0c38776`, which touches only `examples/` and was merely the branch tip this shallow-cloning check could see; neither predecessor exists on any upstream branch now) | **not implemented here** — for reasons that have changed, so the previous ones are not being reused. Its §§3.1 and 4 now activate a session with `SendLiveMessage` **or** 1.0's `SendStreamingMessage`, so it no longer requires an A2A 1.1 method. What blocks it now: it is the profile of `a2a-collaborative-task.md` (moved to `a2aproject/experimental-ext-collaborative-task` at `7a10fde`, 2026-12-09), whose §4.3 `TimelineEntry` MUST is 1.1-only; its native mode needs SLIM shared-responses group channels (§3.1, `Server.new_with_shared_responses_and_connection`), which this binding does not have — it implements `slimrpc-multicast.md` from `main`, a different operation; and until 2026-09-29 the document had never reached `main`, its text having changed seven further times on 2026-09-11 alone, after the reframe, through the tip `36b03a7` — the text upstream then merged unchanged. That last point was a reason while it held; the others still stand. The official `a2a-slimrpc` crate (v0.2.7) still implements the withdrawn Collaborate design — `experimental.slimrpc.collaborative_channel.v1.CollaborativeChannelService`, `Collaborate`, and `slim-src` sender attribution are all present in its source. Triaged in `scripts/check_slimrpc_spec.sh` while it was branch-only, and moved here when upstream merged it. |
+
+*Previously vendored here (2026-09-29 to 2026-12-09) and moved by upstream
+`7a10fde` to `a2aproject/experimental-ext-collaborative-task` (both
+transport-independent and blocked by A2A 1.1 `TimelineEntry`; not implemented
+here): `spec/v1/a2a-collaborative-task.md` and `spec/v1/a2a-shared-task.md`.*
 
 ## Upstream branches, and what is on them
 
-Verified 2026-08-26 by cloning all branch tips, and re-verified 2026-09-12 the
-same way after the nightly `Official TCK` run of that morning failed on two
-untriaged files, and again on 2026-09-30 after upstream's merge.
-`feat/slimrpc-collaborative-channel` still exists, but every spec file on it is
-now on `main` too, so it carries nothing branch-only. One other branch carries a
-specification that has never been merged. `feat/a2a-collaborate-plugin`, new
-since the last survey, changes `examples/` only and no spec file.
+Verified 2026-08-26 by cloning all branch tips, re-verified 2026-09-12 and
+2026-09-30, and re-verified 2026-12-10 after upstream `7a10fde` split the two
+transport-independent collaborative-task documents out of `main`. One branch
+carries a SLIMRPC specification that has never been merged:
 
 | branch | file | status |
 |---|---|---|
 | `feat/slimrpc-channel-moderator` | `spec/v1/slimrpc-channel-moderator.md` | not implemented by this binding or by the official crate. |
+
+Nine pre-`7a10fde` branches (`feat/a2a-collaborate-plugin`,
+`feat/ecommerce-collab-scenario-and-prettier-output`,
+`feat/import-{dotnet,go,java,node,python}-sdk`,
+`feat/slimrpc-collaborative-channel`,
+`fix/collaborative-task-artifact-relay-a2av11`) still carry the pre-split copies
+of `spec/v1/a2a-collaborative-task.md` and `spec/v1/a2a-shared-task.md` that
+left `main` in `7a10fde`; all eighteen `(branch, path)` entries are triaged in
+`KNOWN_BRANCH_SPECS` in `scripts/check_slimrpc_spec.sh` with the same
+not-implemented disposition.
 
 Two further branches carry only the pre-versioning `spec/` layout that
 `spec/v1/` on `main` superseded, and `KNOWN_BRANCH_SPECS` in

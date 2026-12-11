@@ -52,9 +52,10 @@ let handler = RequestHandlerBuilder::new(MyAgent)
 # }
 ```
 
-A throttled call answers `429` with `Retry-After` on HTTP+JSON, `200` with a
-`-32603` body on JSON-RPC, and `RESOURCE_EXHAUSTED` on gRPC; every binding
-carries a `RetryInfo` detail giving the seconds until the window ends.
+A throttled call answers `429` with `Retry-After` on HTTP+JSON, `200` with
+`Retry-After` and a `-32603` body on JSON-RPC, and `RESOURCE_EXHAUSTED` on
+gRPC; every binding carries a `RetryInfo` detail giving the seconds until the
+window ends.
 
 ## Several replicas
 

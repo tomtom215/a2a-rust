@@ -5,53 +5,23 @@
 
 //! A task delegated to another agent, cancelled with its parent.
 //!
-//! A2A has no link between a task and the tasks its agent creates on other
-//! agents: cancelling a parent does nothing to its children unless the
-//! parent's code cancels each one. Measured in `examples/swarm`, every child
-//! was left running when its root was cancelled and the orchestrator had not
-//! written that cascade itself (`docs/swarm-orchestration.md`, G1).
+//! A [`Delegation`] sends a child as a stream, learns the child's task id from
+//! the first event that names it, and sends `CancelTask` when the parent asks
+//! ([`Delegation::cancel`] / [`Delegation::wait`]), when the child's stream
+//! cannot be resumed ([`ResumePolicy`]), or when the handle is dropped before
+//! the child settles (routed through a bounded [`CancellationDrain`]).
 //!
-//! A [`Delegation`] is that cascade, written once. It sends the child as a
-//! stream, learns the child's task id from the first event that names it, and
-//! sends `CancelTask` for the child when
-//!
-//! * the parent asks it to — [`cancel`](Delegation::cancel), or the `cancel`
-//!   future given to [`wait`](Delegation::wait) completing;
-//! * the child's stream is lost before the child settled and could not be
-//!   resumed (see [`ResumePolicy`]), since nothing is left watching it; or
-//! * the handle is dropped before the child settled — the parent's own task
-//!   was aborted, or its code returned early.
-//!
-//! A child *settles* when it reaches a terminal state, or an interrupted one
-//! (`input-required`, `auth-required`): then it is waiting for the parent,
-//! not running, and the parent decides what happens next.
-//!
-//! On its own it does **not** cover a parent that crashes: the handle dies
-//! with the process. [`start_leased`](Delegation::start_leased) does. It
-//! grants the child a lease (`a2a_protocol_types::lease`, ADR 0020) and
-//! renews it every third of its time to live while the handle lives, and
-//! an agent that grants leases stops a child whose lease lapses. A parent
-//! that crashes, hangs, is partitioned away, or [`detach`](Delegation::detach)es
-//! stops renewing, and its child stops within the time to live.
-//!
-//! [`start_budgeted`](Delegation::start_budgeted) sends the child a budget
-//! carved out of the parent's (`a2a_protocol_types::budget`, ADR 0023): a
-//! deadline inside the parent's and meters reserved from it. When the child
-//! settles on a status update that reports its spend, the parent is charged
-//! that instead of the reservation; every other ending refunds nothing.
-//!
-//! Every `start` gives the child's message an idempotency key
-//! (`a2a_protocol_types::idempotency`, ADR 0026) when the message has none,
-//! whatever the client believes of the agent (DEC-08). Against an agent known
-//! to honour keys ([`A2aClient::honours_idempotency`]) a client with a retry
-//! policy retries a send that failed ambiguously without starting a second
-//! child; against any agent that honours them, the same message sent again
-//! with the handle's [`idempotency_key`](Delegation::idempotency_key) reaches
-//! the child the first created (after [`Outcome::Lost`] with no task id, say),
-//! and a journal record's key does the same after a restart
-//! ([`DelegationOptions::resending`]). A server of this SDK whose store
-//! cannot honour keys refuses the key, typed, before it runs anything; a key
-//! the start added is then taken off and the message sent once more.
+//! * **Leases** ([`Delegation::start_leased`], [`LeaseGroup`], [`RenewalWheel`]):
+//!   grant and renew standalone or hierarchical leases so crashed parents stop
+//!   their children within the lease TTL while scaling to thousands of children.
+//! * **Budgets** ([`Delegation::start_budgeted`]): carve deadlines and meters
+//!   out of the parent's budget and settle spend on completion.
+//! * **Idempotency & fenced journals** ([`DelegationOptions::with_fenced_journal`],
+//!   [`SupervisorRecovery`]): attach idempotency keys automatically and survive
+//!   replica crashes without split-brain.
+//! * **Fan-out groups** ([`DelegationGroup`]): bounded concurrency with
+//!   collect-all, fail-fast, quorum, and first-success policies, capturing the
+//!   full final `Task` and `Artifact`s directly on [`Delegated`].
 //!
 //! ```rust,no_run
 //! use std::sync::Arc;
@@ -76,35 +46,61 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_types::budget::BudgetStatus;
+use a2a_protocol_extensions::budget::BudgetStatus;
 use a2a_protocol_types::{MessageSendParams, StreamResponse};
 
 use crate::client::A2aClient;
 use crate::error::{ClientError, ClientResult};
 use crate::streaming::EventStream;
 
+mod capture;
 mod child_budget;
 mod continuation;
+mod drain;
 mod drop;
+mod group;
 mod journal;
+#[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
+mod journal_cipher;
 mod keys;
+mod lease_group;
 mod options;
 mod origin;
 mod outcome;
 mod policy;
+mod recovery;
 mod renewal;
 mod resume;
+#[cfg(test)]
+mod scale_tests;
 mod steer;
 #[cfg(test)]
 mod testing;
+mod wheel;
 pub use continuation::{HAND_OFF_METADATA_KEY, HandOffPolicy};
+pub use drain::{
+    CancellationDrain, DEFAULT_DRAIN_CONCURRENCY, DEFAULT_DRAIN_QUEUE_CAP, DrainReport,
+};
+pub use group::{
+    DEFAULT_DRAIN_TIMEOUT, DEFAULT_GROUP_CONCURRENCY, DelegationGroup, DelegationSpec,
+    GroupMemberOutcome, GroupOutcome, GroupPolicy, MemberResult,
+};
+#[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
+pub use journal_cipher::{AES_256_KEY_LEN, Aes256GcmJournalCipher, MAX_KEY_ID_LEN};
+pub use lease_group::LeaseGroup;
 pub use options::DelegationOptions;
 use origin::Origin;
 pub use outcome::{Delegated, Outcome};
 pub use policy::ResumePolicy;
+pub use recovery::{
+    ClientResolver, DEFAULT_CLAIM_LEASE_TTL, DEFAULT_RECOVERY_BATCH_SIZE,
+    DEFAULT_RECOVERY_CONCURRENCY, DEFAULT_RECOVERY_POLL_INTERVAL, FnClientResolver, JournalClock,
+    ParamsProvider, RecoveredOutcome, SupervisorRecovery, SupervisorRecoveryConfig,
+};
 use renewal::Renewal;
 use resume::Resumed;
 pub use steer::{ChildSteering, SteerHandle, Steering, steer_all};
+pub use wheel::{DEFAULT_WHEEL_CONCURRENCY, RenewalWheel};
 
 /// How long a cancel waits for the child's id, when it is asked for before
 /// the first event named the child.
@@ -167,6 +163,10 @@ pub struct Delegation {
     continued: u32,
     /// How a handed-back child is continued.
     hand_off_policy: HandOffPolicy,
+    /// Full final `Task` and `Artifact`s folded from stream/fetch responses.
+    capture: capture::CapturedTask,
+    /// Bounded cancellation drain for drop-triggered cancels.
+    drain: Option<drain::CancellationDrain>,
 }
 
 impl Delegation {
@@ -219,6 +219,11 @@ impl Delegation {
         self.settled.is_some()
     }
 
+    /// Attaches a tracked [`CancellationDrain`] for drop-triggered cancels.
+    fn set_drain(&mut self, drain: drain::CancellationDrain) {
+        self.drain = Some(drain);
+    }
+
     /// The child's next event, for a parent that wants to see them; the
     /// handle keeps track of the child's id and state either way. `None`
     /// when the stream has ended.
@@ -249,6 +254,7 @@ impl Delegation {
     }
 
     fn observe(&mut self, ev: &StreamResponse) {
+        self.capture.observe(ev);
         let mut report = None;
         if let (None, Some(id), Some(renewal)) = (&self.task_id, task_id_of(ev), &self.renewal) {
             *renewal
@@ -308,27 +314,15 @@ impl Delegation {
         self.wait_or_hand_off(cancel, std::future::pending()).await
     }
 
-    /// [`wait`](Self::wait) for a supervisor that is shut down on purpose and
-    /// must not take its children with it.
+    /// [`wait`](Self::wait) for a supervisor that may shut down gracefully
+    /// without cancelling its children.
     ///
-    /// `cancel` is the parent being cancelled: the child is cancelled, as
-    /// [`wait`](Self::wait) does. `hand_off` is the supervisor being shut down
-    /// (the signal it passes to `Server::serve_with_shutdown`, for one). When
-    /// it completes and the delegation keeps a journal record (see
-    /// [`start_journaled`](Self::start_journaled)) and the child has been
-    /// named, the child is **left running**, the record is left open at the
-    /// position the stream reached, and the outcome is
-    /// [`Outcome::HandedOff`]: the next supervisor lists its open records
-    /// ([`DelegationJournal::open`](a2a_protocol_types::delegation_journal::DelegationJournal::open))
-    /// and [`reattach`](Self::reattach)es. With no journal there is nothing to
-    /// find the child by, so it is cancelled. When both futures are ready,
-    /// `hand_off` wins: a graceful shutdown fires the executor's cancellation
-    /// token as well as the supervisor's own signal, and must not be read as
-    /// the parent's cancel.
-    ///
-    /// A child's lease, if it has one, stops being renewed with this handle;
-    /// the next supervisor renews it (see
-    /// [`reattach_with`](Self::reattach_with)) before its time to live runs out.
+    /// When `hand_off` completes and the handle keeps a journal record with a
+    /// known child id, the child is left running, progress is persisted, any
+    /// fenced claim is released, and [`Outcome::HandedOff`] is returned. When
+    /// both `cancel` and `hand_off` are ready, `hand_off` wins. If this
+    /// handle's fenced journal lease is taken over by a newer replica, it
+    /// also exits with [`Outcome::HandedOff`] without cancelling the child.
     pub async fn wait_or_hand_off<C, H>(mut self, cancel: C, hand_off: H) -> Delegated
     where
         C: Future<Output = ()>,
@@ -336,12 +330,17 @@ impl Delegation {
     {
         tokio::pin!(cancel);
         tokio::pin!(hand_off);
+        let mut fenced_rx = self.fenced_receiver();
         loop {
+            if self.is_fenced_out() {
+                return self.fenced_out_exit();
+            }
             if let Some(outcome) = self.settled.take() {
                 return self.finish(outcome).await;
             }
             tokio::select! {
                 biased;
+                () = wait_fenced(&mut fenced_rx) => return self.fenced_out_exit(),
                 () = &mut hand_off => return self.hand_off().await,
                 ev = self.next_event() => {
                     let error = match ev {
@@ -349,8 +348,6 @@ impl Delegation {
                         Some(Err(e)) => Some(e),
                         Some(Ok(_)) | None => None,
                     };
-                    // A turn a shutdown handed back runs again only when it
-                    // is sent again (ADR 0054).
                     if self.handed_back && self.continue_handed_back().await {
                         continue;
                     }
@@ -368,7 +365,6 @@ impl Delegation {
     /// Cancels the child now, unless it has already settled. If its id is
     /// not yet known, reads its stream for up to the id wait to learn it.
     pub async fn cancel(mut self) -> Delegated {
-        // Returns at once when the id is already known or the child settled.
         let wait = self.id_wait;
         let _ = tokio::time::timeout(wait, async {
             while self.task_id.is_none()
@@ -384,20 +380,21 @@ impl Delegation {
             return self.finish(Outcome::Unreachable).await;
         };
         let outcome = match self.client.cancel_task_in(self.tenant.clone(), id).await {
-            Ok(task) if task.status.state.is_terminal() => {
-                Outcome::of(task.status).unwrap_or(Outcome::Unreachable)
+            Ok(task) => {
+                self.capture.apply_task(&task);
+                if task.status.state.is_terminal() {
+                    Outcome::of(task.status).unwrap_or(Outcome::Unreachable)
+                } else {
+                    Outcome::CancelRequested(task.status)
+                }
             }
-            Ok(task) => Outcome::CancelRequested(task.status),
             Err(e) => Outcome::CancelFailed(e),
         };
         self.finish(outcome).await
     }
 
     /// Stops following the child without cancelling it, and returns its id
-    /// if known. From here the caller is responsible for the child — for
-    /// instance a supervisor that records the id and
-    /// [`last_event_id`](Self::last_event_id) durably and
-    /// [`reattach`](Self::reattach)es after a restart.
+    /// if known.
     #[must_use]
     pub fn detach(mut self) -> Option<String> {
         self.armed = false;
@@ -410,20 +407,39 @@ impl Delegation {
         if self.journal.is_none() || self.task_id.is_none() {
             return self.cancel().await;
         }
-        // The position the next supervisor resumes from, written at once.
         self.note_progress(true).await;
+        self.release_journal_claim().await;
         self.armed = false;
-        self.journal = None; // not settled: the record stays open
+        self.journal = None;
+        let (task, artifacts) = std::mem::take(&mut self.capture).into_parts();
         Delegated {
             task_id: self.task_id.take(),
             outcome: Outcome::HandedOff,
+            task,
+            artifacts,
+        }
+    }
+
+    /// Disarms and exits without cancelling the child after another replica
+    /// fenced out this handle's journal claim (`F-007`).
+    fn fenced_out_exit(mut self) -> Delegated {
+        self.armed = false;
+        self.renewal = None;
+        self.journal = None;
+        let (task, artifacts) = std::mem::take(&mut self.capture).into_parts();
+        Delegated {
+            task_id: self.task_id.take(),
+            outcome: Outcome::HandedOff,
+            task,
+            artifacts,
         }
     }
 
     async fn lost(self, error: Option<ClientError>) -> Delegated {
+        if self.is_fenced_out() {
+            return self.fenced_out_exit();
+        }
         if let (Some(id), None) = (self.task_id.clone(), &self.settled) {
-            // Best-effort: the child may settle between the loss and the
-            // request, and that race is not an error.
             let _ = self.client.cancel_task_in(self.tenant.clone(), id).await;
         }
         self.finish(Outcome::Lost(error)).await
@@ -435,10 +451,24 @@ impl Delegation {
         if let Some(budget) = self.budget.take() {
             budget.settle();
         }
+        let (task, artifacts) = std::mem::take(&mut self.capture).into_parts();
         Delegated {
             task_id: self.task_id.take(),
             outcome,
+            task,
+            artifacts,
         }
+    }
+}
+
+async fn wait_fenced(rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+    if let Some(r) = rx {
+        if *r.borrow() {
+            return;
+        }
+        let _ = r.wait_for(|v| *v).await;
+    } else {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -447,6 +477,7 @@ fn task_id_of(ev: &StreamResponse) -> Option<&str> {
     match ev {
         StreamResponse::Task(t) => Some(&t.id.0),
         StreamResponse::StatusUpdate(u) => Some(&u.task_id.0),
+        StreamResponse::ArtifactUpdate(a) => Some(&a.task_id.0),
         _ => None,
     }
 }

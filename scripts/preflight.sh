@@ -391,9 +391,10 @@ tier_full() {
     fi
     # --jobs a,b: only those jobs' gates. Each name must be a gate job, because
     # a name that matches nothing would otherwise be an empty run.
-    local job
+    local job known
+    known=$(printf '%s\n' "$GATE_JOBS" | tr -d '^$()' | tr '|' '\n')
     for job in $(printf '%s' "$JOBS_ONLY" | tr ',' ' '); do
-        if ! printf '%s' "$GATE_JOBS" | tr -d '^$()' | tr '|' '\n' | grep -Fxq -- "$job"; then
+        if ! grep -Fxq -- "$job" <<<"$known"; then
             printf 'preflight: --jobs %s: not a gate job (see --list for the jobs)\n' "$job" >&2
             exit 2
         fi

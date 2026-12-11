@@ -3,7 +3,7 @@
 
 //! Steering a running task: a message to a task that is still `working`,
 //! delivered to the executor through an inbox (ADR 0036, the extension in
-//! [`a2a_protocol_types::steering`]).
+//! [`a2a_protocol_extensions::steering`]).
 //!
 //! Off by default. [`RequestHandlerBuilder::with_steering`] turns it on, the
 //! agent card then declares the extension, and a `SendMessage` that names a

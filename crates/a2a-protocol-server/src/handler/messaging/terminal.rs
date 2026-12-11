@@ -26,14 +26,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use a2a_protocol_extensions::failure::FailureClass;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::failure::FailureClass;
 use a2a_protocol_types::message::Message;
 
 use a2a_protocol_types::task::{TaskState, TaskStatus};
 
-use a2a_protocol_types::budget::BudgetHandle;
+use a2a_protocol_extensions::budget::BudgetHandle;
 
 use super::super::ExecutorTurn;
 use crate::executor::AgentExecutor;

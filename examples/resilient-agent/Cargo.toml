@@ -25,7 +25,8 @@ sqlite = ["a2a-protocol-server/sqlite"]
 postgres = ["a2a-protocol-server/postgres"]
 
 [dependencies]
-a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
+a2a-protocol-types      = { path = "../../crates/a2a-protocol-types" }
+a2a-protocol-extensions = { path = "../../crates/a2a-protocol-extensions" }
 a2a-protocol-client = { path = "../../crates/a2a-protocol-client" }
 # `otlp`: the SDK's `Telemetry`, which exports each
 # signal an OTLP endpoint is configured for (`OTEL_EXPORTER_OTLP_ENDPOINT` or
