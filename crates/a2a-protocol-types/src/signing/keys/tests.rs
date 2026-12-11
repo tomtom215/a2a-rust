@@ -314,3 +314,37 @@ fn a_card_verifies_when_any_of_its_signatures_does() {
     signed.signatures = Some(vec![stale, current]);
     verify_card_with_jwks(&signed, &set).unwrap();
 }
+
+#[test]
+fn malformed_verifying_key_does_not_panic_jwk_conversion() {
+    let (_, es, ed) = jwks();
+    assert_eq!(
+        Jwk::try_from_verifying_key(&es, Some("es-1")).unwrap(),
+        Jwk::from_verifying_key(&es, Some("es-1"))
+    );
+    assert_eq!(
+        Jwk::try_from_verifying_key(&ed, Some("ed-1")).unwrap(),
+        Jwk::from_verifying_key(&ed, Some("ed-1"))
+    );
+
+    let malformed = [
+        VerifyingKey::Es256(Vec::new()),
+        VerifyingKey::Es256(vec![0x04; 64]),
+        VerifyingKey::Es256(vec![0x04; 66]),
+        VerifyingKey::Es256(vec![0x02; 65]),
+        VerifyingKey::EdDsa(Vec::new()),
+        VerifyingKey::EdDsa(vec![0x42; 31]),
+        VerifyingKey::EdDsa(vec![0x42; 33]),
+    ];
+    for key in &malformed {
+        assert!(
+            Jwk::try_from_verifying_key(key, Some("bad")).is_err(),
+            "malformed key {key:?} must be rejected by try_from_verifying_key"
+        );
+        let jwk = Jwk::from_verifying_key(key, Some("bad"));
+        assert!(
+            jwk.verifying_key().is_err(),
+            "malformed key {key:?} must not produce a usable JWK: {jwk:?}"
+        );
+    }
+}

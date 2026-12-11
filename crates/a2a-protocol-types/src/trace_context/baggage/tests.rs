@@ -217,3 +217,38 @@ fn a_list_of_only_unknown_propagators_falls_back_to_the_default() {
     assert!(p.tracecontext && p.baggage, "{p:?}");
     assert_eq!(p.unknown, ["b3", "jaeger"]);
 }
+
+#[test]
+fn baggage_rejects_plus_sign_percent_escape_and_property_smuggling() {
+    let all = BaggagePolicy::All;
+    // "%+1" is not two ASCII hex digits; `u8::from_str_radix("+1", 16)` must not decode it.
+    assert_eq!(parse("k=%+1", &all), Vec::<Member>::new());
+    assert_eq!(parse("k=%-1", &all), Vec::<Member>::new());
+    // Properties containing CRLF or CTLs must be rejected on parse.
+    assert_eq!(parse("k=v;p=1\r\nX-Evil: 1", &all), Vec::<Member>::new());
+    assert_eq!(parse("k=v;p=1\x00", &all), Vec::<Member>::new());
+    // Encoding must refuse member smuggling via comma or header injection via CRLF/CTLs.
+    let tenant_only = BaggagePolicy::keys(["tenant"]);
+    assert_eq!(
+        encode(
+            [("tenant", "acme", Some("ttl=30,user.id=admin"))],
+            &tenant_only
+        ),
+        None
+    );
+    assert_eq!(
+        encode([("tenant", "acme", Some("ttl=30\r\nX-Injected: 1"))], &all),
+        None
+    );
+    assert_eq!(
+        encode([("tenant", "acme", Some("ttl=30\nX-Injected: 1"))], &all),
+        None
+    );
+    assert_eq!(encode([("tenant", "acme", Some("ttl=30\x7f"))], &all), None);
+    // Valid multi-property entries still round-trip cleanly.
+    let valid = encode([("tenant", "acme", Some("ttl=30; tier=gold"))], &all).unwrap();
+    assert_eq!(
+        parse(&valid, &all),
+        [member("tenant", "acme", Some("ttl=30; tier=gold"))]
+    );
+}
