@@ -221,7 +221,7 @@ impl CallerDataController {
 
     /// Permanently erases all data belonging to `caller` across every attached
     /// store and records the erasure event in `audit_chain` (when an
-    /// [`AuditLog`] is attached; GDPR Art. 17).
+    /// `AuditLog` is attached; GDPR Art. 17).
     ///
     /// # Errors
     ///

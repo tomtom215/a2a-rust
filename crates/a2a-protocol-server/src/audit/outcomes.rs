@@ -44,9 +44,9 @@ impl AuditLog {
     /// [`RequestHandlerBuilder::with_audit`](crate::RequestHandlerBuilder::with_audit))
     /// to auto-start draining recovered records on startup.
     ///
-    /// When [`with_privacy`](Self::with_privacy) is enabled, prefer
+    /// When `with_privacy` (feature `encryption`) is enabled, prefer
     /// [`try_with_wal_spool`](Self::try_with_wal_spool) with an
-    /// [`AuditWalSpool::open_encrypted`] spool; an unencrypted WAL is refused
+    /// `AuditWalSpool::open_encrypted` spool; an unencrypted WAL is refused
     /// from receiving plaintext records at runtime when privacy is active.
     #[must_use]
     pub fn with_wal_spool(mut self, spool: AuditWalSpool) -> Self {
@@ -62,7 +62,7 @@ impl AuditLog {
     }
 
     /// Fallible variant of [`with_wal_spool`](Self::with_wal_spool) that fails
-    /// closed when [`AuditPrivacy`](super::AuditPrivacy) is enabled on this log
+    /// closed when `AuditPrivacy` (feature `encryption`) is enabled on this log
     /// and `spool` is not encrypted (`AUD-P0-04`).
     ///
     /// # Errors

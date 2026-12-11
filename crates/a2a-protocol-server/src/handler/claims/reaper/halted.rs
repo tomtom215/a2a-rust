@@ -167,7 +167,8 @@ impl Reaper {
         );
         let ending = TenantContext::scope_partition(partition, &token, async {
             self.settle_reservations(task_id).await;
-            self.cancel_halted(tenant, task_id, &lost, claims.ttl).await
+            self.cancel_halted(tenant, caller, task_id, &lost, claims.ttl)
+                .await
         })
         .await;
         if ending.keeps_claim() {
@@ -183,6 +184,7 @@ impl Reaper {
     async fn cancel_halted(
         &self,
         tenant: &str,
+        caller: Option<&str>,
         task_id: &str,
         lost: &CancellationToken,
         ttl: std::time::Duration,
@@ -205,7 +207,7 @@ impl Reaper {
                 Ending::Ended { owed: true }
             };
         }
-        if !task.status.state.is_interrupted() || !self.halted.covers(tenant, &task) {
+        if !task.status.state.is_interrupted() || !self.halted.covers(tenant, caller, &task) {
             return Ending::Later;
         }
         self.cancel_parked_task(task, CancelCause::Halted, lost, ttl)

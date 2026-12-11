@@ -19,6 +19,32 @@ use super::sql::{
     PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of,
 };
 
+async fn acquire_append_locks(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    chain: &str,
+    base: &str,
+) -> A2aResult<()> {
+    if chain == base {
+        sqlx::query(LOCK_BASE_SQL)
+            .bind(base)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+    } else {
+        sqlx::query(LOCK_BASE_SHARED_SQL)
+            .bind(base)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+        sqlx::query(LOCK_SHARD_SQL)
+            .bind(chain)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+    }
+    Ok(())
+}
+
 /// Reads the head and stores the record that follows it in one transaction
 /// using the deadlock-free disjoint base/shard advisory-lock protocol:
 /// - Unsharded (`chain == base`): exclusive base lock ONLY (never shared->exclusive).
@@ -34,24 +60,7 @@ pub(super) async fn append_next(
 ) -> A2aResult<NamedAppend> {
     let base = logical_base(chain);
     let mut tx = pool.begin().await.map_err(|e| db(&e))?;
-    if chain == base {
-        sqlx::query(LOCK_BASE_SQL)
-            .bind(base)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-    } else {
-        sqlx::query(LOCK_BASE_SHARED_SQL)
-            .bind(base)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-        sqlx::query(LOCK_SHARD_SQL)
-            .bind(chain)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-    }
+    acquire_append_locks(&mut tx, chain, base).await?;
     if !sids.is_empty() {
         let present: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM a2a_audit_subject_keys WHERE chain = $1 AND sid = ANY($2)",

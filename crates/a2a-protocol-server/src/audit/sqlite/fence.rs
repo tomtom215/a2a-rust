@@ -182,12 +182,10 @@ pub(super) async fn delete_key_unless_named_across(
         .collect();
     let wm_json = json(&wm_map)?;
     let replica_prefix = format!("{base_chain}{REPLICA_CHAIN_SEPARATOR}");
-    let mut conn = pool.acquire().await.map_err(|e| db(&e))?;
-    sqlx::query("PRAGMA secure_delete = ON")
-        .execute(&mut *conn)
+    let mut conn = crate::sqlite_pool::acquire_secure_delete(pool)
         .await
         .map_err(|e| db(&e))?;
-    let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE")
+    let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
         .await
         .map_err(|e| db(&e))?;
     let done = sqlx::query(
@@ -230,12 +228,10 @@ pub(super) async fn delete_keys_unless_held(
     lookups: &[String],
 ) -> A2aResult<Option<Vec<String>>> {
     let base = logical_base(chain);
-    let mut conn = pool.acquire().await.map_err(|e| db(&e))?;
-    sqlx::query("PRAGMA secure_delete = ON")
-        .execute(&mut *conn)
+    let mut conn = crate::sqlite_pool::acquire_secure_delete(pool)
         .await
         .map_err(|e| db(&e))?;
-    let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE")
+    let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
         .await
         .map_err(|e| db(&e))?;
     let sids: Vec<String> = sqlx::query_scalar(

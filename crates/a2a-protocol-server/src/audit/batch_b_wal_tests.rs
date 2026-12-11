@@ -40,6 +40,7 @@ struct ReadOnlyStore {
     inner: InMemoryAuditStore,
     read_only: AtomicBool,
     disk_full: AtomicBool,
+    permanent_refusal: AtomicBool,
     write_attempts: AtomicUsize,
 }
 
@@ -49,6 +50,7 @@ impl ReadOnlyStore {
             inner: InMemoryAuditStore::new(),
             read_only: AtomicBool::new(true),
             disk_full: AtomicBool::new(false),
+            permanent_refusal: AtomicBool::new(false),
             write_attempts: AtomicUsize::new(0),
         })
     }
@@ -62,6 +64,13 @@ impl AuditStore for ReadOnlyStore {
 
     fn append<'a>(&'a self, record: &'a AuditRecord) -> BoxFuture<'a, A2aResult<Appended>> {
         self.write_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.permanent_refusal.load(Ordering::SeqCst) {
+            return Box::pin(async {
+                Err(A2aError::invalid_params(
+                    "constraint violation for sensitive-reason-secret-42",
+                ))
+            });
+        }
         if self.read_only.load(Ordering::SeqCst) {
             return Box::pin(async {
                 Err(A2aError::unavailable(
@@ -240,60 +249,56 @@ async fn wal_enforces_0600_permissions_fail_on_corruption_and_bounded_recovery()
     let _ = std::fs::remove_file(&big_path);
 }
 
-/// AUD-P0-04: Encrypted WAL writes zero plaintext PII to disk and rejects
-/// pairing an unencrypted WAL with `AuditPrivacy`.
+/// AUD-P0-04: Pairing an unencrypted disk WAL with `AuditPrivacy` fails closed
+/// in both builder directions.
+#[cfg(feature = "encryption")]
+#[test]
+fn privacy_refuses_unencrypted_wal_in_both_directions() {
+    use crate::audit::AuditPrivacy;
+    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
+
+    let cipher: Arc<dyn ContentCipher> =
+        Arc::new(Aes256GcmCipher::new("wal-k1", [42u8; 32]).expect("cipher"));
+    let plain_path = temp_wal("plain-refused");
+    let store: Arc<dyn AuditStore> = Arc::new(InMemoryAuditStore::new());
+
+    let p1 = AuditPrivacy::new(Arc::clone(&cipher), "h1", [11u8; 32]).expect("privacy");
+    let w1 = AuditWalSpool::open(&plain_path, AuditWalConfig::default().with_fsync(false))
+        .expect("open plain");
+    assert!(
+        AuditLog::new(Arc::clone(&store))
+            .with_wal_spool(w1)
+            .with_privacy(p1)
+            .is_err()
+    );
+
+    let p2 = AuditPrivacy::new(cipher, "h1", [11u8; 32]).expect("privacy2");
+    let w2 = AuditWalSpool::open(&plain_path, AuditWalConfig::default().with_fsync(false))
+        .expect("open plain 2");
+    assert!(
+        AuditLog::new(store)
+            .with_privacy(p2)
+            .expect("privacy")
+            .try_with_wal_spool(w2)
+            .is_err()
+    );
+    let _ = std::fs::remove_file(&plain_path);
+}
+
+/// AUD-P0-04: Encrypted WAL writes zero plaintext PII to disk and recovers
+/// cleanly via `into_shared()`.
 #[cfg(feature = "encryption")]
 #[tokio::test]
-async fn encrypted_wal_hides_pii_and_privacy_refuses_unencrypted_wal() {
-    use crate::audit::AuditPrivacy;
-    use crate::store::encrypted::Aes256GcmCipher;
+async fn encrypted_wal_hides_pii_and_recovers_on_restart() {
+    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
 
-    let cipher = Arc::new(Aes256GcmCipher::new("wal-k1", &[42u8; 32]).expect("cipher"));
-    let privacy = AuditPrivacy::new(
-        Arc::clone(&cipher) as Arc<dyn crate::store::encrypted::ContentCipher>,
-        "h1",
-        [11u8; 32],
-    )
-    .expect("privacy");
-
-    // Unencrypted WAL + with_privacy is rejected fail-closed in both directions.
-    let plain_path = temp_wal("plain-refused");
-    let plain_spool = AuditWalSpool::open(&plain_path, AuditWalConfig::default().with_fsync(false))
-        .expect("open plain");
-    let store: Arc<dyn AuditStore> = Arc::new(InMemoryAuditStore::new());
-    assert!(
-        AuditLog::new(Arc::clone(&store))
-            .with_wal_spool(plain_spool)
-            .with_privacy(privacy)
-            .is_err(),
-        "with_privacy must refuse pre-attached unencrypted WAL"
-    );
-
-    let privacy2 = AuditPrivacy::new(
-        Arc::clone(&cipher) as Arc<dyn crate::store::encrypted::ContentCipher>,
-        "h1",
-        [11u8; 32],
-    )
-    .expect("privacy2");
-    let plain_spool2 =
-        AuditWalSpool::open(&plain_path, AuditWalConfig::default().with_fsync(false))
-            .expect("open plain 2");
-    assert!(
-        AuditLog::new(Arc::clone(&store))
-            .with_privacy(privacy2)
-            .expect("privacy")
-            .try_with_wal_spool(plain_spool2)
-            .is_err(),
-        "try_with_wal_spool must refuse unencrypted WAL when privacy is active"
-    );
-
-    // Encrypted WAL stores zero plaintext subject/reason strings on disk and
-    // recovers cleanly on restart.
+    let cipher: Arc<dyn ContentCipher> =
+        Arc::new(Aes256GcmCipher::new("wal-k1", [42u8; 32]).expect("cipher"));
     let enc_path = temp_wal("encrypted");
     let enc_spool = AuditWalSpool::open_encrypted(
         &enc_path,
         AuditWalConfig::default().with_fsync(false),
-        Arc::clone(&cipher) as Arc<dyn crate::store::encrypted::ContentCipher>,
+        Arc::clone(&cipher),
     )
     .await
     .expect("open encrypted");
@@ -312,14 +317,12 @@ async fn encrypted_wal_hides_pii_and_privacy_refuses_unencrypted_wal() {
         .insert("reason".into(), "confidential-medical-reason".into());
     assert!(log.append_or_spool(rec).await.is_err());
 
-    let raw_bytes = std::fs::read(&enc_path).expect("read encrypted wal");
-    let raw_text = String::from_utf8_lossy(&raw_bytes);
+    let raw_text =
+        String::from_utf8_lossy(&std::fs::read(&enc_path).expect("read wal")).into_owned();
     assert!(
-        !raw_text.contains("alice-secret-pii") && !raw_text.contains("confidential-medical-reason"),
-        "encrypted WAL must contain zero plaintext PII: {raw_text}"
+        !raw_text.contains("alice-secret-pii") && !raw_text.contains("confidential-medical-reason")
     );
 
-    // Reopen encrypted WAL and auto-drain via `into_shared()`.
     let reopened = AuditWalSpool::open_encrypted(
         &enc_path,
         AuditWalConfig::default().with_fsync(false),
@@ -340,9 +343,70 @@ async fn encrypted_wal_hides_pii_and_privacy_refuses_unencrypted_wal() {
         exported[0].actor.as_ref().expect("actor").subject,
         "alice-secret-pii@example.com"
     );
-
-    let _ = std::fs::remove_file(&plain_path);
     let _ = std::fs::remove_file(&enc_path);
+}
+
+/// AUD-P0-05: Permanent store refusal moves records to dead-letter ring AND
+/// `0o600` encrypted `.deadletter.ndjson` without leaking plaintext PII or reason.
+#[cfg(feature = "encryption")]
+#[tokio::test]
+async fn encrypted_wal_dead_letter_hides_pii_and_reason() {
+    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
+
+    let cipher: Arc<dyn ContentCipher> =
+        Arc::new(Aes256GcmCipher::new("wal-dl", [99u8; 32]).expect("cipher"));
+    let enc_path = temp_wal("encrypted-dlq");
+    let enc_spool = AuditWalSpool::open_encrypted(
+        &enc_path,
+        AuditWalConfig::default().with_fsync(false),
+        cipher,
+    )
+    .await
+    .expect("open encrypted");
+    let dl_path = enc_spool.dead_letter_path().to_path_buf();
+
+    let store = ReadOnlyStore::new();
+    store.read_only.store(false, Ordering::SeqCst);
+    store.permanent_refusal.store(true, Ordering::SeqCst);
+    let log = Arc::new(AuditLog::new(store as Arc<dyn AuditStore>).with_wal_spool(enc_spool));
+
+    let mut rec = AuditRecord::new("acme", kind::CALL);
+    rec.actor = Some(Actor::new("bob-dlq-pii@example.com", Some("jwt".into())));
+    assert!(log.append_or_spool(rec).await.is_err());
+    for _ in 0..10 {
+        if log.pending_outcomes() == 0 {
+            break;
+        }
+        let _ = log.flush_pending().await;
+    }
+    assert_eq!(log.dead_letter_count(), 1);
+    assert_eq!(log.outcomes_lost(), 1);
+    assert!(
+        log.dead_letter_outcomes()[0]
+            .reason
+            .contains("sensitive-reason-secret-42")
+    );
+    let dl_text = String::from_utf8_lossy(&std::fs::read(&dl_path).expect("read dlq")).into_owned();
+    assert!(
+        !dl_text.contains("bob-dlq-pii"),
+        "PII leaked to dead-letter file"
+    );
+    assert!(
+        !dl_text.contains("sensitive-reason-secret-42"),
+        "reason leaked in plaintext to encrypted dead-letter file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&dl_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let _ = std::fs::remove_file(&enc_path);
+    let _ = std::fs::remove_file(&dl_path);
 }
 
 /// AUD-P0-04: Streaming `export_each` and `verify` handle multi-page chains

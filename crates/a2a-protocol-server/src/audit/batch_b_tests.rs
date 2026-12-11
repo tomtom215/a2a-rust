@@ -184,224 +184,186 @@ async fn put_checkpoint_refuses_conflicting_merkle_overwrite() {
     }
 }
 
-#[tokio::test]
-async fn sharded_legal_hold_blocks_purge_until_released() {
-    async fn run(store: Arc<dyn AuditStore>) {
-        let (signer, pkcs8) = test_signer("hold-k1");
-        let r1 = AuditLog::new(Arc::clone(&store))
-            .with_signer(signer_from("hold-k1", &pkcs8), 0)
-            .with_replica_id("pod-1")
-            .expect("pod-1");
-        let r2 = AuditLog::new(Arc::clone(&store))
-            .with_signer(signer_from("hold-k1", &pkcs8), 0)
-            .with_replica_id("pod-2")
-            .expect("pod-2");
-        let admin = AuditLog::new(Arc::clone(&store)).with_signer(signer, 0);
+async fn run_sharded_hold_test(store: Arc<dyn AuditStore>) {
+    let (signer, pkcs8) = test_signer("hold-k1");
+    let r1 = AuditLog::new(Arc::clone(&store))
+        .with_signer(signer_from("hold-k1", &pkcs8), 0)
+        .with_replica_id("pod-1")
+        .expect("pod-1");
+    let r2 = AuditLog::new(Arc::clone(&store))
+        .with_signer(signer_from("hold-k1", &pkcs8), 0)
+        .with_replica_id("pod-2")
+        .expect("pod-2");
+    let admin = AuditLog::new(Arc::clone(&store)).with_signer(signer, 0);
 
-        for _ in 0..3 {
-            r1.append(AuditRecord::new("acme", kind::CALL))
-                .await
-                .expect("r1");
-            r2.append(AuditRecord::new("acme", kind::CALL))
-                .await
-                .expect("r2");
-        }
-
-        // Legal hold placed on logical tenant "acme" MUST block purging both shards.
-        admin
-            .place_hold("acme", "litigation", "counsel")
+    for _ in 0..3 {
+        r1.append(AuditRecord::new("acme", kind::CALL))
             .await
-            .expect("place_hold");
-        let future_ms = i64::MAX / 2;
-        let retention = AuditRetention::allowing_shorter_than_six_months(Duration::from_secs(1));
-        let held_report = admin.purge(retention, future_ms).await.expect("purge held");
-        assert!(
-            held_report.purged.is_empty(),
-            "held tenant shards must never be purged: {held_report:?}"
-        );
-        assert!(
-            held_report
-                .held
-                .contains(&replica_chain("acme", "pod-1").expect("c1")),
-            "pod-1 must be reported held: {held_report:?}"
-        );
-        assert_eq!(
-            admin.export_logical("acme").await.expect("export").len(),
-            7, // 6 shard records + 1 hold.placed on base
-        );
-
-        // Store-level atomic fence also rejects deleting a shard directly while base is held.
-        let shard1 = replica_chain("acme", "pod-1").expect("c1");
-        assert_eq!(
-            store
-                .delete_through_unless_held(&shard1, 2)
-                .await
-                .expect("fence"),
-            None
-        );
-
-        // Once released, purging succeeds on the shards.
-        assert!(
-            admin
-                .release_hold("acme", "counsel")
-                .await
-                .expect("release")
-        );
-        let purged_report = admin
-            .purge(retention, future_ms)
+            .expect("r1");
+        r2.append(AuditRecord::new("acme", kind::CALL))
             .await
-            .expect("purge after release");
-        assert!(
-            !purged_report.purged.is_empty(),
-            "releasing hold must allow shard purge"
-        );
-        assert!(
-            admin
-                .verify_logical("acme")
-                .await
-                .expect("verify_logical")
-                .is_intact()
-        );
+            .expect("r2");
     }
 
-    run(Arc::new(InMemoryAuditStore::new())).await;
+    admin
+        .place_hold("acme", "litigation", "counsel")
+        .await
+        .expect("place_hold");
+    let future_ms = i64::MAX / 2;
+    let retention = AuditRetention::allowing_shorter_than_six_months(Duration::from_secs(1));
+    let held_report = admin.purge(retention, future_ms).await.expect("purge held");
+    assert!(held_report.purged.is_empty(), "{held_report:?}");
+    let shard1 = replica_chain("acme", "pod-1").expect("c1");
+    assert!(held_report.held.contains(&shard1), "{held_report:?}");
+    assert_eq!(admin.export_logical("acme").await.expect("export").len(), 7);
+    assert_eq!(
+        store
+            .delete_through_unless_held(&shard1, 2)
+            .await
+            .expect("fence"),
+        None
+    );
+
+    assert!(
+        admin
+            .release_hold("acme", "counsel")
+            .await
+            .expect("release")
+    );
+    let purged = admin
+        .purge(retention, future_ms)
+        .await
+        .expect("purge after release");
+    assert!(!purged.purged.is_empty());
+    assert!(
+        admin
+            .verify_logical("acme")
+            .await
+            .expect("verify_logical")
+            .is_intact()
+    );
+}
+
+#[tokio::test]
+async fn sharded_legal_hold_blocks_purge_until_released() {
+    run_sharded_hold_test(Arc::new(InMemoryAuditStore::new())).await;
 
     #[cfg(feature = "sqlite")]
     {
         let sqlite = super::SqliteAuditStore::new("sqlite::memory:")
             .await
             .expect("sqlite");
-        run(Arc::new(sqlite)).await;
+        run_sharded_hold_test(Arc::new(sqlite)).await;
     }
+}
+
+#[cfg(feature = "encryption")]
+fn test_privacy() -> crate::audit::AuditPrivacy {
+    let kek =
+        Arc::new(crate::store::encrypted::Aes256GcmCipher::new("kek-1", [7u8; 32]).expect("kek"));
+    crate::audit::AuditPrivacy::new(kek, "hmac-1", [9u8; 32]).expect("privacy")
+}
+
+#[cfg(feature = "encryption")]
+async fn seed_sharded_privacy_records(
+    store: &Arc<dyn AuditStore>,
+    pkcs8: &[u8],
+) -> (AuditRecord, AuditRecord) {
+    use a2a_protocol_extensions::audit::Actor;
+    let r1 = AuditLog::new(Arc::clone(store))
+        .with_signer(signer_from("priv-k1", pkcs8), 0)
+        .with_replica_id("pod-1")
+        .expect("r1")
+        .with_privacy(test_privacy())
+        .expect("privacy r1");
+    let r2 = AuditLog::new(Arc::clone(store))
+        .with_signer(signer_from("priv-k1", pkcs8), 0)
+        .with_replica_id("pod-2")
+        .expect("r2")
+        .with_privacy(test_privacy())
+        .expect("privacy r2");
+
+    let mut rec1 = AuditRecord::new("acme", kind::CALL);
+    rec1.actor = Some(Actor::new("alice", Some("jwt".into())));
+    let s1 = r1.append(rec1).await.expect("r1 alice");
+
+    let mut rec1b = AuditRecord::new("acme", kind::CALL);
+    rec1b.actor = Some(Actor::new("bob", Some("jwt".into())));
+    r1.append(rec1b).await.expect("r1 bob");
+
+    let mut rec2 = AuditRecord::new("acme", kind::CALL);
+    rec2.actor = Some(Actor::new("alice", Some("jwt".into())));
+    let s2 = r2.append(rec2).await.expect("r2 alice");
+    (s1, s2)
+}
+
+#[cfg(feature = "encryption")]
+async fn run_sharded_privacy_test(store: Arc<dyn AuditStore>) {
+    let (signer, pkcs8) = test_signer("priv-k1");
+    let (s1, s2) = seed_sharded_privacy_records(&store, &pkcs8).await;
+    let admin = AuditLog::new(Arc::clone(&store))
+        .with_signer(signer, 0)
+        .with_privacy(test_privacy())
+        .expect("privacy admin");
+
+    let subject_of = |rec: &AuditRecord| async {
+        admin
+            .reveal(rec)
+            .await
+            .expect("reveal")
+            .record
+            .actor
+            .expect("actor")
+            .subject
+    };
+    assert_eq!(subject_of(&s1).await, "alice");
+    assert_eq!(subject_of(&s2).await, "alice");
+
+    // Purging shard 1 MUST NOT drop alice's shared key while pod-2 still references it.
+    let shard1 = replica_chain("acme", "pod-1").expect("c1");
+    store.delete_through(&shard1, 1).await.expect("del s1");
+    assert_eq!(admin.drop_unreferenced_keys("acme").await.expect("gc"), 0);
+    assert_eq!(subject_of(&s2).await, "alice");
+
+    // Legal hold on "acme" blocks erase_subject across shards.
+    admin
+        .place_hold("acme", "audit", "counsel")
+        .await
+        .expect("hold");
+    assert!(admin.erase_subject("acme", "alice", "dpo").await.is_err());
+    admin
+        .release_hold("acme", "counsel")
+        .await
+        .expect("release");
+
+    // Erasing "alice" on logical tenant "acme" shreds both shards.
+    let erased = admin
+        .erase_subject("acme", "alice", "dpo")
+        .await
+        .expect("erase");
+    assert_eq!(erased.sids.len(), 1);
+    assert!(erased.record.is_some());
+    assert_eq!(
+        admin.reveal(&s1).await.expect("erased s1").erased,
+        vec!["actor"]
+    );
+    assert_eq!(
+        admin.reveal(&s2).await.expect("erased s2").erased,
+        vec!["actor"]
+    );
 }
 
 #[cfg(feature = "encryption")]
 #[tokio::test]
 async fn sharded_erase_subject_and_multi_shard_key_gc() {
-    use crate::audit::AuditPrivacy;
-    use crate::store::encrypted::Aes256GcmCipher;
-    use a2a_protocol_extensions::audit::Actor;
-
-    fn make_privacy() -> AuditPrivacy {
-        let kek = Arc::new(Aes256GcmCipher::new("kek-1", &[7u8; 32]).expect("kek"));
-        AuditPrivacy::new(kek, "hmac-1", [9u8; 32]).expect("privacy")
-    }
-
-    async fn run(store: Arc<dyn AuditStore>) {
-        let (signer, pkcs8) = test_signer("priv-k1");
-        let r1 = AuditLog::new(Arc::clone(&store))
-            .with_signer(signer_from("priv-k1", &pkcs8), 0)
-            .with_replica_id("pod-1")
-            .expect("r1")
-            .with_privacy(make_privacy())
-            .expect("privacy r1");
-        let r2 = AuditLog::new(Arc::clone(&store))
-            .with_signer(signer_from("priv-k1", &pkcs8), 0)
-            .with_replica_id("pod-2")
-            .expect("r2")
-            .with_privacy(make_privacy())
-            .expect("privacy r2");
-        let admin = AuditLog::new(Arc::clone(&store))
-            .with_signer(signer, 0)
-            .with_privacy(make_privacy())
-            .expect("privacy admin");
-
-        let mut rec1 = AuditRecord::new("acme", kind::CALL);
-        rec1.actor = Some(Actor::new("alice", Some("jwt".into())));
-        let s1 = r1.append(rec1).await.expect("r1 alice");
-
-        // Append a second record on pod-1 for bob so alice's record on pod-1 can be purged.
-        let mut rec1b = AuditRecord::new("acme", kind::CALL);
-        rec1b.actor = Some(Actor::new("bob", Some("jwt".into())));
-        r1.append(rec1b).await.expect("r1 bob");
-
-        let mut rec2 = AuditRecord::new("acme", kind::CALL);
-        rec2.actor = Some(Actor::new("alice", Some("jwt".into())));
-        let s2 = r2.append(rec2).await.expect("r2 alice");
-
-        // Both shards reveal alice before erasure.
-        assert_eq!(
-            admin
-                .reveal(&s1)
-                .await
-                .expect("reveal s1")
-                .record
-                .actor
-                .expect("actor")
-                .subject,
-            "alice"
-        );
-        assert_eq!(
-            admin
-                .reveal(&s2)
-                .await
-                .expect("reveal s2")
-                .record
-                .actor
-                .expect("actor")
-                .subject,
-            "alice"
-        );
-
-        // Purging shard 1 (removing alice's record from pod-1) MUST NOT drop
-        // alice's shared key while pod-2 still references it.
-        let shard1 = replica_chain("acme", "pod-1").expect("c1");
-        store.delete_through(&shard1, 1).await.expect("del s1");
-        assert_eq!(
-            admin
-                .drop_unreferenced_keys("acme")
-                .await
-                .expect("gc while pod-2 active"),
-            0
-        );
-        assert_eq!(
-            admin
-                .reveal(&s2)
-                .await
-                .expect("still readable on pod-2")
-                .record
-                .actor
-                .expect("actor")
-                .subject,
-            "alice"
-        );
-
-        // Legal hold on "acme" blocks erase_subject across shards.
-        admin
-            .place_hold("acme", "audit", "counsel")
-            .await
-            .expect("hold");
-        assert!(admin.erase_subject("acme", "alice", "dpo").await.is_err());
-        admin
-            .release_hold("acme", "counsel")
-            .await
-            .expect("release");
-
-        // Erasing "alice" on logical tenant "acme" shreds both shards.
-        let erased = admin
-            .erase_subject("acme", "alice", "dpo")
-            .await
-            .expect("erase");
-        assert_eq!(erased.sids.len(), 1);
-        assert!(erased.record.is_some());
-        assert_eq!(
-            admin.reveal(&s1).await.expect("erased s1").erased,
-            vec!["actor"]
-        );
-        assert_eq!(
-            admin.reveal(&s2).await.expect("erased s2").erased,
-            vec!["actor"]
-        );
-    }
-
-    run(Arc::new(InMemoryAuditStore::new())).await;
+    run_sharded_privacy_test(Arc::new(InMemoryAuditStore::new())).await;
 
     #[cfg(feature = "sqlite")]
     {
         let sqlite = super::SqliteAuditStore::new("sqlite::memory:")
             .await
             .expect("sqlite");
-        run(Arc::new(sqlite)).await;
+        run_sharded_privacy_test(Arc::new(sqlite)).await;
     }
 }
 

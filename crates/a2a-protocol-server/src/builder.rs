@@ -1983,7 +1983,15 @@ impl std::fmt::Debug for RequestHandlerBuilder {
         d.field("profiles", &self.profiles);
         d.field("external_controls", &self.external_controls);
         #[cfg(feature = "audit")]
-        d.field("audit", &self.audit.is_some());
+        d.field("audit", &self.audit.is_some())
+            .field(
+                "allow_ephemeral_audit_store",
+                &self.allow_ephemeral_audit_store,
+            )
+            .field(
+                "allow_short_audit_retention",
+                &self.allow_short_audit_retention,
+            );
         d.finish()
     }
 }

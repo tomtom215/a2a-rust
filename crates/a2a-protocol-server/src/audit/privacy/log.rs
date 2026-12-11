@@ -113,6 +113,57 @@ impl AuditLog {
         self.privacy()?.digest_matches(record, name, content)
     }
 
+    async fn collect_subject_keys(
+        &self,
+        privacy: &AuditPrivacy,
+        base: &str,
+        streams: &[String],
+        subject: &str,
+    ) -> A2aResult<(Vec<(String, Vec<String>)>, Vec<String>)> {
+        let mut key_batches: Vec<(String, Vec<String>)> = Vec::new();
+        let mut sids: Vec<String> = Vec::new();
+        let base_keys = privacy.keys_of(&**self.store(), base, subject).await?;
+        if !base_keys.is_empty() {
+            sids.extend(base_keys.iter().map(|k| k.sid.clone()));
+            key_batches.push((
+                base.to_owned(),
+                base_keys.into_iter().map(|k| k.lookup).collect(),
+            ));
+        }
+        for stream in streams.iter().filter(|s| s.as_str() != base) {
+            let shard_keys = privacy.keys_of(&**self.store(), stream, subject).await?;
+            if !shard_keys.is_empty() {
+                for k in &shard_keys {
+                    if !sids.contains(&k.sid) {
+                        sids.push(k.sid.clone());
+                    }
+                }
+                key_batches.push((
+                    stream.clone(),
+                    shard_keys.into_iter().map(|k| k.lookup).collect(),
+                ));
+            }
+        }
+        Ok((key_batches, sids))
+    }
+
+    async fn record_erasure_refused(
+        &self,
+        base: &str,
+        by: &str,
+        sids: Vec<String>,
+        erased_seq: u64,
+    ) -> A2aResult<()> {
+        let mut refused = AuditRecord::new(base, kind::SUBJECT_ERASURE_REFUSED);
+        refused.actor = Some(Actor::new(by, Some("operator".to_owned())));
+        refused.detail.insert("sids".to_owned(), sids.into());
+        refused
+            .detail
+            .insert("erasedSeq".to_owned(), erased_seq.into());
+        self.append_locked(refused).await?;
+        Ok(())
+    }
+
     /// Erases `subject` from `chain` at the request of `by`: destroys the
     /// person's key, so every value sealed under it stops opening, after
     /// recording that it did (`subject.erased`, naming the `sid`s and `by`,
@@ -160,35 +211,9 @@ impl AuditLog {
                 in_clear_by_chain.push((stream.clone(), seq));
             }
         }
-        // Collect keys on the canonical logical base chain plus any legacy
-        // pre-fix keys still stored on physical `#replica/*` shards.
-        let mut key_batches: Vec<(String, Vec<String>)> = Vec::new();
-        let mut sids: Vec<String> = Vec::new();
-        let base_keys = privacy.keys_of(&**self.store(), base, subject).await?;
-        if !base_keys.is_empty() {
-            sids.extend(base_keys.iter().map(|k| k.sid.clone()));
-            key_batches.push((
-                base.to_owned(),
-                base_keys.into_iter().map(|k| k.lookup).collect(),
-            ));
-        }
-        for stream in &streams {
-            if stream == base {
-                continue;
-            }
-            let shard_keys = privacy.keys_of(&**self.store(), stream, subject).await?;
-            if !shard_keys.is_empty() {
-                for k in &shard_keys {
-                    if !sids.contains(&k.sid) {
-                        sids.push(k.sid.clone());
-                    }
-                }
-                key_batches.push((
-                    stream.clone(),
-                    shard_keys.into_iter().map(|k| k.lookup).collect(),
-                ));
-            }
-        }
+        let (key_batches, sids) = self
+            .collect_subject_keys(privacy, base, &streams, subject)
+            .await?;
         if key_batches.is_empty() {
             return Ok(Erasure {
                 sids,
@@ -201,8 +226,6 @@ impl AuditLog {
         r.actor = Some(Actor::new(by, Some("operator".to_owned())));
         r.detail.insert("sids".to_owned(), sids.clone().into());
         let record = self.append_locked(r).await?;
-        // All the keys or none, and only while no hold is placed on `base` or
-        // the shard, read by the store atomically with the deletion (S8).
         for (key_chain, lookups) in &key_batches {
             if self
                 .store()
@@ -210,11 +233,8 @@ impl AuditLog {
                 .await?
                 .is_none()
             {
-                let mut r = AuditRecord::new(base, kind::SUBJECT_ERASURE_REFUSED);
-                r.actor = Some(Actor::new(by, Some("operator".to_owned())));
-                r.detail.insert("sids".to_owned(), sids.into());
-                r.detail.insert("erasedSeq".to_owned(), record.seq.into());
-                self.append_locked(r).await?;
+                self.record_erasure_refused(base, by, sids, record.seq)
+                    .await?;
                 return Err(A2aError::invalid_params(format!(
                     "chain {base:?} was placed under a legal hold while erasing; nothing is erased \
                      (the erasure recorded at {} is marked refused)",
@@ -278,67 +298,38 @@ impl AuditLog {
         self.drop_unreferenced_keys_locked(chain).await
     }
 
-    /// [`drop_unreferenced_keys`](Self::drop_unreferenced_keys) for a caller
-    /// that holds the logical base chain's lock.
-    pub(in crate::audit) async fn drop_unreferenced_keys_locked(
+    async fn scan_stream_sids(
         &self,
-        chain: &str,
-    ) -> A2aResult<u64> {
-        let base = logical_base(chain);
-        let streams = self.logical_chains(base).await?;
-        let base_keys = self.store().subject_keys(base).await?;
-        let mut legacy_shard_keys = Vec::new();
-        for stream in &streams {
-            if stream != base {
-                let sk = self.store().subject_keys(stream).await?;
-                if !sk.is_empty() {
-                    legacy_shard_keys.push((stream.clone(), sk));
-                }
-            }
-        }
-        if base_keys.is_empty() && legacy_shard_keys.is_empty() {
-            return Ok(0);
-        }
-        let mut named_all: HashSet<String> = HashSet::new();
-        let mut named_by_stream: HashMap<String, HashSet<String>> = HashMap::new();
-        let mut watermarks: Vec<(String, u64)> = Vec::with_capacity(streams.len().max(1));
-        for stream in &streams {
-            let mut stream_named = HashSet::new();
-            let scanned = self
-                .scan(stream, |r| {
-                    let actor = r.actor.as_ref().map(|a| a.subject.as_str());
-                    let detail = r.detail.values().flat_map(|v| match v {
-                        serde_json::Value::Array(items) => {
-                            items.iter().filter_map(serde_json::Value::as_str).collect()
-                        }
-                        v => v.as_str().into_iter().collect::<Vec<_>>(),
-                    });
-                    for sid in actor.into_iter().chain(detail).filter_map(sid_of) {
-                        named_all.insert(sid.to_owned());
-                        stream_named.insert(sid.to_owned());
+        stream: &str,
+        named_all: &mut HashSet<String>,
+    ) -> A2aResult<(u64, HashSet<String>)> {
+        let mut stream_named = HashSet::new();
+        let scanned = self
+            .scan(stream, |r| {
+                let actor = r.actor.as_ref().map(|a| a.subject.as_str());
+                let detail = r.detail.values().flat_map(|v| match v {
+                    serde_json::Value::Array(items) => {
+                        items.iter().filter_map(serde_json::Value::as_str).collect()
                     }
-                })
-                .await?;
-            watermarks.push((stream.clone(), scanned));
-            named_by_stream.insert(stream.clone(), stream_named);
-        }
-        if watermarks.is_empty() {
-            watermarks.push((base.to_owned(), 0));
-        }
-        // Pass per-stream `(stream, scanned_through)` watermarks under the
-        // store's atomic base lock so purging one shard never drops a key still
-        // referenced by a sibling shard or a newly appearing replica stream.
+                    v => v.as_str().into_iter().collect::<Vec<_>>(),
+                });
+                for sid in actor.into_iter().chain(detail).filter_map(sid_of) {
+                    named_all.insert(sid.to_owned());
+                    stream_named.insert(sid.to_owned());
+                }
+            })
+            .await?;
+        Ok((scanned, stream_named))
+    }
+
+    async fn drop_legacy_shard_keys(
+        &self,
+        legacy: Vec<(String, Vec<crate::audit::SubjectKey>)>,
+        named_by_stream: &HashMap<String, HashSet<String>>,
+        watermarks: &[(String, u64)],
+    ) -> A2aResult<u64> {
         let mut deleted = 0;
-        for key in base_keys.iter().filter(|k| !named_all.contains(&k.sid)) {
-            if self
-                .store()
-                .delete_subject_key_unless_named_across(base, &key.lookup, &key.sid, &watermarks)
-                .await?
-            {
-                deleted += 1;
-            }
-        }
-        for (stream, shard_keys) in legacy_shard_keys {
+        for (stream, shard_keys) in legacy {
             let stream_named = named_by_stream.get(&stream);
             let scanned = watermarks
                 .iter()
@@ -357,6 +348,52 @@ impl AuditLog {
                 }
             }
         }
+        Ok(deleted)
+    }
+
+    /// [`drop_unreferenced_keys`](Self::drop_unreferenced_keys) for a caller
+    /// that holds the logical base chain's lock.
+    pub(in crate::audit) async fn drop_unreferenced_keys_locked(
+        &self,
+        chain: &str,
+    ) -> A2aResult<u64> {
+        let base = logical_base(chain);
+        let streams = self.logical_chains(base).await?;
+        let base_keys = self.store().subject_keys(base).await?;
+        let mut legacy_shard_keys = Vec::new();
+        for stream in streams.iter().filter(|s| s.as_str() != base) {
+            let sk = self.store().subject_keys(stream).await?;
+            if !sk.is_empty() {
+                legacy_shard_keys.push((stream.clone(), sk));
+            }
+        }
+        if base_keys.is_empty() && legacy_shard_keys.is_empty() {
+            return Ok(0);
+        }
+        let mut named_all: HashSet<String> = HashSet::new();
+        let mut named_by_stream: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut watermarks: Vec<(String, u64)> = Vec::with_capacity(streams.len().max(1));
+        for stream in &streams {
+            let (scanned, stream_named) = self.scan_stream_sids(stream, &mut named_all).await?;
+            watermarks.push((stream.clone(), scanned));
+            named_by_stream.insert(stream.clone(), stream_named);
+        }
+        if watermarks.is_empty() {
+            watermarks.push((base.to_owned(), 0));
+        }
+        let mut deleted = 0;
+        for key in base_keys.iter().filter(|k| !named_all.contains(&k.sid)) {
+            if self
+                .store()
+                .delete_subject_key_unless_named_across(base, &key.lookup, &key.sid, &watermarks)
+                .await?
+            {
+                deleted += 1;
+            }
+        }
+        deleted += self
+            .drop_legacy_shard_keys(legacy_shard_keys, &named_by_stream, &watermarks)
+            .await?;
         Ok(deleted)
     }
 }

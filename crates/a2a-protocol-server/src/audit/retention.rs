@@ -132,13 +132,6 @@ impl AuditLog {
         self.retention
     }
 
-    /// Whether the attached disk WAL spool encrypts frames at rest (`Some(true)`),
-    /// writes plaintext frames (`Some(false)`), or no disk WAL is attached (`None`).
-    #[must_use]
-    pub fn wal_is_encrypted(&self) -> Option<bool> {
-        self.outcomes.wal.as_ref().map(|w| w.is_encrypted())
-    }
-
     /// Places a legal hold on `chain`: until it is released, [`purge`](Self::purge)
     /// deletes nothing from it, and [`erase_subject`](Self::erase_subject)
     /// refuses.

@@ -10,7 +10,7 @@
 //!
 //! When the primary [`AuditStore`](super::AuditStore) is unreachable, spooled
 //! records are appended as checksummed NDJSON lines (optionally AEAD-encrypted
-//! via [`AuditWalSpool::open_encrypted`] under the `encryption` feature) to a
+//! via `AuditWalSpool::open_encrypted` under the `encryption` feature) to a
 //! `0o600`-permissioned local file so a process restart during a database
 //! outage does not lose audit records.
 
@@ -155,9 +155,9 @@ impl AuditWalSpool {
     /// [`AuditWalConfig::fail_on_corruption`] is `true`, opening fails closed
     /// without overwriting the file on disk.
     ///
-    /// For deployments with [`AuditLog::with_privacy`](super::AuditLog::with_privacy)
+    /// For deployments with `AuditLog::with_privacy` (feature `encryption`)
     /// or [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData),
-    /// use [`open_encrypted`](Self::open_encrypted) (feature `encryption`).
+    /// use `AuditWalSpool::open_encrypted` (feature `encryption`).
     ///
     /// # Errors
     ///
@@ -257,7 +257,7 @@ impl AuditWalSpool {
         })
     }
 
-    /// Whether WAL frames on disk are encrypted at rest with a [`ContentCipher`].
+    /// Whether WAL frames on disk are encrypted at rest with a `ContentCipher`.
     #[must_use]
     pub const fn is_encrypted(&self) -> bool {
         #[cfg(feature = "encryption")]

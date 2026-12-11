@@ -133,32 +133,9 @@ impl ChainVerifier {
             return self.report;
         }
         if self.report.records == 0 {
-            let matching = self.checkpoints.iter().find(|c| {
-                c.kind != "merkle"
-                    && self
-                        .expected_chain
-                        .as_deref()
-                        .is_none_or(|expected| c.chain == expected)
-            });
-            if let Some(c) = matching {
-                if self.report.chain.is_empty() {
-                    self.report.chain.clone_from(&c.chain);
-                }
-                self.report.failure = Some(if c.seq == 0 {
-                    failure(0, "checkpoint seq must be at least 1")
-                } else {
-                    failure(
-                        c.seq,
-                        format!(
-                            "chain {:?} has no records but a {:?} checkpoint vouches for seq {}: the chain was removed",
-                            c.chain, c.kind, c.seq
-                        ),
-                    )
-                });
-            }
+            self.finish_empty();
             return self.report;
         }
-
         let (_, last) = self.report.range.unwrap_or((1, 0));
         for c in self
             .checkpoints
@@ -194,6 +171,31 @@ impl ChainVerifier {
             self.report.failure = self.first_cp_failure.take();
         }
         self.report
+    }
+
+    fn finish_empty(&mut self) {
+        let matching = self.checkpoints.iter().find(|c| {
+            c.kind != "merkle"
+                && self
+                    .expected_chain
+                    .as_deref()
+                    .is_none_or(|expected| c.chain == expected)
+        });
+        let Some(c) = matching else { return };
+        if self.report.chain.is_empty() {
+            self.report.chain.clone_from(&c.chain);
+        }
+        self.report.failure = Some(if c.seq == 0 {
+            failure(0, "checkpoint seq must be at least 1")
+        } else {
+            failure(
+                c.seq,
+                format!(
+                    "chain {:?} has no records but a {:?} checkpoint vouches for seq {}: the chain was removed",
+                    c.chain, c.kind, c.seq
+                ),
+            )
+        });
     }
 
     fn index_checkpoints(&mut self) {

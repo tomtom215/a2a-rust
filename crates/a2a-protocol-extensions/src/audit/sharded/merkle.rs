@@ -49,6 +49,51 @@ impl StreamSummary {
     }
 }
 
+fn check_summary_entry(
+    base_chain: &str,
+    s: &StreamSummary,
+    seen_chains: &mut HashSet<String>,
+    failure: &mut Option<String>,
+) {
+    if failure.is_some() {
+        return;
+    }
+    if s.report.records == 0 {
+        if let Some(cp) = s
+            .checkpoints
+            .iter()
+            .find(|c| c.kind != MERKLE_CHECKPOINT_KIND)
+        {
+            *failure = Some(format!(
+                "stream {:?} is empty but {:?} checkpoint vouches for seq {}",
+                cp.chain, cp.kind, cp.seq
+            ));
+        } else if let Some(err) = &s.report.failure {
+            *failure = Some(format!(
+                "stream {:?} failed at seq {}: {}",
+                s.report.chain, err.seq, err.reason
+            ));
+        }
+        return;
+    }
+    if !seen_chains.insert(s.report.chain.clone()) {
+        *failure = Some(format!(
+            "duplicate stream {:?} in logical chain",
+            s.report.chain
+        ));
+    } else if !belongs_to_logical_chain(&s.report.chain, base_chain) {
+        *failure = Some(format!(
+            "stream {:?} does not belong to logical chain {base_chain:?}",
+            s.report.chain
+        ));
+    } else if let Some(err) = &s.report.failure {
+        *failure = Some(format!(
+            "stream {:?} failed at seq {}: {}",
+            s.report.chain, err.seq, err.reason
+        ));
+    }
+}
+
 /// Verifies a logical tenant chain from constant-memory per-stream
 /// [`StreamSummary`] entries plus all signed Merkle checkpoints covering them.
 #[must_use]
@@ -67,35 +112,7 @@ pub fn verify_logical_summaries(
 
     for s in summaries {
         total_records += s.report.records;
-        if failure.is_none() {
-            if s.report.records == 0 {
-                if let Some(cp) = s
-                    .checkpoints
-                    .iter()
-                    .find(|c| c.kind != MERKLE_CHECKPOINT_KIND)
-                {
-                    failure = Some(format!(
-                        "stream {:?} is empty but {:?} checkpoint vouches for seq {}",
-                        cp.chain, cp.kind, cp.seq
-                    ));
-                }
-            } else if !seen_chains.insert(s.report.chain.clone()) {
-                failure = Some(format!(
-                    "duplicate stream {:?} in logical chain",
-                    s.report.chain
-                ));
-            } else if !belongs_to_logical_chain(&s.report.chain, base_chain) {
-                failure = Some(format!(
-                    "stream {:?} does not belong to logical chain {base_chain:?}",
-                    s.report.chain
-                ));
-            } else if let Some(err) = &s.report.failure {
-                failure = Some(format!(
-                    "stream {:?} failed at seq {}: {}",
-                    s.report.chain, err.seq, err.reason
-                ));
-            }
-        }
+        check_summary_entry(base_chain, s, &mut seen_chains, &mut failure);
         if let Some(head) = &s.head {
             heads.push(head.clone());
             summary_map.insert(head.chain.as_str(), s);
@@ -370,58 +387,80 @@ pub(super) fn verify_merkle_list(
     keys: &[TrustedKey],
     failure: &mut Option<String>,
 ) -> usize {
-    let mut verified = 0usize;
     let head_seq_sum = heads.iter().map(|h| h.seq).fold(0u64, u64::saturating_add);
     let current_root = merkle_root(heads);
-    let mut stream_map: HashMap<&str, (&[AuditRecord], &[Checkpoint])> =
-        HashMap::with_capacity(streams.len());
-    for &(records, cps) in streams {
-        if let Some(first) = records.first() {
-            stream_map.insert(first.chain.as_str(), (records, cps));
-        }
-    }
+    let stream_map: HashMap<&str, (&[AuditRecord], &[Checkpoint])> = streams
+        .iter()
+        .filter_map(|&(records, cps)| records.first().map(|f| (f.chain.as_str(), (records, cps))))
+        .collect();
     let latest_seq = merkle_checkpoints
         .iter()
         .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
         .map(|c| c.seq)
         .max();
 
+    let mut verified = 0usize;
     for cp in merkle_checkpoints
         .iter()
         .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
     {
-        if cp.seq == 0 {
-            set_failure(failure, "merkle checkpoint seq must be at least 1".into());
-            continue;
+        if verify_one_merkle(
+            base_chain,
+            cp,
+            head_seq_sum,
+            latest_seq,
+            &current_root,
+            &stream_map,
+            keys,
+            failure,
+        ) {
+            verified += 1;
         }
-        if cp.seq > head_seq_sum {
-            set_failure(
-                failure,
-                format!(
-                    "merkle checkpoint vouches for {} total records but streams only reach {head_seq_sum}",
-                    cp.seq
-                ),
-            );
-            continue;
-        }
-        if let Err(e) = verify_checkpoint(cp, keys) {
-            set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
-            continue;
-        }
-        if !cp.leaves.is_empty()
-            && let Err(reason) = verify_merkle_leaves(base_chain, cp, &stream_map, keys)
-        {
-            set_failure(failure, reason);
-            continue;
-        }
-        if Some(cp.seq) == latest_seq && cp.seq == head_seq_sum && cp.hash != current_root {
-            set_failure(
-                failure,
-                format!("merkle checkpoint root mismatch at seq {}", cp.seq),
-            );
-            continue;
-        }
-        verified += 1;
     }
     verified
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_one_merkle(
+    base_chain: &str,
+    cp: &Checkpoint,
+    head_seq_sum: u64,
+    latest_seq: Option<u64>,
+    current_root: &str,
+    stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
+    keys: &[TrustedKey],
+    failure: &mut Option<String>,
+) -> bool {
+    if cp.seq == 0 {
+        set_failure(failure, "merkle checkpoint seq must be at least 1".into());
+        return false;
+    }
+    if cp.seq > head_seq_sum {
+        set_failure(
+            failure,
+            format!(
+                "merkle checkpoint vouches for {} total records but streams only reach {head_seq_sum}",
+                cp.seq
+            ),
+        );
+        return false;
+    }
+    if let Err(e) = verify_checkpoint(cp, keys) {
+        set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
+        return false;
+    }
+    if !cp.leaves.is_empty()
+        && let Err(reason) = verify_merkle_leaves(base_chain, cp, stream_map, keys)
+    {
+        set_failure(failure, reason);
+        return false;
+    }
+    if Some(cp.seq) == latest_seq && cp.seq == head_seq_sum && cp.hash != current_root {
+        set_failure(
+            failure,
+            format!("merkle checkpoint root mismatch at seq {}", cp.seq),
+        );
+        return false;
+    }
+    true
 }

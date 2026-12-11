@@ -58,6 +58,62 @@ pub(super) const PG_CATALOG_SCHEMA_SQL: &str = "DO $cp$ BEGIN
     END IF;
 END $cp$";
 
+async fn migrate_one_partition(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    old: &str,
+    new: &str,
+) -> Result<u64, sqlx::Error> {
+    // A logged event's foreign key names its task's partition and
+    // has no ON UPDATE, so the tasks are copied, the events moved to
+    // the copies, and only then the originals deleted.
+    let tasks = sqlx::query(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, applied_seq)
+         SELECT $1, id, context_id, state, data, updated_at, created_at, applied_seq
+         FROM tenant_tasks WHERE tenant_id = $2 AND set_config('a2a.claims', 'on', true) = 'on'",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    let events = sqlx::query(
+        "UPDATE tenant_task_events SET tenant_id = $1 \
+         WHERE tenant_id = $2 AND set_config('a2a.claims', 'on', true) = 'on'",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    let messages =
+        sqlx::query("UPDATE a2a_tenant_task_messages SET tenant_id = $1 WHERE tenant_id = $2")
+            .bind(new)
+            .bind(old)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+    sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = $1")
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
+    let keys =
+        sqlx::query("UPDATE tenant_idempotency_keys SET tenant_id = $1 WHERE tenant_id = $2")
+            .bind(new)
+            .bind(old)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+    sqlx::query("INSERT INTO a2a_caller_partitions (partition) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(new)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
+    Ok(tasks + events + messages + keys)
+}
+
 impl TenantAwarePostgresTaskStore {
     /// Moves each caller partition `map` renames to its new key, with its
     /// tasks, their logged events, message history, and idempotency keys, in
@@ -82,60 +138,8 @@ impl TenantAwarePostgresTaskStore {
             let Some(new) = moved_partition(&old, &map) else {
                 continue;
             };
-            // A logged event's foreign key names its task's partition and
-            // has no ON UPDATE, so the tasks are copied, the events moved to
-            // the copies, and only then the originals deleted.
-            let tasks = sqlx::query(
-                "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, applied_seq)
-                 SELECT $1, id, context_id, state, data, updated_at, created_at, applied_seq
-                 FROM tenant_tasks WHERE tenant_id = $2 AND set_config('a2a.claims', 'on', true) = 'on'",
-            )
-            .bind(&new)
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            let events = sqlx::query(
-                "UPDATE tenant_task_events SET tenant_id = $1 \
-                     WHERE tenant_id = $2 AND set_config('a2a.claims', 'on', true) = 'on'",
-            )
-            .bind(&new)
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            let messages = sqlx::query(
-                "UPDATE a2a_tenant_task_messages SET tenant_id = $1 WHERE tenant_id = $2",
-            )
-            .bind(&new)
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = $1")
-                .bind(&old)
-                .execute(&mut *tx)
-                .await?;
-            let keys = sqlx::query(
-                "UPDATE tenant_idempotency_keys SET tenant_id = $1 WHERE tenant_id = $2",
-            )
-            .bind(&new)
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            sqlx::query(
-                "INSERT INTO a2a_caller_partitions (partition) VALUES ($1) ON CONFLICT DO NOTHING",
-            )
-            .bind(&new)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
-                .bind(&old)
-                .execute(&mut *tx)
-                .await?;
+            done.rows += migrate_one_partition(&mut tx, &old, &new).await?;
             done.partitions += 1;
-            done.rows += tasks + events + messages + keys;
         }
         tx.commit().await?;
         Ok(done)

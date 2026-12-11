@@ -281,10 +281,10 @@ mod complete {
             .build()
             .expect("accepted with EncryptionAtRest declaration");
 
-        let why = refusal(regulated().with_push_outbox(InMemoryPushOutbox::new()));
+        let why = refusal(regulated().with_push_outbox(Arc::new(InMemoryPushOutbox::new())));
         assert!(why.contains("push outbox"), "{why}");
         regulated()
-            .with_push_outbox(InMemoryPushOutbox::new())
+            .with_push_outbox(Arc::new(InMemoryPushOutbox::new()))
             .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
             .build()
             .expect("accepted with EncryptionAtRest declaration");
@@ -338,7 +338,7 @@ mod complete {
             .with_cipher(cipher());
         regulated()
             .with_push_config_store(pcs)
-            .with_push_outbox(outbox)
+            .with_push_outbox(Arc::new(outbox))
             .build()
             .expect("sealed SQLite push config store and outbox accepted");
     }

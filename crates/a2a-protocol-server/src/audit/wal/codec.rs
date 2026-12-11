@@ -56,22 +56,33 @@ pub(super) fn encode_plain_line(record: &AuditRecord, reason: Option<&str>) -> A
 }
 
 #[cfg(feature = "encryption")]
+#[derive(Serialize)]
+struct SealedDeadLetter<'a> {
+    record: &'a AuditRecord,
+    reason: &'a str,
+}
+
+#[cfg(feature = "encryption")]
 pub(super) async fn encode_encrypted_line(
     record: &AuditRecord,
     cipher: &dyn ContentCipher,
     reason: Option<&str>,
 ) -> A2aResult<Vec<u8>> {
-    let plain = Zeroizing::new(
-        serde_json::to_vec(record)
-            .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?,
-    );
+    // Seal dead-letter `reason` inside the AEAD ciphertext too so error strings
+    // that may embed database keys or PII never touch disk in plaintext.
+    let raw = match reason {
+        Some(reason) => serde_json::to_vec(&SealedDeadLetter { record, reason }),
+        None => serde_json::to_vec(record),
+    }
+    .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?;
+    let plain = Zeroizing::new(raw);
     let ciphertext = cipher.seal(plain.to_vec(), WAL_AAD).await?;
     let sealed = STANDARD.encode(ciphertext);
     let envelope = WalEnvelope {
         sha256: digest_bytes(sealed.as_bytes()),
         payload: String::new(),
         sealed: Some(sealed),
-        reason: reason.map(ToOwned::to_owned),
+        reason: None,
     };
     let mut line = serde_json::to_vec(&envelope)
         .map_err(|e| A2aError::internal(format!("serialize encrypted WAL envelope: {e}")))?;

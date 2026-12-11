@@ -213,7 +213,13 @@ impl AuditStore for PostgresAuditStore {
 
     fn delete_through<'a>(&'a self, chain: &'a str, seq: u64) -> BoxFuture<'a, A2aResult<u64>> {
         Box::pin(async move {
+            let base = logical_base(chain);
             let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            sqlx::query(LOCK_BASE_SQL)
+                .bind(base)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = $1 AND seq <= $2")
                 .bind(chain)
                 .bind(i64_of(seq))

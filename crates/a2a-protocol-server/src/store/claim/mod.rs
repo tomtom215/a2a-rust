@@ -450,9 +450,9 @@ mod tests;
 /// SQL fence condition verifying that a turn's token (`$param`) still holds
 /// the claim on `$task` (or that the write carries no token).
 ///
-/// The PostgreSQL form locks the claim `FOR KEY SHARE` so a takeover or
+/// The `PostgreSQL` form locks the claim `FOR KEY SHARE` so a takeover or
 /// release serializes with in-flight writes under `READ COMMITTED`, and marks
-/// the write for rolling-upgrade tracking (`upgrade`). SQLite runs one writer
+/// the write for rolling-upgrade tracking (`upgrade`). `SQLite` runs one writer
 /// at a time and needs no row lock.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 macro_rules! fence_sql {
