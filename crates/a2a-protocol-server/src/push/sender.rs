@@ -304,12 +304,20 @@ impl Default for HttpPushSender {
 impl HttpPushSender {
     /// Creates a new [`HttpPushSender`] with the default 10-second request timeout
     /// and default retry policy.
+    ///
+    /// When the `tls-rustls` feature is enabled (the default), this defaults to
+    /// `https_only = true` (fail-closed) so plaintext `http://` webhooks are
+    /// refused unless explicitly opted in via [`allow_http`](Self::allow_http).
     #[must_use]
     pub fn new() -> Self {
         Self::with_timeout(DEFAULT_PUSH_REQUEST_TIMEOUT)
     }
 
     /// Creates a new [`HttpPushSender`] with a custom per-request timeout.
+    ///
+    /// When the `tls-rustls` feature is enabled (the default), this defaults to
+    /// `https_only = true` (fail-closed); call [`allow_http`](Self::allow_http)
+    /// to opt in to plaintext `http://` webhooks.
     #[must_use]
     pub fn with_timeout(request_timeout: std::time::Duration) -> Self {
         let client = build_push_http_client();
@@ -320,7 +328,7 @@ impl HttpPushSender {
             dns_timeout: DEFAULT_DNS_LOOKUP_TIMEOUT,
             allow_private_urls: false,
             allowed_hosts: None,
-            https_only: false,
+            https_only: cfg!(feature = "tls-rustls"),
             proxy_resolved_names: false,
         }
     }
@@ -412,8 +420,8 @@ impl HttpPushSender {
     /// Delivers only to `https://` webhooks (spec §13.2: webhook URLs SHOULD
     /// use HTTPS). A push config with any other scheme is refused when it is
     /// created, and a delivery to one is refused before any connection is
-    /// made. Off by default, so `http://` webhooks are delivered in
-    /// plaintext unless this is set.
+    /// made. Enabled by default whenever the `tls-rustls` feature is active;
+    /// call [`allow_http`](Self::allow_http) to opt in to plaintext `http://`.
     #[must_use]
     pub const fn https_only(mut self) -> Self {
         self.https_only = true;
@@ -421,8 +429,9 @@ impl HttpPushSender {
     }
 
     /// Explicitly opts in to delivering plaintext `http://` webhooks (reversing
-    /// [`https_only`](Self::https_only) or [`with_tls_config`](Self::with_tls_config)'s
-    /// default).
+    /// the `tls-rustls` fail-closed default on [`new`](Self::new),
+    /// [`with_timeout`](Self::with_timeout), and
+    /// [`with_tls_config`](Self::with_tls_config)).
     #[must_use]
     pub const fn allow_http(mut self) -> Self {
         self.https_only = false;
@@ -708,6 +717,14 @@ impl PushSender for HttpPushSender {
             }
 
             let is_https = is_https_url(url);
+            let is_http = url
+                .split_once("://")
+                .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http"));
+            if !is_https && !is_http {
+                return Err(A2aError::invalid_params(format!(
+                    "webhook URL {target} has an unsupported scheme (expected http:// or https://)"
+                )));
+            }
             if self.https_only && !is_https {
                 return Err(A2aError::invalid_params(format!(
                     "{target} is not an https:// webhook, and this sender delivers only to https"
@@ -915,6 +932,8 @@ mod tests {
         let sender = HttpPushSender::default();
         assert_eq!(sender.request_timeout, DEFAULT_PUSH_REQUEST_TIMEOUT);
         assert!(!sender.allow_private_urls);
+        assert_eq!(sender.https_only, cfg!(feature = "tls-rustls"));
+        assert!(!HttpPushSender::new().allow_http().https_only);
     }
 
     /// Covers `PushRetryPolicy::default()` (lines 74-84).

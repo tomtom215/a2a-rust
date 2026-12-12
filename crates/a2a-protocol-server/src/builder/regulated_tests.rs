@@ -187,7 +187,7 @@ mod complete {
             regulated().with_push_sender(HttpPushSender::new().https_only().allow_private_urls()),
         );
         assert!(why.contains("allows private addresses"), "{why}");
-        let why = refusal(regulated().with_push_sender(HttpPushSender::new()));
+        let why = refusal(regulated().with_push_sender(HttpPushSender::new().allow_http()));
         assert!(why.contains("plain HTTP"), "{why}");
     }
 

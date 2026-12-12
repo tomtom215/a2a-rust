@@ -64,6 +64,7 @@ async fn with_config(url: &str) -> Arc<InMemoryPushConfigStore> {
 fn sender_for(store: &Arc<InMemoryPushConfigStore>, limits: &HandlerLimits) -> Arc<dyn PushSender> {
     let http = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1));
     watched(
         Arc::new(http),

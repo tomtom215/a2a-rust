@@ -282,7 +282,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // testing where the webhook endpoint itself lives on localhost.
         let allow_private = env_flag("A2A_ALLOW_PRIVATE_WEBHOOKS");
         let push_sender = if allow_private {
-            HttpPushSender::new().allow_private_urls()
+            HttpPushSender::new().allow_private_urls().allow_http()
         } else {
             HttpPushSender::new()
         };

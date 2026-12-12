@@ -22,6 +22,31 @@ pub const NOTIFICATION_TOKEN_HEADER: &str = "x-a2a-notification-token";
 /// The `A2A-Notification-Token` spelling, which a2a-go sends and reads.
 pub const NOTIFICATION_TOKEN_HEADER_UNPREFIXED: &str = "a2a-notification-token";
 
+/// The `A2A-Delivery-Id` header: one id per event delivery, repeated across
+/// retries of the same delivery by `HttpPushSender`.
+pub const DELIVERY_ID_HEADER: &str = "a2a-delivery-id";
+
+/// Reads the delivery id from a webhook request's headers
+/// ([`DELIVERY_ID_HEADER`]).
+///
+/// Returns `None` when the header is absent, empty, not visible ASCII, or
+/// repeated with distinct values.
+#[must_use]
+pub fn delivery_id(headers: &hyper::HeaderMap) -> Option<&str> {
+    let mut found: Option<&str> = None;
+    for value in headers.get_all(DELIVERY_ID_HEADER) {
+        let value = value.to_str().ok()?;
+        if !is_sendable_token(value) {
+            return None;
+        }
+        match found {
+            Some(seen) if seen != value => return None,
+            _ => found = Some(value),
+        }
+    }
+    found
+}
+
 /// Reads the push notification token from a webhook request's headers,
 /// under either spelling.
 ///

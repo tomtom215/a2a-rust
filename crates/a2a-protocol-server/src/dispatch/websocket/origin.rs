@@ -73,15 +73,36 @@ impl Origins {
         }
     }
 
+    /// Whether the explicit allowlist names `https://{authority}` without also
+    /// naming `http://{authority}` — used so `same_origin` on a plaintext
+    /// listener behind a TLS-terminating proxy cannot downgrade an explicit
+    /// HTTPS-only allowlist for that host (`AUD-P1-36`).
+    pub(super) fn restricts_authority_to_https(&self, authority: &str) -> bool {
+        let Some(allowed) = &self.allowed else {
+            return false;
+        };
+        let https = format!("https://{authority}");
+        let http = format!("http://{authority}");
+        allowed.iter().any(|a| a.eq_ignore_ascii_case(&https))
+            && !allowed.iter().any(|a| a.eq_ignore_ascii_case(&http))
+    }
+
     /// `Ok` when `req`'s origin is acceptable, else the 403 the handshake
     /// answers with.
     // The Err type is tungstenite's handshake response, as for the version
     // check beside it.
     #[allow(clippy::result_large_err)]
     pub(super) fn check(&self, req: &WsUpgradeRequest) -> Result<(), ErrorResponse> {
-        let origin = req
+        let mut origins = req
             .headers()
-            .get(tokio_tungstenite::tungstenite::http::header::ORIGIN);
+            .get_all(tokio_tungstenite::tungstenite::http::header::ORIGIN)
+            .iter();
+        let origin = origins.next();
+        if origins.next().is_some() {
+            return Err(forbidden_response(
+                "multiple Origin headers are not allowed on a WebSocket upgrade",
+            ));
+        }
         let acceptable = match origin {
             None => !self.required,
             Some(_) if self.any => true,
@@ -100,25 +121,30 @@ impl Origins {
         } else {
             "an upgrade on this listener must carry an Origin header"
         };
-        // The same AIP-193 shape the version refusal and the REST binding use.
-        let body = serde_json::json!({
-            "error": {
-                "code": 403,
-                "status": "PERMISSION_DENIED",
-                "message": message,
-            }
-        })
-        .to_string();
-        Err(tokio_tungstenite::tungstenite::http::Response::builder()
-            .status(403)
-            .header("content-type", "application/json")
-            .body(Some(body))
-            .unwrap_or_else(|_| {
-                let mut r = ErrorResponse::new(Some(String::new()));
-                *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
-                r
-            }))
+        Err(forbidden_response(message))
     }
+}
+
+#[allow(clippy::result_large_err)]
+fn forbidden_response(message: &str) -> ErrorResponse {
+    // The same AIP-193 shape the version refusal and the REST binding use.
+    let body = serde_json::json!({
+        "error": {
+            "code": 403,
+            "status": "PERMISSION_DENIED",
+            "message": message,
+        }
+    })
+    .to_string();
+    tokio_tungstenite::tungstenite::http::Response::builder()
+        .status(403)
+        .header("content-type", "application/json")
+        .body(Some(body))
+        .unwrap_or_else(|_| {
+            let mut r = ErrorResponse::new(Some(String::new()));
+            *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
+            r
+        })
 }
 
 #[cfg(test)]
@@ -218,5 +244,32 @@ mod tests {
             serde_json::from_str(r.body().as_deref().expect("body")).expect("json");
         assert_eq!(body["error"]["code"], 403);
         assert_eq!(body["error"]["status"], "PERMISSION_DENIED");
+    }
+
+    #[test]
+    fn multiple_origin_headers_are_always_refused() {
+        let req = Request::builder()
+            .uri("/")
+            .header("origin", "https://a.example")
+            .header("origin", "https://evil.example")
+            .body(())
+            .expect("request");
+        assert_eq!(
+            Origins::ANY
+                .check(&req)
+                .expect_err("must reject duplicate Origin")
+                .status()
+                .as_u16(),
+            403
+        );
+        assert_eq!(
+            Origins::NONE_LISTED
+                .allowing(["https://a.example"])
+                .check(&req)
+                .expect_err("must reject duplicate Origin")
+                .status()
+                .as_u16(),
+            403
+        );
     }
 }

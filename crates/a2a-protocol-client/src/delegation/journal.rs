@@ -289,7 +289,7 @@ impl Delegation {
 
     /// Writes the child's id and position if they moved.
     pub(super) async fn note_progress(&mut self, force: bool) {
-        self.write_progress(force, Instant::now() + WRITE_BOUND)
+        self.write_progress(force, crate::deadline::tokio_from_now(WRITE_BOUND))
             .await;
     }
 
@@ -333,11 +333,11 @@ impl Delegation {
                 self.armed = false;
             }
             Ok(Err(_e)) => {
-                j.retry_at = Some(Instant::now() + PROGRESS_EVERY);
+                j.retry_at = Some(crate::deadline::tokio_from_now(PROGRESS_EVERY));
                 trace_warn!(record = %j.id, error = %_e, "delegation journal: progress not recorded");
             }
             Err(_) => {
-                j.retry_at = Some(Instant::now() + PROGRESS_EVERY);
+                j.retry_at = Some(crate::deadline::tokio_from_now(PROGRESS_EVERY));
                 trace_warn!(record = %j.id, "delegation journal: progress not recorded in time");
             }
         }
@@ -400,7 +400,7 @@ impl Delegation {
 
     /// Settles the record with `outcome`.
     pub(super) async fn note_settled(&mut self, outcome: &Outcome) {
-        let deadline = Instant::now() + WRITE_BOUND;
+        let deadline = crate::deadline::tokio_from_now(WRITE_BOUND);
         self.write_progress(true, deadline).await;
         let Some(j) = self.journal.take() else {
             return;

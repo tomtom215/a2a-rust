@@ -115,6 +115,11 @@ pub use exchange::{
 /// than either hammering the endpoint or holding a token forever).
 const NO_EXPIRY_CACHE_TTL: Duration = Duration::from_secs(60);
 
+/// Maximum token cache lifetime honored from a remote `expires_in` field
+/// (365 days), preventing overflow panics from `"expires_in": 18446744073709551615`
+/// (`AUD-P1-28`).
+const MAX_TOKEN_CACHE_TTL: Duration = Duration::from_hours(365 * 24);
+
 /// How long a token with the given `expires_in` is served from cache.
 ///
 /// The refresh leeway is taken off the lifetime, but never more than half
@@ -125,7 +130,7 @@ const NO_EXPIRY_CACHE_TTL: Duration = Duration::from_secs(60);
 /// keep the full leeway exactly as before.
 fn cache_ttl(expires_in: Option<u64>, leeway: Duration) -> Duration {
     expires_in.map_or(NO_EXPIRY_CACHE_TTL, |secs| {
-        let lifetime = Duration::from_secs(secs);
+        let lifetime = Duration::from_secs(secs).min(MAX_TOKEN_CACHE_TTL);
         lifetime.saturating_sub(leeway.min(lifetime / 2))
     })
 }
@@ -535,7 +540,7 @@ impl OAuth2ClientCredentials {
         // already spent one, so "the token-request timeout (default 30 s)"
         // was a 60 s worst case — the applied-twice shape
         // `scripts/check_timeout_nesting.py` exists to catch.
-        let deadline = tokio::time::Instant::now() + self.request_timeout;
+        let deadline = crate::deadline::tokio_from_now(self.request_timeout);
         let resp = tokio::time::timeout_at(deadline, self.client.request(req))
             .await
             .map_err(|_| ClientError::Timeout("token endpoint request timed out".into()))?
@@ -733,7 +738,7 @@ async fn discover_using(
         .body(Full::new(Bytes::new()))
         .map_err(|e| ClientError::Transport(format!("discovery request build failed: {e}")))?;
 
-    let deadline = tokio::time::Instant::now() + budget;
+    let deadline = crate::deadline::tokio_from_now(budget);
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await
         .map_err(|_| ClientError::Timeout("OIDC discovery request timed out".into()))?
@@ -2023,5 +2028,35 @@ mod tests {
                 .expect("a 4 KiB token response is well within the 64 KiB limit"),
             "tok-big"
         );
+    }
+
+    /// Regression test for `AUD-P1-28`: a remote `OAuth2` endpoint returning
+    /// `"expires_in": 18446744073709551615` (`u64::MAX`), or operator-supplied
+    /// `Duration::MAX` request timeout / failure backoff, must never panic on
+    /// `Instant + Duration` overflow.
+    #[tokio::test]
+    async fn oauth2_expires_in_u64_max_and_duration_max_never_panic() {
+        assert!(cache_ttl(Some(u64::MAX), Duration::from_secs(30)) <= MAX_TOKEN_CACHE_TTL);
+
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let body =
+            r#"{"access_token":"tok-u64-max","token_type":"Bearer","expires_in":18446744073709551615}"#
+                .to_owned();
+        let addr =
+            spawn_token_server(vec![(200, body)], Arc::clone(&captured), Arc::clone(&hits)).await;
+
+        let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec")
+            .with_request_timeout(Duration::MAX)
+            .with_failure_backoff(Duration::MAX);
+        assert_eq!(
+            p.access_token()
+                .await
+                .expect("u64::MAX expires_in must be clamped safely"),
+            "tok-u64-max"
+        );
+        // Second call serves from cache (clamped TTL is still in the future).
+        assert_eq!(p.access_token().await.expect("cached"), "tok-u64-max");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

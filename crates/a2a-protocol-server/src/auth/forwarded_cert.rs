@@ -17,6 +17,7 @@
 
 use crate::call_context::CallContext;
 use crate::rate_limit::TrustedProxy;
+use crate::rate_limit::forwarded::{split_unquoted, unquote_strict};
 
 /// How the proxy writes the certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,35 +113,26 @@ impl ForwardedClientCert {
 }
 
 /// The `Cert` value of the last element of an XFCC header, unquoted.
-fn xfcc_cert(value: &str) -> Option<String> {
-    let last = split_unquoted(value, b',').pop()?;
-    split_unquoted(last, b';').into_iter().find_map(|pair| {
-        let (key, value) = pair.split_once('=')?;
-        key.trim()
-            .eq_ignore_ascii_case("cert")
-            .then(|| value.trim().trim_matches('"').to_owned())
-    })
-}
-
-/// `s` split at each `separator` outside a double-quoted string. XFCC values
-/// that hold `,` or `;` are quoted; a URL-encoded certificate holds neither.
 ///
-/// Walked by bytes, as `rate_limit::forwarded` walks its header: the separator
-/// and the quote are ASCII, so every cut is at a character boundary.
-fn split_unquoted(s: &str, separator: u8) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut quoted = false;
-    for (i, b) in s.bytes().enumerate() {
-        if b == b'"' {
-            quoted = !quoted;
-        } else if b == separator && !quoted {
-            parts.push(&s[start..i]);
-            start = i + 1;
+/// Fails closed (`None`) on malformed quoting (`AUD-P1-35`), escaped-quote
+/// spoofing, or duplicate `Cert` keys within the same element.
+fn xfcc_cert(value: &str) -> Option<String> {
+    let last = split_unquoted(value, b',')?.pop()?;
+    let pairs = split_unquoted(last, b';')?;
+    let mut cert = None;
+    for pair in pairs {
+        let Some((key, val)) = pair.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("cert") {
+            let unquoted = unquote_strict(val.trim())?;
+            if cert.is_some() {
+                return None;
+            }
+            cert = Some(unquoted);
         }
     }
-    parts.push(&s[start..]);
-    parts
+    cert
 }
 
 /// `%XX` escapes decoded. `+` stays `+`: it is a base64 character in the PEM,

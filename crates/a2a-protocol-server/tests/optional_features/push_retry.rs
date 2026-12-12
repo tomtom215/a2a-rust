@@ -54,6 +54,7 @@ async fn attempts_made(max_attempts: usize) -> usize {
     let (url, count) = failing_webhook().await;
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(
             PushRetryPolicy::default()
                 .with_max_attempts(max_attempts)

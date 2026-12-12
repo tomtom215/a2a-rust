@@ -47,7 +47,7 @@ const PEEK_RETRY_MAX: Duration = Duration::from_millis(50);
 /// without consuming it; `false` once `within` passes undecided, so a peer
 /// that stalls costs no more than the handshake timeout it already has.
 pub(super) async fn asks_for_card(stream: &TcpStream, within: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + within;
+    let deadline = crate::deadline::tokio_from_now(within);
     let mut buf = [0u8; DECIDING];
     let mut backoff = PEEK_RETRY_INITIAL;
     let mut prev_n = 0usize;
@@ -83,7 +83,7 @@ where
     IO: tokio::io::AsyncRead + Unpin,
 {
     use tokio::io::AsyncReadExt;
-    let deadline = tokio::time::Instant::now() + within;
+    let deadline = crate::deadline::tokio_from_now(within);
     let mut seen = Vec::with_capacity(DECIDING);
     let mut buf = [0u8; DECIDING];
     // `decide` answers by `DECIDING` bytes at the latest

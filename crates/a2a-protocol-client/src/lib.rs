@@ -103,6 +103,7 @@ mod call_metric;
 mod call_span;
 mod content;
 mod credential_preflight;
+mod deadline;
 mod declared;
 mod extensions;
 #[cfg(feature = "tls-rustls")]

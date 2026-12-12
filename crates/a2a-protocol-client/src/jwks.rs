@@ -89,7 +89,7 @@ pub async fn fetch_jwks(url: &str, options: &CardFetchOptions) -> ClientResult<J
         .body(Full::new(Bytes::new()))
         .map_err(|e| ClientError::Transport(e.to_string()))?;
 
-    let deadline = tokio::time::Instant::now() + options.timeout();
+    let deadline = crate::deadline::tokio_from_now(options.timeout());
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await
         .map_err(|_| ClientError::Transport("JWK Set fetch timed out".into()))?

@@ -11,74 +11,17 @@
 
 use std::sync::Arc;
 
-use std::future::Future;
-use std::pin::Pin;
-
 use a2a_protocol_server::builder::RequestHandlerBuilder;
-use a2a_protocol_server::dispatch::WebSocketDispatcher;
-use a2a_protocol_server::interceptor::ServerInterceptor;
-use a2a_protocol_server::{BearerTokenAuthInterceptor, CallContext, EventEmitter, agent_executor};
-use a2a_protocol_types::TaskState;
-use a2a_protocol_types::error::{A2aError, A2aResult};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
-struct Done;
-agent_executor!(Done, |ctx, queue| async {
-    EventEmitter::new(ctx, queue)
-        .status(TaskState::Completed)
-        .await
-});
-
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn server() -> std::net::SocketAddr {
-    serve(RequestHandlerBuilder::new(Done).without_agent_card()).await
-}
-
-async fn serve(builder: RequestHandlerBuilder) -> std::net::SocketAddr {
-    {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(
-            Arc::new(WebSocketDispatcher::new(Arc::new(builder.build().unwrap())))
-                .serve_with_shutdown(listener, std::future::pending()),
-        );
-        addr
-    }
-}
-
-async fn connect(
-    url: &str,
-    version_header: bool,
-) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
-    let mut req = url.into_client_request().unwrap();
-    if version_header {
-        req.headers_mut()
-            .insert("a2a-version", "1.0".parse().unwrap());
-    }
-    tokio_tungstenite::connect_async(req)
-        .await
-        .map(|(ws, _)| ws)
-}
-
-async fn next_json(ws: &mut Ws) -> Value {
-    loop {
-        if let WsMessage::Text(t) = ws.next().await.unwrap().unwrap() {
-            return serde_json::from_str(&t).unwrap();
-        }
-    }
-}
-
-async fn call(ws: &mut Ws, frame: Value) -> Value {
-    ws.send(WsMessage::Text(frame.to_string().into()))
-        .await
-        .unwrap();
-    next_json(ws).await
-}
+mod helpers;
+use helpers::{
+    Done, Forbid, RevocableBearer, SeenHeaders, Ws, call, connect, next_json, refusal, serve,
+    server,
+};
 
 /// §3 "Data types" (spec §12.2): field names lowerCamelCase, enumerations
 /// as their proto names, timestamps RFC 3339 in UTC, `bytes` as base64,
@@ -281,51 +224,46 @@ async fn a_notification_is_run_and_sent_nothing() {
     );
 }
 
-/// Refuses every call as a known caller without the permission.
-struct Forbid;
-impl ServerInterceptor for Forbid {
-    fn before<'a>(
-        &'a self,
-        _ctx: &'a CallContext,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async {
-            let mut refused = A2aError::permission_denied("not allowed");
-            refused.data = Some(json!({
-                "@type": "type.googleapis.com/google.rpc.Help",
-                "links": [{"description": "request access", "url": "https://example.com/access"}]
-            }));
-            Err(refused)
-        })
-    }
-    fn after<'a>(
-        &'a self,
-        _ctx: &'a CallContext,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-/// The refusal detail of an error frame, if it has one.
-fn refusal(frame: &Value) -> Option<&Value> {
-    frame["error"]["data"].as_array()?.iter().find(|d| {
-        d["@type"] == "type.googleapis.com/google.rpc.ErrorInfo" && d["domain"] == "a2a-rust.com"
-    })
-}
-
-/// §6: a refused credential is `-32600` carrying the binding's refusal
-/// detail, with the challenge an HTTP binding sends as `WWW-Authenticate`
-/// (A2A §12.6 "Handle Challenges"), on a unary and a streaming call alike.
-/// Until 2026-10-15 the frame had no `data`: nothing told it from a
-/// malformed request, and the challenge was lost.
+/// §6 & `AUD-P1-36`: an unauthenticated upgrade is refused with HTTP `401` +
+/// `WWW-Authenticate` before `101`; once upgraded, a credential that expires
+/// mid-connection is answered `-32600` carrying the binding's refusal detail,
+/// with the challenge (A2A §12.6 "Handle Challenges"), on unary and streaming
+/// calls alike.
 #[tokio::test]
 async fn a_refused_credential_carries_the_refusal_detail() {
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let addr = serve(
         RequestHandlerBuilder::new(Done)
             .without_agent_card()
-            .with_interceptor(BearerTokenAuthInterceptor::new(["good"])),
+            .with_interceptor(RevocableBearer {
+                active: Arc::clone(&active),
+            }),
     )
     .await;
-    let mut ws = connect(&format!("ws://{addr}/"), true).await.unwrap();
+
+    // Unauthenticated upgrade is rejected before 101 (AUD-P1-36).
+    match connect(&format!("ws://{addr}/"), true).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert_eq!(resp.status(), 401);
+            assert_eq!(
+                resp.headers()
+                    .get("www-authenticate")
+                    .and_then(|v| v.to_str().ok()),
+                Some("Bearer realm=\"a2a\"")
+            );
+        }
+        other => panic!("expected 401 at upgrade, got {:?}", other.map(|_| ())),
+    }
+
+    // Upgrade with a valid token, then expire/revoke it mid-connection.
+    let mut req = format!("ws://{addr}/").into_client_request().unwrap();
+    req.headers_mut()
+        .insert("a2a-version", "1.0".parse().unwrap());
+    req.headers_mut()
+        .insert("authorization", "Bearer expiring".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    active.store(false, std::sync::atomic::Ordering::SeqCst);
+
     let send =
         json!({"message": {"messageId": "m-1", "role": "ROLE_USER", "parts": [{"text": "hi"}]}});
     for (id, method, params) in [
@@ -390,26 +328,6 @@ async fn a_refused_permission_carries_no_challenge() {
         "{v}"
     );
     assert_eq!(v["error"]["data"].as_array().map(Vec::len), Some(2), "{v}");
-}
-
-/// Records the service parameters each call carried.
-struct SeenHeaders(Arc<std::sync::Mutex<Vec<std::collections::HashMap<String, String>>>>);
-
-impl ServerInterceptor for SeenHeaders {
-    fn before<'a>(
-        &'a self,
-        ctx: &'a CallContext,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.0.lock().unwrap().push(ctx.http_headers().clone());
-        Box::pin(async { Ok(()) })
-    }
-
-    fn after<'a>(
-        &'a self,
-        _ctx: &'a CallContext,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// §2 "Value constraints" and "Reserved names", as the page states them: a

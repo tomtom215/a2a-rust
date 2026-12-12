@@ -103,7 +103,7 @@ async fn a_webhook_that_never_answers_does_not_delay_a_live_subscriber() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(Paced)
             .with_agent_card(card())
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             .build()
             .expect("handler builds"),
     );

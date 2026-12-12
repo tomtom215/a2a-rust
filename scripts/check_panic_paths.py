@@ -61,6 +61,10 @@ PATTERNS = {
     "panic": re.compile(r"\b(?:panic|unreachable)!\("),
     "todo": re.compile(r"\b(?:todo|unimplemented)!\("),
 }
+# Unchecked `Instant::now() + d` panics on clock overflow in both debug and
+# release builds (`AUD-P1-28`); runtime library code must use checked/capped
+# deadline helpers instead.
+INSTANT_ADD = re.compile(r"\bInstant::now\(\)\s*\+")
 CFG_TEST_ITEM = re.compile(r"#\[cfg\(test\)\]")
 # Any visibility, as ANY_MOD and CFG_TEST_PATH_MOD take it: a test module
 # declared `pub(super) mod tests;` so a sibling's tests can share its
@@ -225,10 +229,11 @@ def test_gated_files() -> set[Path]:
     return gated
 
 
-def scan() -> tuple[dict[str, dict[str, int]], list[str]]:
-    """Return {relative path: {kind: count}} and any self-check complaints."""
+def scan() -> tuple[dict[str, dict[str, int]], list[str], dict[str, int]]:
+    """Return {relative path: {kind: count}}, self-check complaints, and unchecked Instant+ hits."""
     gated = test_gated_files()
     counts: dict[str, dict[str, int]] = {}
+    instant_adds: dict[str, int] = {}
     for crate in sorted(ROOT.joinpath("crates").iterdir()):
         srcs = list(crate.joinpath("src").rglob("*.rs")) if crate.joinpath("src").is_dir() else []
         if crate.joinpath("build.rs").exists():
@@ -240,16 +245,20 @@ def scan() -> tuple[dict[str, dict[str, int]], list[str]]:
             found = {k: len(r.findall(body)) for k, r in PATTERNS.items()}
             if any(found.values()):
                 counts[str(f.relative_to(ROOT))] = found
+            if not f.name == "build.rs":
+                adds = len(INSTANT_ADD.findall(body))
+                if adds:
+                    instant_adds[str(f.relative_to(ROOT))] = adds
 
     # If a file whose name says "test" survived every filter, the filters are
     # what should be doubted first — that is how the first version of this
     # scan produced a confident, wrong number.
     complaints = [
         f"{p}: counted despite a test-like name; check the exclusion logic"
-        for p in counts
+        for p in set(counts) | set(instant_adds)
         if "test" in Path(p).name and "vector" not in Path(p).name
     ]
-    return counts, complaints
+    return counts, complaints, instant_adds
 
 
 def render(counts: dict[str, dict[str, int]]) -> str:
@@ -277,14 +286,14 @@ def load() -> dict[str, dict[str, int]]:
 
 
 SELF_TEST_SRC = '''
-fn real() { let a = x.unwrap(); }
-/// Doc comment mentioning .unwrap() which must not count.
-// Line comment with .expect("no").
+fn real() { let a = x.unwrap(); let _ = Instant::now() + d; }
+/// Doc comment mentioning .unwrap() and Instant::now() + d which must not count.
+// Line comment with .expect("no") and Instant::now() + d.
 /* block .unwrap() */
-fn strings() { let s = ".unwrap()"; let r = r#"and .expect("x")"#; }
+fn strings() { let s = ".unwrap() Instant::now() + d"; let r = r#"and .expect("x")"#; }
 #[cfg(test)]
 mod tests {
-    #[test] fn t() { y.unwrap(); z.expect("nope"); panic!("no"); }
+    #[test] fn t() { y.unwrap(); z.expect("nope"); panic!("no"); let _ = Instant::now() + d; }
 }
 fn second_real() { b.expect("yes"); }
 '''
@@ -294,8 +303,9 @@ def self_test() -> int:
     body = excise_cfg_test(strip_noise(SELF_TEST_SRC))
     got = {k: len(r.findall(body)) for k, r in PATTERNS.items()}
     want = {"unwrap": 1, "expect": 1, "panic": 0, "todo": 0}
-    if got != want:
-        print(f"check_panic_paths --self-test: FAILED\n\n  counted {got}, expected {want}",
+    got_adds = len(INSTANT_ADD.findall(body))
+    if got != want or got_adds != 1:
+        print(f"check_panic_paths --self-test: FAILED\n\n  counted {got} (instant_add={got_adds}), expected {want} (instant_add=1)",
               file=sys.stderr)
         return 1
     # `#[path]` on a cfg(test) module, in both attribute orders.
@@ -339,11 +349,20 @@ def main() -> int:
     if self_test() != 0:
         return 1
 
-    counts, complaints = scan()
+    counts, complaints, instant_adds = scan()
     if complaints:
         print("check_panic_paths: the scan does not trust its own result\n", file=sys.stderr)
         for c in complaints:
             print(f"  {c}", file=sys.stderr)
+        return 1
+
+    if instant_adds:
+        print(
+            "check_panic_paths: unchecked `Instant::now() +` found in runtime library code (AUD-P1-28)\n",
+            file=sys.stderr,
+        )
+        for path, n in sorted(instant_adds.items()):
+            print(f"  {path}: {n} occurrence(s) — use checked/capped deadline helper instead", file=sys.stderr)
         return 1
 
     if "--update" in sys.argv[1:]:

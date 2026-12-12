@@ -101,6 +101,9 @@ impl ServerInterceptor for Recorder {
         &'a self,
         ctx: &'a CallContext,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        if ctx.method() == "WebSocketUpgrade" {
+            return Box::pin(async { Ok(()) });
+        }
         let version = ctx
             .http_headers()
             .iter()
@@ -250,12 +253,33 @@ impl Agent {
 
     /// This SDK's client for `binding`, presenting `token` when given one.
     pub async fn client(&self, binding: Binding, token: Option<&str>) -> A2aClient {
-        self.builder(binding, token).await.build().expect("client")
+        self.try_client(binding, token).await.expect("client")
+    }
+
+    /// Fallible version of [`client`](Self::client): returns the connect error
+    /// when a WebSocket upgrade is refused before `101` (e.g. `401`).
+    pub async fn try_client(
+        &self,
+        binding: Binding,
+        token: Option<&str>,
+    ) -> ClientResult<A2aClient> {
+        self.try_builder(binding, token).await?.build()
     }
 
     /// The builder [`client`](Self::client) builds, for a test that adds to
     /// it.
     pub async fn builder(&self, binding: Binding, token: Option<&str>) -> ClientBuilder {
+        self.try_builder(binding, token)
+            .await
+            .expect("transport connect")
+    }
+
+    /// Fallible version of [`builder`](Self::builder).
+    pub async fn try_builder(
+        &self,
+        binding: Binding,
+        token: Option<&str>,
+    ) -> ClientResult<ClientBuilder> {
         let builder = match binding {
             Binding::JsonRpc => {
                 ClientBuilder::new(self.url(binding)).with_protocol_binding("JSONRPC")
@@ -265,11 +289,12 @@ impl Agent {
             }
             Binding::Grpc => {
                 let url = self.url(binding);
-                let transport = GrpcTransport::connect(&url).await.expect("gRPC connect");
+                let transport = GrpcTransport::connect(&url).await?;
                 ClientBuilder::new(&url).with_custom_transport(transport)
             }
             Binding::WebSocket => {
-                // Binding spec §6: the credential rides the upgrade request.
+                // Binding spec §6 & AUD-P1-36: the credential rides the upgrade
+                // request and is validated before 101.
                 let url = self.url(binding);
                 let headers: HashMap<String, String> = token
                     .map(|t| ("authorization".to_owned(), format!("Bearer {t}")))
@@ -279,18 +304,17 @@ impl Agent {
                     &url,
                     WebSocketTransportConfig::default().with_extra_headers(headers),
                 )
-                .await
-                .expect("WebSocket connect");
+                .await?;
                 ClientBuilder::new(&url).with_custom_transport(transport)
             }
         };
-        match token {
+        Ok(match token {
             Some(t) => builder
                 .with_interceptor(BearerAuthInterceptor::new(
                     Arc::new(Static(t.to_owned())) as Arc<dyn TokenProvider>
                 )),
             None => builder,
-        }
+        })
     }
 
     /// Forgets the calls recorded so far, returning them.

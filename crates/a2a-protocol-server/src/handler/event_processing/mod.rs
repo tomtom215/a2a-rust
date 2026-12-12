@@ -93,11 +93,11 @@ where
     Fut: std::future::Future<Output = a2a_protocol_types::error::A2aResult<T>>,
 {
     static LOGGED: crate::trace::Throttle = crate::trace::Throttle::every(10);
-    let deadline = tokio::time::Instant::now() + retry;
+    let deadline = crate::deadline::tokio_from_now(retry);
     let mut wait = std::time::Duration::from_millis(50);
     loop {
         match write().await {
-            Err(e) if e.is_unavailable() && tokio::time::Instant::now() + wait <= deadline => {
+            Err(e) if e.is_unavailable() && crate::deadline::tokio_from_now(wait) <= deadline => {
                 metrics.on_store_retry(operation, "unavailable");
                 if LOGGED.allow() {
                     trace_warn!(

@@ -100,6 +100,16 @@ impl Drop for Browser {
     }
 }
 
+/// Caps overflowing deadline durations safely without panicking on `Instant`
+/// addition (`AUD-P1-28`).
+fn deadline_from_now(window: Duration) -> tokio::time::Instant {
+    const MAX_WINDOW: Duration = Duration::from_hours(10 * 365 * 24);
+    let now = tokio::time::Instant::now();
+    now.checked_add(window)
+        .or_else(|| now.checked_add(MAX_WINDOW))
+        .unwrap_or(now)
+}
+
 /// Browses for `window` and returns the agents announced at its end, in
 /// full-name order: one found then lost within the window is not returned.
 ///
@@ -113,7 +123,7 @@ impl Drop for Browser {
 pub async fn discover(window: Duration) -> Result<Vec<DiscoveredAgent>, DiscoveryError> {
     let mut browser = Browser::start()?;
     let mut seen = BTreeMap::new();
-    let deadline = tokio::time::Instant::now() + window;
+    let deadline = deadline_from_now(window);
     while let Ok(Some(event)) = tokio::time::timeout_at(deadline, browser.next()).await {
         match event {
             DiscoveryEvent::Found(agent) => {
@@ -150,5 +160,12 @@ mod tests {
         assert!(!stopped(&daemon), "running while browsing");
         drop(browser);
         assert!(stopped(&daemon), "stopped once dropped");
+    }
+
+    #[test]
+    fn deadline_from_now_saturates_duration_max() {
+        let before = tokio::time::Instant::now();
+        let deadline = deadline_from_now(Duration::MAX);
+        assert!(deadline >= before);
     }
 }

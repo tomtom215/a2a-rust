@@ -44,7 +44,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{
-    ErrorResponse, Request as WsUpgradeRequest, Response as WsUpgradeResponse,
+    ErrorResponse, Request as WsUpgradeRequest,
 };
 
 use a2a_protocol_types::jsonrpc::{
@@ -677,7 +677,12 @@ impl WebSocketDispatcher {
 
     /// Runs the WebSocket handshake on `io`, then serves the connection;
     /// `certificate` is the one the client presented in a TLS handshake.
-    #[allow(clippy::result_large_err)]
+    ///
+    /// Uses hyper's HTTP/1.1 upgrade pipeline so the async interceptor chain
+    /// (`handler.admit_upgrade`) rejects unauthenticated/forbidden callers
+    /// *before* `101 Switching Protocols` and immediately releases the
+    /// connection slot (`AUD-P1-36`).
+    #[allow(clippy::result_large_err, clippy::too_many_lines)]
     async fn upgrade(
         &self,
         io: WsIo,
@@ -685,37 +690,123 @@ impl WebSocketDispatcher {
         certificate: Option<crate::PeerCertificate>,
         closing: &tokio_util::sync::CancellationToken,
     ) -> Result<(), WsError> {
-        let ws_config = ws_config();
-
-        // Capture the upgrade request's headers during the handshake so that
-        // auth material and tenancy context reach the handler exactly as they
-        // do on the HTTP bindings. Also validates the A2A-Version header.
-        let mut upgrade_headers: Option<HashMap<String, String>> = None;
+        type AdmittedUpgrade = Option<(hyper::upgrade::OnUpgrade, HashMap<String, String>)>;
+        let admitted: Arc<std::sync::Mutex<AdmittedUpgrade>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let admitted_slot = Arc::clone(&admitted);
+        let handler = Arc::clone(&self.handler);
+        let origins = self.origins.clone();
         let require_version = self.require_version_header;
-        let supported_versions = &self.supported_versions;
-        let origins = &self.origins;
-        let callback = |req: &WsUpgradeRequest, resp: WsUpgradeResponse| {
-            origins.check(req)?;
-            let version = check_a2a_version(req, require_version, supported_versions)?;
-            let mut headers = extract_upgrade_headers(req);
-            super::record_protocol_version(&mut headers, version);
-            super::record_peer_addr(&mut headers, peer);
-            super::record_peer_certificate(&mut headers, certificate.as_ref().map(|c| &*c.0));
-            upgrade_headers = Some(headers);
-            Ok(resp)
+        let supported_versions = self.supported_versions.clone();
+
+        let service =
+            hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                let admitted_slot = Arc::clone(&admitted_slot);
+                let handler = Arc::clone(&handler);
+                let origins = origins.clone();
+                let supported_versions = supported_versions.clone();
+                let certificate = certificate.clone();
+                async move {
+                    if !WebSocketUpgrades::is_upgrade(&req) {
+                        return Ok::<_, std::convert::Infallible>(http_upgrade::plain(
+                            400,
+                            "a WebSocket upgrade request is required",
+                        ));
+                    }
+                    let head = http_upgrade::head_of(&req);
+                    let req_headers = head.headers();
+                    let Some(key) = req_headers.get(hyper::header::SEC_WEBSOCKET_KEY) else {
+                        return Ok(http_upgrade::plain(
+                            400,
+                            "a WebSocket upgrade must carry Sec-WebSocket-Key",
+                        ));
+                    };
+                    if req_headers
+                        .get(hyper::header::SEC_WEBSOCKET_VERSION)
+                        .is_none_or(|v| v != "13")
+                    {
+                        let mut refused =
+                            http_upgrade::plain(426, "only WebSocket version 13 is supported");
+                        refused.headers_mut().insert(
+                            hyper::header::SEC_WEBSOCKET_VERSION,
+                            hyper::header::HeaderValue::from_static("13"),
+                        );
+                        return Ok(refused);
+                    }
+                    if let Err(refused) = origins.check(&head) {
+                        return Ok(http_upgrade::from_handshake(refused));
+                    }
+                    let version =
+                        match check_a2a_version(&head, require_version, &supported_versions) {
+                            Ok(v) => v,
+                            Err(refused) => return Ok(http_upgrade::from_handshake(refused)),
+                        };
+                    let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(
+                        key.as_bytes(),
+                    );
+                    let mut headers = extract_upgrade_headers(&head);
+                    super::record_protocol_version(&mut headers, version);
+                    super::record_peer_addr(&mut headers, peer);
+                    super::record_peer_certificate(
+                        &mut headers,
+                        certificate.as_ref().map(|c| &*c.0),
+                    );
+                    if let Err(refused) = handler.admit_upgrade(&headers).await {
+                        return Ok(crate::dispatch::rest::server_error_to_response(&refused));
+                    }
+                    let on_upgrade = hyper::upgrade::on(&mut req);
+                    *admitted_slot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((on_upgrade, headers));
+                    Ok(http_upgrade::switching_protocols(&accept))
+                }
+            });
+
+        let conn = hyper::server::conn::http1::Builder::new()
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(self.handshake_timeout)
+            .keep_alive(false)
+            .serve_connection(hyper_util::rt::TokioIo::new(io), service)
+            .with_upgrades();
+
+        // Bound the entire upgrade handshake (HTTP request read, `admit_upgrade`,
+        // and upgrade handoff) under one shared deadline so a stalling peer
+        // cannot stretch the budget across phases or pin this task forever.
+        let deadline = crate::deadline::tokio_from_now(self.handshake_timeout);
+        tokio::time::timeout_at(deadline, conn)
+            .await
+            .map_err(|_| WsError::HandshakeTimeout)?
+            .map_err(|e| {
+                WsError::Handshake(tokio_tungstenite::tungstenite::Error::Io(
+                    std::io::Error::other(e),
+                ))
+            })?;
+
+        let Some((on_upgrade, headers)) = admitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            return Ok(());
         };
 
-        // Bound the handshake so a peer that connects and stalls cannot pin
-        // this task (and its fd) forever.
-        let ws_stream = tokio::time::timeout(
-            self.handshake_timeout,
-            tokio_tungstenite::accept_hdr_async_with_config(io, callback, Some(ws_config)),
-        )
-        .await
-        .map_err(|_| WsError::HandshakeTimeout)?
-        .map_err(WsError::Handshake)?;
+        let upgraded = tokio::time::timeout_at(deadline, on_upgrade)
+            .await
+            .map_err(|_| WsError::HandshakeTimeout)?
+            .map_err(|e| {
+                WsError::Handshake(tokio_tungstenite::tungstenite::Error::Io(
+                    std::io::Error::other(e),
+                ))
+            })?;
 
-        let headers = Arc::new(upgrade_headers.unwrap_or_default());
+        let ws_stream = WebSocketStream::from_raw_socket(
+            WsIo::Upgraded(hyper_util::rt::TokioIo::new(upgraded)),
+            tokio_tungstenite::tungstenite::protocol::Role::Server,
+            Some(ws_config()),
+        )
+        .await;
+        let headers = Arc::new(headers);
         self.serve_stream(ws_stream, &headers, closing).await;
         Ok(())
     }

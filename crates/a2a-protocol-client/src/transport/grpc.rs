@@ -279,13 +279,15 @@ pub(crate) fn normalize_endpoint(
             "gRPC address must not be empty".into(),
         ));
     }
-    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-        return Ok(endpoint.to_owned());
-    }
-    if endpoint.contains("://") {
+    if let Some((scheme, rest)) = endpoint.split_once("://") {
+        if scheme.eq_ignore_ascii_case("http") {
+            return Ok(format!("http://{rest}"));
+        }
+        if scheme.eq_ignore_ascii_case("https") {
+            return Ok(format!("https://{rest}"));
+        }
         return Err(ClientError::InvalidEndpoint(format!(
-            "gRPC address must be `host:port` or an http(s) URL, got a `{}` URL: {endpoint}",
-            endpoint.split("://").next().unwrap_or_default()
+            "gRPC address must be `host:port` or an http(s) URL, got a `{scheme}` URL: {endpoint}"
         )));
     }
     // A gRPC target is an authority and nothing more. `Authority` would also
@@ -536,7 +538,7 @@ impl GrpcTransport {
     ) -> ClientResult<tonic::Request<T>> {
         let mut req = tonic::Request::new(message);
         if with_deadline {
-            req.set_timeout(self.inner.config.timeout + DEADLINE_GRACE);
+            req.set_timeout(self.inner.config.timeout.saturating_add(DEADLINE_GRACE));
         }
         Self::add_metadata(&mut req, extra_headers)?;
         Ok(req)
@@ -809,7 +811,12 @@ impl GrpcTransport {
                 // 30 s every other call has: a blocking send is answered when
                 // the turn ends (`DEFAULT_SEND_TIMEOUT`).
                 if waits {
-                    req.set_timeout(self.inner.config.send_timeout + DEADLINE_GRACE);
+                    req.set_timeout(
+                        self.inner
+                            .config
+                            .send_timeout
+                            .saturating_add(DEADLINE_GRACE),
+                    );
                 }
                 let resp = client
                     .send_message(req)

@@ -36,8 +36,14 @@ use super::super::helpers::{build_call_context, task_id_param};
 /// at 1 and `read_events` is exclusive of its offset.
 fn last_event_id(headers: Option<&HashMap<String, String>>) -> Option<u64> {
     // Lowercase: `extract_headers` normalizes every key that way, and HTTP
-    // field names are case-insensitive.
-    headers?.get("last-event-id")?.trim().parse::<u64>().ok()
+    // field names are case-insensitive. Reject `u64::MAX` because no event
+    // can follow it (`after + 1` would overflow).
+    headers?
+        .get("last-event-id")?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&seq| seq < u64::MAX)
 }
 
 /// How long to sleep before the next poll: `wait`, cut at the operator's idle
@@ -373,7 +379,7 @@ impl RequestHandler {
             reader.starting_after(after);
             return Ok((reader, None));
         };
-        let deadline = tokio::time::Instant::now() + self.limits.subscribe_replay_catchup;
+        let deadline = crate::deadline::tokio_from_now(self.limits.subscribe_replay_catchup);
         let read = mark
             .read_through(attached, deadline, || self.task_store.get(task_id))
             .await;
@@ -617,7 +623,7 @@ impl RequestHandler {
                 let read = match queues.applied_mark(&task_id).await {
                     Some(mark) => {
                         let read = mark
-                            .read_through(through, tokio::time::Instant::now() + wait, || {
+                            .read_through(through, crate::deadline::tokio_from_now(wait), || {
                                 store.get(&task_id)
                             })
                             .await;
@@ -753,7 +759,7 @@ async fn finished(
     catchup: Duration,
 ) -> Reattached {
     let through = if store.supports_event_log() {
-        let deadline = tokio::time::Instant::now() + catchup;
+        let deadline = crate::deadline::tokio_from_now(catchup);
         let mut through = store.last_event_seq(&task.id).await.unwrap_or(after);
         while position.is_some_and(|p| through < p) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -780,7 +786,18 @@ async fn finished(
 /// one in between. Until 2026-10-13 such a read was replayed as complete,
 /// and the stream skipped the lost event with no `streamLagged`.
 fn contiguous(after: u64, events: &[crate::store::RecordedEvent]) -> bool {
-    events.iter().zip(after + 1..).all(|(e, seq)| e.seq == seq)
+    if events.is_empty() {
+        return true;
+    }
+    let Some(first) = after.checked_add(1) else {
+        return false;
+    };
+    events.iter().enumerate().all(|(i, e)| {
+        u64::try_from(i)
+            .ok()
+            .and_then(|offset| first.checked_add(offset))
+            == Some(e.seq)
+    })
 }
 
 /// Reads a task's event log for a replay, detached from the handler so a
@@ -833,7 +850,7 @@ impl LogReplay {
         let target = self.queues.current_seq(task_id).await.unwrap_or(0);
 
         let limit = self.limit;
-        let deadline = Instant::now() + self.catchup;
+        let deadline = crate::deadline::std_from_now(self.catchup);
         let mut backoff = FIRST_BACKOFF;
 
         loop {

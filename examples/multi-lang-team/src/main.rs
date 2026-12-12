@@ -373,7 +373,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // §3.1.11: declared, so set; the public card is served as it.
             .with_extended_agent_card(make_coordinator_card(&url))
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             .allow_unauthenticated_extended_card()
             .build()?,
         );

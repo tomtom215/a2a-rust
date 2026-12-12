@@ -561,7 +561,7 @@ async fn main() {
             // The TCK runs its webhook receiver on loopback, which the
             // sender's SSRF guard blocks by default — correct in production,
             // wrong for a conformance harness pointing at its own listener.
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             // §13.3 requires the extended-card endpoint to be authenticated,
             // and the builder refuses to serve it without an authenticating
             // interceptor. The TCK has no credentials to present, so the SUT

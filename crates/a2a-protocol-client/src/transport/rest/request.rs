@@ -321,7 +321,7 @@ impl RestTransport {
         // Single deadline across header fetch AND body read (see the JSON-RPC
         // transport for the rationale): the timeout is a per-call budget, not
         // applied twice.
-        let deadline = tokio::time::Instant::now() + budget;
+        let deadline = crate::deadline::tokio_from_now(budget);
 
         let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
             .await

@@ -128,6 +128,7 @@ fn logged_while_sending_config(
 fn delivery_and_failure_logs_carry_the_origin_not_the_secret() {
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1));
     let events = logged_while_sending(
         &sender,
@@ -160,6 +161,7 @@ fn delivery_and_failure_logs_carry_the_origin_not_the_secret() {
 fn a_connection_error_log_does_not_leak_the_secret_either() {
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1));
     let events = logged_while_sending(&sender, &format!("http://{{addr}}/{SECRET}"), false);
     assert!(!events.is_empty(), "the attempt is logged");
@@ -181,6 +183,7 @@ fn the_token_and_credentials_are_never_logged() {
     const CREDENTIAL: &str = "bearer-credential-SECRET";
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1));
     for serve in [true, false] {
         let events = logged_while_sending_config(&sender, "http://{addr}/hook", serve, |c| {

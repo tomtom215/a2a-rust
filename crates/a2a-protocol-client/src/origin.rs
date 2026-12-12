@@ -291,7 +291,7 @@ impl OriginState {
     fn eject(health: &mut Health, policy: Ejection, now: Instant) -> Duration {
         health.ejections = health.ejections.saturating_add(1);
         let lasts = ejection_length(policy, health.ejections);
-        health.ejected_until = Some(now + lasts);
+        health.ejected_until = Some(crate::deadline::tokio_after(now, lasts));
         health.failures = 0;
         lasts
     }

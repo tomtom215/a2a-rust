@@ -6,6 +6,7 @@
 //! gRPC client for `a2a.admin.v1.AdminService` (`grpc` feature, `F-016`).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -16,9 +17,12 @@ use a2a_protocol_extensions::admin::{
 };
 use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::transport::Channel;
+use tonic_types::StatusExt as _;
+use zeroize::Zeroizing;
 
 use crate::config::GrpcBareAddressScheme;
 use crate::error::{ClientError, ClientResult};
+use crate::transport::DEFAULT_MAX_RESPONSE_SIZE;
 
 /// Protobuf wire envelope carrying canonical JSON admin request/response bytes
 /// over standard `tonic_prost::ProstCodec`.
@@ -31,11 +35,37 @@ struct AdminPayload {
 
 /// gRPC client targeting `a2a.admin.v1.AdminService` on an agent's gRPC
 /// listener.
-#[derive(Clone, Debug)]
+///
+/// Metadata header values are stored in [`Zeroizing`] buffers and redacted
+/// from [`fmt::Debug`]. Sending credentials over plaintext `http://` to a
+/// non-loopback host is refused by default; call
+/// [`allow_plaintext_credentials`](Self::allow_plaintext_credentials) only for
+/// local or tunneled development.
+#[derive(Clone)]
 pub struct AdminGrpcClient {
+    endpoint: String,
     channel: Channel,
-    headers: HashMap<String, String>,
+    headers: HashMap<String, Zeroizing<String>>,
     timeout: Duration,
+    max_response_size: usize,
+    allow_plaintext_credentials: bool,
+}
+
+impl fmt::Debug for AdminGrpcClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<&str> = self.headers.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        f.debug_struct("AdminGrpcClient")
+            .field("endpoint", &self.endpoint)
+            .field("headers", &names)
+            .field("timeout", &self.timeout)
+            .field("max_response_size", &self.max_response_size)
+            .field(
+                "allow_plaintext_credentials",
+                &self.allow_plaintext_credentials,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdminGrpcClient {
@@ -103,7 +133,10 @@ impl AdminGrpcClient {
         let mut ep = Channel::from_shared(uri.clone())
             .map_err(|e| ClientError::InvalidEndpoint(format!("invalid gRPC admin endpoint: {e}")))?
             .connect_timeout(timeout.min(Duration::from_secs(10)));
-        if uri.starts_with("https://") {
+        if uri
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        {
             #[cfg(feature = "grpc-tls")]
             {
                 let cfg =
@@ -124,9 +157,12 @@ impl AdminGrpcClient {
             .await
             .map_err(|e| ClientError::Transport(format!("gRPC admin connect failed: {e}")))?;
         Ok(Self {
+            endpoint: uri,
             channel,
             headers: HashMap::new(),
             timeout,
+            max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+            allow_plaintext_credentials: false,
         })
     }
 
@@ -135,7 +171,7 @@ impl AdminGrpcClient {
     pub fn with_bearer_token(mut self, token: impl AsRef<str>) -> Self {
         self.headers.insert(
             "authorization".to_owned(),
-            format!("Bearer {}", token.as_ref()),
+            Zeroizing::new(format!("Bearer {}", token.as_ref())),
         );
         self
     }
@@ -143,8 +179,10 @@ impl AdminGrpcClient {
     /// Adds a metadata header sent on every RPC.
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers
-            .insert(name.into().to_ascii_lowercase(), value.into());
+        self.headers.insert(
+            name.into().to_ascii_lowercase(),
+            Zeroizing::new(value.into()),
+        );
         self
     }
 
@@ -152,9 +190,53 @@ impl AdminGrpcClient {
     #[must_use]
     pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
         for (k, v) in headers {
-            self.headers.insert(k.to_ascii_lowercase(), v);
+            self.headers
+                .insert(k.to_ascii_lowercase(), Zeroizing::new(v));
         }
         self
+    }
+
+    /// Updates the per-RPC timeout after connection.
+    #[must_use]
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Sets the maximum decoded gRPC response message size in bytes.
+    #[must_use]
+    pub const fn with_max_response_size(mut self, max_bytes: usize) -> Self {
+        self.max_response_size = max_bytes;
+        self
+    }
+
+    /// Refuses sending credentials over plaintext `http://` to non-loopback
+    /// hosts (the default).
+    #[must_use]
+    pub const fn require_https_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = false;
+        self
+    }
+
+    /// Explicitly opts in to sending admin credentials over plaintext `http://`
+    /// to non-loopback hosts (for local/tunneled development only).
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = true;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn lazy_for_test(endpoint: &'static str) -> Self {
+        let channel = tonic::transport::Endpoint::from_static(endpoint).connect_lazy();
+        Self {
+            endpoint: endpoint.to_owned(),
+            channel,
+            headers: HashMap::new(),
+            timeout: Duration::from_secs(5),
+            max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+            allow_plaintext_credentials: false,
+        }
     }
 
     /// Lists active halts (`a2a.admin.v1.AdminService/ListHalts`).
@@ -202,6 +284,15 @@ impl AdminGrpcClient {
         Req: serde::Serialize + Sync,
         Resp: serde::de::DeserializeOwned,
     {
+        if !self.allow_plaintext_credentials
+            && crate::loopback::is_plaintext_endpoint(&self.endpoint)
+            && let Some(cred) = super::plaintext_credential_header(&self.headers)
+        {
+            return Err(ClientError::InsecureTransport(format!(
+                "{cred} to {}",
+                crate::loopback::origin(&self.endpoint)
+            )));
+        }
         let payload = serde_json::to_vec(body)?;
         let mut req = tonic::Request::new(AdminPayload { payload });
         req.set_timeout(self.timeout);
@@ -209,12 +300,13 @@ impl AdminGrpcClient {
             let key = MetadataKey::from_bytes(name.as_bytes()).map_err(|e| {
                 ClientError::Config(format!("invalid gRPC metadata key {name:?}: {e}"))
             })?;
-            let val = MetadataValue::from_str(value).map_err(|e| {
+            let val = MetadataValue::from_str(value.as_str()).map_err(|e| {
                 ClientError::Config(format!("invalid gRPC metadata value for {name}: {e}"))
             })?;
             req.metadata_mut().insert(key, val);
         }
-        let mut grpc = tonic::client::Grpc::new(self.channel.clone());
+        let mut grpc = tonic::client::Grpc::new(self.channel.clone())
+            .max_decoding_message_size(self.max_response_size);
         grpc.ready()
             .await
             .map_err(|e| ClientError::Transport(format!("gRPC admin channel not ready: {e}")))?;
@@ -232,7 +324,11 @@ impl AdminGrpcClient {
     }
 }
 
-fn map_grpc_admin_status(status: &tonic::Status) -> ClientError {
+pub(super) fn map_grpc_admin_status(status: &tonic::Status) -> ClientError {
+    let retry_after = status
+        .get_details_retry_info()
+        .and_then(|i| i.retry_delay)
+        .map(|d| d.min(Duration::from_secs(3600)));
     match status.code() {
         tonic::Code::Unauthenticated => ClientError::UnexpectedStatus {
             status: 401,
@@ -253,6 +349,16 @@ fn map_grpc_admin_status(status: &tonic::Status) -> ClientError {
             status: 404,
             body: status.message().to_owned(),
             retry_after: None,
+        },
+        tonic::Code::ResourceExhausted => ClientError::UnexpectedStatus {
+            status: 429,
+            body: status.message().to_owned(),
+            retry_after,
+        },
+        tonic::Code::Unavailable => ClientError::UnexpectedStatus {
+            status: 503,
+            body: status.message().to_owned(),
+            retry_after,
         },
         tonic::Code::DeadlineExceeded => {
             ClientError::Timeout(format!("gRPC admin call timed out: {}", status.message()))

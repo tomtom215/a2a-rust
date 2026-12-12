@@ -93,7 +93,8 @@ mod sqlite {
             .with_push_sender(
                 HttpPushSender::with_timeout(Duration::from_secs(1))
                     .with_retry_policy(PushRetryPolicy::default().with_max_attempts(1))
-                    .allow_private_urls(),
+                    .allow_private_urls()
+                    .allow_http(),
             )
             .with_additional_metrics(Arc::clone(&metrics))
             .build()

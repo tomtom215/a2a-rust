@@ -346,3 +346,94 @@ async fn list_tasks_error_path_records_metrics() {
         "list_tasks should fail when interceptor rejects, got: {result:?}"
     );
 }
+
+#[tokio::test]
+async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
+    let handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .build()
+        .unwrap();
+
+    // Empty store + non-empty store across cursor tokens older than / equal to statusTimestampAfter.
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = handler
+            .on_list_tasks(params, None)
+            .await
+            .expect("empty store must not panic on inverted BTreeMap bounds");
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
+        assert_eq!(resp.total_size, 0);
+    }
+
+    // Add a task after 2026-01-01 and verify total_size still counts filter matches while page is empty.
+    let mut recent = make_task_with_history("t-recent-2026", 1);
+    recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
+    handler.task_store.save(&recent).await.unwrap();
+
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = handler
+            .on_list_tasks(params, None)
+            .await
+            .expect("non-empty store must not panic on inverted BTreeMap bounds");
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
+        assert_eq!(resp.total_size, 1);
+    }
+}
+
+#[tokio::test]
+async fn tenant_list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
+    use crate::store::TaskStore as _;
+    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
+
+    let mut recent = make_task_with_history("t-recent-2026", 1);
+    recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
+
+    let tenant_store = std::sync::Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tenant_handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .with_task_store_arc(
+            std::sync::Arc::clone(&tenant_store) as std::sync::Arc<dyn crate::store::TaskStore>
+        )
+        .with_tenant_resolver(crate::tenant_resolver::HeaderTenantResolver::new(
+            "x-tenant-id",
+        ))
+        .build()
+        .unwrap();
+    TenantContext::scope("acme", async {
+        tenant_store.save(&recent).await.unwrap();
+        for token in ["0:0", "-1:0", "1767225600000:0"] {
+            let mut params = ListTasksParams::new();
+            params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+            params.page_token = Some(token.to_owned());
+            let direct = tenant_store
+                .list(&params)
+                .await
+                .expect("tenant store list must not panic on inverted BTreeMap bounds");
+            assert_eq!(direct.tasks, []);
+            assert_eq!(direct.next_page_token, "");
+            assert_eq!(direct.total_size, 1);
+        }
+    })
+    .await;
+    let mut headers = std::collections::HashMap::new();
+    headers.insert("x-tenant-id".to_owned(), "acme".to_owned());
+    for token in ["0:0", "-1:0", "1767225600000:0"] {
+        let mut params = ListTasksParams::new();
+        params.status_timestamp_after = Some("2026-01-01T00:00:00Z".to_owned());
+        params.page_token = Some(token.to_owned());
+        let resp = tenant_handler
+            .on_list_tasks(params, Some(&headers))
+            .await
+            .expect("tenant handler must not panic on inverted BTreeMap bounds");
+        assert_eq!(resp.tasks, []);
+        assert_eq!(resp.next_page_token, "");
+        assert_eq!(resp.total_size, 1);
+    }
+}

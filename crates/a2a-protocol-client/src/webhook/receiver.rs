@@ -7,6 +7,7 @@
 //! notifications for, and the checks each request goes through.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use a2a_protocol_types::StreamResponse;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::TaskId;
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use super::outcome::{WebhookError, WebhookOutcome, WebhookRejection};
 use super::span::ReceiveSpan;
@@ -27,15 +29,38 @@ const DEFAULT_DEDUP_ENTRIES: usize = 10_000;
 /// Longer than any retry schedule this SDK's sender allows by default.
 const DEFAULT_DEDUP_TTL: Duration = Duration::from_secs(3600);
 
+/// Default upper bound on concurrently registered push configs.
+const DEFAULT_MAX_REGISTRATIONS: usize = 10_000;
+
 /// One registered push config.
-#[derive(Debug)]
+///
+/// Secrets (`token` and `authentication` credentials) are stored in
+/// [`Zeroizing`] buffers and redacted from [`fmt::Debug`].
 struct Registration {
     task_id: String,
     config_id: Option<String>,
-    token: String,
+    token: Zeroizing<String>,
     /// `(scheme, credentials)` when the config has authentication.
-    authentication: Option<(String, String)>,
+    authentication: Option<(String, Zeroizing<String>)>,
     bucket: Option<Bucket>,
+}
+
+impl fmt::Debug for Registration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registration")
+            .field("task_id", &self.task_id)
+            .field("config_id", &self.config_id)
+            .field("token", &"[REDACTED]")
+            .field(
+                "authentication",
+                &self
+                    .authentication
+                    .as_ref()
+                    .map(|(scheme, _)| (scheme.as_str(), "[REDACTED]")),
+            )
+            .field("rate_limited", &self.bucket.is_some())
+            .finish()
+    }
 }
 
 impl Registration {
@@ -44,13 +69,26 @@ impl Registration {
     }
 }
 
-#[derive(Debug)]
 struct State {
     /// Registrations by SHA-256 of their token. Looking a token up by its
     /// digest reveals nothing about the token through timing; the token
     /// itself is then compared in constant time.
     by_token: HashMap<[u8; 32], Registration>,
+    /// Secondary `(task_id, config_id) -> token_digest` index for O(1)
+    /// replacement and unregistration.
+    by_config: HashMap<(String, Option<String>), [u8; 32]>,
+    max_registrations: usize,
     dedup: Option<DedupCache>,
+}
+
+impl fmt::Debug for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("State")
+            .field("registrations", &self.by_token.len())
+            .field("max_registrations", &self.max_registrations)
+            .field("dedup_enabled", &self.dedup.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Checks webhook requests against the push configs a client registered
@@ -71,10 +109,26 @@ struct State {
 ///    200 and not handed over again.
 ///
 /// Thread-safe; share it behind an `Arc`.
-#[derive(Debug)]
 pub struct WebhookReceiver {
     state: Mutex<State>,
     rate_limit: Option<RateLimit>,
+}
+
+impl fmt::Debug for WebhookReceiver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("WebhookReceiver");
+        match self.state.try_lock() {
+            Ok(guard) => {
+                s.field("registrations", &guard.by_token.len())
+                    .field("max_registrations", &guard.max_registrations)
+                    .field("dedup_enabled", &guard.dedup.is_some());
+            }
+            Err(_) => {
+                s.field("state", &"<locked>");
+            }
+        }
+        s.field("rate_limit", &self.rate_limit).finish()
+    }
 }
 
 impl Default for WebhookReceiver {
@@ -84,17 +138,27 @@ impl Default for WebhookReceiver {
 }
 
 impl WebhookReceiver {
-    /// A receiver with no configs, duplicate detection on (10 000 bodies,
-    /// one hour) and no rate limit.
+    /// A receiver with no configs, duplicate detection on (10 000 entries,
+    /// one hour), up to 10 000 registered configs, and no rate limit.
     #[must_use]
     pub fn new() -> Self {
         Self {
             state: Mutex::new(State {
                 by_token: HashMap::new(),
+                by_config: HashMap::new(),
+                max_registrations: DEFAULT_MAX_REGISTRATIONS,
                 dedup: Some(DedupCache::new(DEFAULT_DEDUP_ENTRIES, DEFAULT_DEDUP_TTL)),
             }),
             rate_limit: None,
         }
+    }
+
+    /// Sets the maximum number of distinct push configs that may be registered
+    /// simultaneously. Default: `10_000`.
+    #[must_use]
+    pub fn with_max_registrations(mut self, max_registrations: usize) -> Self {
+        self.state_mut().max_registrations = max_registrations;
+        self
     }
 
     /// Remembers at most `max_entries` accepted bodies, each for `ttl`.
@@ -162,9 +226,11 @@ impl WebhookReceiver {
             None => None,
             Some(auth) => Some((
                 auth.scheme.clone(),
-                auth.credentials
-                    .clone()
-                    .ok_or(WebhookError::MissingCredentials)?,
+                Zeroizing::new(
+                    auth.credentials
+                        .clone()
+                        .ok_or(WebhookError::MissingCredentials)?,
+                ),
             )),
         };
         let config_id = config.id.as_deref();
@@ -173,7 +239,7 @@ impl WebhookReceiver {
         let registration = Registration {
             task_id: task_id.to_owned(),
             config_id: config_id.map(str::to_owned),
-            token: token.to_owned(),
+            token: Zeroizing::new(token.to_owned()),
             authentication,
             bucket: self.rate_limit.map(|l| Bucket::full(l, Instant::now())),
         };
@@ -181,7 +247,8 @@ impl WebhookReceiver {
     }
 
     /// Adds `registration` under `key`, replacing any registration of the
-    /// same config, unless another config already holds the token.
+    /// same config in O(1), unless another config already holds the token or
+    /// `max_registrations` would be exceeded.
     fn insert(
         state: &mut State,
         key: [u8; 32],
@@ -198,9 +265,15 @@ impl WebhookReceiver {
         {
             return Err(WebhookError::TokenInUse);
         }
-        state
-            .by_token
-            .retain(|_, r| !r.same_config(task_id, config_id));
+        let cfg_key = (registration.task_id.clone(), registration.config_id.clone());
+        let existing_token = state.by_config.get(&cfg_key).copied();
+        if existing_token.is_none() && state.by_token.len() >= state.max_registrations {
+            return Err(WebhookError::CapacityExceeded);
+        }
+        if let Some(old_key) = existing_token {
+            state.by_token.remove(&old_key);
+        }
+        state.by_config.insert(cfg_key, key);
         state.by_token.insert(key, registration);
         Ok(())
     }
@@ -210,11 +283,11 @@ impl WebhookReceiver {
     /// refused as [`WebhookRejection::UnknownToken`].
     pub fn unregister(&self, task_id: &str, config_id: Option<&str>) -> bool {
         let mut state = self.lock();
-        let before = state.by_token.len();
-        state
-            .by_token
-            .retain(|_, r| !r.same_config(task_id, config_id));
-        state.by_token.len() != before
+        let cfg_key = (task_id.to_owned(), config_id.map(str::to_owned));
+        let Some(old_key) = state.by_config.remove(&cfg_key) else {
+            return false;
+        };
+        state.by_token.remove(&old_key).is_some()
     }
 
     /// Checks one webhook request and says what to do with it.
@@ -256,12 +329,26 @@ impl WebhookReceiver {
             return Err(WebhookRejection::TaskMismatch);
         }
 
-        let dedup_key = token::digest(&[
-            task_id.as_bytes(),
-            config_id.as_deref().unwrap_or_default().as_bytes(),
-            &[u8::from(config_id.is_some())],
-            body,
-        ]);
+        let dedup_key = token::delivery_id(headers).map_or_else(
+            || {
+                token::digest(&[
+                    b"body",
+                    task_id.as_bytes(),
+                    config_id.as_deref().unwrap_or_default().as_bytes(),
+                    &[u8::from(config_id.is_some())],
+                    body,
+                ])
+            },
+            |delivery_id| {
+                token::digest(&[
+                    b"delivery-id",
+                    task_id.as_bytes(),
+                    config_id.as_deref().unwrap_or_default().as_bytes(),
+                    &[u8::from(config_id.is_some())],
+                    delivery_id.as_bytes(),
+                ])
+            },
+        );
         let duplicate = self
             .lock()
             .dedup
@@ -296,7 +383,7 @@ impl WebhookReceiver {
             .filter(|r| token::constant_time_eq(r.token.as_bytes(), presented.as_bytes()))
             .ok_or(WebhookRejection::UnknownToken)?;
         if let Some((scheme, credentials)) = &reg.authentication
-            && !token::authorization_matches(headers, scheme, credentials)
+            && !token::authorization_matches(headers, scheme, credentials.as_str())
         {
             return Err(WebhookRejection::BadAuthorization);
         }
@@ -320,3 +407,7 @@ fn event_task_id(event: &StreamResponse) -> Option<&str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "receiver_tests.rs"]
+mod tests;

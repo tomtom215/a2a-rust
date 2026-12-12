@@ -204,18 +204,37 @@ impl Jwk {
     }
 
     /// The JWK of a raw public key, for publishing in a JWK Set.
-    #[must_use]
-    pub fn from_verifying_key(key: &VerifyingKey, kid: Option<&str>) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError`] with `InvalidParams` if `key` does not hold a valid
+    /// 65-byte uncompressed SEC1 P-256 point (`0x04 || x || y`) for `ES256` or a
+    /// 32-byte public key for `EdDSA`.
+    pub fn try_from_verifying_key(key: &VerifyingKey, kid: Option<&str>) -> A2aResult<Self> {
         let (kty, crv, x, y) = match key {
-            VerifyingKey::Es256(p) => (
-                "EC",
-                "P-256",
-                URL_SAFE_NO_PAD.encode(&p[1..33]),
-                Some(URL_SAFE_NO_PAD.encode(&p[33..65])),
-            ),
-            VerifyingKey::EdDsa(k) => ("OKP", "Ed25519", URL_SAFE_NO_PAD.encode(k), None),
+            VerifyingKey::Es256(p) => {
+                if p.len() != 65 || p[0] != 0x04 {
+                    return Err(A2aError::invalid_params(
+                        "an ES256 verifying key must be a 65-byte uncompressed P-256 point",
+                    ));
+                }
+                (
+                    "EC",
+                    "P-256",
+                    URL_SAFE_NO_PAD.encode(&p[1..33]),
+                    Some(URL_SAFE_NO_PAD.encode(&p[33..65])),
+                )
+            }
+            VerifyingKey::EdDsa(k) => {
+                if k.len() != 32 {
+                    return Err(A2aError::invalid_params(
+                        "an EdDSA verifying key must be a 32-byte Ed25519 public key",
+                    ));
+                }
+                ("OKP", "Ed25519", URL_SAFE_NO_PAD.encode(k), None)
+            }
         };
-        Self {
+        Ok(Self {
             kty: kty.to_owned(),
             crv: Some(crv.to_owned()),
             x: Some(x),
@@ -225,7 +244,35 @@ impl Jwk {
             key_use: Some("sig".to_owned()),
             exp: None,
             x5c: None,
-        }
+        })
+    }
+
+    /// The JWK of a raw public key, for publishing in a JWK Set.
+    ///
+    /// Prefer [`try_from_verifying_key`](Self::try_from_verifying_key), which
+    /// rejects malformed key bytes with an error. If given a malformed key
+    /// constructed directly via the tuple variants, this method returns a JWK
+    /// without key coordinates (`x: None, y: None`) rather than panicking;
+    /// [`verifying_key`](Self::verifying_key) will refuse it.
+    #[must_use]
+    pub fn from_verifying_key(key: &VerifyingKey, kid: Option<&str>) -> Self {
+        Self::try_from_verifying_key(key, kid).unwrap_or_else(|_| {
+            let (kty, crv) = match key {
+                VerifyingKey::Es256(_) => ("EC", "P-256"),
+                VerifyingKey::EdDsa(_) => ("OKP", "Ed25519"),
+            };
+            Self {
+                kty: kty.to_owned(),
+                crv: Some(crv.to_owned()),
+                x: None,
+                y: None,
+                kid: kid.map(str::to_owned),
+                alg: Some(key.alg().to_owned()),
+                key_use: Some("sig".to_owned()),
+                exp: None,
+                x5c: None,
+            }
+        })
     }
 
     /// This key, published to expire at `exp` (seconds since the Unix

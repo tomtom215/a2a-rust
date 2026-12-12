@@ -218,7 +218,7 @@ async fn a_concurrent_send_cannot_see_a_task_the_push_config_is_about_to_withdra
     let handler = Arc::new(
         RequestHandlerBuilder::new(NoopExecutor)
             .with_agent_card(push_card())
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             .with_task_store(WatchingTaskStore {
                 inner: InMemoryTaskStore::new(),
                 watched_context: CTX.to_owned(),

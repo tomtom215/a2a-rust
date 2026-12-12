@@ -56,20 +56,61 @@ agent_executor!(Done, |ctx, queue| async {
         .await
 });
 
-/// Refuses every call as a known caller without the permission.
+/// Refuses every post-upgrade call as a known caller without the permission,
+/// admitting the WebSocket upgrade handshake itself so the in-band §6 JSON-RPC
+/// refusal frame can be verified against the binding contract.
 struct Forbid;
 impl ServerInterceptor for Forbid {
     fn before<'a>(
         &'a self,
-        _ctx: &'a CallContext,
+        ctx: &'a CallContext,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        Box::pin(async { Err(A2aError::permission_denied("not allowed")) })
+        let is_upgrade = ctx.method() == "WebSocketUpgrade";
+        Box::pin(async move {
+            if is_upgrade {
+                Ok(())
+            } else {
+                Err(A2aError::permission_denied("not allowed"))
+            }
+        })
     }
     fn after<'a>(
         &'a self,
         _ctx: &'a CallContext,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// Admits the WebSocket upgrade handshake, then refuses subsequent frames with
+/// `UNAUTHENTICATED` (simulating a credential that expired mid-connection) so
+/// the in-band §6 JSON-RPC `UNAUTHENTICATED` frame is pinned by the contract.
+struct ExpireAfterUpgrade;
+impl ServerInterceptor for ExpireAfterUpgrade {
+    fn before<'a>(
+        &'a self,
+        ctx: &'a CallContext,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        let is_upgrade = ctx.method() == "WebSocketUpgrade";
+        Box::pin(async move {
+            if is_upgrade {
+                Ok(())
+            } else {
+                Err(A2aError::unauthenticated(
+                    "authentication required",
+                    "Bearer realm=\"a2a\"",
+                ))
+            }
+        })
+    }
+    fn after<'a>(
+        &'a self,
+        _ctx: &'a CallContext,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn authenticates(&self) -> bool {
+        true
     }
 }
 
@@ -226,12 +267,28 @@ async fn websocket_binding_contract() {
         }
     };
 
-    // §6: the two credential refusals.
-    let url = serve(
+    // §6: pre-upgrade refusal (`AUD-P1-36`: unauthenticated upgrades are
+    // rejected with HTTP 401 before 101), plus both in-band credential
+    // refusals when a credential expires or lacks permission after upgrade.
+    let auth_url = serve(
         RequestHandlerBuilder::new(Done)
             .with_interceptor(BearerTokenAuthInterceptor::new(["good"])),
     )
     .await;
+    let mut unauth_req = auth_url.as_str().into_client_request().expect("a request");
+    unauth_req
+        .headers_mut()
+        .insert("a2a-version", "1.0".parse().expect("a header value"));
+    match tokio_tungstenite::connect_async(unauth_req).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert_eq!(resp.status(), 401, "unauthenticated upgrade must fail 401");
+        }
+        other => panic!(
+            "expected HTTP 401 on unauthenticated upgrade, got {:?}",
+            other.map(|_| ())
+        ),
+    }
+    let url = serve(RequestHandlerBuilder::new(Done).with_interceptor(ExpireAfterUpgrade)).await;
     let unauthenticated = call(&mut connect(&url).await, get_task("1")).await;
     let url = serve(RequestHandlerBuilder::new(Done).with_interceptor(Forbid)).await;
     let permission_denied = call(&mut connect(&url).await, get_task("1")).await;

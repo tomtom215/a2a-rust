@@ -152,7 +152,7 @@ async fn one_server_three_bindings_what_an_operator_sees() {
         RequestHandlerBuilder::new(Recorder)
             .with_agent_card(card)
             .with_task_store(FailingStore(InMemoryTaskStore::new()))
-            .with_push_sender(HttpPushSender::new().allow_private_urls())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
             .with_metrics(OtelMetricsBuilder::new().build())
             .build()
             .expect("handler"),

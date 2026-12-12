@@ -112,8 +112,13 @@ impl WebSocketUpgrades {
     /// refusal. `req` must be one [`is_upgrade`](Self::is_upgrade) accepts.
     pub(crate) async fn upgrade<B: Send>(&self, mut req: hyper::Request<B>) -> Response {
         let inner = &self.inner;
+        let over_tls = req.extensions().get::<crate::serve::OverTls>().is_some()
+            || req
+                .uri()
+                .scheme_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("https"));
         let head = head_of(&req);
-        let (accept, protocol_version) = match self.handshake(&head) {
+        let (accept, protocol_version) = match self.handshake(&head, over_tls) {
             Ok(pair) => pair,
             Err(refused) => return *refused,
         };
@@ -166,6 +171,7 @@ impl WebSocketUpgrades {
     fn handshake(
         &self,
         head: &hyper::Request<()>,
+        over_tls: bool,
     ) -> Result<(String, a2a_protocol_types::ProtocolVersion), Box<Response>> {
         let ws = &self.inner.dispatcher;
         if self.inner.connections.closing.is_cancelled() {
@@ -186,7 +192,13 @@ impl WebSocketUpgrades {
             );
             return Err(Box::new(refused));
         }
-        if !same_origin(head) {
+        let allow_same_origin = same_origin(head, over_tls)
+            && (over_tls
+                || !headers
+                    .get(HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .is_some_and(|host| ws.origins.restricts_authority_to_https(host)));
+        if !allow_same_origin {
             ws.origins
                 .check(head)
                 .map_err(|r| Box::new(from_handshake(r)))?;
@@ -202,7 +214,7 @@ impl WebSocketUpgrades {
 }
 
 /// `req` without its body, as the separate listener's checks read it.
-fn head_of<B>(req: &hyper::Request<B>) -> hyper::Request<()> {
+pub(super) fn head_of<B>(req: &hyper::Request<B>) -> hyper::Request<()> {
     let mut head = hyper::Request::new(());
     *head.method_mut() = req.method().clone();
     *head.uri_mut() = req.uri().clone();
@@ -210,24 +222,36 @@ fn head_of<B>(req: &hyper::Request<B>) -> hyper::Request<()> {
     head
 }
 
-/// Whether `req`'s `Origin` is the request's own: its authority, the origin
-/// without its scheme, equals the `Host` header. A page served by this host
-/// opening a WebSocket to it is not cross-site.
-fn same_origin(req: &hyper::Request<()>) -> bool {
-    let (Some(origin), Some(host)) = (req.headers().get(ORIGIN), req.headers().get(HOST)) else {
+/// Whether `req`'s `Origin` matches the request's own RFC 6454 origin
+/// `(scheme, host, port)` (`AUD-P1-36`): `https://` iff `over_tls`, `http://`
+/// iff `!over_tls`, with exactly one `Origin` and one `Host` header.
+fn same_origin(req: &hyper::Request<()>, over_tls: bool) -> bool {
+    let mut origins = req.headers().get_all(ORIGIN).iter();
+    let Some(origin) = origins.next() else {
         return false;
     };
+    if origins.next().is_some() {
+        return false;
+    }
+    let mut hosts = req.headers().get_all(HOST).iter();
+    let Some(host) = hosts.next() else {
+        return false;
+    };
+    if hosts.next().is_some() {
+        return false;
+    }
     let (Ok(origin), Ok(host)) = (origin.to_str(), host.to_str()) else {
         return false;
     };
+    let expected_prefix = if over_tls { "https://" } else { "http://" };
     origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-        .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+        .get(..expected_prefix.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(expected_prefix))
+        .is_some_and(|_| origin[expected_prefix.len()..].eq_ignore_ascii_case(host))
 }
 
 /// The `101` that completes the handshake.
-fn switching_protocols(accept: &str) -> Response {
+pub(super) fn switching_protocols(accept: &str) -> Response {
     let mut resp = hyper::Response::new(BoxBody::default());
     *resp.status_mut() = hyper::StatusCode::SWITCHING_PROTOCOLS;
     let headers = resp.headers_mut();
@@ -247,7 +271,7 @@ fn switching_protocols(accept: &str) -> Response {
 
 /// A refusal the separate listener's handshake would give, as an HTTP
 /// response.
-fn from_handshake(refused: ErrorResponse) -> Response {
+pub(super) fn from_handshake(refused: ErrorResponse) -> Response {
     let (parts, body) = refused.into_parts();
     let mut resp = hyper::Response::new(
         http_body_util::Full::new(Bytes::from(body.unwrap_or_default()))
@@ -260,7 +284,7 @@ fn from_handshake(refused: ErrorResponse) -> Response {
 }
 
 /// A refusal with a short reason in the body.
-fn plain(status: u16, reason: &'static str) -> Response {
+pub(super) fn plain(status: u16, reason: &'static str) -> Response {
     let mut resp = hyper::Response::new(
         http_body_util::Full::new(Bytes::from_static(reason.as_bytes()))
             .map_err(|never| match never {})

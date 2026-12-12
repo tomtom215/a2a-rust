@@ -247,7 +247,7 @@ fn push_oidc_and_the_model_client_follow_ssl_cert_file_and_the_proxy_variables()
     runtime.block_on(async {
         // Push, https: tunnelled, and the webhook's private-CA certificate
         // trusted from SSL_CERT_FILE.
-        let sender = HttpPushSender::new().allow_private_urls();
+        let sender = HttpPushSender::new().allow_private_urls().allow_http();
         let url = format!("https://localhost:{port}/hook");
         let sent = sender.send(&url, &status_event(), &config(&url)).await;
         assert!(sent.is_ok(), "https webhook: {sent:?}");

@@ -447,7 +447,7 @@ pub fn build_sse_response(
                             }
                             // Reset keep-alive deadline after each event.
                             keep_alive_deadline.as_mut().reset(
-                                tokio::time::Instant::now() + interval,
+                                crate::deadline::tokio_from_now(interval),
                             );
                         }
                         Some(Err(e)) => {
@@ -475,7 +475,7 @@ pub fn build_sse_response(
                         break StreamOutcome::Abandoned;
                     }
                     keep_alive_deadline.as_mut().reset(
-                        tokio::time::Instant::now() + interval,
+                        crate::deadline::tokio_from_now(interval),
                     );
                 }
             }

@@ -121,7 +121,7 @@ impl LeaseWatch {
     ) {
         let grouped = group_id.filter(|_| store.supports_lease_groups());
         let every = check_interval(ttl);
-        let due = Instant::now() + every;
+        let due = crate::deadline::tokio_from_now(every);
         let gone = Arc::new(AtomicBool::new(false));
 
         let (start_rx, release_tx, notify) = self.register_entry(

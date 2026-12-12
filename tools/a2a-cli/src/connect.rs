@@ -135,11 +135,27 @@ fn host_of(url: &str) -> Option<String> {
     readable.then(|| host.to_ascii_lowercase())
 }
 
-/// Whether two URLs name the same host (the port and the scheme may differ: an
-/// agent often serves gRPC and HTTP on one machine). A host that cannot be read
-/// from either counts as different.
+/// The scheme of `url`, lower-case (`http`, `https`, `ws`, `wss`, ...), or
+/// `None` when `url` is a bare `host:port` target.
+fn scheme_of(url: &str) -> Option<String> {
+    url.split_once("://")
+        .map(|(scheme, _)| scheme.to_ascii_lowercase())
+}
+
+/// Whether navigating from `source` to `target` downgrades from a TLS scheme
+/// (`https`/`wss`) to a plaintext scheme (`http`/`ws`).
+pub(crate) fn is_scheme_downgrade(source: &str, target: &str) -> bool {
+    matches!(
+        (scheme_of(source).as_deref(), scheme_of(target).as_deref()),
+        (Some("https" | "wss"), Some("http" | "ws"))
+    )
+}
+
+/// Whether two URLs name the same host without downgrading TLS (`https`/`wss`)
+/// to plaintext (`http`/`ws`). A host that cannot be read from either counts
+/// as different.
 pub(crate) fn same_host(a: &str, b: &str) -> bool {
-    matches!((host_of(a), host_of(b)), (Some(x), Some(y)) if x == y)
+    !is_scheme_downgrade(a, b) && matches!((host_of(a), host_of(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// Resolves the target: discovery when `--binding` is absent, the URL as
@@ -175,6 +191,15 @@ async fn resolve_target(url: &str, opts: &GlobalOpts) -> Result<Target, CliError
         )))
     })?;
     let (endpoint, binding) = (iface.url.clone(), iface.protocol_binding.clone());
+    // Never silently downgrade an `https://` / `wss://` agent card to a
+    // plaintext `http://` / `ws://` interface unless the user explicitly opts
+    // in via `--follow-card-origin` (`AUD-P1-24`).
+    if !opts.follow_card_origin && is_scheme_downgrade(url, &endpoint) {
+        return Err(CliError::Failed(format!(
+            "the agent card at {url} names the plaintext interface {endpoint}, downgrading TLS; \
+             pass --follow-card-origin if that is intended"
+        )));
+    }
     // `--header` is the caller's credential for the host they typed. The card
     // is the agent's word, and an interface on another host would receive
     // it on every call (audit SEC-09).
@@ -236,6 +261,7 @@ pub async fn connect(url: &str, opts: &GlobalOpts) -> Result<(A2aClient, Route),
 
     let send_timeout = Duration::from_secs(opts.send_timeout);
     let mut builder = builder
+        .require_https_credentials()
         .with_timeout(timeout)
         .with_send_timeout(send_timeout)
         .with_stream_connect_timeout(timeout)
@@ -399,5 +425,37 @@ mod tests {
             .block_on(i.before(&mut req))
             .expect("ok");
         assert_eq!(req.extra_headers.get("X-A").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn same_host_rejects_tls_to_plaintext_scheme_downgrade() {
+        for (a, b) in [
+            ("https://agent.example", "http://agent.example/rpc"),
+            ("HTTPS://agent.example", "HTTP://agent.example/rpc"),
+            ("https://agent.example", "ws://agent.example/ws"),
+            ("wss://agent.example", "ws://agent.example/ws"),
+            ("wss://agent.example", "http://agent.example/rpc"),
+        ] {
+            assert!(is_scheme_downgrade(a, b), "{a} -> {b} is a downgrade");
+            assert!(!same_host(a, b), "{a} -> {b} must not pass same_host");
+        }
+        // Upgrading plaintext -> TLS or keeping TLS is allowed.
+        assert!(!is_scheme_downgrade(
+            "http://agent.example",
+            "https://agent.example/rpc"
+        ));
+        assert!(same_host("https://agent.example", "wss://agent.example/ws"));
+    }
+
+    #[test]
+    fn cli_header_debug_redacts_secret_value() {
+        let h = crate::cli::Header {
+            name: "Authorization".to_owned(),
+            value: "Bearer super-secret-cli-token".to_owned(),
+        };
+        let dbg = format!("{h:?}");
+        assert!(!dbg.contains("super-secret-cli-token"), "leaked: {dbg}");
+        assert!(dbg.contains("Authorization"));
+        assert!(dbg.contains("[REDACTED]"));
     }
 }

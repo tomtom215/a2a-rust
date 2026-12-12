@@ -100,6 +100,7 @@ async fn webhook(receiver: Arc<WebhookReceiver>, lose_acks: usize) -> (SocketAdd
 fn sender() -> HttpPushSender {
     HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(
             PushRetryPolicy::default()
                 .with_max_attempts(3)
@@ -218,6 +219,7 @@ async fn a_rate_limited_delivery_is_retried_by_the_sender() {
     receiver.register(&config).unwrap();
     let sender = HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(
             PushRetryPolicy::default()
                 .with_max_attempts(3)

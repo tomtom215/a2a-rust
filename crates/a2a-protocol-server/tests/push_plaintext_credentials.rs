@@ -60,7 +60,7 @@ fn warnings_storing(mut config: TaskPushNotificationConfig) -> Vec<String> {
         rt.block_on(async {
             let handler = RequestHandlerBuilder::new(Exec)
                 .without_agent_card()
-                .with_push_sender(HttpPushSender::new())
+                .with_push_sender(HttpPushSender::new().allow_http())
                 .build()
                 .expect("handler");
             let params = MessageSendParams::new(Message::new(

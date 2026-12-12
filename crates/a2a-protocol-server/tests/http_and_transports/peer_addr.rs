@@ -213,7 +213,7 @@ async fn websocket_sees_the_connection_address() {
     ws.send(Message::text(GET_TASK)).await.unwrap();
     let reply = ws.next().await.expect("a reply").unwrap();
     assert!(reply.is_text(), "{reply:?}");
-    assert_eq!(seen.only(), Some(local));
+    assert_eq!(*seen.0.lock().unwrap(), [Some(local), Some(local)]);
 }
 
 #[cfg(feature = "axum")]

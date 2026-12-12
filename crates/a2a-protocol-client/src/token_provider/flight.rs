@@ -212,7 +212,7 @@ impl Leader<'_> {
             Ok((token, ttl)) => {
                 state.token = Some(CachedToken {
                     token: token.clone(),
-                    refresh_after: now + ttl,
+                    refresh_after: crate::deadline::tokio_after(now, ttl),
                 });
                 (Ok(token.clone()), Ok(token))
             }
@@ -220,7 +220,7 @@ impl Leader<'_> {
                 let shared = Arc::new(replicate(&e));
                 state.failure = (!failure_backoff.is_zero()).then(|| CachedFailure {
                     error: Arc::clone(&shared),
-                    until: now + failure_backoff,
+                    until: crate::deadline::tokio_after(now, failure_backoff),
                 });
                 (Err(shared), Err(e))
             }

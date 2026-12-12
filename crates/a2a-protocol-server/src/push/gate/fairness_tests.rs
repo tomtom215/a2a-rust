@@ -263,6 +263,7 @@ async fn the_bundled_sender_holds_the_address_it_connects_to() {
     }
     let http = crate::push::HttpPushSender::new()
         .allow_private_urls()
+        .allow_http()
         .with_retry_policy(crate::push::PushRetryPolicy::default().with_max_attempts(1));
     let gate = Arc::new(PushGate::new(
         Arc::new(http),

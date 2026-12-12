@@ -130,7 +130,11 @@ async fn main() {
             // public card is served as it.
             .with_extended_agent_card(make_agent_card(&endpoints))
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             // Spec §13.3 requires the extended card to be authenticated. This
             // example ships no authenticator, so the opt-in is explicit rather
             // than implied — and `counter` checks the refusal on an agent that
@@ -372,7 +376,11 @@ async fn server_only(bind_addr: &str) {
             .with_lease_store(a2a_protocol_server::store::InMemoryLeaseStore::new())
             .with_agent_card(card.clone())
             .with_extended_agent_card(card)
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             .allow_unauthenticated_extended_card()
             .build()
             .expect("build handler"),

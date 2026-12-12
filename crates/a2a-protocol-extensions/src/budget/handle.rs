@@ -313,7 +313,10 @@ fn update(a: &AtomicU64, mut f: impl FnMut(u64) -> u64) -> u64 {
 fn far_future() -> Instant {
     // About 30 years: further than any turn runs, and representable on
     // every platform `Instant` supports.
-    Instant::now() + Duration::from_hours(30 * 365 * 24)
+    let now = Instant::now();
+    now.checked_add(Duration::from_hours(30 * 365 * 24))
+        .or_else(|| now.checked_add(Duration::from_hours(365 * 24)))
+        .unwrap_or(now)
 }
 
 /// A child's budget, reserved out of its parent's until it is settled.

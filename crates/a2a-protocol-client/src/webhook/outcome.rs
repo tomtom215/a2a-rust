@@ -123,6 +123,8 @@ pub enum WebhookError {
     /// Another registered config already uses this token. Spec §13.2: each
     /// config SHOULD have its own single-purpose token.
     TokenInUse,
+    /// The receiver has reached its configured `max_registrations` limit.
+    CapacityExceeded,
 }
 
 impl fmt::Display for WebhookError {
@@ -135,6 +137,7 @@ impl fmt::Display for WebhookError {
             Self::TokenInUse => {
                 "notification token is already registered for another push config (spec §13.2)"
             }
+            Self::CapacityExceeded => "webhook receiver registration limit reached",
         })
     }
 }

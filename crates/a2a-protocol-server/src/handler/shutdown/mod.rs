@@ -125,7 +125,7 @@ impl RequestHandler {
 
         // One deadline for the claims and the cleanup hook together, so the
         // call takes at most the budget, not one budget per phase.
-        let deadline = tokio::time::Instant::now() + UNTIMED_CLEANUP_BUDGET;
+        let deadline = crate::deadline::tokio_from_now(UNTIMED_CLEANUP_BUDGET);
 
         // Free this replica's turn claims for the others now, not after
         // their time to live (`claims`).
@@ -200,7 +200,7 @@ impl RequestHandler {
         }
 
         // One deadline for the whole method — see the doc comment.
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = crate::deadline::tokio_from_now(timeout);
 
         // Wait for event queues to drain (executors to finish), with timeout.
         let drain_deadline = deadline;

@@ -51,7 +51,7 @@ fn card() -> AgentCard {
 fn handler() -> RequestHandler {
     RequestHandlerBuilder::new(AsksForInput)
         .with_agent_card(card())
-        .with_push_sender(HttpPushSender::new().allow_private_urls())
+        .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
         .build()
         .expect("handler")
 }
