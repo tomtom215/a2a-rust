@@ -27,7 +27,7 @@ tracing          = { version = ">=0.1.40, <0.2" }
 # production › Allocator). Not on MSVC, which tikv-jemalloc-sys does not
 # support; Windows builds keep the system allocator.
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = "0.7"
+tikv-jemallocator = "0.8"
 
 [dev-dependencies]
 tokio              = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "net", "time"] }
