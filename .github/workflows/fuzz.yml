@@ -55,6 +55,12 @@ jobs:
           - sealed_push_config
           - sealed_audit_value
           - skill_frontmatter
+          - baggage
+          - xfcc_header
+          - x5c_chain
+          - mdns_record
+          - admin_payload
+          - jsonrpc_batch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

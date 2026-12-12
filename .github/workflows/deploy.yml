@@ -99,7 +99,9 @@ jobs:
     env:
       KUBECONFORM_VERSION: v0.7.0
       KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
-      KUBERNETES_VERSION: 1.31.0
+      KUBERNETES_VERSION: 1.34.0
+      GATEWAY_API_HTTPROUTE_SCHEMA_URL: https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/gateway.networking.k8s.io/httproute_v1.json
+      GATEWAY_API_HTTPROUTE_SCHEMA_SHA256: 4a159fa12dae2b2d5fb461449d53689525ea045c65357320d14b31f26721fc65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install kubeconform
@@ -110,9 +112,16 @@ jobs:
             "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             "${KUBECONFORM_SHA256}" kubeconform.tar.gz
           tar -xzf kubeconform.tar.gz kubeconform
+          mkdir -p crd-schemas/gateway.networking.k8s.io
+          scripts/ci/fetch_verified.sh \
+            "${GATEWAY_API_HTTPROUTE_SCHEMA_URL}" \
+            "${GATEWAY_API_HTTPROUTE_SCHEMA_SHA256}" \
+            crd-schemas/gateway.networking.k8s.io/httproute_v1.json
       - name: Validate the manifests
         shell: bash
         run: |
           set -euo pipefail
           ./kubeconform -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
+            -schema-location default \
+            -schema-location 'crd-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             examples/deploy-agent/deployment.yaml examples/deploy-agent/network.yaml

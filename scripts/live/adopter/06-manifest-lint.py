@@ -88,6 +88,17 @@ for d in deploy + net:
         for r in d["spec"].get("rules", []):
             for p in r["http"]["paths"]:
                 print("Ingress", r.get("host"), p["path"], "->", p["backend"]["service"])
+    if k == "HTTPRoute":
+        svc = next((x for x in deploy if x["kind"] == "Service"), None)
+        svc_name = svc["metadata"]["name"] if svc else None
+        svc_ports = {p["port"] for p in svc["spec"]["ports"]} if svc else set()
+        for r in d["spec"].get("rules", []):
+            for b in r.get("backendRefs", []):
+                print("HTTPRoute", d["spec"].get("hostnames"), "->", b)
+                if svc_name and b.get("name") != svc_name:
+                    findings.append(f"HTTPRoute backendRef {b.get('name')} != Service {svc_name}")
+                if svc_ports and b.get("port") not in svc_ports:
+                    findings.append(f"HTTPRoute backendRef port {b.get('port')} not in Service ports {svc_ports}")
 for f in findings:
     print("FINDING:", f)
 print(f"06-manifest-lint: {len(deploy) + len(net)} document(s), {len(findings)} finding(s); NOT schema-validated (no kubectl, no kubeconform)")

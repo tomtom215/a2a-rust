@@ -67,10 +67,12 @@ jobs:
     steps:
       - name: Decide whether this week is a firing week
         id: decide
+        env:
+          INPUT_FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           weeks=$(( $(date -u +%s) / 86400 / 7 ))
-          if [ "${{ inputs.force }}" = "true" ]; then
+          if [ "${INPUT_FORCE}" = "true" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "forced via workflow_dispatch" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [ $(( weeks % 3 )) -eq 0 ]; then
@@ -96,56 +98,16 @@ jobs:
         include:
           - sdk: python-sdk
             port: 9110
-            # `pip install -U` with no version constraint is the resolution.
-            resolve: |
-              pip install -U 'a2a-sdk[http-server]' uvicorn httpx
-              python -c "import importlib.metadata as m; print(m.version('a2a-sdk'))" > /tmp/resolved
             pinned: 'unpinned (workflow installs latest at run time)'
-            start: |
-              PORT=9110 python itk/agents/python-sdk/agent.py &
           - sdk: js-sdk
             port: 9111
-            resolve: |
-              cd itk/agents/js-sdk
-              npm install @a2a-js/sdk@latest
-              node -p "require('./node_modules/@a2a-js/sdk/package.json').version" > /tmp/resolved
             pinned: 'itk/agents/js-sdk/package.json'
-            start: |
-              cd itk/agents/js-sdk && PORT=9111 node index.js &
           - sdk: go-sdk
             port: 9112
-            # `go list -m`, not an awk over go.mod. The first version of this
-            # step used `awk '/a2a-go/ {print $2}'`, which prints the module
-            # path — the version is `$3` on a bare `require` line and `$2`
-            # only inside a `require (` block, and `go mod tidy` moves the
-            # line between those shapes. It reported
-            # "github.com/a2aproject/a2a-go/v2" as the resolved version, which
-            # is a freshness report that cannot show drift because it never
-            # contains a version at all.
-            resolve: |
-              cd itk/agents/go-sdk
-              go get -u github.com/a2aproject/a2a-go/v2@latest
-              go mod tidy
-              go list -m -f '{{.Version}}' github.com/a2aproject/a2a-go/v2 > /tmp/resolved
             pinned: 'itk/agents/go-sdk/go.mod'
-            start: |
-              cd itk/agents/go-sdk && PORT=9112 go run . &
           - sdk: java-sdk
             port: 9113
-            # `-DincludeProperties`, not `-Dproperties`. The latter does not
-            # scope the update: run with `-Dproperties=a2a.sdk.version` it
-            # also bumped `quarkus.platform.version` (3.35.2 -> 3.39.1), so
-            # the leg would have upgraded the agent's own build framework
-            # underneath the SDK it is supposed to be grading, and reported
-            # any resulting breakage as SDK drift.
-            resolve: |
-              cd itk/agents/java-sdk
-              mvn -q -B versions:update-properties -DincludeProperties=a2a.sdk.version -DallowSnapshots=false
-              mvn -q -B help:evaluate -Dexpression=a2a.sdk.version -DforceStdout > /tmp/resolved
             pinned: 'itk/agents/java-sdk/pom.xml (a2a.sdk.version)'
-            start: |
-              ( cd itk/agents/java-sdk && mvn -q -B package -DskipTests )
-              PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -192,63 +154,148 @@ jobs:
       # failure that let §5.4 drift between the REST and Axum dispatchers.
       - name: Read the skip list tck.yml currently carries
         id: skips
+        env:
+          SDK: ${{ matrix.sdk }}
         run: |
           set -euo pipefail
           python3 -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
           import yaml
           doc = yaml.safe_load(open(".github/workflows/tck.yml"))
           entries = doc["jobs"]["tck-cross-language"]["strategy"]["matrix"]["include"]
-          row = next(e for e in entries if e["sdk"] == "${{ matrix.sdk }}")
+          sdk = os.environ["SDK"]
+          row = next(e for e in entries if e["sdk"] == sdk)
           print(f"jsonrpc={row.get('skip_jsonrpc', '')}")
           print(f"rest={row.get('skip_rest', '')}")
           PY
-          echo "resolved skips for ${{ matrix.sdk }}:"
+          echo "resolved skips for ${SDK}:"
           cat "$GITHUB_OUTPUT"
 
       - name: Resolve ${{ matrix.sdk }} to its latest release
-        run: ${{ matrix.resolve }}
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          set -euo pipefail
+          case "${SDK}" in
+            python-sdk)
+              # `pip install -U` with no version constraint is the resolution.
+              pip install -U 'a2a-sdk[http-server]' uvicorn httpx
+              python -c "import importlib.metadata as m; print(m.version('a2a-sdk'))" > /tmp/resolved
+              ;;
+            js-sdk)
+              cd itk/agents/js-sdk
+              npm install @a2a-js/sdk@latest
+              node -p "require('./node_modules/@a2a-js/sdk/package.json').version" > /tmp/resolved
+              ;;
+            go-sdk)
+              # `go list -m`, not an awk over go.mod (handles both bare and block `require`).
+              cd itk/agents/go-sdk
+              go get -u github.com/a2aproject/a2a-go/v2@latest
+              go mod tidy
+              go list -m -f '{{.Version}}' github.com/a2aproject/a2a-go/v2 > /tmp/resolved
+              ;;
+            java-sdk)
+              # `-DincludeProperties`, not `-Dproperties` (avoids bumping quarkus.platform.version).
+              cd itk/agents/java-sdk
+              mvn -q -B versions:update-properties -DincludeProperties=a2a.sdk.version -DallowSnapshots=false
+              mvn -q -B help:evaluate -Dexpression=a2a.sdk.version -DforceStdout > /tmp/resolved
+              ;;
+            *)
+              echo "::error::Unknown SDK '${SDK}'" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Report pin drift
+        env:
+          SDK: ${{ matrix.sdk }}
+          PINNED: ${{ matrix.pinned }}
         run: |
           set -euo pipefail
           resolved=$(tr -d '[:space:]' < /tmp/resolved)
           {
-            echo "### ${{ matrix.sdk }}"
+            echo "### ${SDK}"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| pinned at | \`${{ matrix.pinned }}\` |"
+            echo "| pinned at | \`${PINNED}\` |"
             echo "| resolved to | \`${resolved}\` |"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "${{ matrix.sdk }} resolved to ${resolved}"
+          echo "${SDK} resolved to ${resolved}"
 
       - name: Start the agent
-        run: ${{ matrix.start }}
+        env:
+          SDK: ${{ matrix.sdk }}
+          PORT: ${{ matrix.port }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${PORT}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid port '${PORT}'" >&2
+            exit 1
+          fi
+          case "${SDK}" in
+            python-sdk)
+              PORT="${PORT}" python itk/agents/python-sdk/agent.py &
+              ;;
+            js-sdk)
+              ( cd itk/agents/js-sdk && PORT="${PORT}" node index.js ) &
+              ;;
+            go-sdk)
+              ( cd itk/agents/go-sdk && PORT="${PORT}" go run . ) &
+              ;;
+            java-sdk)
+              ( cd itk/agents/java-sdk && mvn -q -B package -DskipTests )
+              PORT="${PORT}" java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
+              ;;
+            *)
+              echo "::error::Unknown SDK '${SDK}'" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Wait for agent to be ready
+        env:
+          PORT: ${{ matrix.port }}
         run: |
+          set -euo pipefail
+          if ! [[ "${PORT}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid port '${PORT}'" >&2
+            exit 1
+          fi
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:${{ matrix.port }}/.well-known/agent-card.json > /dev/null 2>&1; then
-              echo "Agent ready on port ${{ matrix.port }}"
+            if curl -sf "http://127.0.0.1:${PORT}/.well-known/agent-card.json" > /dev/null 2>&1; then
+              echo "Agent ready on port ${PORT}"
               exit 0
             fi
             sleep 1
           done
-          echo "Agent failed to start on port ${{ matrix.port }}"
+          echo "Agent failed to start on port ${PORT}"
           exit 1
 
       # The kit's own exit codes carry the verdict: 1 on a failure *or* on a
       # `--skip`ped test that now passes, 2 on a run that graded nothing.
       - name: TCK — ${{ matrix.sdk }} @ latest (JSON-RPC)
+        env:
+          PORT: ${{ matrix.port }}
+          SKIPS: ${{ steps.skips.outputs.jsonrpc }}
         run: |
-          ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }} \
-            --binding jsonrpc \
-            ${{ steps.skips.outputs.jsonrpc && format('--skip {0}', steps.skips.outputs.jsonrpc) || '' }}
+          set -euo pipefail
+          args=(--url "http://127.0.0.1:${PORT}" --binding jsonrpc)
+          if [ -n "${SKIPS}" ]; then
+            args+=(--skip "${SKIPS}")
+          fi
+          ./target/release/a2a-tck "${args[@]}"
 
       - name: TCK — ${{ matrix.sdk }} @ latest (REST)
+        env:
+          PORT: ${{ matrix.port }}
+          SKIPS: ${{ steps.skips.outputs.rest }}
         run: |
-          ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }} \
-            --binding rest \
-            ${{ steps.skips.outputs.rest && format('--skip {0}', steps.skips.outputs.rest) || '' }}
+          set -euo pipefail
+          args=(--url "http://127.0.0.1:${PORT}" --binding rest)
+          if [ -n "${SKIPS}" ]; then
+            args+=(--skip "${SKIPS}")
+          fi
+          ./target/release/a2a-tck "${args[@]}"

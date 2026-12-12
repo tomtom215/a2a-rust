@@ -9,10 +9,9 @@
 # entry stops applying and must be re-examined (`osv.yml`).
 #
 # One active waiver, RUSTSEC-2026-0543, since 2026-11-17: a lockfile package
-# no published crate resolves. cargo-deny (which waived it until 2026-11-26)
-# does not report it, because unmaintained advisories are scoped to the
-# workspace's own dependencies by default since cargo-deny 0.22.0 (see
-# `deny.toml`); osv-scanner, reading the lockfile as text, does.
+# no published crate resolves. Root `deny.toml` sets `unmaintained = "all"`
+# (AUD-P2-36) and mirrors this waiver explicitly for the workspace example
+# graph, in lockstep with `osv-scanner` reading `Cargo.lock` as text.
 #
 # RUSTSEC-2026-0459 (libsqlite3-sys < 0.39.0) was waived from 2026-11-11 to
 # 2026-11-26: sqlx 0.9.1 allows libsqlite3-sys 0.40, which this lockfile now

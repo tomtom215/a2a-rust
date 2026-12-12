@@ -858,7 +858,7 @@
    },
    {
     "path": ".github/workflows/release.yml",
-    "anchor": "deploy-agent image (GHCR)"
+    "anchor": "deploy-agent image (GHCR multi-arch index + attest)"
    },
    {
     "path": ".github/workflows/deploy.yml",
@@ -1143,7 +1143,7 @@
    },
    {
     "path": "examples/deploy-agent/Dockerfile",
-    "anchor": "COPY --from=chef /etc/ssl/certs/ca-certificates.crt"
+    "anchor": "COPY --from=build /etc/ssl/certs/ca-certificates.crt"
    }
   ],
   "sources": [
@@ -11541,7 +11541,7 @@
    },
    {
     "path": "deny.toml",
-    "anchor": "cargo-deny 0.22.0 made `workspace` the default"
+    "anchor": "unmaintained = \"all\""
    },
    {
     "path": ".github/workflows/ci.yml",

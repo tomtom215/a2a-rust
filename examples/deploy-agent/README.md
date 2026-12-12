@@ -26,7 +26,7 @@ to production and finds it answers only to itself.
 ## Run it
 
 ```sh
-cargo run -p deploy-agent
+cargo run --manifest-path examples/deploy-agent/Cargo.toml
 curl localhost:8080/health
 curl localhost:8080/ready
 curl localhost:8080/.well-known/agent-card.json
@@ -65,10 +65,9 @@ docker build -f examples/deploy-agent/Dockerfile -t deploy-agent .
 docker run --rm -p 8080:8080 -e AGENT_URL=http://localhost:8080 deploy-agent
 ```
 
-The dependencies are built in a layer of their own (cargo-chef), which Docker
-reuses until a manifest or `Cargo.lock` changes: after a change to the source
-only, a rebuild took 221 s against 428 s from nothing, most of it compiling the
-workspace's own crates with link-time optimisation.
+The dependencies are built in a layer of their own from a deterministic manifest
+skeleton, which Docker reuses until a manifest or `Cargo.lock` changes — without
+installing or compiling `cargo-chef`.
 
 With telemetry, to the stack in [`deploy/observability`](../../deploy/observability)
 (`docker compose -f deploy/observability/docker-compose.yml up -d` first): on
@@ -83,7 +82,9 @@ docker run --rm -p 8080:8080 --network a2a-observability_default \
   deploy-agent
 ```
 
-Two stages: build with the toolchain, ship without it. Runs as uid 10001 with
+Three stages (`planner`, `build`, and `runtime`): pre-build third-party
+dependencies from a deterministic manifest skeleton, compile the release binary,
+and ship without the toolchain. Runs as uid 10001 with
 no shell in the entrypoint, so the binary is PID 1 and receives `SIGTERM`
 directly — the shell form puts `/bin/sh` there, which does not forward signals,
 and graceful shutdown silently stops working. A `HEALTHCHECK` (`GET /health`
@@ -101,13 +102,13 @@ needs).
 kubectl create secret generic deploy-agent-db \
   --from-literal=url='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full&sslrootcert=/path/ca.pem'
 kubectl apply -f examples/deploy-agent/deployment.yaml
-# Optional: only the ingress controller may reach the pods, and an Ingress with
-# TLS for AGENT_URL's host. Edit the two marked values first.
+# Optional: only the Gateway controller may reach the pods, and a Gateway API
+# HTTPRoute binding AGENT_URL's host to your TLS Gateway. Edit the marked EDIT values first.
 kubectl apply -f examples/deploy-agent/network.yaml
 ```
 
 The manifest names the image the release workflow publishes,
-`ghcr.io/tomtom215/a2a-rust/deploy-agent:0.16.0` (from 0.16.0 on; tagged with
+`ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0` (published from 0.16.0 on; tagged with
 the release version only, there is no `latest`), with
 `imagePullPolicy: IfNotPresent`. Until 2026-11-01 it named `deploy-agent:latest`,
 which Kubernetes pulls from Docker Hub, where nothing was published, so
@@ -163,7 +164,7 @@ attestation, stored beside it in the registry, and BuildKit's SBOM and
 provenance in the image index:
 
 ```sh
-gh attestation verify oci://ghcr.io/tomtom215/a2a-rust/deploy-agent:0.16.0 \
+gh attestation verify oci://ghcr.io/tomtom215/a2a-rust/deploy-agent:0.17.0 \
   --repo tomtom215/a2a-rust
 ```
 
@@ -216,7 +217,7 @@ that the card carries the configured URL *and* that it does not leak
 ## Tests
 
 ```sh
-cargo test -p deploy-agent
+cargo test --manifest-path examples/deploy-agent/Cargo.toml
 ```
 
 Seven. Five drive the real server over a real socket rather than calling the
@@ -260,11 +261,12 @@ these reads as an endorsement:
   carries the ConfigMap volume as a commented example. Without it the store is
   in memory: tasks do not survive a restart, and the agent must run as one
   replica.
-- **Network policy, ingress and scraping, by default.** `deployment.yaml`
+- **Network policy, Gateway routing and scraping, by default.** `deployment.yaml`
   ships none of them; [`network.yaml`](network.yaml) has a `NetworkPolicy`
-  admitting only the ingress controller's namespace to port 8080 and an
-  `Ingress` ending TLS for `AGENT_URL`'s host, to edit (two marked values) and
-  apply after it. Egress is not restricted. There is no `ServiceMonitor`:
+  admitting only the Gateway controller's namespace to port 8080 and a
+  Kubernetes Gateway API `HTTPRoute` binding `AGENT_URL`'s host to your
+  TLS-terminating `Gateway` (with `0s` timeouts for SSE streams), to edit
+  (marked `EDIT` values) and apply after it. Egress is not restricted. There is no `ServiceMonitor`:
   metrics reach a Prometheus Operator only through a Collector,
   because this binary is built without `otel-prometheus` (asking for it makes
   the process start without it and say so at `WARN`).

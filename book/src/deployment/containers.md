@@ -49,12 +49,11 @@ docker run --rm -p 8080:8080 -e AGENT_URL=http://localhost:8080 deploy-agent
 
 What the Dockerfile does, and why:
 
-- **Dependencies in their own layer.** Three build stages use `cargo-chef`
-  (0.1.78, installed `--locked`): `prepare` reduces the manifests and lockfile
-  to a recipe, `cook` builds only third-party dependencies from that recipe,
-  and the final stage builds the agent crate on top. Docker reuses the
-  dependency layer until a manifest or `Cargo.lock` changes: after a source-only
-  change, a rebuild took 221 s against 428 s from scratch.
+- **Dependencies in their own layer.** Two build stages (`planner` and `build`)
+  reduce the manifests and lockfile to a deterministic skeleton, pre-compile
+  third-party dependencies in a cached layer, and then build the local crates
+  and release binary on top — without installing `cargo-chef`. Docker reuses the
+  dependency layer until a manifest or `Cargo.lock` changes.
 - **Pinned bases.** `rust:1.100-bookworm` to build and `debian:bookworm-slim`
   to run, each pinned by digest. Debian slim rather than scratch, which has
   no glibc, and rather than `distroless/cc`, which has glibc and would run
@@ -219,14 +218,16 @@ endorsement:
   anonymous. See [Authentication](../building-agents/authentication.md).
 - **The database.** `A2A_DATABASE_URL` names a PostgreSQL you run; its backups,
   upgrades and connection limits are yours.
-- **Network policy, ingress and scraping, applied by default.**
+- **Network policy, Gateway routing and scraping, applied by default.**
   `examples/deploy-agent/network.yaml` has a `NetworkPolicy` that lets only
-  the ingress controller's namespace reach port 8080 (the agent is
-  unauthenticated) and an `Ingress` that ends TLS for the host `AGENT_URL`
-  names, with buffering off and a one-hour read timeout for streams; edit the
-  two marked values and apply it after the manifest. Egress is not
-  restricted. There is no `ServiceMonitor`: the binary is built without
-  `otel-prometheus`, so its metrics reach Prometheus through a Collector.
+  the Gateway controller's namespace reach port 8080 (the agent is
+  unauthenticated) and a Kubernetes Gateway API `HTTPRoute` binding the host
+  `AGENT_URL` names to your TLS-terminating `Gateway`, with
+  `timeouts.request: "0s"` and `timeouts.backendRequest: "0s"` so long-lived
+  SSE streams stay open; edit the marked `EDIT` values and apply it after the
+  manifest. Egress is not restricted. There is no `ServiceMonitor`: the binary
+  is built without `otel-prometheus`, so its metrics reach Prometheus through a
+  Collector.
 - **Telemetry backends in the cluster.** `deploy/observability` is a Docker
   Compose stack; a cluster's Collector and backends are specific to the
   cluster.
