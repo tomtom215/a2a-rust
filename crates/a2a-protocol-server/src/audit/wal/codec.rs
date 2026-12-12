@@ -76,8 +76,7 @@ pub(super) async fn encode_encrypted_line(
             |reason| serde_json::to_vec(&SealedDeadLetter { record, reason }),
         )
         .map_err(|e| A2aError::internal(format!("serialize WAL audit record: {e}")))?;
-    let plain = Zeroizing::new(raw);
-    let ciphertext = cipher.seal(plain.to_vec(), WAL_AAD).await?;
+    let ciphertext = cipher.seal(raw, WAL_AAD).await?;
     let sealed = STANDARD.encode(ciphertext);
     let envelope = WalEnvelope {
         sha256: digest_bytes(sealed.as_bytes()),

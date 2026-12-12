@@ -11,6 +11,7 @@ mod cancel_keeps_concurrent_writes;
 mod continuation_save_vs_cancel;
 mod encrypted_seal_cost;
 mod erase_caller;
+mod erase_caller_races;
 mod idempotency_fingerprint;
 mod kill_switch_conformance;
 mod log_wake_e2e;

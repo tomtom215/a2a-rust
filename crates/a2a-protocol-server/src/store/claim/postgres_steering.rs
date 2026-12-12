@@ -273,6 +273,18 @@ pub(super) async fn erase_caller(
             .map_err(|e| failed("erase_caller", &e))?
             .rows_affected();
     }
+    if has_steering {
+        // Also sweep orphaned steering rows whose claims expired/released
+        // before erasure so caller PII cannot linger in `a2a_task_steering`.
+        removed += sqlx::query(
+            "DELETE FROM a2a_task_steering s
+             WHERE NOT EXISTS (SELECT 1 FROM a2a_task_claims c WHERE c.token = s.token)",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| failed("erase_caller", &e))?
+        .rows_affected();
+    }
     tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
     Ok(removed)
 }

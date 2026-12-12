@@ -208,6 +208,18 @@ pub(super) async fn erase_caller(pool: &SqlitePool, caller: &str) -> A2aResult<u
             .map_err(|e| failed("erase_caller", &e))?
             .rows_affected();
     }
+    if has_steering > 0 {
+        // Also sweep orphaned steering rows whose claims expired/released
+        // before erasure so caller PII cannot linger in `a2a_task_steering`.
+        removed += sqlx::query(
+            "DELETE FROM a2a_task_steering
+             WHERE NOT EXISTS (SELECT 1 FROM a2a_task_claims c WHERE c.token = a2a_task_steering.token)",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| failed("erase_caller", &e))?
+        .rows_affected();
+    }
     tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
     crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
     Ok(removed)

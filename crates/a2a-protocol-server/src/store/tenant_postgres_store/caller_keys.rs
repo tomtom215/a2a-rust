@@ -16,8 +16,15 @@ use crate::store::caller_keys::{
 };
 
 /// Creates and once-backfills the indexed `a2a_caller_partitions` catalog table
-/// plus `AFTER INSERT` triggers across all four tenant tables so caller
-/// erasure, export, and key migration stay O(partitions) (`AUD-P0-06`).
+/// plus `BEFORE INSERT` triggers across all four tenant tables so caller
+/// erasure, export, and key migration stay O(partitions) without `READ COMMITTED`
+/// catalog-pruning races (`AUD-P0-06`).
+///
+/// The triggers acquire `pg_advisory_xact_lock_shared` on the partition key
+/// before touching any table rows, while `erase_caller` and
+/// `migrate_caller_keys` take the matching exclusive `pg_advisory_xact_lock`
+/// before deleting rows and pruning `a2a_caller_partitions` (strictly acyclic
+/// lock order `advisory(partition) -> table rows`).
 pub(super) const PG_CATALOG_SCHEMA_SQL: &str = "DO $cp$ BEGIN
     PERFORM pg_advisory_xact_lock(hashtext('a2a.caller_partitions.init'));
     IF to_regclass(format('%I.%I', current_schema(), 'a2a_caller_partitions')) IS NULL THEN
@@ -28,27 +35,30 @@ pub(super) const PG_CATALOG_SCHEMA_SQL: &str = "DO $cp$ BEGIN
         LANGUAGE plpgsql AS $fn$
         BEGIN
             IF strpos(NEW.tenant_id, chr(31)) > 0 THEN
+                PERFORM pg_advisory_xact_lock_shared(
+                    hashtextextended('a2a.caller_part:' || NEW.tenant_id, 0)
+                );
                 INSERT INTO a2a_caller_partitions (partition)
                 VALUES (NEW.tenant_id)
                 ON CONFLICT DO NOTHING;
             END IF;
-            RETURN NULL;
+            RETURN NEW;
         END $fn$;
         DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_tasks ON tenant_tasks;
         CREATE TRIGGER trg_a2a_caller_partitions_tasks
-            AFTER INSERT ON tenant_tasks
+            BEFORE INSERT ON tenant_tasks
             FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
         DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_events ON tenant_task_events;
         CREATE TRIGGER trg_a2a_caller_partitions_events
-            AFTER INSERT ON tenant_task_events
+            BEFORE INSERT ON tenant_task_events
             FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
         DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_messages ON a2a_tenant_task_messages;
         CREATE TRIGGER trg_a2a_caller_partitions_messages
-            AFTER INSERT ON a2a_tenant_task_messages
+            BEFORE INSERT ON a2a_tenant_task_messages
             FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
         DROP TRIGGER IF EXISTS trg_a2a_caller_partitions_idem ON tenant_idempotency_keys;
         CREATE TRIGGER trg_a2a_caller_partitions_idem
-            AFTER INSERT ON tenant_idempotency_keys
+            BEFORE INSERT ON tenant_idempotency_keys
             FOR EACH ROW EXECUTE FUNCTION a2a_record_caller_partition();
         INSERT INTO a2a_caller_partitions (partition)
         SELECT tenant_id FROM tenant_tasks WHERE strpos(tenant_id, chr(31)) > 0
@@ -58,6 +68,16 @@ pub(super) const PG_CATALOG_SCHEMA_SQL: &str = "DO $cp$ BEGIN
         ON CONFLICT DO NOTHING;
     END IF;
 END $cp$";
+
+const LOCK_CALLER_PARTITION_SQL: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('a2a.caller_part:' || $1, 0))";
+
+const PRUNE_EMPTY_CALLER_PARTITION_SQL: &str = "DELETE FROM a2a_caller_partitions
+    WHERE partition = $1
+      AND NOT EXISTS (SELECT 1 FROM tenant_tasks WHERE tenant_id = $1)
+      AND NOT EXISTS (SELECT 1 FROM tenant_task_events WHERE tenant_id = $1)
+      AND NOT EXISTS (SELECT 1 FROM a2a_tenant_task_messages WHERE tenant_id = $1)
+      AND NOT EXISTS (SELECT 1 FROM tenant_idempotency_keys WHERE tenant_id = $1)";
 
 async fn migrate_one_partition(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -113,7 +133,7 @@ async fn migrate_one_partition(
         .execute(&mut **tx)
         .await?;
     }
-    sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
+    sqlx::query(PRUNE_EMPTY_CALLER_PARTITION_SQL)
         .bind(old)
         .execute(&mut **tx)
         .await?;
@@ -136,14 +156,29 @@ impl TenantAwarePostgresTaskStore {
     ) -> Result<CallerKeyMigration, sqlx::Error> {
         let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin()).await?;
         let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions")
+            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
                 .fetch_all(&mut *tx)
                 .await?;
+        let pending_renames: Vec<(String, String)> = partitions
+            .into_iter()
+            .filter_map(|(old,)| moved_partition(&old, &map).map(|new| (old, new)))
+            .collect();
+        // Acquire exclusive partition locks in deterministic sorted order so
+        // concurrent migrations and inserts never deadlock or orphan catalog rows.
+        let mut lock_keys: Vec<&str> = pending_renames
+            .iter()
+            .flat_map(|(old, new)| [old.as_str(), new.as_str()])
+            .collect();
+        lock_keys.sort_unstable();
+        lock_keys.dedup();
+        for key in lock_keys {
+            sqlx::query(LOCK_CALLER_PARTITION_SQL)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
         let mut done = CallerKeyMigration::default();
-        for (old,) in partitions {
-            let Some(new) = moved_partition(&old, &map) else {
-                continue;
-            };
+        for (old, new) in pending_renames {
             let moved = migrate_one_partition(&mut tx, &old, &new).await?;
             if moved > 0 {
                 done.rows += moved;
@@ -164,7 +199,7 @@ impl TenantAwarePostgresTaskStore {
     pub async fn erase_caller(&self, caller: &str) -> Result<CallerErasure, sqlx::Error> {
         let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin()).await?;
         let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions")
+            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
                 .fetch_all(&mut *tx)
                 .await?;
         let mut done = CallerErasure::default();
@@ -172,6 +207,13 @@ impl TenantAwarePostgresTaskStore {
             if !is_callers_partition(&partition, caller) {
                 continue;
             }
+            // Serialize with concurrent `BEFORE INSERT` catalog triggers under
+            // READ COMMITTED so no in-flight insert commits after the catalog
+            // entry is pruned.
+            sqlx::query(LOCK_CALLER_PARTITION_SQL)
+                .bind(&partition)
+                .execute(&mut *tx)
+                .await?;
             // Side tables first: their foreign keys name the task.
             let mut partition_rows = 0u64;
             for table in [
@@ -189,7 +231,7 @@ impl TenantAwarePostgresTaskStore {
                 .await?
                 .rows_affected();
             }
-            sqlx::query("DELETE FROM a2a_caller_partitions WHERE partition = $1")
+            sqlx::query(PRUNE_EMPTY_CALLER_PARTITION_SQL)
                 .bind(&partition)
                 .execute(&mut *tx)
                 .await?;

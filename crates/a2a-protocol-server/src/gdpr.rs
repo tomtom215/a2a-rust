@@ -380,5 +380,8 @@ impl CallerDataController {
 }
 
 #[cfg(test)]
+#[path = "gdpr_steering_tests.rs"]
+mod steering_tests;
+#[cfg(test)]
 #[path = "gdpr_tests.rs"]
 mod tests;

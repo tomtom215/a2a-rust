@@ -233,28 +233,29 @@ impl TurnClaimStore for InMemoryTurnClaims {
             if caller.is_empty() {
                 return Ok(0);
             }
-            let tokens: std::collections::HashSet<String> = {
-                let mut claims = self.lock();
-                let mut removed_tokens = std::collections::HashSet::new();
-                claims.retain(|(scope, _), entry| {
-                    if crate::store::caller_keys::is_callers_partition(scope, caller) {
-                        removed_tokens.insert(entry.token.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-                removed_tokens
-            };
-            let claim_rows = u64::try_from(tokens.len()).unwrap_or(u64::MAX);
-            let steering_rows = if tokens.is_empty() {
-                0
-            } else {
-                let mut queue = self.queue();
-                let before = queue.len();
-                queue.retain(|q| !tokens.contains(&q.token));
-                u64::try_from(before.saturating_sub(queue.len())).unwrap_or(u64::MAX)
-            };
+            // Hold `claims` then `steering` together (never across `.await`) so
+            // removing caller claims and sweeping orphaned steering rows cannot
+            // race a concurrent `claim` + `hand_steering`.
+            let mut claims = self.lock();
+            let mut removed_claims = 0usize;
+            claims.retain(|(scope, _), _| {
+                if crate::store::caller_keys::is_callers_partition(scope, caller) {
+                    removed_claims += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+            let live_tokens: std::collections::HashSet<&str> =
+                claims.values().map(|e| e.token.as_str()).collect();
+            let mut queue = self.queue();
+            let before = queue.len();
+            queue.retain(|q| live_tokens.contains(q.token.as_str()));
+            let steering_rows =
+                u64::try_from(before.saturating_sub(queue.len())).unwrap_or(u64::MAX);
+            drop(queue);
+            drop(claims);
+            let claim_rows = u64::try_from(removed_claims).unwrap_or(u64::MAX);
             Ok(claim_rows.saturating_add(steering_rows))
         })
     }

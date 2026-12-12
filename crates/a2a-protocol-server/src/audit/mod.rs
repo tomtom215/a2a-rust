@@ -87,6 +87,8 @@ mod actors_tests;
 #[cfg(test)]
 mod append_next_tests;
 #[cfg(test)]
+mod batch_b_edge_tests;
+#[cfg(test)]
 mod batch_b_tests;
 #[cfg(test)]
 mod batch_b_wal_tests;

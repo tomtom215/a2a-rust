@@ -59,9 +59,16 @@ fn delete_through_locked(
     let Some(c) = chains.get_mut(chain) else {
         return 0;
     };
-    let keep = c.records.split_off(&seq.saturating_add(1));
-    let removed = c.records.len() as u64;
-    c.records = keep;
+    let removed = if let Some(next) = seq.checked_add(1) {
+        let keep = c.records.split_off(&next);
+        let removed = c.records.len() as u64;
+        c.records = keep;
+        removed
+    } else {
+        let removed = c.records.len() as u64;
+        c.records.clear();
+        removed
+    };
     c.checkpoints
         .retain(|(s, kind), _| *s >= seq || kind == MERKLE_CHECKPOINT_KIND);
     removed
@@ -105,7 +112,7 @@ impl AuditStore for InMemoryAuditStore {
             let chains = self.chains.read().await;
             Ok(chains.get(chain).map_or_else(Vec::new, |c| {
                 c.records
-                    .range(after.saturating_add(1)..)
+                    .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
                     .take(limit)
                     .map(|(_, r)| r.clone())
                     .collect()

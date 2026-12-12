@@ -142,11 +142,21 @@ pub async fn begin_immediate_on(
 /// earlier WAL page images holding erased PII are flushed and truncated
 /// (`AUD-P0-06`, GDPR Art. 17).
 pub async fn checkpoint_truncate(conn: &mut sqlx::SqliteConnection) {
-    if let Err(_e) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+    use sqlx::Row as _;
+    match sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .fetch_optional(&mut *conn)
         .await
     {
-        trace_warn!(error = %_e, "sqlite wal_checkpoint(TRUNCATE) after erasure failed");
+        Ok(Some(row)) if row.try_get::<i64, _>(0).unwrap_or(0) != 0 => {
+            trace_warn!(
+                "sqlite wal_checkpoint(TRUNCATE) after erasure was kept busy by a concurrent \
+                 reader; earlier WAL page images remain until the next checkpoint"
+            );
+        }
+        Ok(_) => {}
+        Err(_e) => {
+            trace_warn!(error = %_e, "sqlite wal_checkpoint(TRUNCATE) after erasure failed");
+        }
     }
 }
 

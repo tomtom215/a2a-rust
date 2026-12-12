@@ -318,21 +318,39 @@ impl AuditWalSpool {
     /// Persists `record` to the WAL if within configured bounds, then runs
     /// `on_persisted` while still holding the WAL I/O lock so concurrent drains
     /// cannot race compaction against in-memory enqueueing.
-    pub(super) async fn append_and_commit<F>(
+    ///
+    /// If delayed partial-drain compaction left already-drained bytes on disk
+    /// that would push `bytes + line_len` over `max_bytes`, compacts the WAL
+    /// down to `snapshot_remaining()` before rejecting.
+    pub(super) async fn append_and_commit<S, F>(
         &self,
         record: &AuditRecord,
+        snapshot_remaining: S,
         on_persisted: F,
     ) -> A2aResult<bool>
     where
+        S: FnOnce() -> Vec<AuditRecord> + Send,
         F: FnOnce() + Send,
     {
         let line = encode_record(self, record, None).await?;
         let line_len = line.len();
         let mut state = self.io.lock().await;
-        if state.records >= self.config.max_records
-            || state.bytes.saturating_add(line_len) > self.config.max_bytes
-        {
+        if state.records >= self.config.max_records {
             return Ok(false);
+        }
+        if state.bytes.saturating_add(line_len) > self.config.max_bytes {
+            if state.drained_since_compact > 0 {
+                let remaining = snapshot_remaining();
+                let bytes = self.compact_locked(&remaining).await?;
+                state.records = remaining.len();
+                state.bytes = bytes;
+                state.drained_since_compact = 0;
+            }
+            if state.records >= self.config.max_records
+                || state.bytes.saturating_add(line_len) > self.config.max_bytes
+            {
+                return Ok(false);
+            }
         }
         let path = self.path.clone();
         let fsync = self.config.fsync;
@@ -345,6 +363,21 @@ impl AuditWalSpool {
         state.bytes = state.bytes.saturating_add(line_len);
         drop(state);
         Ok(true)
+    }
+
+    async fn compact_locked(&self, remaining: &[AuditRecord]) -> A2aResult<usize> {
+        let mut lines = Vec::with_capacity(remaining.len());
+        for rec in remaining {
+            lines.push(encode_record(self, rec, None).await?);
+        }
+        let path = self.path.clone();
+        let fsync = self.config.fsync;
+        let handle = Arc::clone(&self.file);
+        tokio::task::spawn_blocking(move || {
+            io::rewrite_lines_sync(Some(&handle), &path, &lines, fsync)
+        })
+        .await
+        .map_err(|e| A2aError::internal(format!("audit WAL compact task failed: {e}")))?
     }
 
     /// Records `drained` entries removed from the pending queue and compacts
@@ -363,19 +396,7 @@ impl AuditWalSpool {
         if !should_compact {
             return Ok(());
         }
-        let mut lines = Vec::with_capacity(remaining.len());
-        for rec in &remaining {
-            lines.push(encode_record(self, rec, None).await?);
-        }
-        let path = self.path.clone();
-        let fsync = self.config.fsync;
-        let handle = Arc::clone(&self.file);
-        let bytes = tokio::task::spawn_blocking(move || {
-            io::rewrite_lines_sync(Some(&handle), &path, &lines, fsync)
-        })
-        .await
-        .map_err(|e| A2aError::internal(format!("audit WAL compact task failed: {e}")))??;
-        state.bytes = bytes;
+        state.bytes = self.compact_locked(&remaining).await?;
         state.drained_since_compact = 0;
         drop(state);
         Ok(())

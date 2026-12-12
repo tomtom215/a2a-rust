@@ -219,12 +219,21 @@ impl AuditLog {
                 );
             } else {
                 let committed = wal
-                    .append_and_commit(&record, || {
-                        lock(&self.outcomes.pending).push_back(Spooled {
-                            record: record.clone(),
-                            refused: 1,
-                        });
-                    })
+                    .append_and_commit(
+                        &record,
+                        || {
+                            lock(&self.outcomes.pending)
+                                .iter()
+                                .map(|s| s.record.clone())
+                                .collect()
+                        },
+                        || {
+                            lock(&self.outcomes.pending).push_back(Spooled {
+                                record: record.clone(),
+                                refused: 1,
+                            });
+                        },
+                    )
                     .await;
                 match committed {
                     Ok(true) => self.ensure_retrying(),
@@ -277,13 +286,14 @@ impl AuditLog {
     /// when a required log has pending outcomes: serializes behind any active
     /// drain (preventing `call.started` leapfrogging, `AUD-P2-26`) while
     /// respecting failure backoff so live traffic cannot amplify retries or
-    /// poison counters during a store outage (`AUD-P0-05`).
-    pub(super) async fn wait_for_pending_drain(self: &Arc<Self>) {
+    /// poison counters during a store outage (`AUD-P0-05`). Returns the number
+    /// of pending outcomes still queued.
+    pub(super) async fn wait_for_pending_drain(self: &Arc<Self>) -> usize {
         if self.pending_outcomes() == 0 {
-            return;
+            return 0;
         }
         self.ensure_retrying_if_pending();
-        let _ = self.drain(true).await;
+        self.drain(true).await
     }
 
     async fn drain(&self, respect_backoff: bool) -> usize {

@@ -47,23 +47,35 @@ pub(super) enum AuditErrorClass {
     PermanentOrUnknown,
 }
 
-const INFRA_SIGNALS: [&str; 17] = [
+const INFRA_SIGNALS: [&str; 29] = [
     "25006",
     "read-only",
     "read only",
     "readonly",
+    "sqlite_readonly",
     "cannot execute insert",
     "cannot execute update",
     "53100",
     "disk full",
     "no space left",
+    "could not extend",
+    "could not write",
     "sqlite_full",
     "database or disk is full",
+    "disk i/o error",
+    "i/o error",
+    "sqlite_ioerr",
+    "out of memory",
+    "cannot allocate memory",
     "57p03",
     "53400",
+    "configuration limit exceeded",
     "pool timed out",
+    "timed out",
     "connection refused",
     "connection reset",
+    "connection closed",
+    "unexpected eof",
     "broken pipe",
 ];
 
