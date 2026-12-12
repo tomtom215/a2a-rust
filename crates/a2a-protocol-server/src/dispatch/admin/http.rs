@@ -222,48 +222,55 @@ fn parse_json_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> ServerResult<
         .map_err(|e| ServerError::InvalidParams(format!("invalid admin JSON payload: {e}")))
 }
 
-fn parse_resume_request(body: &[u8], query: &str) -> ServerResult<ResumeHaltRequest> {
-    if !body.is_empty() {
-        return parse_json_body(body);
-    }
+fn parse_resume_scope(query: &str) -> ServerResult<AdminHaltScope> {
     let tenant = parse_query_param(query, "tenant");
     let root = parse_query_param(query, "root");
-    let scope = match parse_query_param(query, "scope").as_deref() {
-        Some("all") => {
-            if tenant.is_some() || root.is_some() {
-                return Err(ServerError::InvalidParams(
-                    "scope=all must not be combined with tenant or root query parameters".into(),
-                ));
-            }
-            AdminHaltScope::all()
-        }
-        Some("tenant") => {
-            if root.is_some() {
-                return Err(ServerError::InvalidParams(
-                    "scope=tenant must not be combined with root query parameter".into(),
-                ));
-            }
-            AdminHaltScope::tenant(tenant.unwrap_or_default())
-        }
+    let caller = parse_query_param(query, "caller");
+    match parse_query_param(query, "scope").as_deref() {
+        Some("all") if tenant.is_some() || root.is_some() || caller.is_some() => Err(
+            ServerError::InvalidParams(
+                "scope=all must not be combined with tenant, root, or caller query parameters"
+                    .into(),
+            ),
+        ),
+        Some("all") => Ok(AdminHaltScope::all()),
+        Some("tenant") if root.is_some() || caller.is_some() => Err(ServerError::InvalidParams(
+            "scope=tenant must not be combined with root or caller query parameters".into(),
+        )),
+        Some("tenant") => Ok(AdminHaltScope::tenant(tenant.unwrap_or_default())),
+        Some("root") if caller.is_some() => Err(ServerError::InvalidParams(
+            "scope=root must not be combined with caller query parameter".into(),
+        )),
         Some("root") => {
             let root = root.ok_or_else(|| {
                 ServerError::InvalidParams("root resume query requires `root` parameter".into())
             })?;
-            AdminHaltScope::root(tenant.unwrap_or_default(), root)
+            Ok(AdminHaltScope::root(tenant.unwrap_or_default(), root))
         }
-        Some(other) => {
-            return Err(ServerError::InvalidParams(format!(
-                "unknown resume scope {other:?}; expected all, tenant, or root"
-            )));
+        Some("caller") if tenant.is_some() || root.is_some() => Err(ServerError::InvalidParams(
+            "scope=caller must not be combined with tenant or root query parameters".into(),
+        )),
+        Some("caller") => {
+            let caller = caller.filter(|c| !c.is_empty()).ok_or_else(|| {
+                ServerError::InvalidParams("caller resume query requires `caller` parameter".into())
+            })?;
+            Ok(AdminHaltScope::caller(caller))
         }
-        None => {
-            return Err(ServerError::InvalidParams(
-                "resume requires a JSON body or explicit `scope` query parameter (all, tenant, or root)"
-                    .into(),
-            ));
-        }
-    };
-    let mut req = ResumeHaltRequest::new(scope);
+        Some(other) => Err(ServerError::InvalidParams(format!(
+            "unknown resume scope {other:?}; expected all, tenant, root, or caller"
+        ))),
+        None => Err(ServerError::InvalidParams(
+            "resume requires a JSON body or explicit `scope` query parameter (all, tenant, root, or caller)"
+                .into(),
+        )),
+    }
+}
+
+fn parse_resume_request(body: &[u8], query: &str) -> ServerResult<ResumeHaltRequest> {
+    if !body.is_empty() {
+        return parse_json_body(body);
+    }
+    let mut req = ResumeHaltRequest::new(parse_resume_scope(query)?);
     if let Some(by) = parse_query_param(query, "by") {
         req = req.with_by(by);
     }

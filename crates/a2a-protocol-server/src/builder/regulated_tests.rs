@@ -268,4 +268,148 @@ mod complete {
             "the traced wrapper does not forward"
         );
     }
+
+    #[test]
+    fn unsealed_push_config_store_and_outbox_are_refused_unless_declared() {
+        use crate::push::{InMemoryPushConfigStore, InMemoryPushOutbox};
+
+        let why = refusal(regulated().with_push_config_store(InMemoryPushConfigStore::new()));
+        assert!(why.contains("push-config store"), "{why}");
+        regulated()
+            .with_push_config_store(InMemoryPushConfigStore::new())
+            .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
+            .build()
+            .expect("accepted with EncryptionAtRest declaration");
+
+        let why = refusal(regulated().with_push_outbox(Arc::new(InMemoryPushOutbox::new())));
+        assert!(why.contains("push outbox"), "{why}");
+        regulated()
+            .with_push_outbox(Arc::new(InMemoryPushOutbox::new()))
+            .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
+            .build()
+            .expect("accepted with EncryptionAtRest declaration");
+    }
+
+    #[tokio::test]
+    async fn unencrypted_wal_is_refused_and_encrypted_wal_is_accepted() {
+        use crate::audit::{AuditWalConfig, AuditWalSpool};
+
+        let dir = std::env::temp_dir().join(format!("a2a-regulated-wal-{}", uuid::Uuid::new_v4()));
+        let plain_path = dir.join("plain.wal");
+        let enc_path = dir.join("enc.wal");
+
+        let plain_wal = AuditWalSpool::open(&plain_path, AuditWalConfig::default()).unwrap();
+        let plain_log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+            .require_record(true)
+            .with_privacy(AuditPrivacy::new(cipher(), "h1", [4; HMAC_KEY_LEN]).unwrap())
+            .unwrap()
+            .with_wal_spool(plain_wal);
+        let why = refusal(regulated().with_audit(Arc::new(plain_log)));
+        assert!(why.contains("unencrypted disk WAL"), "{why}");
+
+        let enc_wal_lenient =
+            AuditWalSpool::open_encrypted(&enc_path, AuditWalConfig::default(), cipher())
+                .await
+                .unwrap();
+        let enc_log_lenient = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+            .require_record(true)
+            .with_privacy(AuditPrivacy::new(cipher(), "h1", [4; HMAC_KEY_LEN]).unwrap())
+            .unwrap()
+            .with_wal_spool(enc_wal_lenient);
+        let why = refusal(regulated().with_audit(Arc::new(enc_log_lenient)));
+        assert!(why.contains("fail_on_corruption"), "{why}");
+
+        let enc_wal = AuditWalSpool::open_encrypted(
+            &enc_path,
+            AuditWalConfig::default().with_fail_on_corruption(true),
+            cipher(),
+        )
+        .await
+        .unwrap();
+        let enc_log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+            .require_record(true)
+            .with_privacy(AuditPrivacy::new(cipher(), "h1", [4; HMAC_KEY_LEN]).unwrap())
+            .unwrap()
+            .with_wal_spool(enc_wal);
+        regulated()
+            .with_audit(Arc::new(enc_log))
+            .build()
+            .expect("encrypted fail-closed WAL accepted under RegulatedData");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sealed_sqlite_push_config_store_and_outbox_are_accepted() {
+        use crate::push::{SqlitePushConfigStore, SqlitePushOutbox};
+
+        let pcs = SqlitePushConfigStore::new("sqlite::memory:")
+            .await
+            .unwrap()
+            .with_cipher(cipher());
+        let outbox = SqlitePushOutbox::new("sqlite::memory:")
+            .await
+            .unwrap()
+            .with_cipher(cipher());
+        regulated()
+            .with_push_config_store(pcs)
+            .with_push_outbox(Arc::new(outbox))
+            .build()
+            .expect("sealed SQLite push config store and outbox accepted");
+    }
+
+    #[test]
+    fn auditable_profile_enforces_persistent_store_and_six_month_retention() {
+        use a2a_protocol_extensions::audit::{CheckpointSigner, SigningAlg};
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let make_signer =
+            || CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "a1", pkcs8.as_ref()).unwrap();
+
+        let volatile = Arc::new(
+            AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+                .require_record(true)
+                .with_signer(make_signer(), 100),
+        );
+        let why = refusal(
+            RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .with_interceptor(authenticated())
+                .share_tasks_across_callers()
+                .with_profile(Profile::Auditable(volatile)),
+        );
+        assert!(why.contains("persistent audit store"), "{why}");
+
+        let short = Arc::new(
+            AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+                .require_record(true)
+                .with_signer(make_signer(), 100)
+                .with_retention(
+                    crate::audit::AuditRetention::allowing_shorter_than_six_months(
+                        std::time::Duration::from_secs(60),
+                    ),
+                ),
+        );
+        let why = refusal(
+            RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .with_interceptor(authenticated())
+                .share_tasks_across_callers()
+                .allow_ephemeral_audit_store()
+                .with_profile(Profile::Auditable(Arc::clone(&short))),
+        );
+        assert!(why.contains("six months"), "{why}");
+
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .with_interceptor(authenticated())
+            .share_tasks_across_callers()
+            .allow_ephemeral_audit_store()
+            .allow_short_audit_retention()
+            .with_profile(Profile::Auditable(short))
+            .build()
+            .expect("explicit opt-outs allow volatile store and short retention");
+    }
 }

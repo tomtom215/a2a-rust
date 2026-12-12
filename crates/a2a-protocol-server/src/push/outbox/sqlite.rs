@@ -8,11 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_types::error::A2aError;
-use sqlx::Row as _;
 use sqlx::sqlite::SqlitePool;
 
-use super::body::{Body, DecodeError, context};
-use super::{ClaimedDelivery, Held, NewDelivery, OutboxFuture, PushOutbox};
+use super::body::{Body, context};
+use super::{ClaimedDelivery, DeadLetterEntry, Held, NewDelivery, OutboxFuture, PushOutbox};
 use crate::metrics::{Metrics, NoopMetrics};
 use crate::push::PushConfigCipher;
 
@@ -25,6 +24,7 @@ macro_rules! now_ms {
     };
 }
 
+mod admin;
 mod record;
 use record::Reserve;
 #[cfg(test)]
@@ -120,86 +120,6 @@ impl SqlitePushOutbox {
     pub fn with_cipher(mut self, cipher: Arc<dyn PushConfigCipher>) -> Self {
         self.body = Body::with_cipher(cipher);
         self
-    }
-
-    async fn decode_or_quarantine(
-        &self,
-        seq: i64,
-        raw: &str,
-        ctx: &[u8],
-        task_id: &str,
-    ) -> Option<a2a_protocol_types::events::StreamResponse> {
-        match self.body.decode(raw, ctx).await {
-            Ok(event) => Some(event),
-            Err(DecodeError::Poison(err)) => {
-                self.quarantine(seq, task_id, &err.to_string()).await;
-                None
-            }
-            Err(_err) => {
-                trace_warn!(
-                    task_id = %task_id,
-                    error = %_err,
-                    "push outbox: a row's event could not be read; it is skipped"
-                );
-                None
-            }
-        }
-    }
-
-    async fn read_held(&self, rows: &[sqlx::sqlite::SqliteRow]) -> Vec<Held> {
-        let mut held = Vec::with_capacity(rows.len());
-        for row in rows {
-            let (tenant, caller, task_id, delivery_id): (String, Option<String>, String, String) = (
-                row.get("tenant"),
-                row.get("caller"),
-                row.get("task_id"),
-                row.get("delivery_id"),
-            );
-            let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-            let Some(event) = self
-                .decode_or_quarantine(row.get("seq"), row.get("event"), &ctx, &task_id)
-                .await
-            else {
-                continue;
-            };
-            held.push(Held {
-                reservation: row.get("reservation"),
-                tenant,
-                caller,
-                task_id,
-                log_seq: u64::try_from(row.get::<i64, _>("log_seq")).unwrap_or(0),
-                event,
-            });
-        }
-        held
-    }
-
-    async fn read(&self, row: &sqlx::sqlite::SqliteRow) -> Option<ClaimedDelivery> {
-        let (tenant, caller, task_id, delivery_id): (String, Option<String>, String, String) = (
-            row.get("tenant"),
-            row.get("caller"),
-            row.get("task_id"),
-            row.get("delivery_id"),
-        );
-        let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
-        let seq: i64 = row.get("seq");
-        let event = self
-            .decode_or_quarantine(seq, row.get("event"), &ctx, &task_id)
-            .await?;
-        Some(ClaimedDelivery {
-            seq,
-            attempts: u32::try_from(row.get::<i64, _>("attempts")).unwrap_or(u32::MAX),
-            age: Duration::from_millis(u64::try_from(row.get::<i64, _>("age_ms")).unwrap_or(0)),
-            delivery: NewDelivery {
-                delivery_id,
-                tenant,
-                caller,
-                task_id,
-                config_id: row.get("config_id"),
-                event,
-                ends_turn: row.get("ends_turn"),
-            },
-        })
     }
 }
 
@@ -494,5 +414,29 @@ impl PushOutbox for SqlitePushOutbox {
             .map_err(|e| to_a2a_error(&e))?;
             Ok(usize::try_from(n).unwrap_or(usize::MAX))
         })
+    }
+
+    fn seals_content(&self) -> bool {
+        self.body.is_sealed()
+    }
+
+    fn list_dead_letter(&self, limit: usize) -> OutboxFuture<'_, Vec<DeadLetterEntry>> {
+        Box::pin(self.list_dead_letter_impl(limit))
+    }
+
+    fn replay_dead_letter(&self, seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(self.replay_dead_letter_impl(seq))
+    }
+
+    fn purge_dead_letter(&self, seq: i64) -> OutboxFuture<'_, bool> {
+        Box::pin(self.purge_dead_letter_impl(seq))
+    }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, u64> {
+        Box::pin(self.erase_caller_impl(caller))
+    }
+
+    fn export_caller<'a>(&'a self, caller: &'a str) -> OutboxFuture<'a, Vec<NewDelivery>> {
+        Box::pin(self.export_caller_impl(caller))
     }
 }

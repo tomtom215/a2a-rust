@@ -185,9 +185,11 @@ impl RequestHandler {
                 .filter(|stored| create::continues(&task_id, Some(stored)));
             let (lineage, record_lineage) =
                 super::super::lineage::of_turn(&params.message, prior, &context_id)?;
-            // A halted tenant or job takes no new work (`halt`); a halt that
-            // lands after this check is caught once the token is registered.
-            self.refuse_if_halted(&lineage.root).await?;
+            // A halted tenant, job, or caller takes no new work (`halt`); a halt
+            // that lands after this check is caught once the token is registered.
+            let caller_id = call_ctx.caller_identity().map(str::to_owned);
+            self.refuse_if_halted_for(&lineage.root, caller_id.as_deref())
+                .await?;
             // A lease and a budget are checked before any work; the lease is
             // stored once the turn has its token (`lease`, `budget`).
             let lease = self.requested_lease(&params.message)?;
@@ -258,6 +260,7 @@ impl RequestHandler {
                     &task_id,
                     ctx.cancellation_token.clone(),
                     ctx.lineage.clone(),
+                    caller_id.clone(),
                     inbox,
                 )
                 .await;
@@ -270,7 +273,12 @@ impl RequestHandler {
             // A halt that landed after the check above may have walked the
             // tokens before this one was inserted; it has set its flag by
             // now, so stop this turn the way the walk would have (`halt`).
-            self.stop_if_halted(&turn, &ctx.cancellation_token, &ctx.lineage.root);
+            self.stop_if_halted_for(
+                &turn,
+                &ctx.cancellation_token,
+                &ctx.lineage.root,
+                caller_id.as_deref(),
+            );
             if let Some(lease) = lease {
                 // A refused grant releases the queue and token, as a refused
                 // save does: the guard is disarmed on an error, so it would

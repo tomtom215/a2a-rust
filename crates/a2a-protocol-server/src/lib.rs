@@ -131,6 +131,7 @@ pub mod dispatch;
 pub mod error;
 pub mod executor;
 pub mod executor_helpers;
+pub mod gdpr;
 pub mod handler;
 pub mod interceptor;
 pub mod metrics;
@@ -224,6 +225,7 @@ pub use dispatch::{WebSocketDispatcher, WebSocketUpgrades};
 pub use error::{A2A_RUST_ERROR_DOMAIN, HALTED_REASON, ServerError, ServerResult};
 pub use executor::AgentExecutor;
 pub use executor_helpers::{ArtifactChunk, AuthWaitOutcome, EventEmitter, boxed_future};
+pub use gdpr::{CallerDataController, CallerDataExport, CallerErasureReport};
 pub use handler::{
     HaltReport, HaltScope, HandlerLimits, InFlightReport, InboundTracePolicy, LOAD_HEADER,
     LoadReport, RequestHandler, SendMessageResult, ShutdownReport, TerminalConfirmation,

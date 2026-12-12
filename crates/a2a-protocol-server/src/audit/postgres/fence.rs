@@ -8,34 +8,64 @@
 //! runs on the one connection of its transaction: none asks the pool for a
 //! second (A2).
 
-use a2a_protocol_extensions::audit::AuditRecord;
+use a2a_protocol_extensions::audit::{AuditRecord, REPLICA_CHAIN_SEPARATOR};
 use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::postgres::PgPool;
 
-use super::super::store::{NamedAppend, Sealer, record_millis, sid_marker};
-use super::sql::{HEAD_AND_CLOCK_SQL, INSERT_SQL, LOCK_CHAIN_SQL, db, i64_of, json, u64_of};
+use super::super::store::{NamedAppend, Sealer, logical_base, record_millis, sid_marker};
+use super::sql::{
+    HEAD_AND_CLOCK_SQL, INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SQL,
+    LOCK_SHARD_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of,
+};
+
+async fn acquire_append_locks(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    chain: &str,
+    base: &str,
+) -> A2aResult<()> {
+    if chain == base {
+        sqlx::query(LOCK_BASE_SQL)
+            .bind(base)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+    } else {
+        sqlx::query(LOCK_BASE_SHARED_SQL)
+            .bind(base)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+        sqlx::query(LOCK_SHARD_SQL)
+            .bind(chain)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| db(&e))?;
+    }
+    Ok(())
+}
 
 /// Reads the head and stores the record that follows it in one transaction
-/// that holds the chain's advisory lock; with `sids`, only if every key named
-/// is in the table, read under the same lock that a key deletion takes.
+/// using the deadlock-free disjoint base/shard advisory-lock protocol:
+/// - Unsharded (`chain == base`): exclusive base lock ONLY (never shared->exclusive).
+/// - Sharded (`chain != base`): shared base lock, then exclusive shard lock.
+///
+/// With `sids`, verifies every key exists on the logical `base` chain under
+/// the same lock hierarchy that key deletions take exclusively.
 pub(super) async fn append_next(
     pool: &PgPool,
     chain: &str,
     sids: &[String],
     seal: &Sealer<'_>,
 ) -> A2aResult<NamedAppend> {
+    let base = logical_base(chain);
     let mut tx = pool.begin().await.map_err(|e| db(&e))?;
-    sqlx::query(LOCK_CHAIN_SQL)
-        .bind(chain)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| db(&e))?;
+    acquire_append_locks(&mut tx, chain, base).await?;
     if !sids.is_empty() {
         let present: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM a2a_audit_subject_keys WHERE chain = $1 AND sid = ANY($2)",
         )
-        .bind(chain)
+        .bind(base)
         .bind(sids)
         .fetch_one(&mut *tx)
         .await
@@ -64,6 +94,13 @@ pub(super) async fn append_next(
         .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
+    if done.rows_affected() == 1 {
+        sqlx::query(REGISTER_CHAIN_SQL)
+            .bind(&record.chain)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
+    }
     tx.commit().await.map_err(|e| db(&e))?;
     Ok(if done.rows_affected() == 1 {
         NamedAppend::Stored(Box::new(record))
@@ -72,7 +109,61 @@ pub(super) async fn append_next(
     })
 }
 
-/// Deletes the key under the chain's advisory lock unless a record above
+/// Deletes records through `seq` under the exclusive logical base lock unless
+/// either `chain` or its logical base is under a legal hold.
+pub(super) async fn delete_through_unless_held(
+    pool: &PgPool,
+    chain: &str,
+    seq: u64,
+) -> A2aResult<Option<u64>> {
+    let base = logical_base(chain);
+    let mut tx = pool.begin().await.map_err(|e| db(&e))?;
+    sqlx::query(LOCK_BASE_SQL)
+        .bind(base)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+    let held: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN ($1, $2))")
+            .bind(chain)
+            .bind(base)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
+    if held {
+        tx.rollback().await.map_err(|e| db(&e))?;
+        return Ok(None);
+    }
+    sqlx::query(LOCK_CATALOG_SQL)
+        .bind(chain)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+    let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = $1 AND seq <= $2")
+        .bind(chain)
+        .bind(i64_of(seq))
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+    sqlx::query(
+        "DELETE FROM a2a_audit_checkpoints
+         WHERE chain = $1 AND seq < $2 AND kind <> 'merkle'",
+    )
+    .bind(chain)
+    .bind(i64_of(seq))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
+    sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
+        .bind(chain)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+    tx.commit().await.map_err(|e| db(&e))?;
+    Ok(Some(done.rows_affected()))
+}
+
+/// Deletes the key under the exclusive logical base lock unless a record above
 /// `scanned_through` names its `sid`.
 pub(super) async fn delete_key_unless_named(
     pool: &PgPool,
@@ -81,9 +172,10 @@ pub(super) async fn delete_key_unless_named(
     sid: &str,
     scanned_through: u64,
 ) -> A2aResult<bool> {
+    let base = logical_base(chain);
     let mut tx = pool.begin().await.map_err(|e| db(&e))?;
-    sqlx::query(LOCK_CHAIN_SQL)
-        .bind(chain)
+    sqlx::query(LOCK_BASE_SQL)
+        .bind(base)
         .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
@@ -103,22 +195,74 @@ pub(super) async fn delete_key_unless_named(
     Ok(done.rows_affected() == 1)
 }
 
-/// Deletes the keys under the chain's advisory lock, the one `place_hold`
-/// takes, unless a hold is placed: all of them or none.
+/// Multi-shard variant: deletes the key stored under `base_chain` under the
+/// exclusive logical base lock unless any record across `base_chain` or its
+/// `#replica/*` streams stored after the per-stream `watermarks` (or on any
+/// newly appearing shard at `seq > 0`) references `sid`.
+pub(super) async fn delete_key_unless_named_across(
+    pool: &PgPool,
+    base_chain: &str,
+    lookup: &str,
+    sid: &str,
+    watermarks: &[(String, u64)],
+) -> A2aResult<bool> {
+    let wm_chains: Vec<&str> = watermarks.iter().map(|(c, _)| c.as_str()).collect();
+    let wm_seqs: Vec<i64> = watermarks.iter().map(|(_, s)| i64_of(*s)).collect();
+    let replica_prefix = format!("{base_chain}{REPLICA_CHAIN_SEPARATOR}");
+    let mut tx = pool.begin().await.map_err(|e| db(&e))?;
+    sqlx::query(LOCK_BASE_SQL)
+        .bind(base_chain)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+    let done = sqlx::query(
+        "DELETE FROM a2a_audit_subject_keys
+         WHERE chain = $1 AND lookup = $2
+           AND NOT EXISTS (
+               SELECT 1
+               FROM a2a_audit_records r
+               LEFT JOIN unnest($3::text[], $4::bigint[]) AS w(chain, scanned)
+                 ON w.chain = r.chain
+               WHERE (r.chain = $1
+                      OR (char_length(r.chain) > char_length($5)
+                          AND starts_with(r.chain, $5)
+                          AND strpos(substr(r.chain, char_length($5) + 1), '/') = 0
+                          AND strpos(substr(r.chain, char_length($5) + 1), '#') = 0))
+                 AND r.seq > COALESCE(w.scanned, 0)
+                 AND strpos(r.record, $6) > 0
+           )",
+    )
+    .bind(base_chain)
+    .bind(lookup)
+    .bind(&wm_chains)
+    .bind(&wm_seqs)
+    .bind(&replica_prefix)
+    .bind(sid_marker(sid))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(&e))?;
+    tx.commit().await.map_err(|e| db(&e))?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Deletes the keys under the exclusive logical base lock unless a hold is
+/// placed on `chain` or its logical base: all of them or none.
 pub(super) async fn delete_keys_unless_held(
     pool: &PgPool,
     chain: &str,
     lookups: &[String],
 ) -> A2aResult<Option<Vec<String>>> {
+    let base = logical_base(chain);
     let mut tx = pool.begin().await.map_err(|e| db(&e))?;
-    sqlx::query(LOCK_CHAIN_SQL)
-        .bind(chain)
+    sqlx::query(LOCK_BASE_SQL)
+        .bind(base)
         .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
     let held: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = $1)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain IN ($1, $2))")
             .bind(chain)
+            .bind(base)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| db(&e))?;

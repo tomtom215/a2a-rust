@@ -445,4 +445,8 @@ impl TurnClaimStore for PostgresTurnClaims {
             limit,
         ))
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(steering::erase_caller(&self.pool, &*self.metrics, caller))
+    }
 }

@@ -141,6 +141,35 @@ impl TenantAwareInMemoryPushConfigStore {
         }
         done
     }
+
+    /// Exports every push config in `caller`'s isolated partitions across all
+    /// tenants (GDPR Art. 15 / 20; `AUD-P0-06`).
+    pub async fn export_caller(
+        &self,
+        caller: &str,
+    ) -> Vec<crate::store::caller_keys::ExportedPushConfig> {
+        let mut matched: Vec<(String, Arc<InMemoryPushConfigStore>)> = {
+            let stores = self.stores.read().await;
+            stores
+                .iter()
+                .filter_map(|(p, s)| {
+                    crate::store::caller_keys::partition_tenant(p, caller)
+                        .map(|t| (t.to_owned(), Arc::clone(s)))
+                })
+                .collect()
+        };
+        matched.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = Vec::new();
+        for (tenant, store) in matched {
+            for config in store.all_configs().await {
+                out.push(crate::store::caller_keys::ExportedPushConfig::new(
+                    tenant.clone(),
+                    config,
+                ));
+            }
+        }
+        out
+    }
 }
 
 #[allow(clippy::manual_async_fn)]
@@ -215,6 +244,28 @@ impl PushConfigStore for TenantAwareInMemoryPushConfigStore {
                 None => Ok(Some(0)),
             }
         })
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async move { Ok(Self::erase_caller(self, caller).await) })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedPushConfig>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move { Ok(Self::export_caller(self, caller).await) })
     }
 }
 

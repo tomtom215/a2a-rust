@@ -219,6 +219,8 @@ impl TenantAwarePostgresTaskStore {
                 crate::store::claim::upgrade::CLAIM_FUNCTION_SQL,
                 crate::store::claim::upgrade::INSTALL_ON_TENANT_TASKS_SQL,
                 crate::store::claim::upgrade::INSTALL_ON_TENANT_TASK_EVENTS_SQL,
+                // Indexed caller-partition catalog + triggers (`AUD-P0-06`).
+                caller_keys::PG_CATALOG_SCHEMA_SQL,
             ],
         )
         .await?;
@@ -303,6 +305,49 @@ async fn parked(
         .await
         .map(Some)
         .map_err(|e| to_a2a_error(&e))
+}
+
+/// `TaskStore::read_events`: reads logged events after `after_seq` for the
+/// current partition.
+async fn read_events(
+    store: &TenantAwarePostgresTaskStore,
+    task_id: &a2a_protocol_types::task::TaskId,
+    after_seq: u64,
+    limit: usize,
+) -> A2aResult<Vec<crate::store::task_store::RecordedEvent>> {
+    use crate::store::event_log_sql::{decode_json_row, limit_to_i64, seq_to_i64};
+    let tenant = TenantContext::partition();
+    let after = seq_to_i64(after_seq)?;
+    let rows: Vec<(i64, serde_json::Value)> =
+        crate::store::pg_retry::retry(&*store.metrics, || {
+            sqlx::query_as(evlog::PG_SELECT_AFTER)
+                .bind(&tenant)
+                .bind(task_id.0.as_str())
+                .bind(after)
+                .bind(limit_to_i64(limit))
+                .fetch_all(&store.pool)
+        })
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
+    rows.into_iter().map(decode_json_row).collect()
+}
+
+/// `TaskStore::idempotency_holder`: peeks the current holder of `key`.
+async fn idempotency_holder(
+    store: &TenantAwarePostgresTaskStore,
+    key: &str,
+) -> A2aResult<Option<crate::store::IdempotencyHolder>> {
+    let tenant = TenantContext::partition();
+    let row = crate::store::pg_retry::retry(&*store.metrics, || {
+        sqlx::query(idem::PG_PEEK)
+            .bind(&tenant)
+            .bind(key)
+            .fetch_optional(&store.pool)
+    })
+    .await
+    .map_err(|e| to_a2a_error(&e))?;
+    row.map(|row| crate::store::key_claim::postgres::holder(&row).map_err(|e| to_a2a_error(&e)))
+        .transpose()
 }
 
 /// `TaskStore::count`: the tasks of the current partition.

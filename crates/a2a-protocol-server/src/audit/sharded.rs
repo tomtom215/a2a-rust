@@ -14,10 +14,12 @@
 //! stores (`PostgreSQL`, `SQLite`) while preserving legacy single-chain
 //! compatibility and verification via [`AuditLog::verify_logical`].
 
+use std::collections::{HashMap, HashSet};
+
 use a2a_protocol_extensions::audit::{
-    AuditRecord, Checkpoint, LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead,
-    belongs_to_logical_chain, merkle_root, resolve_replica_chain, validate_replica_id,
-    verify_logical_chains,
+    AuditRecord, ChainVerifier, Checkpoint, LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead,
+    StreamSummary, belongs_to_logical_chain, merkle_root, resolve_replica_chain,
+    validate_replica_id, verify_logical_summaries,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -78,9 +80,31 @@ impl AuditLog {
         Ok(streams)
     }
 
+    /// Streams every record belonging to logical tenant `base_chain` across
+    /// the legacy chain and all `#replica/*` streams, one page at a time,
+    /// without buffering the entire tenant history in RAM (`AUD-P0-04`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store fails or `on_page` returns an error.
+    pub async fn export_logical_each(
+        &self,
+        base_chain: &str,
+        mut on_page: impl FnMut(Vec<AuditRecord>) -> A2aResult<()>,
+    ) -> A2aResult<u64> {
+        let mut total = 0u64;
+        for stream in self.logical_chains(base_chain).await? {
+            total = total.saturating_add(self.export_each(&stream, &mut on_page).await?);
+        }
+        Ok(total)
+    }
+
     /// Exports every record belonging to logical tenant `base_chain` across
     /// the legacy chain and all `#replica/*` streams, merged deterministically
     /// by `(time, chain, seq)`.
+    ///
+    /// For multi-million-record tenants, prefer
+    /// [`export_logical_each`](Self::export_logical_each).
     ///
     /// # Errors
     ///
@@ -128,12 +152,21 @@ impl AuditLog {
             )));
         }
         let root = merkle_root(&heads);
-        self.sign_checkpoint(MERKLE_CHECKPOINT_KIND, base_chain, total_seq, &root)
-            .await
+        let cp = Checkpoint::new(
+            MERKLE_CHECKPOINT_KIND,
+            base_chain,
+            total_seq,
+            root,
+            a2a_protocol_types::utc_now_iso8601(),
+        )
+        .with_leaves(heads);
+        self.sign_and_store_checkpoint(cp).await
     }
 
     /// Verifies every stream belonging to logical tenant `base_chain` plus all
-    /// signed Merkle checkpoints stored under `base_chain`.
+    /// signed Merkle checkpoints stored under `base_chain`, streaming each
+    /// shard page-by-page in constant `O(#streams + #checkpoints + #merkle_leaves)`
+    /// memory (`AUD-P0-04`).
     ///
     /// # Errors
     ///
@@ -141,22 +174,6 @@ impl AuditLog {
     /// reported in [`LogicalChainReport::failure`].
     pub async fn verify_logical(&self, base_chain: &str) -> A2aResult<LogicalChainReport> {
         let streams = self.logical_chains(base_chain).await?;
-        let mut loaded: Vec<(Vec<AuditRecord>, Vec<Checkpoint>)> =
-            Vec::with_capacity(streams.len());
-        for stream in streams {
-            let records = self.export(&stream).await?;
-            let checkpoints = self.store().checkpoints(&stream).await?;
-            // Storing a Merkle checkpoint under `base_chain` causes `chains()`
-            // to list `base_chain` even for sharded-only tenants that have no
-            // legacy unsharded records; skip that phantom empty stream while
-            // still passing empty streams that carry non-Merkle checkpoints so
-            // full-chain deletion is caught.
-            let has_non_merkle_cp = checkpoints.iter().any(|c| c.kind != MERKLE_CHECKPOINT_KIND);
-            if records.is_empty() && !has_non_merkle_cp {
-                continue;
-            }
-            loaded.push((records, checkpoints));
-        }
         let merkle: Vec<Checkpoint> = self
             .store()
             .checkpoints(base_chain)
@@ -164,15 +181,52 @@ impl AuditLog {
             .into_iter()
             .filter(|c| c.kind == MERKLE_CHECKPOINT_KIND)
             .collect();
-        let refs: Vec<(&[AuditRecord], &[Checkpoint])> = loaded
-            .iter()
-            .map(|(r, c)| (r.as_slice(), c.as_slice()))
-            .collect();
-        Ok(verify_logical_chains(
-            base_chain,
-            &refs,
-            &merkle,
-            &self.trusted_keys(),
+        let mut watched_by_stream: HashMap<&str, HashSet<u64>> = HashMap::new();
+        for cp in &merkle {
+            for leaf in &cp.leaves {
+                watched_by_stream
+                    .entry(leaf.chain.as_str())
+                    .or_default()
+                    .insert(leaf.seq);
+            }
+        }
+        let keys = self.trusted_keys();
+        let mut summaries = Vec::with_capacity(streams.len());
+        for stream in streams {
+            let checkpoints = self.store().checkpoints(&stream).await?;
+            let watched = watched_by_stream
+                .get(stream.as_str())
+                .into_iter()
+                .flat_map(|s| s.iter().copied());
+            let mut verifier = ChainVerifier::new(Some(&stream), checkpoints.clone(), keys.clone())
+                .watch_seqs(watched);
+            let mut last_record: Option<(String, u64, String)> = None;
+            let mut after = 0u64;
+            loop {
+                let page = self.store().read(&stream, after, 1_000).await?;
+                let Some(last) = page.last() else { break };
+                after = last.seq;
+                last_record = Some((last.chain.clone(), last.seq, last.hash.clone()));
+                for rec in &page {
+                    verifier.push(rec);
+                }
+            }
+            // Storing a Merkle checkpoint under `base_chain` causes `chains()`
+            // to list `base_chain` even for sharded-only tenants that have no
+            // legacy unsharded records; skip that phantom empty stream while
+            // still passing empty streams that carry non-Merkle checkpoints so
+            // full-chain deletion is caught.
+            let has_non_merkle_cp = checkpoints.iter().any(|c| c.kind != MERKLE_CHECKPOINT_KIND);
+            if last_record.is_none() && !has_non_merkle_cp {
+                continue;
+            }
+            let captured = verifier.captured_hashes().clone();
+            let report = verifier.finish();
+            let head = last_record.map(|(c, s, h)| StreamHead::new(c, s, h));
+            summaries.push(StreamSummary::new(report, head, captured, checkpoints));
+        }
+        Ok(verify_logical_summaries(
+            base_chain, &summaries, &merkle, &keys,
         ))
     }
 }

@@ -11,12 +11,16 @@ use sqlx::Row;
 use sqlx::postgres::PgPool;
 
 use super::store::{
-    Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, record_millis,
+    Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, logical_base,
+    record_millis,
 };
 
 mod fence;
 mod sql;
-use sql::{INSERT_SQL, LOCK_CHAIN_SQL, SCHEMA, db, i64_of, json, parse, u64_of};
+use sql::{
+    INSERT_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SHARED_SQL, LOCK_CATALOG_SQL, PRUNE_EMPTY_CHAIN_SQL,
+    REGISTER_CHAIN_SQL, SCHEMA, db, i64_of, json, parse, u64_of,
+};
 
 /// An [`AuditStore`] in `PostgreSQL` tables `a2a_audit_records`,
 /// `a2a_audit_checkpoints`, `a2a_audit_holds` and `a2a_audit_subject_keys`,
@@ -60,7 +64,7 @@ impl PostgresAuditStore {
     /// Returns an error if the tables cannot be created.
     pub async fn from_pool(pool: PgPool) -> Result<Self, sqlx::Error> {
         // Under the crate's schema lock, so replicas starting together on an
-        // empty database do not race on `CREATE TABLE IF NOT EXISTS`.
+        // empty or pre-catalog database create and backfill atomically.
         crate::store::pg_schema::apply(&pool, &SCHEMA).await?;
         Ok(Self { pool })
     }
@@ -87,20 +91,37 @@ impl AuditStore for PostgresAuditStore {
 
     fn append<'a>(&'a self, record: &'a AuditRecord) -> BoxFuture<'a, A2aResult<Appended>> {
         Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            // Shared catalog lock serializes `REGISTER_CHAIN_SQL` against
+            // concurrent `delete_through*` / `PRUNE_EMPTY_CHAIN_SQL` under
+            // READ COMMITTED while staying disjoint from `append_next`'s base
+            // and shard locks so unlocked writers are never held up by them.
+            sqlx::query(LOCK_CATALOG_SHARED_SQL)
+                .bind(&record.chain)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query(INSERT_SQL)
                 .bind(&record.chain)
                 .bind(i64_of(record.seq))
                 .bind(record_millis(record))
                 .bind(&record.hash)
                 .bind(json(record)?)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
-            Ok(if done.rows_affected() == 1 {
-                Appended::Stored
+            if done.rows_affected() == 1 {
+                sqlx::query(REGISTER_CHAIN_SQL)
+                    .bind(&record.chain)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| db(&e))?;
+                tx.commit().await.map_err(|e| db(&e))?;
+                Ok(Appended::Stored)
             } else {
-                Appended::Conflict
-            })
+                tx.rollback().await.map_err(|e| db(&e))?;
+                Ok(Appended::Conflict)
+            }
         })
     }
 
@@ -151,32 +172,16 @@ impl AuditStore for PostgresAuditStore {
 
     fn chains(&self) -> BoxFuture<'_, A2aResult<Vec<String>>> {
         Box::pin(async move {
-            let rows = sqlx::query(
-                "SELECT chain FROM a2a_audit_records UNION SELECT chain FROM a2a_audit_checkpoints
-                 ORDER BY chain",
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| db(&e))?;
+            let rows = sqlx::query("SELECT chain FROM a2a_audit_chains ORDER BY chain")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| db(&e))?;
             Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
         })
     }
 
     fn put_checkpoint<'a>(&'a self, checkpoint: &'a Checkpoint) -> BoxFuture<'a, A2aResult<()>> {
-        Box::pin(async move {
-            sqlx::query(
-                "INSERT INTO a2a_audit_checkpoints (chain, seq, kind, checkpoint) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (chain, seq, kind) DO UPDATE SET checkpoint = excluded.checkpoint",
-            )
-            .bind(&checkpoint.chain)
-            .bind(i64_of(checkpoint.seq))
-            .bind(&checkpoint.kind)
-            .bind(json(checkpoint)?)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| db(&e))?;
-            Ok(())
-        })
+        Box::pin(sql::put_checkpoint(&self.pool, checkpoint))
     }
 
     fn checkpoints<'a>(&'a self, chain: &'a str) -> BoxFuture<'a, A2aResult<Vec<Checkpoint>>> {
@@ -219,16 +224,35 @@ impl AuditStore for PostgresAuditStore {
 
     fn delete_through<'a>(&'a self, chain: &'a str, seq: u64) -> BoxFuture<'a, A2aResult<u64>> {
         Box::pin(async move {
+            let base = logical_base(chain);
             let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            sqlx::query(LOCK_BASE_SQL)
+                .bind(base)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
+            sqlx::query(LOCK_CATALOG_SQL)
+                .bind(chain)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
             let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = $1 AND seq <= $2")
                 .bind(chain)
                 .bind(i64_of(seq))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
-            sqlx::query("DELETE FROM a2a_audit_checkpoints WHERE chain = $1 AND seq < $2")
+            sqlx::query(
+                "DELETE FROM a2a_audit_checkpoints
+                 WHERE chain = $1 AND seq < $2 AND kind <> 'merkle'",
+            )
+            .bind(chain)
+            .bind(i64_of(seq))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db(&e))?;
+            sqlx::query(PRUNE_EMPTY_CHAIN_SQL)
                 .bind(chain)
-                .bind(i64_of(seq))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
@@ -237,56 +261,25 @@ impl AuditStore for PostgresAuditStore {
         })
     }
 
-    /// Under the chain's advisory lock, the one `place_hold` and
-    /// `release_hold` take too, so a hold and a deletion of one chain happen
-    /// one after the other, on whichever replica each runs.
+    /// Under the exclusive logical base advisory lock, the one `place_hold`
+    /// and `release_hold` take too, so a hold and a deletion of any shard of a
+    /// tenant happen one after the other across replicas.
     fn delete_through_unless_held<'a>(
         &'a self,
         chain: &'a str,
         seq: u64,
     ) -> BoxFuture<'a, A2aResult<Option<u64>>> {
-        Box::pin(async move {
-            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
-            sqlx::query(LOCK_CHAIN_SQL)
-                .bind(chain)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db(&e))?;
-            let held: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM a2a_audit_holds WHERE chain = $1)",
-            )
-            .bind(chain)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| db(&e))?;
-            if held {
-                tx.rollback().await.map_err(|e| db(&e))?;
-                return Ok(None);
-            }
-            let done = sqlx::query("DELETE FROM a2a_audit_records WHERE chain = $1 AND seq <= $2")
-                .bind(chain)
-                .bind(i64_of(seq))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db(&e))?;
-            sqlx::query("DELETE FROM a2a_audit_checkpoints WHERE chain = $1 AND seq < $2")
-                .bind(chain)
-                .bind(i64_of(seq))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db(&e))?;
-            tx.commit().await.map_err(|e| db(&e))?;
-            Ok(Some(done.rows_affected()))
-        })
+        Box::pin(fence::delete_through_unless_held(&self.pool, chain, seq))
     }
 
     fn place_hold<'a>(&'a self, hold: &'a LegalHold) -> BoxFuture<'a, A2aResult<()>> {
         Box::pin(async move {
-            // Under the chain's advisory lock: a deletion that has read "no
-            // hold" finishes first, and one that starts after sees this hold.
+            // Under the logical base advisory lock: a deletion that has read
+            // "no hold" finishes first, and one that starts after sees this hold.
+            let base = logical_base(&hold.chain);
             let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
-            sqlx::query(LOCK_CHAIN_SQL)
-                .bind(&hold.chain)
+            sqlx::query(LOCK_BASE_SQL)
+                .bind(base)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
@@ -307,11 +300,19 @@ impl AuditStore for PostgresAuditStore {
 
     fn release_hold<'a>(&'a self, chain: &'a str) -> BoxFuture<'a, A2aResult<bool>> {
         Box::pin(async move {
-            let done = sqlx::query("DELETE FROM a2a_audit_holds WHERE chain = $1")
-                .bind(chain)
-                .execute(&self.pool)
+            let base = logical_base(chain);
+            let mut tx = self.pool.begin().await.map_err(|e| db(&e))?;
+            sqlx::query(LOCK_BASE_SQL)
+                .bind(base)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
+            let done = sqlx::query("DELETE FROM a2a_audit_holds WHERE chain = $1")
+                .bind(chain)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
+            tx.commit().await.map_err(|e| db(&e))?;
             Ok(done.rows_affected() > 0)
         })
     }
@@ -438,6 +439,18 @@ impl AuditStore for PostgresAuditStore {
             lookup,
             sid,
             scanned_through,
+        ))
+    }
+
+    fn delete_subject_key_unless_named_across<'a>(
+        &'a self,
+        base_chain: &'a str,
+        lookup: &'a str,
+        sid: &'a str,
+        watermarks: &'a [(String, u64)],
+    ) -> BoxFuture<'a, A2aResult<bool>> {
+        Box::pin(fence::delete_key_unless_named_across(
+            &self.pool, base_chain, lookup, sid, watermarks,
         ))
     }
 

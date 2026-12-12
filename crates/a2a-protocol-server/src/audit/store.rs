@@ -5,78 +5,15 @@
 
 //! Where audit records are kept.
 
-use std::future::Future;
-use std::pin::Pin;
-
-use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint};
+use a2a_protocol_extensions::audit::{AuditRecord, Checkpoint, belongs_to_logical_chain};
 use a2a_protocol_types::error::A2aResult;
 
-/// A boxed future, as every store trait in this crate returns.
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// What [`AuditStore::append`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Appended {
-    /// The record is stored.
-    Stored,
-    /// Another writer already holds that `(chain, seq)`. Nothing was stored;
-    /// re-read the head and seal the record again.
-    Conflict,
-}
-
-/// Seals one record onto a chain, for [`AuditStore::append_next`].
-///
-/// Called with the chain's head, `(seq, hash)` of its last record (`None` for
-/// an empty chain), and the store's own clock in Unix milliseconds when the
-/// store keeps one every writer shares. Returns the record with its `seq`,
-/// `prev`, `time` and `hash` set. A store calls it and does not look inside:
-/// choosing the position and computing the hash is
-/// [`AuditLog`](super::AuditLog)'s job, so every store gets it right in one
-/// place.
-pub type Sealer<'a> = dyn Fn(Option<(u64, String)>, Option<i64>) -> BoxFuture<'a, A2aResult<AuditRecord>>
-    + Send
-    + Sync
-    + 'a;
-
-/// One person's audit key, as `AuditPrivacy` (with the `encryption`
-/// feature) keeps it.
-///
-/// It is found by `lookup`, a keyed hash of the person; named in records by
-/// `sid`, a random handle; and holds the key itself, `wrapped` (sealed by the
-/// operator's key-encryption key, base64). Deleting it is what erases the
-/// person from every record sealed under it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SubjectKey {
-    /// `"<kid>:<hex>"`: HMAC-SHA-256 of the person under the HMAC key `kid`.
-    pub lookup: String,
-    /// The random handle records carry instead of the person.
-    pub sid: String,
-    /// The person's key, sealed by the key-encryption key, base64.
-    pub wrapped: String,
-}
-
-impl SubjectKey {
-    /// A subject key from its three parts.
-    #[must_use]
-    pub fn new(
-        lookup: impl Into<String>,
-        sid: impl Into<String>,
-        wrapped: impl Into<String>,
-    ) -> Self {
-        Self {
-            lookup: lookup.into(),
-            sid: sid.into(),
-            wrapped: wrapped.into(),
-        }
-    }
-}
-
-fn no_subject_keys<T>() -> A2aResult<T> {
-    Err(a2a_protocol_types::error::A2aError::unsupported_operation(
-        "this audit store keeps no subject keys",
-    ))
-}
+mod types;
+use types::no_subject_keys;
+pub use types::{
+    Appended, BoxFuture, NamedAppend, SEALED_VALUE_PREFIX, Sealer, SubjectKey, sid_marker,
+};
+pub(super) use types::{logical_base, record_millis};
 
 /// A legal hold: while one is placed on a chain, retention deletes nothing
 /// from it.
@@ -225,7 +162,13 @@ pub trait AuditStore: Send + Sync + 'static {
         seq: u64,
     ) -> BoxFuture<'a, A2aResult<Option<u64>>> {
         Box::pin(async move {
-            if self.holds().await?.iter().any(|hold| hold.chain == chain) {
+            let base = logical_base(chain);
+            if self
+                .holds()
+                .await?
+                .iter()
+                .any(|hold| hold.chain == chain || hold.chain == base)
+            {
                 return Ok(None);
             }
             self.delete_through(chain, seq).await.map(Some)
@@ -353,8 +296,9 @@ pub trait AuditStore: Send + Sync + 'static {
         seal: &'a Sealer<'a>,
     ) -> BoxFuture<'a, A2aResult<NamedAppend>> {
         Box::pin(async move {
+            let key_chain = logical_base(chain);
             for sid in sids {
-                if self.subject_key_by_sid(chain, sid).await?.is_none() {
+                if self.subject_key_by_sid(key_chain, sid).await?.is_none() {
                     return Ok(NamedAppend::KeyGone);
                 }
             }
@@ -400,12 +344,63 @@ pub trait AuditStore: Send + Sync + 'static {
         })
     }
 
+    /// Multi-shard variant of [`delete_subject_key_unless_named`](Self::delete_subject_key_unless_named):
+    /// deletes the key stored under `base_chain` unless any stream belonging to
+    /// `base_chain` (including newly appearing `#replica/*` streams not present
+    /// in `watermarks`, checked from `seq > 0`) contains a record past its
+    /// watermark referencing `sid`.
+    ///
+    /// # Errors
+    ///
+    /// When the store fails, or keeps no subject keys.
+    fn delete_subject_key_unless_named_across<'a>(
+        &'a self,
+        base_chain: &'a str,
+        lookup: &'a str,
+        sid: &'a str,
+        watermarks: &'a [(String, u64)],
+    ) -> BoxFuture<'a, A2aResult<bool>> {
+        Box::pin(async move {
+            let streams: Vec<String> = self
+                .chains()
+                .await?
+                .into_iter()
+                .filter(|c| belongs_to_logical_chain(c, base_chain))
+                .collect();
+            if streams.iter().all(|c| c == base_chain) {
+                let through = watermarks
+                    .iter()
+                    .find(|(c, _)| c == base_chain)
+                    .map_or(0, |(_, s)| *s);
+                return self
+                    .delete_subject_key_unless_named(base_chain, lookup, sid, through)
+                    .await;
+            }
+            let marker = sid_marker(sid);
+            for stream in streams {
+                let mut after = watermarks
+                    .iter()
+                    .find(|(c, _)| c == &stream)
+                    .map_or(0, |(_, s)| *s);
+                loop {
+                    let page = self.read(&stream, after, 1_000).await?;
+                    let Some(last) = page.last() else { break };
+                    after = last.seq;
+                    if page
+                        .iter()
+                        .any(|r| serde_json::to_string(r).is_ok_and(|t| t.contains(&marker)))
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(self.delete_subject_key(base_chain, lookup).await?.is_some())
+        })
+    }
+
     /// Deletes every key of `chain` whose lookup is in `lookups`, unless a
-    /// legal hold is placed on `chain`: `None` when one is, with nothing
-    /// deleted; otherwise the `sid` of each key deleted. All or nothing, and
-    /// the hold is read atomically with the deletion, as
-    /// [`delete_through_unless_held`](Self::delete_through_unless_held)
-    /// reads it.
+    /// legal hold is placed on `chain` or its logical base chain: `None` when
+    /// one is, with nothing deleted; otherwise the `sid` of each key deleted.
     ///
     /// # Errors
     ///
@@ -416,7 +411,13 @@ pub trait AuditStore: Send + Sync + 'static {
         lookups: &'a [String],
     ) -> BoxFuture<'a, A2aResult<Option<Vec<String>>>> {
         Box::pin(async move {
-            if self.holds().await?.iter().any(|hold| hold.chain == chain) {
+            let base = logical_base(chain);
+            if self
+                .holds()
+                .await?
+                .iter()
+                .any(|hold| hold.chain == chain || hold.chain == base)
+            {
                 return Ok(None);
             }
             let mut sids = Vec::new();
@@ -428,37 +429,6 @@ pub trait AuditStore: Send + Sync + 'static {
             Ok(Some(sids))
         })
     }
-}
-
-/// The prefix of a sealed value in a record: the same string as
-/// `AuditPrivacy`'s `SEALED_PREFIX` (the `encryption` feature), here so that a
-/// store can find the values of a handle without that feature.
-pub const SEALED_VALUE_PREFIX: &str = "a2a-sealed:v1:";
-
-/// The text a sealed value referencing `sid` holds: what
-/// [`AuditStore::delete_subject_key_unless_named`] looks for in a record.
-#[must_use]
-pub fn sid_marker(sid: &str) -> String {
-    format!("{SEALED_VALUE_PREFIX}{sid}:")
-}
-
-/// What [`AuditStore::append_next_naming`] did.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum NamedAppend {
-    /// The record is stored.
-    Stored(Box<AuditRecord>),
-    /// Another writer took the position first; nothing was stored.
-    Lost,
-    /// A subject key the record is sealed under is no longer in the store;
-    /// nothing was stored. The caller resolves the record's people again (a
-    /// new key is made) and seals it afresh.
-    KeyGone,
-}
-
-/// Parses a record's `time` into Unix milliseconds for retention.
-pub(super) fn record_millis(record: &AuditRecord) -> i64 {
-    a2a_protocol_types::parse_iso8601_to_unix_millis(&record.time).unwrap_or(0)
 }
 
 pub use super::memory::InMemoryAuditStore;

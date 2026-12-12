@@ -114,9 +114,16 @@ impl ServerInterceptor for AuditInterceptor {
                 }
                 return Ok(());
             }
-            // What the store refused earlier is written before this call is
-            // admitted, so the chain reads in the order things ended.
-            self.log.flush_pending().await;
+            // Wait for any in-progress drain / flush pending outcomes (within
+            // failure backoff) so `call.started` cannot leapfrog spooled
+            // outcomes without amplifying outage retries under live traffic.
+            if self.log.wait_for_pending_drain().await > 0 {
+                let err = A2aError::internal(
+                    "the audit log is required and has pending records waiting to drain",
+                );
+                report_failure(&self.log, &*self.metrics, &err);
+                return Err(err);
+            }
             let mut r = record_for(ctx, kind::CALL_STARTED);
             r.method = Some(ctx.method().to_owned());
             r.detail

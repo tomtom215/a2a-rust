@@ -19,13 +19,14 @@
 //! verifier checks the remaining chain against it. The newest record is
 //! never deleted, so the next append always has something to link to.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use a2a_protocol_extensions::audit::{Actor, AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::log::AuditLog;
-use super::store::LegalHold;
+use super::store::{LegalHold, logical_base};
 
 /// Six months, rounded up: the longest six consecutive calendar months
 /// (July–December) are 184 days.
@@ -109,6 +110,28 @@ pub struct PurgeReport {
 }
 
 impl AuditLog {
+    /// Sets the configured minimum retention floor for this audit log
+    /// (`AUD-P2-37`, EU AI Act Art. 19 / 26(6)).
+    ///
+    /// Defaults to [`AuditRetention::six_months()`]. Once explicitly
+    /// configured, [`purge`](Self::purge) never purges records younger than
+    /// this floor even if a caller passes a shorter retention argument, and
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) refuses a
+    /// floor shorter than [`SIX_MONTHS`] unless explicitly opted out.
+    #[must_use]
+    pub const fn with_retention(mut self, retention: AuditRetention) -> Self {
+        self.retention = retention;
+        self.retention_configured = true;
+        self
+    }
+
+    /// The configured minimum retention floor for this audit log (defaults to
+    /// [`AuditRetention::six_months()`]).
+    #[must_use]
+    pub const fn retention(&self) -> AuditRetention {
+        self.retention
+    }
+
     /// Places a legal hold on `chain`: until it is released, [`purge`](Self::purge)
     /// deletes nothing from it, and [`erase_subject`](Self::erase_subject)
     /// refuses.
@@ -122,16 +145,17 @@ impl AuditLog {
     ///
     /// Returns an error when the store fails.
     pub async fn place_hold(&self, chain: &str, reason: &str, by: &str) -> A2aResult<()> {
-        // Under the chain's lock, so an erasure in this process sees the
-        // hold or finishes before it.
-        let _guard = self.lock_chain(chain).await;
-        let mut record = AuditRecord::new(chain, kind::HOLD_PLACED);
+        // Canonicalize replica chains to their logical tenant base chain so a
+        // hold covers every `#replica/*` stream of the tenant.
+        let base = logical_base(chain);
+        let _guard = self.lock_chain(base).await;
+        let mut record = AuditRecord::new(base, kind::HOLD_PLACED);
         record.actor = Some(Actor::new(by, Some("operator".to_owned())));
         record.detail.insert("reason".to_owned(), reason.into());
         self.append_locked(record).await?;
         self.store()
             .place_hold(&LegalHold {
-                chain: chain.to_owned(),
+                chain: base.to_owned(),
                 reason: reason.to_owned(),
                 placed_at: a2a_protocol_types::utc_now_iso8601(),
             })
@@ -147,20 +171,25 @@ impl AuditLog {
     ///
     /// Returns an error when the store fails.
     pub async fn release_hold(&self, chain: &str, by: &str) -> A2aResult<bool> {
-        let _guard = self.lock_chain(chain).await;
-        if !self
-            .store()
-            .holds()
-            .await?
-            .iter()
-            .any(|hold| hold.chain == chain)
-        {
+        let base = logical_base(chain);
+        let _guard = self.lock_chain(base).await;
+        let holds = self.store().holds().await?;
+        let held_base = holds.iter().any(|hold| hold.chain == base);
+        let held_exact = chain != base && holds.iter().any(|hold| hold.chain == chain);
+        if !held_base && !held_exact {
             return Ok(false);
         }
-        let mut record = AuditRecord::new(chain, kind::HOLD_RELEASED);
+        let mut record = AuditRecord::new(base, kind::HOLD_RELEASED);
         record.actor = Some(Actor::new(by, Some("operator".to_owned())));
         self.append_locked(record).await?;
-        self.store().release_hold(chain).await
+        let mut released = false;
+        if held_base {
+            released |= self.store().release_hold(base).await?;
+        }
+        if held_exact {
+            released |= self.store().release_hold(chain).await?;
+        }
+        Ok(released)
     }
 
     /// Records, in `chain`, that `by` removed data from the task or
@@ -238,18 +267,21 @@ impl AuditLog {
                 "purging an audit chain needs a checkpoint signer: an unsigned anchor cannot be verified",
             ));
         }
-        #[allow(clippy::cast_possible_truncation)]
-        let cutoff = now_ms.saturating_sub(retention.keep_for.as_millis() as i64);
+        let effective_keep = if self.retention_configured {
+            retention.keep_for.max(self.retention.keep_for)
+        } else {
+            retention.keep_for
+        };
+        let keep_ms = i64::try_from(effective_keep.as_millis()).unwrap_or(i64::MAX);
+        let cutoff = now_ms.saturating_sub(keep_ms);
         let mut report = PurgeReport::default();
+        let mut unheld_bases: BTreeSet<String> = BTreeSet::new();
         for chain in self.store().chains().await? {
-            // Each chain under its own lock, with the holds read afresh under
-            // it, and the deletion itself refused by the store if a hold has
-            // been placed since (`delete_through_unless_held`). Reading the
-            // holds once at the start and deleting some time later let a hold
-            // that completed in between stop nothing (adversarial review A1,
-            // 2026-11-12). The lock covers this log; the store's atomic check
-            // covers another replica's.
-            let _guard = self.lock_chain(&chain).await;
+            // Lock the logical base chain so `place_hold(base)` and `purge()`
+            // on any `#replica/*` shard serialize in-process, while the store's
+            // atomic check (`chain IN (shard, base)`) serializes across replicas.
+            let base = logical_base(&chain).to_owned();
+            let _guard = self.lock_chain(&base).await;
             if self.is_held(&chain).await? {
                 report.held.push(chain);
                 continue;
@@ -264,22 +296,33 @@ impl AuditLog {
                 };
                 report.purged.push((chain.clone(), deleted, seq));
             }
-            #[cfg(feature = "encryption")]
-            if self.privacy.is_some() {
-                report.keys_deleted += self.drop_unreferenced_keys_locked(&chain).await?;
+            unheld_bases.insert(base);
+        }
+        #[cfg(feature = "encryption")]
+        if self.privacy.is_some() {
+            for base in unheld_bases {
+                let _guard = self.lock_chain(&base).await;
+                if self.is_held(&base).await? {
+                    continue;
+                }
+                report.keys_deleted += self.drop_unreferenced_keys_locked(&base).await?;
             }
         }
+        #[cfg(not(feature = "encryption"))]
+        let _ = unheld_bases;
         Ok(report)
     }
 
-    /// Whether a legal hold is placed on `chain`, read from the store now.
-    async fn is_held(&self, chain: &str) -> A2aResult<bool> {
+    /// Whether a legal hold is placed on `chain` or its logical base chain,
+    /// read from the store now.
+    pub(super) async fn is_held(&self, chain: &str) -> A2aResult<bool> {
+        let base = logical_base(chain);
         Ok(self
             .store()
             .holds()
             .await?
             .iter()
-            .any(|hold| hold.chain == chain))
+            .any(|hold| hold.chain == chain || hold.chain == base))
     }
 
     /// The record `purge` anchors at and deletes through for `chain`: the last

@@ -10,7 +10,8 @@ use a2a_protocol_types::error::A2aResult;
 
 use super::{Sealing, TenantAwareSqlitePushConfigStore, to_a2a_error};
 use crate::store::caller_keys::{
-    CallerErasure, CallerKeyMigration, is_callers_partition, moved_partition,
+    CallerErasure, CallerKeyMigration, ExportedPushConfig, is_callers_partition, moved_partition,
+    partition_tenant,
 };
 
 impl TenantAwareSqlitePushConfigStore {
@@ -84,16 +85,18 @@ impl TenantAwareSqlitePushConfigStore {
 
 impl TenantAwareSqlitePushConfigStore {
     /// Removes every config of `caller`, in every tenant, in one
-    /// transaction; see
+    /// transaction with `PRAGMA secure_delete = ON` and post-commit
+    /// `PRAGMA wal_checkpoint(TRUNCATE)` (`AUD-P0-06`, GDPR Art. 17); see
     /// [`CallerErasure`].
     ///
     /// # Errors
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> A2aResult<CallerErasure> {
-        // IMMEDIATE: this reads and then writes; deferred, its upgrade to a
-        // write fails at once beside another writer (`SQLITE_BUSY`).
-        let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+        let mut conn = crate::sqlite_pool::acquire_secure_delete(&self.pool)
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+        let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let partitions: Vec<(String,)> =
@@ -115,6 +118,47 @@ impl TenantAwareSqlitePushConfigStore {
             done.partitions += 1;
         }
         tx.commit().await.map_err(|e| to_a2a_error(&e))?;
+        crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
         Ok(done)
+    }
+
+    /// Exports every push config stored in `caller`'s isolated partitions
+    /// across all tenants (GDPR Art. 15 / 20; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// A database or decryption error.
+    pub async fn export_caller(&self, caller: &str) -> A2aResult<Vec<ExportedPushConfig>> {
+        if caller.is_empty() {
+            return Ok(Vec::new());
+        }
+        let partitions: Vec<(String,)> = sqlx::query_as(
+            "SELECT DISTINCT tenant_id FROM tenant_push_configs ORDER BY tenant_id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
+        let mut out = Vec::new();
+        for (partition,) in partitions {
+            let Some(tenant) = partition_tenant(&partition, caller) else {
+                continue;
+            };
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT task_id, id, data FROM tenant_push_configs
+                 WHERE tenant_id = ?1 ORDER BY task_id ASC, id ASC",
+            )
+            .bind(&partition)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+            for (task_id, id, data) in rows {
+                let config = self
+                    .sealing
+                    .decode_text(&data, &Sealing::context(&partition, &task_id, &id))
+                    .await?;
+                out.push(ExportedPushConfig::new(tenant.to_owned(), config));
+            }
+        }
+        Ok(out)
     }
 }

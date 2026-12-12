@@ -397,6 +397,7 @@ mod tests {
         let h = RequestHandlerBuilder::new(Idle)
             .without_agent_card()
             .with_profile(Profile::Auditable(log(true, true)))
+            .allow_ephemeral_audit_store()
             .with_interceptor(authenticated())
             .share_tasks_across_callers()
             .build()
@@ -427,6 +428,7 @@ mod tests {
         let undecided = RequestHandlerBuilder::new(Idle)
             .without_agent_card()
             .with_interceptor(authenticated())
+            .allow_ephemeral_audit_store()
             .with_profile(Profile::Auditable(log(true, true)));
         let why = refusal(undecided);
         assert!(why.contains("share_tasks_across_callers()"), "{why}");
@@ -451,6 +453,7 @@ mod tests {
             .without_agent_card()
             .with_profile(Profile::Production)
             .with_profile(Profile::Auditable(log(true, true)))
+            .allow_ephemeral_audit_store()
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new())
             .share_tasks_across_callers();
@@ -464,6 +467,7 @@ mod tests {
             .without_agent_card()
             .with_approval_gate(gate)
             .with_profile(Profile::Auditable(log(true, true)))
+            .allow_ephemeral_audit_store()
             .with_interceptor(authenticated())
             .share_tasks_across_callers()
             .build()

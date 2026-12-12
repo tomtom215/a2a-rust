@@ -29,6 +29,17 @@ impl InMemoryTaskStore {
         data.idempotency_index.clear();
         rows
     }
+
+    /// Returns a deterministic clone of every task currently stored in this
+    /// partition (for GDPR Art. 15 / 20 data-subject export; `AUD-P0-06`).
+    pub(crate) async fn all_tasks(&self) -> Vec<a2a_protocol_types::task::Task> {
+        let data = self.data.read().await;
+        let mut tasks: Vec<a2a_protocol_types::task::Task> =
+            data.entries.values().map(|e| e.task.clone()).collect();
+        drop(data);
+        tasks.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        tasks
+    }
 }
 
 #[cfg(test)]

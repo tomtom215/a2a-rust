@@ -103,23 +103,65 @@ impl RequestHandlerBuilder {
                  in the clear and cannot be erased one by one",
             );
         }
+        if log.wal_is_encrypted() == Some(false) {
+            return refuse(
+                "found an unencrypted disk WAL on the audit log: open it with \
+                 AuditWalSpool::open_encrypted (feature `encryption`) so spooled \
+                 records are never written to disk in the clear",
+            );
+        }
+        if log.wal_fails_on_corruption() == Some(false) {
+            return refuse(
+                "found a disk WAL on the audit log with fail_on_corruption disabled: \
+                 configure AuditWalConfig::with_fail_on_corruption(true) so corrupt or \
+                 tampered WAL lines are never silently overwritten on boot",
+            );
+        }
         Ok(())
     }
 
-    /// Task content sealed by the store, or declared encrypted at rest.
+    /// Task, push-config and push-outbox content sealed by the store, or
+    /// declared encrypted at rest (`AUD-P2-05`).
     fn check_regulated_storage(&self) -> ServerResult<()> {
+        if self.declared(ExternalControl::EncryptionAtRest) {
+            return Ok(());
+        }
         let sealed = self
             .task_store
             .as_ref()
             .is_some_and(|store| store.seals_content());
-        if sealed || self.declared(ExternalControl::EncryptionAtRest) {
-            return Ok(());
+        if !sealed {
+            return refuse(
+                "needs task content sealed at rest: a task store that seals it \
+                 (EncryptedTaskStore, feature `encryption`), or a declaration that the storage \
+                 is encrypted (declare_external_control(ExternalControl::EncryptionAtRest, \"…\"))",
+            );
         }
-        refuse(
-            "needs task content sealed at rest: a task store that seals it \
-             (EncryptedTaskStore, feature `encryption`), or a declaration that the storage \
-             is encrypted (declare_external_control(ExternalControl::EncryptionAtRest, \"…\"))",
-        )
+        if let Some(store) = &self.push_config_store {
+            if !store.seals_content() {
+                return refuse(
+                    "found a push-config store that does not seal webhook credentials at rest: \
+                     configure with_cipher (PushConfigCipher), or declare \
+                     ExternalControl::EncryptionAtRest",
+                );
+            }
+        } else if self.card_pushes() {
+            return refuse(
+                "the card declares push notifications without a sealed push-config store: \
+                 wire SqlitePushConfigStore/PostgresPushConfigStore with_cipher, or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        if let Some(outbox) = &self.push_outbox
+            && !outbox.seals_content()
+        {
+            return refuse(
+                "found a push outbox that does not seal event payloads at rest: \
+                 configure with_cipher (PushConfigCipher), or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        Ok(())
     }
 
     /// What the handler itself fetches or sends to: file URLs and webhooks.

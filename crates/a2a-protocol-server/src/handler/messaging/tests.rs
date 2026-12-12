@@ -180,6 +180,7 @@ async fn seed_cancelled_tokens(handler: &RequestHandler, n: usize) -> Vec<TaskId
                 token,
                 created_at: Instant::now(),
                 tenant: String::new(),
+                caller: None,
                 lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
             },
         );
@@ -1974,6 +1975,7 @@ async fn a_live_token_alone_refuses_a_resend() {
             token: tokio_util::sync::CancellationToken::new(),
             created_at: Instant::now(),
             tenant: String::new(),
+            caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
@@ -2016,6 +2018,7 @@ async fn a_cancelled_token_alone_does_not_refuse_a_resend() {
             token,
             created_at: Instant::now(),
             tenant: String::new(),
+            caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
@@ -2113,6 +2116,7 @@ async fn seed_aged_token(handler: &RequestHandler, id: &str) -> TaskId {
                 .checked_sub(std::time::Duration::from_secs(2))
                 .expect("two seconds ago is representable on any booted host"),
             tenant: String::new(),
+            caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
         },
     );
@@ -2187,6 +2191,7 @@ fn second_send_blocked_iff_token_live() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: Instant::now(),
         tenant: String::new(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
@@ -2201,6 +2206,7 @@ fn second_send_blocked_iff_token_live() {
         token,
         created_at: Instant::now(),
         tenant: String::new(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
@@ -2252,6 +2258,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     assert!(
@@ -2265,6 +2272,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     cancelled.token.cancel();
@@ -2281,6 +2289,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
         tenant: String::new(),
+        caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
     };
     let later = now

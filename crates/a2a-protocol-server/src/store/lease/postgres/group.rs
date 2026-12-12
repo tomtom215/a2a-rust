@@ -169,4 +169,41 @@ impl PostgresLeaseStore {
             )
             .collect())
     }
+
+    pub(super) async fn erase_caller_impl(&self, caller: &str) -> A2aResult<u64> {
+        if caller.is_empty() {
+            return Ok(0);
+        }
+        let mut tx =
+            crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || self.pool.begin())
+                .await
+                .map_err(|e| failed("erase_caller", &e))?;
+        let tenants: Vec<(String,)> = sqlx::query_as(
+            "SELECT tenant FROM a2a_leases WHERE strpos(tenant, chr(31)) > 0
+             UNION SELECT tenant FROM a2a_lease_groups WHERE strpos(tenant, chr(31)) > 0",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| failed("erase_caller", &e))?;
+        let mut removed = 0u64;
+        for (tenant,) in tenants {
+            if !crate::store::caller_keys::is_callers_partition(&tenant, caller) {
+                continue;
+            }
+            removed += sqlx::query("DELETE FROM a2a_leases WHERE tenant = $1")
+                .bind(&tenant)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?
+                .rows_affected();
+            removed += sqlx::query("DELETE FROM a2a_lease_groups WHERE tenant = $1")
+                .bind(&tenant)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?
+                .rows_affected();
+        }
+        tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
+        Ok(removed)
+    }
 }

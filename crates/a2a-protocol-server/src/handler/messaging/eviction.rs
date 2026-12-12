@@ -34,6 +34,7 @@ impl RequestHandler {
         task_id: &TaskId,
         token: CancellationToken,
         lineage: a2a_protocol_extensions::lineage::Lineage,
+        caller: Option<String>,
         inbox: Option<Arc<crate::steering::Inbox>>,
     ) -> Arc<ExecutorTurn> {
         // Phase 1.
@@ -56,6 +57,7 @@ impl RequestHandler {
                 created_at: Instant::now(),
                 turn: Arc::clone(&turn),
                 tenant: crate::store::tenant::TenantContext::current(),
+                caller: caller.or_else(crate::store::tenant::TenantContext::caller),
                 lineage,
             },
         );

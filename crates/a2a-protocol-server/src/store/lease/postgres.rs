@@ -486,4 +486,8 @@ impl LeaseStore for PostgresLeaseStore {
     ) -> Fut<'a, Vec<super::LeaseInfo>> {
         Box::pin(async move { self.list_leases_impl(tenant, limit).await })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(self.erase_caller_impl(caller))
+    }
 }

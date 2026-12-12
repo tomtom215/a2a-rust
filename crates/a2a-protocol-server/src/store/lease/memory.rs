@@ -436,4 +436,24 @@ impl LeaseStore for InMemoryLeaseStore {
         out.truncate(limit);
         Box::pin(async move { Ok(out) })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        let removed = {
+            let mut state = self.state();
+            let leases_before = state.leases.len();
+            state
+                .leases
+                .retain(|(t, _), _| !crate::store::caller_keys::is_callers_partition(t, caller));
+            let groups_before = state.groups.len();
+            state
+                .groups
+                .retain(|(t, _), _| !crate::store::caller_keys::is_callers_partition(t, caller));
+            let gone = leases_before
+                .saturating_sub(state.leases.len())
+                .saturating_add(groups_before.saturating_sub(state.groups.len()));
+            drop(state);
+            u64::try_from(gone).unwrap_or(u64::MAX)
+        };
+        Box::pin(async move { Ok(removed) })
+    }
 }

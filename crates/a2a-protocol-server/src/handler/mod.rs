@@ -266,6 +266,9 @@ pub(crate) struct CancellationEntry {
     /// The tenant the task belongs to (`""` without one), so a
     /// [`halt`](RequestHandler::halt) of one tenant finds its tasks.
     pub(crate) tenant: String,
+    /// The authenticated caller identity, if any, so a [`HaltScope::Caller`]
+    /// stops running turns of that caller across every tenant.
+    pub(crate) caller: Option<String>,
     /// The turn's lineage (ADR 0034), so a halt of one job finds its tasks.
     pub(crate) lineage: a2a_protocol_extensions::lineage::Lineage,
 }

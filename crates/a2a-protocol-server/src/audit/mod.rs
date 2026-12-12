@@ -87,6 +87,12 @@ mod actors_tests;
 #[cfg(test)]
 mod append_next_tests;
 #[cfg(test)]
+mod batch_b_edge_tests;
+#[cfg(test)]
+mod batch_b_tests;
+#[cfg(test)]
+mod batch_b_wal_tests;
+#[cfg(test)]
 mod chain_lock_tests;
 #[cfg(test)]
 mod executor_detail_tests;
@@ -97,7 +103,7 @@ pub(crate) mod tests;
 
 pub use a2a_protocol_extensions::audit as record;
 pub use log::AuditLog;
-pub use outcomes::UnresolvedCall;
+pub use outcomes::{DeadLetterOutcome, UnresolvedCall};
 #[cfg(feature = "encryption")]
 pub use privacy::{
     AuditPrivacy, Erasure, HMAC_KEY_LEN, KEYED_DIGEST_PREFIX, Revealed, SEALED_PREFIX,
@@ -264,6 +270,11 @@ pub(crate) async fn record_halt(
             "root"
         }
         crate::store::halt::HaltScope::Tenant(_) => "tenant",
+        crate::store::halt::HaltScope::Caller(caller) => {
+            r.detail
+                .insert("haltedCaller".to_owned(), caller.as_str().into());
+            "caller"
+        }
     };
     r.detail.insert("scope".to_owned(), kind.into());
     if let Some(reason) = reason {

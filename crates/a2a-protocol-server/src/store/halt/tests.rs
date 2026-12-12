@@ -353,12 +353,18 @@ fn scope_keys_round_trip_and_do_not_collide() {
         HaltScope::root("a", "b:c"),
         HaltScope::root("t\u{fc}", "ctx:42 \u{fc}"),
         HaltScope::root("acme", ""),
+        HaltScope::caller("bearer:alice"),
+        HaltScope::caller("jwt:https://idp.example:sub-1"),
     ] {
         assert_eq!(scope_from_key(&scope_key(&scope)), Some(scope));
     }
     assert_ne!(
         scope_key(&HaltScope::All),
         scope_key(&HaltScope::Tenant("all".into()))
+    );
+    assert_eq!(
+        scope_key(&HaltScope::caller("bearer:alice")),
+        "caller:bearer:alice"
     );
     assert_eq!(scope_key(&HaltScope::root("a:b", "c")), "root:3:a:bc");
     assert_eq!(scope_key(&HaltScope::root("a", "b:c")), "root:1:ab:c");

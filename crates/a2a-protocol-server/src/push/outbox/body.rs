@@ -66,6 +66,11 @@ impl std::fmt::Display for DecodeError {
 }
 
 impl Body {
+    /// Whether bodies are sealed at rest with a [`PushConfigCipher`].
+    pub const fn is_sealed(&self) -> bool {
+        self.cipher.is_some()
+    }
+
     /// Seals every body from now on with `cipher`.
     pub fn with_cipher(cipher: Arc<dyn PushConfigCipher>) -> Self {
         Self {

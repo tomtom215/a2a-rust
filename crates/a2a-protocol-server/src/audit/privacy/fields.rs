@@ -28,7 +28,9 @@ use super::refused;
 /// - `erasedCaller`: whose task data an erasure removed.
 /// - `reviewFor`: the requester an approver answered for, through a review
 ///   grant.
-pub(super) const PERSON_FIELDS: [&str; 3] = ["requestedBy", "erasedCaller", "reviewFor"];
+/// - `haltedCaller`: the caller stopped by a `HaltScope::Caller` halt.
+pub(super) const PERSON_FIELDS: [&str; 4] =
+    ["requestedBy", "erasedCaller", "reviewFor", "haltedCaller"];
 
 /// The detail fields whose value is a list of people, each element sealed
 /// under its own person's key in the context `<field>/<index>`.

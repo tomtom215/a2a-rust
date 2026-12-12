@@ -101,6 +101,11 @@ impl Sealing {
         self
     }
 
+    /// Whether a cipher is configured to seal configs at rest.
+    pub(crate) const fn is_sealed(&self) -> bool {
+        self.cipher.is_some()
+    }
+
     /// Also reads configs stored unsealed.
     pub(crate) const fn accepting_unsealed(mut self) -> Self {
         self.accept_unsealed = true;

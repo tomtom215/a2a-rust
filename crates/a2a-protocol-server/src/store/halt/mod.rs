@@ -285,11 +285,11 @@ impl HaltStore for InMemoryHaltStore {
     }
 }
 
-/// A scope as the SQL stores key it: `all`; `tenant:` and the tenant; or
-/// `root:`, the tenant's length in bytes in decimal, `:`, the tenant and the
-/// root (ADR 0034, amendment 7).
+/// A scope as the SQL stores key it: `all`; `tenant:` and the tenant;
+/// `caller:` and the caller; or `root:`, the tenant's length in bytes in
+/// decimal, `:`, the tenant and the root (ADR 0034, amendment 7; `AUD-P2-37`).
 ///
-/// The three prefixes differ, so no key of one kind is a key of another, and
+/// The four prefixes differ, so no key of one kind is a key of another, and
 /// the length says where the tenant ends, so two `(tenant, root)` pairs never
 /// share a key whatever `:` either holds.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -298,6 +298,7 @@ fn scope_key(scope: &HaltScope) -> String {
         HaltScope::All => "all".to_owned(),
         HaltScope::Tenant(t) => format!("tenant:{t}"),
         HaltScope::Root { tenant, root } => format!("root:{}:{tenant}{root}", tenant.len()),
+        HaltScope::Caller(c) => format!("caller:{c}"),
     }
 }
 
@@ -309,6 +310,9 @@ fn scope_from_key(key: &str) -> Option<HaltScope> {
     }
     if let Some(t) = key.strip_prefix("tenant:") {
         return Some(HaltScope::Tenant(t.to_owned()));
+    }
+    if let Some(c) = key.strip_prefix("caller:") {
+        return Some(HaltScope::Caller(c.to_owned()));
     }
     let (digits, rest) = key.strip_prefix("root:")?.split_once(':')?;
     let len: usize = digits.parse().ok()?;

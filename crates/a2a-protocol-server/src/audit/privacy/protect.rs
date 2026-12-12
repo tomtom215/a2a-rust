@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 
 use super::fields::{TEXT_FIELDS, people_in};
 use super::{AuditPrivacy, KEYED_DIGEST_PREFIX, refused};
-use crate::audit::store::AuditStore;
+use crate::audit::store::{AuditStore, logical_base};
 
 /// The keys of the people one record names, each as `(sid, key)`, found or
 /// made by [`AuditPrivacy::resolve`] before the record is sealed.
@@ -52,7 +52,10 @@ impl AuditPrivacy {
         store: &dyn AuditStore,
         record: &AuditRecord,
     ) -> A2aResult<Resolved> {
-        let chain = record.chain.as_str();
+        // Store and resolve subject keys on the logical tenant base chain so
+        // one key covers all `#replica/*` streams (while AEAD value_context
+        // in `protect` remains bound to the physical `record.chain`).
+        let chain = logical_base(&record.chain);
         let mut people: Vec<String> = Vec::new();
         let owner = record.actor.as_ref().map_or("", |a| a.subject.as_str());
         if record.actor.is_some() {

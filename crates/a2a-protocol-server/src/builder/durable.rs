@@ -167,11 +167,11 @@ fn missing(store: &str, call: &str, effect: &str) -> ServerError {
 }
 
 impl RequestHandlerBuilder {
-    fn has_profile(&self, kind: ProfileKind) -> bool {
+    pub(super) fn has_profile(&self, kind: ProfileKind) -> bool {
         self.profiles.contains(&kind)
     }
 
-    fn card_pushes(&self) -> bool {
+    pub(super) fn card_pushes(&self) -> bool {
         matches!(
             &self.agent_card,
             CardSetting::Card(card) if card.capabilities.push_notifications == Some(true)
@@ -360,13 +360,30 @@ impl RequestHandlerBuilder {
             "the task and push-config stores need not partition by tenant",
             "callers in one tenant reach each other's tasks",
         ];
-        HATCHES
+        #[cfg_attr(not(feature = "audit"), allow(unused_mut))]
+        let mut out: Vec<(&'static str, &'static str)> = HATCHES
             .iter()
             .zip(given)
             .zip(gives_up)
             .filter(|((_, given), _)| *given)
             .map(|(((call, _), _), lost)| (*call, lost))
-            .collect()
+            .collect();
+        #[cfg(feature = "audit")]
+        if self.has_profile(ProfileKind::Auditable) {
+            if self.allow_ephemeral_audit_store {
+                out.push((
+                    "allow_ephemeral_audit_store()",
+                    "the audit store is not required to outlive this process",
+                ));
+            }
+            if self.allow_short_audit_retention {
+                out.push((
+                    "allow_short_audit_retention()",
+                    "audit retention may be shorter than the EU AI Act six-month floor",
+                ));
+            }
+        }
+        out
     }
 
     /// The report of what this builder's profiles guarantee, with the escape

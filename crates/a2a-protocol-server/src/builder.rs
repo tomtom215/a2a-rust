@@ -207,6 +207,10 @@ pub struct RequestHandlerBuilder {
     steering: Option<crate::steering::SteeringConfig>,
     #[cfg(feature = "audit")]
     audit: Option<Arc<crate::audit::AuditLog>>,
+    #[cfg(feature = "audit")]
+    allow_ephemeral_audit_store: bool,
+    #[cfg(feature = "audit")]
+    allow_short_audit_retention: bool,
     /// The profiles applied; `build()` checks what each needs.
     profiles: Vec<crate::profile::ProfileKind>,
     /// What the deployment declared about controls outside this process.
@@ -292,6 +296,10 @@ impl RequestHandlerBuilder {
             steering: None,
             #[cfg(feature = "audit")]
             audit: None,
+            #[cfg(feature = "audit")]
+            allow_ephemeral_audit_store: false,
+            #[cfg(feature = "audit")]
+            allow_short_audit_retention: false,
             profiles: Vec::new(),
             external_controls: Vec::new(),
         }
@@ -439,6 +447,9 @@ impl RequestHandlerBuilder {
     #[cfg(feature = "audit")]
     #[must_use]
     pub fn with_audit(mut self, log: Arc<crate::audit::AuditLog>) -> Self {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            log.ensure_retrying_if_pending();
+        }
         self.audit = Some(log);
         self
     }
@@ -592,6 +603,27 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub const fn allow_process_local_stores(mut self) -> Self {
         self.allow_process_local_stores = true;
+        self
+    }
+
+    /// Permits an ephemeral / in-memory [`AuditStore`](crate::audit::AuditStore)
+    /// under [`Profile::Auditable`](crate::profile::Profile::Auditable) (for
+    /// tests or local demos; `AUD-P2-37`).
+    #[cfg(feature = "audit")]
+    #[must_use]
+    pub const fn allow_ephemeral_audit_store(mut self) -> Self {
+        self.allow_ephemeral_audit_store = true;
+        self
+    }
+
+    /// Permits an [`AuditLog`](crate::audit::AuditLog) retention floor shorter
+    /// than six months ([`SIX_MONTHS`](crate::audit::SIX_MONTHS)) under
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) (for tests
+    /// or non-high-risk deployments; `AUD-P2-37`).
+    #[cfg(feature = "audit")]
+    #[must_use]
+    pub const fn allow_short_audit_retention(mut self) -> Self {
+        self.allow_short_audit_retention = true;
         self
     }
 
@@ -1855,6 +1887,28 @@ impl RequestHandlerBuilder {
                  otherwise the records name no caller",
             );
         }
+        let ephemeral_ok = self.allow_ephemeral_audit_store
+            || self.allow_process_local_stores
+            || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
+        if !ephemeral_ok && !log.store().durability().is_persistent() {
+            return refuse(
+                "the auditable profile needs a persistent audit store \
+                 (SqliteAuditStore over a file or PostgresAuditStore, whose \
+                 durability() is Durability::Persistent): otherwise a restart \
+                 destroys the EU AI Act Art. 12/19 audit log. Call \
+                 allow_ephemeral_audit_store() in tests",
+            );
+        }
+        let short_ok = self.allow_short_audit_retention
+            || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
+        if !short_ok && log.retention().keep_for < crate::audit::SIX_MONTHS {
+            return refuse(
+                "the auditable profile requires an audit retention floor of at \
+                 least six months (184 days, EU AI Act Art. 19/26(6)): keep \
+                 AuditRetention::six_months() or call allow_short_audit_retention() \
+                 when a shorter floor is intended",
+            );
+        }
         Ok(())
     }
 }
@@ -1872,64 +1926,55 @@ impl RequestHandlerBuilder {
 
 impl std::fmt::Debug for RequestHandlerBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self;
         let mut d = f.debug_struct("RequestHandlerBuilder");
         d.field("executor", &"<dyn AgentExecutor>")
-            .field("task_store", &self.task_store.is_some())
-            .field("task_store_config", &self.task_store_config)
-            .field("push_config_store", &self.push_config_store.is_some())
-            .field("push_sender", &self.push_sender.is_some())
-            .field("push_outbox", &self.push_outbox.is_some())
-            .field("interceptors", &self.interceptors)
-            .field("agent_card", &self.card_setting())
-            .field("extended_agent_card", &self.extended_agent_card.is_some())
-            .field(
-                "extended_card_provider",
-                &self.extended_card_provider.is_some(),
-            )
-            .field("executor_timeout", &self.executor_timeout)
-            .field("event_queue_capacity", &self.event_queue_capacity)
-            .field("max_event_size", &self.max_event_size)
-            .field("max_concurrent_streams", &self.max_concurrent_streams)
+            .field("task_store", &s.task_store.is_some())
+            .field("task_store_config", &s.task_store_config)
+            .field("push_config_store", &s.push_config_store.is_some())
+            .field("push_sender", &s.push_sender.is_some())
+            .field("push_outbox", &s.push_outbox.is_some())
+            .field("interceptors", &s.interceptors)
+            .field("agent_card", &s.card_setting())
+            .field("extended_card", &s.extended_agent_card.is_some())
+            .field("card_provider", &s.extended_card_provider.is_some())
+            .field("executor_timeout", &s.executor_timeout)
+            .field("queue_capacity", &s.event_queue_capacity)
+            .field("max_event_size", &s.max_event_size)
+            .field("max_streams", &s.max_concurrent_streams)
             .field("metrics", &"<dyn Metrics>")
-            .field("handler_limits", &self.handler_limits)
-            .field("tenant_resolver", &self.tenant_resolver.is_some())
-            .field("tenant_config", &self.tenant_config)
-            .field("require_resolved_tenant", &self.require_resolved_tenant)
-            .field(
-                "tenant_resolver_authorized",
-                &self.tenant_resolver_authorized,
-            )
-            .field("tenant_isolation", &self.tenant_isolation)
-            .field("caller_isolation", &self.caller_isolation)
-            .field("inbound_trace_policy", &self.inbound_trace_policy)
-            .field("span_settings", &self.span_settings)
-            .field("outbound", &self.outbound)
-            .field("inbound", &self.inbound)
-            .field("auth_waivers", &self.auth_waivers)
-            .field(
-                "allow_undeclared_input_modes",
-                &self.allow_undeclared_input_modes,
-            )
-            .field("refuse_private_file_urls", &self.refuse_private_file_urls)
-            .field("approval_gate", &self.approval_gate)
-            .field("admission", &self.admission)
-            .field("load_reporting", &self.load_reporting)
-            .field("halt_store", &self.halt_store.is_some())
-            .field("halt_poll_interval", &self.halt_poll_interval)
-            .field("lease_store", &self.lease_store.is_some())
-            .field("max_lease_ttl", &self.max_lease_ttl)
-            .field("turn_claims", &self.turn_claims)
-            .field("turn_claim_ttl", &self.turn_claim_ttl)
-            .field("turn_claim_renewal", &self.turn_claim_renewal)
-            .field("replica_name", &self.replica_name)
-            .field("steering", &self.steering)
-            .field("propagation", &(&self.baggage, &self.propagators));
-        let local = self.allow_process_local_stores;
-        d.field("allow_process_local_stores", &local);
-        d.field("profiles", &self.profiles);
-        d.field("external_controls", &self.external_controls);
+            .field("handler_limits", &s.handler_limits)
+            .field("tenant_resolver", &s.tenant_resolver.is_some())
+            .field("tenant_config", &s.tenant_config)
+            .field("require_tenant", &s.require_resolved_tenant)
+            .field("resolver_auth", &s.tenant_resolver_authorized)
+            .field("tenant_isolation", &s.tenant_isolation)
+            .field("caller_isolation", &s.caller_isolation)
+            .field("inbound_trace", &s.inbound_trace_policy)
+            .field("span_settings", &s.span_settings)
+            .field("outbound", &s.outbound)
+            .field("inbound", &s.inbound)
+            .field("auth_waivers", &s.auth_waivers)
+            .field("undeclared_modes", &s.allow_undeclared_input_modes)
+            .field("refuse_private", &s.refuse_private_file_urls)
+            .field("approval_gate", &s.approval_gate)
+            .field("admission", &(&s.admission, s.load_reporting))
+            .field("halt_store", &s.halt_store.is_some())
+            .field("halt_poll", &s.halt_poll_interval)
+            .field("lease_store", &s.lease_store.is_some())
+            .field("max_lease_ttl", &s.max_lease_ttl)
+            .field("turn_claims", &s.turn_claims)
+            .field("claim_ttl", &s.turn_claim_ttl)
+            .field("claim_renewal", &s.turn_claim_renewal)
+            .field("replica_name", &s.replica_name)
+            .field("steering", &s.steering)
+            .field("propagation", &(&s.baggage, &s.propagators))
+            .field("local_stores", &s.allow_process_local_stores)
+            .field("profiles", &(&s.profiles, &s.external_controls));
         #[cfg(feature = "audit")]
-        d.field("audit", &self.audit.is_some());
+        d.field("audit", &s.audit.is_some())
+            .field("ephemeral_audit", &s.allow_ephemeral_audit_store)
+            .field("short_retention", &s.allow_short_audit_retention);
         d.finish()
     }
 }

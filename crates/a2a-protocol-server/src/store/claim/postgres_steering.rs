@@ -225,6 +225,70 @@ pub(super) async fn sweep(pool: &PgPool, metrics: &dyn crate::metrics::Metrics) 
     Ok(done.rows_affected())
 }
 
+/// Permanently removes every claim and queued steering message in `caller`'s
+/// isolated partitions (`AUD-P0-06`, GDPR Art. 17).
+pub(super) async fn erase_caller(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+    caller: &str,
+) -> A2aResult<u64> {
+    if caller.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = crate::store::pg_retry::retry(metrics, || pool.begin())
+        .await
+        .map_err(|e| failed("erase_caller", &e))?;
+    let has_steering: bool = sqlx::query_scalar(
+        "SELECT to_regclass(format('%I.%I', current_schema(), 'a2a_task_steering')) IS NOT NULL",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| failed("erase_caller", &e))?;
+    let scopes: Vec<(String,)> = sqlx::query_as(
+        "SELECT DISTINCT scope FROM a2a_task_claims WHERE strpos(scope, chr(31)) > 0",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| failed("erase_caller", &e))?;
+    let mut removed = 0u64;
+    for (scope,) in scopes {
+        if !crate::store::caller_keys::is_callers_partition(&scope, caller) {
+            continue;
+        }
+        if has_steering {
+            removed += sqlx::query(
+                "DELETE FROM a2a_task_steering
+                 WHERE token IN (SELECT token FROM a2a_task_claims WHERE scope = $1)",
+            )
+            .bind(&scope)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
+        }
+        removed += sqlx::query("DELETE FROM a2a_task_claims WHERE scope = $1")
+            .bind(&scope)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
+    }
+    if has_steering {
+        // Also sweep orphaned steering rows whose claims expired/released
+        // before erasure so caller PII cannot linger in `a2a_task_steering`.
+        removed += sqlx::query(
+            "DELETE FROM a2a_task_steering s
+             WHERE NOT EXISTS (SELECT 1 FROM a2a_task_claims c WHERE c.token = s.token)",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| failed("erase_caller", &e))?
+        .rows_affected();
+    }
+    tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
+    Ok(removed)
+}
+
 /// The listener's task, aborted when the last store clone is dropped.
 #[derive(Debug)]
 pub(super) struct Listener(tokio::task::JoinHandle<()>);

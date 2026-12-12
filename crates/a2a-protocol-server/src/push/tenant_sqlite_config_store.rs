@@ -126,6 +126,10 @@ impl PushConfigStore for TenantAwareSqlitePushConfigStore {
         true
     }
 
+    fn seals_content(&self) -> bool {
+        self.sealing.is_sealed()
+    }
+
     fn set<'a>(
         &'a self,
         mut config: TaskPushNotificationConfig,
@@ -256,6 +260,28 @@ impl PushConfigStore for TenantAwareSqlitePushConfigStore {
                     .map_err(|e| to_a2a_error(&e))?;
             Ok(Some(usize::try_from(total).unwrap_or(usize::MAX)))
         })
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(Self::erase_caller(self, caller))
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedPushConfig>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(Self::export_caller(self, caller))
     }
 }
 

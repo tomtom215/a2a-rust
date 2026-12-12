@@ -132,10 +132,9 @@ impl HaltSync {
         if !newly.is_empty() {
             trace_warn!(scopes = ?newly, "halted by another replica");
             for entry in tokens.read().await.values() {
-                if newly
-                    .iter()
-                    .any(|scope| scope.covers(&entry.tenant, &entry.lineage.root))
-                {
+                if newly.iter().any(|scope| {
+                    scope.covers_turn(&entry.tenant, &entry.lineage.root, entry.caller.as_deref())
+                }) {
                     stop(&entry.turn, &entry.token);
                 }
             }
@@ -233,6 +232,7 @@ mod tests {
                 created_at: std::time::Instant::now(),
                 turn: Arc::clone(&turn),
                 tenant: String::new(),
+                caller: None,
                 lineage: a2a_protocol_extensions::lineage::Lineage::origin("t"),
             },
         )]));

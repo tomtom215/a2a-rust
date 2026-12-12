@@ -302,6 +302,7 @@ async fn only_the_poll_that_first_reads_a_halt_stops_what_it_covers() {
             created_at: std::time::Instant::now(),
             turn: Arc::new(ExecutorTurn::default()),
             tenant: tenant.to_owned(),
+            caller: None,
             lineage: Lineage::origin(root),
         };
         (TaskId::new(id), entry, token)
@@ -371,6 +372,7 @@ async fn running_in_root_lists_the_live_turns_of_one_job_in_id_order() {
                 created_at: std::time::Instant::now(),
                 turn: Arc::new(ExecutorTurn::default()),
                 tenant: tenant.to_owned(),
+                caller: None,
                 lineage,
             },
         );

@@ -419,6 +419,7 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `error` | Server-specific error types |
 | `executor` | Agent executor trait |
 | `executor_helpers` | Ergonomic helpers for implementing `AgentExecutor` |
+| `gdpr` | Unified GDPR Art. 15/17/20 data-subject controller (`CallerDataController`, `CallerErasureReport`, `CallerDataExport`) coordinating caller erasure and portability export across every attached store |
 | `handler` | Core request handler — protocol logic layer |
 | `interceptor` | Server-side interceptor chain |
 | `metrics` | Metrics hooks for observing handler activity |
@@ -467,7 +468,10 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `SendMessageResult` | Result of `RequestHandler::on_send_message`: a synchronous response or a streaming reader |
 | `ShutdownReport` | What a shutdown actually managed to do (live queues it had to destroy, whether executor cleanup completed) |
 | `InFlightReport` | What `RequestHandler::finish_in_flight` / `cancel_in_flight` did: tasks that completed on their own, tasks cancelled, still running at the end of the grace period, whether everything finished |
-| `HaltScope` | What `RequestHandler::halt` applies to: one job (`HaltScope::root(tenant, root)`, ADR 0034), one tenant, or all |
+| `HaltScope` | What `RequestHandler::halt` applies to: one job (`HaltScope::root(tenant, root)`, ADR 0034), one caller (`HaltScope::caller(caller)`), one tenant, or all |
+| `CallerDataController` | Coordinates GDPR Art. 15/17/20 caller erasure (`erase_caller`, `erase_caller_with_audit_shred`) and portability export (`export_caller`) across all attached stores |
+| `CallerErasureReport` | Per-store counts of partitions and rows removed by `CallerDataController::erase_caller` |
+| `CallerDataExport` | Structured, JSON-serializable GDPR Art. 15/20 data-subject export produced by `CallerDataController::export_caller` |
 | `LoadReport` | What `RequestHandler::load` reports: turns running, sends queued at the admission gate, the capacity, `draining`, `halted`; `utilization_permille`, `to_json` (the `/load` body) and `header_value` (ADR 0046) |
 | `LOAD_HEADER` | `endpoint-load-metrics`, the response header carrying the load in ORCA's text form when the handler is built `with_load_reporting()` |
 | `HaltReport` | What a halt did: `stopped`, the ids of the tasks whose token it fired, and `persisted`, whether the halt store took it (`None` without a store) |

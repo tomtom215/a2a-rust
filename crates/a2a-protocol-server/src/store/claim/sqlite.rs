@@ -446,4 +446,8 @@ impl TurnClaimStore for SqliteTurnClaims {
                 .map_err(|e| failed("abandoned", &e))
         })
     }
+
+    fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(steering::erase_caller(&self.pool, caller))
+    }
 }

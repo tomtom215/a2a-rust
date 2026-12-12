@@ -184,6 +184,7 @@ impl TenantAwareSqliteTaskStore {
         // audit register R69), added to a table an earlier version created.
         super::sqlite_store::add_applied_seq(&pool, "tenant_tasks").await?;
         Self::ensure_indexes_and_claims(&pool).await?;
+        Self::ensure_caller_partitions_catalog(&pool).await?;
 
         let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {
@@ -963,6 +964,32 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             #[allow(clippy::cast_sign_loss)]
             Ok(row.0 as u64)
         })
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            Self::erase_caller(self, caller)
+                .await
+                .map_err(|e| to_a2a_error(&e))
+        })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedTask>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(Self::export_caller(self, caller))
     }
 
     fn health<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {

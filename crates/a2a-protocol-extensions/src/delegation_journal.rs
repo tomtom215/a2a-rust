@@ -43,6 +43,26 @@ pub use types::{
     journal_blob_aad,
 };
 
+/// Separator between tenant and caller in caller-isolated partition keys (`\u{1f}`).
+const CALLER_SEPARATOR: char = '\u{1f}';
+
+/// Whether a [`DelegationRecord`] belongs to `caller`: either `owner == caller`
+/// or `owner` / `tenant` is a caller-isolated partition `{tenant}\u{1f}{caller}`
+/// (`AUD-P0-06`).
+#[must_use]
+pub fn record_belongs_to_caller(record: &DelegationRecord, caller: &str) -> bool {
+    if caller.is_empty() {
+        return false;
+    }
+    let partition_match = |s: &str| {
+        s.split_once(CALLER_SEPARATOR)
+            .is_some_and(|(_, c)| c == caller)
+    };
+    record.owner == caller
+        || partition_match(&record.owner)
+        || record.tenant.as_deref().is_some_and(partition_match)
+}
+
 /// A boxed future, as the stores use.
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -259,6 +279,27 @@ pub trait DelegationJournal: Send + Sync + 'static {
             open.truncate(limit);
             Ok(open)
         })
+    }
+
+    /// Permanently deletes all delegation records (open and settled, including
+    /// `params_blob` and `budget_blob`) belonging to `caller` across all
+    /// tenants (GDPR Art. 17; `AUD-P0-06`). Returns the number of rows removed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    fn erase_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, u64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    /// Exports all delegation records belonging to `caller` across all tenants,
+    /// ordered by `(started_at_ms ASC, id ASC)` (GDPR Art. 15 / 20; `AUD-P0-06`).
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    fn export_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, Vec<DelegationRecord>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

@@ -110,7 +110,7 @@ impl RequestHandler {
             let tokens = self.cancellation_tokens.read().await;
             tokens
                 .iter()
-                .filter(|(_, e)| scope.covers(&e.tenant, &e.lineage.root))
+                .filter(|(_, e)| scope.covers_turn(&e.tenant, &e.lineage.root, e.caller.as_deref()))
                 .map(|(id, e)| {
                     stop(&e.turn, &e.token);
                     id.0.clone()
@@ -285,13 +285,40 @@ impl RequestHandler {
         running
     }
 
-    /// Refuses a send of the job `root` in the current tenant scope while it
-    /// is halted, or while a halt store has never been read: a process that
-    /// cannot tell whether it is halted does not start work.
-    pub(crate) async fn refuse_if_halted(&self, root: &str) -> ServerResult<()> {
+    /// Why a send from authenticated `caller` is refused, if it is: a halt of
+    /// [`HaltScope::All`] or [`HaltScope::Caller`].
+    #[must_use]
+    pub fn halt_reason_for_caller(&self, caller: &str) -> Option<String> {
+        let halts = self.halts.read().unwrap_or_else(PoisonError::into_inner);
+        halts
+            .reason_for_caller(caller)
+            .or_else(|| {
+                halts
+                    .holds(&HaltScope::All)
+                    .then(|| halts.reason_for(""))
+                    .flatten()
+            })
+            .map(str::to_owned)
+    }
+
+    /// Refuses a send of the job `root` in the current tenant scope (and
+    /// optional authenticated `caller`) while it is halted, or while a halt
+    /// store has never been read: a process that cannot tell whether it is
+    /// halted does not start work.
+    pub(crate) async fn refuse_if_halted_for(
+        &self,
+        root: &str,
+        caller: Option<&str>,
+    ) -> ServerResult<()> {
         self.sync_halts().await?;
-        self.halt_reason_for_root(&TenantContext::current(), root)
-            .map_or(Ok(()), |reason| Err(ServerError::Halted(reason)))
+        let resolved_caller = caller.map(str::to_owned).or_else(TenantContext::caller);
+        let reason = self
+            .halts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reason_for_turn(&TenantContext::current(), root, resolved_caller.as_deref())
+            .map(str::to_owned);
+        reason.map_or(Ok(()), |reason| Err(ServerError::Halted(reason)))
     }
 
     /// Stops a turn whose token was just registered, if a halt of its
@@ -311,14 +338,28 @@ impl RequestHandler {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn stop_if_halted(
         &self,
         turn: &ExecutorTurn,
         token: &CancellationToken,
         root: &str,
     ) {
+        self.stop_if_halted_for(turn, token, root, TenantContext::caller().as_deref());
+    }
+
+    pub(crate) fn stop_if_halted_for(
+        &self,
+        turn: &ExecutorTurn,
+        token: &CancellationToken,
+        root: &str,
+        caller: Option<&str>,
+    ) {
         if self
-            .halt_reason_for_root(&TenantContext::current(), root)
+            .halts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reason_for_turn(&TenantContext::current(), root, caller)
             .is_some()
         {
             stop(turn, token);
@@ -374,6 +415,7 @@ const fn halt_scope(scope: &HaltScope) -> &'static str {
         HaltScope::All => crate::metrics::control::halt_scope::ALL,
         HaltScope::Tenant(_) => crate::metrics::control::halt_scope::TENANT,
         HaltScope::Root { .. } => crate::metrics::control::halt_scope::ROOT,
+        HaltScope::Caller(_) => crate::metrics::control::halt_scope::CALLER,
     }
 }
 

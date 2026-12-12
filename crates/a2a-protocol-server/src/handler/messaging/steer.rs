@@ -90,7 +90,10 @@ impl RequestHandler {
         // turn: the job's halt, and the job it names being the task's own.
         let (lineage, _) =
             super::super::lineage::of_turn(message, Some(&task), task.context_id.0.as_str())?;
-        if let Err(halted) = self.refuse_if_halted(&lineage.root).await {
+        if let Err(halted) = self
+            .refuse_if_halted_for(&lineage.root, call.caller_identity())
+            .await
+        {
             self.metrics.on_steering(outcome::HALTED);
             return Err(halted);
         }

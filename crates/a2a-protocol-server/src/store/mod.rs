@@ -78,6 +78,7 @@ pub(crate) mod task_messages;
 mod tenant_event_log;
 
 pub use applied::AppliedPosition;
+pub use caller_keys::{CallerErasure, CallerKeyMigration, ExportedPushConfig, ExportedTask};
 pub use capability::Durability;
 pub use claim::{
     ClaimLost, ClaimRelease, ClaimedAbandoned, Handed, HeldClaim, InMemoryTurnClaims,

@@ -105,7 +105,7 @@ pub(crate) fn moved_partition(
 /// partition, before caller isolation or under `share_tasks_across_callers`,
 /// are not attributed to anyone and are not touched; audit records are
 /// erased with `AuditLog::erase_subject`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CallerErasure {
     /// Caller partitions removed, one per tenant the caller had records in.
@@ -115,13 +115,69 @@ pub struct CallerErasure {
     pub rows: u64,
 }
 
+/// One task exported for a data-subject access / portability request
+/// (GDPR Art. 15 / 20; `AUD-P0-06`), paired with its logical tenant name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct ExportedTask {
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// The exported task record.
+    pub task: a2a_protocol_types::task::Task,
+}
+
+impl ExportedTask {
+    /// Builds an exported task entry for `tenant`.
+    #[must_use]
+    pub fn new(tenant: impl Into<String>, task: a2a_protocol_types::task::Task) -> Self {
+        Self {
+            tenant: tenant.into(),
+            task,
+        }
+    }
+}
+
+/// One push notification config exported for a data-subject access /
+/// portability request (GDPR Art. 15 / 20; `AUD-P0-06`), paired with its
+/// logical tenant name.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct ExportedPushConfig {
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// The exported push notification configuration.
+    pub config: a2a_protocol_types::push::TaskPushNotificationConfig,
+}
+
+impl ExportedPushConfig {
+    /// Builds an exported push config entry for `tenant`.
+    #[must_use]
+    pub fn new(
+        tenant: impl Into<String>,
+        config: a2a_protocol_types::push::TaskPushNotificationConfig,
+    ) -> Self {
+        Self {
+            tenant: tenant.into(),
+            config,
+        }
+    }
+}
+
 /// Whether `partition` is one of `caller`'s, in any tenant. An empty
 /// `caller` names nobody, so it matches nothing.
 pub(crate) fn is_callers_partition(partition: &str, caller: &str) -> bool {
-    !caller.is_empty()
-        && partition
-            .split_once(CALLER_SEPARATOR)
-            .is_some_and(|(_, c)| c == caller)
+    partition_tenant(partition, caller).is_some()
+}
+
+/// Returns the logical tenant prefix when `partition` belongs to `caller`
+/// (`"{tenant}\u{1f}{caller}"`), or `None` otherwise.
+pub(crate) fn partition_tenant<'a>(partition: &'a str, caller: &str) -> Option<&'a str> {
+    if caller.is_empty() {
+        return None;
+    }
+    partition
+        .split_once(CALLER_SEPARATOR)
+        .and_then(|(tenant, c)| (c == caller).then_some(tenant))
 }
 
 #[cfg(test)]
