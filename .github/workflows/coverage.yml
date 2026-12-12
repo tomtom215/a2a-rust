@@ -101,7 +101,7 @@ jobs:
             /usr/local/share/chromium /opt/google /opt/microsoft
           df -h /
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-15
         with:
           toolchain: stable
           components: llvm-tools-preview
