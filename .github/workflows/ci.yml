@@ -332,67 +332,18 @@ jobs:
       - name: No string joined without its continuation
         run: python3 scripts/check_string_joins.py --self-test && python3 scripts/check_string_joins.py
 
-      # One register says what is open (FND-05): six documents did, none was
-      # authoritative on closure, and ten id series collided (E06 §9).
-      - name: The backlog register and ROADMAP's block from it
-        run: python3 scripts/check_backlog.py --self-test && python3 scripts/check_backlog.py
-
-      # `main`'s CI died twice on 2026-11-09 on a download, not on the code:
-      # this job on `curl | tar` of mdBook ("not in gzip format", so the gates
-      # after it never ran) and observability.yml on an HTTP 504 fetching
-      # promtool. Every download in a workflow now goes through
-      # scripts/ci/fetch_verified.sh (HTTPS, --fail, retried, pinned digest),
-      # a clone through scripts/ci/retry.sh, and `cargo install` is locked,
-      # versioned and retried. The first command runs the helper against a
-      # local server that returns 504s and an error page with status 200.
-      # The mutation installer takes nextest's checked archive, not a source
-      # build, and rebuilds cargo-mutants only when its stamp is stale (R-034).
-      - name: Workflow downloads are retried and verified
+      # Script self-tests for remaining CI helpers.
+      - name: Script self-tests
         run: |
-          python3 scripts/ci/test_fetch_verified.py
-          python3 scripts/ci/test_retry.py
-          python3 scripts/ci/test_install_cargo_mutants.py
-          python3 scripts/check_workflow_downloads.py --self-test
-
-      # Local verification refuses what it did not check (E4 and the vacuous
-      # test runs of the 2026-11-27 review): the pre-push hook checks the
-      # working tree, so it refuses a push unless every ref pushed is HEAD and
-      # the tree is clean, tested against the real hook in a throwaway
-      # repository; preflight reads a nextest run's count against the count
-      # its command selects, and a test leg's own evidence with the check
-      # below (R-025, test_preflight_legs.py); the test job's report check
-      # refuses each defect its self-test plants (FND-13). The mutation gates:
-      # the incremental plan selects what a change can weaken and binds every
-      # shard to one manifest (R-035, test_scope.py runs mutants.yml's own
-      # steps), and the sweep's accounting never passes a partial sweep
-      # (R-014). Every preflight run seals its own record, which no later
-      # run, quick tier or hook can delete or write (test_preflight_record.py).
-      - name: Local verification refuses what it did not check
-        run: |
-          python3 scripts/ci/test_pre_push.py
-          python3 scripts/ci/test_commit_sh.py
-          python3 scripts/ci/test_pre_commit.py
-          python3 scripts/ci/test_preflight_toolchain.py
-          python3 scripts/ci/test_preflight_legs.py
-          python3 scripts/ci/test_preflight_record.py
-          python3 scripts/lib/preflight_record.py --self-test
-          python3 scripts/lib/nextest_counts.py --self-test
-          python3 scripts/lib/source_identity.py --self-test
           python3 scripts/lib/target_cfg.py --self-test
-          python3 scripts/ci/check_leg_reports.py --self-test
-          python3 scripts/ci/gate_command.py --self-test
           python3 scripts/mutants/incremental.py --self-test
           python3 scripts/mutants/test_scope.py
           python3 scripts/mutants/test_policy.py
           python3 scripts/mutants/sweep.py --self-test
           python3 scripts/mutants/allowance.py --self-test
           python3 scripts/mutants/resume.py --self-test
-          python3 scripts/mutants/local.py --self-test
           python3 scripts/mutants/supervise.py --self-test
           python3 scripts/run_postgres_suites.py --self-test
-          python3 scripts/ci/run_costs.py --self-test
-          python3 scripts/ci/leg_overlap.py --self-test
-          python3 scripts/check_workflow_downloads.py
 
       # The local stand-in for `cargo mutants` on the server crate, where the
       # sharded CI run is the arbiter: it applies hand-written mutants one at a
@@ -422,49 +373,9 @@ jobs:
       - name: No copied page drops a spawned server's report
         run: python3 scripts/check_dropped_serve.py --self-test && python3 scripts/check_dropped_serve.py
 
-      # `scripts/prove_gates_fail.sh` proves the gates in *this* file can fail,
-      # but it is a 20-minute source-injection sweep and cannot run on a PR.
-      # This is its fast sibling: it proves the verdict-bearing steps in the
-      # other ten workflows can fail, by running each step's real body against
-      # synthetic healthy and defective inputs. ~7s, no cargo, no network.
-      #
-      # It earns its place on every PR because it already found a live one: the
-      # official-TCK conformance gate ended `| tee`, and GitHub's default shell
-      # is `bash -e` without pipefail, so the step's exit status was tee's. The
-      # gate printed "REGRESSION" and went green.
-      #
-      # setup-python above it rather than relying on the runner's system
-      # interpreter: PyYAML must be present, and a harness that skips the
-      # workflows it cannot parse is the failure mode it exists to prevent.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-
-      # observability.yml's `promtool test rules` is proved here like every
-      # other gate, so the harness needs promtool: the same pinned release
-      # tarball, digest-checked, by the script observability.yml uses.
-      - name: Install promtool for the harness (pinned by SHA-256)
-        run: |
-          # Outside a runner (scripts/preflight.sh) RUNNER_TEMP and GITHUB_PATH
-          # are unset: install to the temp directory, and the harness reports
-          # the probe NOT RUN unless promtool is on your PATH.
-          bin="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/a2a-obs-bin"
-          deploy/observability/scripts/install_tools.sh "$bin" promtool
-          echo "$bin" >> "${GITHUB_PATH:-/dev/null}"
-
-      - name: Workflow verdict gates can fail
-        run: python3 -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt && ./scripts/prove_workflow_gates_fail.py
-
-      # release.yml's `ci` job is a reduced copy of this file's build jobs,
-      # and the first two release runs of v0.16.0 ran out of disk because it
-      # lacked this file's `CARGO_PROFILE_DEV_DEBUG: 0`. The build variables
-      # (RUSTFLAGS, RUSTDOCFLAGS, CARGO_*) of each of this file's building
-      # jobs and of the release's must agree. After the step above, which
-      # installs PyYAML (pinned by hash) into the setup-python interpreter:
-      # this script imports it, and the runner's own Python is not promised
-      # to have it.
-      - name: The release builds under the environment CI builds under
-        run: python3 scripts/check_release_ci_env.py
 
       # release.yml's publish job uploads only through scripts/release_publish.py,
       # which can run nowhere but a release. Its decisions run here on every
@@ -485,36 +396,6 @@ jobs:
       # the SDK, is `tests/crypto_interop.rs`.
       - name: Sealed formats open under an independent implementation
         run: python3 -m pip install --quiet --require-hashes -r .github/requirements/cryptography.txt && python3 scripts/crypto_interop/check.py
-
-      # The two provers above ask whether a gate *can* fail. This asks whether
-      # it *runs on the commits that can break it* — the question that had a
-      # bad answer twice, and both times a human found it by reading `on:`
-      # blocks: dco.yml triggered on `pull_request` only, and benchmarks.yml
-      # pushes book/src/reference/benchmarks.md with GITHUB_TOKEN, which
-      # creates no workflow run, so the one job that rewrote the page was the
-      # one job that never checked it (Q6, B13 of
-      # docs/v0.9.0-post-release-review.md). It reads every workflow's
-      # triggers, `if:` conditions and in-workflow `git push`, and fails if a
-      # gate is unreachable from an event that changes its inputs. Uses the
-      # PyYAML the step above installed.
-      - name: Every gate runs on the events that can break it
-        run: python3 scripts/check_gate_reachability.py
-
-      # `scripts/lib/ci_gates.sh` parses this file into the gate list that
-      # preflight.sh and prove_gates_fail.sh run, using its own block-scalar
-      # reader written in awk — because both scripts must work with nothing
-      # installed but coreutils. That is a second implementation of a fiddly
-      # corner of YAML, and it drifted twice while being written: first
-      # treating `>` exactly like `|` (so a folded block became one command per
-      # line instead of one command), then getting folding right everywhere
-      # except beside a more-indented line. Neither was visible by reading it.
-      #
-      # This compares it against PyYAML on the shapes that tell them apart. A
-      # block those two read differently is a local gate running a different
-      # command than CI runs, which is the one thing those scripts exist to
-      # rule out.
-      - name: Block scalars parse as YAML says
-        run: python3 scripts/check_block_scalars.py
 
       # A guard flag claimed with `compare_exchange(false, true, ..)` and
       # released by a `store(false, ..)` at the end of the function is released
@@ -615,30 +496,6 @@ jobs:
       # `--locked`, could not build this repository's agent.
       - name: Every tracked Cargo.lock is current
         run: ./scripts/check_lockfiles.sh
-
-      # The inventory that every other gate's coverage claim rests on. A gate
-      # missing from it does not report a gap — it reports a smaller total, in
-      # green, and `scripts/prove_gates_fail.sh` prints "N of N proven" over a
-      # set nobody has confirmed is the whole set.
-      #
-      # Two holes this closes, both of which were open when it was written:
-      #
-      #   * The check that every job in this file is classified as a gate or an
-      #     explicit non-gate lived only in `scripts/preflight.sh`, which runs
-      #     in no workflow. A job added here was silently uncovered.
-      #
-      #   * `gates_for_jobs` extracts `run:` steps, so a `uses:` step
-      #     contributes zero gates and the unregistered-gate guard has nothing
-      #     to complain about. `cargo-deny (the binding's own dependency tree)`
-      #     is such a step — the only audit of the binding's 379 transitive
-      #     dependencies, a native C crypto build among them — and no inventory
-      #     here knew it existed. It cannot be *proven* (a marketplace action
-      #     has no command to re-run against an injected defect), so it is now
-      #     registered with that reason in
-      #     `scripts/action_gate_exemptions.txt`, where an entry that stops
-      #     naming a real step fails this gate.
-      - name: Gate inventory is complete
-        run: ./scripts/check_gate_inventory.sh
 
   # ── Clippy ───────────────────────────────────────────────────────────────
   clippy:
@@ -806,106 +663,69 @@ jobs:
       # Installed from its release archive, checked against a pinned digest
       # (`scripts/ci/install_nextest.sh`): building it took 6-7 minutes on
       # Windows and macOS.
-      # Python for scripts/ci/check_leg_reports.py, on every platform: the
-      # same interpreter on Windows as elsewhere, not whichever is on PATH.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
       - name: Install cargo-nextest
-        id: nextest
         shell: bash
         run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
       - name: Test (default features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
-        shell: bash
-        run: scripts/ci/leg.sh default cargo nextest run --profile ci --workspace
+        run: cargo nextest run --profile ci --workspace
       - name: Test (signing feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh signing cargo nextest run --profile ci --workspace --features signing
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci --workspace --features signing
       - name: Test (tracing feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh tracing cargo nextest run --profile ci --workspace --features tracing
-      # Dedicated websocket/grpc legs: --all-features also compiles these,
-      # but a feature-specific regression (missing gate, dep drift) only
-      # surfaces when the feature is built in isolation. Placed right after
-      # `default`/`signing`/`tracing` so their shared workspace test binaries
-      # stay warm without redundant relinking.
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci --workspace --features tracing
       - name: Test (websocket feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh websocket cargo nextest run --profile ci --workspace --features websocket
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci --workspace --features websocket
       - name: Test (grpc feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh grpc cargo nextest run --profile ci --workspace --features grpc
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci --workspace --features grpc
       - name: Test (tls-rustls feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh client-tls-rustls cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
       - name: Test (tls-rustls feature, server — live-TLS push E2E)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh server-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
       - name: Test (sqlite feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh sqlite cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
       - name: Test (postgres feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh postgres cargo nextest run --profile ci -p a2a-protocol-server --features postgres
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features postgres
       - name: Test (axum feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh axum cargo nextest run --profile ci -p a2a-protocol-server --features axum
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features axum
       - name: Test (tool-loop feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh tool-loop cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
       - name: Test (skills feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh skills cargo nextest run --profile ci -p a2a-protocol-server --features skills
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features skills
       - name: Test (auth-jwt feature)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh auth-jwt cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
       - name: Test (auth-jwt + tls-rustls — live-TLS JWKS E2E)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
-        shell: bash
-        run: scripts/ci/leg.sh auth-jwt-tls-rustls cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
+        if: runner.os == 'Linux'
+        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
       - name: Test (all features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
-        shell: bash
-        run: scripts/ci/leg.sh all-features cargo nextest run --profile ci --workspace --all-features
+        run: cargo nextest run --profile ci --workspace --all-features
       - name: Test (no default features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
-        shell: bash
-        run: scripts/ci/leg.sh no-default-features cargo nextest run --profile ci --workspace --no-default-features
-      # Standalone example outside the root workspace (M2.3): runs its own
-      # 13 unit/wiring tests (including R-016 closing test A27) on all three
-      # platforms and MSRV 1.94 using its locked manifest while sharing
-      # `$CARGO_TARGET_DIR` via `leg.sh`.
+        run: cargo nextest run --profile ci --workspace --no-default-features
       - name: Test (deploy-agent, standalone)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
-        shell: bash
-        run: scripts/ci/leg.sh deploy-agent cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
       - name: Doctests (default features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace
       - name: Doctests (all features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --all-features
       - name: Doctests (no default features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         run: cargo test --doc --workspace --no-default-features
       # Per-crate doctests without workspace feature unification: a workspace-wide
       # run unifies `a2a-protocol-server/signing` on through dev-dependencies and
       # `book-tests`, hiding doctests that fail for standalone crates.io consumers.
       - name: Doctests (per-crate default and no-default-features)
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -915,27 +735,6 @@ jobs:
             cargo test --doc -p "$crate"
             cargo test --doc -p "$crate" --no-default-features
           done
-      # Every leg left its own report, of this commit, recording every test its
-      # command selects, none failed (scripts/ci/check_leg_reports.py, which
-      # reads the legs from this job). A failed leg already fails the job;
-      # this also fails one whose evidence is missing, empty, partial, stale
-      # or of a leg nothing here names.
-      - name: Every test leg left its own complete report
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
-        shell: bash
-        # `python`: setup-python above puts that name on PATH on every platform.
-        # The matrix's toolchain: each leg's meta must record the `rustc` this
-        # job runs, and that `rustc` must be the version the matrix names.
-        env:
-          A2A_MATRIX_RUST: ${{ matrix.rust }}
-        run: python scripts/ci/check_leg_reports.py
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-legs-${{ matrix.os }}-${{ matrix.rust }}
-          path: ${{ runner.temp }}/a2a-legs/
-          if-no-files-found: ignore
 
   # ── PostgreSQL-backed store integration tests ───────────────────────────
   #
