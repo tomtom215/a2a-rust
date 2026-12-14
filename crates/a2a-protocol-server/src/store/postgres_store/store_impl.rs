@@ -787,29 +787,28 @@ impl TaskStore for PostgresTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            // Explicit as well as cascaded: a pool handed to `from_pool` is
-            // not guaranteed to have the constraint enforced, and orphaned
-            // events would be replayed onto a task that reused the id.
-            crate::store::pg_retry::retry(&*self.metrics, || {
+            // Explicit as well as cascaded, inside one transaction: a pool
+            // handed to `from_pool` is not guaranteed to have foreign keys
+            // enforced, and a mid-delete error must roll back child-table
+            // deletes so no half-deleted task or orphaned child rows remain.
+            crate::store::pg_retry::retry(&*self.metrics, || async move {
+                let mut tx = self.pool.begin().await?;
                 sqlx::query(event_log::DELETE_FOR_TASK_SQL)
                     .bind(id.0.as_str())
-                    .execute(&self.pool)
-            })
-            .await
-            .map_err(to_a2a_error)?;
-
-            crate::store::task_messages::postgres::delete_for_task(
-                &self.pool,
-                &*self.metrics,
-                None,
-                id.0.as_str(),
-            )
-            .await?;
-
-            crate::store::pg_retry::retry(&*self.metrics, || {
+                    .execute(&mut *tx)
+                    .await?;
+                crate::store::task_messages::postgres::delete_for_task_in_tx(
+                    &mut tx,
+                    None,
+                    id.0.as_str(),
+                )
+                .await?;
                 sqlx::query("DELETE FROM tasks WHERE id = $1")
                     .bind(id.0.as_str())
-                    .execute(&self.pool)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok::<(), sqlx::Error>(())
             })
             .await
             .map_err(to_a2a_error)?;

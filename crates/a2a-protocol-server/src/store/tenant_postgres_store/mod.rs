@@ -199,9 +199,15 @@ impl TenantAwarePostgresTaskStore {
                 super::task_messages::PG_TENANT_CREATE_TABLE_SQL,
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx ON tenant_tasks(tenant_id, context_id)",
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
+                "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state)",
                 // Supports per-tenant most-recently-updated-first ordering and
                 // the composite (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
+                // Supports batched terminal retention sweeps without affecting running-task reaper plans.
+                "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_retention ON tenant_tasks(state, updated_at)
+                 WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
+                // Supports batched expiration sweeps on tenant_idempotency_keys.
+                "CREATE INDEX IF NOT EXISTS idx_tenant_idempotency_keys_created_at ON tenant_idempotency_keys(created_at)",
                 // Read by the fence in every task write (`crate::store::claim`),
                 // plus O(R) replica heartbeats and indexed `hand_off_until` (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,

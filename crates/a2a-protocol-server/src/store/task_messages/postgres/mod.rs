@@ -856,31 +856,29 @@ pub async fn hydrate_page(
     Ok(())
 }
 
-/// Explicit delete alongside `ON DELETE CASCADE` (matching `event_log`).
-pub async fn delete_for_task(
-    pool: &PgPool,
-    metrics: &dyn Metrics,
+/// Deletes a task's normalized message rows inside an open PostgreSQL
+/// transaction (alongside `ON DELETE CASCADE`).
+pub async fn delete_for_task_in_tx(
+    conn: &mut sqlx::PgConnection,
     tenant: Option<&str>,
     task_id: &str,
-) -> A2aResult<()> {
-    pg_retry::retry(metrics, || {
-        tenant.map_or_else(
-            || {
-                sqlx::query("DELETE FROM a2a_task_messages WHERE task_id = $1")
-                    .bind(task_id)
-                    .execute(pool)
-            },
-            |t| {
-                sqlx::query(
-                    "DELETE FROM a2a_tenant_task_messages WHERE tenant_id = $1 AND task_id = $2",
-                )
-                .bind(t)
+) -> Result<(), sqlx::Error> {
+    match tenant {
+        None => {
+            sqlx::query("DELETE FROM a2a_task_messages WHERE task_id = $1")
                 .bind(task_id)
-                .execute(pool)
-            },
-        )
-    })
-    .await
-    .map_err(|e| to_err(&e))?;
+                .execute(conn)
+                .await?;
+        }
+        Some(t) => {
+            sqlx::query(
+                "DELETE FROM a2a_tenant_task_messages WHERE tenant_id = $1 AND task_id = $2",
+            )
+            .bind(t)
+            .bind(task_id)
+            .execute(conn)
+            .await?;
+        }
+    }
     Ok(())
 }

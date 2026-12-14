@@ -15,12 +15,13 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use a2a_protocol_extensions::delegation_journal::JournalCipher;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Required length of an AES-256 key in bytes.
 pub const AES_256_KEY_LEN: usize = 32;
@@ -28,13 +29,22 @@ pub const AES_256_KEY_LEN: usize = 32;
 /// Maximum key-id length in bytes (encoded in one byte).
 pub const MAX_KEY_ID_LEN: usize = 255;
 
+/// NIST SP 800-38D §8.3 random-nonce invocation limit per key (`2^32` seals).
+pub const DEFAULT_SEAL_LIMIT: u64 = 1 << 32;
+
 const TAG_LEN: usize = 16;
 
 /// AES-256-GCM keyring cipher implementing [`JournalCipher`].
+///
+/// Enforces a per-cipher invocation limit (defaulting to [`DEFAULT_SEAL_LIMIT`],
+/// NIST SP 800-38D §8.3) so random 96-bit nonces are never pushed past the safe
+/// collision bound under a single key.
 pub struct Aes256GcmJournalCipher {
     active: String,
     keys: HashMap<String, LessSafeKey>,
     random: SystemRandom,
+    seals: AtomicU64,
+    limit: u64,
 }
 
 impl std::fmt::Debug for Aes256GcmJournalCipher {
@@ -42,6 +52,8 @@ impl std::fmt::Debug for Aes256GcmJournalCipher {
         f.debug_struct("Aes256GcmJournalCipher")
             .field("active", &self.active)
             .field("keys", &self.keys.len())
+            .field("seals", &self.seal_count())
+            .field("limit", &self.limit)
             .finish_non_exhaustive()
     }
 }
@@ -63,7 +75,29 @@ impl Aes256GcmJournalCipher {
             active: key_id,
             keys,
             random: SystemRandom::new(),
+            seals: AtomicU64::new(0),
+            limit: DEFAULT_SEAL_LIMIT,
         })
+    }
+
+    /// Sets the maximum number of values this cipher will seal before failing
+    /// closed (default [`DEFAULT_SEAL_LIMIT`]). Values above
+    /// [`DEFAULT_SEAL_LIMIT`] are clamped to [`DEFAULT_SEAL_LIMIT`] to uphold
+    /// NIST SP 800-38D §8.3.
+    #[must_use]
+    pub const fn with_seal_limit(mut self, limit: u64) -> Self {
+        self.limit = if limit > DEFAULT_SEAL_LIMIT {
+            DEFAULT_SEAL_LIMIT
+        } else {
+            limit
+        };
+        self
+    }
+
+    /// Returns how many values this cipher has sealed since construction.
+    #[must_use]
+    pub fn seal_count(&self) -> u64 {
+        self.seals.load(Ordering::Relaxed)
     }
 
     /// Adds a previous key under `key_id` so blobs sealed before key rotation
@@ -96,7 +130,27 @@ impl Aes256GcmJournalCipher {
         Arc::new(self)
     }
 
-    fn seal_now(&self, mut plaintext: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+    fn seal_now(&self, plaintext: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+        let plaintext = Zeroizing::new(plaintext);
+        let mut cur = self.seals.load(Ordering::Relaxed);
+        loop {
+            if cur >= self.limit {
+                return Err(A2aError::internal(format!(
+                    "the active journal cipher key {:?} has reached its seal limit of {} values; \
+                     rotate the key before sealing further delegation snapshots",
+                    self.active, self.limit
+                )));
+            }
+            match self.seals.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
         let Some(key) = self.keys.get(&self.active) else {
             return Err(A2aError::internal("active journal cipher key missing"));
         };
@@ -104,24 +158,30 @@ impl Aes256GcmJournalCipher {
         self.random
             .fill(&mut nonce)
             .map_err(|_| A2aError::internal("no randomness for journal nonce"))?;
+        // Pre-allocate space for the GCM tag so `seal_in_place_append_tag`
+        // never reallocates and frees an unzeroized copy of `plaintext`.
+        let mut buf = Zeroizing::new(Vec::with_capacity(plaintext.len() + TAG_LEN));
+        buf.extend_from_slice(&plaintext);
+        drop(plaintext);
         key.seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(context),
-            &mut plaintext,
+            &mut *buf,
         )
         .map_err(|_| A2aError::internal("journal blob sealing failed"))?;
         let id = self.active.as_bytes();
         let id_len = u8::try_from(id.len())
             .map_err(|_| A2aError::internal("journal key id length overflow"))?;
-        let mut sealed = Vec::with_capacity(1 + id.len() + NONCE_LEN + plaintext.len());
+        let mut sealed = Vec::with_capacity(1 + id.len() + NONCE_LEN + buf.len());
         sealed.push(id_len);
         sealed.extend_from_slice(id);
         sealed.extend_from_slice(&nonce);
-        sealed.extend_from_slice(&plaintext);
+        sealed.extend_from_slice(&buf);
         Ok(sealed)
     }
 
-    fn open_now(&self, mut sealed: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+    fn open_now(&self, sealed: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+        let mut sealed = Zeroizing::new(sealed);
         let refused = || A2aError::internal("journal blob could not be decrypted");
         let (&id_len, rest) = sealed.split_first().ok_or_else(refused)?;
         let id_len = usize::from(id_len);
@@ -137,8 +197,10 @@ impl Aes256GcmJournalCipher {
             .open_within(nonce, Aad::from(context), &mut sealed, start..)
             .map_err(|_| refused())?
             .len();
-        sealed.truncate(len);
-        Ok(sealed)
+        sealed[len..].zeroize();
+        let mut out = Vec::with_capacity(len);
+        out.extend_from_slice(&sealed[..len]);
+        Ok(out)
     }
 }
 
@@ -222,5 +284,50 @@ mod tests {
             .with_key("k1", [2_u8; 32])
             .unwrap_err();
         assert_eq!(dup.code, ErrorCode::InvalidParams);
+    }
+
+    #[tokio::test]
+    async fn enforces_invocation_limit_and_fails_closed() {
+        assert_eq!(DEFAULT_SEAL_LIMIT, 1_u64 << 32);
+        let cipher = Aes256GcmJournalCipher::new("k1", [0x33_u8; 32])
+            .expect("k1")
+            .with_seal_limit(2);
+        let aad = journal_blob_aad("rec-1", "sup-a", None, "params");
+
+        let b1 = cipher.seal(b"first".to_vec(), &aad).await.expect("seal 1");
+        assert_eq!(cipher.seal_count(), 1);
+        let b2 = cipher.seal(b"second".to_vec(), &aad).await.expect("seal 2");
+        assert_eq!(cipher.seal_count(), 2);
+
+        // Third seal must fail closed and leave seal_count capped at the limit.
+        let err = cipher
+            .seal(b"third".to_vec(), &aad)
+            .await
+            .expect_err("must refuse past seal limit");
+        assert!(err.message.contains("seal limit"), "{err}");
+        assert_eq!(cipher.seal_count(), 2);
+
+        // Existing sealed blobs must still decrypt after the limit is hit.
+        assert_eq!(cipher.open(b1, &aad).await.expect("open 1"), b"first");
+        assert_eq!(cipher.open(b2, &aad).await.expect("open 2"), b"second");
+
+        // Zero limit fails closed on the very first seal.
+        let zero = Aes256GcmJournalCipher::new("k0", [0x44_u8; 32])
+            .expect("k0")
+            .with_seal_limit(0);
+        assert!(zero.seal(b"x".to_vec(), &aad).await.is_err());
+        assert_eq!(zero.seal_count(), 0);
+    }
+
+    #[test]
+    fn with_seal_limit_clamps_to_nist_default_seal_limit() {
+        let clamped = Aes256GcmJournalCipher::new("k1", [0x55_u8; 32])
+            .expect("k1")
+            .with_seal_limit(u64::MAX);
+        assert_eq!(clamped.limit, DEFAULT_SEAL_LIMIT);
+        let over = Aes256GcmJournalCipher::new("k1", [0x55_u8; 32])
+            .expect("k1")
+            .with_seal_limit(DEFAULT_SEAL_LIMIT + 1);
+        assert_eq!(over.limit, DEFAULT_SEAL_LIMIT);
     }
 }

@@ -239,6 +239,9 @@ pub struct RequestHandler {
     /// Whether this handler takes steering messages, and its bounds
     /// (ADR 0036); see [`crate::steering`].
     pub(crate) steering: Option<crate::steering::SteeringConfig>,
+    /// Optional AEAD cipher sealing cross-replica steering messages at rest.
+    #[cfg(feature = "encryption")]
+    pub(crate) steering_cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
     /// The audit log, when the handler was built with one.
     #[cfg(feature = "audit")]
     pub(crate) audit: Option<Arc<crate::audit::AuditLog>>,

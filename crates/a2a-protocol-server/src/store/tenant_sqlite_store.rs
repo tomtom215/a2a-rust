@@ -203,9 +203,13 @@ impl TenantAwareSqliteTaskStore {
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state)",
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_retention ON tenant_tasks(state, updated_at)
+             WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_idempotency_keys_created_at ON tenant_idempotency_keys(created_at)",
             crate::store::claim::sqlite::CREATE_TABLE_SQL,
             crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL,
             crate::store::claim::sqlite::CREATE_CALLER_INDEX_SQL,
+            crate::store::claim::sqlite::CREATE_EXPIRES_INDEX_SQL,
         ] {
             sqlx::query(ddl).execute(pool).await?;
         }
@@ -897,26 +901,35 @@ impl TaskStore for TenantAwareSqliteTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            // Explicit as well as cascaded: the cascade only fires with
-            // `foreign_keys=ON`, which this crate's pool sets but a pool
-            // handed to `from_pool` may not, and orphaned events would be
-            // replayed to whoever next reuses the task id.
-            sqlx::query(evlog::SQLITE_DELETE_FOR_TASK)
-                .bind(&tenant)
-                .bind(id.0.as_str())
-                .execute(&self.pool)
+            // All child-table and task deletes run inside one `BEGIN IMMEDIATE`
+            // transaction so a mid-delete failure rolls back cleanly and never
+            // leaves half-deleted tasks or orphaned child rows.
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
 
-            super::task_messages::sqlite::delete_for_task(&self.pool, Some(&tenant), id.0.as_str())
-                .await?;
+            sqlx::query(evlog::SQLITE_DELETE_FOR_TASK)
+                .bind(&tenant)
+                .bind(id.0.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+
+            super::task_messages::sqlite::delete_for_task_in_tx(
+                &mut tx,
+                Some(&tenant),
+                id.0.as_str(),
+            )
+            .await?;
 
             sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2")
                 .bind(&tenant)
                 .bind(id.0.as_str())
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| to_a2a_error(&e))?;
+
+            tx.commit().await.map_err(|e| to_a2a_error(&e))?;
             Ok(())
         })
     }

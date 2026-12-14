@@ -214,6 +214,9 @@ impl SqliteTaskStore {
         sqlx::query(crate::store::claim::sqlite::CREATE_CALLER_INDEX_SQL)
             .execute(&pool)
             .await?;
+        sqlx::query(crate::store::claim::sqlite::CREATE_EXPIRES_INDEX_SQL)
+            .execute(&pool)
+            .await?;
 
         sqlx::query("CREATE INDEX IF NOT EXISTS idx_tasks_context_id ON tasks(context_id)")
             .execute(&pool)
@@ -233,6 +236,21 @@ impl SqliteTaskStore {
         // (updated_at, id) cursor used by list().
         sqlx::query(
             "CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC, id DESC)",
+        )
+        .execute(&pool)
+        .await?;
+
+        // Supports batched terminal retention sweeps without scanning running tasks.
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_retention ON tasks(state, updated_at)
+             WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
+        )
+        .execute(&pool)
+        .await?;
+
+        // Supports batched expiration sweeps on idempotency_keys.
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at)",
         )
         .execute(&pool)
         .await?;
@@ -1580,33 +1598,35 @@ impl TaskStore for SqliteTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            // The event log goes with the task, for the same reason and with
-            // the same caveat as the journal rows below: the cascade only
-            // fires with `foreign_keys=ON`, and orphaned events would be
-            // replayed onto a task that later reused the id.
+            // All child-table and task deletes run inside one `BEGIN IMMEDIATE`
+            // transaction so a mid-delete failure rolls back cleanly and never
+            // leaves orphaned child rows or half-deleted tasks.
+            let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
+                .await
+                .map_err(to_a2a_error)?;
+
             sqlx::query(event_log::DELETE_FOR_TASK_SQL)
                 .bind(id.0.as_str())
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(to_a2a_error)?;
 
-            // Explicit rather than left to `ON DELETE CASCADE`: the cascade
-            // only fires when `foreign_keys=ON`, which this crate's own pool
-            // sets but a pool handed to `from_pool` may not. Orphaned journal
-            // rows would be spliced onto a task that later reused the id.
             sqlx::query(journal::DELETE_FOR_TASK_SQL)
                 .bind(id.0.as_str())
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(to_a2a_error)?;
 
-            super::task_messages::sqlite::delete_for_task(&self.pool, None, id.0.as_str()).await?;
+            super::task_messages::sqlite::delete_for_task_in_tx(&mut tx, None, id.0.as_str())
+                .await?;
 
             sqlx::query("DELETE FROM tasks WHERE id = ?1")
                 .bind(id.0.as_str())
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(to_a2a_error)?;
+
+            tx.commit().await.map_err(to_a2a_error)?;
             Ok(())
         })
     }

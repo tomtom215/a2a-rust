@@ -86,7 +86,9 @@ pub use group::{
     GroupMemberOutcome, GroupOutcome, GroupPolicy, MemberResult,
 };
 #[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
-pub use journal_cipher::{AES_256_KEY_LEN, Aes256GcmJournalCipher, MAX_KEY_ID_LEN};
+pub use journal_cipher::{
+    AES_256_KEY_LEN, Aes256GcmJournalCipher, DEFAULT_SEAL_LIMIT, MAX_KEY_ID_LEN,
+};
 pub use lease_group::LeaseGroup;
 pub use options::DelegationOptions;
 use origin::Origin;

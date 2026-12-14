@@ -205,6 +205,8 @@ pub struct RequestHandlerBuilder {
     turn_claim_renewal: std::time::Duration,
     replica_name: Option<String>,
     steering: Option<crate::steering::SteeringConfig>,
+    #[cfg(feature = "encryption")]
+    steering_cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
     #[cfg(feature = "audit")]
     audit: Option<Arc<crate::audit::AuditLog>>,
     #[cfg(feature = "audit")]
@@ -294,6 +296,8 @@ impl RequestHandlerBuilder {
             turn_claim_renewal: crate::handler::DEFAULT_TURN_CLAIM_RENEWAL,
             replica_name: None,
             steering: None,
+            #[cfg(feature = "encryption")]
+            steering_cipher: None,
             #[cfg(feature = "audit")]
             audit: None,
             #[cfg(feature = "audit")]
@@ -1644,6 +1648,8 @@ impl RequestHandlerBuilder {
                 Some(config) => claims.with_steering(crate::handler::claims::SteeringSync {
                     listen: config.notifications(),
                     metrics: Arc::clone(&self.metrics),
+                    #[cfg(feature = "encryption")]
+                    cipher: self.steering_cipher.clone(),
                 }),
                 None => claims,
             })
@@ -1803,6 +1809,8 @@ impl RequestHandlerBuilder {
                 crate::handler::claims::UnrecordedEnding::Proceed
             },
             steering: self.steering,
+            #[cfg(feature = "encryption")]
+            steering_cipher: self.steering_cipher,
             #[cfg(feature = "audit")]
             audit: self.audit,
             draining: std::sync::atomic::AtomicBool::new(false),
@@ -1978,8 +1986,10 @@ impl std::fmt::Debug for RequestHandlerBuilder {
             .field("claim_ttl", &s.turn_claim_ttl)
             .field("claim_renewal", &s.turn_claim_renewal)
             .field("replica_name", &s.replica_name)
-            .field("steering", &s.steering)
-            .field("propagation", &(&s.baggage, &s.propagators))
+            .field("steering", &s.steering);
+        #[cfg(feature = "encryption")]
+        d.field("steering_cipher", &s.steering_cipher.is_some());
+        d.field("propagation", &(&s.baggage, &s.propagators))
             .field("local_stores", &s.allow_process_local_stores)
             .field("profiles", &(&s.profiles, &s.external_controls));
         #[cfg(feature = "audit")]

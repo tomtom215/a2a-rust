@@ -122,16 +122,18 @@ impl JournalHandle {
                     .map_err(|_| {
                         JournalError::Store("a sealed checkpoint is not base64".to_owned())
                     })?;
-                let plain = cipher
-                    .open(bytes, &context(key, revision))
-                    .await
-                    .map_err(|e| {
-                        JournalError::Store(format!("a sealed checkpoint did not open: {e}"))
-                    })?;
-                let text = String::from_utf8(plain).map_err(|_| {
+                let plain = zeroize::Zeroizing::new(
+                    cipher
+                        .open(bytes, &context(key, revision))
+                        .await
+                        .map_err(|e| {
+                            JournalError::Store(format!("a sealed checkpoint did not open: {e}"))
+                        })?,
+                );
+                let text = std::str::from_utf8(&plain).map_err(|_| {
                     JournalError::Store("a sealed checkpoint is not UTF-8".to_owned())
                 })?;
-                return super::journal::from_text(&text);
+                return super::journal::from_text(text);
             }
             let _ = (key, revision, sealed);
             Err(JournalError::Store(

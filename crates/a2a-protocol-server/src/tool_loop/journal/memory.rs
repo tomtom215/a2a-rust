@@ -115,6 +115,32 @@ impl StepJournal for InMemoryStepJournal {
         })
     }
 
+    fn runs_of_page<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+        after_key: Option<&'a str>,
+        limit: usize,
+    ) -> JournalFuture<'a, Vec<RunSummary>> {
+        Box::pin(async move {
+            if limit == 0 {
+                return Ok(Vec::new());
+            }
+            let mut out: Vec<RunSummary> = self
+                .lock()
+                .iter()
+                .filter(|(k, e)| {
+                    e.owner.is_of(principal, tenant)
+                        && after_key.is_none_or(|after| k.as_str() > after)
+                })
+                .map(|(k, e)| e.summary(k))
+                .collect();
+            out.sort_by(|a, b| a.key.cmp(&b.key));
+            out.truncate(limit);
+            Ok(out)
+        })
+    }
+
     fn erase<'a>(&'a self, principal: &'a str, tenant: Option<&'a str>) -> JournalFuture<'a, u64> {
         Box::pin(async move {
             let mut runs = self.lock();

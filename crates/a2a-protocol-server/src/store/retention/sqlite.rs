@@ -43,18 +43,24 @@ pub async fn purge(
     policy: &RetentionPolicy,
 ) -> Result<PurgeReport, sqlx::Error> {
     let labels = terminal_state_labels();
+    let in_clause = labels
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
     // Evaluated by SQLite against its own clock rather than formatted here
     // from the process clock: a host running fast would otherwise delete work
-    // that is younger than the policy allows.
+    // that is younger than the policy allows. Inlining the static terminal
+    // state literals lets SQLite match the partial retention index.
     let cutoff = format!("-{} seconds", policy.terminal_max_age.as_secs());
     let batch = i64::from(policy.effective_batch_size());
 
     let delete_sql = format!(
         "DELETE FROM {table} WHERE rowid IN ( \
              SELECT rowid FROM {table} \
-              WHERE state IN (?1, ?2, ?3, ?4) \
-                AND updated_at < strftime('%Y-%m-%d %H:%M:%f', 'now', ?5) \
-              LIMIT ?6 \
+              WHERE state IN ({in_clause}) \
+                AND updated_at < strftime('%Y-%m-%d %H:%M:%f', 'now', ?1) \
+              LIMIT ?2 \
          )"
     );
 
@@ -64,12 +70,8 @@ pub async fn purge(
             report.complete = false;
             break;
         }
-        // `table` is `&'static str`; the cut-off and batch are binds.
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(delete_sql.as_str()));
-        for label in &labels {
-            query = query.bind(label);
-        }
-        let deleted = query
+        // `table` and `in_clause` are static literals; the cut-off and batch are binds.
+        let deleted = sqlx::query(sqlx::AssertSqlSafe(delete_sql.as_str()))
             .bind(&cutoff)
             .bind(batch)
             .execute(pool)

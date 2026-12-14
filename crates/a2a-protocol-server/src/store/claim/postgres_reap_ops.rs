@@ -15,10 +15,10 @@ use sqlx::{Postgres, Transaction};
 
 use super::super::super::{ClaimedAbandoned, ClaimedTasks};
 use super::super::{PostgresTurnClaims, failed, millis};
-use super::{
-    TAKE_ABANDONED_PLAIN_SCOPED_SQL, TAKE_ABANDONED_PLAIN_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL,
-    TAKE_ABANDONED_TENANT_SQL,
-};
+use super::{TAKE_ABANDONED_PLAIN_SCOPED_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL};
+
+/// Maximum expired claim rows pulled into memory per sweep transaction.
+const SWEEP_BATCH_LIMIT: i64 = 1_000;
 
 /// Locked claim row shape shared by [`take_abandoned_batch`] and [`sweep_claims`].
 type LockedClaim = (String, String, String, bool, bool);
@@ -136,9 +136,11 @@ async fn sweep_candidates(
                  WHERE h.owner = c.owner
                    AND h.expires_at >= now() - $1 * interval '1 millisecond'
             ) ELSE c.expires_at < now() - $1 * interval '1 millisecond' END
-          ORDER BY c.scope, c.task_id",
+          ORDER BY c.scope, c.task_id
+          LIMIT $2",
     )
     .bind(older_ms)
+    .bind(SWEEP_BATCH_LIMIT)
     .fetch_all(&mut **tx)
     .await
 }
@@ -337,6 +339,10 @@ async fn finish_abandoned_batch(
 
 /// Atomically selects and claims up to `limit` abandoned tasks using
 /// `FOR UPDATE OF t SKIP LOCKED` so concurrent replicas never double-reap.
+///
+/// Exclusions are scoped to the active [`TenantContext::partition`] so a task
+/// id excluded for one tenant never suppresses reaping a colliding task id in
+/// another tenant.
 pub(in crate::store::claim::postgres) async fn take_abandoned_batch(
     store: &PostgresTurnClaims,
     owner: &str,
@@ -346,33 +352,21 @@ pub(in crate::store::claim::postgres) async fn take_abandoned_batch(
     exclude_task_ids: &[String],
     limit: usize,
 ) -> A2aResult<Vec<ClaimedAbandoned>> {
-    let Some(tasks) = store.tasks else {
-        return Ok(Vec::new());
-    };
-    let sql = match tasks {
-        ClaimedTasks::Plain => TAKE_ABANDONED_PLAIN_SQL,
-        ClaimedTasks::Tenant => TAKE_ABANDONED_TENANT_SQL,
-    };
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let batch_nonce = uuid::Uuid::new_v4().to_string();
-    let ttl_ms = millis(ttl);
-    // Checked, not retried: a dropped socket after commit would re-run and
-    // leave the first batch's newly claimed tokens orphaned until TTL.
-    let mut tx = crate::store::pg_retry::checked(store.pool.begin())
-        .await
-        .map_err(|e| failed("take_abandoned_batch", &e))?;
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(sql)
-        .bind(millis(quiet))
-        .bind(limit)
-        .bind(millis(hand_off_window))
-        .bind(owner)
-        .bind(ttl_ms)
-        .bind(exclude_task_ids)
-        .bind(&batch_nonce)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|e| failed("take_abandoned_batch", &e))?;
-    finish_abandoned_batch(tx, rows, owner, ttl_ms, &batch_nonce).await
+    let scope = crate::store::tenant::TenantContext::partition();
+    let exclude_scoped: Vec<(String, String)> = exclude_task_ids
+        .iter()
+        .map(|id| (scope.clone(), id.clone()))
+        .collect();
+    take_abandoned_batch_scoped(
+        store,
+        owner,
+        ttl,
+        quiet,
+        hand_off_window,
+        &exclude_scoped,
+        limit,
+    )
+    .await
 }
 
 /// Partition-scoped counterpart to [`take_abandoned_batch`]: excludes

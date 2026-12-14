@@ -159,7 +159,8 @@ pub(in crate::delegation) async fn encode_params(
     record: &DelegationRecord,
     cipher: Option<&Arc<dyn JournalCipher>>,
 ) -> ClientResult<Vec<u8>> {
-    let raw = serde_json::to_vec(params).map_err(ClientError::Serialization)?;
+    let raw =
+        zeroize::Zeroizing::new(serde_json::to_vec(params).map_err(ClientError::Serialization)?);
     seal_blob(raw, record, PARAMS_FIELD, cipher).await
 }
 
@@ -172,7 +173,7 @@ pub(in crate::delegation) async fn decode_params(
     let Some(blob) = record.params_blob.as_ref() else {
         return Ok(None);
     };
-    let raw = open_blob(blob.clone(), record, PARAMS_FIELD, cipher).await?;
+    let raw = zeroize::Zeroizing::new(open_blob(blob.clone(), record, PARAMS_FIELD, cipher).await?);
     serde_json::from_slice(&raw)
         .map(Some)
         .map_err(ClientError::Serialization)
@@ -186,12 +187,17 @@ pub(in crate::delegation) async fn encode_budget(
     tenant: Option<&str>,
     cipher: Option<&Arc<dyn JournalCipher>>,
 ) -> ClientResult<Vec<u8>> {
-    let raw = serde_json::to_vec(snapshot).map_err(ClientError::Serialization)?;
+    let mut raw =
+        zeroize::Zeroizing::new(serde_json::to_vec(snapshot).map_err(ClientError::Serialization)?);
     let Some(cipher) = cipher else {
-        return Ok(raw);
+        return Ok(std::mem::take(&mut *raw));
     };
     let aad = journal_blob_aad(record_id, owner, tenant, BUDGET_FIELD);
-    cipher.seal(raw, &aad).await.map_err(ClientError::Protocol)
+    let payload = std::mem::take(&mut *raw);
+    cipher
+        .seal(payload, &aad)
+        .await
+        .map_err(ClientError::Protocol)
 }
 
 /// Decodes (and optionally decrypts) a [`BudgetSnapshot`] from a recovered
@@ -203,23 +209,27 @@ pub(in crate::delegation) async fn decode_budget(
     let Some(blob) = record.budget_blob.as_ref() else {
         return Ok(None);
     };
-    let raw = open_blob(blob.clone(), record, BUDGET_FIELD, cipher).await?;
+    let raw = zeroize::Zeroizing::new(open_blob(blob.clone(), record, BUDGET_FIELD, cipher).await?);
     serde_json::from_slice(&raw)
         .map(Some)
         .map_err(ClientError::Serialization)
 }
 
 async fn seal_blob(
-    raw: Vec<u8>,
+    mut raw: zeroize::Zeroizing<Vec<u8>>,
     record: &DelegationRecord,
     field: &str,
     cipher: Option<&Arc<dyn JournalCipher>>,
 ) -> ClientResult<Vec<u8>> {
     let Some(cipher) = cipher else {
-        return Ok(raw);
+        return Ok(std::mem::take(&mut *raw));
     };
     let aad = journal_blob_aad(&record.id, &record.owner, record.tenant.as_deref(), field);
-    cipher.seal(raw, &aad).await.map_err(ClientError::Protocol)
+    let payload = std::mem::take(&mut *raw);
+    cipher
+        .seal(payload, &aad)
+        .await
+        .map_err(ClientError::Protocol)
 }
 
 async fn open_blob(

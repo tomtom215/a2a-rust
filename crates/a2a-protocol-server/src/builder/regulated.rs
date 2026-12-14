@@ -5,7 +5,7 @@
 //! asks of the builder, and the check every declaration of an external control
 //! passes (adversarial review of 2026-11-13).
 
-use super::RequestHandlerBuilder;
+use super::{RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
 use crate::profile::{ExternalControl, ProfileKind};
 
@@ -66,6 +66,7 @@ impl RequestHandlerBuilder {
                  and any caller reaches every task",
             );
         }
+        self.check_regulated_isolation()?;
         #[cfg(all(feature = "audit", feature = "encryption"))]
         self.check_regulated_audit()?;
         #[cfg(not(all(feature = "audit", feature = "encryption")))]
@@ -79,6 +80,62 @@ impl RequestHandlerBuilder {
                  how it is met, for the record",
                 missing.name()
             ));
+        }
+        Ok(())
+    }
+
+    #[cfg_attr(not(feature = "encryption"), allow(clippy::unused_self))]
+    const fn steering_is_sealed(&self) -> bool {
+        #[cfg(feature = "encryption")]
+        {
+            self.steering_cipher.is_some()
+        }
+        #[cfg(not(feature = "encryption"))]
+        {
+            false
+        }
+    }
+
+    /// Refuses tenant-isolation waivers and unverified tenant resolvers under
+    /// regulated data.
+    fn check_regulated_isolation(&self) -> ServerResult<()> {
+        if self.tenant_isolation == TenantIsolation::SharedAccepted {
+            return refuse(
+                "does not allow accept_unisolated_tenants(): tenants must not share \
+                 unisolated records under regulated data",
+            );
+        }
+        if self.tenant_resolver.is_some() {
+            if !self.tenant_resolver_authorized {
+                return refuse(
+                    "found a tenant resolver that is not declared authorized: use \
+                     with_authorized_tenant_resolver so a client cannot choose another \
+                     tenant's partition",
+                );
+            }
+            if self.caller_isolation == Some(super::CallerIsolation::Shared)
+                && self.task_store.is_none()
+            {
+                return refuse(
+                    "with a tenant resolver and share_tasks_across_callers(), requires an \
+                     explicit tenant-isolating task store (TenantAware*): the default task \
+                     store shares records across all tenants",
+                );
+            }
+            let task_isolates = self
+                .task_store
+                .as_ref()
+                .is_none_or(|s| s.isolates_tenants());
+            let push_isolates = self
+                .push_config_store
+                .as_ref()
+                .is_none_or(|s| s.isolates_tenants());
+            if !(task_isolates && push_isolates) {
+                return refuse(
+                    "with a tenant resolver configured, requires tenant-isolating task and \
+                     push-config stores (TenantAware*)",
+                );
+            }
         }
         Ok(())
     }
@@ -158,6 +215,27 @@ impl RequestHandlerBuilder {
                 "found a push outbox that does not seal event payloads at rest: \
                  configure with_cipher (PushConfigCipher), or declare \
                  ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.steering.is_some() && !self.steering_is_sealed() {
+            return refuse(
+                "found steering enabled without a steering cipher: configure \
+                 with_steering_cipher (feature `encryption`) so cross-replica steering \
+                 messages are never stored in the clear, or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.executor.step_journal_sealed() == Some(false) {
+            return refuse(
+                "found a step journal on the executor that does not seal checkpoints at rest: \
+                 configure ToolLoop::with_journal_cipher (feature `encryption`), or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.executor.delegation_journal_sealed() == Some(false) {
+            return refuse(
+                "found a delegation journal on the executor that does not seal payloads at rest: \
+                 configure a JournalCipher, or declare ExternalControl::EncryptionAtRest",
             );
         }
         Ok(())

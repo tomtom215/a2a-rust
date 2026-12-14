@@ -67,6 +67,8 @@ pub(super) const INDEX_DDL: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS a2a_delegations_tenant_caller
         ON a2a_delegations (substr(tenant, instr(tenant, char(31)) + 1), started_at_ms, id)
         WHERE tenant IS NOT NULL AND instr(tenant, char(31)) > 0",
+    "CREATE INDEX IF NOT EXISTS a2a_delegations_settled_updated
+        ON a2a_delegations (updated_at_ms) WHERE outcome IS NOT NULL",
 ];
 
 pub(super) const BEGIN_SQL: &str = "INSERT INTO a2a_delegations

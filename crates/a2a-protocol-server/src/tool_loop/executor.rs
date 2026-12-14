@@ -250,6 +250,14 @@ impl AgentExecutor for ToolLoopExecutor {
             }
         })
     }
+
+    fn step_journal_sealed(&self) -> Option<bool> {
+        self.tool_loop
+            .journal
+            .store
+            .as_ref()
+            .map(|_| self.tool_loop.journal.seals())
+    }
 }
 
 /// What the status message of a task that completed with a cut-off answer

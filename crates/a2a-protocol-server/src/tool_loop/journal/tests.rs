@@ -398,3 +398,167 @@ fn a_handle_says_what_it_holds_without_printing_it() {
         );
     }
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_runs_of_does_not_select_body_column() {
+    let pool = crate::sqlite_pool::sqlite_pool("sqlite::memory:")
+        .await
+        .unwrap();
+    let journal = crate::tool_loop::SqliteStepJournal::from_pool(pool.clone())
+        .await
+        .unwrap();
+    // Insert a row whose `body` is non-UTF-8 raw BLOB bytes. If `runs_of`
+    // selects `body` and decodes it as TEXT/String, this call fails/panics.
+    sqlx::query(
+        "INSERT INTO a2a_run_journal
+            (run_key, revision, body, updated_at, tenant, principal, task, completed)
+         VALUES ('run-blob', 3, X'FFFE', 12345, 'acme', 'alice', 't-1', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let runs = journal
+        .runs_of("alice", Some("acme"))
+        .await
+        .expect("runs_of must not select body");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].key, "run-blob");
+    assert_eq!(runs[0].revision, 3);
+    assert!(runs[0].completed);
+    assert_eq!(runs[0].updated_at_ms, 12345);
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_runs_of_and_runs_of_page_paginate_past_500_runs_without_reading_body() {
+    let pool = crate::sqlite_pool::sqlite_pool("sqlite::memory:")
+        .await
+        .unwrap();
+    let journal = crate::tool_loop::SqliteStepJournal::from_pool(pool.clone())
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    for i in 0..550u32 {
+        let key = format!("run-{i:04}");
+        sqlx::query(
+            "INSERT INTO a2a_run_journal
+                (run_key, revision, body, updated_at, tenant, principal, task, completed)
+             VALUES (?1, 1, X'FFFE', ?2, 'acme', 'alice', 't-1', 0)",
+        )
+        .bind(&key)
+        .bind(i64::from(i))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    // Paginate explicitly via runs_of_page.
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = journal
+            .runs_of_page("alice", Some("acme"), after.as_deref(), 120)
+            .await
+            .expect("page");
+        assert!(page.len() <= 120);
+        if page.is_empty() {
+            break;
+        }
+        after = Some(page.last().unwrap().key.clone());
+        seen.extend(page);
+    }
+    assert_eq!(seen.len(), 550);
+    assert_eq!(seen[0].key, "run-0000");
+    assert_eq!(seen[549].key, "run-0549");
+
+    // `runs_of` paginates internally across the 500-row batch boundary.
+    let all = journal.runs_of("alice", Some("acme")).await.unwrap();
+    assert_eq!(all.len(), 550);
+    assert_eq!(all, seen);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn postgres_runs_of_paginates_and_never_selects_body_column() {
+    let admin_url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let admin = sqlx::postgres::PgPool::connect(&admin_url).await.unwrap();
+    let name = format!("a2a_journal_runs_{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let url = format!("{}/{name}", admin_url.rsplit_once('/').expect("path").0);
+    let pool = sqlx::postgres::PgPool::connect(&url).await.unwrap();
+    let journal = crate::tool_loop::PostgresStepJournal::from_pool(pool.clone())
+        .await
+        .unwrap();
+
+    // Seed 550 rows with 4 KiB bodies to cross the 500-row pagination boundary.
+    sqlx::query(
+        "INSERT INTO a2a_run_journal
+            (run_key, revision, body, updated_at, tenant, principal, task, completed)
+         SELECT 'run-' || lpad(g::text, 4, '0'), 1, repeat('X', 4096), g, 'acme', 'alice', 't-' || g, (g % 2 = 0)
+           FROM generate_series(1, 550) g",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE a2a_run_journal")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Verify EXPLAIN (VERBOSE) on the exact SUMMARY_COLUMNS query omits `body`.
+    let (plan,): (serde_json::Value,) = sqlx::query_as(
+        "EXPLAIN (VERBOSE, FORMAT JSON)
+         SELECT run_key, revision, updated_at, tenant, principal, task, completed
+           FROM a2a_run_journal
+          WHERE principal = $1 AND ($2::TEXT IS NULL OR tenant = $2)
+          ORDER BY run_key ASC LIMIT $3",
+    )
+    .bind("alice")
+    .bind(Some("acme"))
+    .bind(500_i64)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let plan_str = plan.to_string();
+    assert!(
+        !plan_str.contains("\"body\"") && !plan_str.contains(".body"),
+        "EXPLAIN output must not project `body`: {plan_str}"
+    );
+
+    // Explicit keyset pagination via `runs_of_page`.
+    let mut paged = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = journal
+            .runs_of_page("alice", Some("acme"), after.as_deref(), 150)
+            .await
+            .expect("runs_of_page");
+        assert!(page.len() <= 150);
+        if page.is_empty() {
+            break;
+        }
+        after = Some(page.last().unwrap().key.clone());
+        paged.extend(page);
+    }
+    assert_eq!(paged.len(), 550);
+    assert_eq!(paged[0].key, "run-0001");
+    assert_eq!(paged[549].key, "run-0550");
+
+    // Full `runs_of` paginates across > 500 rows cleanly.
+    let all = journal.runs_of("alice", Some("acme")).await.unwrap();
+    assert_eq!(all, paged);
+
+    drop(pool);
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await;
+}

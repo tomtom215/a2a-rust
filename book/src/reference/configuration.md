@@ -151,6 +151,8 @@ Shared configuration for JSON-RPC, REST, and Axum dispatchers. Pass to
 | `sse_keep_alive_interval` | `Duration` | 30s | Periodic keep-alive comment interval for SSE streams |
 | `sse_channel_capacity` | `usize` | 64 | SSE response body channel buffer size |
 | `max_batch_size` | `usize` | 100 | Maximum requests in a JSON-RPC batch |
+| `batch_timeout` | `Duration` | 60s | Overall wall-clock deadline for executing a JSON-RPC batch request |
+| `max_batch_response_bytes` | `usize` | 16 MiB | Maximum cumulative serialized response size for a JSON-RPC batch |
 | `require_version_header` | `bool` | true | Reject a data-plane request with no `A2A-Version` header as `VersionNotSupported` (spec §3.6.2: absent means 0.3) |
 | `agent_card_max_age` | `u32` | 3600 | `Cache-Control: max-age`, in seconds, for the public agent card; set it to how often the card changes (spec §8.6.1) |
 | `base_path` | `Option<String>` | none | `with_base_path("/agents/billing")`: a path prefix a reverse proxy keeps, taken off a request's path before routing (the card is then under the prefix, a tenant segment after it); a request outside it is routed as before |

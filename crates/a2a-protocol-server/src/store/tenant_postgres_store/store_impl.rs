@@ -433,31 +433,32 @@ impl TaskStore for TenantAwarePostgresTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let tenant = TenantContext::partition();
-            // Explicit as well as cascaded, matching the SQLite store so the
-            // two backends delete the same rows in the same order rather than
-            // one of them relying on a constraint the other cannot.
+            // Explicit as well as cascaded, inside one transaction so a
+            // mid-delete failure never strips child rows while leaving the
+            // task row behind.
             crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query(evlog::PG_DELETE_FOR_TASK)
-                    .bind(&tenant)
-                    .bind(id.0.as_str())
-                    .execute(&self.pool)
-            })
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-
-            crate::store::task_messages::postgres::delete_for_task(
-                &self.pool,
-                &*self.metrics,
-                Some(&tenant),
-                id.0.as_str(),
-            )
-            .await?;
-
-            crate::store::pg_retry::retry(&*self.metrics, || {
-                sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = $1 AND id = $2")
-                    .bind(&tenant)
-                    .bind(id.0.as_str())
-                    .execute(&self.pool)
+                let tenant = tenant.as_str();
+                async move {
+                    let mut tx = self.pool.begin().await?;
+                    sqlx::query(evlog::PG_DELETE_FOR_TASK)
+                        .bind(tenant)
+                        .bind(id.0.as_str())
+                        .execute(&mut *tx)
+                        .await?;
+                    crate::store::task_messages::postgres::delete_for_task_in_tx(
+                        &mut tx,
+                        Some(tenant),
+                        id.0.as_str(),
+                    )
+                    .await?;
+                    sqlx::query("DELETE FROM tenant_tasks WHERE tenant_id = $1 AND id = $2")
+                        .bind(tenant)
+                        .bind(id.0.as_str())
+                        .execute(&mut *tx)
+                        .await?;
+                    tx.commit().await?;
+                    Ok::<(), sqlx::Error>(())
+                }
             })
             .await
             .map_err(|e| to_a2a_error(&e))?;

@@ -4,7 +4,7 @@
 //! The PostgreSQL outbox's table, and what an earlier build's table is missing.
 
 /// Applied in order, under the crate's schema lock.
-pub(super) const SCHEMA: [&str; 21] = [
+pub(super) const SCHEMA: [&str; 22] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq                BIGSERIAL   PRIMARY KEY,
         delivery_id        TEXT        NOT NULL UNIQUE,
@@ -49,6 +49,9 @@ pub(super) const SCHEMA: [&str; 21] = [
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
         ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_due ON a2a_push_outbox (due_at)",
+    // Supports owner-scoped lease renewal and release queries without table scans.
+    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_owner
+        ON a2a_push_outbox (owner) WHERE owner IS NOT NULL",
     // Indexed caller lookups for GDPR export and erasure without table scans.
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_caller
         ON a2a_push_outbox (caller, seq) WHERE caller IS NOT NULL",

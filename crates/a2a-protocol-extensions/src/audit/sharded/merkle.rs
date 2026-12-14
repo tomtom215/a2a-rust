@@ -13,7 +13,9 @@ use super::{
     LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead, belongs_to_logical_chain, merkle_root,
 };
 use crate::audit::chain::ChainReport;
-use crate::audit::checkpoint::{Checkpoint, TrustedKey, verify_checkpoint};
+use crate::audit::checkpoint::{
+    Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint,
+};
 use crate::audit::record::AuditRecord;
 
 /// Constant-memory verification summary of one physical stream, produced by
@@ -202,10 +204,14 @@ fn verify_merkle_list_summaries(
         .map(|c| c.seq)
         .max();
 
-    for cp in merkle_checkpoints
-        .iter()
-        .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
-    {
+    for cp in merkle_checkpoints.iter().filter(|c| c.chain == base_chain) {
+        if let Err(e) = validate_checkpoint_fields(cp) {
+            set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
+            continue;
+        }
+        if cp.kind != MERKLE_CHECKPOINT_KIND {
+            continue;
+        }
         if cp.seq == 0 {
             set_failure(failure, "merkle checkpoint seq must be at least 1".into());
             continue;
@@ -400,10 +406,14 @@ pub(super) fn verify_merkle_list(
         .max();
 
     let mut verified = 0usize;
-    for cp in merkle_checkpoints
-        .iter()
-        .filter(|c| c.chain == base_chain && c.kind == MERKLE_CHECKPOINT_KIND)
-    {
+    for cp in merkle_checkpoints.iter().filter(|c| c.chain == base_chain) {
+        if let Err(e) = validate_checkpoint_fields(cp) {
+            set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
+            continue;
+        }
+        if cp.kind != MERKLE_CHECKPOINT_KIND {
+            continue;
+        }
         if verify_one_merkle(
             base_chain,
             cp,

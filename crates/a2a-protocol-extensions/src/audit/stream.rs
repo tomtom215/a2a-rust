@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::chain::{ChainFailure, ChainReport};
-use super::checkpoint::{Checkpoint, TrustedKey, verify_checkpoint};
+use super::checkpoint::{Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint};
 use super::record::{AuditRecord, SCHEMA};
 
 /// Incremental, constant-memory verifier for a single audit chain.
@@ -142,6 +142,10 @@ impl ChainVerifier {
             .iter()
             .filter(|c| c.chain == self.report.chain && c.kind != "merkle")
         {
+            if let Err(e) = validate_checkpoint_fields(c) {
+                self.report.failure = Some(failure(c.seq, format!("checkpoint: {e}")));
+                return self.report;
+            }
             if c.seq == 0 {
                 self.report.failure = Some(failure(0, "checkpoint seq must be at least 1"));
                 return self.report;
@@ -204,7 +208,10 @@ impl ChainVerifier {
         }
         self.cp_indexed = true;
         for (idx, c) in self.checkpoints.iter().enumerate() {
-            if c.chain == self.report.chain && c.kind != "anchor" && c.kind != "merkle" {
+            if c.chain == self.report.chain
+                && c.kind == "checkpoint"
+                && validate_checkpoint_fields(c).is_ok()
+            {
                 self.cp_by_seq.entry(c.seq).or_default().push(idx);
             }
         }
@@ -213,6 +220,9 @@ impl ChainVerifier {
     fn check_record(&mut self, r: &AuditRecord, is_first: bool) -> Option<ChainFailure> {
         if r.schema != SCHEMA {
             return Some(failure(r.seq, format!("unknown schema {:?}", r.schema)));
+        }
+        if r.kind.trim().is_empty() {
+            return Some(failure(r.seq, "record kind must not be empty"));
         }
         if r.seq == 0 {
             return Some(failure(0, "record seq must be at least 1"));
@@ -349,5 +359,101 @@ mod tests {
         // Whole-chain deletion with surviving checkpoint fails identically.
         let empty = ChainVerifier::new(Some("acme"), checkpoints, keys).finish();
         assert!(!empty.is_intact());
+    }
+
+    #[test]
+    fn batch_and_stream_verifiers_reject_invalid_checkpoint_kind_schema_and_blank_record_kind() {
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let signer =
+            CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "s1", pkcs8.as_ref()).expect("signer");
+        let keys = vec![signer.public_key()];
+
+        let mut r1 = AuditRecord::new("acme", kind::CALL);
+        r1.seal(1, None, "2026-12-09T00:00:01.000Z".into())
+            .expect("seal");
+        let mut r2 = AuditRecord::new("acme", kind::CALL);
+        r2.seal(2, Some(r1.hash.clone()), "2026-12-09T00:00:02.000Z".into())
+            .expect("seal");
+
+        // Bogus checkpoint kind (even signed, even below range) must be rejected.
+        let mut bogus_kind = Checkpoint::new(
+            "bogus",
+            "acme",
+            1,
+            r1.hash.clone(),
+            "2026-12-09T00:00:01.000Z",
+        );
+        signer.sign(&mut bogus_kind).expect("sign");
+
+        let batch = verify_chain_for(
+            "acme",
+            &[r1.clone(), r2.clone()],
+            &[bogus_kind.clone()],
+            &keys,
+        );
+        let mut sv = ChainVerifier::new(Some("acme"), vec![bogus_kind], keys.clone());
+        sv.push(&r1);
+        sv.push(&r2);
+        let streamed = sv.finish();
+        assert!(
+            !batch.is_intact(),
+            "batch must reject bogus checkpoint kind"
+        );
+        assert!(
+            !streamed.is_intact(),
+            "stream must reject bogus checkpoint kind"
+        );
+        assert_eq!(streamed, batch);
+
+        // Anchor with wrong schema must be rejected even when seq < last.
+        let mut bad_anchor = Checkpoint::new(
+            "anchor",
+            "acme",
+            1,
+            r1.hash.clone(),
+            "2026-12-09T00:00:01.000Z",
+        );
+        bad_anchor.schema = "wrong-schema/1".to_owned();
+        signer.sign(&mut bad_anchor).expect("sign");
+
+        let batch_anchor = verify_chain_for(
+            "acme",
+            &[r1.clone(), r2.clone()],
+            &[bad_anchor.clone()],
+            &keys,
+        );
+        let mut sv_anchor = ChainVerifier::new(Some("acme"), vec![bad_anchor], keys.clone());
+        sv_anchor.push(&r1);
+        sv_anchor.push(&r2);
+        let streamed_anchor = sv_anchor.finish();
+        assert!(
+            !batch_anchor.is_intact(),
+            "batch must reject wrong anchor schema"
+        );
+        assert!(
+            !streamed_anchor.is_intact(),
+            "stream must reject wrong anchor schema"
+        );
+        assert_eq!(streamed_anchor, batch_anchor);
+
+        // Blank record kind must be rejected by both verifiers.
+        let mut blank_kind = AuditRecord::new("acme", "   ");
+        blank_kind
+            .seal(1, None, "2026-12-09T00:00:01.000Z".into())
+            .expect("seal");
+        let batch_blank = verify_chain_for("acme", &[blank_kind.clone()], &[], &keys);
+        let mut sv_blank = ChainVerifier::new(Some("acme"), vec![], keys);
+        sv_blank.push(&blank_kind);
+        let streamed_blank = sv_blank.finish();
+        assert!(
+            !batch_blank.is_intact(),
+            "batch must reject blank record kind"
+        );
+        assert!(
+            !streamed_blank.is_intact(),
+            "stream must reject blank record kind"
+        );
+        assert_eq!(streamed_blank, batch_blank);
     }
 }

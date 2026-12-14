@@ -40,7 +40,10 @@ pub(super) async fn append_next_naming(
     .map(|r| (u64_of(r.get::<i64, _>(0)), r.get::<String, _>(1)));
     let record: AuditRecord = seal(head, None).await?;
     let key_chain = logical_base(chain);
-    let wanted = json(&sids)?;
+    let mut unique_sids: Vec<&str> = sids.iter().map(String::as_str).collect();
+    unique_sids.sort_unstable();
+    unique_sids.dedup();
+    let wanted = json(&unique_sids)?;
     let mut tx = crate::sqlite_pool::begin_immediate(pool)
         .await
         .map_err(|e| db(&e))?;
@@ -58,7 +61,7 @@ pub(super) async fn append_next_naming(
     .bind(&record.hash)
     .bind(json(&record)?)
     .bind(&wanted)
-    .bind(i64::try_from(sids.len()).unwrap_or(i64::MAX))
+    .bind(i64::try_from(unique_sids.len()).unwrap_or(i64::MAX))
     .bind(key_chain)
     .bind(wal_id)
     .execute(&mut *tx)
@@ -99,11 +102,13 @@ pub(super) async fn append_next_naming(
     .await
     .map_err(|e| db(&e))?;
     tx.rollback().await.map_err(|e| db(&e))?;
-    Ok(if usize::try_from(present).unwrap_or(0) < sids.len() {
-        NamedAppend::KeyGone
-    } else {
-        NamedAppend::Lost
-    })
+    Ok(
+        if usize::try_from(present).unwrap_or(0) < unique_sids.len() {
+            NamedAppend::KeyGone
+        } else {
+            NamedAppend::Lost
+        },
+    )
 }
 
 /// One `BEGIN IMMEDIATE` transaction taking `SQLite`'s write lock up front so

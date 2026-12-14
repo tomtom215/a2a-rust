@@ -26,6 +26,7 @@
 //! | 11 | Add `pending_until` to `idempotency_keys` — lease expiry for uncommitted pre-save claims (F-015) |
 //! | 12 | Add `a2a_task_messages` — normalized per-task history table for O(1) continuation appends (F-014) |
 //! | 13 | Add `a2a_replica_heartbeats`, `heartbeat_managed`, and indexed `tasks.hand_off_until` for O(R) renewal and zero-TOAST parallel reaping (F-011) |
+//! | 14 | Add retention and idempotency expiration indexes on `tasks` and `idempotency_keys` |
 //!
 //! This table listed 1 and 2 while five existed. [`BUILTIN_PG_MIGRATIONS`] is
 //! the list; the test below fails if the two stop agreeing on how many there
@@ -183,6 +184,12 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)",
         // Pre-Migration-13 claims stay valid with `heartbeat_managed = FALSE` and upgrade
         // seamlessly on their first renewal.
         sql: super::claim::postgres::MIGRATION_13_SQL,
+    },
+    PgMigration {
+        version: 14,
+        description: "Add retention and idempotency expiration indexes",
+        sql: "CREATE INDEX IF NOT EXISTS idx_tasks_retention ON tasks(state, updated_at) WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED');\n\
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at);",
     },
 ];
 

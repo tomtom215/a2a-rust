@@ -429,4 +429,67 @@ mod tests {
             "entering an unfenced, uncalled CapturedTenant must reset outer caller and fence"
         );
     }
+
+    #[tokio::test]
+    async fn captured_tenant_scope_inner_mutations_and_yields_never_bleed_to_outer_scope() {
+        let unfenced_acme =
+            TenantContext::scope_request("acme", async { TenantContext::capture() }).await;
+
+        TenantContext::scope_partition("globex\u{1f}bearer:bob", "fence-bob", async {
+            let inner = unfenced_acme
+                .clone()
+                .scope(async {
+                    assert_eq!(TenantContext::current(), "acme");
+                    assert_eq!(TenantContext::caller(), None);
+                    assert_eq!(TenantContext::fence(), None);
+                    tokio::task::yield_now().await;
+                    assert!(TenantContext::set_caller("bearer:alice"));
+                    assert!(TenantContext::set_fence("fence-alice"));
+                    tokio::task::yield_now().await;
+                    (
+                        TenantContext::current(),
+                        TenantContext::caller(),
+                        TenantContext::fence(),
+                    )
+                })
+                .await;
+            assert_eq!(
+                inner,
+                (
+                    "acme".to_owned(),
+                    Some("bearer:alice".to_owned()),
+                    Some("fence-alice".to_owned()),
+                )
+            );
+            assert_eq!(TenantContext::current(), "globex");
+            assert_eq!(TenantContext::caller().as_deref(), Some("bearer:bob"));
+            assert_eq!(TenantContext::fence().as_deref(), Some("fence-bob"));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn captured_tenant_scope_restores_outer_scope_on_panic() {
+        use futures_util::FutureExt as _;
+        use std::panic::AssertUnwindSafe;
+
+        let unfenced_acme =
+            TenantContext::scope_request("acme", async { TenantContext::capture() }).await;
+
+        TenantContext::scope_partition("globex\u{1f}bearer:bob", "fence-bob", async {
+            let panicked = AssertUnwindSafe(unfenced_acme.scope(async {
+                assert_eq!(TenantContext::current(), "acme");
+                assert_eq!(TenantContext::caller(), None);
+                assert_eq!(TenantContext::fence(), None);
+                panic!("simulated inner panic");
+            }))
+            .catch_unwind()
+            .await;
+            assert!(panicked.is_err());
+            assert_eq!(TenantContext::current(), "globex");
+            assert_eq!(TenantContext::caller().as_deref(), Some("bearer:bob"));
+            assert_eq!(TenantContext::fence().as_deref(), Some("fence-bob"));
+        })
+        .await;
+    }
 }

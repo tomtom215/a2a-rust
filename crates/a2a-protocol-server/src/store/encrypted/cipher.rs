@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 use crate::push::PushConfigCipher;
@@ -201,7 +201,8 @@ impl Aes256GcmCipher {
         Arc::new(self)
     }
 
-    fn seal_now(&self, mut plaintext: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+    fn seal_now(&self, plaintext: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+        let plaintext = Zeroizing::new(plaintext);
         // Counted before sealing, so that two concurrent seals can never both
         // be the one past the limit; a seal that then fails still counts,
         // which errs toward the budget.
@@ -228,24 +229,30 @@ impl Aes256GcmCipher {
         self.random
             .fill(&mut nonce)
             .map_err(|_| A2aError::internal("no randomness for a nonce"))?;
+        // Pre-allocate space for the GCM tag so `seal_in_place_append_tag`
+        // never reallocates and frees an unzeroized copy of `plaintext`.
+        let mut buf = Zeroizing::new(Vec::with_capacity(plaintext.len() + TAG_LEN));
+        buf.extend_from_slice(&plaintext);
+        drop(plaintext);
         key.seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(context),
-            &mut plaintext,
+            &mut *buf,
         )
         .map_err(|_| A2aError::internal("sealing failed"))?;
         let id = self.active.as_bytes();
-        let mut sealed = Vec::with_capacity(1 + id.len() + NONCE_LEN + plaintext.len());
+        let mut sealed = Vec::with_capacity(1 + id.len() + NONCE_LEN + buf.len());
         // `expand` refused any id longer than one byte can count.
         #[allow(clippy::cast_possible_truncation)]
         sealed.push(id.len() as u8);
         sealed.extend_from_slice(id);
         sealed.extend_from_slice(&nonce);
-        sealed.extend_from_slice(&plaintext);
+        sealed.extend_from_slice(&buf);
         Ok(sealed)
     }
 
-    fn open_now(&self, mut sealed: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+    fn open_now(&self, sealed: Vec<u8>, context: &[u8]) -> A2aResult<Vec<u8>> {
+        let mut sealed = Zeroizing::new(sealed);
         // One message for every failure, so an error says nothing about
         // which check refused the value.
         let refused = || A2aError::internal("a stored value could not be opened");
@@ -265,8 +272,10 @@ impl Aes256GcmCipher {
             .open_within(nonce, Aad::from(context), &mut sealed, start..)
             .map_err(|_| refused())?
             .len();
-        sealed.truncate(len);
-        Ok(sealed)
+        sealed[len..].zeroize();
+        let mut out = Vec::with_capacity(len);
+        out.extend_from_slice(&sealed[..len]);
+        Ok(out)
     }
 }
 

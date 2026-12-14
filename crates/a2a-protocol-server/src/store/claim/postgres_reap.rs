@@ -161,84 +161,11 @@ pub(super) const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id
     LIMIT $2";
 
 /// Single-CTE `FOR UPDATE OF t SKIP LOCKED` candidate lock + fast-path insert
-/// for plain `tasks`. Existing claim rows return `token = NULL` and are locked
+/// for plain `tasks`, excluding `(scope, task_id)` pairs rather than bare task
+/// ids. Existing claim rows return `token = NULL` and are locked
 /// `FOR UPDATE OF c SKIP LOCKED` before checking `a2a_replica_heartbeats` in a
 /// fresh snapshot so concurrent `RENEW_SQL` promotions never trigger
 /// `EvalPlanQual` skew or deadlock against fenced writes.
-const TAKE_ABANDONED_PLAIN_SQL: &str = concat!(
-    "WITH candidates AS (
-         SELECT '' AS scope, t.id AS task_id
-           FROM tasks t
-          WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
-            AND t.updated_at < now() - $1 * interval '1 millisecond'
-            AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) AS ex(id) WHERE ex.id = t.id)
-            AND NOT EXISTS (
-                SELECT 1 FROM a2a_task_claims c
-                 WHERE c.scope = '' AND c.task_id = t.id AND ",
-    claim_is_live!(),
-    "       )
-            AND NOT EXISTS (
-                SELECT 1 FROM a2a_task_claims lc
-                 WHERE lc.scope = 'a2a.legacy' AND lc.task_id = t.id AND lc.expires_at >= now()
-            )
-            AND (t.hand_off_until IS NULL OR t.hand_off_until <= now() - $3 * interval '1 millisecond')
-          ORDER BY t.updated_at
-          LIMIT $2
-          FOR UPDATE OF t SKIP LOCKED
-     ),
-     inserted AS (
-         INSERT INTO a2a_task_claims
-             (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
-         SELECT c.scope, c.task_id, $4, $7 || ':' || (row_number() OVER ())::text, FALSE,
-                now() + $5 * interval '1 millisecond', FALSE
-           FROM candidates c
-         ON CONFLICT (scope, task_id) DO NOTHING
-         RETURNING scope, task_id, token
-     )
-     SELECT c.scope, c.task_id, i.token
-       FROM candidates c
-       LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
-);
-
-/// Single-CTE `FOR UPDATE OF t SKIP LOCKED` candidate lock + fast-path insert
-/// for `tenant_tasks`.
-const TAKE_ABANDONED_TENANT_SQL: &str = concat!(
-    "WITH candidates AS (
-         SELECT t.tenant_id AS scope, t.id AS task_id
-           FROM tenant_tasks t
-          WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
-            AND t.updated_at < now() - $1 * interval '1 millisecond'
-            AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) AS ex(id) WHERE ex.id = t.id)
-            AND NOT EXISTS (
-                SELECT 1 FROM a2a_task_claims c
-                 WHERE c.scope = t.tenant_id AND c.task_id = t.id AND ",
-    claim_is_live!(),
-    "       )
-            AND NOT EXISTS (
-                SELECT 1 FROM a2a_task_claims lc
-                 WHERE lc.scope = 'a2a.legacy' AND lc.task_id = t.id AND lc.expires_at >= now()
-            )
-            AND (t.hand_off_until IS NULL OR t.hand_off_until <= now() - $3 * interval '1 millisecond')
-          ORDER BY t.updated_at
-          LIMIT $2
-          FOR UPDATE OF t SKIP LOCKED
-     ),
-     inserted AS (
-         INSERT INTO a2a_task_claims
-             (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
-         SELECT c.scope, c.task_id, $4, $7 || ':' || (row_number() OVER ())::text, FALSE,
-                now() + $5 * interval '1 millisecond', FALSE
-           FROM candidates c
-         ON CONFLICT (scope, task_id) DO NOTHING
-         RETURNING scope, task_id, token
-     )
-     SELECT c.scope, c.task_id, i.token
-       FROM candidates c
-       LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
-);
-
-/// Partition-scoped counterpart to [`TAKE_ABANDONED_PLAIN_SQL`], excluding
-/// `(scope, task_id)` pairs rather than bare task ids.
 const TAKE_ABANDONED_PLAIN_SCOPED_SQL: &str = concat!(
     "WITH candidates AS (
          SELECT '' AS scope, t.id AS task_id
@@ -277,9 +204,10 @@ const TAKE_ABANDONED_PLAIN_SCOPED_SQL: &str = concat!(
        LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
 );
 
-/// Partition-scoped counterpart to [`TAKE_ABANDONED_TENANT_SQL`], excluding
-/// `(scope, task_id)` pairs so a local turn on one partition never blocks
-/// reaping an abandoned colliding `task_id` in another partition.
+/// Single-CTE `FOR UPDATE OF t SKIP LOCKED` candidate lock + fast-path insert
+/// for `tenant_tasks`, excluding `(scope, task_id)` pairs so a local turn on
+/// one partition never blocks reaping an abandoned colliding `task_id` in
+/// another partition.
 pub(in crate::store::claim) const TAKE_ABANDONED_TENANT_SCOPED_SQL: &str = concat!(
     "WITH candidates AS (
          SELECT t.tenant_id AS scope, t.id AS task_id

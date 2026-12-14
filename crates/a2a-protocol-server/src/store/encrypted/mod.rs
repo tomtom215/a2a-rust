@@ -15,19 +15,23 @@
 //! status message and its artifacts, and of every event in its log, is
 //! replaced by a sealed `data` part (see [`SEALED_MEDIA_TYPE`]) holding the
 //! whole original part — content, metadata, filename and media type — under
-//! an authenticated cipher. Each part is bound to where it is stored: the
+//! an authenticated cipher. Task, message, artifact, and stream-event
+//! `metadata` objects as well as artifact `name` and `description` fields are
+//! likewise sealed under per-field associated data (preserving only the
+//! non-secret boolean hand-off marker on status messages so SQL reaper indexes
+//! continue to operate). Each sealed value is bound to where it is stored: the
 //! tenant partition, the task, the record or the log position, the message
-//! or artifact id, and its index there. A part that was altered, moved to any
-//! other such place, sealed under a key the cipher does not hold, or stored
+//! or artifact id, and its index or field. A value that was altered, moved to
+//! any other such place, sealed under a key the cipher does not hold, or stored
 //! unsealed fails the read; nothing is returned unauthenticated.
 //!
 //! # What is not
 //!
-//! - **The structure around the parts**, because the stores query it: task,
-//!   context, message and artifact ids, roles, states, timestamps, artifact
-//!   names and descriptions, message `extensions` and `referenceTaskIds`, and
-//!   the `metadata` of tasks, messages, artifacts and events. Keep personal
-//!   data out of those fields. Part counts and sizes are visible too.
+//! - **The structure around the sealed fields**, because the stores query it:
+//!   task, context, message and artifact ids, roles, states, timestamps,
+//!   message `extensions` and `referenceTaskIds`, and the non-secret boolean
+//!   hand-off indicator. Keep personal data out of identifiers and extension
+//!   URIs. Part counts and sizes are visible too.
 //! - **The shape of a record.** The binding covers each part, not the set of
 //!   them: whole messages or artifacts reordered or removed, parts removed
 //!   from the end of one, parts exchanged between two messages (or two

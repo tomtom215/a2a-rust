@@ -498,3 +498,207 @@ async fn a_trim_reaches_the_wrapped_log() {
     assert_eq!(store.trim_event_log(&id, 3).await.unwrap(), 2);
     assert_eq!(inner.earliest_event_seq(&id).await.unwrap(), Some(3));
 }
+
+#[tokio::test]
+async fn task_message_artifact_and_event_metadata_and_headers_are_sealed_at_rest() {
+    use crate::executor::HAND_OFF_METADATA_KEY;
+
+    let (store, inner) = wrapped(cipher("k1", 1));
+    let id = TaskId::new("t-meta");
+    let mut t = task("t-meta");
+    t.metadata = Some(serde_json::json!({ "patient": SECRET }));
+    t.status.message.as_mut().unwrap().metadata = Some(serde_json::json!({
+        HAND_OFF_METADATA_KEY: true,
+        "status_secret": SECRET
+    }));
+    t.history.as_mut().unwrap()[0].metadata = Some(serde_json::json!({ "history_secret": SECRET }));
+    let art = &mut t.artifacts.as_mut().unwrap()[0];
+    art.name = Some(format!("{SECRET}-name"));
+    art.description = Some(format!("{SECRET}-desc"));
+    art.metadata = Some(serde_json::json!({ "artifact_secret": SECRET }));
+
+    store.save(&t).await.unwrap();
+
+    // Underlying store must hold zero plaintext in task/message/artifact metadata or headers,
+    // while preserving the boolean hand-off marker for SQL reaper indexing.
+    let stored = held(&inner, "t-meta").await;
+    let stored_json = json(&stored);
+    assert!(
+        !stored_json.contains(SECRET),
+        "metadata/header plaintext leaked to store: {stored_json}"
+    );
+    assert_eq!(
+        stored
+            .status
+            .message
+            .as_ref()
+            .and_then(|m| m.metadata.as_ref())
+            .and_then(|v| v.get(HAND_OFF_METADATA_KEY)),
+        Some(&serde_json::json!(true)),
+        "hand-off boolean marker must remain readable for SQL reaper index"
+    );
+
+    // Full round-trip restores all metadata, name, and description verbatim.
+    let read = store.get(&id).await.unwrap().unwrap();
+    assert_eq!(json(&read), json(&t));
+
+    // Logged StatusUpdate and ArtifactUpdate events must seal event & artifact metadata/headers too.
+    let mut su = TaskStatusUpdateEvent::new(id.clone(), t.context_id.clone(), t.status.clone());
+    su.metadata = Some(serde_json::json!({ "status_event_secret": SECRET }));
+    let mut au = TaskArtifactUpdateEvent::new(
+        id.clone(),
+        t.context_id.clone(),
+        t.artifacts.as_ref().unwrap()[0].clone(),
+    );
+    au.metadata = Some(serde_json::json!({ "artifact_event_secret": SECRET }));
+    let ev1 = StreamResponse::StatusUpdate(su);
+    let ev2 = StreamResponse::ArtifactUpdate(au);
+    store.append_event(&id, 1, &ev1).await.unwrap();
+    store.append_event(&id, 2, &ev2).await.unwrap();
+
+    let raw_events = inner.read_events(&id, 0, 10).await.unwrap();
+    for rec in &raw_events {
+        let raw_json = json(&rec.event);
+        assert!(
+            !raw_json.contains(SECRET),
+            "event metadata/header plaintext leaked to log: {raw_json}"
+        );
+    }
+    let opened_events = store.read_events(&id, 0, 10).await.unwrap();
+    assert_eq!(json(&opened_events[0].event), json(&ev1));
+    assert_eq!(json(&opened_events[1].event), json(&ev2));
+}
+
+#[tokio::test]
+async fn metadata_and_artifact_header_binding_deltas_and_unsealed_rejection() {
+    let (store, inner) = wrapped(cipher("k1", 1));
+    let id = TaskId::new("t-bind");
+    let mut t = task("t-bind");
+    t.metadata = Some(serde_json::json!({ "k": SECRET }));
+    t.artifacts.as_mut().unwrap()[0].name = Some(format!("{SECRET}-n"));
+    t.artifacts.as_mut().unwrap()[0].description = Some(format!("{SECRET}-d"));
+    store.save(&t).await.unwrap();
+
+    // Swapping sealed artifact.name into artifact.description must fail AAD verification.
+    let mut swapped = held(&inner, "t-bind").await;
+    let sealed_name = swapped.artifacts.as_ref().unwrap()[0].name.clone();
+    swapped.artifacts.as_mut().unwrap()[0].description = sealed_name;
+    inner.save(&swapped).await.unwrap();
+    assert!(
+        store.get(&id).await.is_err(),
+        "swapped artifact name/description must fail AAD check"
+    );
+
+    // Restoring valid sealed record and tampering with task.metadata unsealed fails closed.
+    store.save(&t).await.unwrap();
+    let mut unsealed_meta = held(&inner, "t-bind").await;
+    unsealed_meta.metadata = Some(serde_json::json!({ "injected": "plain" }));
+    inner.save(&unsealed_meta).await.unwrap();
+    assert!(
+        store.get(&id).await.is_err(),
+        "unsealed metadata must fail when accept_unsealed is false"
+    );
+    let lenient =
+        EncryptedTaskStore::from_arc(Arc::clone(&inner) as Arc<_>, cipher("k1", 1).into_arc())
+            .accept_unsealed_parts();
+    assert_eq!(
+        lenient.get(&id).await.unwrap().unwrap().metadata,
+        Some(serde_json::json!({ "injected": "plain" }))
+    );
+
+    // Status delta and pushed artifact delta seal metadata & headers too.
+    store.save(&t).await.unwrap();
+    let mut status_msg = Message::agent_text("s-delta", SECRET);
+    status_msg.metadata = Some(serde_json::json!({ "delta_meta": SECRET }));
+    t.status.message = Some(status_msg);
+    store.save_status_delta(&t).await.unwrap();
+    assert!(!json(&held(&inner, "t-bind").await).contains(SECRET));
+
+    let mut pushed = Artifact::new("pushed-art", vec![Part::text(SECRET)]);
+    pushed.name = Some(format!("{SECRET}-pushed-name"));
+    pushed.description = Some(format!("{SECRET}-pushed-desc"));
+    pushed.metadata = Some(serde_json::json!({ "pushed_meta": SECRET }));
+    t.artifacts.as_mut().unwrap().push(pushed);
+    store
+        .save_artifact_delta(&t, ArtifactDelta::Pushed { index: 1 })
+        .await
+        .unwrap();
+    assert!(!json(&held(&inner, "t-bind").await).contains(SECRET));
+    assert_eq!(json(&store.get(&id).await.unwrap().unwrap()), json(&t));
+
+    // AppendedParts delta must preserve both task.metadata and artifact.metadata sealed.
+    t.artifacts.as_mut().unwrap()[1]
+        .parts
+        .push(Part::text(format!("{SECRET}-chunk2")));
+    store
+        .save_artifact_delta(&t, ArtifactDelta::AppendedParts { index: 1, count: 1 })
+        .await
+        .unwrap();
+    assert!(!json(&held(&inner, "t-bind").await).contains(SECRET));
+    assert_eq!(json(&store.get(&id).await.unwrap().unwrap()), json(&t));
+}
+
+#[tokio::test]
+async fn open_metadata_rejects_injected_sibling_keys_and_forged_hand_off_markers() {
+    use crate::executor::HAND_OFF_METADATA_KEY;
+
+    let (store, inner) = wrapped(cipher("k1", 1));
+    let id = TaskId::new("t-env-tamper");
+    let mut t = task("t-env-tamper");
+    t.metadata = Some(serde_json::json!({ "task_secret": SECRET }));
+    t.status.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ "plain": "no-handoff" }));
+    store.save(&t).await.unwrap();
+
+    // 1. Extra unauthenticated sibling key on sealed task.metadata must be rejected.
+    let mut tampered = held(&inner, "t-env-tamper").await;
+    tampered
+        .metadata
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("injected".to_owned(), serde_json::json!("evil"));
+    inner.save(&tampered).await.unwrap();
+    assert!(
+        store.get(&id).await.is_err(),
+        "extra unauthenticated key alongside sealedMetadata must fail closed"
+    );
+
+    // 2. Injecting hand-off marker onto non-message metadata (task.metadata) must fail closed.
+    store.save(&t).await.unwrap();
+    let mut task_handoff = held(&inner, "t-env-tamper").await;
+    task_handoff
+        .metadata
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert(HAND_OFF_METADATA_KEY.to_owned(), serde_json::json!(true));
+    inner.save(&task_handoff).await.unwrap();
+    assert!(
+        store.get(&id).await.is_err(),
+        "hand-off marker on non-message metadata must fail closed"
+    );
+
+    // 3. Forging hand-off marker onto a status message whose plaintext did NOT set hand-off=true
+    //    must fail closed on read.
+    store.save(&t).await.unwrap();
+    let mut forged_handoff = held(&inner, "t-env-tamper").await;
+    forged_handoff
+        .status
+        .message
+        .as_mut()
+        .unwrap()
+        .metadata
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert(HAND_OFF_METADATA_KEY.to_owned(), serde_json::json!(true));
+    inner.save(&forged_handoff).await.unwrap();
+    assert!(
+        store.get(&id).await.is_err(),
+        "forged outer hand-off marker disagreeing with sealed plaintext must fail closed"
+    );
+}

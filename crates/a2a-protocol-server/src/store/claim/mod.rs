@@ -257,28 +257,13 @@ pub trait TurnClaimStore: Send + Sync + 'static {
         limit: usize,
     ) -> Fut<'a, Vec<ClaimedAbandoned>> {
         Box::pin(async move {
-            let found = self
-                .abandoned_except_handed_off(quiet, hand_off_window, limit)
-                .await?;
-            let mut taken = Vec::with_capacity(found.len());
-            for (scope, task_id) in found {
-                if exclude_task_ids.iter().any(|id| id == &task_id) {
-                    continue;
-                }
-                let token = uuid::Uuid::new_v4().to_string();
-                match self.claim(&scope, &task_id, owner, &token, ttl).await {
-                    Ok(true) => taken.push(ClaimedAbandoned {
-                        scope,
-                        task_id,
-                        token,
-                    }),
-                    Ok(false) => {}
-                    Err(_e) => {
-                        trace_warn!(task_id, error = %_e, "abandoned task not claimed");
-                    }
-                }
-            }
-            Ok(taken)
+            let scope = crate::store::tenant::TenantContext::partition();
+            let scoped: Vec<(String, String)> = exclude_task_ids
+                .iter()
+                .map(|id| (scope.clone(), id.clone()))
+                .collect();
+            self.take_abandoned_batch_scoped(owner, ttl, quiet, hand_off_window, &scoped, limit)
+                .await
         })
     }
 

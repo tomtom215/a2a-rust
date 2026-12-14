@@ -47,6 +47,10 @@ pub const CREATE_CALLER_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS idx_a2a_ta
     ON a2a_task_claims (substr(scope, instr(scope, char(31)) + 1), scope, task_id)
     WHERE instr(scope, char(31)) > 0";
 
+/// Supports expired-claim sweeps and ended-unreleased ordering.
+pub const CREATE_EXPIRES_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_a2a_task_claims_expires ON a2a_task_claims(expires_at_ms)";
+
 /// Both, for migration 9.
 pub const MIGRATION_SQL: &str = concat!(create_table!(), ";\n", create_owner_index!(), ";");
 
@@ -137,6 +141,7 @@ impl SqliteTurnClaims {
             CREATE_TABLE_SQL,
             CREATE_OWNER_INDEX_SQL,
             CREATE_CALLER_INDEX_SQL,
+            CREATE_EXPIRES_INDEX_SQL,
         ] {
             sqlx::query(statement)
                 .execute(&pool)

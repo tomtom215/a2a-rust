@@ -33,6 +33,8 @@ const SCHEMA: [&str; 8] = [
 ];
 
 const COLUMNS: &str = "run_key, revision, body, updated_at, tenant, principal, task, completed";
+const SUMMARY_COLUMNS: &str = "run_key, revision, updated_at, tenant, principal, task, completed";
+const SUMMARY_PAGE_SIZE: usize = 500;
 
 /// Checkpoints in a PostgreSQL table, `a2a_run_journal`, created if absent.
 ///
@@ -87,6 +89,17 @@ fn failed(what: &str, e: &sqlx::Error) -> JournalError {
 
 fn revision_of(r: u64) -> Result<i64, JournalError> {
     i64::try_from(r).map_err(|_| JournalError::Store("a revision past i64".to_owned()))
+}
+
+/// The summary metadata a row holds (excluding `body`).
+fn summary_of(row: &PgRow) -> RunSummary {
+    RunSummary {
+        key: row.get(0),
+        revision: u64::try_from(row.get::<i64, _>(1)).unwrap_or(0),
+        owner: RunOwner::new(row.get(3), row.get(4), row.get(5)),
+        completed: row.get(6),
+        updated_at_ms: row.get(2),
+    }
 }
 
 /// The key and the entry a row holds.
@@ -217,25 +230,73 @@ impl StepJournal for PostgresStepJournal {
         tenant: Option<&'a str>,
     ) -> JournalFuture<'a, Vec<RunSummary>> {
         Box::pin(async move {
-            let sql = format!(
-                "SELECT {COLUMNS} FROM a2a_run_journal
-                 WHERE principal = $1 AND ($2::TEXT IS NULL OR tenant = $2) ORDER BY run_key"
-            );
-            let rows = pg_retry::retry(self.metrics.as_ref(), || {
-                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                    .bind(principal)
-                    .bind(tenant)
-                    .fetch_all(&self.pool)
-            })
-            .await
-            .map_err(|e| failed("runs_of", &e))?;
-            Ok(rows
-                .iter()
-                .map(|r| {
-                    let (key, entry) = entry_of(r);
-                    entry.summary(&key)
-                })
-                .collect())
+            let mut out = Vec::new();
+            let mut after_key: Option<String> = None;
+            loop {
+                let page = self
+                    .runs_of_page(principal, tenant, after_key.as_deref(), SUMMARY_PAGE_SIZE)
+                    .await?;
+                let page_len = page.len();
+                if let Some(last) = page.last() {
+                    after_key = Some(last.key.clone());
+                }
+                out.extend(page);
+                if page_len < SUMMARY_PAGE_SIZE {
+                    break;
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn runs_of_page<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+        after_key: Option<&'a str>,
+        limit: usize,
+    ) -> JournalFuture<'a, Vec<RunSummary>> {
+        Box::pin(async move {
+            if limit == 0 {
+                return Ok(Vec::new());
+            }
+            let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+            let rows = match after_key {
+                None => {
+                    let sql = format!(
+                        "SELECT {SUMMARY_COLUMNS} FROM a2a_run_journal
+                         WHERE principal = $1 AND ($2::TEXT IS NULL OR tenant = $2)
+                         ORDER BY run_key ASC LIMIT $3"
+                    );
+                    pg_retry::retry(self.metrics.as_ref(), || {
+                        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                            .bind(principal)
+                            .bind(tenant)
+                            .bind(limit_i64)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+                Some(last_key) => {
+                    let sql = format!(
+                        "SELECT {SUMMARY_COLUMNS} FROM a2a_run_journal
+                         WHERE principal = $1 AND ($2::TEXT IS NULL OR tenant = $2)
+                           AND run_key > $3
+                         ORDER BY run_key ASC LIMIT $4"
+                    );
+                    pg_retry::retry(self.metrics.as_ref(), || {
+                        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                            .bind(principal)
+                            .bind(tenant)
+                            .bind(last_key)
+                            .bind(limit_i64)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+            }
+            .map_err(|e| failed("runs_of_page", &e))?;
+            Ok(rows.iter().map(summary_of).collect())
         })
     }
 

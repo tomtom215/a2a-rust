@@ -412,4 +412,160 @@ mod complete {
             .build()
             .expect("explicit opt-outs allow volatile store and short retention");
     }
+
+    #[test]
+    fn unsealed_steering_is_refused_unless_encryption_at_rest_declared() {
+        use crate::SteeringConfig;
+
+        let why = refusal(regulated().with_steering(SteeringConfig::new()));
+        assert!(why.contains("steering"), "{why}");
+        regulated()
+            .with_steering(SteeringConfig::new())
+            .with_steering_cipher(cipher())
+            .build()
+            .expect("steering accepted when steering cipher is configured");
+        regulated()
+            .with_steering(SteeringConfig::new())
+            .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
+            .build()
+            .expect("steering accepted when EncryptionAtRest is declared");
+    }
+
+    #[test]
+    fn unsealed_delegation_journal_on_executor_is_refused_unless_declared() {
+        use crate::executor::AgentExecutor;
+        use std::future::Future;
+        use std::pin::Pin;
+
+        struct DelegatingExec(bool);
+        impl AgentExecutor for DelegatingExec {
+            fn execute<'a>(
+                &'a self,
+                _ctx: &'a crate::RequestContext,
+                _queue: &'a dyn crate::EventQueueWriter,
+            ) -> Pin<Box<dyn Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>>
+            {
+                Box::pin(async { Ok(()) })
+            }
+            fn delegation_journal_sealed(&self) -> Option<bool> {
+                Some(self.0)
+            }
+        }
+
+        let make = |sealed: bool| {
+            declared(
+                RequestHandlerBuilder::new(DelegatingExec(sealed))
+                    .without_agent_card()
+                    .with_profile(Profile::RegulatedData)
+                    .with_interceptor(authenticated())
+                    .share_tasks_across_callers()
+                    .with_audit(log(true, true))
+                    .with_task_store(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher()))
+                    .refuse_private_file_urls(),
+            )
+        };
+        let why = refusal(make(false));
+        assert!(why.contains("delegation journal"), "{why}");
+        make(true)
+            .build()
+            .expect("sealed delegation journal accepted");
+        make(false)
+            .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
+            .build()
+            .expect("unsealed delegation journal accepted with EncryptionAtRest");
+    }
+
+    #[test]
+    fn unisolated_tenants_and_unauthorized_tenant_resolver_are_refused() {
+        use crate::tenant_resolver::HeaderTenantResolver;
+
+        let why = refusal(regulated().accept_unisolated_tenants());
+        assert!(why.contains("accept_unisolated_tenants"), "{why}");
+
+        let why = refusal(regulated().with_tenant_resolver(HeaderTenantResolver::new("x-tenant")));
+        assert!(why.contains("with_authorized_tenant_resolver"), "{why}");
+
+        // With EncryptionAtRest declared and share_tasks_across_callers(), omitting
+        // task_store would fall back to an unisolated InMemoryTaskStore; must refuse.
+        let default_unisolated = declared(
+            RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .with_profile(Profile::RegulatedData)
+                .with_interceptor(authenticated())
+                .share_tasks_across_callers()
+                .with_authorized_tenant_resolver(HeaderTenantResolver::new("x-tenant"))
+                .with_audit(log(true, true))
+                .declare_external_control(ExternalControl::EncryptionAtRest, "LUKS")
+                .refuse_private_file_urls(),
+        );
+        let why = refusal(default_unisolated);
+        assert!(why.contains("tenant"), "{why}");
+    }
+
+    #[cfg(feature = "tool-loop")]
+    #[test]
+    fn unsealed_executor_step_journal_is_refused_unless_cipher_or_declared() {
+        use crate::tool_loop::{
+            ChatRequest, InMemoryStepJournal, ModelTurn, ToolLoop, ToolLoopExecutor, ToolModel,
+        };
+        use std::future::Future;
+        use std::pin::Pin;
+
+        struct NoopModel;
+        impl ToolModel for NoopModel {
+            fn model_name(&self) -> &'static str {
+                "noop"
+            }
+            fn provider_name(&self) -> &'static str {
+                "test"
+            }
+            fn complete<'a>(
+                &'a self,
+                _req: ChatRequest<'a>,
+            ) -> Pin<
+                Box<
+                    dyn Future<Output = Result<ModelTurn, crate::tool_loop::ModelError>>
+                        + Send
+                        + 'a,
+                >,
+            > {
+                Box::pin(async { Ok(ModelTurn::new("ok", Vec::new())) })
+            }
+        }
+
+        let unsealed_exec = ToolLoopExecutor::new(
+            ToolLoop::new(NoopModel, crate::tool_loop::ToolSet::new())
+                .with_journal(Arc::new(InMemoryStepJournal::new())),
+        );
+        let builder = declared(
+            RequestHandlerBuilder::new(unsealed_exec)
+                .without_agent_card()
+                .with_profile(Profile::RegulatedData)
+                .with_interceptor(authenticated())
+                .share_tasks_across_callers()
+                .with_audit(log(true, true))
+                .with_task_store(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher()))
+                .refuse_private_file_urls(),
+        );
+        let why = refusal(builder);
+        assert!(why.contains("step journal"), "{why}");
+
+        let sealed_exec = ToolLoopExecutor::new(
+            ToolLoop::new(NoopModel, crate::tool_loop::ToolSet::new())
+                .with_journal(Arc::new(InMemoryStepJournal::new()))
+                .with_journal_cipher(cipher()),
+        );
+        declared(
+            RequestHandlerBuilder::new(sealed_exec)
+                .without_agent_card()
+                .with_profile(Profile::RegulatedData)
+                .with_interceptor(authenticated())
+                .share_tasks_across_callers()
+                .with_audit(log(true, true))
+                .with_task_store(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher()))
+                .refuse_private_file_urls(),
+        )
+        .build()
+        .expect("sealed step journal accepted under RegulatedData");
+    }
 }

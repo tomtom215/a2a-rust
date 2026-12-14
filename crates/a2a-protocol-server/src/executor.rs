@@ -177,6 +177,27 @@ pub trait AgentExecutor: Send + Sync + 'static {
     fn on_shutdown<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
+
+    /// Reports whether a step journal attached to this executor seals its
+    /// checkpoints at rest.
+    ///
+    /// Returns `Some(true)` if a step journal is attached and configured with
+    /// encryption, `Some(false)` if a step journal is attached without
+    /// encryption, or `None` if no step journal is attached (or the executor
+    /// does not report journal status).
+    fn step_journal_sealed(&self) -> Option<bool> {
+        None
+    }
+
+    /// Reports whether a delegation journal attached to this executor seals
+    /// its payloads at rest.
+    ///
+    /// Returns `Some(true)` if a delegation journal is attached and configured
+    /// with encryption, `Some(false)` if attached without encryption, or `None`
+    /// if no delegation journal is attached (or not reported).
+    fn delegation_journal_sealed(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// The status-message metadata key that marks a turn a shutdown handed back

@@ -149,11 +149,11 @@ async fn a_column_from_pool_already_added_does_not_fail_its_migration() {
         .await
         .expect("from_pool adds the column");
 
-    // v9's and v12's tables `from_pool` also created, and their `IF NOT EXISTS`
-    // lets them apply cleanly; v10's and v11's columns `from_pool` also added,
-    // as v8's.
+    // v9's and v12's tables and v13's indexes `from_pool` also created, and
+    // their `IF NOT EXISTS` lets them apply cleanly; v10's and v11's columns
+    // `from_pool` also added, as v8's.
     let applied = MigrationRunner::new(pool.clone()).run_pending().await;
-    assert_eq!(applied.expect("v8 to v12 apply"), [8, 9, 10, 11, 12]);
+    assert_eq!(applied.expect("v8 to v13 apply"), [8, 9, 10, 11, 12, 13]);
     for (table, column) in [
         ("tasks", "applied_seq"),
         ("task_artifact_appends", "applied_seq"),

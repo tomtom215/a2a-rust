@@ -403,6 +403,31 @@ pub trait StepJournal: Send + Sync + 'static {
         tenant: Option<&'a str>,
     ) -> JournalFuture<'a, Vec<RunSummary>>;
 
+    /// Paginated counterpart to [`runs_of`](Self::runs_of): returns at most
+    /// `limit` [`RunSummary`] entries for `principal` (in `tenant` when given)
+    /// strictly after `after_key` in ascending key order, without reading the
+    /// checkpoint body column.
+    fn runs_of_page<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+        after_key: Option<&'a str>,
+        limit: usize,
+    ) -> JournalFuture<'a, Vec<RunSummary>> {
+        Box::pin(async move {
+            if limit == 0 {
+                return Ok(Vec::new());
+            }
+            let mut all = self.runs_of(principal, tenant).await?;
+            all.sort_by(|a, b| a.key.cmp(&b.key));
+            Ok(all
+                .into_iter()
+                .filter(|r| after_key.is_none_or(|after| r.key.as_str() > after))
+                .take(limit)
+                .collect())
+        })
+    }
+
     /// Deletes every run of `principal`, in `tenant` when one is given;
     /// returns how many went. What a person's erasure must call for the
     /// journal: the task store's and the audit log's do not reach it. A

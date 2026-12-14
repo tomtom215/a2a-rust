@@ -271,6 +271,11 @@ impl PostgresTaskStore {
                 // Supports the most-recently-updated-first ordering and composite
                 // (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC, id DESC)",
+                // Supports batched terminal retention sweeps without altering running-task plans.
+                "CREATE INDEX IF NOT EXISTS idx_tasks_retention ON tasks(state, updated_at)
+                 WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
+                // Supports batched expiration sweeps on idempotency_keys.
+                "CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at)",
                 // Read by the fence in every task write (`crate::store::claim`);
                 // the other half of pg migration 8 and 13 (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,

@@ -5,7 +5,7 @@
 
 //! Verifying an audit chain.
 
-use super::checkpoint::{Checkpoint, TrustedKey, verify_checkpoint};
+use super::checkpoint::{Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint};
 use super::record::{AuditRecord, SCHEMA};
 
 /// What [`verify_chain`] found.
@@ -158,6 +158,9 @@ fn check_records(
         if r.schema != SCHEMA {
             return Some(failure(r.seq, format!("unknown schema {:?}", r.schema)));
         }
+        if r.kind.trim().is_empty() {
+            return Some(failure(r.seq, "record kind must not be empty"));
+        }
         if r.seq == 0 {
             return Some(failure(0, "record seq must be at least 1"));
         }
@@ -253,6 +256,9 @@ fn check_checkpoints(
         .iter()
         .filter(|c| c.chain == report.chain && c.kind != "merkle")
     {
+        if let Err(e) = validate_checkpoint_fields(c) {
+            return Some(failure(c.seq, format!("checkpoint: {e}")));
+        }
         if c.seq == 0 {
             return Some(failure(0, "checkpoint seq must be at least 1"));
         }

@@ -18,8 +18,9 @@ use super::store::{
 mod fence;
 mod sql;
 use sql::{
-    INSERT_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SHARED_SQL, LOCK_CATALOG_SQL, PRUNE_EMPTY_CHAIN_SQL,
-    REGISTER_CHAIN_SQL, SCHEMA, db, i64_of, json, parse, u64_of,
+    INSERT_SQL, INSERT_SUBJECT_REFS_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SHARED_SQL, LOCK_CATALOG_SQL,
+    PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, extract_sids, i64_of, json, parse,
+    u64_of,
 };
 
 /// An [`AuditStore`] in `PostgreSQL` tables `a2a_audit_records`,
@@ -101,17 +102,29 @@ impl AuditStore for PostgresAuditStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
+            let encoded = json(record)?;
             let done = sqlx::query(INSERT_SQL)
                 .bind(&record.chain)
                 .bind(i64_of(record.seq))
                 .bind(record_millis(record))
                 .bind(&record.hash)
-                .bind(json(record)?)
+                .bind(&encoded)
                 .bind(wal_record_id_of(record))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;
             if done.rows_affected() == 1 {
+                let ref_sids = extract_sids(&encoded, &[]);
+                if !ref_sids.is_empty() {
+                    sqlx::query(INSERT_SUBJECT_REFS_SQL)
+                        .bind(logical_base(&record.chain))
+                        .bind(&record.chain)
+                        .bind(i64_of(record.seq))
+                        .bind(&ref_sids)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| db(&e))?;
+                }
                 sqlx::query(REGISTER_CHAIN_SQL)
                     .bind(&record.chain)
                     .execute(&mut *tx)
@@ -253,6 +266,12 @@ impl AuditStore for PostgresAuditStore {
                 .map_err(|e| db(&e))?;
             sqlx::query(LOCK_CATALOG_SQL)
                 .bind(chain)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| db(&e))?;
+            sqlx::query("DELETE FROM a2a_audit_subject_refs WHERE chain = $1 AND seq <= $2")
+                .bind(chain)
+                .bind(i64_of(seq))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| db(&e))?;

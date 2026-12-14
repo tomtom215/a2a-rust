@@ -41,6 +41,18 @@ impl RequestHandlerBuilder {
         self
     }
 
+    /// Seals cross-replica steering messages stored in the turn-claim store
+    /// with `cipher` before persistence and opens them upon delivery.
+    #[cfg(feature = "encryption")]
+    #[must_use]
+    pub fn with_steering_cipher(
+        mut self,
+        cipher: std::sync::Arc<dyn crate::store::encrypted::ContentCipher>,
+    ) -> Self {
+        self.steering_cipher = Some(cipher);
+        self
+    }
+
     /// Refuses a steering configuration that could never deliver anything.
     pub(super) fn check_steering(&self) -> ServerResult<()> {
         let Some(config) = &self.steering else {

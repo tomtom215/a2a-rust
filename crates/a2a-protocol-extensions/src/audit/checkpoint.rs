@@ -277,18 +277,39 @@ impl TrustedKey {
     }
 }
 
+/// Validates that a checkpoint carries the known schema identifier and one of
+/// the recognized checkpoint kinds (`"checkpoint"`, `"anchor"`, or `"merkle"`).
+pub(super) fn validate_checkpoint_fields(checkpoint: &Checkpoint) -> A2aResult<()> {
+    if checkpoint.schema != CHECKPOINT_SCHEMA {
+        return Err(A2aError::invalid_params(format!(
+            "unknown checkpoint schema {:?}",
+            checkpoint.schema
+        )));
+    }
+    if !matches!(checkpoint.kind.as_str(), "checkpoint" | "anchor" | "merkle") {
+        return Err(A2aError::invalid_params(format!(
+            "unknown checkpoint kind {:?}",
+            checkpoint.kind
+        )));
+    }
+    Ok(())
+}
+
 /// Checks a checkpoint's signature against the keys a verifier trusts.
 ///
-/// The key is chosen by the header's `kid`, and must also be of the header's
-/// `alg`: a key is never tried under an algorithm it was not declared for.
+/// Candidate keys must match the header's `alg` (a key is never tried under an
+/// algorithm it was not declared for). When the protected header carries a
+/// non-empty `kid`, every trusted key matching `(kid, alg)` is tried; when
+/// `kid` is absent or empty, every trusted key matching `alg` is tried.
 ///
 /// # Errors
 ///
-/// Returns an error naming why it does not verify: unsigned, malformed
-/// header, a header that names critical extensions (`crit`, which no verifier
-/// here understands), unknown algorithm, no trusted key with that `kid` and
-/// `alg`, or a bad signature.
+/// Returns an error naming why it does not verify: invalid `schema` or `kind`,
+/// unsigned, malformed header, a header that names critical extensions (`crit`,
+/// which no verifier here understands), unknown algorithm, no trusted key
+/// matching the header, or a bad signature.
 pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aResult<()> {
+    validate_checkpoint_fields(checkpoint)?;
     if !checkpoint.is_signed() {
         return Err(A2aError::invalid_params("checkpoint is unsigned"));
     }
@@ -297,6 +318,11 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
         .map_err(|_| A2aError::invalid_params("checkpoint header is not base64url"))?;
     let header: serde_json::Value = serde_json::from_slice(&header)
         .map_err(|_| A2aError::invalid_params("checkpoint header is not JSON"))?;
+    if !header.is_object() {
+        return Err(A2aError::invalid_params(
+            "checkpoint header must be a JSON object",
+        ));
+    }
     // RFC 7515 4.1.11: a JWS naming critical extensions is invalid to a
     // verifier that understands none, as this one does. Until 2026-11-06 the
     // member was ignored here.
@@ -308,11 +334,26 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
     let alg_name = header["alg"].as_str().unwrap_or_default();
     let alg = SigningAlg::from_jws(alg_name)
         .ok_or_else(|| A2aError::invalid_params(format!("unsupported alg {alg_name:?}")))?;
-    let kid = header["kid"].as_str().unwrap_or_default();
-    let key = keys
+    let kid = match header.get("kid") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(k)) if k.is_empty() => None,
+        Some(serde_json::Value::String(k)) => Some(k.as_str()),
+        Some(_) => {
+            return Err(A2aError::invalid_params(
+                "checkpoint header kid must be a string",
+            ));
+        }
+    };
+    let mut candidates = keys
         .iter()
-        .find(|k| k.kid == kid && k.alg == alg)
-        .ok_or_else(|| A2aError::invalid_params(format!("no trusted {alg_name} key {kid:?}")))?;
+        .filter(|k| k.alg == alg && kid.is_none_or(|id| k.kid == id))
+        .peekable();
+    if candidates.peek().is_none() {
+        return Err(A2aError::invalid_params(format!(
+            "no trusted {alg_name} key {:?}",
+            kid.unwrap_or_default()
+        )));
+    }
     let sig = URL_SAFE_NO_PAD
         .decode(&checkpoint.signature)
         .map_err(|_| A2aError::invalid_params("checkpoint signature is not base64url"))?;
@@ -321,9 +362,17 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
         SigningAlg::Es256 => &signature::ECDSA_P256_SHA256_FIXED,
         SigningAlg::EdDsa => &signature::ED25519,
     };
-    signature::UnparsedPublicKey::new(verifier, &key.public_key)
-        .verify(input.as_bytes(), &sig)
-        .map_err(|_| A2aError::invalid_params("checkpoint signature does not verify"))
+    for key in candidates {
+        if signature::UnparsedPublicKey::new(verifier, &key.public_key)
+            .verify(input.as_bytes(), &sig)
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(A2aError::invalid_params(
+        "checkpoint signature does not verify",
+    ))
 }
 
 #[cfg(test)]
