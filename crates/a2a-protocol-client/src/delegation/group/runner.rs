@@ -5,12 +5,12 @@
 
 //! Bounded fan-out execution engine for [`DelegationGroup`].
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{Id as TaskId, JoinError, JoinSet};
 
 use super::{
     DelegationGroup, DelegationSpec, GroupEntry, GroupMemberOutcome, GroupOutcome, GroupPolicy,
@@ -19,6 +19,7 @@ use super::{
 use crate::delegation::Delegation;
 use crate::delegation::drain::CancellationDrain;
 use crate::delegation::lease_group::LeaseGroup;
+use crate::delegation::options::{ActiveJournalClaim, JournalCleanupSlot};
 use crate::delegation::wheel::RenewalWheel;
 
 struct GroupShared {
@@ -102,11 +103,19 @@ impl RunTracker {
     }
 }
 
+struct InFlightMember {
+    index: usize,
+    label: String,
+    journal_claim: JournalCleanupSlot,
+}
+
 struct LoopCtx<'a> {
     queue: VecDeque<(usize, GroupEntry)>,
     results: Vec<Option<GroupMemberOutcome>>,
     tracker: RunTracker,
     active: JoinSet<TaskDone>,
+    in_flight: HashMap<TaskId, InFlightMember>,
+    deferred_panicked_claims: Vec<ActiveJournalClaim>,
     max_concurrency: usize,
     shared: &'a Arc<GroupShared>,
     cancel_tx: watch::Sender<bool>,
@@ -146,6 +155,8 @@ where
         results: (0..total).map(|_| None).collect(),
         tracker: RunTracker::new(policy, total),
         active: JoinSet::new(),
+        in_flight: HashMap::new(),
+        deferred_panicked_claims: Vec::new(),
         max_concurrency: group.max_concurrency.max(1),
         shared: &shared,
         cancel_tx,
@@ -156,6 +167,14 @@ where
     drive_group_loop(&mut ctx, cancel, hand_off).await;
 
     let drain_report = shared.drain.drain(drain_timeout).await;
+    // Fallback cleanup for workers that panicked after `Delegation` was built:
+    // run strictly after `drain` so `CancellationDrain`'s `settle_fenced` is
+    // never fenced out by a premature `release_claim`. Already-settled records
+    // are idempotent no-ops; timed-out or overflowed drain entries still get
+    // their claim released cleanly.
+    for claim in ctx.deferred_panicked_claims.drain(..) {
+        release_or_settle_claim(claim).await;
+    }
     let members = ctx
         .results
         .into_iter()
@@ -202,9 +221,40 @@ where
                 ext_cancel_done = true;
                 stop_externally(ctx, false);
             }
-            Some(joined) = ctx.active.join_next() => {
-                if let Ok(done) = joined {
-                    on_member_done(ctx, done);
+            Some(joined) = ctx.active.join_next_with_id() => {
+                match joined {
+                    Ok((task_id, done)) => {
+                        ctx.in_flight.remove(&task_id);
+                        on_member_done(ctx, done);
+                    }
+                    Err(join_err) => {
+                        let task_id = join_err.id();
+                        let detail = format_join_error(&join_err);
+                        if let Some(meta) = ctx.in_flight.remove(&task_id) {
+                            // Notify policy first so `FailFast` / impossible `Quorum`
+                            // cancels siblings immediately without blocking on journal I/O.
+                            on_member_done(
+                                ctx,
+                                TaskDone {
+                                    index: meta.index,
+                                    label: meta.label,
+                                    result: MemberResult::TaskFailed(detail),
+                                },
+                            );
+                            let claim = meta
+                                .journal_claim
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take();
+                            if let Some(claim) = claim {
+                                if claim.delegation_created {
+                                    ctx.deferred_panicked_claims.push(claim);
+                                } else {
+                                    release_or_settle_claim(claim).await;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -239,14 +289,67 @@ fn on_member_done(ctx: &mut LoopCtx<'_>, done: TaskDone) {
 
 fn fill_slots(ctx: &mut LoopCtx<'_>) {
     while ctx.active.len() < ctx.max_concurrency {
-        let Some((index, entry)) = ctx.queue.pop_front() else {
+        let Some((index, mut entry)) = ctx.queue.pop_front() else {
             break;
+        };
+        let journal_claim: JournalCleanupSlot = Arc::new(std::sync::Mutex::new(None));
+        let label = match &mut entry {
+            GroupEntry::Spec(spec) => {
+                spec.options.journal_cleanup = Some(Arc::clone(&journal_claim));
+                spec.label.clone()
+            }
+            GroupEntry::Prebuilt { label, delegation } => {
+                if let Some(claim) = delegation.active_journal_claim() {
+                    *journal_claim
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(claim);
+                }
+                label.clone()
+            }
         };
         let shared = Arc::clone(ctx.shared);
         let c_rx = ctx.cancel_rx.clone();
         let h_rx = ctx.hand_off_rx.clone();
-        ctx.active
+        let abort = ctx
+            .active
             .spawn(async move { Box::pin(run_member(index, entry, &shared, c_rx, h_rx)).await });
+        ctx.in_flight.insert(
+            abort.id(),
+            InFlightMember {
+                index,
+                label,
+                journal_claim,
+            },
+        );
+    }
+}
+
+fn format_join_error(err: &JoinError) -> String {
+    if err.is_panic() {
+        "delegation worker task panicked".to_owned()
+    } else if err.is_cancelled() {
+        "delegation worker task was cancelled".to_owned()
+    } else {
+        format!("delegation worker task failed: {err}")
+    }
+}
+
+async fn release_or_settle_claim(claim: ActiveJournalClaim) {
+    let now = crate::delegation::journal::now_ms();
+    if let Some(fence) = &claim.fence {
+        let _ = tokio::time::timeout(
+            crate::delegation::journal::WRITE_BOUND,
+            claim.journal.release_claim(&claim.record_id, fence, now),
+        )
+        .await;
+    } else {
+        let _ = tokio::time::timeout(
+            crate::delegation::journal::WRITE_BOUND,
+            claim
+                .journal
+                .settle(&claim.record_id, "worker_panicked", now),
+        )
+        .await;
     }
 }
 

@@ -926,13 +926,23 @@ impl SyncCollector {
             if !state.task.status.state.is_terminal() {
                 let failed = super::panic_failure(&mut state.task);
                 state.saw_task_shaped_event = true;
-                super::persisting(
+                if let Err(err) = super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
                     crate::metrics::persistence_operation::FAILED_STATE,
                     || self.task_store.save(&state.task),
                 )
-                .await?;
+                .await
+                {
+                    if crate::store::TerminalStateConflict::from_error(&err).is_none()
+                        && crate::store::ClaimLost::from_error(&err).is_none()
+                    {
+                        // Failed state was not persisted: keep the turn claim for
+                        // the reaper rather than silently releasing it.
+                        super::note_ending_owed();
+                    }
+                    return Err(err.into());
+                }
                 // Saved, so the webhooks hear it too and the log records it
                 // (audit D-03).
                 self.end_here(task_id, &failed, None, state).await;
@@ -1024,13 +1034,23 @@ impl SyncCollector {
                     &state.task.id,
                     &state.task.context_id,
                 );
-                super::persisting(
+                if let Err(err) = super::persisting(
                     self.limits.store_write_retry,
                     &*self.metrics,
                     crate::metrics::persistence_operation::FAILED_STATE,
                     || self.task_store.save_status_delta(&state.task),
                 )
-                .await?;
+                .await
+                {
+                    if crate::store::TerminalStateConflict::from_error(&err).is_none()
+                        && crate::store::ClaimLost::from_error(&err).is_none()
+                    {
+                        // Failed state was not persisted: keep the turn claim for
+                        // the reaper rather than silently releasing it.
+                        super::note_ending_owed();
+                    }
+                    return Err(err.into());
+                }
                 state.saw_task_shaped_event = true;
                 // Stored, so logged and announced as an ending like any other
                 // (ENG-07's trace, D11: until 2026-11-29 neither).

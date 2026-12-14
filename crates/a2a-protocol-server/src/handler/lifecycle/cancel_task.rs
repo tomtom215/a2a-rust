@@ -70,22 +70,122 @@ impl RequestHandler {
                         return Err(ServerError::TaskNotCancelable(task_id));
                     }
 
-                    // Signal the cancellation token so the executor can observe the
-                    // cancellation. Without one here the task runs on another
-                    // replica, or nowhere; it is told below, once the store says
-                    // `Canceled` (ADR 0024).
-                    let runs_here = {
+                    // Check whether a turn runs locally in this partition without
+                    // firing its token yet. Persisting `Canceled` before firing
+                    // the local cancellation token or invoking the cancel hook
+                    // guarantees that a cancel refused by the store (e.g. a
+                    // concurrent completion or transient write failure) never
+                    // kills a live executor or pushes a bogus `Canceled` frame
+                    // onto active streams.
+                    let local_entry = {
                         let tokens = self.cancellation_tokens.read().await;
                         TenantContext::with_partition(|partition| {
                             tokens
                                 .get(PartitionedTaskKeyRef::new(partition, &task_id).as_lookup())
                                 .map(|entry| {
-                                    entry.turn.request_cancel();
-                                    entry.token.cancel();
+                                    (std::sync::Arc::clone(&entry.turn), entry.token.clone())
                                 })
-                                .is_some()
                         })
                     };
+
+                    if let Some((turn, token)) = local_entry {
+                        let mut updated = task;
+                        updated.status = crate::handler::cancel_cause::canceled_status(
+                            &updated.id,
+                            &updated.context_id,
+                            a2a_protocol_extensions::cancel_cause::CancelCause::CancelRequested,
+                        );
+                        let mut ending = Ending::reserve(self.ending_sinks(), &updated).await?;
+                        let written = self.task_store.save_status_delta(&updated).await;
+                        match ending.written(&updated, written).await {
+                            Written::Stored => {}
+                            Written::Unsettled(e)
+                                if crate::store::TerminalStateConflict::from_error(&e)
+                                    .is_some() =>
+                            {
+                                return Err(ServerError::TaskNotCancelable(task_id));
+                            }
+                            Written::NotStored(e) => return Err(e.into()),
+                            Written::Unsettled(e) => {
+                                return Err(ServerError::from(e).after_acceptance());
+                            }
+                        }
+
+                        #[cfg(feature = "audit")]
+                        if let Some(log) = &self.audit {
+                            crate::audit::record_cancel_requested(
+                                log,
+                                &*self.metrics,
+                                &call_ctx,
+                                &task_id,
+                                &updated.context_id,
+                            )
+                            .await;
+                        }
+
+                        // `Canceled` is now durable in the store: signal the
+                        // local executor before running `AgentExecutor::cancel`
+                        // and publishing `Canceled` to the live queue.
+                        turn.request_cancel();
+                        token.cancel();
+
+                        let ctx = RequestContext::new(
+                            a2a_protocol_types::message::Message::new(
+                                a2a_protocol_types::message::MessageId::new(
+                                    uuid::Uuid::new_v4().to_string(),
+                                ),
+                                a2a_protocol_types::message::MessageRole::User,
+                                vec![],
+                            )
+                            .with_task_id(task_id.clone())
+                            .with_context_id(updated.context_id.clone()),
+                            task_id.clone(),
+                            updated.context_id.0.clone(),
+                        )
+                        .with_call_context(self.executor_call_context(&call_ctx));
+
+                        let asked = super::super::ExecutorTurn::default();
+                        asked.request_cancel();
+                        let (queue_writer, has_live_queue) = self
+                            .event_queue_manager
+                            .writer_for_cancel_with_status(&task_id)
+                            .await;
+                        let writer = TerminalTracking::new(queue_writer, std::sync::Arc::new(asked));
+                        let hooked = writer.cancel_with(self.executor.as_ref(), &ctx).await;
+
+                        let final_task = match self.task_store.get(&task_id).await {
+                            Ok(Some(task)) => task,
+                            Ok(None) => {
+                                ending.withdraw().await;
+                                return Err(ServerError::TaskNotFound(task_id).after_acceptance());
+                            }
+                            Err(_e) => {
+                                trace_warn!(
+                                    task_id = %task_id,
+                                    error = %_e,
+                                    "canceled task not read back; answering the status written"
+                                );
+                                updated
+                            }
+                        };
+
+                        if has_live_queue {
+                            // The live queue's processor/collector delivers the
+                            // `Canceled` frame, logs it, and notifies webhooks.
+                            ending.withdraw().await;
+                        } else if final_task.status.state == TaskState::Canceled {
+                            // The local turn tore down its queue right as we
+                            // persisted `Canceled`, so announce directly.
+                            self.announce_cancel(&final_task, None, ending).await;
+                        } else {
+                            ending.withdraw().await;
+                        }
+
+                        return match hooked {
+                            Err(e) => Err(ServerError::from(e).after_acceptance()),
+                            Ok(()) => Ok(final_task),
+                        };
+                    }
 
                     // No turn runs it here: claim it before anything changes,
                     // as the record that its ending is owed. Held, it also says
@@ -100,9 +200,9 @@ impl RequestHandler {
                     // renewed while held, and fences the status write: a
                     // cancel whose claim was taken meanwhile changes nothing
                     // (FUP-03).
-                    let owed = match (&self.turn_claims, runs_here) {
-                        (Some(claims), false) => Some(claims.owe_ending(&task_id).await),
-                        _ => None,
+                    let owed = match &self.turn_claims {
+                        Some(claims) => Some(claims.owe_ending(&task_id).await),
+                        None => None,
                     };
                     let unrecorded = matches!(owed, Some(OwedMarker::Unavailable));
                     if unrecorded && self.unrecorded_ending == UnrecordedEnding::Refuse {
@@ -252,14 +352,11 @@ impl RequestHandler {
                             }
                             Written::Unsettled(e) => return Err(e.into()),
                         }
-                        let remote = if runs_here {
-                            None
-                        } else if marker.is_some() {
+                        self.publish_cancel(&task_id).await;
+                        let remote = if marker.is_some() {
                             // Ours: no live claim was held by any turn.
-                            self.publish_cancel(&task_id).await;
                             Some(RemoteTurn::None)
                         } else {
-                            self.publish_cancel(&task_id).await;
                             Some(self.request_remote_cancel(&task_id).await)
                         };
                         // Re-read to return the authoritative final state.

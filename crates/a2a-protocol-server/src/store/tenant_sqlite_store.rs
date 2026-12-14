@@ -29,6 +29,7 @@
 //! row-value cursor. `updated_at` is written at millisecond precision.
 
 mod caller_keys;
+mod delta;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -541,6 +542,53 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             let legacy =
                 super::task_messages::sqlite::read_legacy_history_in_tx(&mut tx, Some(&tenant), id)
                     .await?;
+            if let Some(cas) = crate::store::applied::current_continuation_cas() {
+                let stored_row: Option<(String, Option<i64>)> = sqlx::query_as(
+                    "SELECT state, applied_seq FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
+                )
+                .bind(&tenant)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+                let Some((stored_state, row_applied)) = stored_row else {
+                    tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                };
+                if crate::store::terminal::parse_state_column(&stored_state)
+                    .is_ok_and(|st| crate::store::terminal::refuses_write(st, task.status.state))
+                {
+                    tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                    return Err(crate::store::terminal::refusal(task, Some(&stored_state)));
+                }
+                let stored_applied = crate::store::applied::from_sql(row_applied);
+                let last_msg: Option<(Option<String>,)> = sqlx::query_as(
+                    "SELECT json_extract(message_json, '$.messageId') \
+                       FROM a2a_tenant_task_messages \
+                      WHERE tenant_id = ?1 AND task_id = ?2 \
+                      ORDER BY seq DESC LIMIT 1",
+                )
+                .bind(&tenant)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+                let stored_last_msg = last_msg.and_then(|(m,)| m).or_else(|| {
+                    legacy.as_deref().and_then(|raw| {
+                        serde_json::from_str::<Vec<a2a_protocol_types::message::Message>>(raw)
+                            .ok()
+                            .and_then(|v| v.last().map(|m| m.id.0.clone()))
+                    })
+                });
+                if !cas.matches_stored(&stored_state, stored_applied, stored_last_msg.as_deref()) {
+                    tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                }
+            }
             if let Err(err) = Self::upsert_tenant_row(&mut tx, &tenant, task, &data).await {
                 tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
                 return Err(err);
@@ -557,6 +605,46 @@ impl TaskStore for TenantAwareSqliteTaskStore {
             tx.commit().await.map_err(|e| to_a2a_error(&e))?;
             Ok(())
         })
+    }
+
+    fn save_artifact_delta<'a>(
+        &'a self,
+        task: &'a Task,
+        delta: crate::store::ArtifactDelta,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !self.try_save_artifact_delta(task, delta).await? {
+                return self.save(task).await;
+            }
+            Ok(())
+        })
+    }
+
+    fn try_save_artifact_delta<'a>(
+        &'a self,
+        task: &'a Task,
+        delta: crate::store::ArtifactDelta,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(self.try_artifact_delta(task, delta))
+    }
+
+    fn save_status_delta<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !self.try_save_status_delta(task).await? {
+                return self.save(task).await;
+            }
+            Ok(())
+        })
+    }
+
+    fn try_save_status_delta<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(self.try_status_delta(task))
     }
 
     fn get<'a>(

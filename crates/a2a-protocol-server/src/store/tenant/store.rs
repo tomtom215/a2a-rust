@@ -584,6 +584,18 @@ impl TaskStore for TenantAwareInMemoryTaskStore {
         })
     }
 
+    fn save_appending_history<'a>(
+        &'a self,
+        task: &'a Task,
+        messages: &'a [a2a_protocol_types::message::Message],
+        limit: crate::store::HistoryLimit,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let store = self.get_store().await?;
+            store.save_appending_history(task, messages, limit).await
+        })
+    }
+
     // The deltas go to the partition's store, which applies them in place.
     // Until 2026-10-18 they took the trait's default, a whole-record `save`,
     // on every artifact and status event (CONTRIBUTING.md, "A default is not

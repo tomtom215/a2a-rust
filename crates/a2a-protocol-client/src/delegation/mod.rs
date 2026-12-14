@@ -94,8 +94,9 @@ pub use outcome::{Delegated, Outcome};
 pub use policy::ResumePolicy;
 pub use recovery::{
     ClientResolver, DEFAULT_CLAIM_LEASE_TTL, DEFAULT_RECOVERY_BATCH_SIZE,
-    DEFAULT_RECOVERY_CONCURRENCY, DEFAULT_RECOVERY_POLL_INTERVAL, FnClientResolver, JournalClock,
-    ParamsProvider, RecoveredOutcome, SupervisorRecovery, SupervisorRecoveryConfig,
+    DEFAULT_RECOVERY_CONCURRENCY, DEFAULT_RECOVERY_DRAIN_TIMEOUT, DEFAULT_RECOVERY_POLL_INTERVAL,
+    FnClientResolver, JournalClock, ParamsProvider, RecoveredOutcome, RecoveryPassReport,
+    SupervisorRecovery, SupervisorRecoveryConfig,
 };
 use renewal::Renewal;
 use resume::Resumed;
@@ -443,6 +444,12 @@ impl Delegation {
             let _ = self.client.cancel_task_in(self.tenant.clone(), id).await;
         }
         self.finish(Outcome::Lost(error)).await
+    }
+
+    pub(in crate::delegation) fn active_journal_claim(
+        &self,
+    ) -> Option<options::ActiveJournalClaim> {
+        self.journal.as_ref().map(journal::Journaled::active_claim)
     }
 
     async fn finish(mut self, outcome: Outcome) -> Delegated {

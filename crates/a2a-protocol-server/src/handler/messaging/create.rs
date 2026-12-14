@@ -153,6 +153,7 @@ impl RequestHandler {
         task: &Task,
         read_at: Option<u64>,
         whole: bool,
+        cas: Option<crate::store::applied::ContinuationCas>,
     ) -> ServerResult<()> {
         // `whole`: `task` is the row to store (`basis::based_on`), saved as
         // it is. Otherwise `task.history` holds only this turn's message (see
@@ -165,7 +166,11 @@ impl RequestHandler {
             self.task_store
                 .save_appending_history(task, &appended, TASK_HISTORY_LIMIT)
         };
-        if let Err(e) = crate::store::applied::scope_if(read_at, save).await {
+        let scoped = crate::store::applied::scope_continuation_cas(
+            cas,
+            crate::store::applied::scope_if(read_at, save),
+        );
+        if let Err(e) = scoped.await {
             self.release_admission(&task.id).await;
             return Err(e.into());
         }
@@ -275,6 +280,7 @@ impl RequestHandler {
         configuration: Option<&SendMessageConfiguration>,
         continues: bool,
         whole: bool,
+        cas: Option<crate::store::applied::ContinuationCas>,
     ) -> ServerResult<()> {
         let registered = if continues {
             self.register_inline_push_config(configuration, &task.id, false)
@@ -282,7 +288,7 @@ impl RequestHandler {
         } else {
             None
         };
-        if let Err(e) = self.persist_initial_task(task, read_at, whole).await {
+        if let Err(e) = self.persist_initial_task(task, read_at, whole, cas).await {
             self.withdraw_inline_push_config(registered).await;
             return Err(e);
         }

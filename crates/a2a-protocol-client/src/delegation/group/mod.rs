@@ -113,6 +113,9 @@ pub enum MemberResult {
     Settled(Box<Delegated>),
     /// Child failed to start before an event stream opened.
     StartFailed(ClientError),
+    /// The worker task supervising this member panicked or was aborted before
+    /// producing a result.
+    TaskFailed(String),
     /// Member was never launched because the group terminated early.
     Skipped,
 }
@@ -124,11 +127,12 @@ impl MemberResult {
         matches!(self, Self::Settled(d) if d.is_success())
     }
 
-    /// Returns `true` when this member failed or failed to start.
+    /// Returns `true` when this member failed, failed to start, or its worker
+    /// task panicked or was aborted.
     #[must_use]
     pub const fn is_failure(&self) -> bool {
         match self {
-            Self::StartFailed(_) => true,
+            Self::StartFailed(_) | Self::TaskFailed(_) => true,
             Self::Settled(d) => matches!(
                 d.outcome,
                 super::Outcome::Failed { .. }

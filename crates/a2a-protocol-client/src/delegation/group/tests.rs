@@ -319,3 +319,363 @@ fn validate_for_stream_rejects_start_only_journal_modes() {
         .unwrap_err();
     assert!(matches!(err, ClientError::Config(_)));
 }
+
+struct PanickingTransport;
+
+impl Transport for PanickingTransport {
+    fn send_request<'a>(
+        &'a self,
+        _method: &'a str,
+        _params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(async { panic!("simulated transport panic in send_request") })
+    }
+
+    fn send_streaming_request<'a>(
+        &'a self,
+        _method: &'a str,
+        _params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async { panic!("simulated transport panic in send_streaming_request") })
+    }
+}
+
+fn panicking_client() -> Arc<A2aClient> {
+    Arc::new(
+        ClientBuilder::new("http://panicker.invalid")
+            .with_custom_transport(PanickingTransport)
+            .build()
+            .expect("client"),
+    )
+}
+
+/// Worker panics inside `DelegationGroup` must map to an explicit failed
+/// member outcome (preserving the member label), trigger `FailFast` and
+/// impossible-`Quorum` short-circuiting, and release fenced journal claims
+/// instead of silently dropping `JoinError` or stranding siblings/leases.
+#[tokio::test(start_paused = true)]
+async fn delegation_group_worker_panic_triggers_fail_fast_quorum_and_releases_claim() {
+    // 1. FailFast: panicking worker must cancel slow sibling and skip queued work.
+    let panic_client = panicking_client();
+    let (slow, slow_stub, _) = worker_client(WorkerMode::SlowUntilGate);
+    let (fast, _, _) = worker_client(WorkerMode::FastWithArtifacts);
+
+    let ff_out = tokio::time::timeout(
+        Duration::from_secs(10),
+        DelegationGroup::new(GroupPolicy::FailFast)
+            .with_max_concurrency(2)
+            .push(DelegationSpec::new(
+                "panicker",
+                Arc::clone(&panic_client),
+                msg("boom"),
+            ))
+            .push(DelegationSpec::new("slow-sibling", slow, msg("wait")))
+            .push(DelegationSpec::new("queued", fast, msg("after")))
+            .run(std::future::pending()),
+    )
+    .await
+    .expect("FailFast group must not hang when a worker task panics");
+
+    assert!(!ff_out.policy_satisfied);
+    assert_eq!(ff_out.members[0].label, "panicker");
+    assert!(
+        matches!(ff_out.members[0].result, MemberResult::TaskFailed(_))
+            && ff_out.members[0].result.is_failure(),
+        "panicked worker must report MemberResult::TaskFailed, got {:?}",
+        ff_out.members[0].result
+    );
+    assert_eq!(
+        slow_stub.cancels.load(Ordering::SeqCst),
+        1,
+        "slow sibling must be cancelled on FailFast panic"
+    );
+    assert!(matches!(ff_out.members[2].result, MemberResult::Skipped));
+
+    // 2. Quorum: panic makes Quorum{required: 2} out of 2 impossible -> must cancel slow sibling.
+    let (slow_q, slow_q_stub, _) = worker_client(WorkerMode::SlowUntilGate);
+    let q_out = tokio::time::timeout(
+        Duration::from_secs(10),
+        DelegationGroup::new(GroupPolicy::Quorum { required: 2 })
+            .with_max_concurrency(2)
+            .push(DelegationSpec::new(
+                "q-panicker",
+                Arc::clone(&panic_client),
+                msg("boom"),
+            ))
+            .push(DelegationSpec::new("q-slow", slow_q, msg("wait")))
+            .run(std::future::pending()),
+    )
+    .await
+    .expect("Quorum group must not hang when a panic makes quorum impossible");
+
+    assert!(!q_out.policy_satisfied);
+    assert_eq!(q_out.members[0].label, "q-panicker");
+    assert!(q_out.members[0].result.is_failure());
+    assert_eq!(
+        slow_q_stub.cancels.load(Ordering::SeqCst),
+        1,
+        "impossible quorum after panic must cancel remaining in-flight sibling"
+    );
+
+    // 3. Journal claim release: fenced journal claim begun before worker panic must be released.
+    let journal: Arc<dyn a2a_protocol_extensions::delegation_journal::DelegationJournal> =
+        Arc::new(InMemoryDelegationJournal::new());
+    let j_out = DelegationGroup::new(GroupPolicy::CollectAll)
+        .push(
+            DelegationSpec::new("fenced-panicker", panic_client, msg("boom")).with_options(
+                DelegationOptions::new().with_fenced_journal(
+                    Arc::clone(&journal),
+                    "sup",
+                    "worker-p",
+                    "replica-a",
+                    Duration::from_secs(60),
+                ),
+            ),
+        )
+        .run(std::future::pending())
+        .await;
+
+    assert!(!j_out.policy_satisfied);
+    assert_eq!(j_out.members[0].label, "fenced-panicker");
+    assert!(j_out.members[0].result.is_failure());
+
+    let open = journal.open("sup").await.expect("open");
+    if !open.is_empty() {
+        let now = crate::delegation::journal::now_ms();
+        let req = a2a_protocol_extensions::delegation_journal::ClaimOpenRequest::new(
+            "sup",
+            "replica-b",
+            now,
+            60_000,
+            10,
+        );
+        let claimed = journal.claim_open(&req).await.expect("re-claim");
+        assert_eq!(
+            claimed.len(),
+            open.len(),
+            "fenced claim held by panicked worker must be released for immediate re-claim"
+        );
+    }
+}
+
+/// Transport that opens a streaming task cleanly, emits `Working`, then closes
+/// the stream; on resume/reattach it panics (simulating a worker panic inside
+/// `wait_or_hand_off` *after* `Delegation` is built), while `CancelTask`
+/// succeeds cleanly so `CancellationDrain` can cancel and settle the journal.
+struct PostStartPanicTransport {
+    cancels: Arc<AtomicUsize>,
+    streams: AtomicUsize,
+}
+
+impl Transport for PostStartPanicTransport {
+    fn send_request<'a>(
+        &'a self,
+        method: &'a str,
+        params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        let cancels = Arc::clone(&self.cancels);
+        let id = params
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("child-post-panic")
+            .to_owned();
+        let method = method.to_owned();
+        Box::pin(async move {
+            if method == "CancelTask" {
+                // Realistic network latency on remote CancelTask RPC.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                cancels.fetch_add(1, Ordering::SeqCst);
+                let task = Task::new(
+                    TaskId::new(id),
+                    ContextId::new("ctx"),
+                    TaskStatus::new(TaskState::Canceled),
+                );
+                return Ok(serde_json::to_value(task).expect("serialize"));
+            }
+            panic!("simulated panic during wait_or_hand_off ({method})");
+        })
+    }
+
+    fn send_streaming_request<'a>(
+        &'a self,
+        method: &'a str,
+        _params: serde_json::Value,
+        _extra_headers: &'a HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        let call = self.streams.fetch_add(1, Ordering::SeqCst);
+        let method = method.to_owned();
+        Box::pin(async move {
+            assert_eq!(
+                call, 0,
+                "simulated resume panic during wait_or_hand_off ({method})"
+            );
+            let (tx, rx) = mpsc::channel(4);
+            tokio::spawn(async move {
+                let _ = tx
+                    .send(Ok(StreamResponse::Task(Task::new(
+                        TaskId::new("child-post-panic"),
+                        ContextId::new("ctx"),
+                        TaskStatus::new(TaskState::Working),
+                    ))))
+                    .await;
+                // Stream ends non-terminally -> wait_or_hand_off attempts resume -> panics!
+            });
+            Ok(EventStream::from_event_channel(rx))
+        })
+    }
+}
+
+/// Journal whose `release_claim` hangs forever to verify panic cleanup is
+/// bounded by `WRITE_BOUND` and never stalls `FailFast` sibling cancellation.
+struct HangingReleaseJournal {
+    inner: InMemoryDelegationJournal,
+}
+
+type JournalFut<'a, T> =
+    Pin<Box<dyn Future<Output = a2a_protocol_types::error::A2aResult<T>> + Send + 'a>>;
+
+impl a2a_protocol_extensions::delegation_journal::DelegationJournal for HangingReleaseJournal {
+    fn supports_fencing(&self) -> bool {
+        true
+    }
+    fn begin<'a>(
+        &'a self,
+        record: &'a a2a_protocol_extensions::delegation_journal::DelegationRecord,
+    ) -> JournalFut<'a, ()> {
+        self.inner.begin(record)
+    }
+    fn progress<'a>(
+        &'a self,
+        id: &'a str,
+        task_id: Option<&'a str>,
+        last_event_id: Option<&'a str>,
+        now_ms: i64,
+    ) -> JournalFut<'a, ()> {
+        self.inner.progress(id, task_id, last_event_id, now_ms)
+    }
+    fn settle<'a>(&'a self, id: &'a str, outcome: &'a str, now_ms: i64) -> JournalFut<'a, ()> {
+        self.inner.settle(id, outcome, now_ms)
+    }
+    fn open<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> JournalFut<'a, Vec<a2a_protocol_extensions::delegation_journal::DelegationRecord>> {
+        self.inner.open(owner)
+    }
+    fn purge_settled(&self, settled_before_ms: i64) -> JournalFut<'_, u64> {
+        self.inner.purge_settled(settled_before_ms)
+    }
+    fn release_claim<'a>(
+        &'a self,
+        _id: &'a str,
+        _fence: &'a a2a_protocol_extensions::delegation_journal::JournalFence,
+        _now_ms: i64,
+    ) -> JournalFut<'a, bool> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// If a `GroupEntry::Prebuilt` (or post-start `Spec`) worker panics inside
+/// `wait_or_hand_off`, `Drop for Delegation` submits the handle to
+/// `CancellationDrain` to cancel and `settle_fenced`. Calling `release_claim`
+/// BEFORE `shared.drain.drain(...)` would bump `fence_epoch`, fence out
+/// `CancellationDrain`'s `settle_fenced`, and leave the cancelled record open.
+#[tokio::test(start_paused = true)]
+async fn prebuilt_fenced_panic_does_not_fence_out_cancellation_drain() {
+    let cancels = Arc::new(AtomicUsize::new(0));
+    let client = Arc::new(
+        ClientBuilder::new("http://post-panic.invalid")
+            .with_custom_transport(PostStartPanicTransport {
+                cancels: Arc::clone(&cancels),
+                streams: AtomicUsize::new(0),
+            })
+            .build()
+            .expect("client"),
+    );
+    let journal = Arc::new(InMemoryDelegationJournal::new());
+    let journal_dyn: Arc<dyn a2a_protocol_extensions::delegation_journal::DelegationJournal> =
+        Arc::clone(&journal) as _;
+
+    let prebuilt = Delegation::start_with(
+        client,
+        msg("prebuilt-post-panic"),
+        DelegationOptions::new().with_fenced_journal(
+            Arc::clone(&journal_dyn),
+            "sup",
+            "worker-pre",
+            "replica-a",
+            Duration::from_secs(60),
+        ),
+    )
+    .await
+    .expect("start prebuilt");
+    let rec_id = prebuilt.journal_id().expect("journal id").to_owned();
+
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        DelegationGroup::new(GroupPolicy::CollectAll)
+            .add_delegation("prebuilt-panicker", prebuilt)
+            .run(std::future::pending()),
+    )
+    .await
+    .expect("group must complete");
+
+    assert!(!out.policy_satisfied);
+    assert!(out.members[0].result.is_failure());
+    assert_eq!(
+        cancels.load(Ordering::SeqCst),
+        1,
+        "CancellationDrain must cancel the dropped child"
+    );
+    assert!(out.drain_report.is_drained());
+    let rec = journal.get(&rec_id).expect("record exists");
+    assert_eq!(
+        rec.outcome.as_deref(),
+        Some("canceled"),
+        "CancellationDrain's settle_fenced must not be fenced out by premature release_claim (got {rec:?})"
+    );
+    assert!(
+        journal_dyn.open("sup").await.expect("open").is_empty(),
+        "settled record must no longer be open"
+    );
+}
+
+/// A hanging journal `release_claim` during worker panic cleanup must be
+/// bounded by `WRITE_BOUND` and must never hang `DelegationGroup` or block
+/// `FailFast` sibling cancellation.
+#[tokio::test(start_paused = true)]
+async fn hung_journal_during_panic_does_not_hang_group() {
+    let journal: Arc<dyn a2a_protocol_extensions::delegation_journal::DelegationJournal> =
+        Arc::new(HangingReleaseJournal {
+            inner: InMemoryDelegationJournal::new(),
+        });
+    let panic_client = panicking_client();
+    let (slow, slow_stub, _) = worker_client(WorkerMode::SlowUntilGate);
+
+    let out = tokio::time::timeout(
+        Duration::from_secs(20),
+        DelegationGroup::new(GroupPolicy::FailFast)
+            .with_max_concurrency(2)
+            .push(
+                DelegationSpec::new("hung-journal-panicker", panic_client, msg("boom"))
+                    .with_options(DelegationOptions::new().with_fenced_journal(
+                        Arc::clone(&journal),
+                        "sup",
+                        "worker-h",
+                        "replica-a",
+                        Duration::from_secs(60),
+                    )),
+            )
+            .push(DelegationSpec::new("slow-sib", slow, msg("wait")))
+            .run(std::future::pending()),
+    )
+    .await
+    .expect("hung journal release_claim must not hang DelegationGroup");
+
+    assert!(!out.policy_satisfied);
+    assert!(out.members[0].result.is_failure());
+    assert_eq!(slow_stub.cancels.load(Ordering::SeqCst), 1);
+}

@@ -113,3 +113,98 @@ async fn an_unreachable_counter_degrades_to_local_counting() {
          locally — neither refusing everything nor admitting everything"
     );
 }
+
+#[test]
+fn clock_alignment_uses_epoch_when_shared_and_monotonic_when_local() {
+    let local = limiter(5);
+    assert!(
+        local.current_local_window() < 10,
+        "local-only limiter must align window offsets to its monotonic base Instant"
+    );
+
+    let shared = limiter(5).with_shared_counter(std::sync::Arc::new(Reports(1)));
+    assert!(
+        shared.current_local_window() > 1_000_000,
+        "shared-counter limiter must align window offsets to Unix epoch"
+    );
+}
+
+struct CountingCounter {
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    report: u64,
+}
+
+impl RateLimitCounter for CountingCounter {
+    fn count<'a>(
+        &'a self,
+        _key: &'a str,
+        _window: u64,
+        _window_secs: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let report = self.report;
+        Box::pin(async move { Ok(report) })
+    }
+}
+
+/// A tenant configured with `rate_limit_rps = Some(0)` is guaranteed to reject
+/// every request, so `before()` must reject immediately WITHOUT making any
+/// shared-counter RPC or consuming the caller's bucket (under both `FailClosed`
+/// and `FallbackLocal`). Also verifies `limit = u64::MAX` (`> u32::MAX`) admits
+/// cleanly on both local and shared paths without truncation or overflow.
+#[tokio::test]
+async fn zero_rps_tenant_makes_zero_shared_rpcs_and_large_limit_saturates() {
+    use crate::store::tenant::TenantContext;
+    use crate::tenant_config::{PerTenantConfig, TenantLimits};
+
+    for mode in [
+        RateLimitFailureMode::FallbackLocal,
+        RateLimitFailureMode::FailClosed,
+    ] {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::new(CountingCounter {
+            calls: std::sync::Arc::clone(&calls),
+            report: 1,
+        });
+        let per_tenant = PerTenantConfig::builder()
+            .with_override(
+                "blocked",
+                TenantLimits::builder().with_rate_limit_rps(0).build(),
+            )
+            .build();
+        let rl = limiter(5)
+            .with_shared_counter(counter)
+            .with_failure_mode(mode)
+            .with_tenant_config(per_tenant);
+
+        TenantContext::scope("blocked", async {
+            assert!(rl.before(&ctx()).await.is_err());
+        })
+        .await;
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "zero-rps tenant under {mode:?} must make zero shared-counter RPCs"
+        );
+    }
+
+    // `limit = u64::MAX` (> u32::MAX) must saturate cleanly without truncating
+    // or overflowing on both local-only and shared-counter limiters.
+    let local_max = RateLimitInterceptor::new(RateLimitConfig {
+        requests_per_window: u64::MAX,
+        window_secs: 60,
+        ..RateLimitConfig::default()
+    })
+    .expect("u64::MAX config");
+    assert!(local_max.before(&ctx()).await.is_ok());
+    assert!(local_max.before(&ctx()).await.is_ok());
+
+    let shared_max = RateLimitInterceptor::new(RateLimitConfig {
+        requests_per_window: u64::MAX,
+        window_secs: 60,
+        ..RateLimitConfig::default()
+    })
+    .expect("u64::MAX config")
+    .with_shared_counter(std::sync::Arc::new(Reports(u64::from(u32::MAX) + 10)));
+    assert!(shared_max.before(&ctx()).await.is_ok());
+}

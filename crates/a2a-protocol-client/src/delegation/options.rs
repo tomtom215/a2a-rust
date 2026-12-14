@@ -65,6 +65,23 @@ pub(super) enum JournalChoice {
     },
 }
 
+/// Active journal record/claim captured during `Delegation::start_with` so a
+/// supervising `DelegationGroup` can release or settle it if the worker task
+/// panics before the `Delegation` handle finishes running.
+#[derive(Clone)]
+pub(super) struct ActiveJournalClaim {
+    pub(super) journal: Arc<dyn DelegationJournal>,
+    pub(super) record_id: String,
+    pub(super) fence: Option<JournalFence>,
+    /// Whether a `Delegation` handle owning this journal record has already
+    /// been constructed (whose `Drop` routes cancellation + `settle_fenced`
+    /// through `CancellationDrain`, so fallback claim release must wait until
+    /// after `CancellationDrain::drain` finishes).
+    pub(super) delegation_created: bool,
+}
+
+pub(super) type JournalCleanupSlot = Arc<std::sync::Mutex<Option<ActiveJournalClaim>>>;
+
 /// Configuration for a [`Delegation`](super::Delegation) beyond its message.
 ///
 /// Carries an optional standalone or hierarchical lease, budget, plain or
@@ -82,12 +99,17 @@ pub struct DelegationOptions {
     pub(super) persist_params: bool,
     pub(super) persist_budget: bool,
     pub(super) journal_cipher: Option<Arc<dyn JournalCipher>>,
+    pub(super) journal_cleanup: Option<JournalCleanupSlot>,
     pub(super) resume: Option<ResumePolicy>,
     pub(super) id_wait: Option<Duration>,
     pub(super) lineage: Option<Lineage>,
     pub(super) hand_off: Option<HandOffPolicy>,
 }
 
+// `journal_cleanup` is an internal panic-recovery slot populated by
+// `DelegationGroup`, not a user-configured option; omitting it preserves
+// the documented `Debug` format.
+#[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for DelegationOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DelegationOptions")

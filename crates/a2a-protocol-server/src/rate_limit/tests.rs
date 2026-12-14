@@ -9,8 +9,7 @@
 //! bucket-map bound.
 
 use super::{CallerBucket, RateLimitConfig, RateLimitInterceptor};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
 
 fn limiter(limit: u64) -> RateLimitInterceptor {
     RateLimitInterceptor::new(RateLimitConfig {
@@ -21,11 +20,8 @@ fn limiter(limit: u64) -> RateLimitInterceptor {
     .expect("valid config")
 }
 
-fn bucket(window: u64, count: u64) -> CallerBucket {
-    CallerBucket {
-        window_start: AtomicU64::new(window),
-        count: AtomicU64::new(count),
-    }
+fn bucket(window: u32, count: u32) -> CallerBucket {
+    CallerBucket::new(window, count)
 }
 
 /// Kills `replace == with !=` on the window comparison in the write-lock
@@ -43,16 +39,12 @@ fn same_window_counts_the_request_rather_than_resetting() {
             .is_ok(),
         "the third request of three is still within the limit"
     );
+    let (w, c) = b.load(Ordering::Acquire);
     assert_eq!(
-        b.count.load(Ordering::Acquire),
-        3,
+        c, 3,
         "an in-window request must increment the counter, not reset it"
     );
-    assert_eq!(
-        b.window_start.load(Ordering::Acquire),
-        100,
-        "the window must not roll while it is still current"
-    );
+    assert_eq!(w, 100, "the window must not roll while it is still current");
 
     // The next one crosses the limit, which is only reachable if the
     // counter actually accumulated.
@@ -75,12 +67,35 @@ fn advanced_window_rolls_and_restarts_the_count() {
             .is_ok(),
         "a request in a fresh window is admitted regardless of the old count"
     );
-    assert_eq!(b.count.load(Ordering::Acquire), 1, "the count restarts");
-    assert_eq!(
-        b.window_start.load(Ordering::Acquire),
-        101,
-        "the window rolls forward"
-    );
+    let (w, c) = b.load(Ordering::Acquire);
+    assert_eq!(c, 1, "the count restarts");
+    assert_eq!(w, 101, "the window rolls forward");
+}
+
+#[test]
+fn zero_limit_always_rejects_without_mutating_bucket() {
+    let rl = limiter(3);
+    let b = bucket(100, 0);
+    assert!(rl.admit_or_roll_window(&b, 100, 0).is_err());
+    assert!(rl.admit_or_roll_window(&b, 101, 0).is_err());
+    assert_eq!(b.load(Ordering::Acquire), (100, 0));
+    assert!(rl.admit_shared_count(0, 0).is_err());
+}
+
+#[test]
+fn delayed_older_window_does_not_reset_newer_bucket_and_u32_max_saturates() {
+    let rl = limiter(2);
+    let b = bucket(101, 1);
+    // A delayed caller computing window 100 must NOT roll 101 backwards to 100.
+    assert!(rl.admit_or_roll_window(&b, 100, 2).is_ok());
+    assert_eq!(b.load(Ordering::Acquire), (101, 2));
+    assert!(rl.admit_or_roll_window(&b, 100, 2).is_err());
+
+    // Overflow beyond u32::MAX saturates cleanly without wrapping back to 0.
+    assert_eq!(rl.local_window_from_u64(u64::from(u32::MAX) + 50), u32::MAX);
+    let sat = bucket(u32::MAX, 2);
+    assert!(rl.admit_or_roll_window(&sat, u32::MAX, 2).is_err());
+    assert_eq!(sat.load(Ordering::Acquire), (u32::MAX, 2));
 }
 
 use super::identity::canonicalize_caller_ip;
@@ -362,17 +377,12 @@ async fn full_map_evicts_stale_buckets_before_rejecting() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
     // One live bucket + one ancient bucket fills the map.
     assert!(limiter.before(&make_ctx(Some("live"))).await.is_ok());
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            "ancient".to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(0),
-                count: AtomicU64::new(1),
-            },
-        );
+        buckets.insert("ancient".to_string(), CallerBucket::new(0, 1));
     }
     // A new caller triggers inline eviction of the stale bucket.
     assert!(
@@ -559,17 +569,12 @@ async fn cleanup_stale_buckets_removes_old_entries() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
 
     // Manually insert a bucket with an ancient window.
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            "ancient-user".to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(0), // window 0 = epoch
-                count: AtomicU64::new(5),
-            },
-        );
+        buckets.insert("ancient-user".to_string(), CallerBucket::new(0, 5));
     }
     assert_eq!(limiter.buckets.read().await.len(), 1);
 
@@ -590,17 +595,12 @@ async fn check_triggers_cleanup_at_interval() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
 
     // Insert a stale bucket manually.
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            "stale-for-cleanup".to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(0),
-                count: AtomicU64::new(1),
-            },
-        );
+        buckets.insert("stale-for-cleanup".to_string(), CallerBucket::new(0, 1));
     }
 
     // Set check_count so the next fetch_add returns CLEANUP_INTERVAL (a multiple),
@@ -654,19 +654,14 @@ async fn slow_path_double_check_stale_window() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
 
-    // Manually insert a bucket with an old window_start so that the
+    // Manually insert a bucket with an old window so that the
     // slow-path re-check finds it with a stale window.
     let key = "slow-path-stale";
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            key.to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(1), // ancient window
-                count: AtomicU64::new(5),
-            },
-        );
+        buckets.insert(key.to_string(), CallerBucket::new(1, 5));
     }
 
     // Now remove from the fast-path perspective by holding a write lock
@@ -686,8 +681,8 @@ async fn slow_path_double_check_stale_window() {
             .await
             .get(key)
             .expect("bucket should exist")
-            .count
-            .load(Ordering::Relaxed),
+            .load(Ordering::Relaxed)
+            .1,
         1,
         "count should be reset to 1 after window advance"
     );
@@ -704,23 +699,13 @@ async fn slow_path_rate_limit_exceeded() {
     })
     .expect("valid config");
 
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let current_window = limiter.window_number(now_secs);
+    let current_window = limiter.current_local_window();
 
     // Manually insert a bucket already at the limit in the current window.
     let key = "slow-path-exceeded";
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            key.to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(current_window),
-                count: AtomicU64::new(1), // already at limit
-            },
-        );
+        buckets.insert(key.to_string(), CallerBucket::new(current_window, 1));
     }
 
     // check() should hit the slow-path double-check and see that
@@ -769,18 +754,13 @@ async fn fast_path_window_advancement_resets_count() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
 
     let key = "fast-path-window-advance";
     // Manually insert a bucket with an old window so the fast-path CAS fires.
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            key.to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(1), // ancient window
-                count: AtomicU64::new(999),
-            },
-        );
+        buckets.insert(key.to_string(), CallerBucket::new(1, 999));
     }
 
     // check() should find the bucket in the fast-path read lock, see the old
@@ -799,8 +779,8 @@ async fn fast_path_window_advancement_resets_count() {
             .await
             .get(key)
             .expect("bucket should exist")
-            .count
-            .load(Ordering::Relaxed),
+            .load(Ordering::Relaxed)
+            .1,
         1,
         "count should be reset to 1 after window advance"
     );
@@ -819,17 +799,12 @@ async fn cleanup_does_not_run_on_first_call() {
         ..RateLimitConfig::default()
     })
     .expect("valid config");
+    limiter.set_window_bias_for_test(10);
 
     // Insert a stale bucket before any calls.
     {
         let mut buckets = limiter.buckets.write().await;
-        buckets.insert(
-            "stale-first-call".to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(0),
-                count: AtomicU64::new(1),
-            },
-        );
+        buckets.insert("stale-first-call".to_string(), CallerBucket::new(0, 1));
     }
 
     // Make one call. check_count starts at 0; fetch_add returns 0.

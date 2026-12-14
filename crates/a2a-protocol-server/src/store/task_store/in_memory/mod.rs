@@ -1354,11 +1354,33 @@ impl TaskStore for InMemoryTaskStore {
         limit: crate::store::HistoryLimit,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
+            let cas = crate::store::applied::current_continuation_cas();
             let outcome = {
                 let mut store = self.data.write().await;
                 if let Some(conflict) = store.refusal(task) {
                     drop(store);
                     return Err(conflict.into_error());
+                }
+                if let Some(ref cas) = cas {
+                    let matched = store.entries.get(&task.id).is_some_and(|entry| {
+                        let last_msg = entry
+                            .task
+                            .history
+                            .as_deref()
+                            .and_then(|h| h.last())
+                            .map(|m| m.id.0.as_str());
+                        cas.matches_stored(
+                            &entry.task.status.state.to_string(),
+                            entry.applied,
+                            last_msg,
+                        )
+                    });
+                    if !matched {
+                        drop(store);
+                        return Err(crate::store::applied::ContinuationCas::conflict_error(
+                            &task.id,
+                        ));
+                    }
                 }
                 let applied = store.append_history(task, messages, limit, Instant::now());
                 let len = store.len();

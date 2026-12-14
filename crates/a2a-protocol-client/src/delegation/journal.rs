@@ -99,6 +99,15 @@ impl Journaled {
         self.fenced.as_ref().is_some_and(FencedState::is_fenced_out)
     }
 
+    pub(super) fn active_claim(&self) -> super::options::ActiveJournalClaim {
+        super::options::ActiveJournalClaim {
+            journal: Arc::clone(&self.journal),
+            record_id: self.id.clone(),
+            fence: self.fenced.as_ref().map(|f| f.fence.clone()),
+            delegation_created: true,
+        }
+    }
+
     pub(super) fn fenced_receiver(&self) -> Option<watch::Receiver<bool>> {
         self.fenced.as_ref().map(|f| f.fenced_rx.clone())
     }

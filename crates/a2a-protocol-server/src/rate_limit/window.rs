@@ -17,7 +17,7 @@
 //! tenant scope be added without touching any of it.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -38,19 +38,63 @@ impl RateLimitInterceptor {
         now_secs / self.config.window_secs
     }
 
+    /// Returns the seconds timestamp on the clock governing this limiter:
+    /// Unix epoch seconds when a shared counter is configured (so all replicas
+    /// agree on window boundaries), or monotonic elapsed seconds since
+    /// construction when counting locally only (immune to wall-clock jumps).
+    pub(super) fn clock_secs(&self) -> u64 {
+        if self.shared.is_some() {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+        } else {
+            self.base_instant.elapsed().as_secs()
+        }
+    }
+
+    /// Returns the current local bucket window offset (`u32`), saturating at
+    /// `u32::MAX` so an elapsed or epoch offset never wraps back to zero.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    pub(super) fn local_window_from_u64(&self, window: u64) -> u32 {
+        let base = u32::try_from(window).unwrap_or(u32::MAX);
+        #[cfg(test)]
+        {
+            base.saturating_add(self.window_bias.load(Ordering::Relaxed))
+        }
+        #[cfg(not(test))]
+        {
+            base
+        }
+    }
+
+    /// Returns the current local bucket window offset (`u32`).
+    pub(super) fn current_local_window(&self) -> u32 {
+        self.local_window_from_u64(self.window_number(self.clock_secs()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_window_bias_for_test(&self, bias: u32) {
+        self.window_bias.store(bias, Ordering::Relaxed);
+    }
+
     /// A refusal that tells the caller to retry when the current window
     /// ends: every count resets then, and a full bucket map can evict the
     /// windows that have gone stale.
     pub(super) fn refusal(&self, message: String) -> A2aError {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now_secs = self.clock_secs();
         let remaining = Self::seconds_to_window_end(self.config.window_secs, now_secs);
         // Refused before the request reached the handler: nothing was done.
         a2a_protocol_extensions::acceptance::refused_before_work(A2aError::rate_limited(
             message,
             Duration::from_secs(remaining),
+        ))
+    }
+
+    pub(super) fn limit_exceeded(&self, limit: u64) -> A2aError {
+        self.refusal(format!(
+            "rate limit exceeded: {limit} requests per {} seconds",
+            self.config.window_secs
         ))
     }
 
@@ -61,95 +105,77 @@ impl RateLimitInterceptor {
     }
 
     /// Removes buckets whose window is older than the previous window.
-    pub(super) fn evict_stale(buckets: &mut HashMap<String, CallerBucket>, current_window: u64) {
-        buckets.retain(|_, bucket| {
-            bucket.window_start.load(Ordering::Relaxed) >= current_window.saturating_sub(1)
-        });
+    pub(super) fn evict_stale(buckets: &mut HashMap<String, CallerBucket>, current_window: u32) {
+        let floor = current_window.saturating_sub(1);
+        buckets.retain(|_, bucket| bucket.load(Ordering::Relaxed).0 >= floor);
     }
 
-    /// Removes buckets whose window is older than the current window.
+    /// Removes buckets whose window is older than the previous window.
     ///
     /// Called periodically (every [`CLEANUP_INTERVAL`] checks) to prevent
     /// unbounded growth of the bucket map from departed callers.
     pub(super) async fn cleanup_stale_buckets(&self) {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let current_window = self.window_number(now_secs);
+        let current_window = self.current_local_window();
 
         let mut buckets = self.buckets.write().await;
         Self::evict_stale(&mut buckets, current_window);
     }
 
-    /// Checks rate limit for the caller. Returns `Ok(())` if allowed, `Err` if exceeded.
-    #[allow(clippy::too_many_lines)]
-    /// Counts one request against a bucket already known to be in the current
-    /// window, and rejects it if that puts the caller over the limit.
+    /// Atomically admits one request against `bucket`, rolling its window to
+    /// `current_window` if the window has advanced, or rejecting if the limit
+    /// has already been reached (including `limit == 0`).
     ///
-    /// Extracted because `check` had this five-line body twice — once on the
-    /// read-lock fast path and once in the write-lock double-check — and only
-    /// the fast path was reachable from a single-threaded test. The duplicate
-    /// therefore held its own copies of the `+ 1` and the `>` comparison that
-    /// no test could reach, which is what mutation testing kept reporting.
-    /// One code path means one set of operators, covered by the fast-path
-    /// tests that already exist.
-    pub(super) fn admit_within_window(&self, bucket: &CallerBucket, limit: u64) -> A2aResult<()> {
-        let count = bucket.count.fetch_add(1, Ordering::Relaxed) + 1;
-        if count > limit {
-            return Err(self.refusal(format!(
-                "rate limit exceeded: {limit} requests per {} seconds",
-                self.config.window_secs
-            )));
-        }
-        Ok(())
-    }
-
-    /// Counts a request against a bucket held under the **write** lock, rolling
-    /// the window first if it has advanced.
-    ///
-    /// Extracted so it can be tested at all. Inline in `check`, this decision
-    /// was reachable only through the write-lock double-check — which fires
-    /// only when a bucket is absent under the read lock and present by the time
-    /// the write lock is acquired. That is a genuine race between two callers,
-    /// not something a test can force, so inverting the window comparison
-    /// (admitting when the window *has* rolled, resetting when it has not)
-    /// changed nothing observable. As a method taking the bucket directly it is
-    /// an ordinary state transition with an ordinary assertion.
-    ///
-    /// Exclusive access is the caller's contract: unlike the fast path, which
-    /// CASes because readers race each other, this runs under the write lock
-    /// and so may store unconditionally.
+    /// Uses a single lock-free CAS loop over the packed `(window_u32, count_u32)`
+    /// word so both the read-lock fast path and write-lock slow/overflow paths
+    /// share one linearizable state transition with zero torn rollovers and no
+    /// backwards window resets.
     pub(super) fn admit_or_roll_window(
         &self,
         bucket: &CallerBucket,
-        current_window: u64,
+        current_window: u32,
         limit: u64,
     ) -> A2aResult<()> {
-        if bucket.window_start.load(Ordering::Acquire) == current_window {
-            return self.admit_within_window(bucket, limit);
+        if limit == 0 {
+            return Err(self.limit_exceeded(0));
         }
-        bucket.window_start.store(current_window, Ordering::Release);
-        bucket.count.store(1, Ordering::Release);
-        Ok(())
+        let effective_limit = u32::try_from(limit).unwrap_or(u32::MAX);
+        let mut cur = bucket.state.load(Ordering::Acquire);
+        loop {
+            let (bucket_window, count) = CallerBucket::unpack(cur);
+            let next = if current_window > bucket_window {
+                // Window has advanced: atomically roll to (current_window, 1).
+                CallerBucket::pack(current_window, 1)
+            } else {
+                // Same window (or a delayed reader observing a newer bucket
+                // window): count against `bucket_window` without stepping back
+                // or overflowing `u32`.
+                if count >= effective_limit {
+                    return Err(self.limit_exceeded(limit));
+                }
+                CallerBucket::pack(bucket_window, count + 1)
+            };
+            match bucket
+                .state
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Ok(()),
+                Err(actual) => cur = actual,
+            }
+        }
     }
 
     /// The write-lock path: joins a bucket another caller just inserted, or
-    /// creates one, rejecting if the bucket map is full.
-    ///
-    /// The *slow* half is the one extracted, deliberately. Pulling out the
-    /// read-lock fast path instead (which this replaced) created an equivalent
-    /// mutant: that path is a pure optimization, so replacing the whole
-    /// function with `None` still produced correct decisions via this path and
-    /// nothing could observe the difference. This half is not optional —
-    /// stubbing it out means no bucket is ever created and every caller is
-    /// admitted forever, which the enforcement tests catch immediately.
+    /// creates one, overflowing to the shared overflow bucket if the map is
+    /// full of active callers.
     pub(super) async fn create_or_join_bucket(
         &self,
         key: &str,
-        current_window: u64,
+        current_window: u32,
         limit: u64,
     ) -> A2aResult<()> {
+        if limit == 0 {
+            return Err(self.limit_exceeded(0));
+        }
         let mut buckets = self.buckets.write().await;
         // Double-check: another task may have inserted while we waited.
         if let Some(bucket) = buckets.get(key) {
@@ -162,13 +188,7 @@ impl RateLimitInterceptor {
                 return self.charge_overflow(&mut buckets, current_window, limit);
             }
         }
-        buckets.insert(
-            key.to_string(),
-            CallerBucket {
-                window_start: AtomicU64::new(current_window),
-                count: AtomicU64::new(1),
-            },
-        );
+        buckets.insert(key.to_string(), CallerBucket::new(current_window, 1));
         drop(buckets);
         Ok(())
     }
@@ -182,7 +202,7 @@ impl RateLimitInterceptor {
     fn charge_overflow(
         &self,
         buckets: &mut HashMap<String, CallerBucket>,
-        current_window: u64,
+        current_window: u32,
         limit: u64,
     ) -> A2aResult<()> {
         let first = self.overflowed.fetch_add(1, Ordering::Relaxed) == 0;
@@ -194,10 +214,7 @@ impl RateLimitInterceptor {
         }
         let bucket = buckets
             .entry(OVERFLOW_KEY.to_owned())
-            .or_insert_with(|| CallerBucket {
-                window_start: AtomicU64::new(current_window),
-                count: AtomicU64::new(0),
-            });
+            .or_insert_with(|| CallerBucket::new(current_window, 0));
         self.admit_or_roll_window(bucket, current_window, limit)
             .map_err(|_| {
                 self.refusal(format!(
@@ -209,17 +226,9 @@ impl RateLimitInterceptor {
     }
 
     /// Applies the limit to a count that came from the shared counter.
-    ///
-    /// Split out so the comparison exists once. Inline, this would be a third
-    /// copy of `count > limit` — and the two that already existed are what
-    /// mutation testing kept reporting, because only one of them was
-    /// reachable from a test.
     pub(super) fn admit_shared_count(&self, count: u64, limit: u64) -> A2aResult<()> {
-        if count > limit {
-            return Err(self.refusal(format!(
-                "rate limit exceeded: {limit} requests per {} seconds",
-                self.config.window_secs
-            )));
+        if limit == 0 || count > limit {
+            return Err(self.limit_exceeded(limit));
         }
         Ok(())
     }
@@ -267,22 +276,24 @@ impl RateLimitInterceptor {
     }
 
     pub(super) async fn check(&self, key: &str, limit: u64) -> A2aResult<()> {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let current_window = self.window_number(now_secs);
+        if limit == 0 {
+            return Err(self.limit_exceeded(0));
+        }
+
+        let current_window_u64 = self.window_number(self.clock_secs());
 
         // The shared counter is the authority when there is one. Under
         // `FallbackLocal` an error falls through to the local path; under
         // `FailClosed` it rejects immediately.
         if let Some(counter) = &self.shared
             && let Some(decision) = self
-                .check_shared(&**counter, key, current_window, limit)
+                .check_shared(&**counter, key, current_window_u64, limit)
                 .await
         {
             return decision;
         }
+
+        let current_window = self.local_window_from_u64(current_window_u64);
 
         // Amortized stale-bucket cleanup to prevent unbounded memory growth.
         let count = self.check_count.fetch_add(1, Ordering::Relaxed);
@@ -290,38 +301,11 @@ impl RateLimitInterceptor {
             self.cleanup_stale_buckets().await;
         }
 
-        // Fast path: try read lock first. Inline rather than extracted — as a
-        // function it is a pure optimization and replacing it wholesale is an
-        // equivalent mutant (see `create_or_join_bucket`).
+        // Fast path: read lock + single-atomic lock-free CAS loop.
         {
             let buckets = self.buckets.read().await;
             if let Some(bucket) = buckets.get(key) {
-                // CAS loop to atomically reset window or increment counter.
-                // Avoids the TOCTOU race where two threads both see an old
-                // window and both reset count to 1.
-                loop {
-                    let bucket_window = bucket.window_start.load(Ordering::Acquire);
-                    if bucket_window == current_window {
-                        return self.admit_within_window(bucket, limit);
-                    }
-                    // Window has advanced — atomically swap to the new window.
-                    // Only one thread succeeds the CAS; others loop and see the
-                    // updated window on the next iteration.
-                    if bucket
-                        .window_start
-                        .compare_exchange(
-                            bucket_window,
-                            current_window,
-                            Ordering::AcqRel,
-                            Ordering::Acquire,
-                        )
-                        .is_ok()
-                    {
-                        bucket.count.store(1, Ordering::Release);
-                        return Ok(());
-                    }
-                    // CAS failed — another thread updated the window. Retry.
-                }
+                return self.admit_or_roll_window(bucket, current_window, limit);
             }
         }
 

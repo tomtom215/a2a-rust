@@ -220,6 +220,10 @@ impl RequestHandler {
             let continues = create::continues(&task_id, stored_task.as_ref());
             let known =
                 basis::LeaseRead::under_claim(claim_read_at, stored_task.as_ref(), continues);
+            // Fallback CAS snapshot for stores without an event log (`lease_read == None`).
+            let unclaimed_fallback = (continues && claim.is_none())
+                .then(|| stored_task.clone())
+                .flatten();
             let mut ctx = create::build_request_context(
                 params.message,
                 task_id.clone(),
@@ -302,8 +306,14 @@ impl RequestHandler {
             // A continuation's inline push config is registered here, before
             // its turn is saved; a new task's below (see `save_turn`).
             // Saved as the lease read it, at that read's position (`basis`).
-            let (task, read_at, whole) =
-                basis::based_on(task, lease_read, continues, claim.is_some());
+            let lease_read =
+                lease_read.or_else(|| unclaimed_fallback.map(basis::LeaseRead::without_position));
+            let basis::TaskBasis {
+                task,
+                read_at,
+                whole,
+                cas,
+            } = basis::based_on(task, lease_read, continues, claim.is_some());
             writer.bind_state(task.status.state, continues);
             let config = params.configuration.as_ref();
             // Before the save, not after it returns: the row may exist from the
@@ -316,7 +326,7 @@ impl RequestHandler {
             if !continues {
                 guard_ref.created_row();
             }
-            Box::pin(self.save_turn(&task, read_at, config, continues, whole)).await?;
+            Box::pin(self.save_turn(&task, read_at, config, continues, whole, cas)).await?;
 
             // Boxed, and with every local confined to the helper, so this cold
             // branch does not enlarge the send future for every send — inline it

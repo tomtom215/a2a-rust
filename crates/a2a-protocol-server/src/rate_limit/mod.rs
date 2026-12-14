@@ -109,8 +109,10 @@
 //!
 //! # Design
 //!
-//! Uses a fixed-window counter per caller key. Windows are aligned to wall
-//! clock seconds. When a request exceeds the per-window limit, the `before`
+//! Uses a fixed-window counter per caller key. Local-only windows are aligned
+//! to a monotonic process clock (immune to wall-clock jumps); when a shared
+//! counter is configured, windows are aligned to Unix epoch seconds so all
+//! replicas share identical boundaries. When a request exceeds the per-window limit, the `before`
 //! hook returns [`A2aError::rate_limited`](a2a_protocol_types::error::A2aError::rate_limited),
 //! with the time left in the window as the retry delay. A2A / JSON-RPC define
 //! no dedicated throttling code, so the code is an internal error (`-32603`),
@@ -137,7 +139,10 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::AtomicU64;
+#[cfg(test)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use a2a_protocol_types::error::A2aResult;
 use tokio::sync::RwLock;
@@ -163,12 +168,36 @@ pub use shared::PostgresRateLimitCounter;
 pub use shared::RateLimitCounter;
 pub use trusted::{InvalidTrustedProxy, TrustedProxy};
 
-/// Per-caller rate limit state.
+/// Per-caller rate limit state packed into a single `AtomicU64`.
+///
+/// The upper 32 bits store the fixed-window offset (`u32`, saturating at
+/// `u32::MAX` rather than wrapping), and the lower 32 bits store the request
+/// count within that window (`u32`). Packing both halves into one atomic word
+/// makes window rollovers and counter increments linearizable via a single
+/// lock-free CAS loop.
 struct CallerBucket {
-    /// The window start (seconds since epoch, truncated to `window_secs`).
-    window_start: AtomicU64,
-    /// Number of requests in the current window.
-    count: AtomicU64,
+    state: AtomicU64,
+}
+
+impl CallerBucket {
+    const fn pack(window: u32, count: u32) -> u64 {
+        ((window as u64) << 32) | (count as u64)
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    const fn unpack(packed: u64) -> (u32, u32) {
+        ((packed >> 32) as u32, packed as u32)
+    }
+
+    const fn new(window: u32, count: u32) -> Self {
+        Self {
+            state: AtomicU64::new(Self::pack(window, count)),
+        }
+    }
+
+    fn load(&self, order: Ordering) -> (u32, u32) {
+        Self::unpack(self.state.load(order))
+    }
 }
 
 /// A fixed-window rate limiting [`ServerInterceptor`].
@@ -207,6 +236,13 @@ pub struct RateLimitInterceptor {
     /// `None` leaves the caller limit as the only one, which is what every
     /// caller before this had.
     tenant_config: Option<crate::tenant_config::PerTenantConfig>,
+    /// Monotonic origin used to compute local-only window offsets when no
+    /// shared counter is configured.
+    base_instant: Instant,
+    /// Test-only offset added to the local window number so unit tests can
+    /// advance past stale windows without wall-clock sleeps.
+    #[cfg(test)]
+    window_bias: AtomicU32,
     /// Optional metrics hook notified on shared counter outages and fail-closed
     /// refusals (`F-025`).
     metrics: Option<std::sync::Arc<dyn crate::metrics::Metrics>>,
@@ -262,6 +298,9 @@ impl RateLimitInterceptor {
             buckets: RwLock::new(HashMap::new()),
             shared: None,
             tenant_config: None,
+            base_instant: Instant::now(),
+            #[cfg(test)]
+            window_bias: AtomicU32::new(0),
             metrics: None,
             check_count: AtomicU64::new(0),
             overflowed: AtomicU64::new(0),
@@ -416,9 +455,13 @@ impl ServerInterceptor for RateLimitInterceptor {
         ctx: &'a CallContext,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
+            let tenant_allowance = self.tenant_window_allowance();
+            if matches!(tenant_allowance, Some((_, 0))) {
+                return Err(self.limit_exceeded(0));
+            }
             let key = identity::caller_key(ctx, self.config.proxy_chain());
             self.check(&key, self.config.requests_per_window).await?;
-            if let Some((tenant, allowance)) = self.tenant_window_allowance() {
+            if let Some((tenant, allowance)) = tenant_allowance {
                 self.check(&format!("tenant:{tenant}"), allowance).await?;
             }
             Ok(())

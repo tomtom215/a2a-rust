@@ -15,7 +15,7 @@
 
 use std::{future::Future, pin::Pin};
 
-use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
@@ -25,10 +25,42 @@ use crate::store::ParkedTask;
 use crate::store::event_log_sql::{encode_json, report_no_op_append, seq_from_i64, seq_to_i64};
 use crate::store::log_notify;
 use crate::store::task_store::parked::ParkedPage;
-use crate::store::task_store::{RecordedEvent, TaskStore};
+use crate::store::task_store::{ArtifactDelta, RecordedEvent, TaskStore};
 use crate::store::tenant::TenantContext;
 use crate::store::tenant_event_log as evlog;
 use crate::store::tenant_idempotency as idem;
+
+const TENANT_STATUS_DELTA_SQL: &str = concat!(
+    crate::store::terminal::sql_write_allowed!(
+        "UPDATE tenant_tasks
+    SET data = jsonb_set(data, ARRAY['status'], $1),
+        state = $2,
+        updated_at = COALESCE(($3)::timestamptz, now()),
+        applied_seq = COALESCE($6, applied_seq)
+  WHERE tenant_id = $4 AND id = $5 AND ",
+        "state",
+        "$2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!(postgres "$7::text", "$5")
+);
+
+const TENANT_STATUS_DELTA_NOTIFY_SQL: &str = concat!(
+    "WITH upd AS (",
+    crate::store::terminal::sql_write_allowed!(
+        "UPDATE tenant_tasks
+    SET data = jsonb_set(data, ARRAY['status'], $1),
+        state = $2,
+        updated_at = COALESCE(($3)::timestamptz, now()),
+        applied_seq = COALESCE($6, applied_seq)
+  WHERE tenant_id = $4 AND id = $5 AND ",
+        "state",
+        "$2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!(postgres "$7::text", "$5"),
+    " RETURNING 1) SELECT pg_notify($8, $9) FROM upd"
+);
 
 impl TaskStore for TenantAwarePostgresTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
@@ -237,6 +269,99 @@ impl TaskStore for TenantAwarePostgresTaskStore {
             }
 
             Ok(())
+        })
+    }
+
+    fn save_artifact_delta<'a>(
+        &'a self,
+        task: &'a Task,
+        delta: ArtifactDelta,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !self.try_save_artifact_delta(task, delta).await? {
+                return self.save(task).await;
+            }
+            Ok(())
+        })
+    }
+
+    fn try_save_artifact_delta<'a>(
+        &'a self,
+        task: &'a Task,
+        delta: ArtifactDelta,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(artifacts) = task.artifacts.as_ref() else {
+                return Ok(false);
+            };
+            let tenant = TenantContext::partition();
+            let affected = match delta {
+                ArtifactDelta::AppendedParts { index, count } => {
+                    self.append_parts(&tenant, task, artifacts, index, count)
+                        .await?
+                }
+                ArtifactDelta::Pushed { index } => {
+                    self.push_artifact(&tenant, task, artifacts, index).await?
+                }
+            };
+            Ok(affected.is_some_and(|rows| rows > 0))
+        })
+    }
+
+    fn save_status_delta<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !self.try_save_status_delta(task).await? {
+                return self.save(task).await;
+            }
+            Ok(())
+        })
+    }
+
+    fn try_save_status_delta<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let tenant = TenantContext::partition();
+            let status = serde_json::to_value(&task.status)
+                .map_err(|e| A2aError::internal(format!("failed to serialize status: {e}")))?;
+            let state = task.status.state.to_string();
+            let status_ts =
+                crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
+
+            let terminal_notify = task
+                .status
+                .state
+                .is_terminal()
+                .then(|| log_notify::channel_and_key(self.log.as_ref(), &tenant, &task.id.0))
+                .flatten();
+            let affected = crate::store::pg_retry::retry(&*self.metrics, || {
+                let sql = if terminal_notify.is_some() {
+                    TENANT_STATUS_DELTA_NOTIFY_SQL
+                } else {
+                    TENANT_STATUS_DELTA_SQL
+                };
+                let mut query = sqlx::query(sql)
+                    .bind(&status)
+                    .bind(&state)
+                    .bind(&status_ts)
+                    .bind(&tenant)
+                    .bind(task.id.0.as_str())
+                    .bind(crate::store::applied::current_for_sql())
+                    .bind(crate::store::claim::current_fence());
+                if let Some((ch, key)) = &terminal_notify {
+                    query = query.bind(*ch).bind(key.as_str());
+                }
+                query.execute(&self.pool)
+            })
+            .await
+            .map_err(|e| to_a2a_error(&e))?
+            .rows_affected();
+
+            Ok(affected > 0)
         })
     }
 

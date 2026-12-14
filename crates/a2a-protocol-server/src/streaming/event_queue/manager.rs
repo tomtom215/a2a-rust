@@ -500,6 +500,16 @@ impl EventQueueManager {
     /// concurrency slot) that nothing ever removes — which is exactly what
     /// `get_or_create` did on the cancel path.
     pub(crate) async fn writer_for_cancel(&self, task_id: &TaskId) -> Arc<InMemoryQueueWriter> {
+        self.writer_for_cancel_with_status(task_id).await.0
+    }
+
+    /// Like [`writer_for_cancel`](Self::writer_for_cancel), also returning
+    /// `true` if an existing live queue was found for `task_id` in the current
+    /// partition or `false` if a throwaway writer was created.
+    pub(crate) async fn writer_for_cancel_with_status(
+        &self,
+        task_id: &TaskId,
+    ) -> (Arc<InMemoryQueueWriter>, bool) {
         {
             let map = self.writers.read().await;
             let found = TenantContext::with_partition(|partition| {
@@ -507,7 +517,7 @@ impl EventQueueManager {
                     .map(Arc::clone)
             });
             if let Some(writer) = found {
-                return writer;
+                return (writer, true);
             }
         }
         let (writer, _reader) = new_in_memory_queue_with_options(
@@ -515,7 +525,7 @@ impl EventQueueManager {
             self.max_event_size,
             self.write_timeout,
         );
-        Arc::new(writer)
+        (Arc::new(writer), false)
     }
 
     /// Creates a new reader for an existing task's event queue.

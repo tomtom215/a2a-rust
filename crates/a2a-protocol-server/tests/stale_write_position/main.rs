@@ -214,7 +214,9 @@ pub async fn a_stale_continuation_save_loses_no_event(stores: Stores) {
         .await
         .expect("B reaches its save");
 
-    // A folds `late` at 3; then B saves over it.
+    // A folds `late` at 3; then B tries to save over it from its stale read at 2.
+    // Compare-and-set on unclaimed continuations refuses B's stale overwrite so
+    // the folded artifact is never lost from the stored task.
     late.notify_one();
     stored_at(stores.c.as_ref(), &task_id, 3).await;
     paused.release.notify_one();
@@ -222,9 +224,10 @@ pub async fn a_stale_continuation_save_loses_no_event(stores: Stores) {
         .await
         .expect("B's send returns")
         .expect("B's send joins");
-    let SendMessageResult::Stream(_stream_b) = sent.expect("B accepts the continuation") else {
-        panic!("a streaming send returns a stream");
-    };
+    assert!(
+        sent.is_err(),
+        "stale unclaimed continuation B must be refused by CAS, got {sent:?}"
+    );
 
     let (stored, position) = stores
         .c
@@ -235,8 +238,17 @@ pub async fn a_stale_continuation_save_loses_no_event(stores: Stores) {
     let holds_late = |artifacts: Option<&Vec<a2a_protocol_types::artifact::Artifact>>| {
         artifacts.is_some_and(|a| a.iter().any(|a| a.id.0 == "late"))
     };
+    assert_eq!(
+        position,
+        Some(3),
+        "rejected stale continuation must leave stored position at 3"
+    );
+    assert!(
+        holds_late(stored.artifacts.as_ref()),
+        "rejected stale continuation must preserve artifact `late`"
+    );
     eprintln!(
-        "stored after B's save: position {position:?}, artifacts {:?}",
+        "stored after B's refused save: position {position:?}, artifacts {:?}",
         stored
             .artifacts
             .iter()

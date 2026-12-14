@@ -370,6 +370,7 @@ fn to_a2a_error(e: &sqlx::Error) -> A2aError {
     crate::sql_error::sql_error(crate::sql_error::Db::Postgres, "postgres error", e)
 }
 
+mod artifact_delta;
 mod caller_keys;
 mod list;
 mod log_bounds;

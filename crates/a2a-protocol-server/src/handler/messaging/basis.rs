@@ -41,16 +41,34 @@
 
 use a2a_protocol_types::task::Task;
 
-/// The task as the queue lease read it, and the log position it reflects.
+use crate::store::applied::{ContinuationCas, ExpectedApplied};
+
+/// The task as the queue lease read it, and the log position it reflects (when
+/// the store reported one).
 #[derive(Debug)]
 pub(super) struct LeaseRead {
     task: Task,
-    position: u64,
+    position: Option<u64>,
+    position_observed: bool,
 }
 
 impl LeaseRead {
-    pub(super) const fn new(task: Task, position: u64) -> Self {
-        Self { task, position }
+    pub(super) const fn new(task: Task, position: Option<u64>) -> Self {
+        Self {
+            task,
+            position,
+            position_observed: true,
+        }
+    }
+
+    /// Fallback snapshot for stores whose `supports_event_log()` is `false`
+    /// (so `get_with_position` was never queried and `applied_seq` is opaque).
+    pub(super) const fn without_position(task: Task) -> Self {
+        Self {
+            task,
+            position: None,
+            position_observed: false,
+        }
     }
 
     /// The read taken under the claim, at `position`, for a continuation:
@@ -63,59 +81,102 @@ impl LeaseRead {
         position
             .filter(|_| continues)
             .zip(stored.cloned())
-            .map(|(position, task)| Self::new(task, position))
+            .map(|(position, task)| Self::new(task, Some(position)))
     }
 
-    pub(super) const fn position(&self) -> u64 {
+    pub(super) const fn position(&self) -> Option<u64> {
         self.position
     }
 }
 
+/// Result of basing a turn's task on the lease read.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TaskBasis {
+    pub(super) task: Task,
+    pub(super) read_at: Option<u64>,
+    pub(super) whole: bool,
+    /// Compare-and-set expectation for unclaimed continuations (`continues && !claimed`).
+    pub(super) cas: Option<ContinuationCas>,
+}
+
 /// `task`, a continuation's, with the artifacts and metadata of `read`, and
 /// the position its save records; `task` as it is and no position for a new
-/// task, or when the store reported no position.
+/// task, or when the store reported no matching read.
 ///
 /// The artifacts and metadata are the fields the save replaces from `task`;
 /// its status is the turn's own and its history is appended to the stored
 /// one, so those are kept.
 ///
-/// The `bool` says the task returned is the whole row to store, so the save
+/// `whole` says the task returned is the whole row to store, so the save
 /// need not read the row to append to its history, and the turn's event
 /// consumer need not read it back: a new task, which is saved as it is; or a
 /// continuation built from `read` while the turn holds its claim (`claimed`),
 /// whose history is `read`'s with this turn's message appended and trimmed.
-/// That is exactly what `TaskStore::save_appending_history` would store,
-/// because under the claim no other turn writes the row between the read and
-/// the save. Each read so saved was one round trip to the database on
-/// PostgreSQL.
 ///
-/// Without a claim, nothing stops another replica's turn from writing the
-/// row after `read` (`tests/stale_write_position`), and a whole row would
-/// overwrite what it wrote to the history, which the append keeps: the
-/// history is left to the append.
+/// Without a claim (`continues && !claimed`), `cas` records the exact
+/// `(applied_seq, state, last_message_id)` snapshot read so the store rejects
+/// stale concurrent saves via compare-and-set instead of clobbering updates
+/// written after `read`.
 pub(super) fn based_on(
     mut task: Task,
     read: Option<LeaseRead>,
     continues: bool,
     claimed: bool,
-) -> (Task, Option<u64>, bool) {
+) -> TaskBasis {
     if !continues {
-        return (task, None, true);
+        return TaskBasis {
+            task,
+            read_at: None,
+            whole: true,
+            cas: None,
+        };
     }
     match read {
         Some(read) if read.task.id == task.id => {
+            let cas = (!claimed).then(|| {
+                let expected = if read.position_observed {
+                    ExpectedApplied::Observed(read.position)
+                } else {
+                    ExpectedApplied::Unobserved
+                };
+                ContinuationCas::from_task(&read.task, expected)
+            });
             task.artifacts = read.task.artifacts;
             task.metadata = read.task.metadata;
             if !claimed {
-                return (task, Some(read.position), false);
+                return TaskBasis {
+                    task,
+                    read_at: read.position,
+                    whole: false,
+                    cas,
+                };
             }
-            let mut history = read.task.history.unwrap_or_default();
-            history.extend(task.history.take().unwrap_or_default());
-            crate::store::task_store::TASK_HISTORY_LIMIT.trim(&mut history);
-            task.history = Some(history);
-            (task, Some(read.position), true)
+            if read.position.is_some() {
+                let mut history = read.task.history.unwrap_or_default();
+                history.extend(task.history.take().unwrap_or_default());
+                crate::store::task_store::TASK_HISTORY_LIMIT.trim(&mut history);
+                task.history = Some(history);
+                TaskBasis {
+                    task,
+                    read_at: read.position,
+                    whole: true,
+                    cas: None,
+                }
+            } else {
+                TaskBasis {
+                    task,
+                    read_at: None,
+                    whole: false,
+                    cas: None,
+                }
+            }
         }
-        _ => (task, None, false),
+        _ => TaskBasis {
+            task,
+            read_at: None,
+            whole: false,
+            cas: None,
+        },
     }
 }
 
@@ -141,44 +202,83 @@ mod tests {
     fn a_continuation_is_saved_as_the_lease_read_it_at_that_position() {
         let mut read_task = task("t", "read");
         read_task.status = TaskStatus::new(TaskState::Working);
-        let read = || Some(LeaseRead::new(read_task.clone(), 7));
-        let (based, at, whole) = based_on(task("t", "sent"), read(), true, true);
-        assert_eq!(at, Some(7));
+        let read = || Some(LeaseRead::new(read_task.clone(), Some(7)));
+        let basis = based_on(task("t", "sent"), read(), true, true);
+        assert_eq!(basis.read_at, Some(7));
         assert!(
-            whole,
+            basis.whole,
             "built from the read under the claim, it is the row to store"
         );
-        assert_eq!(based.artifacts, task("t", "read").artifacts);
-        assert_eq!(based.metadata, task("t", "read").metadata);
-        assert_eq!(based.status.state, TaskState::Submitted, "the turn's own");
+        assert!(
+            basis.cas.is_none(),
+            "claimed continuation uses fence, not CAS"
+        );
+        assert_eq!(basis.task.artifacts, task("t", "read").artifacts);
+        assert_eq!(basis.task.metadata, task("t", "read").metadata);
+        assert_eq!(
+            basis.task.status.state,
+            TaskState::Submitted,
+            "the turn's own"
+        );
 
         let mut sent = task("t", "sent");
         sent.history = Some(Vec::new());
-        let (unclaimed, at, whole) = based_on(sent, read(), true, false);
-        assert_eq!(at, Some(7));
-        assert!(!whole, "with no claim another turn may write the history");
-        assert_eq!(unclaimed.artifacts, task("t", "read").artifacts);
-        assert_eq!(unclaimed.history, Some(Vec::new()), "left to the append");
+        let unclaimed = based_on(sent, read(), true, false);
+        assert_eq!(unclaimed.read_at, Some(7));
+        assert!(
+            !unclaimed.whole,
+            "with no claim another turn may write the history"
+        );
+        assert_eq!(
+            unclaimed.cas,
+            Some(ContinuationCas {
+                applied_seq: ExpectedApplied::Observed(Some(7)),
+                state: TaskState::Working,
+                last_message_id: None,
+            }),
+            "unclaimed continuation carries CAS expectation from the lease read"
+        );
+        assert_eq!(unclaimed.task.artifacts, task("t", "read").artifacts);
+        assert_eq!(
+            unclaimed.task.history,
+            Some(Vec::new()),
+            "left to the append"
+        );
     }
 
     #[test]
     fn a_new_task_or_no_position_is_saved_as_it_is_outside_a_scope() {
         let sent = task("t", "sent");
-        let read = || Some(LeaseRead::new(task("t", "read"), 7));
+        let read = || Some(LeaseRead::new(task("t", "read"), Some(7)));
         assert_eq!(
             based_on(sent.clone(), read(), false, false),
-            (sent.clone(), None, true),
+            TaskBasis {
+                task: sent.clone(),
+                read_at: None,
+                whole: true,
+                cas: None,
+            },
             "a new task is the whole row"
         );
         assert_eq!(
             based_on(sent.clone(), None, true, true),
-            (sent.clone(), None, false),
+            TaskBasis {
+                task: sent.clone(),
+                read_at: None,
+                whole: false,
+                cas: None,
+            },
             "a continuation with no read appends to what is stored"
         );
-        let other = Some(LeaseRead::new(task("other", "read"), 7));
+        let other = Some(LeaseRead::new(task("other", "read"), Some(7)));
         assert_eq!(
             based_on(sent.clone(), other, true, true),
-            (sent, None, false)
+            TaskBasis {
+                task: sent,
+                read_at: None,
+                whole: false,
+                cas: None,
+            }
         );
     }
 
@@ -211,15 +311,15 @@ mod tests {
         appended.save(&stored).await.unwrap();
         appended
             .save_appending_history(
-                &based_on(sent.clone(), None, true, true).0,
+                &based_on(sent.clone(), None, true, true).task,
                 &[message("new")],
                 crate::store::task_store::TASK_HISTORY_LIMIT,
             )
             .await
             .unwrap();
-        let (whole, _, is_whole) = based_on(sent, Some(LeaseRead::new(stored, 1)), true, true);
-        assert!(is_whole);
+        let basis = based_on(sent, Some(LeaseRead::new(stored, Some(1))), true, true);
+        assert!(basis.whole);
         let via_append = appended.get(&TaskId::new("t")).await.unwrap().unwrap();
-        assert_eq!(whole.history, via_append.history);
+        assert_eq!(basis.task.history, via_append.history);
     }
 }

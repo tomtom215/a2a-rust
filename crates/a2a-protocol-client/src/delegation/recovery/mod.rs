@@ -21,7 +21,7 @@ use a2a_protocol_extensions::delegation_journal::{
 };
 use a2a_protocol_types::MessageSendParams;
 
-use super::drain::CancellationDrain;
+use super::drain::{CancellationDrain, DrainReport};
 use super::lease_group::LeaseGroup;
 use super::wheel::RenewalWheel;
 use super::{Delegated, HandOffPolicy, ResumePolicy};
@@ -42,6 +42,10 @@ pub const DEFAULT_RECOVERY_BATCH_SIZE: usize = 32;
 
 /// Default maximum concurrent delegations driven by a recovery worker.
 pub const DEFAULT_RECOVERY_CONCURRENCY: usize = 32;
+
+/// Default maximum time a recovery pass waits for its [`CancellationDrain`]
+/// to finish pending child cancellations.
+pub const DEFAULT_RECOVERY_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Default poll interval between continuous failover scans.
 pub const DEFAULT_RECOVERY_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -303,6 +307,17 @@ pub struct RecoveredOutcome {
     pub result: ClientResult<Delegated>,
 }
 
+/// Structured result returned by [`SupervisorRecovery::recover_once_with_report`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct RecoveryPassReport {
+    /// Outcomes for every journal record claimed during this recovery pass.
+    pub outcomes: Vec<RecoveredOutcome>,
+    /// Final report from draining any unsettled child cancellations at the
+    /// end of the pass.
+    pub drain_report: DrainReport,
+}
+
 /// Built-in fenced recovery driver that claims orphaned open records from a
 /// [`DelegationJournal`] and drives them to completion (`F-007`).
 pub struct SupervisorRecovery {
@@ -311,6 +326,7 @@ pub struct SupervisorRecovery {
     holder_id: String,
     resolver: Arc<dyn ClientResolver>,
     config: SupervisorRecoveryConfig,
+    drain_timeout: Duration,
 }
 
 impl std::fmt::Debug for SupervisorRecovery {
@@ -319,6 +335,7 @@ impl std::fmt::Debug for SupervisorRecovery {
             .field("owner", &self.owner)
             .field("holder_id", &self.holder_id)
             .field("config", &self.config)
+            .field("drain_timeout", &self.drain_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -339,6 +356,7 @@ impl SupervisorRecovery {
             holder_id: holder_id.into(),
             resolver,
             config: SupervisorRecoveryConfig::default(),
+            drain_timeout: DEFAULT_RECOVERY_DRAIN_TIMEOUT,
         }
     }
 
@@ -346,6 +364,14 @@ impl SupervisorRecovery {
     #[must_use]
     pub fn with_config(mut self, config: SupervisorRecoveryConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Sets the maximum time each recovery pass waits for its
+    /// [`CancellationDrain`] to finish pending child cancellations.
+    #[must_use]
+    pub const fn with_drain_timeout(mut self, timeout: Duration) -> Self {
+        self.drain_timeout = timeout;
         self
     }
 
@@ -359,6 +385,23 @@ impl SupervisorRecovery {
     /// [`ClientError::Protocol`](crate::error::ClientError::Protocol) if a
     /// `claim_open` call fails.
     pub async fn recover_once<H>(&self, hand_off: H) -> ClientResult<Vec<RecoveredOutcome>>
+    where
+        H: Future<Output = ()>,
+    {
+        Ok(runner::run_pass(self, hand_off).await?.outcomes)
+    }
+
+    /// Claims all currently claimable open records for `owner` in bounded
+    /// pages, drives them concurrently until settled or `hand_off` fires, and
+    /// returns both the per-record outcomes and the final [`DrainReport`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Config`](crate::error::ClientError::Config) when
+    /// the underlying [`DelegationJournal`] does not support fencing, or
+    /// [`ClientError::Protocol`](crate::error::ClientError::Protocol) if a
+    /// `claim_open` call fails.
+    pub async fn recover_once_with_report<H>(&self, hand_off: H) -> ClientResult<RecoveryPassReport>
     where
         H: Future<Output = ()>,
     {

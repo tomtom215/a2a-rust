@@ -410,3 +410,326 @@ async fn the_seal_limit_is_enforced() {
         "a write past the limit"
     );
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn tenant_sqlite_appends_cost_one_seal_each() {
+    use a2a_protocol_server::store::tenant::TenantContext;
+
+    let path = std::env::temp_dir().join(format!("a2a-tenant-seal-cost-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let store = Arc::new(
+        a2a_protocol_server::store::TenantAwareSqliteTaskStore::new(&format!(
+            "sqlite://{}",
+            path.display()
+        ))
+        .await
+        .expect("tenant sqlite store"),
+    );
+
+    TenantContext::scope("acme", async {
+        appends_cost_one_seal_each(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+    })
+    .await;
+
+    TenantContext::scope("beta", async {
+        a_status_write_seals_only_its_message(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+    })
+    .await;
+
+    TenantContext::scope("gamma", async {
+        let sealed = seals_for_a_pushed_artifact(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+        assert_eq!(
+            sealed, 1,
+            "pushing one artifact must seal only that artifact"
+        );
+    })
+    .await;
+
+    drop(store);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs A2A_TEST_POSTGRES_URL"]
+async fn tenant_postgres_appends_cost_one_seal_each() {
+    use a2a_protocol_server::store::tenant::TenantContext;
+
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let admin = sqlx::postgres::PgPool::connect(&url)
+        .await
+        .expect("connect");
+    let name = format!("a2a_tenant_seal_cost_{}", std::process::id());
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create");
+    let db = format!("{}/{name}", url.rsplit_once('/').expect("path").0);
+    let store = Arc::new(
+        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+            .await
+            .expect("tenant postgres store"),
+    );
+
+    TenantContext::scope("acme", async {
+        appends_cost_one_seal_each(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+    })
+    .await;
+
+    TenantContext::scope("beta", async {
+        a_status_write_seals_only_its_message(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+    })
+    .await;
+
+    TenantContext::scope("gamma", async {
+        let sealed = seals_for_a_pushed_artifact(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+        assert_eq!(
+            sealed, 1,
+            "pushing one artifact must seal only that artifact"
+        );
+    })
+    .await;
+
+    drop(store);
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await;
+    admin.close().await;
+}
+
+/// Exercises multi-part (`count = 3`) appends, `Pushed { index: 0 }` onto
+/// `artifacts: None`, stale `artifactId`/length compare-and-append fallback,
+/// and cross-tenant colliding `task_id` isolation on any tenant-aware store.
+async fn verify_tenant_delta_edge_cases(inner: Arc<dyn TaskStore>) {
+    use a2a_protocol_server::store::tenant::TenantContext;
+
+    let c = cipher();
+    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&c) as Arc<dyn ContentCipher>);
+
+    // 1. Pushed { index: 0 } onto a task saved with `artifacts: None`.
+    TenantContext::scope("edge-a", async {
+        let mut t = Task::new(
+            TaskId::new("shared-delta-id"),
+            ContextId::new("c-a"),
+            TaskStatus::new(TaskState::Working),
+        );
+        store.save(&t).await.expect("save initial none-artifacts");
+
+        let before = c.seal_count();
+        t.artifacts = Some(vec![Artifact::new(
+            "a-0",
+            vec![Part::text("p0"), Part::text("p1")],
+        )]);
+        let applied = store
+            .try_save_artifact_delta(&t, ArtifactDelta::Pushed { index: 0 })
+            .await
+            .expect("push index 0");
+        assert!(
+            applied,
+            "Pushed {{ index: 0 }} onto artifacts: None must succeed in place"
+        );
+        assert_eq!(
+            c.seal_count() - before,
+            2,
+            "Pushed {{ index: 0 }} with 2 parts must seal only those 2 parts"
+        );
+
+        // 2. Multi-part append: AppendedParts { index: 0, count: 3 }.
+        let before_multi = c.seal_count();
+        t.artifacts.as_mut().unwrap()[0].parts.extend([
+            Part::text("p2"),
+            Part::text("p3"),
+            Part::text("p4"),
+        ]);
+        let applied_multi = store
+            .try_save_artifact_delta(&t, ArtifactDelta::AppendedParts { index: 0, count: 3 })
+            .await
+            .expect("multi-part append");
+        assert!(applied_multi, "AppendedParts count=3 must apply in place");
+        assert_eq!(
+            c.seal_count() - before_multi,
+            3,
+            "AppendedParts count=3 must seal ONLY the 3 new parts, not existing parts"
+        );
+
+        // Roundtrip read must decrypt all 5 parts in order.
+        let read = store
+            .get(&TaskId::new("shared-delta-id"))
+            .await
+            .expect("read")
+            .expect("exists");
+        let texts: Vec<&str> = read.artifacts.as_ref().unwrap()[0]
+            .parts
+            .iter()
+            .map(|p| p.text_content().expect("text"))
+            .collect();
+        assert_eq!(texts, vec!["p0", "p1", "p2", "p3", "p4"]);
+
+        // 3. Stale artifactId / length mismatch compare-and-append must return false
+        //    on `try_save_artifact_delta` and fall back cleanly on `save_artifact_delta`.
+        let mut mismatched = t.clone();
+        mismatched.artifacts.as_mut().unwrap()[0].id =
+            a2a_protocol_types::artifact::ArtifactId::new("wrong-id");
+        mismatched.artifacts.as_mut().unwrap()[0]
+            .parts
+            .push(Part::text("p5"));
+        let tried = store
+            .try_save_artifact_delta(
+                &mismatched,
+                ArtifactDelta::AppendedParts { index: 0, count: 1 },
+            )
+            .await
+            .expect("try mismatched");
+        assert!(
+            !tried,
+            "mismatched artifactId must refuse in-place append (compare-and-append)"
+        );
+    })
+    .await;
+
+    // 4. Cross-tenant colliding task_id isolation: Tenant B's deltas on
+    //    `shared-delta-id` must NOT touch Tenant A's row.
+    TenantContext::scope("edge-b", async {
+        let mut tb = Task::new(
+            TaskId::new("shared-delta-id"),
+            ContextId::new("c-b"),
+            TaskStatus::new(TaskState::Working),
+        );
+        store.save(&tb).await.expect("save tenant b");
+        tb.artifacts = Some(vec![Artifact::new("b-art", vec![Part::text("b-only")])]);
+        store
+            .save_artifact_delta(&tb, ArtifactDelta::Pushed { index: 0 })
+            .await
+            .expect("push b");
+        tb.status = TaskStatus::new(TaskState::Completed);
+        store.save_status_delta(&tb).await.expect("status delta b");
+    })
+    .await;
+
+    TenantContext::scope("edge-a", async {
+        let ta = store
+            .get(&TaskId::new("shared-delta-id"))
+            .await
+            .expect("get a")
+            .expect("a exists");
+        assert_eq!(
+            ta.status.state,
+            TaskState::Working,
+            "Tenant B's status delta must never mutate Tenant A's colliding task_id"
+        );
+        assert_eq!(ta.artifacts.as_ref().unwrap()[0].id.0, "a-0");
+        assert_eq!(ta.artifacts.as_ref().unwrap()[0].parts.len(), 5);
+    })
+    .await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn tenant_sqlite_delta_edge_cases_multipart_null_literal_and_isolation() {
+    use a2a_protocol_server::store::tenant::TenantContext;
+
+    let path =
+        std::env::temp_dir().join(format!("a2a-tenant-delta-edge-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let url = format!("sqlite://{}", path.display());
+    let store = Arc::new(
+        a2a_protocol_server::store::TenantAwareSqliteTaskStore::new(&url)
+            .await
+            .expect("tenant sqlite"),
+    );
+
+    verify_tenant_delta_edge_cases(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+
+    // Also verify `Pushed { index: 0 }` works in place when SQLite row explicitly
+    // holds JSON `"artifacts": null` (where `json_type(data, '$.artifacts') = 'null'`,
+    // NOT SQL `IS NULL`!).
+    let pool = sqlx::SqlitePool::connect(&url).await.expect("pool");
+    sqlx::query(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind("null-art-tenant")
+    .bind("t-null-art")
+    .bind("ctx-null")
+    .bind("TASK_STATE_WORKING")
+    .bind(r#"{"id":"t-null-art","contextId":"ctx-null","status":{"state":"TASK_STATE_WORKING"},"artifacts":null}"#)
+    .execute(&pool)
+    .await
+    .expect("seed null artifacts literal");
+    pool.close().await;
+
+    TenantContext::scope("null-art-tenant", async {
+        let mut t = Task::new(
+            TaskId::new("t-null-art"),
+            ContextId::new("ctx-null"),
+            TaskStatus::new(TaskState::Working),
+        );
+        t.artifacts = Some(vec![Artifact::new("first", vec![Part::text("hello")])]);
+        let applied = store
+            .try_save_artifact_delta(&t, ArtifactDelta::Pushed { index: 0 })
+            .await
+            .expect("try push over json null");
+        assert!(
+            applied,
+            "Pushed {{ index: 0 }} must apply in place when JSON row has explicit \"artifacts\": null"
+        );
+        let read = store
+            .get(&TaskId::new("t-null-art"))
+            .await
+            .expect("read")
+            .expect("exists");
+        assert_eq!(read.artifacts.as_ref().unwrap().len(), 1);
+        assert_eq!(read.artifacts.as_ref().unwrap()[0].id.0, "first");
+    })
+    .await;
+
+    drop(store);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "needs A2A_TEST_POSTGRES_URL"]
+async fn tenant_postgres_delta_edge_cases_multipart_and_isolation() {
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let admin = sqlx::postgres::PgPool::connect(&url)
+        .await
+        .expect("connect");
+    let name = format!("a2a_tenant_delta_edge_{}", std::process::id());
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create");
+    let db = format!("{}/{name}", url.rsplit_once('/').expect("path").0);
+    let store = Arc::new(
+        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+            .await
+            .expect("tenant postgres"),
+    );
+
+    verify_tenant_delta_edge_cases(Arc::clone(&store) as Arc<dyn TaskStore>).await;
+
+    drop(store);
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await;
+    admin.close().await;
+}

@@ -915,7 +915,34 @@ pub trait TaskStore: Send + Sync + 'static {
         limit: HistoryLimit,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let stored = self.get(&task.id).await?;
+            let stored = if let Some(cas) = crate::store::applied::current_continuation_cas() {
+                let Some((existing, pos)) = self.get_with_position(&task.id).await? else {
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                };
+                if crate::store::terminal::refuses_write(existing.status.state, task.status.state) {
+                    return Err(crate::store::TerminalStateConflict::new(
+                        task.id.clone(),
+                        existing.status.state,
+                        task.status.state,
+                    )
+                    .into_error());
+                }
+                let last_msg = existing
+                    .history
+                    .as_deref()
+                    .and_then(|h| h.last())
+                    .map(|m| m.id.0.as_str());
+                if !cas.matches_stored(&existing.status.state.to_string(), pos, last_msg) {
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                }
+                Some(existing)
+            } else {
+                self.get(&task.id).await?
+            };
             let mut history = stored.and_then(|s| s.history).unwrap_or_default();
             history.extend_from_slice(messages);
             limit.trim(&mut history);

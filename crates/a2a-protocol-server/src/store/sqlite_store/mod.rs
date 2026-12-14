@@ -883,6 +883,59 @@ impl TaskStore for SqliteTaskStore {
             let legacy =
                 super::task_messages::sqlite::read_legacy_history_in_tx(&mut tx, None, id).await?;
 
+            if let Some(cas) = crate::store::applied::current_continuation_cas() {
+                let stored_row: Option<(String, Option<i64>)> =
+                    sqlx::query_as("SELECT state, applied_seq FROM tasks WHERE id = ?1")
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(to_a2a_error)?;
+                let Some((stored_state, row_applied)) = stored_row else {
+                    tx.rollback().await.map_err(to_a2a_error)?;
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                };
+                if crate::store::terminal::parse_state_column(&stored_state)
+                    .is_ok_and(|st| crate::store::terminal::refuses_write(st, task.status.state))
+                {
+                    tx.rollback().await.map_err(to_a2a_error)?;
+                    return Err(refusal(task, Some(&stored_state)));
+                }
+                let (journal_applied,): (Option<i64>,) = sqlx::query_as(
+                    "SELECT MAX(applied_seq) FROM task_artifact_appends WHERE task_id = ?1",
+                )
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?;
+                let stored_applied =
+                    crate::store::applied::from_sql(row_applied.max(journal_applied));
+                let last_msg: Option<(Option<String>,)> = sqlx::query_as(
+                    "SELECT json_extract(message_json, '$.messageId') \
+                       FROM a2a_task_messages \
+                      WHERE task_id = ?1 \
+                      ORDER BY seq DESC LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(to_a2a_error)?;
+                let stored_last_msg = last_msg.and_then(|(m,)| m).or_else(|| {
+                    legacy.as_deref().and_then(|raw| {
+                        serde_json::from_str::<Vec<a2a_protocol_types::message::Message>>(raw)
+                            .ok()
+                            .and_then(|v| v.last().map(|m| m.id.0.clone()))
+                    })
+                });
+                if !cas.matches_stored(&stored_state, stored_applied, stored_last_msg.as_deref()) {
+                    tx.rollback().await.map_err(to_a2a_error)?;
+                    return Err(crate::store::applied::ContinuationCas::conflict_error(
+                        &task.id,
+                    ));
+                }
+            }
+
             let fence = crate::store::claim::current_fence();
             let written = sqlx::query(SAVE_SQL)
                 .bind(id)

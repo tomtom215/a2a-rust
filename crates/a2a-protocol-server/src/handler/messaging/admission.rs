@@ -282,9 +282,12 @@ impl RequestHandler {
                 .task_store
                 .get_with_position(task_id)
                 .await?
-                .and_then(|(task, position)| Some(LeaseRead::new(task, position?))),
+                .map(|(task, position)| LeaseRead::new(task, position)),
         };
-        let seq = read.as_ref().map_or(end, |read| end.max(read.position()));
+        let seq = read
+            .as_ref()
+            .and_then(LeaseRead::position)
+            .map_or(end, |pos| end.max(pos));
         Ok((seq, read))
     }
 }
