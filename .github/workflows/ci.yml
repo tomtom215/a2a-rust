@@ -193,6 +193,9 @@ jobs:
           toolchain: ${{ steps.pin.outputs.version }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-clippy-${{ steps.pin.outputs.version }}-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       # protoc is bundled via the `protoc-bin-vendored` crate (see the
       # `grpc` build scripts in crates/a2a-protocol-client and crates/a2a-protocol-server),
       # so no system protoc install is needed. Contributors building
@@ -262,6 +265,9 @@ jobs:
           toolchain: ${{ steps.pin.outputs.version }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-features-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Install cargo-hack
         run: cargo install cargo-hack --locked --version 0.6.46
       - name: Clippy (each feature of every published crate)
@@ -304,6 +310,9 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-test-${{ matrix.rust }}-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       # protoc is bundled via the `protoc-bin-vendored` crate (see above).
       #
       # Tests run under cargo-nextest: each test in its own process (a test
@@ -324,18 +333,6 @@ jobs:
         run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
       - name: Test (default features)
         run: cargo nextest run --profile ci --workspace
-      - name: Test (signing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features signing
-      - name: Test (tracing feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features tracing
-      - name: Test (websocket feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features websocket
-      - name: Test (grpc feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci --workspace --features grpc
       - name: Test (tls-rustls feature)
         if: runner.os == 'Linux'
         run: cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
@@ -360,9 +357,6 @@ jobs:
       - name: Test (auth-jwt feature)
         if: runner.os == 'Linux'
         run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
-      - name: Test (auth-jwt + tls-rustls — live-TLS JWKS E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt,tls-rustls
       - name: Test (all features)
         run: cargo nextest run --profile ci --workspace --all-features
       - name: Test (no default features)
@@ -411,7 +405,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ["16", "18", "19"]
+        # Routine PRs run PostgreSQL 18 only; pushes to `main` and manual
+        # `workflow_dispatch` runs exercise the full 16 / 18 / 19 matrix.
+        postgres: ${{ fromJSON(github.event_name == 'pull_request' && '["18"]' || '["16", "18", "19"]') }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -432,8 +428,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-test-postgres-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.postgres == '18' }}
+      # All steps pass `--all-features` so `a2a-protocol-server` compiles once
+      # per runner instead of three times (`postgres`, `--all-features`, and
+      # `postgres,encryption`).
       - name: Test (postgres integration, live database)
-        run: cargo test -p a2a-protocol-server --features postgres --test postgres_store_tests -- --ignored
+        run: cargo test -p a2a-protocol-server --all-features --test postgres_store_tests -- --ignored
 
       # Two handlers over one database: which A2A operations cross replicas and
       # which do not. It runs here because it needs the same live PostgreSQL,
@@ -447,7 +449,7 @@ jobs:
       # each test's counts depend on the other's.
       - name: Test (multi-replica behaviour, live database)
         run: |
-          cargo test -p a2a-protocol-server --features postgres \
+          cargo test -p a2a-protocol-server --all-features \
             --test multi_replica -- --ignored --test-threads=1
 
       # Turn claims across replicas on PostgreSQL (the SQLite cases run in
@@ -461,7 +463,7 @@ jobs:
       - name: Test (turn claims across replicas, live database)
         run: |
           log=$(mktemp)
-          if ! cargo test -p a2a-protocol-server --features postgres \
+          if ! cargo test -p a2a-protocol-server --all-features \
             --test turn_claims --test replica_processes \
             --test cross_replica_cancel --test stale_write_position \
             -- --ignored >"$log" 2>&1; then
@@ -493,7 +495,7 @@ jobs:
       # matrix above; this one needs the live database.
       - name: Test (encrypted task store, live database)
         run: |
-          cargo test -p a2a-protocol-server --features postgres,encryption \
+          cargo test -p a2a-protocol-server --all-features \
             --test encrypted_store -- --ignored
 
       # The shared rate-limit counter's sweep cadence: no sweep on a counter's
@@ -524,7 +526,7 @@ jobs:
           # substring over the whole block, comments included, so naming a
           # script that is itself a gate command here silently hands this step
           # that script's injection. Measured, by doing it.
-          if ! cargo test -p a2a-protocol-server --features postgres --lib \
+          if ! cargo test -p a2a-protocol-server --all-features --lib \
             rate_limit::shared -- --ignored >"$log" 2>&1; then
             cat "$log"
             exit 1
@@ -555,6 +557,9 @@ jobs:
           toolchain: nightly
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-nightly-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       # protoc is bundled via the `protoc-bin-vendored` crate (see above).
       - name: Test (all features, nightly)
         run: cargo test --workspace --all-features
@@ -608,6 +613,9 @@ jobs:
         with:
           toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-doc-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Build docs (zero warnings)
         run: cargo doc --workspace --no-deps
         env:
@@ -714,6 +722,9 @@ jobs:
         with:
           toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-semver-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Check semver (types, client, server, sdk; all features)
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
         with:
@@ -743,6 +754,9 @@ jobs:
         with:
           toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-package-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Package all publishable crates
         run: |
           cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
@@ -804,8 +818,11 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-dogfood-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Run the dogfood suite
-        run: cargo run -p agent-team --release --all-features
+        run: cargo run -p agent-team --profile ci --all-features
 
   # ── Example surface coverage ─────────────────────────────────────────────
   #
@@ -866,6 +883,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: bindings/a2a-protocol-slimrpc
+          shared-key: ci-slimrpc-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Format
         working-directory: bindings/a2a-protocol-slimrpc
         run: cargo fmt --check
@@ -1029,13 +1048,16 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-example-surface-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: echo-agent — every method over every binding
-        run: cargo run -p echo-agent --release
+        run: cargo run -p echo-agent --profile ci
       # `INCIDENT_EXIT_WHEN_DONE` makes the demo return instead of parking on
       # Ctrl+C for a human to poke at; without it the job would hit its
       # timeout after a successful run, which is a red job for a green result.
       - name: incident-response — narrative demo, then every method over every binding
-        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --profile ci
         env:
           INCIDENT_EXIT_WHEN_DONE: "1"
       # Act 5 again, on its own. The demo step above already runs it, so this
@@ -1046,7 +1068,7 @@ jobs:
       # that they can fail would rest on the demo step, whose proof is already
       # spoken for by the method x binding matrix.
       - name: incident-response — production hardening checks
-        run: cargo run --manifest-path examples/incident-response/Cargo.toml --release -- harden
+        run: cargo run --manifest-path examples/incident-response/Cargo.toml --profile ci -- harden
         env:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
           # Turns a `[NOT RUN]` into exit 4. Without it, a Postgres service that
@@ -1066,9 +1088,9 @@ jobs:
       # complete", never "the model works" or "four languages round-tripped" —
       # a distinction that only holds because the runs assert it out loud.
       - name: genai-agent — every method over every binding
-        run: cargo run --manifest-path examples/genai-agent/Cargo.toml --release
+        run: cargo run --manifest-path examples/genai-agent/Cargo.toml --profile ci
       - name: rig-agent — every method over every binding
-        run: cargo run -p rig-a2a-agent --release
+        run: cargo run -p rig-a2a-agent --profile ci
 
   # Split from `example-surface` on 2026-10-20. One job built eight release
   # binaries in sequence, each selecting its own feature set (genai turns on
@@ -1101,15 +1123,18 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-example-surface-ops-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: multi-lang-team — coordinator surface over every binding
-        run: cargo run -p multi-lang-team --release
+        run: cargo run -p multi-lang-team --profile ci
       # Durability over a SQLite restart, failure injection, and two replicas
       # over the job's PostgreSQL service. `RESILIENT_REQUIRE_ALL` turns the
       # example's honest `[NOT RUN]` into exit 4, for the same reason
       # `INCIDENT_REQUIRE_ALL` does above: here the database is present, so
       # an act that did not run is a failure, not a skip.
       - name: resilient-agent — durability, failure injection, scaling against the live database
-        run: cargo run -p resilient-agent --release --all-features
+        run: cargo run -p resilient-agent --profile ci --all-features
         env:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
           RESILIENT_REQUIRE_ALL: "1"
@@ -1119,7 +1144,7 @@ jobs:
       # the roots leaves any worker executing. The live-model leg is skipped
       # here (no SWARM_LLM_URL) and says so in its own JSON line.
       - name: swarm — fan-out, retry by failure class, cancel through two A2A hops
-        run: cargo run -p swarm --release
+        run: cargo run -p swarm --profile ci
 
   # The official Go SDK (a2a-go, pinned in itk/agents/go-sdk/go.mod and
   # itk/interop/go-sdk-client/go.mod) against this SDK in both directions,
@@ -1140,8 +1165,13 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-go-sdk-interop-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.10'
       - name: a2a-go client against this server, and this client against an a2a-go server
+        env:
+          INTEROP_PROFILE: ci
         run: ./scripts/go_sdk_interop.sh

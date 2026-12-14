@@ -3,32 +3,18 @@
 #
 # Test coverage — generates an LCOV report and uploads to Codecov.
 #
-# Runs on pushes to main and PRs. Uses cargo-llvm-cov for accurate
-# source-based coverage instrumentation (no sampling, no heuristics).
+# Runs on pushes to main, weekly schedule, and manual dispatch (kept off
+# unconditional PR triggers to avoid heavy instrumented builds on every PR).
+# Uses cargo-llvm-cov for accurate source-based coverage instrumentation.
 
 name: Coverage
 
 on:
   push:
-    # `main` only, as in ci.yml: a PR branch is covered by the
-    # `pull_request` event, and pushing `claude/**` too ran the job twice per
-    # push. A branch's coverage can still be read back before a PR exists by
-    # running this workflow on it with `workflow_dispatch`.
     branches: ["main"]
-  pull_request:
-    branches: [main]
-  # On demand as well, so a change to the upload step can be proven without
-  # waiting for a merge to main. This job's whole purpose is to publish a
-  # signal; a signal that cannot be tested until it is already live is the
-  # same problem the Codecov comment below describes.
+  # On demand as well, so a change to the upload step or a branch's coverage
+  # can be checked without waiting for a merge to main.
   workflow_dispatch:
-  # Weekly, for the `ignores-applied` job only: `codecov.yml`'s ignore list
-  # was, from 2026-08-06 to 2026-09-09, a record of an exclusion that Codecov
-  # never applied, and nothing ran the script that could have said so. The
-  # report the API serves is the settled one for `main`, which is why this is
-  # a schedule and not a step after the upload above: an upload is processed
-  # asynchronously, and reading the tree straight after it reads the previous
-  # commit's report.
   schedule:
     - cron: "17 6 * * 1"
 
@@ -56,9 +42,6 @@ jobs:
   coverage:
     name: Test coverage
     runs-on: ubuntu-latest
-    # The schedule exists for `ignores-applied` below; an upload from a
-    # scheduled run would publish nothing new.
-    if: github.event_name != 'schedule'
     # The seven PostgreSQL store files only execute against a live server.
     # Until 2026-09-09 they were meant to be excluded from the dashboard
     # instead, and the exclusion never worked (see codecov.yml): 957 of the
@@ -107,6 +90,9 @@ jobs:
           components: llvm-tools-preview
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: coverage-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       # protoc is bundled via the `protoc-bin-vendored` crate (see the
       # grpc build scripts in crates/a2a-protocol-client and crates/a2a-protocol-server).

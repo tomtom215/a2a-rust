@@ -26,16 +26,17 @@
 #
 # Usage: scripts/go_sdk_interop.sh
 # Requires: cargo, go (the version go.mod names, or GOTOOLCHAIN=auto).
-# Env: INTEROP_PROFILE=release|debug (default release, what CI builds).
+# Env: INTEROP_PROFILE=release|ci|debug (default release).
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 PROFILE=${INTEROP_PROFILE:-release}
 case "$PROFILE" in
-    release) CARGO_PROFILE_FLAG=--release ; TARGET_SUBDIR=release ;;
-    debug)   CARGO_PROFILE_FLAG=         ; TARGET_SUBDIR=debug ;;
-    *) echo "INTEROP_PROFILE must be release or debug, got $PROFILE" >&2; exit 2 ;;
+    release) CARGO_PROFILE_ARGS=(--release)    ; TARGET_SUBDIR=release ;;
+    ci)      CARGO_PROFILE_ARGS=(--profile ci) ; TARGET_SUBDIR=ci ;;
+    debug)   CARGO_PROFILE_ARGS=()             ; TARGET_SUBDIR=debug ;;
+    *) echo "INTEROP_PROFILE must be release, ci, or debug, got $PROFILE" >&2; exit 2 ;;
 esac
 TARGET_DIR=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 BIN="$TARGET_DIR/$TARGET_SUBDIR"
@@ -75,7 +76,7 @@ await_card() {
 }
 
 echo "── build ───────────────────────────────────────────────────────────────"
-cargo build $CARGO_PROFILE_FLAG -p echo-agent -p a2a-example-harness --bin echo-agent --bin go_sdk_interop
+cargo build ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} -p echo-agent -p a2a-example-harness --bin echo-agent --bin go_sdk_interop
 ( cd itk/interop/go-sdk-client && go build -o "$WORK/go-sdk-client" . )
 ( cd itk/agents/go-sdk && go build -o "$WORK/go-sdk-agent" . )
 

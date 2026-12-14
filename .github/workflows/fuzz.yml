@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Fuzzing: a short smoke run of every target on each PR (catch panics a PR
-# introduces), and a longer nightly sweep that persists the corpus.
+# Fuzzing: nightly sweep over every target (persisting the corpus), plus
+# manual workflow_dispatch smoke runs on demand.
 
 name: Fuzz
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   schedule:
     # Nightly at 03:41 UTC.
     - cron: '41 3 * * *'
@@ -64,20 +60,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Restore before installing: rust-cache keeps in `~/.cargo/bin` only
-      # the binaries installed after it restores, so with the install first
-      # cargo-fuzz was dropped from every saved cache and compiled again in
-      # every leg. Installed after the restore, it is cached, and `cargo
-      # install` finds it already there.
+      # Install nightly BEFORE rust-cache so rust-cache hashes the nightly
+      # rustc version (not the runner's preinstalled stable). `rust-src` is not
+      # needed because none of the fuzz targets use `-Z build-std`.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: nightly
+
+      # Restore before installing cargo-fuzz so `~/.cargo/bin/cargo-fuzz` is
+      # captured in the saved cache; only one nightly leg saves the shared fuzz
+      # workspace cache so 24 targets do not write 24 duplicate caches.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
+          shared-key: fuzz-nightly-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'schedule' && matrix.target == 'json_deser' }}
 
-      - name: Install nightly + cargo-fuzz
-        run: |
-          rustup toolchain install nightly --profile minimal
-          rustup component add --toolchain nightly rust-src
-          cargo install cargo-fuzz --version '^0.12' --locked
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version '^0.12' --locked
 
       # Restore the corpus this target accumulated on the most
       # recent previous nightly run (via the restore-keys prefix fallback,
@@ -108,7 +108,7 @@ jobs:
           restore-keys: |
             fuzz-corpus-${{ matrix.target }}-
 
-      # PRs/pushes: 60s smoke per target. Nightly: 10 min per target.
+      # Manual dispatch: 60s smoke per target. Nightly: 10 min per target.
       - name: Run fuzz target
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then

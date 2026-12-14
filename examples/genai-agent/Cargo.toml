@@ -41,3 +41,10 @@ genai = "0.7"
 # `start_paused` for the slow-marker test, so it asserts on a virtual clock
 # instead of sleeping 400ms on every CI run.
 tokio = { version = ">=1.54.1, <2", features = ["test-util"] }
+
+[profile.ci]
+inherits      = "dev"
+opt-level     = 1
+debug         = 0
+lto           = false
+codegen-units = 256

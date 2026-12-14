@@ -8,22 +8,16 @@
 # survive an afternoon", which is the question "production ready" implies
 # someone has asked.
 #
-# Two durations, on the same shape as the fuzz workflow: a short run on every
-# PR, so a change that leaks per request is caught while it is still one
-# change, and a long nightly run, because some regressions only become visible
-# once the allocator has settled and the store has cycled through its capacity
-# several times.
+# Nightly sustained soak (1800s) plus manual workflow_dispatch runs with a
+# configurable duration. Kept off per-PR/push triggers so routine PRs do not
+# pay full release builds and multi-minute soak cycles.
 
 name: Soak
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   schedule:
-    # Nightly at 02:23 UTC — before the fuzz sweep at 03:41 and the ITK at
-    # 04:17, so the three do not contend for runners.
+    # Nightly at 02:23 UTC — before the fuzz sweep at 03:41, so the two do not
+    # contend for runners.
     - cron: '23 2 * * *'
   workflow_dispatch:
     inputs:
@@ -66,12 +60,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: soak-release-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'schedule' }}
       - name: Install cargo-nextest
         run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
 
-      # Duration by trigger: 60s on a PR keeps the signal without making every
-      # PR wait, 1800s nightly is where a slow leak actually shows, and
-      # workflow_dispatch takes whatever was asked for.
+      # Duration by trigger: 1800s nightly is where a slow leak actually shows,
+      # and workflow_dispatch takes whatever duration was asked for (default 600s).
       - name: Choose duration
         id: duration
         env:

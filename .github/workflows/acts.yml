@@ -2,28 +2,27 @@
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
 # The A2A project's conformance suite (ACTS, in a2aproject/a2a-itk) against
-# this repository's ITK agent over JSON-RPC, gRPC and HTTP+JSON — as a merge
-# gate.
+# this repository's ITK agent over JSON-RPC, gRPC and HTTP+JSON.
+#
+# Runs on pushes to `main`, manual `workflow_dispatch`, and via `workflow_call`
+# from `release.yml` (whose attest-conformance job signs the reports onto the
+# released `.crate` files). Kept off unconditional PR triggers to avoid heavy
+# Docker builds on every PR commit.
 #
 # The upstream driver (itk/run_itk.sh → a2a-itk/scripts/run_itk_shared.sh)
 # runs ACTS *instead of* the cross-SDK traversal set when ITK_ACTS_RUN=1, and
 # outside the nightly passes `--require-conformant`, so the run exits
 # non-zero exactly when a test the suite runs does not pass. The traversal
-# set stays in itk-nightly.yml: it depends on every peer SDK's health, which
-# is not this pull request's to block on. ACTS depends only on this agent.
+# set stays in itk-nightly.yml: it depends on every peer SDK's health.
+# ACTS depends only on this agent.
 #
-# The a2a-itk revision is pinned, so a pull request is graded against a fixed
-# suite; bump A2A_ITK_REVISION deliberately, with acts/reports/ updated.
-#
-# Also called by release.yml, whose attest-conformance job signs the reports
-# into an attestation on the released .crate files.
+# The a2a-itk revision is pinned, so runs are graded against a fixed suite;
+# bump A2A_ITK_REVISION deliberately.
 
 name: ACTS conformance
 
 on:
   push:
-    branches: [main]
-  pull_request:
     branches: [main]
   workflow_dispatch:
   workflow_call:

@@ -112,6 +112,16 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = 0
 
+# Fast, un-stripped profile for CI TCK / SUT / example builds: avoids
+# `[profile.release]`'s fat LTO + `codegen-units = 1` on every PR while
+# staying fast enough for live conformance and example harnesses.
+[profile.ci]
+inherits      = "dev"
+opt-level     = 1
+debug         = 0
+lto           = false
+codegen-units = 256
+
 # Unwinding, not `panic = "abort"`: the handler catches an executor's panic
 # and marks its task Failed, and that only works if the panic unwinds. With
 # abort, one panic in one task killed the process with every stream it served,

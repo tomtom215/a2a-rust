@@ -40,6 +40,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # `[profile.ci]` inherits `incremental = true` from `dev`; disable
+  # incremental artifacts on ephemeral CI runners to save compile time & disk.
+  CARGO_INCREMENTAL: 0
   # The harness revision a run grades against. Pull requests, pushes to `main`
   # and manual runs use this commit, so a contributor's change is judged by a
   # suite that cannot move under it. The nightly `schedule` run floats on
@@ -68,6 +71,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: official-tck-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -79,7 +85,7 @@ jobs:
 
       - name: Build the SUT
         id: build_sut
-        run: cargo build --release -p a2a-tck-sut
+        run: cargo build --profile ci -p a2a-tck-sut
 
       # `git clone --branch` takes a branch or tag, not a commit, so the
       # revision is fetched: that takes `main` (the nightly) and a commit SHA
@@ -110,28 +116,6 @@ jobs:
           uv venv
           uv pip install -e .
 
-      # Triangulate the method denominator against sources this project does
-      # not own, while a fresh upstream clone is on disk.
-      #
-      # Several claims here are of the form "every A2A method is exercised".
-      # That is only meaningful if the denominator is not this project's own
-      # invention — a list the measured party writes about itself can be
-      # trimmed until the numerator looks complete, and no reviewer can tell
-      # from outside. So the set is checked three ways: the ratified
-      # `a2a.proto` (whose vendored copies `check_proto_copies.sh` holds
-      # byte-identical), the freshly cloned official suite, and this repo's
-      # `Method` enum. All three must name the same methods.
-      #
-      - name: Vendored SLIMRPC spec still matches upstream
-        run: ./scripts/check_slimrpc_spec.sh
-
-      # The same question for the proto every binding compiles from. Copies
-      # agreeing with each other (check_proto_copies.sh, offline) said nothing
-      # about agreeing with the specification, and all six stayed on A2A
-      # v1.0.0's text for five months after v1.0.1 changed it.
-      - name: Vendored A2A proto is the latest release's
-        run: ./scripts/check_a2a_proto_upstream.sh
-
       - name: Start the SUT
         run: |
           # The SUT serves JSON-RPC and HTTP+JSON on :9999 and gRPC on :9998,
@@ -139,7 +123,7 @@ jobs:
           # client per advertised interface, so this is what makes it grade
           # the gRPC binding at all — without it, 30 checks report SKIPPED.
           SUT_HOST=127.0.0.1:9999 SUT_GRPC_HOST=127.0.0.1:9998 \
-            ./target/release/a2a-tck-sut &
+            ./target/ci/a2a-tck-sut &
           ready_http=0
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9999/.well-known/agent-card.json > /dev/null 2>&1; then
@@ -313,7 +297,7 @@ jobs:
         if: ${{ !cancelled() && steps.build_sut.outcome == 'success' && steps.install_tck.outcome == 'success' }}
         run: |
           SUT_PROFILE=minimal SUT_HOST=127.0.0.1:9997 SUT_GRPC_HOST=127.0.0.1:9996 \
-            ./target/release/a2a-tck-sut &
+            ./target/ci/a2a-tck-sut &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:9997/.well-known/agent-card.json > /dev/null 2>&1 && break
             sleep 1
@@ -391,7 +375,7 @@ jobs:
         if: ${{ !cancelled() && steps.build_sut.outcome == 'success' && steps.install_tck.outcome == 'success' }}
         run: |
           SUT_PROFILE=extension SUT_HOST=127.0.0.1:9995 SUT_GRPC_HOST=127.0.0.1:9994 \
-            ./target/release/a2a-tck-sut &
+            ./target/ci/a2a-tck-sut &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:9995/.well-known/agent-card.json > /dev/null 2>&1 && break
             sleep 1
@@ -434,6 +418,17 @@ jobs:
             --report /tmp/extension-compatibility.json \
             --baseline tck/conformance-baseline.json \
             --require-pass CORE-CAP-004
+
+      # Upstream drift alarms (SLIMRPC spec and A2A proto releases). Gated to
+      # nightly schedule and manual dispatch so external upstream branches,
+      # releases, or GitHub outages never block PR merges.
+      - name: Vendored SLIMRPC spec still matches upstream
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: ./scripts/check_slimrpc_spec.sh
+
+      - name: Vendored A2A proto is the latest release's
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: ./scripts/check_a2a_proto_upstream.sh
 
       - name: Upload TCK reports
         if: always()

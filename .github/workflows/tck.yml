@@ -18,6 +18,9 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # `[profile.ci]` inherits `incremental = true` from `dev`; disable
+  # incremental artifacts on ephemeral CI runners to save compile time & disk.
+  CARGO_INCREMENTAL: 0
 
 jobs:
   tck-self-test:
@@ -29,17 +32,20 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-self-test-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       # Build both the echo agent and TCK
       - name: Build echo-agent and TCK
-        run: cargo build --release -p echo-agent -p a2a-tck
+        run: cargo build --profile ci -p echo-agent -p a2a-tck
 
       # Start the echo agent in the background and poll its discovery
       # endpoint until it answers (same readiness pattern as the
       # cross-language matrix below — a fixed sleep flakes under load).
       - name: Start echo-agent
         run: |
-          ./target/release/echo-agent &
+          ./target/ci/echo-agent &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9090/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "echo-agent ready"
@@ -58,11 +64,11 @@ jobs:
 
       # Run TCK against JSON-RPC binding
       - name: TCK — JSON-RPC binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9090 --binding jsonrpc
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9090 --binding jsonrpc
 
       # Run TCK against REST binding
       - name: TCK — REST binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9090 --binding rest
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9090 --binding rest
 
       # Run TCK against the §12 WebSocket binding. `--url` stays the HTTP
       # origin for every binding: §5 discovery is served over HTTP whichever
@@ -71,7 +77,7 @@ jobs:
       # coverage was the server crate's own unit tests — never an
       # outside-in run against the wire.
       - name: TCK — WebSocket binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9090 --binding websocket
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9090 --binding websocket
 
       - name: Setup Python (a2a-inspector card check)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -113,13 +119,16 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-all-bindings-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Build SUT and TCK
-        run: cargo build --release -p a2a-tck-sut -p a2a-tck
+        run: cargo build --profile ci -p a2a-tck-sut -p a2a-tck
 
       - name: Start SUT (JSON-RPC + REST + gRPC + WebSocket)
         run: |
-          ./target/release/a2a-tck-sut &
+          ./target/ci/a2a-tck-sut &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9999/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "SUT ready"
@@ -155,18 +164,18 @@ jobs:
           echo "all four interfaces advertised"
 
       - name: TCK — JSON-RPC binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9999 --binding jsonrpc
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9999 --binding jsonrpc
 
       - name: TCK — REST binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9999 --binding rest
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9999 --binding rest
 
       - name: TCK — WebSocket binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9999 --binding websocket
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9999 --binding websocket
 
       # §10. The gRPC endpoint is read from the card's GRPC interface, so this
       # also exercises the discovery path a real gRPC client takes.
       - name: TCK — gRPC binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9999 --binding grpc
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9999 --binding grpc
 
       # §5.1 (BIND-EQUIV-001..004). Structurally unlike every step above: it
       # grades the *relation* between bindings, so it drives all four at once
@@ -175,7 +184,7 @@ jobs:
       # Runs last, since it depends on the four bindings being individually
       # sound — a failure here should mean disagreement, not a broken binding.
       - name: TCK — cross-binding equivalence (§5.1)
-        run: ./target/release/a2a-tck --url http://127.0.0.1:9999 --equivalence
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:9999 --equivalence
 
       # BIND-EQUIV-004's *enforcement* half. The run above grades it
       # structurally — the card declares security once, at card level, and no
@@ -196,7 +205,7 @@ jobs:
         run: |
           SUT_PROFILE=secured SUT_HOST=127.0.0.1:9899 \
             SUT_GRPC_HOST=127.0.0.1:9898 SUT_WS_HOST=127.0.0.1:9897 \
-            ./target/release/a2a-tck-sut &
+            ./target/ci/a2a-tck-sut &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9899/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "secured SUT ready"
@@ -214,7 +223,7 @@ jobs:
       # acceptance sweep is what caught it.
       - name: TCK — BIND-EQUIV-004 enforcement (§5.1)
         run: |
-          ./target/release/a2a-tck --url http://127.0.0.1:9899 --equivalence \
+          ./target/ci/a2a-tck --url http://127.0.0.1:9899 --equivalence \
             --auth-token tck-bind-equiv-004-token
 
   tck-cross-language:
@@ -351,6 +360,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-cross-language-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.sdk == 'python' }}
 
       - name: Setup Python
         if: matrix.sdk == 'python' || matrix.sdk == 'python-sdk'
@@ -381,7 +393,7 @@ jobs:
           cache-dependency-path: itk/agents/${{ matrix.sdk == 'java' && 'java-agent' || 'java-sdk' }}/pom.xml
 
       - name: Build TCK
-        run: cargo build --release -p a2a-tck
+        run: cargo build --profile ci -p a2a-tck
 
       - name: Setup ${{ matrix.sdk }} agent
         run: ${{ matrix.setup }}
@@ -400,13 +412,13 @@ jobs:
 
       - name: TCK — ${{ matrix.sdk }} (JSON-RPC)
         run: >
-          ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
+          ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
           --binding jsonrpc
           ${{ matrix.skip_jsonrpc && format('--skip {0}', matrix.skip_jsonrpc) || '' }}
 
       - name: TCK — ${{ matrix.sdk }} (REST)
         run: >
-          ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
+          ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
           --binding rest
           ${{ matrix.skip_rest && format('--skip {0}', matrix.skip_rest) || '' }}
 
@@ -425,6 +437,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-third-party-peer-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -460,6 +475,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-official-client-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -471,8 +489,8 @@ jobs:
 
       - name: Build and start our echo agent
         run: |
-          cargo build --release -p echo-agent
-          A2A_BIND_ADDR="127.0.0.1:9090" ./target/release/echo-agent &
+          cargo build --profile ci -p echo-agent
+          A2A_BIND_ADDR="127.0.0.1:9090" ./target/ci/echo-agent &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9090/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "echo-agent ready"; exit 0
@@ -504,6 +522,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-card-sig-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -528,6 +549,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-grpc-wire-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -584,28 +608,28 @@ jobs:
       matrix:
         include:
           - agent: rig-a2a-agent
-            build: cargo build --release -p rig-a2a-agent -p a2a-tck
+            build: cargo build --profile ci -p rig-a2a-agent -p a2a-tck
             port: 9300
             setup: |
-              A2A_BIND_ADDR=127.0.0.1:9300 ./target/release/rig-a2a-agent &
+              A2A_BIND_ADDR=127.0.0.1:9300 ./target/ci/rig-a2a-agent &
           - agent: genai-a2a-agent
             build: |
-              cargo build --release -p a2a-tck
-              cargo build --release --manifest-path examples/genai-agent/Cargo.toml
+              cargo build --profile ci -p a2a-tck
+              cargo build --profile ci --manifest-path examples/genai-agent/Cargo.toml
             port: 9301
             setup: |
-              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/release/genai-a2a-agent &
+              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/ci/genai-a2a-agent &
           # triage is the agent the book quotes a grade for, and it refuses to
           # answer without the two it delegates to, so this leg brings up all
           # three. Their ports are compiled in, not configurable.
           - agent: incident-response
             build: |
-              cargo build --release -p a2a-tck
-              cargo build --release --manifest-path examples/incident-response/Cargo.toml
+              cargo build --profile ci -p a2a-tck
+              cargo build --profile ci --manifest-path examples/incident-response/Cargo.toml
             port: 9200
             setup: |
-              ./examples/incident-response/target/release/incident-response logs &
-              ./examples/incident-response/target/release/incident-response runbook &
+              ./examples/incident-response/target/ci/incident-response logs &
+              ./examples/incident-response/target/ci/incident-response runbook &
               for i in $(seq 1 30); do
                 if curl -sf http://127.0.0.1:9201/.well-known/agent-card.json > /dev/null 2>&1 \
                    && curl -sf http://127.0.0.1:9202/.well-known/agent-card.json > /dev/null 2>&1; then
@@ -613,13 +637,16 @@ jobs:
                 fi
                 sleep 1
               done
-              ./examples/incident-response/target/release/incident-response triage &
+              ./examples/incident-response/target/ci/incident-response triage &
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tck-example-${{ matrix.agent }}-stable-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Build ${{ matrix.agent }} and TCK
         run: |
@@ -642,4 +669,4 @@ jobs:
           exit 1
 
       - name: TCK — JSON-RPC binding
-        run: ./target/release/a2a-tck --url http://127.0.0.1:${{ matrix.port }} --binding jsonrpc
+        run: ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }} --binding jsonrpc
