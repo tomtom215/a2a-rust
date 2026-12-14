@@ -116,8 +116,9 @@ pub mod prelude {
     pub use a2a_protocol_types::{
         AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Artifact, ArtifactId, ContextId,
         FileContent, ListTasksParams, Message, MessageId, MessageRole, MessageSendParams, Part,
-        PartContent, SendMessageResponse, StreamResponse, Task, TaskArtifactUpdateEvent, TaskId,
-        TaskListResponse, TaskQueryParams, TaskState, TaskStatus, TaskStatusUpdateEvent,
+        PartContent, SendMessageResponse, SignaturePolicy, StreamResponse, Task,
+        TaskArtifactUpdateEvent, TaskId, TaskListResponse, TaskQueryParams, TaskState, TaskStatus,
+        TaskStatusUpdateEvent,
     };
 
     // ── Errors ───────────────────────────────────────────────────────────

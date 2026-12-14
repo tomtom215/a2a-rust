@@ -16,7 +16,7 @@ use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
 use super::super::store::{
-    NamedAppend, Sealer, logical_base, record_millis, sid_marker, wal_record_id_of,
+    NamedAppend, Sealer, logical_base, record_millis, sid_marker, sid_marker_v2, wal_record_id_of,
 };
 use super::sql::{PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of};
 use super::{Truncation, truncate_log};
@@ -178,12 +178,14 @@ pub(super) async fn delete_key_unless_named(
     let done = sqlx::query(
         "DELETE FROM a2a_audit_subject_keys WHERE chain = ?1 AND lookup = ?2
          AND NOT EXISTS (SELECT 1 FROM a2a_audit_records
-                         WHERE chain = ?1 AND seq > ?3 AND instr(record, ?4) > 0)",
+                         WHERE chain = ?1 AND seq > ?3
+                           AND (instr(record, ?4) > 0 OR instr(record, ?5) > 0))",
     )
     .bind(chain)
     .bind(lookup)
     .bind(i64_of(scanned_through))
     .bind(sid_marker(sid))
+    .bind(sid_marker_v2(sid))
     .execute(&mut *conn)
     .await
     .map_err(|e| db(&e))?;
@@ -230,7 +232,7 @@ pub(super) async fn delete_key_unless_named_across(
                           AND instr(substr(r.chain, length(?4) + 1), '/') = 0
                           AND instr(substr(r.chain, length(?4) + 1), '#') = 0))
                  AND r.seq > COALESCE(CAST(w.value AS INTEGER), 0)
-                 AND instr(r.record, ?5) > 0
+                 AND (instr(r.record, ?5) > 0 OR instr(r.record, ?6) > 0)
            )",
     )
     .bind(base_chain)
@@ -238,6 +240,7 @@ pub(super) async fn delete_key_unless_named_across(
     .bind(&wm_json)
     .bind(&replica_prefix)
     .bind(sid_marker(sid))
+    .bind(sid_marker_v2(sid))
     .execute(&mut *tx)
     .await
     .map_err(|e| db(&e))?;

@@ -116,7 +116,7 @@ fn card_fetch_options_print_header_names_only() {
     };
     // The keys a card is verified against are public; they print as before.
     let keys = if cfg!(feature = "signing") {
-        ", signature_keys: None, require_signature: true"
+        ", signature_keys: None, require_signature: true, signature_policy: HybridOrClassical"
     } else {
         ""
     };
@@ -155,7 +155,8 @@ fn key_fetch_headers_print_names_only() {
         format!(
             "CardFetchOptions {{ header_names: [], timeout: 5s, \
              jwks_header_names: [\"authorization\", \"x-keys\"], \
-             signature_keys: None, require_signature: true{tls} }}"
+             signature_keys: None, require_signature: true, \
+             signature_policy: HybridOrClassical{tls} }}"
         )
     );
 }

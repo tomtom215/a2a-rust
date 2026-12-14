@@ -14,8 +14,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use a2a_protocol_types::SignaturePolicy;
+
 use super::chain::{ChainFailure, ChainReport};
-use super::checkpoint::{Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint};
+use super::checkpoint::{
+    Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint_with_policy,
+};
 use super::record::{AuditRecord, SCHEMA};
 
 /// Incremental, constant-memory verifier for a single audit chain.
@@ -25,6 +29,7 @@ pub struct ChainVerifier {
     report: ChainReport,
     checkpoints: Vec<Checkpoint>,
     keys: Vec<TrustedKey>,
+    policy: SignaturePolicy,
     cp_by_seq: HashMap<u64, Vec<usize>>,
     cp_indexed: bool,
     last_seq: Option<u64>,
@@ -66,6 +71,7 @@ impl ChainVerifier {
             },
             checkpoints,
             keys,
+            policy: SignaturePolicy::HybridOrClassical,
             cp_by_seq: HashMap::new(),
             cp_indexed: false,
             last_seq: None,
@@ -74,6 +80,15 @@ impl ChainVerifier {
             watched_seqs: HashSet::new(),
             captured_hashes: HashMap::new(),
         }
+    }
+
+    /// Sets the [`SignaturePolicy`] enforced on every checkpoint and anchor
+    /// signature verified during streaming verification. Defaults to
+    /// [`SignaturePolicy::HybridOrClassical`].
+    #[must_use]
+    pub const fn with_signature_policy(mut self, policy: SignaturePolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// Requests that the verifier capture `(seq, hash)` for each `seq` in
@@ -255,7 +270,7 @@ impl ChainVerifier {
                         format!("chain starts at {} with no anchor for {anchor_seq}", r.seq),
                     ));
                 };
-                if let Err(e) = verify_checkpoint(anchor, &self.keys) {
+                if let Err(e) = verify_checkpoint_with_policy(anchor, &self.keys, self.policy) {
                     return Some(failure(anchor.seq, format!("anchor: {e}")));
                 }
                 self.report.anchored_at = Some(anchor.seq);
@@ -296,7 +311,7 @@ impl ChainVerifier {
                 ));
                 return;
             }
-            if let Err(e) = verify_checkpoint(c, &self.keys) {
+            if let Err(e) = verify_checkpoint_with_policy(c, &self.keys, self.policy) {
                 self.first_cp_failure = Some(failure(c.seq, format!("checkpoint: {e}")));
                 return;
             }

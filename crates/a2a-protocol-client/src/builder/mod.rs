@@ -966,6 +966,18 @@ impl ClientBuilder {
         self
     }
 
+    /// Sets the [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy)
+    /// enforced on signed content provenance ([`with_content_keys`](Self::with_content_keys))
+    /// and signed extended agent cards ([`with_card_signature_keys`](Self::with_card_signature_keys)).
+    ///
+    /// Default: [`SignaturePolicy::HybridOrClassical`](a2a_protocol_types::SignaturePolicy::HybridOrClassical).
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_signature_policy(mut self, policy: a2a_protocol_types::SignaturePolicy) -> Self {
+        self.content = self.content.with_signature_policy(policy);
+        self
+    }
+
     /// Holds every request to spec §8.3.2 rule 4: its `tenant` is exactly the
     /// one the selected card interface declares, or absent when it declares
     /// none (adversarial review N12, 2026-11-13).

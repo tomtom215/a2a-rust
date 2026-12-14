@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 use super::outcome::{WebhookError, WebhookOutcome, WebhookRejection};
 use super::span::ReceiveSpan;
 use super::state::{Bucket, DedupCache, RateLimit};
-use super::token;
+use super::token::{self, DigestKey, WebhookHashAlg};
 
 /// Default bound on the duplicate cache: entries.
 const DEFAULT_DEDUP_ENTRIES: usize = 10_000;
@@ -70,13 +70,14 @@ impl Registration {
 }
 
 struct State {
-    /// Registrations by SHA-256 of their token. Looking a token up by its
-    /// digest reveals nothing about the token through timing; the token
-    /// itself is then compared in constant time.
-    by_token: HashMap<[u8; 32], Registration>,
+    /// Registrations by digest of their token (SHA-256 by default, or SHA-384
+    /// when configured via [`WebhookReceiver::with_hash_alg`]). Looking a
+    /// token up by its digest reveals nothing about the token through timing;
+    /// the token itself is then compared in constant time.
+    by_token: HashMap<DigestKey, Registration>,
     /// Secondary `(task_id, config_id) -> token_digest` index for O(1)
     /// replacement and unregistration.
-    by_config: HashMap<(String, Option<String>), [u8; 32]>,
+    by_config: HashMap<(String, Option<String>), DigestKey>,
     max_registrations: usize,
     dedup: Option<DedupCache>,
 }
@@ -112,6 +113,7 @@ impl fmt::Debug for State {
 pub struct WebhookReceiver {
     state: Mutex<State>,
     rate_limit: Option<RateLimit>,
+    hash_alg: WebhookHashAlg,
 }
 
 impl fmt::Debug for WebhookReceiver {
@@ -127,7 +129,9 @@ impl fmt::Debug for WebhookReceiver {
                 s.field("state", &"<locked>");
             }
         }
-        s.field("rate_limit", &self.rate_limit).finish()
+        s.field("rate_limit", &self.rate_limit)
+            .field("hash_alg", &self.hash_alg)
+            .finish()
     }
 }
 
@@ -150,7 +154,42 @@ impl WebhookReceiver {
                 dedup: Some(DedupCache::new(DEFAULT_DEDUP_ENTRIES, DEFAULT_DEDUP_TTL)),
             }),
             rate_limit: None,
+            hash_alg: WebhookHashAlg::Sha256,
         }
+    }
+
+    /// Selects the hash algorithm used for internal token indexing and
+    /// duplicate-delivery digests. Default: [`WebhookHashAlg::Sha256`].
+    ///
+    /// Select [`WebhookHashAlg::Sha384`] for CNSA 2.0 alignment. Any configs
+    /// already registered are re-indexed under the new algorithm.
+    #[must_use]
+    pub fn with_hash_alg(mut self, alg: WebhookHashAlg) -> Self {
+        if self.hash_alg != alg {
+            self.hash_alg = alg;
+            let state = self.state_mut();
+            if !state.by_token.is_empty() {
+                let old_regs: Vec<Registration> = state.by_token.drain().map(|(_, r)| r).collect();
+                state.by_config.clear();
+                for reg in old_regs {
+                    let key = token::digest_with(alg, &[reg.token.as_bytes()]);
+                    state
+                        .by_config
+                        .insert((reg.task_id.clone(), reg.config_id.clone()), key);
+                    state.by_token.insert(key, reg);
+                }
+            }
+            if let Some(dedup) = state.dedup.as_mut() {
+                dedup.clear();
+            }
+        }
+        self
+    }
+
+    /// Returns the hash algorithm configured for token indexing and dedup.
+    #[must_use]
+    pub const fn hash_alg(&self) -> WebhookHashAlg {
+        self.hash_alg
     }
 
     /// Sets the maximum number of distinct push configs that may be registered
@@ -234,7 +273,7 @@ impl WebhookReceiver {
             )),
         };
         let config_id = config.id.as_deref();
-        let key = token::digest(&[token.as_bytes()]);
+        let key = token::digest_with(self.hash_alg, &[token.as_bytes()]);
 
         let registration = Registration {
             task_id: task_id.to_owned(),
@@ -251,7 +290,7 @@ impl WebhookReceiver {
     /// `max_registrations` would be exceeded.
     fn insert(
         state: &mut State,
-        key: [u8; 32],
+        key: DigestKey,
         registration: Registration,
     ) -> Result<(), WebhookError> {
         let (task_id, config_id) = (
@@ -331,22 +370,28 @@ impl WebhookReceiver {
 
         let dedup_key = token::delivery_id(headers).map_or_else(
             || {
-                token::digest(&[
-                    b"body",
-                    task_id.as_bytes(),
-                    config_id.as_deref().unwrap_or_default().as_bytes(),
-                    &[u8::from(config_id.is_some())],
-                    body,
-                ])
+                token::digest_with(
+                    self.hash_alg,
+                    &[
+                        b"body",
+                        task_id.as_bytes(),
+                        config_id.as_deref().unwrap_or_default().as_bytes(),
+                        &[u8::from(config_id.is_some())],
+                        body,
+                    ],
+                )
             },
             |delivery_id| {
-                token::digest(&[
-                    b"delivery-id",
-                    task_id.as_bytes(),
-                    config_id.as_deref().unwrap_or_default().as_bytes(),
-                    &[u8::from(config_id.is_some())],
-                    delivery_id.as_bytes(),
-                ])
+                token::digest_with(
+                    self.hash_alg,
+                    &[
+                        b"delivery-id",
+                        task_id.as_bytes(),
+                        config_id.as_deref().unwrap_or_default().as_bytes(),
+                        &[u8::from(config_id.is_some())],
+                        delivery_id.as_bytes(),
+                    ],
+                )
             },
         );
         let duplicate = self
@@ -376,7 +421,7 @@ impl WebhookReceiver {
         headers: &hyper::HeaderMap,
         presented: &str,
     ) -> Result<(String, Option<String>), WebhookRejection> {
-        let key = token::digest(&[presented.as_bytes()]);
+        let key = token::digest_with(self.hash_alg, &[presented.as_bytes()]);
         let reg = state
             .by_token
             .get_mut(&key)

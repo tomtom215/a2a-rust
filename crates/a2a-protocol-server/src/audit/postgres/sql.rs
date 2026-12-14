@@ -7,7 +7,7 @@ use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::PgPool;
 
-use super::super::store::SEALED_VALUE_PREFIX;
+use super::super::store::{SEALED_VALUE_PREFIX, SEALED_VALUE_PREFIX_V2};
 
 pub(super) const SCHEMA: [&str; 11] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
@@ -92,7 +92,7 @@ pub(super) const SCHEMA: [&str; 11] = [
                     r.seq,
                     m[1]
              FROM a2a_audit_records r,
-                  LATERAL regexp_matches(r.record, 'a2a-sealed:v1:([^:\"\\\\]+):', 'g') AS m
+                  LATERAL regexp_matches(r.record, 'a2a-sealed:v[12]:([^:\"\\\\]+):', 'g') AS m
              ON CONFLICT (chain, seq, sid) DO NOTHING;
          END IF;
      END $subject_refs$",
@@ -104,22 +104,25 @@ pub(super) const INSERT_SUBJECT_REFS_SQL: &str =
      ON CONFLICT (chain, seq, sid) DO NOTHING";
 
 /// Extracts all distinct subject handles (`sid`) referenced either in `extra`
-/// or embedded inside sealed values (`a2a-sealed:v1:<sid>:`) of `encoded`.
+/// or embedded inside sealed values (`a2a-sealed:v1:<sid>:` or
+/// `a2a-sealed:v2:<sid>:`) of `encoded`.
 pub(super) fn extract_sids(encoded: &str, extra: &[String]) -> Vec<String> {
     let mut sids: Vec<String> = extra.iter().filter(|s| !s.is_empty()).cloned().collect();
-    let mut rest = encoded;
-    while let Some(pos) = rest.find(SEALED_VALUE_PREFIX) {
-        let after = &rest[pos + SEALED_VALUE_PREFIX.len()..];
-        let Some(delim) = after.find([':', '"', '\\']) else {
-            break;
-        };
-        if after.as_bytes()[delim] == b':' {
-            let sid = &after[..delim];
-            if !sid.is_empty() {
-                sids.push(sid.to_owned());
+    for prefix in [SEALED_VALUE_PREFIX, SEALED_VALUE_PREFIX_V2] {
+        let mut rest = encoded;
+        while let Some(pos) = rest.find(prefix) {
+            let after = &rest[pos + prefix.len()..];
+            let Some(delim) = after.find([':', '"', '\\']) else {
+                break;
+            };
+            if after.as_bytes()[delim] == b':' {
+                let sid = &after[..delim];
+                if !sid.is_empty() {
+                    sids.push(sid.to_owned());
+                }
             }
+            rest = &after[delim + 1..];
         }
-        rest = &after[delim + 1..];
     }
     sids.sort_unstable();
     sids.dedup();

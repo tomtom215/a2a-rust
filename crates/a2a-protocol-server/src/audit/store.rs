@@ -11,8 +11,8 @@ use a2a_protocol_types::error::A2aResult;
 mod types;
 use types::no_subject_keys;
 pub use types::{
-    Appended, BoxFuture, NamedAppend, SEALED_VALUE_PREFIX, Sealer, SubjectKey, WAL_RECORD_ID_KEY,
-    sid_marker,
+    Appended, BoxFuture, NamedAppend, SEALED_VALUE_PREFIX, SEALED_VALUE_PREFIX_V2, Sealer,
+    SubjectKey, WAL_RECORD_ID_KEY, sid_marker, sid_marker_v2,
 };
 pub(super) use types::{logical_base, record_millis, wal_record_id_of};
 
@@ -365,13 +365,16 @@ pub trait AuditStore: Send + Sync + 'static {
     ) -> BoxFuture<'a, A2aResult<bool>> {
         Box::pin(async move {
             let marker = sid_marker(sid);
+            let marker_v2 = sid_marker_v2(sid);
             let mut after = scanned_through;
             loop {
                 let page = self.read(chain, after, 1_000).await?;
                 let Some(last) = page.last() else { break };
                 after = last.seq;
                 for r in &page {
-                    if serde_json::to_string(r).is_ok_and(|text| text.contains(&marker)) {
+                    if serde_json::to_string(r)
+                        .is_ok_and(|text| text.contains(&marker) || text.contains(&marker_v2))
+                    {
                         return Ok(false);
                     }
                 }
@@ -413,6 +416,7 @@ pub trait AuditStore: Send + Sync + 'static {
                     .await;
             }
             let marker = sid_marker(sid);
+            let marker_v2 = sid_marker_v2(sid);
             for stream in streams {
                 let mut after = watermarks
                     .iter()
@@ -422,10 +426,10 @@ pub trait AuditStore: Send + Sync + 'static {
                     let page = self.read(&stream, after, 1_000).await?;
                     let Some(last) = page.last() else { break };
                     after = last.seq;
-                    if page
-                        .iter()
-                        .any(|r| serde_json::to_string(r).is_ok_and(|t| t.contains(&marker)))
-                    {
+                    if page.iter().any(|r| {
+                        serde_json::to_string(r)
+                            .is_ok_and(|t| t.contains(&marker) || t.contains(&marker_v2))
+                    }) {
                         return Ok(false);
                     }
                 }

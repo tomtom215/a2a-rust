@@ -333,6 +333,7 @@ impl GrpcDispatcher {
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
         let mut server = tonic::transport::Server::builder()
             .concurrency_limit_per_connection(self.config.concurrency_limit.max(1))
+            .http2_max_header_list_size(64 * 1024)
             .accept_http1(card.is_some() || self.admin.is_some());
         if let Some((interval, timeout)) = self.keepalive {
             server = server

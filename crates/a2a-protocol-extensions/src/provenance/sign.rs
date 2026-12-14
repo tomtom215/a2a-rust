@@ -13,8 +13,13 @@ use crate::crypto::rand::SystemRandom;
 use crate::crypto::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 
 use super::{Content, ContentSignature, Provenance, provenance_of, set};
+use a2a_protocol_types::SignaturePolicy;
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::signing::{Jwk, Jwks, VerifyingKey, canonicalize};
+#[cfg(feature = "crypto-aws-lc-rs")]
+use a2a_protocol_types::signing::{ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87};
+use a2a_protocol_types::signing::{
+    Jwk, Jwks, ML_DSA_SEED_LEN, SigningKey, VerifyingKey, canonicalize,
+};
 
 /// A private key that signs content provenance.
 pub struct ContentSigner {
@@ -25,6 +30,12 @@ pub struct ContentSigner {
 enum Key {
     Es256(EcdsaKeyPair),
     EdDsa(Ed25519KeyPair),
+    #[cfg(feature = "crypto-aws-lc-rs")]
+    MlDsa {
+        alg: &'static str,
+        pair: signature::PqdsaKeyPair,
+    },
+    Generic(SigningKey),
 }
 
 impl std::fmt::Debug for ContentSigner {
@@ -70,12 +81,146 @@ impl ContentSigner {
         })
     }
 
+    /// A signer wrapping any [`SigningKey`] (post-quantum `ML-DSA-44`,
+    /// `ML-DSA-65`, `ML-DSA-87`, or classical `EdDSA`, `ES384`, `ES256`).
+    #[must_use]
+    pub fn from_signing_key(kid: impl Into<String>, key: SigningKey) -> Self {
+        Self {
+            kid: kid.into(),
+            key: Key::Generic(key),
+        }
+    }
+
+    /// An RFC 9964 `ML-DSA-44` signer derived from a 32-byte FIPS 204 seed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// derivation fails.
+    pub fn ml_dsa_44(kid: impl Into<String>, seed: &[u8; ML_DSA_SEED_LEN]) -> A2aResult<Self> {
+        Self::ml_dsa_from_seed(kid, "ML-DSA-44", seed)
+    }
+
+    /// An RFC 9964 `ML-DSA-65` signer derived from a 32-byte FIPS 204 seed
+    /// (recommended post-quantum default).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// derivation fails.
+    pub fn ml_dsa_65(kid: impl Into<String>, seed: &[u8; ML_DSA_SEED_LEN]) -> A2aResult<Self> {
+        Self::ml_dsa_from_seed(kid, "ML-DSA-65", seed)
+    }
+
+    /// An RFC 9964 `ML-DSA-87` signer derived from a 32-byte FIPS 204 seed
+    /// (NIST Category 5 / CNSA 2.0).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// derivation fails.
+    pub fn ml_dsa_87(kid: impl Into<String>, seed: &[u8; ML_DSA_SEED_LEN]) -> A2aResult<Self> {
+        Self::ml_dsa_from_seed(kid, "ML-DSA-87", seed)
+    }
+
+    /// Generates a fresh RFC 9964 `ML-DSA-44` content signer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// generation fails.
+    pub fn generate_ml_dsa_44(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(kid, "ML-DSA-44")
+    }
+
+    /// Generates a fresh RFC 9964 `ML-DSA-65` content signer (recommended
+    /// post-quantum default).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// generation fails.
+    pub fn generate_ml_dsa_65(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(kid, "ML-DSA-65")
+    }
+
+    /// Generates a fresh RFC 9964 `ML-DSA-87` content signer (CNSA 2.0).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when built without `crypto-aws-lc-rs` or when key
+    /// generation fails.
+    pub fn generate_ml_dsa_87(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(kid, "ML-DSA-87")
+    }
+
+    #[cfg_attr(
+        not(feature = "crypto-aws-lc-rs"),
+        allow(clippy::needless_pass_by_value)
+    )]
+    fn ml_dsa_from_seed(
+        kid: impl Into<String>,
+        alg: &str,
+        seed: &[u8; ML_DSA_SEED_LEN],
+    ) -> A2aResult<Self> {
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        {
+            let (alg_name, signing_alg) = ml_dsa_signing_alg(alg)?;
+            let pair = signature::PqdsaKeyPair::from_seed(signing_alg, seed)
+                .map_err(|e| A2aError::invalid_params(format!("invalid {alg_name} seed: {e}")))?;
+            Ok(Self {
+                kid: kid.into(),
+                key: Key::MlDsa {
+                    alg: alg_name,
+                    pair,
+                },
+            })
+        }
+        #[cfg(not(feature = "crypto-aws-lc-rs"))]
+        {
+            let _ = (kid, alg, seed);
+            Err(A2aError::invalid_params(
+                "ML-DSA provenance signing requires the `crypto-aws-lc-rs` feature",
+            ))
+        }
+    }
+
+    #[cfg_attr(
+        not(feature = "crypto-aws-lc-rs"),
+        allow(clippy::needless_pass_by_value)
+    )]
+    fn generate_ml_dsa(kid: impl Into<String>, alg: &str) -> A2aResult<Self> {
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        {
+            let (alg_name, signing_alg) = ml_dsa_signing_alg(alg)?;
+            let pair = signature::PqdsaKeyPair::generate(signing_alg)
+                .map_err(|_| A2aError::internal(format!("{alg_name} key generation failed")))?;
+            Ok(Self {
+                kid: kid.into(),
+                key: Key::MlDsa {
+                    alg: alg_name,
+                    pair,
+                },
+            })
+        }
+        #[cfg(not(feature = "crypto-aws-lc-rs"))]
+        {
+            let _ = (kid, alg);
+            Err(A2aError::invalid_params(
+                "ML-DSA provenance signing requires the `crypto-aws-lc-rs` feature",
+            ))
+        }
+    }
+
     /// The JWS `alg` this signer writes.
     #[must_use]
     pub const fn alg(&self) -> &'static str {
-        match self.key {
+        match &self.key {
             Key::Es256(_) => "ES256",
             Key::EdDsa(_) => "EdDSA",
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            Key::MlDsa { alg, .. } => alg,
+            Key::Generic(k) => k.alg(),
         }
     }
 
@@ -85,6 +230,16 @@ impl ContentSigner {
         let key = match &self.key {
             Key::Es256(k) => VerifyingKey::Es256(k.public_key().as_ref().to_vec()),
             Key::EdDsa(k) => VerifyingKey::EdDsa(k.public_key().as_ref().to_vec()),
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            Key::MlDsa { alg, pair } => {
+                let bytes = pair.public_key().as_ref().to_vec();
+                match *alg {
+                    ALG_ML_DSA_44 => VerifyingKey::MlDsa44(bytes),
+                    ALG_ML_DSA_65 => VerifyingKey::MlDsa65(bytes),
+                    _ => VerifyingKey::MlDsa87(bytes),
+                }
+            }
+            Key::Generic(k) => k.verifying_key(),
         };
         Jwk::from_verifying_key(&key, Some(&self.kid))
     }
@@ -97,7 +252,31 @@ impl ContentSigner {
                 .as_ref()
                 .to_vec(),
             Key::EdDsa(k) => k.sign(input).as_ref().to_vec(),
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            Key::MlDsa { pair, .. } => {
+                let mut buf = vec![0u8; pair.algorithm().signature_len()];
+                let written = pair
+                    .sign(input, &mut buf)
+                    .map_err(|e| A2aError::internal(format!("signing failed: {e}")))?;
+                buf.truncate(written);
+                buf
+            }
+            Key::Generic(k) => k.sign_raw(input)?,
         })
+    }
+}
+
+#[cfg(feature = "crypto-aws-lc-rs")]
+fn ml_dsa_signing_alg(
+    alg: &str,
+) -> A2aResult<(&'static str, &'static signature::PqdsaSigningAlgorithm)> {
+    match alg {
+        ALG_ML_DSA_44 => Ok((ALG_ML_DSA_44, &signature::ML_DSA_44_SIGNING)),
+        ALG_ML_DSA_65 => Ok((ALG_ML_DSA_65, &signature::ML_DSA_65_SIGNING)),
+        ALG_ML_DSA_87 => Ok((ALG_ML_DSA_87, &signature::ML_DSA_87_SIGNING)),
+        other => Err(A2aError::invalid_params(format!(
+            "unsupported ML-DSA algorithm {other:?}"
+        ))),
     }
 }
 
@@ -140,6 +319,21 @@ pub fn sign_content<C: Content>(content: &mut C, signer: &ContentSigner) -> A2aR
 /// verifier here understands), the set has no candidate key, or no candidate
 /// verifies — any change to the content after signing, marker included.
 pub fn verify_content<C: Content + Clone>(content: &C, jwks: &Jwks) -> A2aResult<Provenance> {
+    verify_content_with_policy(content, jwks, SignaturePolicy::HybridOrClassical)
+}
+
+/// Verifies the signature `content` carries against `jwks` while enforcing
+/// [`SignaturePolicy`], returning the provenance it vouches for.
+///
+/// # Errors
+///
+/// Returns an error when the content fails any check of [`verify_content`] or
+/// when its signature algorithm violates `policy`.
+pub fn verify_content_with_policy<C: Content + Clone>(
+    content: &C,
+    jwks: &Jwks,
+    policy: SignaturePolicy,
+) -> A2aResult<Provenance> {
     let provenance = provenance_of(content)?
         .ok_or_else(|| A2aError::invalid_params("the content carries no provenance"))?;
     let sig = provenance
@@ -160,6 +354,7 @@ pub fn verify_content<C: Content + Clone>(content: &C, jwks: &Jwks) -> A2aResult
         ));
     }
     let alg = header["alg"].as_str().unwrap_or_default();
+    policy.check_alg(alg)?;
     let kid = header["kid"].as_str();
     let candidates = jwks.candidates(kid, alg);
     if candidates.is_empty() {

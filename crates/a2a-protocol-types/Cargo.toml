@@ -32,10 +32,10 @@ crypto-ring = ["dep:ring"]
 # audit T2).
 # `x509-parser` reads the certificate a JWK's `x5c` carries, so a key whose
 # certificate has expired is not used to verify (spec §8.4.3).
-signing = ["dep:base64", "crypto-aws-lc-rs", "dep:x509-parser", "serde_json/float_roundtrip", "dep:time"]
+signing = ["dep:base64", "crypto-aws-lc-rs", "dep:x509-parser", "serde_json/float_roundtrip", "dep:time", "dep:zeroize"]
 ## Enable agent card signing (JWS, RFC 8785 canonicalization) using the opt-in
 ## `ring` cryptographic backend with no `aws-lc-rs` dependency.
-signing-ring = ["dep:base64", "crypto-ring", "dep:x509-parser", "serde_json/float_roundtrip", "dep:time"]
+signing-ring = ["dep:base64", "crypto-ring", "dep:x509-parser", "serde_json/float_roundtrip", "dep:time", "dep:zeroize"]
 ## Enable the canonical A2A protobuf message types (`lf.a2a.v1`, prost-generated)
 ## and lossless conversions to/from the serde domain types. Wire-compatible with
 ## the official Go/Python/Java A2A SDKs. Pure data — still no I/O; the gRPC
@@ -62,6 +62,7 @@ prost       = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
 time        = { workspace = true, optional = true }  # also RUSTSEC-2026-0009 under `signing` (x509-parser compiles it)
 bytes       = { version = ">=1.11.1, <2", optional = true, default-features = false }  # RUSTSEC-2026-0007 (prost compiles it)
+zeroize     = { version = ">=1.8, <2", optional = true, default-features = false, features = ["alloc"] }
 
 [build-dependencies]
 prost-build         = { workspace = true, optional = true }
@@ -86,6 +87,7 @@ ring      = "0.17.12"
 base64    = "0.23"
 # Mints the X.509 certificates the `x5c` tests verify against.
 rcgen     = "0.14"
+zeroize   = { version = ">=1.8, <2", default-features = false, features = ["alloc"] }
 
 [[bench]]
 name = "json_serde"

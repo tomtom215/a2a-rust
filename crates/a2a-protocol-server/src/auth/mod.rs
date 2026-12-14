@@ -14,7 +14,7 @@
 //! |---|---|---|
 //! | [`ApiKeyAuthInterceptor`] | A configurable header against allowed keys (constant-time) | always |
 //! | [`BearerTokenAuthInterceptor`] | `Authorization: Bearer <token>` against allowed tokens (constant-time) | always |
-//! | `JwtAuthInterceptor` (`auth-jwt` feature) | A signed JWT (HS256/RS256/ES256), with static or remote (JWKS) keys | `auth-jwt` |
+//! | `JwtAuthInterceptor` (`auth-jwt` feature) | A signed JWT (ML-DSA-44/65/87, RS256/ES256/HS256), with static or remote (JWKS) keys | `auth-jwt` |
 //!
 //! # Error mapping
 //!
@@ -77,7 +77,7 @@ pub use credentials::CredentialSet;
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 pub use forwarded_cert::{AWS_ALB_CERT_HEADER, ENVOY_XFCC_HEADER, ForwardedClientCert};
 #[cfg(feature = "auth-jwt")]
-pub use jwt::{Jwks, JwtAuthInterceptor, JwtValidator, MIN_HS256_SECRET_LEN};
+pub use jwt::{Jwks, JwtAuthInterceptor, JwtValidator, MIN_HS256_SECRET_LEN, SignaturePolicy};
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 pub use mtls::MutualTlsAuthInterceptor;
 pub use throttle::{AuthFailureThrottle, AuthFailureThrottleConfig};

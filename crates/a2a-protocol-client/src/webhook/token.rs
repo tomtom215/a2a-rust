@@ -140,9 +140,32 @@ pub(super) fn authorization_matches(
     scheme_ok & credentials_ok
 }
 
+/// Hash algorithm used by [`WebhookReceiver`](super::WebhookReceiver) for
+/// internal token indexing and delivery deduplication digests.
+///
+/// Defaults to [`Self::Sha256`] for backwards compatibility. Select
+/// [`Self::Sha384`] for CNSA 2.0 alignment (384-bit SHA-2 collision resistance).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum WebhookHashAlg {
+    /// SHA-256 (32-byte digest, default).
+    #[default]
+    Sha256,
+    /// SHA-384 (48-byte digest, CNSA 2.0).
+    Sha384,
+}
+
+/// Internal digest map key sized for either SHA-256 or SHA-384.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum DigestKey {
+    Sha256([u8; 32]),
+    Sha384([u8; 48]),
+}
+
 /// SHA-256 of `parts`, each length-prefixed so that no two different
 /// sequences hash the same input.
-pub(super) fn digest(parts: &[&[u8]]) -> [u8; 32] {
+#[must_use]
+pub fn digest_sha256(parts: &[&[u8]]) -> [u8; 32] {
     let mut ctx = crate::crypto::digest::Context::new(&crate::crypto::digest::SHA256);
     for part in parts {
         ctx.update(&(part.len() as u64).to_le_bytes());
@@ -151,6 +174,75 @@ pub(super) fn digest(parts: &[&[u8]]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(ctx.finish().as_ref());
     out
+}
+
+/// SHA-384 of `parts`, each length-prefixed so that no two different
+/// sequences hash the same input (CNSA 2.0 384-bit hash option).
+#[must_use]
+pub fn digest_sha384(parts: &[&[u8]]) -> [u8; 48] {
+    let mut ctx = crate::crypto::digest::Context::new(&crate::crypto::digest::SHA384);
+    for part in parts {
+        ctx.update(&(part.len() as u64).to_le_bytes());
+        ctx.update(part);
+    }
+    let mut out = [0u8; 48];
+    out.copy_from_slice(ctx.finish().as_ref());
+    out
+}
+
+/// Computes a length-prefixed digest using the configured [`WebhookHashAlg`].
+pub(super) fn digest_with(alg: WebhookHashAlg, parts: &[&[u8]]) -> DigestKey {
+    match alg {
+        WebhookHashAlg::Sha256 => DigestKey::Sha256(digest_sha256(parts)),
+        WebhookHashAlg::Sha384 => DigestKey::Sha384(digest_sha384(parts)),
+    }
+}
+
+/// Computes an `HMAC-SHA-256` authentication tag over a webhook payload.
+///
+/// Backed by the configured cryptographic backend (`aws-lc-rs` by default, or
+/// opt-in `ring`). Prefer at least 32 bytes (256 bits) of key entropy.
+#[must_use]
+pub fn sign_webhook_hmac_sha256(key: &[u8], payload: &[u8]) -> [u8; 32] {
+    let hmac_key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, key);
+    let tag = crate::crypto::hmac::sign(&hmac_key, payload);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(tag.as_ref());
+    out
+}
+
+/// Verifies an `HMAC-SHA-256` authentication tag over a webhook payload in
+/// constant time.
+#[must_use]
+pub fn verify_webhook_hmac_sha256(key: &[u8], payload: &[u8], tag: &[u8]) -> bool {
+    let hmac_key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, key);
+    crate::crypto::hmac::verify(&hmac_key, payload, tag).is_ok()
+}
+
+/// Computes a CNSA 2.0 `HMAC-SHA-384` authentication tag over a webhook payload.
+///
+/// Backed by the configured cryptographic backend (`aws-lc-rs` by default, or
+/// opt-in `ring`). Prefer at least 48 bytes (384 bits) of key entropy.
+#[must_use]
+pub fn sign_webhook_hmac_sha384(key: &[u8], payload: &[u8]) -> [u8; 48] {
+    let hmac_key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA384, key);
+    let tag = crate::crypto::hmac::sign(&hmac_key, payload);
+    let mut out = [0u8; 48];
+    out.copy_from_slice(tag.as_ref());
+    out
+}
+
+/// Verifies a CNSA 2.0 `HMAC-SHA-384` authentication tag over a webhook
+/// payload in constant time.
+#[must_use]
+pub fn verify_webhook_hmac_sha384(key: &[u8], payload: &[u8], tag: &[u8]) -> bool {
+    let hmac_key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA384, key);
+    crate::crypto::hmac::verify(&hmac_key, payload, tag).is_ok()
+}
+
+#[cfg(test)]
+pub(super) fn digest(parts: &[&[u8]]) -> [u8; 32] {
+    digest_sha256(parts)
 }
 
 #[cfg(test)]

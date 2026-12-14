@@ -48,7 +48,7 @@ use x509_parser::prelude::FromDer;
 use x509_parser::time::ASN1Time;
 use x509_parser::x509::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 
-use super::VerifyingKey;
+use super::{OID_ML_DSA_44, OID_ML_DSA_65, OID_ML_DSA_87, VerifyingKey};
 
 /// Maximum number of certificates accepted in a single `x5c` chain, bounding
 /// per-key signature verification work on untrusted inputs.
@@ -280,6 +280,33 @@ fn verification_algorithm(
         } else {
             None
         }
+    } else if *oid == OID_ML_DSA_44 {
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        if sig_alg.parameters.is_none()
+            && pubkey_alg.algorithm == OID_ML_DSA_44
+            && pubkey_alg.parameters.is_none()
+        {
+            return Some(&signature::ML_DSA_44);
+        }
+        None
+    } else if *oid == OID_ML_DSA_65 {
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        if sig_alg.parameters.is_none()
+            && pubkey_alg.algorithm == OID_ML_DSA_65
+            && pubkey_alg.parameters.is_none()
+        {
+            return Some(&signature::ML_DSA_65);
+        }
+        None
+    } else if *oid == OID_ML_DSA_87 {
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        if sig_alg.parameters.is_none()
+            && pubkey_alg.algorithm == OID_ML_DSA_87
+            && pubkey_alg.parameters.is_none()
+        {
+            return Some(&signature::ML_DSA_87);
+        }
+        None
     } else {
         None
     }
@@ -366,6 +393,22 @@ fn holds(spki: &SubjectPublicKeyInfo<'_>, key: &VerifyingKey) -> bool {
                         && p.data.is_empty()
                 })
                 && bits.data.as_ref() == pkcs1.as_slice()
+        }
+        // RFC 9881: ML-DSA SPKI parameters MUST be absent.
+        VerifyingKey::MlDsa44(raw) => {
+            id.algorithm == OID_ML_DSA_44
+                && id.parameters.is_none()
+                && bits.data.as_ref() == raw.as_slice()
+        }
+        VerifyingKey::MlDsa65(raw) => {
+            id.algorithm == OID_ML_DSA_65
+                && id.parameters.is_none()
+                && bits.data.as_ref() == raw.as_slice()
+        }
+        VerifyingKey::MlDsa87(raw) => {
+            id.algorithm == OID_ML_DSA_87
+                && id.parameters.is_none()
+                && bits.data.as_ref() == raw.as_slice()
         }
     }
 }

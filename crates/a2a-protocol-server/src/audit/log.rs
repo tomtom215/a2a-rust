@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use a2a_protocol_extensions::audit::{
-    AuditRecord, ChainReport, ChainVerifier, Checkpoint, CheckpointSigner, TrustedKey,
+    AuditRecord, ChainReport, ChainVerifier, Checkpoint, CheckpointSigner, SignaturePolicy,
+    TrustedKey,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -51,6 +52,7 @@ pub struct AuditLog {
     store: Arc<dyn AuditStore>,
     signer: Option<CheckpointSigner>,
     retired: Vec<TrustedKey>,
+    signature_policy: SignaturePolicy,
     checkpoint_every: u64,
     require_record: bool,
     locks: ChainLocks,
@@ -96,6 +98,7 @@ impl AuditLog {
             store,
             signer: None,
             retired: Vec::new(),
+            signature_policy: SignaturePolicy::HybridOrClassical,
             checkpoint_every: 0,
             require_record: false,
             locks: StdMutex::new(std::collections::HashMap::new()),
@@ -175,6 +178,22 @@ impl AuditLog {
     pub fn with_retired_key(mut self, key: TrustedKey) -> Self {
         self.retired.push(key);
         self
+    }
+
+    /// Sets the default [`SignaturePolicy`] enforced by [`verify`](Self::verify)
+    /// and [`verify_logical`](Self::verify_logical). Defaults to
+    /// [`SignaturePolicy::HybridOrClassical`].
+    #[must_use]
+    pub const fn with_signature_policy(mut self, policy: SignaturePolicy) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
+    /// Returns the [`SignaturePolicy`] enforced by [`verify`](Self::verify)
+    /// and [`verify_logical`](Self::verify_logical).
+    #[must_use]
+    pub const fn signature_policy(&self) -> SignaturePolicy {
+        self.signature_policy
     }
 
     /// The keys [`verify`](Self::verify) trusts: the signer's, then each
@@ -643,17 +662,38 @@ impl AuditLog {
         Ok(out)
     }
 
-    /// Reads `chain` and its checkpoints back from the store page-by-page and
-    /// verifies them in constant `O(#checkpoints)` memory against this log's
-    /// signing key and retired keys.
+    /// Reads `chain` and its checkpoints page-by-page and verifies them in
+    /// constant `O(#checkpoints)` memory.
+    ///
+    /// Verifies against this log's signing key, retired keys, and configured
+    /// [`signature_policy`](Self::signature_policy).
     ///
     /// # Errors
     ///
     /// Returns an error when the store fails; a broken chain is reported in
     /// [`ChainReport::failure`], not as an error.
     pub async fn verify(&self, chain: &str) -> A2aResult<ChainReport> {
+        self.verify_with_policy(chain, self.signature_policy).await
+    }
+
+    /// Reads `chain` and its checkpoints page-by-page and verifies them while
+    /// enforcing `policy`.
+    ///
+    /// Runs in constant `O(#checkpoints)` memory and applies `policy` to every
+    /// checkpoint and retention anchor signature.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store fails; a broken chain or policy
+    /// violation is reported in [`ChainReport::failure`], not as an error.
+    pub async fn verify_with_policy(
+        &self,
+        chain: &str,
+        policy: SignaturePolicy,
+    ) -> A2aResult<ChainReport> {
         let checkpoints = self.store.checkpoints(chain).await?;
-        let mut verifier = ChainVerifier::new(Some(chain), checkpoints, self.trusted_keys());
+        let mut verifier = ChainVerifier::new(Some(chain), checkpoints, self.trusted_keys())
+            .with_signature_policy(policy);
         let mut after = 0;
         loop {
             let page = self.store.read(chain, after, READ_PAGE).await?;

@@ -9,12 +9,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use a2a_protocol_types::SignaturePolicy;
+
 use super::{
     LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead, belongs_to_logical_chain, merkle_root,
 };
 use crate::audit::chain::ChainReport;
 use crate::audit::checkpoint::{
-    Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint,
+    Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint_with_policy,
 };
 use crate::audit::record::AuditRecord;
 
@@ -105,6 +107,27 @@ pub fn verify_logical_summaries(
     merkle_checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
 ) -> LogicalChainReport {
+    verify_logical_summaries_with_policy(
+        base_chain,
+        summaries,
+        merkle_checkpoints,
+        keys,
+        SignaturePolicy::HybridOrClassical,
+    )
+}
+
+/// Verifies a logical tenant chain from per-stream [`StreamSummary`] entries
+/// and Merkle checkpoints while enforcing [`SignaturePolicy`].
+///
+/// `policy` is applied to every Merkle checkpoint and retention anchor signature.
+#[must_use]
+pub fn verify_logical_summaries_with_policy(
+    base_chain: &str,
+    summaries: &[StreamSummary],
+    merkle_checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+    policy: SignaturePolicy,
+) -> LogicalChainReport {
     let mut reports = Vec::with_capacity(summaries.len());
     let mut total_records = 0usize;
     let mut heads = Vec::with_capacity(summaries.len());
@@ -129,6 +152,7 @@ pub fn verify_logical_summaries(
         &heads,
         merkle_checkpoints,
         keys,
+        policy,
         &mut failure,
     );
 
@@ -146,6 +170,7 @@ fn verify_merkle_leaves_from_summaries(
     cp: &Checkpoint,
     summary_map: &HashMap<&str, &StreamSummary>,
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
 ) -> Result<(), String> {
     validate_leaf_manifest_header(base_chain, cp)?;
     for leaf in &cp.leaves {
@@ -181,7 +206,7 @@ fn verify_merkle_leaves_from_summaries(
                 ));
             }
         } else {
-            verify_anchor_for_leaf(cp.seq, first_seq, leaf, &s.checkpoints, keys)?;
+            verify_anchor_for_leaf(cp.seq, first_seq, leaf, &s.checkpoints, keys, policy)?;
         }
     }
     Ok(())
@@ -193,6 +218,7 @@ fn verify_merkle_list_summaries(
     heads: &[StreamHead],
     merkle_checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
     failure: &mut Option<String>,
 ) -> usize {
     let mut verified = 0usize;
@@ -226,13 +252,13 @@ fn verify_merkle_list_summaries(
             );
             continue;
         }
-        if let Err(e) = verify_checkpoint(cp, keys) {
+        if let Err(e) = verify_checkpoint_with_policy(cp, keys, policy) {
             set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
             continue;
         }
         if !cp.leaves.is_empty()
             && let Err(reason) =
-                verify_merkle_leaves_from_summaries(base_chain, cp, summary_map, keys)
+                verify_merkle_leaves_from_summaries(base_chain, cp, summary_map, keys, policy)
         {
             set_failure(failure, reason);
             continue;
@@ -294,6 +320,7 @@ fn verify_anchor_for_leaf(
     leaf: &StreamHead,
     cps: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
 ) -> Result<(), String> {
     let anchor = cps
         .iter()
@@ -304,9 +331,9 @@ fn verify_anchor_for_leaf(
             leaf.chain, leaf.seq
         ));
     };
-    if verify_checkpoint(anchor, keys).is_err() {
+    if let Err(e) = verify_checkpoint_with_policy(anchor, keys, policy) {
         return Err(format!(
-            "stream {:?} anchor at seq {} covering merkle leaf {} failed signature verification",
+            "stream {:?} anchor at seq {} covering merkle leaf {} failed signature verification: {e}",
             leaf.chain, anchor.seq, leaf.seq
         ));
     }
@@ -330,10 +357,11 @@ fn verify_merkle_leaves(
     cp: &Checkpoint,
     stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
 ) -> Result<(), String> {
     validate_leaf_manifest_header(base_chain, cp)?;
     for leaf in &cp.leaves {
-        verify_single_leaf(cp.seq, leaf, stream_map, keys)?;
+        verify_single_leaf(cp.seq, leaf, stream_map, keys, policy)?;
     }
     Ok(())
 }
@@ -343,6 +371,7 @@ fn verify_single_leaf(
     leaf: &StreamHead,
     stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
 ) -> Result<(), String> {
     let Some(&(records, cps)) = stream_map.get(leaf.chain.as_str()) else {
         return Err(format!(
@@ -382,7 +411,7 @@ fn verify_single_leaf(
         }
         return Ok(());
     }
-    verify_anchor_for_leaf(cp_seq, first.seq, leaf, cps, keys)
+    verify_anchor_for_leaf(cp_seq, first.seq, leaf, cps, keys, policy)
 }
 
 pub(super) fn verify_merkle_list(
@@ -391,6 +420,7 @@ pub(super) fn verify_merkle_list(
     heads: &[StreamHead],
     merkle_checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
     failure: &mut Option<String>,
 ) -> usize {
     let head_seq_sum = heads.iter().map(|h| h.seq).fold(0u64, u64::saturating_add);
@@ -422,6 +452,7 @@ pub(super) fn verify_merkle_list(
             &current_root,
             &stream_map,
             keys,
+            policy,
             failure,
         ) {
             verified += 1;
@@ -439,6 +470,7 @@ fn verify_one_merkle(
     current_root: &str,
     stream_map: &HashMap<&str, (&[AuditRecord], &[Checkpoint])>,
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
     failure: &mut Option<String>,
 ) -> bool {
     if cp.seq == 0 {
@@ -455,12 +487,12 @@ fn verify_one_merkle(
         );
         return false;
     }
-    if let Err(e) = verify_checkpoint(cp, keys) {
+    if let Err(e) = verify_checkpoint_with_policy(cp, keys, policy) {
         set_failure(failure, format!("merkle checkpoint at seq {}: {e}", cp.seq));
         return false;
     }
     if !cp.leaves.is_empty()
-        && let Err(reason) = verify_merkle_leaves(base_chain, cp, stream_map, keys)
+        && let Err(reason) = verify_merkle_leaves(base_chain, cp, stream_map, keys, policy)
     {
         set_failure(failure, reason);
         return false;

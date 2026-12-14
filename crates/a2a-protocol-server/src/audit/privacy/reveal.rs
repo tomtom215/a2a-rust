@@ -14,15 +14,31 @@ use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::A2aResult;
 
 use super::fields::{PERSON_LISTS, Slot, TEXT_FIELDS, people_in};
-use super::{AuditPrivacy, Revealed, SEALED_PREFIX, refused};
+use super::{AuditPrivacy, PrivacyHashAlg, Revealed, SEALED_PREFIX, SEALED_PREFIX_V2, refused};
 use crate::audit::store::{AuditStore, logical_base};
+
+/// Strips either the v1 (`HKDF-SHA-256`) or v2 (`HKDF-SHA-384`) sealed prefix.
+fn strip_sealed_prefix(value: &str) -> Option<(PrivacyHashAlg, &str)> {
+    value.strip_prefix(SEALED_PREFIX).map_or_else(
+        || {
+            value
+                .strip_prefix(SEALED_PREFIX_V2)
+                .map(|rest| (PrivacyHashAlg::Sha384, rest))
+        },
+        |rest| Some((PrivacyHashAlg::Sha256, rest)),
+    )
+}
 
 /// Extracts the `sid` handle from a sealed audit field value, if it is sealed.
 fn sid_of(value: &str) -> Option<&str> {
-    value
-        .strip_prefix(SEALED_PREFIX)?
+    strip_sealed_prefix(value)?
+        .1
         .split_once(':')
         .map(|(sid, _)| sid)
+}
+
+fn is_sealed(value: &str) -> bool {
+    strip_sealed_prefix(value).is_some()
 }
 
 /// Whether `record` carries any sealed value referencing a handle in `sids`.
@@ -56,7 +72,7 @@ impl AuditPrivacy {
         field: &str,
         value: &str,
     ) -> A2aResult<Option<String>> {
-        let rest = value.strip_prefix(SEALED_PREFIX).ok_or_else(refused)?;
+        let (hash_alg, rest) = strip_sealed_prefix(value).ok_or_else(refused)?;
         let (sid, body) = rest.split_once(':').ok_or_else(refused)?;
         let body = STANDARD.decode(body).map_err(|_| refused())?;
         let base = logical_base(&record.chain);
@@ -70,7 +86,7 @@ impl AuditPrivacy {
             return Ok(None);
         };
         let dek = self.unwrap(key_chain, &key).await?;
-        Self::open_value(&dek, &record.chain, sid, field, record.seq, &body).map(Some)
+        Self::open_value(hash_alg, &dek, &record.chain, sid, field, record.seq, &body).map(Some)
     }
 
     /// `record` with every sealed value opened.
@@ -81,11 +97,7 @@ impl AuditPrivacy {
     ) -> A2aResult<Revealed> {
         let mut out = record.clone();
         let mut erased = Vec::new();
-        if let Some(actor) = out
-            .actor
-            .as_mut()
-            .filter(|a| a.subject.starts_with(SEALED_PREFIX))
-        {
+        if let Some(actor) = out.actor.as_mut().filter(|a| is_sealed(&a.subject)) {
             if let Some(subject) = self.open(store, record, "actor", &actor.subject).await? {
                 actor.subject = subject;
             } else {
@@ -112,7 +124,7 @@ impl AuditPrivacy {
         let slots: Vec<(Slot, String)> =
             people_in(&record.detail)?.into_iter().chain(text).collect();
         for (slot, value) in slots {
-            if !value.starts_with(SEALED_PREFIX) {
+            if !is_sealed(&value) {
                 continue;
             }
             let context = slot.context();

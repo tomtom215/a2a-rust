@@ -39,6 +39,13 @@ fn signed_with_header(signer: &CheckpointSigner, header: &serde_json::Value) -> 
             .as_ref()
             .to_vec(),
         SignerKey::EdDsa(k) => k.sign(input.as_bytes()).as_ref().to_vec(),
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        SignerKey::MlDsa(k) => {
+            let mut buf = vec![0u8; k.algorithm().signature_len()];
+            let written = k.sign(input.as_bytes(), &mut buf).unwrap();
+            buf.truncate(written);
+            buf
+        }
     };
     c.protected = protected;
     c.signature = URL_SAFE_NO_PAD.encode(sig);

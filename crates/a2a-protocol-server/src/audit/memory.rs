@@ -15,7 +15,7 @@ use tokio::sync::RwLock;
 
 use super::store::{
     Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, logical_base,
-    record_millis, sid_marker, wal_record_id_of,
+    record_millis, sid_marker, sid_marker_v2, wal_record_id_of,
 };
 
 #[derive(Default)]
@@ -386,10 +386,14 @@ impl AuditStore for InMemoryAuditStore {
             let mut keys = self.subject_keys.write().await;
             let chains = self.chains.read().await;
             let marker = sid_marker(sid);
+            let marker_v2 = sid_marker_v2(sid);
             let named = chains.get(chain).is_some_and(|c| {
                 c.records
                     .range(scanned_through.saturating_add(1)..)
-                    .any(|(_, r)| serde_json::to_string(r).is_ok_and(|t| t.contains(&marker)))
+                    .any(|(_, r)| {
+                        serde_json::to_string(r)
+                            .is_ok_and(|t| t.contains(&marker) || t.contains(&marker_v2))
+                    })
             });
             drop(chains);
             if named {
@@ -412,6 +416,7 @@ impl AuditStore for InMemoryAuditStore {
             let mut keys = self.subject_keys.write().await;
             let chains = self.chains.read().await;
             let marker = sid_marker(sid);
+            let marker_v2 = sid_marker_v2(sid);
             let named = chains
                 .iter()
                 .filter(|(name, _)| belongs_to_logical_chain(name, base_chain))
@@ -420,9 +425,10 @@ impl AuditStore for InMemoryAuditStore {
                         .iter()
                         .find(|(w, _)| w == name)
                         .map_or(0, |(_, s)| *s);
-                    c.records
-                        .range(after.saturating_add(1)..)
-                        .any(|(_, r)| serde_json::to_string(r).is_ok_and(|t| t.contains(&marker)))
+                    c.records.range(after.saturating_add(1)..).any(|(_, r)| {
+                        serde_json::to_string(r)
+                            .is_ok_and(|t| t.contains(&marker) || t.contains(&marker_v2))
+                    })
                 });
             drop(chains);
             if named {

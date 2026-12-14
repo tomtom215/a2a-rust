@@ -13,12 +13,15 @@
 //!
 //! # Algorithm support
 //!
-//! Signing supports `ES256` (ECDSA with P-256 and SHA-256) and `EdDSA`
-//! (Ed25519, RFC 8037). Verification supports `ES256`, `ES384` (ECDSA with
-//! P-384 and SHA-384), `EdDSA`, `RS256` (RSASSA-PKCS1-v1_5 SHA-256), and
-//! `PS256` (RSASSA-PSS SHA-256). Keys are accepted raw /
-//! PKCS#1 DER, as `SubjectPublicKeyInfo` DER, or as a JWK from a JWK Set
-//! ([`Jwks`]), selected by the signature's `kid`.
+//! Signing supports post-quantum `ML-DSA-44`, `ML-DSA-65` (recommended
+//! post-quantum default), and `ML-DSA-87` (CNSA 2.0) per RFC 9964 / FIPS 204
+//! (`kty: "AKP"`, empty `ctx`) when built with `crypto-aws-lc-rs`, as well as
+//! classical `EdDSA` (Ed25519, RFC 8037), `ES384` (ECDSA with P-384 and
+//! SHA-384), and `ES256` (ECDSA with P-256 and SHA-256). Verification supports
+//! `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `ES256`, `ES384`, `EdDSA`, `RS256`
+//! (RSASSA-PKCS1-v1_5 SHA-256), and `PS256` (RSASSA-PSS SHA-256). Keys are
+//! accepted raw / PKCS#1 DER, as `SubjectPublicKeyInfo` DER, or as a JWK from
+//! a JWK Set ([`Jwks`]), selected by the signature's `kid`.
 
 use crate::crypto::ecdsa_key_pair_from_pkcs8;
 use crate::crypto::rand::SystemRandom;
@@ -38,7 +41,16 @@ mod presence;
 
 use es_number::write_es_number;
 
-pub use keys::{Jwk, Jwks, VerifyingKey};
+pub use crate::signature_policy::{
+    ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, SignaturePolicy, is_cnsa20_alg,
+    is_post_quantum_alg,
+};
+pub use keys::{
+    Jwk, Jwks, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
+    ML_DSA_65_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN, ML_DSA_87_SIGNATURE_LEN, ML_DSA_SEED_LEN,
+    SigningKey, VerifyingKey, jwk_thumbprint,
+};
+pub use zeroize::Zeroizing;
 
 // ── RFC 8785 JSON Canonicalization ──────────────────────────────────────────
 
@@ -441,6 +453,193 @@ pub fn sign_card_ed25519_with_jku(
     sign_ed25519(card, pkcs8_key, key_id, Some(jku))
 }
 
+/// Signs an [`AgentCard`] with ES384 (ECDSA P-384 + SHA-384), JWS compact
+/// serialization with a detached payload (spec §8.4).
+///
+/// # Errors
+///
+/// Returns an error if canonicalization fails, `key_id` is blank, or
+/// `pkcs8_key` is not a valid P-384 PKCS#8 private key.
+pub fn sign_card_es384(
+    card: &AgentCard,
+    pkcs8_key: &[u8],
+    key_id: &str,
+) -> A2aResult<AgentCardSignature> {
+    let key = SigningKey::from_es384_pkcs8(pkcs8_key)?;
+    sign_with_signing_key(card, &key, key_id, None)
+}
+
+fn sign_with_signing_key(
+    card: &AgentCard,
+    key: &SigningKey,
+    key_id: &str,
+    jku: Option<&str>,
+) -> A2aResult<AgentCardSignature> {
+    let canonical = canonicalize_card(card)?;
+    let protected = protected_header(key.alg(), key_id, jku)?;
+    let signing_input = format!("{protected}.{}", URL_SAFE_NO_PAD.encode(&canonical));
+    let sig = key.sign_raw(signing_input.as_bytes())?;
+    Ok(AgentCardSignature {
+        protected,
+        signature: URL_SAFE_NO_PAD.encode(sig),
+        header: None,
+    })
+}
+
+/// Signs an [`AgentCard`] using a [`SigningKey`] (post-quantum `ML-DSA-44`,
+/// `ML-DSA-65`, `ML-DSA-87`, or classical `EdDSA`, `ES384`, `ES256`).
+///
+/// # Errors
+///
+/// Returns an error if canonicalization fails, `key_id` is empty, or signing
+/// fails.
+pub fn sign_card_with_key(
+    card: &AgentCard,
+    key: &SigningKey,
+    key_id: &str,
+) -> A2aResult<AgentCardSignature> {
+    sign_with_signing_key(card, key, key_id, None)
+}
+
+/// [`sign_card_with_key`], placing an `https://` `jku` in the protected header.
+///
+/// # Errors
+///
+/// Returns [`A2aError::invalid_params`] if `jku` is not a valid `https://` URL
+/// or `key_id` is empty, or an error if signing fails.
+pub fn sign_card_with_key_and_jku(
+    card: &AgentCard,
+    key: &SigningKey,
+    key_id: &str,
+    jku: &str,
+) -> A2aResult<AgentCardSignature> {
+    sign_with_signing_key(card, key, key_id, Some(jku))
+}
+
+/// Signs an [`AgentCard`] with a post-quantum RFC 9964 ML-DSA [`SigningKey`]
+/// (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`).
+///
+/// # Errors
+///
+/// Returns [`A2aError::invalid_params`] if `key` is not an ML-DSA key or
+/// `key_id` is empty, or an error if signing fails.
+pub fn sign_card_ml_dsa(
+    card: &AgentCard,
+    key: &SigningKey,
+    key_id: &str,
+) -> A2aResult<AgentCardSignature> {
+    if !key.is_post_quantum() {
+        return Err(A2aError::invalid_params(format!(
+            "sign_card_ml_dsa requires an ML-DSA key, got {}",
+            key.alg()
+        )));
+    }
+    sign_with_signing_key(card, key, key_id, None)
+}
+
+/// Dual-signs an [`AgentCard`] with both a post-quantum key and a classical
+/// interoperability key.
+///
+/// Returns `[pq_signature, classical_signature]` for `AgentCard::signatures`.
+/// Recommended pairings are `ML-DSA-65` or `ML-DSA-87` with `EdDSA` or `ES384`.
+///
+/// Classical-only peers can verify the classical signature, while
+/// post-quantum-enforcing peers verify the ML-DSA signature.
+///
+/// # Errors
+///
+/// Returns [`A2aError::invalid_params`] if `pq_key` is not post-quantum, if
+/// `classical_key` is not classical, or if either key id is empty; or an error
+/// if canonicalization or signing fails.
+pub fn sign_agent_card_dual(
+    card: &AgentCard,
+    pq_key: &SigningKey,
+    pq_key_id: &str,
+    classical_key: &SigningKey,
+    classical_key_id: &str,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    sign_agent_card_dual_inner(
+        card,
+        pq_key,
+        pq_key_id,
+        classical_key,
+        classical_key_id,
+        None,
+    )
+}
+
+/// [`sign_agent_card_dual`], with an `https://` `jku` placed in both protected
+/// headers.
+///
+/// # Errors
+///
+/// As [`sign_agent_card_dual`], plus [`A2aError::invalid_params`] if `jku` is
+/// not a valid `https://` URL.
+pub fn sign_agent_card_dual_with_jku(
+    card: &AgentCard,
+    pq_key: &SigningKey,
+    pq_key_id: &str,
+    classical_key: &SigningKey,
+    classical_key_id: &str,
+    jku: &str,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    sign_agent_card_dual_inner(
+        card,
+        pq_key,
+        pq_key_id,
+        classical_key,
+        classical_key_id,
+        Some(jku),
+    )
+}
+
+fn sign_agent_card_dual_inner(
+    card: &AgentCard,
+    pq_key: &SigningKey,
+    pq_key_id: &str,
+    classical_key: &SigningKey,
+    classical_key_id: &str,
+    jku: Option<&str>,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    if !pq_key.is_post_quantum() {
+        return Err(A2aError::invalid_params(format!(
+            "dual signing requires a post-quantum primary key (ML-DSA-44/65/87), got {}",
+            pq_key.alg()
+        )));
+    }
+    if classical_key.is_post_quantum() {
+        return Err(A2aError::invalid_params(format!(
+            "dual signing requires a classical companion key (EdDSA or ES384 recommended), got {}",
+            classical_key.alg()
+        )));
+    }
+    let pq_sig = sign_with_signing_key(card, pq_key, pq_key_id, jku)?;
+    let classical_sig = sign_with_signing_key(card, classical_key, classical_key_id, jku)?;
+    Ok(vec![pq_sig, classical_sig])
+}
+
+impl AgentCard {
+    /// Dual-signs this card in place with both a post-quantum [`SigningKey`]
+    /// (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`) and a classical companion
+    /// [`SigningKey`] (`EdDSA` or `ES384` recommended), populating
+    /// [`AgentCard::signatures`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`sign_agent_card_dual`].
+    pub fn sign_dual(
+        &mut self,
+        pq_key: &SigningKey,
+        pq_key_id: &str,
+        classical_key: &SigningKey,
+        classical_key_id: &str,
+    ) -> A2aResult<()> {
+        let sigs = sign_agent_card_dual(self, pq_key, pq_key_id, classical_key, classical_key_id)?;
+        self.signatures = Some(sigs);
+        Ok(())
+    }
+}
+
 // ── JWS protected header ────────────────────────────────────────────────────
 
 /// The decoded JWS protected header of an [`AgentCardSignature`].
@@ -454,8 +653,9 @@ pub fn sign_card_ed25519_with_jku(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SignatureHeader {
-    /// The JWS algorithm (`alg`). `ES256`, `ES384`, `EdDSA`, `RS256`, and
-    /// `PS256` are verifiable by this module.
+    /// The JWS algorithm (`alg`). `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`,
+    /// `ES256`, `ES384`, `EdDSA`, `RS256`, and `PS256` are verifiable by this
+    /// module.
     pub alg: String,
     /// The key identifier (`kid`), when the signer supplied one.
     pub kid: Option<String>,
@@ -615,6 +815,21 @@ pub fn signature_header(sig: &AgentCardSignature) -> A2aResult<SignatureHeader> 
 
 // ── JWS Verification ────────────────────────────────────────────────────────
 
+/// Metadata about the signature that verified an [`AgentCard`], enabling
+/// callers to distinguish post-quantum verification from classical-only
+/// fallback for cryptographic inventory tracking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VerificationOutcome {
+    /// The JWS `alg` of the signature that verified.
+    pub alg: String,
+    /// The JWS `kid` of the signature that verified, when present.
+    pub kid: Option<String>,
+    /// `true` when the verified signature used a post-quantum algorithm
+    /// (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`).
+    pub is_post_quantum: bool,
+}
+
 /// Verifies an [`AgentCardSignature`] against an [`AgentCard`] using the
 /// given public key.
 ///
@@ -667,27 +882,71 @@ pub fn signature_header(sig: &AgentCardSignature) -> A2aResult<SignatureHeader> 
 /// * `card` — The agent card that was signed.
 /// * `sig` — The signature to verify.
 /// * `public_key` — the public key for the header's `alg`, already
-///   established by the caller to be currently valid: for `ES256` the 65-byte
-///   uncompressed P-256 point or its `SubjectPublicKeyInfo` DER, for `ES384`
-///   the 97-byte uncompressed P-384 point or its SPKI DER, for `EdDSA` the
-///   32-byte Ed25519 key or its SPKI DER, and for `RS256`/`PS256` a
-///   2048–8192-bit RSA PKCS#1 `RSAPublicKey` or SPKI DER. With a JWK Set, use
-///   [`verify_agent_card_with_jwks`].
+///   established by the caller to be currently valid: for `ML-DSA-44`,
+///   `ML-DSA-65`, or `ML-DSA-87` the raw FIPS 204 public key or its RFC 9881
+///   `SubjectPublicKeyInfo` DER, for `ES256` the 65-byte uncompressed P-256
+///   point or its SPKI DER, for `ES384` the 97-byte uncompressed P-384 point
+///   or its SPKI DER, for `EdDSA` the 32-byte Ed25519 key or its SPKI DER,
+///   and for `RS256`/`PS256` a 2048–8192-bit RSA PKCS#1 `RSAPublicKey` or
+///   SPKI DER. With a JWK Set, use [`verify_agent_card_with_jwks`].
 ///
 /// # Errors
 ///
 /// Returns an error if canonicalization fails, the protected header is
-/// malformed, the algorithm is unsupported (`ES256`, `ES384`, `EdDSA`,
-/// `RS256`, and `PS256` are supported), the key is not a key for it, or the
-/// signature is invalid.
+/// malformed, the algorithm is unsupported (`ML-DSA-44`, `ML-DSA-65`,
+/// `ML-DSA-87`, `ES256`, `ES384`, `EdDSA`, `RS256`, and `PS256` are
+/// supported), the key is not a key for it, or the signature is invalid.
 pub fn verify_agent_card(
     card: &AgentCard,
     sig: &AgentCardSignature,
     public_key: &[u8],
 ) -> A2aResult<()> {
-    let alg = signature_header(sig)?.alg;
-    let key = VerifyingKey::from_bytes(&alg, public_key)?;
-    verify_with(&canonicalize_card(card)?, sig, &alg, &key)
+    verify_agent_card_with_policy(card, sig, public_key, SignaturePolicy::HybridOrClassical)
+        .map(drop)
+}
+
+/// Verifies an [`AgentCardSignature`] against an [`AgentCard`] using the
+/// given public key and enforcing [`SignaturePolicy`].
+///
+/// # Errors
+///
+/// Returns an error if canonicalization fails, the header is malformed, the
+/// algorithm violates `policy` or is unsupported, the key is invalid, or the
+/// signature fails verification.
+pub fn verify_agent_card_with_policy(
+    card: &AgentCard,
+    sig: &AgentCardSignature,
+    public_key: &[u8],
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
+    let header = signature_header(sig)?;
+    if policy != SignaturePolicy::HybridOrClassical {
+        policy.check_alg(&header.alg)?;
+    }
+    let key = VerifyingKey::from_bytes(&header.alg, public_key)?;
+    policy.check_alg(&header.alg)?;
+    verify_with(&canonicalize_card(card)?, sig, &header.alg, &key)?;
+    Ok(VerificationOutcome {
+        is_post_quantum: is_post_quantum_alg(&header.alg),
+        alg: header.alg,
+        kid: header.kid,
+    })
+}
+
+/// Verifies an [`AgentCardSignature`] against the keys of a JWK Set while
+/// enforcing [`SignaturePolicy`].
+///
+/// # Errors
+///
+/// Returns an error if the header is malformed, the algorithm violates
+/// `policy`, the set has no candidate key, or no candidate verifies.
+pub fn verify_agent_card_with_jwks_and_policy(
+    card: &AgentCard,
+    sig: &AgentCardSignature,
+    jwks: &Jwks,
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
+    verify_canonical_with_jwks(&canonicalize_card(card)?, sig, jwks, policy)
 }
 
 /// Verifies an [`AgentCardSignature`] against the keys of a JWK Set: those
@@ -710,16 +969,19 @@ pub fn verify_agent_card_with_jwks(
     sig: &AgentCardSignature,
     jwks: &Jwks,
 ) -> A2aResult<()> {
-    verify_canonical_with_jwks(&canonicalize_card(card)?, sig, jwks)
+    verify_agent_card_with_jwks_and_policy(card, sig, jwks, SignaturePolicy::HybridOrClassical)
+        .map(drop)
 }
 
-/// [`verify_agent_card_with_jwks`] over a card's canonical bytes.
+/// [`verify_agent_card_with_jwks_and_policy`] over a card's canonical bytes.
 fn verify_canonical_with_jwks(
     canonical: &[u8],
     sig: &AgentCardSignature,
     jwks: &Jwks,
-) -> A2aResult<()> {
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
     let header = signature_header(sig)?;
+    policy.check_alg(&header.alg)?;
     let candidates = jwks.candidates(header.kid.as_deref(), &header.alg);
     if candidates.is_empty() {
         return Err(A2aError::invalid_params(format!(
@@ -731,10 +993,37 @@ fn verify_canonical_with_jwks(
         .iter()
         .any(|k| verify_with(canonical, sig, &header.alg, k).is_ok())
     {
-        Ok(())
+        Ok(VerificationOutcome {
+            is_post_quantum: is_post_quantum_alg(&header.alg),
+            alg: header.alg,
+            kid: header.kid,
+        })
     } else {
         Err(A2aError::invalid_params("signature verification failed"))
     }
+}
+
+/// Verifies a card against a JWK Set while enforcing [`SignaturePolicy`].
+///
+/// When multiple signatures are present (such as a dual-signed post-quantum
+/// and classical card), post-quantum signatures are preferred so a
+/// [`SignaturePolicy::HybridOrClassical`] verifier reports post-quantum
+/// verification whenever a valid post-quantum signature is available.
+///
+/// # Errors
+///
+/// Returns an error when the card carries no signature, or none satisfies
+/// `policy` and verifies under `jwks`.
+pub fn verify_card_with_jwks_and_policy(
+    card: &AgentCard,
+    jwks: &Jwks,
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
+    let sigs = card.signatures.as_deref().unwrap_or_default();
+    if sigs.is_empty() {
+        return Err(A2aError::invalid_params("the agent card is not signed"));
+    }
+    verify_any(&canonicalize_card(card)?, sigs, jwks, policy)
 }
 
 /// Verifies a card against a JWK Set.
@@ -752,11 +1041,30 @@ fn verify_canonical_with_jwks(
 ///
 /// Returns an error when the card carries no signature, or none verifies.
 pub fn verify_card_with_jwks(card: &AgentCard, jwks: &Jwks) -> A2aResult<()> {
-    let sigs = card.signatures.as_deref().unwrap_or_default();
+    verify_card_with_jwks_and_policy(card, jwks, SignaturePolicy::HybridOrClassical).map(drop)
+}
+
+/// [`verify_card_with_jwks_and_policy`] for a card as received: the raw JSON
+/// object a peer served, verified before it is read into an [`AgentCard`].
+///
+/// # Errors
+///
+/// Returns an error when `card` is not a JSON object, its `signatures` are
+/// malformed, it carries none, or none satisfies `policy` and verifies.
+pub fn verify_card_json_with_jwks_and_policy(
+    card: &serde_json::Value,
+    jwks: &Jwks,
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
+    let sigs: Vec<AgentCardSignature> = match card.get("signatures") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(sigs) => serde_json::from_value(sigs.clone())
+            .map_err(|e| A2aError::invalid_params(format!("agent card signatures: {e}")))?,
+    };
     if sigs.is_empty() {
         return Err(A2aError::invalid_params("the agent card is not signed"));
     }
-    verify_any(&canonicalize_card(card)?, sigs, jwks)
+    verify_any(&canonicalize_card_json(card)?, &sigs, jwks, policy)
 }
 
 /// [`verify_card_with_jwks`] for a card as received: the JSON object a peer
@@ -773,29 +1081,34 @@ pub fn verify_card_with_jwks(card: &AgentCard, jwks: &Jwks) -> A2aResult<()> {
 /// Returns an error when `card` is not a JSON object, its `signatures` are
 /// not signatures, it carries none, or none verifies.
 pub fn verify_card_json_with_jwks(card: &serde_json::Value, jwks: &Jwks) -> A2aResult<()> {
-    let sigs: Vec<AgentCardSignature> = match card.get("signatures") {
-        None | Some(serde_json::Value::Null) => Vec::new(),
-        Some(sigs) => serde_json::from_value(sigs.clone())
-            .map_err(|e| A2aError::invalid_params(format!("agent card signatures: {e}")))?,
-    };
-    if sigs.is_empty() {
-        return Err(A2aError::invalid_params("the agent card is not signed"));
-    }
-    verify_any(&canonicalize_card_json(card)?, &sigs, jwks)
+    verify_card_json_with_jwks_and_policy(card, jwks, SignaturePolicy::HybridOrClassical).map(drop)
 }
 
-/// Succeeds when any of `sigs` verifies `canonical` under a key of `jwks`.
-fn verify_any(canonical: &[u8], sigs: &[AgentCardSignature], jwks: &Jwks) -> A2aResult<()> {
-    if sigs
-        .iter()
-        .any(|sig| verify_canonical_with_jwks(canonical, sig, jwks).is_ok())
-    {
-        Ok(())
-    } else {
-        Err(A2aError::invalid_params(
-            "no signature on the agent card verifies under the key set",
-        ))
+/// Succeeds when any of `sigs` verifies `canonical` under a key of `jwks`
+/// satisfying `policy`. Post-quantum signatures are checked first so a
+/// dual-signed card prefers its post-quantum signature whenever verified.
+fn verify_any(
+    canonical: &[u8],
+    sigs: &[AgentCardSignature],
+    jwks: &Jwks,
+    policy: SignaturePolicy,
+) -> A2aResult<VerificationOutcome> {
+    let mut classical_fallback: Option<VerificationOutcome> = None;
+    for sig in sigs {
+        if let Ok(outcome) = verify_canonical_with_jwks(canonical, sig, jwks, policy) {
+            if outcome.is_post_quantum {
+                return Ok(outcome);
+            }
+            if classical_fallback.is_none() {
+                classical_fallback = Some(outcome);
+            }
+        }
     }
+    classical_fallback.ok_or_else(|| {
+        A2aError::invalid_params(format!(
+            "no signature on the agent card verifies under the key set and policy {policy:?}"
+        ))
+    })
 }
 
 fn verify_with(

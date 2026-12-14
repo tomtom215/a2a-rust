@@ -126,6 +126,8 @@ impl Body {
                 )));
             }
         };
+        #[cfg(any(feature = "encryption", feature = "auth-jwt", feature = "tool-loop"))]
+        let json = zeroize::Zeroizing::new(json);
         serde_json::from_slice(&json).map_err(|e| {
             DecodeError::Poison(A2aError::internal(format!("push outbox: deserialize: {e}")))
         })

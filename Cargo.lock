@@ -356,6 +356,7 @@ dependencies = [
  "serde_json",
  "time",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]

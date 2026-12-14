@@ -110,3 +110,39 @@ fn the_debug_form_counts_keys_and_says_whether_signatures_are_required() {
     assert!(debug.contains("keys: Some(0)"), "{debug}");
     assert!(debug.contains("require_signed: true"), "{debug}");
 }
+
+#[cfg(feature = "crypto-aws-lc-rs")]
+#[test]
+fn content_keys_enforces_post_quantum_and_cnsa20_signature_policy() {
+    use a2a_protocol_extensions::provenance::{ContentSigner, sign_content};
+    use a2a_protocol_types::SignaturePolicy;
+
+    let pq65 = ContentSigner::generate_ml_dsa_65("c65").unwrap();
+    let pq87 = ContentSigner::generate_ml_dsa_87("c87").unwrap();
+    let jwks = Jwks::new(vec![pq65.public_jwk(), pq87.public_jwk()]);
+
+    let mut msg65 = Message::agent_text("m65", "ML-DSA-65 message");
+    sign_content(&mut msg65, &pq65).unwrap();
+    let mut msg87 = Message::agent_text("m87", "ML-DSA-87 message");
+    sign_content(&mut msg87, &pq87).unwrap();
+
+    let pq_only = ContentKeys::default()
+        .with_keys(jwks.clone())
+        .with_signature_policy(SignaturePolicy::PostQuantumOnly);
+    assert!(
+        pq_only
+            .event(&StreamResponse::Message(msg65.clone()))
+            .is_ok()
+    );
+    assert!(
+        pq_only
+            .event(&StreamResponse::Message(msg87.clone()))
+            .is_ok()
+    );
+
+    let cnsa = ContentKeys::default()
+        .with_keys(jwks)
+        .with_signature_policy(SignaturePolicy::Cnsa20);
+    assert!(cnsa.event(&StreamResponse::Message(msg65)).is_err());
+    assert!(cnsa.event(&StreamResponse::Message(msg87)).is_ok());
+}

@@ -34,17 +34,46 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use super::store::{AuditStore, SubjectKey};
 use crate::store::encrypted::ContentCipher;
 
-/// The prefix of a sealed value in a record.
+/// The prefix of a v1 (`HKDF-SHA-256`) sealed value in a record.
 pub const SEALED_PREFIX: &str = super::store::SEALED_VALUE_PREFIX;
 
-/// The prefix of a keyed digest in a record.
+/// The prefix of a v2 (`HKDF-SHA-384`, CNSA 2.0) sealed value in a record.
+pub const SEALED_PREFIX_V2: &str = super::store::SEALED_VALUE_PREFIX_V2;
+
+/// The prefix of an `HMAC-SHA-256` keyed digest in a record.
 pub const KEYED_DIGEST_PREFIX: &str = "hmac-sha256:";
 
-/// The length of an HMAC key.
+/// The prefix of an `HMAC-SHA-384` (CNSA 2.0) keyed digest in a record.
+pub const KEYED_DIGEST_PREFIX_SHA384: &str = "hmac-sha384:";
+
+/// The length of an `HMAC-SHA-256` key in bytes.
 pub const HMAC_KEY_LEN: usize = 32;
+
+/// The length of an `HMAC-SHA-384` key in bytes (CNSA 2.0).
+pub const HMAC_SHA384_KEY_LEN: usize = 48;
 
 const DEK_LEN: usize = 32;
 const SID_LEN: usize = 16;
+const TAG_LEN: usize = 16;
+
+/// Hash/KDF/MAC algorithm family used by [`AuditPrivacy`] when sealing new
+/// records.
+///
+/// Defaults to [`PrivacyHashAlg::Sha256`] for backwards compatibility with
+/// existing stored records. Select [`PrivacyHashAlg::Sha384`] via
+/// [`AuditPrivacy::new_sha384`] for CNSA 2.0 deployments (`HKDF-SHA-384` +
+/// `HMAC-SHA-384` + `AES-256-GCM`). Both variants can still open and verify
+/// historical records from the other version when the corresponding keys are
+/// present in the ring.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PrivacyHashAlg {
+    /// `HKDF-SHA-256` (`a2a-sealed:v1:`) and `HMAC-SHA-256` (`hmac-sha256:`).
+    #[default]
+    Sha256,
+    /// CNSA 2.0 `HKDF-SHA-384` (`a2a-sealed:v2:`) and `HMAC-SHA-384` (`hmac-sha384:`).
+    Sha384,
+}
 
 /// The keys an [`AuditLog`](super::AuditLog) protects its records with.
 ///
@@ -124,7 +153,8 @@ const SID_LEN: usize = 16;
 pub struct AuditPrivacy {
     kek: Arc<dyn ContentCipher>,
     active: String,
-    hmac: HashMap<String, hmac::Key>,
+    hash_alg: PrivacyHashAlg,
+    hmac: HashMap<String, (PrivacyHashAlg, hmac::Key)>,
     random: SystemRandom,
 }
 
@@ -132,10 +162,12 @@ impl std::fmt::Debug for AuditPrivacy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut ids: Vec<&String> = self.hmac.keys().collect();
         ids.sort();
-        f.debug_struct("AuditPrivacy")
-            .field("active_hmac_key", &self.active)
-            .field("hmac_key_ids", &ids)
-            .finish_non_exhaustive()
+        let mut s = f.debug_struct("AuditPrivacy");
+        s.field("active_hmac_key", &self.active);
+        if self.hash_alg != PrivacyHashAlg::Sha256 {
+            s.field("hash_alg", &self.hash_alg);
+        }
+        s.field("hmac_key_ids", &ids).finish_non_exhaustive()
     }
 }
 
@@ -206,6 +238,7 @@ impl AuditPrivacy {
         let me = Self {
             kek,
             active: String::new(),
+            hash_alg: PrivacyHashAlg::Sha256,
             hmac: HashMap::new(),
             random: SystemRandom::new(),
         };
@@ -215,10 +248,44 @@ impl AuditPrivacy {
         Ok(me)
     }
 
-    /// Adds an older HMAC key, for finding the subject keys and checking the
-    /// digests made under it; the active key is unchanged. Keep it in the
-    /// ring for as long as subject keys made under it may exist: erasure
-    /// finds a person's key only under a key the ring holds.
+    /// CNSA 2.0 constructor using `HKDF-SHA-384` (`a2a-sealed:v2:`) and
+    /// `HMAC-SHA-384` (`hmac-sha384:`) alongside `AES-256-GCM`.
+    ///
+    /// Historical SHA-256 HMAC keys can still be registered with
+    /// [`with_hmac_key`](Self::with_hmac_key) so older records remain
+    /// readable, erasable, and verifiable during migration.
+    ///
+    /// # Errors
+    ///
+    /// [`A2aError::invalid_params`] when `hmac_kid` is empty or holds `:`.
+    pub fn new_sha384(
+        kek: Arc<dyn ContentCipher>,
+        hmac_kid: impl Into<String>,
+        hmac_key: [u8; HMAC_SHA384_KEY_LEN],
+    ) -> A2aResult<Self> {
+        let me = Self {
+            kek,
+            active: String::new(),
+            hash_alg: PrivacyHashAlg::Sha384,
+            hmac: HashMap::new(),
+            random: SystemRandom::new(),
+        };
+        let kid = hmac_kid.into();
+        let mut me = me.with_hmac_sha384_key(kid.clone(), hmac_key)?;
+        me.active = kid;
+        Ok(me)
+    }
+
+    /// Returns the hash/KDF/MAC algorithm family used when sealing new records.
+    #[must_use]
+    pub const fn hash_alg(&self) -> PrivacyHashAlg {
+        self.hash_alg
+    }
+
+    /// Adds an older `HMAC-SHA-256` key, for finding the subject keys and
+    /// checking the digests made under it; the active key is unchanged. Keep
+    /// it in the ring for as long as subject keys made under it may exist:
+    /// erasure finds a person's key only under a key the ring holds.
     ///
     /// # Errors
     ///
@@ -232,6 +299,35 @@ impl AuditPrivacy {
         let kid = kid.into();
         let made = hmac::Key::new(hmac::HMAC_SHA256, &key);
         key.zeroize();
+        self.insert_hmac_key(kid, PrivacyHashAlg::Sha256, made)?;
+        Ok(self)
+    }
+
+    /// Adds an `HMAC-SHA-384` (CNSA 2.0, 48-byte) key to the ring without
+    /// changing the active key.
+    ///
+    /// # Errors
+    ///
+    /// [`A2aError::invalid_params`] when `kid` is empty, holds `:`, or is
+    /// already in the ring.
+    pub fn with_hmac_sha384_key(
+        mut self,
+        kid: impl Into<String>,
+        mut key: [u8; HMAC_SHA384_KEY_LEN],
+    ) -> A2aResult<Self> {
+        let kid = kid.into();
+        let made = hmac::Key::new(hmac::HMAC_SHA384, &key);
+        key.zeroize();
+        self.insert_hmac_key(kid, PrivacyHashAlg::Sha384, made)?;
+        Ok(self)
+    }
+
+    fn insert_hmac_key(
+        &mut self,
+        kid: String,
+        alg: PrivacyHashAlg,
+        made: hmac::Key,
+    ) -> A2aResult<()> {
         if kid.is_empty() || kid.contains(':') {
             return Err(A2aError::invalid_params(
                 "an HMAC key id is not empty and holds no ':'",
@@ -242,8 +338,15 @@ impl AuditPrivacy {
                 "HMAC key id {kid:?} is already in the ring"
             )));
         }
-        self.hmac.insert(kid, made);
-        Ok(self)
+        self.hmac.insert(kid, (alg, made));
+        Ok(())
+    }
+
+    pub(super) const fn active_digest_prefix(&self) -> &'static str {
+        match self.hash_alg {
+            PrivacyHashAlg::Sha256 => KEYED_DIGEST_PREFIX,
+            PrivacyHashAlg::Sha384 => KEYED_DIGEST_PREFIX_SHA384,
+        }
     }
 
     /// The HMAC key ids, the active one first.
@@ -259,7 +362,7 @@ impl AuditPrivacy {
     }
 
     fn mac(&self, kid: &str, parts: &serde_json::Value) -> String {
-        hex(hmac::sign(&self.hmac[kid], &context(parts)).as_ref())
+        hex(hmac::sign(&self.hmac[kid].1, &context(parts)).as_ref())
     }
 
     fn lookup(&self, kid: &str, chain: &str, subject: &str) -> String {
@@ -335,23 +438,34 @@ impl AuditPrivacy {
         Ok((theirs.sid, dek))
     }
 
-    fn value_context(chain: &str, sid: &str, field: &str, seq: u64) -> Vec<u8> {
-        context(&serde_json::json!([
-            "a2a-audit-sealed/v1",
-            chain,
-            sid,
-            field,
-            seq
-        ]))
+    fn value_context(
+        hash_alg: PrivacyHashAlg,
+        chain: &str,
+        sid: &str,
+        field: &str,
+        seq: u64,
+    ) -> Vec<u8> {
+        let label = match hash_alg {
+            PrivacyHashAlg::Sha256 => "a2a-audit-sealed/v1",
+            PrivacyHashAlg::Sha384 => "a2a-audit-sealed/v2",
+        };
+        context(&serde_json::json!([label, chain, sid, field, seq]))
     }
 
-    /// The key one value is sealed under: HKDF-SHA-256 (RFC 5869) from the
-    /// person's key, with the value's context as `info`. Each value gets a
-    /// key of its own, so the random-nonce budget of SP 800-38D §8.3 is
-    /// spent per value, not per person: a principal acting millions of times
-    /// never wears a key out.
-    fn value_key(dek: &[u8], context: &[u8]) -> A2aResult<LessSafeKey> {
-        let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, b"a2a-audit-sealed/v1").extract(dek);
+    /// The key one value is sealed under: HKDF-SHA-256 (`v1`) or HKDF-SHA-384
+    /// (`v2`, CNSA 2.0) (RFC 5869) from the person's key, with the value's
+    /// context as `info`. Each value gets a key of its own, so the random-nonce
+    /// budget of SP 800-38D §8.3 is spent per value, not per person: a
+    /// principal acting millions of times never wears a key out.
+    fn value_key(hash_alg: PrivacyHashAlg, dek: &[u8], context: &[u8]) -> A2aResult<LessSafeKey> {
+        let prk = match hash_alg {
+            PrivacyHashAlg::Sha256 => {
+                hkdf::Salt::new(hkdf::HKDF_SHA256, b"a2a-audit-sealed/v1").extract(dek)
+            }
+            PrivacyHashAlg::Sha384 => {
+                hkdf::Salt::new(hkdf::HKDF_SHA384, b"a2a-audit-sealed/v2").extract(dek)
+            }
+        };
         let info = [context];
         let okm = prk.expand(&info, &AES_256_GCM).map_err(|_| refused())?;
         Ok(LessSafeKey::new(UnboundKey::from(okm)))
@@ -366,25 +480,35 @@ impl AuditPrivacy {
         seq: u64,
         plaintext: &str,
     ) -> A2aResult<String> {
-        let context = Self::value_context(chain, sid, field, seq);
-        let key = Self::value_key(dek, &context)?;
+        let context = Self::value_context(self.hash_alg, chain, sid, field, seq);
+        let key = Self::value_key(self.hash_alg, dek, &context)?;
         let mut nonce = [0_u8; NONCE_LEN];
         self.random
             .fill(&mut nonce)
             .map_err(|_| A2aError::internal("no randomness for a nonce"))?;
-        let mut sealed = plaintext.as_bytes().to_vec();
+        // Pre-allocate space for the GCM tag inside a Zeroizing buffer so
+        // `seal_in_place_append_tag` never reallocates and frees an unzeroized
+        // copy of plaintext PII.
+        let mut sealed = Zeroizing::new(Vec::with_capacity(plaintext.len() + TAG_LEN));
+        sealed.extend_from_slice(plaintext.as_bytes());
         key.seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(context),
-            &mut sealed,
+            &mut *sealed,
         )
         .map_err(|_| A2aError::internal("sealing failed"))?;
-        let mut out = nonce.to_vec();
+        let mut out = Vec::with_capacity(NONCE_LEN + sealed.len());
+        out.extend_from_slice(&nonce);
         out.extend_from_slice(&sealed);
-        Ok(format!("{SEALED_PREFIX}{sid}:{}", STANDARD.encode(out)))
+        let prefix = match self.hash_alg {
+            PrivacyHashAlg::Sha256 => SEALED_PREFIX,
+            PrivacyHashAlg::Sha384 => SEALED_PREFIX_V2,
+        };
+        Ok(format!("{prefix}{sid}:{}", STANDARD.encode(out)))
     }
 
     fn open_value(
+        hash_alg: PrivacyHashAlg,
         dek: &[u8],
         chain: &str,
         sid: &str,
@@ -392,8 +516,8 @@ impl AuditPrivacy {
         seq: u64,
         sealed: &[u8],
     ) -> A2aResult<String> {
-        let context = Self::value_context(chain, sid, field, seq);
-        let key = Self::value_key(dek, &context)?;
+        let context = Self::value_context(hash_alg, chain, sid, field, seq);
+        let key = Self::value_key(hash_alg, dek, &context)?;
         let (nonce, rest) = sealed.split_at_checked(NONCE_LEN).ok_or_else(refused)?;
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| refused())?;
         let mut rest = Zeroizing::new(rest.to_vec());

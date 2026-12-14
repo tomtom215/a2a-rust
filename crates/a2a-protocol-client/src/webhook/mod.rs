@@ -59,5 +59,7 @@ pub use outcome::{WebhookError, WebhookOutcome, WebhookRejection};
 pub use receiver::WebhookReceiver;
 pub use token::{
     DELIVERY_ID_HEADER, NOTIFICATION_TOKEN_HEADER, NOTIFICATION_TOKEN_HEADER_UNPREFIXED,
-    delivery_id, new_notification_token, notification_token,
+    WebhookHashAlg, delivery_id, digest_sha256, digest_sha384, new_notification_token,
+    notification_token, sign_webhook_hmac_sha256, sign_webhook_hmac_sha384,
+    verify_webhook_hmac_sha256, verify_webhook_hmac_sha384,
 };

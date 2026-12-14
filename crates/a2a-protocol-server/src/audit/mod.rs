@@ -107,12 +107,14 @@ pub use log::AuditLog;
 pub use outcomes::{DeadLetterOutcome, UnresolvedCall};
 #[cfg(feature = "encryption")]
 pub use privacy::{
-    AuditPrivacy, Erasure, HMAC_KEY_LEN, KEYED_DIGEST_PREFIX, Revealed, SEALED_PREFIX,
+    AuditPrivacy, Erasure, HMAC_KEY_LEN, HMAC_SHA384_KEY_LEN, KEYED_DIGEST_PREFIX,
+    KEYED_DIGEST_PREFIX_SHA384, PrivacyHashAlg, Revealed, SEALED_PREFIX, SEALED_PREFIX_V2,
 };
 pub use retention::{AuditRetention, Erased, PurgeReport, SIX_MONTHS};
 pub use store::{
     Appended, AuditStore, BoxFuture, InMemoryAuditStore, LegalHold, NamedAppend,
-    SEALED_VALUE_PREFIX, Sealer, SubjectKey, WAL_RECORD_ID_KEY, sid_marker,
+    SEALED_VALUE_PREFIX, SEALED_VALUE_PREFIX_V2, Sealer, SubjectKey, WAL_RECORD_ID_KEY, sid_marker,
+    sid_marker_v2,
 };
 pub use wal::{AuditWalConfig, AuditWalSpool, DEFAULT_WAL_MAX_BYTES, DEFAULT_WAL_MAX_RECORDS};
 

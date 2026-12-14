@@ -31,18 +31,24 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use chain::{ChainFailure, ChainReport, verify_chain, verify_chain_for};
+pub use a2a_protocol_types::SignaturePolicy;
+pub use chain::{
+    ChainFailure, ChainReport, verify_chain, verify_chain_for, verify_chain_for_with_policy,
+    verify_chain_with_policy,
+};
 pub use checkpoint::{
     CHECKPOINT_SCHEMA, Checkpoint, CheckpointSigner, SigningAlg, TrustedKey, verify_checkpoint,
+    verify_checkpoint_with_policy,
 };
 pub use record::{
-    Actor, AuditRecord, MAX_SEQ, Outcome, SCHEMA, TraceRef, digest_bytes, digest_of, digest_value,
-    kind,
+    Actor, AuditRecord, MAX_SEQ, Outcome, SCHEMA, TraceRef, digest_bytes, digest_bytes_sha384,
+    digest_of, digest_of_sha384, digest_value, digest_value_sha384, kind,
 };
 pub use sharded::{
     LogicalChainReport, MAX_REPLICA_ID_LEN, MERKLE_CHECKPOINT_KIND, REPLICA_CHAIN_SEPARATOR,
     StreamHead, StreamSummary, belongs_to_logical_chain, merkle_root, parse_replica_chain,
     replica_chain, resolve_replica_chain, validate_replica_id, verify_logical_chains,
-    verify_logical_summaries,
+    verify_logical_chains_with_policy, verify_logical_summaries,
+    verify_logical_summaries_with_policy,
 };
 pub use stream::ChainVerifier;

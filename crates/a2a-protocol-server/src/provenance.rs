@@ -163,26 +163,37 @@ pub struct Inbound {
     keys: Option<std::sync::Arc<a2a_protocol_types::signing::Jwks>>,
     #[cfg(feature = "signing")]
     require_signed: bool,
+    #[cfg(feature = "signing")]
+    signature_policy: a2a_protocol_types::SignaturePolicy,
 }
 
 impl std::fmt::Debug for Inbound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("Inbound");
         #[cfg(feature = "signing")]
-        d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
-            .field("require_signed", &self.require_signed);
+        {
+            d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
+                .field("require_signed", &self.require_signed);
+            if self.signature_policy != a2a_protocol_types::SignaturePolicy::HybridOrClassical {
+                d.field("signature_policy", &self.signature_policy);
+            }
+        }
         d.finish()
     }
 }
 
 impl Inbound {
     /// Checking against `keys`.
-    #[cfg(feature = "signing")]
+    #[cfg(all(test, feature = "signing"))]
     pub fn verifying(keys: a2a_protocol_types::signing::Jwks) -> Self {
-        Self {
-            keys: Some(std::sync::Arc::new(keys)),
-            require_signed: false,
-        }
+        Self::default().with_keys(keys)
+    }
+
+    /// Sets `keys` while preserving `require_signed` and `signature_policy`.
+    #[cfg(feature = "signing")]
+    pub fn with_keys(mut self, keys: a2a_protocol_types::signing::Jwks) -> Self {
+        self.keys = Some(std::sync::Arc::new(keys));
+        self
     }
 
     /// Refusing unsigned messages as well.
@@ -192,16 +203,27 @@ impl Inbound {
         self
     }
 
+    /// Enforces `policy` when verifying inbound provenance signatures.
+    #[cfg(feature = "signing")]
+    pub const fn with_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
     /// What `message`'s signature shows.
     ///
     /// # Errors
     ///
     /// `InvalidParams` when its provenance is malformed, its signature does
-    /// not verify against the keys (the content was altered, or signed by a
-    /// key not in the set), or it is unsigned and signatures are required.
+    /// not verify against the keys or violates the configured
+    /// [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy), or it is
+    /// unsigned and signatures are required.
     #[cfg(feature = "signing")]
     pub fn check(&self, message: &Message) -> A2aResult<crate::request_context::ContentCheck> {
-        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content_with_policy};
         use a2a_protocol_types::error::A2aError;
 
         use crate::request_context::ContentCheck;
@@ -218,7 +240,7 @@ impl Inbound {
             }
             return Ok(ContentCheck::Unsigned);
         }
-        verify_content(message, keys)
+        verify_content_with_policy(message, keys, self.signature_policy)
             .map(ContentCheck::Verified)
             .map_err(|e| {
                 A2aError::invalid_params(format!(

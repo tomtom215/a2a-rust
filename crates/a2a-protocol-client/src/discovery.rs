@@ -118,6 +118,10 @@ pub struct CardFetchOptions {
     /// See [`with_require_signature`](Self::with_require_signature).
     #[cfg(feature = "signing")]
     require_signature: bool,
+    /// Post-quantum / classical signature verification policy; see
+    /// [`with_signature_policy`](Self::with_signature_policy).
+    #[cfg(feature = "signing")]
+    signature_policy: a2a_protocol_types::SignaturePolicy,
     /// Whether credential-bearing headers may be sent over plaintext `http://`
     /// to non-loopback hosts. Default: `false` (fail-closed).
     allow_plaintext_credentials: bool,
@@ -141,7 +145,8 @@ impl std::fmt::Debug for CardFetchOptions {
         );
         #[cfg(feature = "signing")]
         f.field("signature_keys", &self.signature_keys)
-            .field("require_signature", &self.require_signature);
+            .field("require_signature", &self.require_signature)
+            .field("signature_policy", &self.signature_policy);
         // Whether a configuration was set, never what is in it.
         #[cfg(feature = "tls-rustls")]
         f.field("tls_config", &self.tls.is_some());
@@ -162,6 +167,8 @@ impl Default for CardFetchOptions {
             signature_keys: None,
             #[cfg(feature = "signing")]
             require_signature: true,
+            #[cfg(feature = "signing")]
+            signature_policy: a2a_protocol_types::SignaturePolicy::HybridOrClassical,
             #[cfg(feature = "tls-rustls")]
             tls: None,
         }
@@ -263,6 +270,32 @@ impl CardFetchOptions {
     pub const fn with_require_signature(mut self, require: bool) -> Self {
         self.require_signature = require;
         self
+    }
+
+    /// Sets the [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy)
+    /// enforced when verifying signed agent cards against
+    /// [`with_signature_keys`](Self::with_signature_keys).
+    ///
+    /// Default: [`SignaturePolicy::HybridOrClassical`](a2a_protocol_types::SignaturePolicy::HybridOrClassical).
+    /// Set [`SignaturePolicy::PostQuantumOnly`](a2a_protocol_types::SignaturePolicy::PostQuantumOnly)
+    /// to require an RFC 9964 ML-DSA signature (`ML-DSA-44`, `ML-DSA-65`, or
+    /// `ML-DSA-87`), or [`SignaturePolicy::Cnsa20`](a2a_protocol_types::SignaturePolicy::Cnsa20)
+    /// to require `ML-DSA-87`.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub const fn with_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
+    /// Returns the configured [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy).
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub const fn signature_policy(&self) -> a2a_protocol_types::SignaturePolicy {
+        self.signature_policy
     }
 
     /// Adds one header to a JWK Set fetch ([`fetch_jwks`](crate::jwks::fetch_jwks))
@@ -1137,14 +1170,27 @@ pub(crate) fn verify_card_signatures(
         }
         return Ok(());
     }
-    a2a_protocol_types::signing::verify_card_json_with_jwks(card, keys).map_err(|e| {
+    let outcome = a2a_protocol_types::signing::verify_card_json_with_jwks_and_policy(
+        card,
+        keys,
+        options.signature_policy,
+    )
+    .map_err(|e| {
         ClientError::Protocol(a2a_protocol_types::error::A2aError::invalid_params(
             format!(
                 "agent card signature did not verify against the supplied keys: {}",
                 e.message
             ),
         ))
-    })
+    })?;
+    if !outcome.is_post_quantum {
+        trace_warn!(
+            alg = %outcome.alg,
+            kid = ?outcome.kid,
+            "agent card verified using a classical-only signature algorithm"
+        );
+    }
+    Ok(())
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -5,7 +5,11 @@
 
 //! Verifying an audit chain.
 
-use super::checkpoint::{Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint};
+use a2a_protocol_types::SignaturePolicy;
+
+use super::checkpoint::{
+    Checkpoint, TrustedKey, validate_checkpoint_fields, verify_checkpoint_with_policy,
+};
 use super::record::{AuditRecord, SCHEMA};
 
 /// What [`verify_chain`] found.
@@ -88,7 +92,24 @@ pub fn verify_chain(
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
 ) -> ChainReport {
-    verify_chain_inner(None, records, checkpoints, keys)
+    verify_chain_with_policy(
+        records,
+        checkpoints,
+        keys,
+        SignaturePolicy::HybridOrClassical,
+    )
+}
+
+/// Verifies `records` against `checkpoints` and `keys` while enforcing
+/// [`SignaturePolicy`] on every checkpoint and anchor signature.
+#[must_use]
+pub fn verify_chain_with_policy(
+    records: &[AuditRecord],
+    checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+    policy: SignaturePolicy,
+) -> ChainReport {
+    verify_chain_inner(None, records, checkpoints, keys, policy)
 }
 
 /// Verifies `records` expecting them to belong to `expected_chain`, against
@@ -105,7 +126,27 @@ pub fn verify_chain_for(
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
 ) -> ChainReport {
-    verify_chain_inner(Some(expected_chain), records, checkpoints, keys)
+    verify_chain_for_with_policy(
+        expected_chain,
+        records,
+        checkpoints,
+        keys,
+        SignaturePolicy::HybridOrClassical,
+    )
+}
+
+/// Verifies `records` expecting them to belong to `expected_chain`, against
+/// `checkpoints` and `keys` while enforcing [`SignaturePolicy`] on every
+/// checkpoint and anchor signature.
+#[must_use]
+pub fn verify_chain_for_with_policy(
+    expected_chain: &str,
+    records: &[AuditRecord],
+    checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+    policy: SignaturePolicy,
+) -> ChainReport {
+    verify_chain_inner(Some(expected_chain), records, checkpoints, keys, policy)
 }
 
 fn verify_chain_inner(
@@ -113,6 +154,7 @@ fn verify_chain_inner(
     records: &[AuditRecord],
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
 ) -> ChainReport {
     let chain = expected_chain.map_or_else(
         || {
@@ -134,8 +176,16 @@ fn verify_chain_inner(
         signed_through: None,
         failure: None,
     };
-    report.failure = check_records(records, checkpoints, keys, &mut report)
-        .or_else(|| check_checkpoints(expected_chain, records, checkpoints, keys, &mut report));
+    report.failure = check_records(records, checkpoints, keys, policy, &mut report).or_else(|| {
+        check_checkpoints(
+            expected_chain,
+            records,
+            checkpoints,
+            keys,
+            policy,
+            &mut report,
+        )
+    });
     report
 }
 
@@ -151,6 +201,7 @@ fn check_records(
     records: &[AuditRecord],
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
     report: &mut ChainReport,
 ) -> Option<ChainFailure> {
     let chain = report.chain.clone();
@@ -189,7 +240,7 @@ fn check_records(
                         format!("chain starts at {} with no anchor for {anchor_seq}", r.seq),
                     ));
                 };
-                if let Err(e) = verify_checkpoint(anchor, keys) {
+                if let Err(e) = verify_checkpoint_with_policy(anchor, keys, policy) {
                     return Some(failure(anchor.seq, format!("anchor: {e}")));
                 }
                 report.anchored_at = Some(anchor.seq);
@@ -245,6 +296,7 @@ fn check_checkpoints(
     records: &[AuditRecord],
     checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
+    policy: SignaturePolicy,
     report: &mut ChainReport,
 ) -> Option<ChainFailure> {
     if records.is_empty() {
@@ -296,7 +348,7 @@ fn check_checkpoints(
                 "checkpoint names a different hash than the record has",
             ));
         }
-        if let Err(e) = verify_checkpoint(c, keys) {
+        if let Err(e) = verify_checkpoint_with_policy(c, keys, policy) {
             return Some(failure(c.seq, format!("checkpoint: {e}")));
         }
         report.checkpoints_verified += 1;

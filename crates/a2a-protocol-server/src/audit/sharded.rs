@@ -17,9 +17,9 @@
 use std::collections::{HashMap, HashSet};
 
 use a2a_protocol_extensions::audit::{
-    AuditRecord, ChainVerifier, Checkpoint, LogicalChainReport, MERKLE_CHECKPOINT_KIND, StreamHead,
-    StreamSummary, belongs_to_logical_chain, merkle_root, resolve_replica_chain,
-    validate_replica_id, verify_logical_summaries,
+    AuditRecord, ChainVerifier, Checkpoint, LogicalChainReport, MERKLE_CHECKPOINT_KIND,
+    SignaturePolicy, StreamHead, StreamSummary, belongs_to_logical_chain, merkle_root,
+    resolve_replica_chain, validate_replica_id, verify_logical_summaries_with_policy,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -163,16 +163,37 @@ impl AuditLog {
         self.sign_and_store_checkpoint(cp).await
     }
 
-    /// Verifies every stream belonging to logical tenant `base_chain` plus all
-    /// signed Merkle checkpoints stored under `base_chain`, streaming each
-    /// shard page-by-page in constant `O(#streams + #checkpoints + #merkle_leaves)`
-    /// memory (`AUD-P0-04`).
+    /// Verifies every stream belonging to logical tenant `base_chain` and its
+    /// Merkle checkpoints using this log's configured
+    /// [`signature_policy`](Self::signature_policy).
+    ///
+    /// Streams each shard page-by-page in constant
+    /// `O(#streams + #checkpoints + #merkle_leaves)` memory.
     ///
     /// # Errors
     ///
     /// Returns an error when the underlying store fails; chain tampering is
     /// reported in [`LogicalChainReport::failure`].
     pub async fn verify_logical(&self, base_chain: &str) -> A2aResult<LogicalChainReport> {
+        self.verify_logical_with_policy(base_chain, self.signature_policy())
+            .await
+    }
+
+    /// Verifies every stream belonging to logical tenant `base_chain` and its
+    /// Merkle checkpoints while enforcing `policy`.
+    ///
+    /// Applies `policy` to every stream checkpoint, retention anchor, and
+    /// Merkle checkpoint signature.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the underlying store fails; chain tampering or
+    /// policy violations are reported in [`LogicalChainReport::failure`].
+    pub async fn verify_logical_with_policy(
+        &self,
+        base_chain: &str,
+        policy: SignaturePolicy,
+    ) -> A2aResult<LogicalChainReport> {
         let streams = self.logical_chains(base_chain).await?;
         let merkle: Vec<Checkpoint> = self
             .store()
@@ -199,6 +220,7 @@ impl AuditLog {
                 .into_iter()
                 .flat_map(|s| s.iter().copied());
             let mut verifier = ChainVerifier::new(Some(&stream), checkpoints.clone(), keys.clone())
+                .with_signature_policy(policy)
                 .watch_seqs(watched);
             let mut last_record: Option<(String, u64, String)> = None;
             let mut after = 0u64;
@@ -225,8 +247,8 @@ impl AuditLog {
             let head = last_record.map(|(c, s, h)| StreamHead::new(c, s, h));
             summaries.push(StreamSummary::new(report, head, captured, checkpoints));
         }
-        Ok(verify_logical_summaries(
-            base_chain, &summaries, &merkle, &keys,
+        Ok(verify_logical_summaries_with_policy(
+            base_chain, &summaries, &merkle, &keys, policy,
         ))
     }
 }

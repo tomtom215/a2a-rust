@@ -84,17 +84,27 @@ pub(super) fn no_subject_keys<T>() -> A2aResult<T> {
     ))
 }
 
-/// The prefix of a sealed value in a record: the same string as
-/// `AuditPrivacy`'s `SEALED_PREFIX` (the `encryption` feature), here so that a
-/// store can find the values of a handle without that feature.
+/// The prefix of a v1 (`HKDF-SHA-256`) sealed value in a record.
+///
+/// Matches `AuditPrivacy`'s `SEALED_PREFIX` (under the `encryption` feature) so
+/// stores can find handle references without enabling `encryption`.
 pub const SEALED_VALUE_PREFIX: &str = "a2a-sealed:v1:";
 
-/// The text a sealed value referencing `sid` holds: what
+/// The prefix of a v2 (`HKDF-SHA-384`, CNSA 2.0) sealed value in a record.
+pub const SEALED_VALUE_PREFIX_V2: &str = "a2a-sealed:v2:";
+
+/// The text a v1 sealed value referencing `sid` holds: what
 /// [`AuditStore::delete_subject_key_unless_named`](super::AuditStore::delete_subject_key_unless_named)
 /// looks for in a record.
 #[must_use]
 pub fn sid_marker(sid: &str) -> String {
     format!("{SEALED_VALUE_PREFIX}{sid}:")
+}
+
+/// The text a v2 (`HKDF-SHA-384`) sealed value referencing `sid` holds.
+#[must_use]
+pub fn sid_marker_v2(sid: &str) -> String {
+    format!("{SEALED_VALUE_PREFIX_V2}{sid}:")
 }
 
 /// What [`AuditStore::append_next_naming`](super::AuditStore::append_next_naming) did.

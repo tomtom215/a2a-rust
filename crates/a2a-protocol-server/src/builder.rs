@@ -400,18 +400,33 @@ impl RequestHandlerBuilder {
     #[cfg(feature = "signing")]
     #[must_use]
     pub fn with_content_keys(mut self, keys: a2a_protocol_types::signing::Jwks) -> Self {
-        self.inbound = crate::provenance::Inbound::verifying(keys);
+        self.inbound = self.inbound.with_keys(keys);
         self
     }
 
     /// Refuses unsigned messages as well as altered ones. Anyone able to
     /// alter a message can also remove its signature, so a deployment that
-    /// acts only on content from known agents requires one. Needs
-    /// [`with_content_keys`](Self::with_content_keys), called before this.
+    /// acts only on content from known agents requires one. Pairs with
+    /// [`with_content_keys`](Self::with_content_keys).
     #[cfg(feature = "signing")]
     #[must_use]
     pub fn require_signed_content(mut self) -> Self {
         self.inbound = self.inbound.requiring_signatures();
+        self
+    }
+
+    /// Sets the [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy)
+    /// enforced on inbound message provenance signatures verified against
+    /// [`with_content_keys`](Self::with_content_keys).
+    ///
+    /// Default: [`SignaturePolicy::HybridOrClassical`](a2a_protocol_types::SignaturePolicy::HybridOrClassical).
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_content_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.inbound = self.inbound.with_signature_policy(policy);
         self
     }
 

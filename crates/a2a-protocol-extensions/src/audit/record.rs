@@ -355,3 +355,38 @@ pub fn digest_bytes(bytes: &[u8]) -> String {
     }
     out
 }
+
+/// `"sha384:<hex>"` (CNSA 2.0) over the RFC 8785 canonical form of `value`.
+///
+/// # Errors
+///
+/// Returns an error when the value cannot be canonicalized.
+pub fn digest_value_sha384(value: &serde_json::Value) -> A2aResult<String> {
+    let canonical = a2a_protocol_types::signing::canonicalize(value)?;
+    Ok(digest_bytes_sha384(&canonical))
+}
+
+/// `"sha384:<hex>"` (CNSA 2.0) over the canonical JSON of any serializable
+/// value.
+///
+/// # Errors
+///
+/// Returns an error when the value cannot be serialized or canonicalized.
+pub fn digest_of_sha384<T: Serialize>(value: &T) -> A2aResult<String> {
+    let v = serde_json::to_value(value)
+        .map_err(|e| A2aError::internal(format!("digest serialization: {e}")))?;
+    digest_value_sha384(&v)
+}
+
+/// `"sha384:<hex>"` (CNSA 2.0, 96 lowercase hex characters) over raw bytes.
+#[must_use]
+pub fn digest_bytes_sha384(bytes: &[u8]) -> String {
+    let d = crate::crypto::digest::digest(&crate::crypto::digest::SHA384, bytes);
+    let mut out = String::with_capacity(7 + 96);
+    out.push_str("sha384:");
+    for b in d.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}

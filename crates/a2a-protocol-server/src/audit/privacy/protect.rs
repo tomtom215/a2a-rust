@@ -13,7 +13,7 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use zeroize::Zeroizing;
 
 use super::fields::{TEXT_FIELDS, people_in};
-use super::{AuditPrivacy, KEYED_DIGEST_PREFIX, refused};
+use super::{AuditPrivacy, refused};
 use crate::audit::store::{AuditStore, logical_base};
 
 /// The keys of the people one record names, each as `(sid, key)`, found or
@@ -116,12 +116,13 @@ impl AuditPrivacy {
                 record.detail.insert(field.to_owned(), sealed.into());
             }
         }
+        let digest_prefix = self.active_digest_prefix();
         for (name, digest) in &mut record.digests {
             let mac = self.mac(
                 &self.active,
                 &serde_json::json!(["a2a-audit-digest/v1", chain, seq, name, digest]),
             );
-            *digest = format!("{KEYED_DIGEST_PREFIX}{}:{mac}", self.active);
+            *digest = format!("{digest_prefix}{}:{mac}", self.active);
         }
         Ok(())
     }

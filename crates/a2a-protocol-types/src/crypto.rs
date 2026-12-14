@@ -6,9 +6,9 @@
 //! is enabled.
 
 #[cfg(feature = "crypto-aws-lc-rs")]
-pub use aws_lc_rs::{error, rand, signature};
+pub use aws_lc_rs::{digest, error, rand, signature};
 #[cfg(all(not(feature = "crypto-aws-lc-rs"), feature = "crypto-ring"))]
-pub use ring::{error, rand, signature};
+pub use ring::{digest, error, rand, signature};
 
 /// Parses a PKCS#8 DER-encoded ECDSA private key across both backends
 /// (`aws-lc-rs` takes 2 arguments; `ring` takes 3 with an RNG).

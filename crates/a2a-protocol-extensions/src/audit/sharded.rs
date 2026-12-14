@@ -16,16 +16,17 @@
 
 use std::collections::HashSet;
 
+use a2a_protocol_types::SignaturePolicy;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use serde::{Deserialize, Serialize};
 
-use super::chain::{ChainReport, verify_chain};
+use super::chain::{ChainReport, verify_chain_with_policy};
 use super::checkpoint::{Checkpoint, TrustedKey};
 use super::record::{AuditRecord, digest_bytes};
 
 mod merkle;
 use merkle::verify_merkle_list;
-pub use merkle::{StreamSummary, verify_logical_summaries};
+pub use merkle::{StreamSummary, verify_logical_summaries, verify_logical_summaries_with_policy};
 
 /// Delimiter separating a logical tenant chain from its replica identifier.
 pub const REPLICA_CHAIN_SEPARATOR: &str = "#replica/";
@@ -229,6 +230,28 @@ pub fn verify_logical_chains(
     merkle_checkpoints: &[Checkpoint],
     keys: &[TrustedKey],
 ) -> LogicalChainReport {
+    verify_logical_chains_with_policy(
+        base_chain,
+        streams,
+        merkle_checkpoints,
+        keys,
+        SignaturePolicy::HybridOrClassical,
+    )
+}
+
+/// Verifies every stream belonging to `base_chain` and its Merkle checkpoints
+/// while enforcing [`SignaturePolicy`].
+///
+/// `policy` is applied to every stream checkpoint, retention anchor, and Merkle
+/// checkpoint signature.
+#[must_use]
+pub fn verify_logical_chains_with_policy(
+    base_chain: &str,
+    streams: &[(&[AuditRecord], &[Checkpoint])],
+    merkle_checkpoints: &[Checkpoint],
+    keys: &[TrustedKey],
+    policy: SignaturePolicy,
+) -> LogicalChainReport {
     let mut reports = Vec::with_capacity(streams.len());
     let mut total_records = 0usize;
     let mut heads = Vec::with_capacity(streams.len());
@@ -236,7 +259,7 @@ pub fn verify_logical_chains(
     let mut failure = None;
 
     for (records, checkpoints) in streams {
-        let report = verify_chain(records, checkpoints, keys);
+        let report = verify_chain_with_policy(records, checkpoints, keys, policy);
         total_records += report.records;
         check_stream_entry(
             base_chain,
@@ -259,6 +282,7 @@ pub fn verify_logical_chains(
         &heads,
         merkle_checkpoints,
         keys,
+        policy,
         &mut failure,
     );
 

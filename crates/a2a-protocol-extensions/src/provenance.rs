@@ -182,7 +182,9 @@ fn set<C: Content>(content: &mut C, provenance: &Provenance) {
 mod sign;
 
 #[cfg(any(feature = "signing", feature = "signing-ring"))]
-pub use sign::{ContentSigner, sign_content, verify_content};
+pub use a2a_protocol_types::SignaturePolicy;
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
+pub use sign::{ContentSigner, sign_content, verify_content, verify_content_with_policy};
 
 #[cfg(test)]
 mod tests;

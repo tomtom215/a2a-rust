@@ -43,6 +43,9 @@ pub struct ContentKeys {
     /// (adversarial review N10, 2026-11-13).
     #[cfg(feature = "signing")]
     card: Option<std::sync::Arc<a2a_protocol_types::signing::Jwks>>,
+    /// Signature policy enforced on content provenance and extended cards.
+    #[cfg(feature = "signing")]
+    signature_policy: a2a_protocol_types::SignaturePolicy,
 }
 
 impl std::fmt::Debug for ContentKeys {
@@ -51,7 +54,8 @@ impl std::fmt::Debug for ContentKeys {
         #[cfg(feature = "signing")]
         d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
             .field("require_signed", &self.require_signed)
-            .field("card_keys", &self.card.as_ref().map(|k| k.keys.len()));
+            .field("card_keys", &self.card.as_ref().map(|k| k.keys.len()))
+            .field("signature_policy", &self.signature_policy);
         d.finish()
     }
 }
@@ -73,6 +77,17 @@ impl ContentKeys {
         self
     }
 
+    /// Enforces `policy` when verifying content provenance and extended cards.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub const fn with_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
     /// Verifies an extended card, as received, before anything is read from
     /// it: against the keys the client's card was verified with, when it was;
     /// a card with no signature, or none that verifies, is refused. With no
@@ -84,7 +99,9 @@ impl ContentKeys {
         };
         crate::discovery::verify_card_signatures(
             raw,
-            &crate::discovery::CardFetchOptions::default().with_signature_keys((**keys).clone()),
+            &crate::discovery::CardFetchOptions::default()
+                .with_signature_keys((**keys).clone())
+                .with_signature_policy(self.signature_policy),
         )
     }
 
@@ -147,7 +164,7 @@ impl ContentKeys {
         what: &str,
         required: bool,
     ) -> ClientResult<()> {
-        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content_with_policy};
 
         use crate::error::ClientError;
         let Some(keys) = &self.keys else {
@@ -165,7 +182,7 @@ impl ContentKeys {
                 Ok(())
             };
         }
-        verify_content(content, keys)
+        verify_content_with_policy(content, keys, self.signature_policy)
             .map(drop)
             .map_err(|e| ClientError::ContentNotVerified(format!("{what}: {}", e.message)))
     }

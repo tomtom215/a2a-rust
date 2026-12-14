@@ -26,7 +26,14 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
+use a2a_protocol_types::SignaturePolicy;
 use a2a_protocol_types::error::{A2aError, A2aResult};
+use a2a_protocol_types::signing::{ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, ML_DSA_SEED_LEN};
+#[cfg(feature = "crypto-aws-lc-rs")]
+use a2a_protocol_types::signing::{
+    ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
+    ML_DSA_65_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
+};
 
 use crate::crypto::ecdsa_key_pair_from_pkcs8;
 use crate::crypto::rand::SystemRandom;
@@ -43,6 +50,12 @@ pub enum SigningAlg {
     Es256,
     /// Ed25519 (JWS `EdDSA`).
     EdDsa,
+    /// FIPS 204 / RFC 9964 `ML-DSA-44` (NIST Category 2).
+    MlDsa44,
+    /// FIPS 204 / RFC 9964 `ML-DSA-65` (NIST Category 3; recommended default post-quantum algorithm).
+    MlDsa65,
+    /// FIPS 204 / RFC 9964 `ML-DSA-87` (NIST Category 5; CNSA 2.0).
+    MlDsa87,
 }
 
 impl SigningAlg {
@@ -52,13 +65,26 @@ impl SigningAlg {
         match self {
             Self::Es256 => "ES256",
             Self::EdDsa => "EdDSA",
+            Self::MlDsa44 => ALG_ML_DSA_44,
+            Self::MlDsa65 => ALG_ML_DSA_65,
+            Self::MlDsa87 => ALG_ML_DSA_87,
         }
+    }
+
+    /// Returns `true` when this algorithm is a post-quantum signature scheme
+    /// (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`).
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
     }
 
     fn from_jws(name: &str) -> Option<Self> {
         match name {
             "ES256" => Some(Self::Es256),
             "EdDSA" => Some(Self::EdDsa),
+            ALG_ML_DSA_44 => Some(Self::MlDsa44),
+            ALG_ML_DSA_65 => Some(Self::MlDsa65),
+            ALG_ML_DSA_87 => Some(Self::MlDsa87),
             _ => None,
         }
     }
@@ -162,6 +188,8 @@ pub struct CheckpointSigner {
 enum SignerKey {
     Es256(EcdsaKeyPair),
     EdDsa(Ed25519KeyPair),
+    #[cfg(feature = "crypto-aws-lc-rs")]
+    MlDsa(signature::PqdsaKeyPair),
 }
 
 impl std::fmt::Debug for CheckpointSigner {
@@ -205,6 +233,24 @@ impl CheckpointSigner {
                 Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8)
                     .map_err(|e| A2aError::invalid_params(format!("Ed25519 PKCS#8 key: {e}")))?,
             ),
+            SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+                #[cfg(feature = "crypto-aws-lc-rs")]
+                {
+                    let signing_alg = ml_dsa_signing_alg(alg)?;
+                    SignerKey::MlDsa(
+                        signature::PqdsaKeyPair::from_pkcs8(signing_alg, pkcs8).map_err(|e| {
+                            A2aError::invalid_params(format!("{} PKCS#8 key: {e}", alg.jws_name()))
+                        })?,
+                    )
+                }
+                #[cfg(not(feature = "crypto-aws-lc-rs"))]
+                {
+                    let _ = pkcs8;
+                    return Err(A2aError::invalid_params(
+                        "ML-DSA checkpoint signing requires the `crypto-aws-lc-rs` feature",
+                    ));
+                }
+            }
         };
         Ok(Self {
             alg,
@@ -213,10 +259,127 @@ impl CheckpointSigner {
         })
     }
 
+    /// Constructs a post-quantum ML-DSA checkpoint signer from a 32-byte FIPS
+    /// 204 seed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `alg` is not an ML-DSA algorithm, if the seed is
+    /// rejected, or when built without the `crypto-aws-lc-rs` feature.
+    #[cfg_attr(
+        not(feature = "crypto-aws-lc-rs"),
+        allow(clippy::needless_pass_by_value)
+    )]
+    pub fn from_ml_dsa_seed(
+        alg: SigningAlg,
+        kid: impl Into<String>,
+        seed: &[u8; ML_DSA_SEED_LEN],
+    ) -> A2aResult<Self> {
+        if !alg.is_post_quantum() {
+            return Err(A2aError::invalid_params(format!(
+                "from_ml_dsa_seed requires an ML-DSA algorithm, got {:?}",
+                alg.jws_name()
+            )));
+        }
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        {
+            let signing_alg = ml_dsa_signing_alg(alg)?;
+            let pair = signature::PqdsaKeyPair::from_seed(signing_alg, seed).map_err(|e| {
+                A2aError::invalid_params(format!("invalid {} seed: {e}", alg.jws_name()))
+            })?;
+            Ok(Self {
+                alg,
+                kid: kid.into(),
+                key: SignerKey::MlDsa(pair),
+            })
+        }
+        #[cfg(not(feature = "crypto-aws-lc-rs"))]
+        {
+            let _ = (kid, seed);
+            Err(A2aError::invalid_params(
+                "ML-DSA checkpoint signing requires the `crypto-aws-lc-rs` feature",
+            ))
+        }
+    }
+
+    /// Generates a fresh post-quantum ML-DSA checkpoint signer (`ML-DSA-44`,
+    /// `ML-DSA-65`, or `ML-DSA-87`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `alg` is not an ML-DSA algorithm, if key generation
+    /// fails, or when built without the `crypto-aws-lc-rs` feature.
+    #[cfg_attr(
+        not(feature = "crypto-aws-lc-rs"),
+        allow(clippy::needless_pass_by_value)
+    )]
+    pub fn generate_ml_dsa(alg: SigningAlg, kid: impl Into<String>) -> A2aResult<Self> {
+        if !alg.is_post_quantum() {
+            return Err(A2aError::invalid_params(format!(
+                "generate_ml_dsa requires an ML-DSA algorithm, got {:?}",
+                alg.jws_name()
+            )));
+        }
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        {
+            let signing_alg = ml_dsa_signing_alg(alg)?;
+            let pair = signature::PqdsaKeyPair::generate(signing_alg).map_err(|_| {
+                A2aError::internal(format!("{} key generation failed", alg.jws_name()))
+            })?;
+            Ok(Self {
+                alg,
+                kid: kid.into(),
+                key: SignerKey::MlDsa(pair),
+            })
+        }
+        #[cfg(not(feature = "crypto-aws-lc-rs"))]
+        {
+            let _ = kid;
+            Err(A2aError::invalid_params(
+                "ML-DSA checkpoint signing requires the `crypto-aws-lc-rs` feature",
+            ))
+        }
+    }
+
+    /// Generates a fresh `ML-DSA-44` checkpoint signer.
+    ///
+    /// # Errors
+    ///
+    /// As [`generate_ml_dsa`](Self::generate_ml_dsa).
+    pub fn generate_ml_dsa_44(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(SigningAlg::MlDsa44, kid)
+    }
+
+    /// Generates a fresh `ML-DSA-65` checkpoint signer (recommended default
+    /// post-quantum checkpoint signer).
+    ///
+    /// # Errors
+    ///
+    /// As [`generate_ml_dsa`](Self::generate_ml_dsa).
+    pub fn generate_ml_dsa_65(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(SigningAlg::MlDsa65, kid)
+    }
+
+    /// Generates a fresh `ML-DSA-87` checkpoint signer (CNSA 2.0 / NIST
+    /// Category 5).
+    ///
+    /// # Errors
+    ///
+    /// As [`generate_ml_dsa`](Self::generate_ml_dsa).
+    pub fn generate_ml_dsa_87(kid: impl Into<String>) -> A2aResult<Self> {
+        Self::generate_ml_dsa(SigningAlg::MlDsa87, kid)
+    }
+
     /// The key identifier written into each signature.
     #[must_use]
     pub fn kid(&self) -> &str {
         &self.kid
+    }
+
+    /// The signature algorithm this signer uses.
+    #[must_use]
+    pub const fn alg(&self) -> SigningAlg {
+        self.alg
     }
 
     /// The public half, as a verifier needs it.
@@ -225,6 +388,8 @@ impl CheckpointSigner {
         let bytes = match &self.key {
             SignerKey::Es256(k) => k.public_key().as_ref().to_vec(),
             SignerKey::EdDsa(k) => k.public_key().as_ref().to_vec(),
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            SignerKey::MlDsa(k) => k.public_key().as_ref().to_vec(),
         };
         TrustedKey::new(self.kid.clone(), self.alg, bytes)
     }
@@ -248,10 +413,29 @@ impl CheckpointSigner {
                 .as_ref()
                 .to_vec(),
             SignerKey::EdDsa(k) => k.sign(input.as_bytes()).as_ref().to_vec(),
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            SignerKey::MlDsa(k) => {
+                let mut buf = vec![0u8; k.algorithm().signature_len()];
+                let written = k
+                    .sign(input.as_bytes(), &mut buf)
+                    .map_err(|e| A2aError::internal(format!("checkpoint signing: {e}")))?;
+                buf.truncate(written);
+                buf
+            }
         };
         checkpoint.protected = protected;
         checkpoint.signature = URL_SAFE_NO_PAD.encode(sig);
         Ok(())
+    }
+}
+
+#[cfg(feature = "crypto-aws-lc-rs")]
+fn ml_dsa_signing_alg(alg: SigningAlg) -> A2aResult<&'static signature::PqdsaSigningAlgorithm> {
+    match alg {
+        SigningAlg::MlDsa44 => Ok(&signature::ML_DSA_44_SIGNING),
+        SigningAlg::MlDsa65 => Ok(&signature::ML_DSA_65_SIGNING),
+        SigningAlg::MlDsa87 => Ok(&signature::ML_DSA_87_SIGNING),
+        _ => Err(A2aError::invalid_params("not an ML-DSA algorithm")),
     }
 }
 
@@ -312,6 +496,22 @@ pub(super) fn validate_checkpoint_fields(checkpoint: &Checkpoint) -> A2aResult<(
 /// which no verifier here understands), unknown algorithm, no trusted key
 /// matching the header, or a bad signature.
 pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aResult<()> {
+    verify_checkpoint_with_policy(checkpoint, keys, SignaturePolicy::HybridOrClassical)
+}
+
+/// Checks a checkpoint's signature against `keys` while enforcing
+/// [`SignaturePolicy`].
+///
+/// # Errors
+///
+/// Returns an error when the checkpoint fails any check of
+/// [`verify_checkpoint`], when its algorithm violates `policy`, or when built
+/// without `crypto-aws-lc-rs` for an ML-DSA checkpoint.
+pub fn verify_checkpoint_with_policy(
+    checkpoint: &Checkpoint,
+    keys: &[TrustedKey],
+    policy: SignaturePolicy,
+) -> A2aResult<()> {
     validate_checkpoint_fields(checkpoint)?;
     if !checkpoint.is_signed() {
         return Err(A2aError::invalid_params("checkpoint is unsigned"));
@@ -337,6 +537,7 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
     let alg_name = header["alg"].as_str().unwrap_or_default();
     let alg = SigningAlg::from_jws(alg_name)
         .ok_or_else(|| A2aError::invalid_params(format!("unsupported alg {alg_name:?}")))?;
+    policy.check_alg(alg_name)?;
     let kid = match header.get("kid") {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(k)) if k.is_empty() => None,
@@ -361,11 +562,16 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
         .decode(&checkpoint.signature)
         .map_err(|_| A2aError::invalid_params("checkpoint signature is not base64url"))?;
     let input = checkpoint.signing_input(&checkpoint.protected)?;
-    let verifier: &dyn signature::VerificationAlgorithm = match alg {
-        SigningAlg::Es256 => &signature::ECDSA_P256_SHA256_FIXED,
-        SigningAlg::EdDsa => &signature::ED25519,
-    };
+    let (verifier, expected_pk_len, expected_sig_len) = checkpoint_verifier(alg)?;
+    if expected_sig_len.is_some_and(|len| sig.len() != len) {
+        return Err(A2aError::invalid_params(
+            "checkpoint signature does not verify",
+        ));
+    }
     for key in candidates {
+        if expected_pk_len.is_some_and(|len| key.public_key.len() != len) {
+            continue;
+        }
         if signature::UnparsedPublicKey::new(verifier, &key.public_key)
             .verify(input.as_bytes(), &sig)
             .is_ok()
@@ -376,6 +582,44 @@ pub fn verify_checkpoint(checkpoint: &Checkpoint, keys: &[TrustedKey]) -> A2aRes
     Err(A2aError::invalid_params(
         "checkpoint signature does not verify",
     ))
+}
+
+#[cfg_attr(feature = "crypto-aws-lc-rs", allow(clippy::unnecessary_wraps))]
+fn checkpoint_verifier(
+    alg: SigningAlg,
+) -> A2aResult<(
+    &'static dyn signature::VerificationAlgorithm,
+    Option<usize>,
+    Option<usize>,
+)> {
+    match alg {
+        SigningAlg::Es256 => Ok((&signature::ECDSA_P256_SHA256_FIXED, None, None)),
+        SigningAlg::EdDsa => Ok((&signature::ED25519, None, None)),
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        SigningAlg::MlDsa44 => Ok((
+            &signature::ML_DSA_44,
+            Some(ML_DSA_44_PUBLIC_KEY_LEN),
+            Some(ML_DSA_44_SIGNATURE_LEN),
+        )),
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        SigningAlg::MlDsa65 => Ok((
+            &signature::ML_DSA_65,
+            Some(ML_DSA_65_PUBLIC_KEY_LEN),
+            Some(ML_DSA_65_SIGNATURE_LEN),
+        )),
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        SigningAlg::MlDsa87 => Ok((
+            &signature::ML_DSA_87,
+            Some(ML_DSA_87_PUBLIC_KEY_LEN),
+            Some(ML_DSA_87_SIGNATURE_LEN),
+        )),
+        #[cfg(not(feature = "crypto-aws-lc-rs"))]
+        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+            Err(A2aError::invalid_params(
+                "ML-DSA checkpoint verification requires the `crypto-aws-lc-rs` feature",
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

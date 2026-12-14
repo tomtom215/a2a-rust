@@ -139,6 +139,7 @@ pub mod required;
 pub mod responses;
 pub mod security;
 pub mod serde_helpers;
+pub mod signature_policy;
 #[cfg(any(feature = "signing", feature = "signing-ring"))]
 pub mod signing;
 pub mod task;
@@ -181,6 +182,10 @@ pub use security::{
     PasswordOAuthFlow, SecurityRequirement, SecurityScheme, StringList,
 };
 pub use serde_helpers::{SerBuffer, deser_from_slice, deser_from_str};
+pub use signature_policy::{
+    ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, SignaturePolicy, is_cnsa20_alg,
+    is_post_quantum_alg,
+};
 pub use task::{ContextId, Task, TaskId, TaskState, TaskStatus, TaskVersion};
 pub use version::{ParseProtocolVersionError, ProtocolVersion};
 
