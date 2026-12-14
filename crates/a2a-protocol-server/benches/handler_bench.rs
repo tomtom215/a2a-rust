@@ -5,6 +5,8 @@
 
 //! Benchmarks for the a2a-server task store and event queue subsystems.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 

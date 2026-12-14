@@ -12,6 +12,13 @@
 //! One test in its own binary: the allocator counts every thread of the
 //! process, so nothing else may run beside it.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

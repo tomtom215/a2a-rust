@@ -27,3 +27,6 @@ hyper          = { workspace = true }
 hyper-util     = { workspace = true, features = ["server", "server-auto"] }
 http-body-util = { workspace = true }
 tonic          = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

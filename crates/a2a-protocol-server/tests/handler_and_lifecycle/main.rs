@@ -3,6 +3,13 @@
 
 //! Consolidated `handler_and_lifecycle` integration tests for `a2a-protocol-server`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[path = "../support/s3_agent.rs"]
 mod s3_agent;
 

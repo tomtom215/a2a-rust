@@ -3,6 +3,13 @@
 
 //! Consolidated end-to-end integration tests for `a2a-protocol-sdk`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 mod api_key_placement_e2e;
 mod auth_failure_throttle_grpc;
 mod auth_rejection_e2e;

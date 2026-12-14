@@ -19,11 +19,8 @@ members = [
     "examples/echo-agent",
     "examples/agent-team",
     "examples/multi-lang-team",
-    "examples/rig-agent",
-    "examples/mcp-agent",
     "examples/tool-loop-agent",
     "examples/live-model",
-    "examples/mcp-bridge",
     "examples/resilient-agent",
     "examples/swarm",
     "examples/langfuse-agent",
@@ -33,12 +30,16 @@ members = [
     "tools/a2a-cli",
 ]
 # Standalone examples kept outside the root workspace so their extra deps
-# (`genai` -> `serde_json/preserve_order`, `tikv-jemalloc-sys` -> `make`) do
-# not unify into workspace builds or benchmarks.
+# (`genai` -> `serde_json/preserve_order`, `tikv-jemalloc-sys` -> `make`,
+# `rig-core`/`rmcp`/`schemars` -> `chrono` & `reqwest`) do not unify into
+# workspace builds or benchmarks.
 exclude = [
     "examples/deploy-agent",
     "examples/genai-agent",
     "examples/incident-response",
+    "examples/mcp-agent",
+    "examples/mcp-bridge",
+    "examples/rig-agent",
 ]
 
 [workspace.package]
@@ -100,6 +101,19 @@ features = ["runtime-tokio"]
 version = "0.8"
 features = ["html_reports"]
 
+[workspace.lints.rust]
+# `cargo kani` builds with `--cfg kani` (`a2a-protocol-types`); `cargo fuzz`
+# builds with `--cfg fuzzing` (`a2a-protocol-client`, `a2a-protocol-server`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(fuzzing)"] }
+
+[workspace.lints.clippy]
+unwrap_used   = "deny"
+expect_used   = "deny"
+panic         = "deny"
+unreachable   = "deny"
+todo          = "deny"
+unimplemented = "deny"
+
 # Keep local dev/test builds lean: line-tables-only preserves file:line panic
 # backtraces for workspace crates at a fraction of full DWARF size, while
 # stripping debuginfo from third-party dependencies prevents 360+ integration
@@ -131,3 +145,8 @@ lto           = true
 opt-level     = 3
 codegen-units = 1
 strip         = true
+
+[profile.ci-release]
+inherits      = "release"
+lto           = "thin"
+codegen-units = 16

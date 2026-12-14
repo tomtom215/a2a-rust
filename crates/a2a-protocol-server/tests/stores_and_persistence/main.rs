@@ -3,6 +3,13 @@
 
 //! Consolidated `stores_and_persistence` integration tests for `a2a-protocol-server`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[path = "../support/list_proto.rs"]
 mod list_proto;
 

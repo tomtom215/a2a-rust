@@ -56,9 +56,9 @@
 // `[package.metadata.docs.rs]`): show which feature each item needs (release
 // audit F27). Nightly-only, so stable builds never see it.
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+#![warn(clippy::all, clippy::pedantic)]
 #![allow(clippy::module_name_repetitions)]
-#![cfg_attr(test, allow(clippy::too_many_lines))]
+#![cfg_attr(test, allow(clippy::too_many_lines, clippy::unreachable))]
 
 mod announce;
 mod browse;

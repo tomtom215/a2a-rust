@@ -25,6 +25,12 @@
 //! `VER-SERVER-001`) and `CARD-EXT-002`'s wire evidence (`errors.rs`).
 
 #![cfg(all(feature = "grpc", feature = "websocket"))]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 mod auth;
 mod errors;

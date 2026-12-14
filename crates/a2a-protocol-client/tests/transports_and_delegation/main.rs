@@ -3,6 +3,13 @@
 
 //! Consolidated `transports_and_delegation` integration tests for `a2a-protocol-client`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[path = "../common/mod.rs"]
 mod common;
 

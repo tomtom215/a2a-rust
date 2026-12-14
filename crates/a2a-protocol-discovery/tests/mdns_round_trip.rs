@@ -13,6 +13,13 @@
 //! port 5353), and browsers start before announcers with event-driven waits
 //! rather than fixed query-window cutoffs that race RFC 6762 §8.1 probing.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::time::Duration;

@@ -1088,7 +1088,7 @@ fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
         let first_nonzero = len_bytes
             .iter()
             .position(|&b| b != 0)
-            .expect("len >= 0x80 has a non-zero big-endian byte");
+            .unwrap_or(len_bytes.len() - 1);
         let significant = &len_bytes[first_nonzero..];
         #[allow(clippy::cast_possible_truncation)]
         out.push(0x80 + significant.len() as u8);

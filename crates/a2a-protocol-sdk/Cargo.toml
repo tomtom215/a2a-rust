@@ -153,3 +153,6 @@ tracing-subscriber     = { workspace = true }
 tracing-opentelemetry  = { version = ">=0.34, <0.35", default-features = false }
 opentelemetry          = { version = "0.33" }
 opentelemetry_sdk      = { version = "0.33", features = ["trace", "metrics", "testing", "experimental_metrics_custom_reader"] }
+
+[lints]
+workspace = true

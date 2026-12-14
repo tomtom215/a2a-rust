@@ -46,6 +46,10 @@ where
 {
     type Output = R;
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Future::poll contract permits panicking if re-polled after returning Poll::Ready; finish and pending.call are taken once on Ready"
+    )]
     fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<R> {
         let this = self.project();
         let out = std::task::ready!(this.inner.poll(cx));

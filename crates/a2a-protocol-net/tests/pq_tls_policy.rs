@@ -7,6 +7,12 @@
 //! FIPS guard enforcement, and NSA PP-26-4956 classical-fallback telemetry.
 
 #![cfg(any(feature = "tls-rustls", feature = "tls-rustls-ring"))]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::sync::Arc;
 #[cfg(all(feature = "crypto-aws-lc-rs", feature = "tracing"))]

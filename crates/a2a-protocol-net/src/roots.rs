@@ -63,6 +63,10 @@ pub fn default_crypto_provider() -> CryptoProvider {
     }
     #[cfg(not(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")))]
     {
+        #[expect(
+            clippy::expect_used,
+            reason = "tls-rustls-custom requires the host application to install a process-default CryptoProvider; public signature is infallible"
+        )]
         CryptoProvider::get_default()
             .expect(
                 "no rustls CryptoProvider installed; call CryptoProvider::install_default() \
@@ -139,6 +143,10 @@ pub fn config_with_roots_and_policy(
 /// Only if the active [`CryptoProvider`] does not support rustls's safe default
 /// protocol versions (TLS 1.2 and 1.3).
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "HybridPreferred accepts any valid rustls default provider; public signature is infallible"
+)]
 pub fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
     config_with_roots_and_policy(store, PostQuantumTlsPolicy::HybridPreferred)
         .expect("crypto provider supports the rustls default protocol versions")

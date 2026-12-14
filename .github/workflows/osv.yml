@@ -122,6 +122,9 @@ jobs:
             --lockfile=examples/deploy-agent/Cargo.lock
             --lockfile=examples/genai-agent/Cargo.lock
             --lockfile=examples/incident-response/Cargo.lock
+            --lockfile=examples/mcp-agent/Cargo.lock
+            --lockfile=examples/mcp-bridge/Cargo.lock
+            --lockfile=examples/rig-agent/Cargo.lock
         continue-on-error: true
       - name: Check that the scan completed
         if: ${{ steps.scan.outcome == 'failure' }}

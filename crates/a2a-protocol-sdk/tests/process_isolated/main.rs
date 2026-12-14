@@ -8,6 +8,13 @@
 //! or global `tracing` subscribers) and executes inside a dedicated child
 //! process spawned with `--exact --test-threads=1`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "otel")]
 mod client_spans;
 #[cfg(feature = "grpc-tls")]

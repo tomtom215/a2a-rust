@@ -36,3 +36,6 @@ uuid           = { workspace = true }
 # `start_paused` for the slow-marker test, so it asserts on a virtual clock
 # instead of sleeping 400ms on every CI run.
 tokio = { workspace = true, features = ["test-util"] }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

@@ -4,6 +4,13 @@
 //! Consolidated soak, sustained-load, swarm-scale, and readiness-bar harnesses
 //! (all `#[ignore]`d; run explicitly with `--ignored`).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 mod readiness_bar;
 mod soak;
 #[cfg(feature = "postgres")]

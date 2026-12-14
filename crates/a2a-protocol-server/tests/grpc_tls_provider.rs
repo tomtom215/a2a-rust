@@ -10,6 +10,12 @@
 //! cannot kill `replace ensure_crypto_provider with ()` here.
 
 #![cfg(feature = "grpc-tls")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::sync::Arc;
 

@@ -48,6 +48,11 @@
 // here rather than the prose being bent to satisfy a renderer nobody uses.
 #![allow(clippy::doc_lazy_continuation)]
 
+// Referenced so Cargo's `unused_dependencies` lint recognizes these crates are
+// required by the included mdbook doctests below.
+use a2a_protocol_discovery as _;
+use a2a_protocol_sdk as _;
+
 // A chapter's sub-pages (a directory under a part, e.g.
 // `deployment/observability/`) share one module: rustdoc joins the
 // attributes with newlines and every page is a complete document, so each

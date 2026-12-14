@@ -104,3 +104,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 # The client streaming page drives `EventStream` with `StreamExt` and
 # `select_all` (audit G-12); `alloc` is what `select_all` needs.
 futures-util = { version = ">=0.3.30, <0.4", default-features = false, features = ["alloc"] }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

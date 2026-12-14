@@ -21,6 +21,12 @@
 //! not observe the client's behaviour in a process where nothing has.
 
 #![cfg(feature = "grpc-tls")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use a2a_protocol_client::error::ClientError;
 use a2a_protocol_client::transport::grpc::GrpcTransport;

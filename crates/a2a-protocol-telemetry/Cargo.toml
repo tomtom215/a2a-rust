@@ -33,7 +33,6 @@ crypto-ring = [
     "a2a-protocol-net/tls-rustls-ring",
     "rustls/ring",
     "hyper-rustls/ring",
-    "dep:ring",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve metrics at `/metrics` in the
 ## Prometheus text format, or expose `PrometheusScrape` for an application to
@@ -73,16 +72,6 @@ serde_json       = { workspace = true }
 uuid             = { workspace = true }
 zeroize          = { version = ">=1.8, <2", default-features = false, features = ["alloc"] }
 
-# RustSec advisory floors (see `scripts/check_advisory_floors.py`).
-anyhow        = { version = ">=1.0.103, <2", default-features = false }  # RUSTSEC-2026-0190
-h2            = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
-rand          = { version = ">=0.9.3, <0.10", default-features = false }  # RUSTSEC-2026-0097
-ring          = { version = ">=0.17.12, <0.18", default-features = false, optional = true }  # RUSTSEC-2025-0009 (only linked under opt-in `crypto-ring`)
-rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false }  # RUSTSEC-2026-0382
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-bumpalo = { version = ">=3.11.1, <4", default-features = false }  # RUSTSEC-2022-0078
-
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
@@ -92,3 +81,6 @@ opentelemetry_sdk = { version = "0.33", features = ["metrics", "trace", "logs", 
 rcgen             = "0.14"
 tokio             = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "test-util"] }
 tokio-rustls      = { version = ">=0.26, <0.27", default-features = false, features = ["tls12"] }
+
+[lints]
+workspace = true

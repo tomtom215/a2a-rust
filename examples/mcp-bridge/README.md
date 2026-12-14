@@ -108,8 +108,8 @@ a2a-mcp-bridge http://127.0.0.1:8080      # or set A2A_AGENT_URL
 ```
 
 The crate is not published, so build the binary from this repository:
-`cargo build --release -p a2a-mcp-bridge --bin a2a-mcp-bridge` puts it at
-`target/release/a2a-mcp-bridge`, whose absolute path is the `command` in an MCP
+`cargo build --release --manifest-path examples/mcp-bridge/Cargo.toml --bin a2a-mcp-bridge` puts it at
+`examples/mcp-bridge/target/release/a2a-mcp-bridge`, whose absolute path is the `command` in an MCP
 client's configuration; or `cargo install --path examples/mcp-bridge --bin
 a2a-mcp-bridge` puts it on your `PATH`.
 
@@ -118,8 +118,8 @@ sample A2A agent, spawns the bridge against it as a real child process, and
 acts as an MCP client:
 
 ```bash
-cargo build -p a2a-mcp-bridge                    # both binaries
-cargo run -p a2a-mcp-bridge --bin bridge-demo
+cargo build --manifest-path examples/mcp-bridge/Cargo.toml                    # both binaries
+cargo run --manifest-path examples/mcp-bridge/Cargo.toml --bin bridge-demo
 ```
 
 `bridge-demo` spawns `a2a-mcp-bridge` from its own directory, and `cargo run
@@ -196,7 +196,7 @@ interval — so poll-to-poll has one clock instead of translating between two.
 ## Tests
 
 ```bash
-cargo test -p a2a-mcp-bridge
+cargo test --manifest-path examples/mcp-bridge/Cargo.toml
 ```
 
 Fifteen, in two layers:
@@ -214,9 +214,9 @@ Fifteen, in two layers:
   arguments, and both refusals-to-start.
 
 The child-process spawn is what `bridge-demo` exercises; the transcript above
-is its output. No CI job runs the demo — the fifteen tests run under
-`cargo test --workspace`, which CI does run, and they need no network beyond
-localhost.
+is its output. No CI job runs the demo — run the tests via
+`cargo test --manifest-path examples/mcp-bridge/Cargo.toml`; they need no
+network beyond localhost.
 
 ## Failure semantics
 

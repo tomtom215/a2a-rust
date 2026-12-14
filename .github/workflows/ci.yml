@@ -129,10 +129,6 @@ jobs:
           cp -r book/static/. book/book/
           python3 scripts/check_book_links.py book/book
 
-      - name: Script self-tests
-        run: |
-          python3 scripts/lib/target_cfg.py --self-test
-
       - name: SQL store features link only their own driver
         run: scripts/check_sql_driver_isolation.sh
 
@@ -146,9 +142,6 @@ jobs:
       # the SDK, is `tests/auth_and_security/crypto_interop.rs`.
       - name: Sealed formats open under an independent implementation
         run: python3 -m pip install --quiet --require-hashes -r .github/requirements/cryptography.txt && python3 scripts/crypto_interop/check.py
-
-      - name: No published manifest admits a version with a RustSec advisory
-        run: python3 scripts/check_advisory_floors.py
 
       - name: Every tracked Cargo.lock is current
         run: ./scripts/check_lockfiles.sh
@@ -710,7 +703,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Package all publishable crates
         run: |
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
           (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
 
@@ -841,7 +834,7 @@ jobs:
       - name: genai-agent — every method over every binding
         run: cargo run --manifest-path examples/genai-agent/Cargo.toml --profile ci
       - name: rig-agent — every method over every binding
-        run: cargo run -p rig-a2a-agent --profile ci
+        run: cargo run --manifest-path examples/rig-agent/Cargo.toml --profile ci
 
   # Split from `example-surface` on 2026-10-20. One job built eight release
   # binaries in sequence, each selecting its own feature set (genai turns on

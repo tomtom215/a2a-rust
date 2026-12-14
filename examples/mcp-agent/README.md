@@ -73,9 +73,9 @@ llama-server -m Qwen3-1.7B-Q4_K_M.gguf --port 11434 --alias qwen3:1.7b --jinja &
 export OPENAI_API_KEY=local                     # any non-empty value
 export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
 
-cargo build -p mcp-a2a-agent                    # both binaries; see below
-cargo run -p mcp-a2a-agent --bin mcp-a2a-agent                                # self-driving demo
-A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p mcp-a2a-agent --bin mcp-a2a-agent   # serve
+cargo build --manifest-path examples/mcp-agent/Cargo.toml                    # both binaries; see below
+cargo run --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-a2a-agent                                # self-driving demo
+A2A_BIND_ADDR=127.0.0.1:8080 cargo run --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-a2a-agent   # serve
 ```
 
 In serve mode, `A2A_PUBLIC_URL` sets the URL its card advertises (unset: the bound address,
@@ -100,7 +100,7 @@ printf '%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | cargo run -q -p mcp-a2a-agent --bin mcp-tool-server
+  | cargo run -q --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-tool-server
 ```
 
 ## A verified run
@@ -171,7 +171,7 @@ substitution this repository keeps removing.
 ## Tests
 
 ```bash
-cargo test -p mcp-a2a-agent
+cargo test --manifest-path examples/mcp-agent/Cargo.toml
 ```
 
 Seventeen tests, in three groups, and they cover different things:
@@ -190,9 +190,9 @@ Seventeen tests, in three groups, and they cover different things:
   a stray `println!` there would desynchronize every frame, and no in-process
   test would notice.
 
-No separate CI job gates the live-model demo; the seventeen tests run under
-`cargo test --workspace`, which CI does run, and they need neither a model nor
-a network.
+No separate CI job gates the live-model demo; the seventeen tests run via
+`cargo test --manifest-path examples/mcp-agent/Cargo.toml`, and they need
+neither a model nor a network.
 
 ## Failure semantics
 

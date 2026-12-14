@@ -60,3 +60,6 @@ hyper-util = { workspace = true, features = ["server", "server-auto"] }
 http-body-util = { workspace = true }
 bytes      = "1"
 uuid       = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

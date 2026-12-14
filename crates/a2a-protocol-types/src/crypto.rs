@@ -7,6 +7,12 @@
 
 #[cfg(feature = "crypto-aws-lc-rs")]
 pub use aws_lc_rs::{digest, error, rand, signature};
+// When both backends are enabled simultaneously (for example under
+// `--all-features`), `aws-lc-rs` takes precedence; keep `ring` referenced so
+// Cargo's `unused_dependencies` lint does not flag the opt-in `crypto-ring`
+// dependency.
+#[cfg(all(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+use ring as _;
 #[cfg(all(not(feature = "crypto-aws-lc-rs"), feature = "crypto-ring"))]
 pub use ring::{digest, error, rand, signature};
 

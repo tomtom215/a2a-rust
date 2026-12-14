@@ -99,3 +99,6 @@ harness = false
 [[bench]]
 name    = "send_latency_breakdown"
 harness = false
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

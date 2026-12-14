@@ -27,3 +27,6 @@ http-body-util = { workspace = true }
 bytes          = "1"
 serde_json     = { workspace = true }
 uuid           = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

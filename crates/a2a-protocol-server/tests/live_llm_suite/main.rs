@@ -5,6 +5,12 @@
 //! require `A2A_LIVE_MODEL_URL`).
 
 #![cfg(feature = "tool-loop")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 #[cfg(all(feature = "sqlite", feature = "audit", feature = "encryption"))]
 #[path = "../support/live_model.rs"]

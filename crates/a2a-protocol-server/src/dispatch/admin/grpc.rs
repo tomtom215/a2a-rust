@@ -90,10 +90,7 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for AdminGrpcSer
 
             // Fail-closed authentication BEFORE protobuf frame read/decode.
             if let Err(err) = control.authenticate_call(&mut call, &ctx).await {
-                let err = call
-                    .finish::<()>(Err(err))
-                    .await
-                    .expect_err("finish preserves Err");
+                let Err(err) = call.finish::<std::convert::Infallible>(Err(err)).await;
                 return Ok(server_error_to_status(&err).into_http());
             }
 
@@ -131,10 +128,7 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for AdminGrpcSer
                     Err(after_err) => Ok(server_error_to_status(&after_err).into_http()),
                 },
                 Some(Err(err)) => {
-                    let withheld = call
-                        .finish::<()>(Err(err))
-                        .await
-                        .expect_err("finish preserves Err");
+                    let Err(withheld) = call.finish::<std::convert::Infallible>(Err(err)).await;
                     Ok(server_error_to_status(&withheld).into_http())
                 }
                 None => {

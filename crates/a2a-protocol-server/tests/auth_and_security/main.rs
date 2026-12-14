@@ -3,6 +3,13 @@
 
 //! Consolidated `auth_and_security` integration tests for `a2a-protocol-server`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "sqlite")]
 #[path = "../support/aes_gcm.rs"]
 mod aes_gcm;

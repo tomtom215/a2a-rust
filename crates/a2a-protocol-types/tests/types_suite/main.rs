@@ -3,6 +3,13 @@
 
 //! Core wire-format, serde, state-machine, schema, and property integration tests.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 mod corpus_json;
 mod interop_a2a_go_security;
 mod oneof_unknown_fields;

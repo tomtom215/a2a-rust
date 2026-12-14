@@ -21,3 +21,6 @@ tokio            = { workspace = true, features = ["rt-multi-thread", "macros", 
 [dev-dependencies]
 a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["otlp"] }
 tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

@@ -154,7 +154,7 @@ pub struct PartialErasureReport {
 impl PartialErasureReport {
     /// Extracts a [`PartialErasureReport`] embedded in an [`A2aError`]
     /// returned by [`CallerDataController::erase_caller`] or
-    /// [`CallerDataController::erase_caller_with_audit_shred`].
+    /// `CallerDataController::erase_caller_with_audit_shred` (feature `audit`).
     #[must_use]
     pub fn from_error(err: &A2aError) -> Option<Self> {
         let value = err.data.as_ref()?.get(PARTIAL_ERASURE_DATA_KEY)?;
@@ -163,7 +163,8 @@ impl PartialErasureReport {
 }
 
 /// Detailed failure returned by [`CallerDataController::erase_caller_detailed`]
-/// and [`CallerDataController::erase_caller_with_audit_shred_detailed`].
+/// and `CallerDataController::erase_caller_with_audit_shred_detailed` (feature
+/// `audit`).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CallerErasureError {
@@ -993,8 +994,8 @@ impl CallerDataController {
     /// (with `params_blob` and `budget_blob` decrypted when a
     /// [`JournalCipher`] is attached), full decoded/decrypted step-journal
     /// checkpoint bodies (feature `tool-loop`), leases and lease groups, turn
-    /// claims and steering messages, and (when [`with_audit_export`](Self::with_audit_export)
-    /// is enabled) caller-attributable audit records.
+    /// claims and steering messages, and (when `with_audit_export` under
+    /// feature `audit` is enabled) caller-attributable audit records.
     ///
     /// # Errors
     ///

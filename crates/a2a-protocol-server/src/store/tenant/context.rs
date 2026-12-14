@@ -78,6 +78,10 @@ impl TenantContext {
 
     /// Invokes `f` with the current partition key without allocating when no
     /// caller partition is active.
+    #[expect(
+        clippy::expect_used,
+        reason = "tokio TaskLocal::try_with invokes its closure at most once, and the fallback runs only when try_with returned Err without invoking it"
+    )]
     pub(crate) fn with_partition<R>(f: impl FnOnce(&str) -> R) -> R {
         if let Some(caller) = Self::caller() {
             let tenant = Self::current();

@@ -52,3 +52,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dev-dependencies]
 base64 = "0.23"
 ring   = "0.17.12"
+
+[lints]
+workspace = true

@@ -121,10 +121,7 @@ impl AdminControlPlane {
         let mut call = self.begin_call(&ctx);
 
         if let Err(err) = self.authenticate_call(&mut call, &ctx).await {
-            let err = call
-                .finish::<()>(Err(err))
-                .await
-                .expect_err("finish preserves Err");
+            let Err(err) = call.finish::<Infallible>(Err(err)).await;
             return server_error_to_response(&err);
         }
 

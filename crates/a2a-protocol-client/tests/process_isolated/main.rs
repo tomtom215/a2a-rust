@@ -9,6 +9,13 @@
 //! therefore executes its body inside a dedicated child process spawned with
 //! `--exact --test-threads=1`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "tls-rustls")]
 #[path = "../support_tls/mod.rs"]
 mod support_tls;

@@ -147,7 +147,7 @@ Each crate's `lib.rs` must include:
 ```rust
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
-#![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+#![warn(clippy::all, clippy::pedantic)]
 #![allow(clippy::module_name_repetitions)]
 ```
 
@@ -158,20 +158,15 @@ this attribute — which would have to appear in a PR diff and be reviewed.
 ### No `unwrap()` in library code
 
 Use `?`, `map_err`, `ok_or_else`, or explicit `match`. `expect()` is also
-forbidden unless the message explains an invariant that is *impossible* to
-violate at runtime (documented with `// SAFETY:` style comment).
+forbidden unless the invariant is provably infallible at runtime (justified
+with an `#[expect(clippy::expect_used, reason = "...")]` attribute).
 
-**Enforced as a ratchet, not as a lint.** Every published crate sets
-`#![deny(missing_docs)]`, `#![forbid(unsafe_code)]` and
-`#![warn(clippy::all, pedantic, nursery)]`, but **not**
-`clippy::unwrap_used` / `clippy::expect_used`. What holds the line instead is
-`scripts/check_panic_paths.py`, which runs in `ci.yml` and fails when the set
-changes in either direction:
-
-```sh
-scripts/check_panic_paths.py            # check
-scripts/check_panic_paths.py --update   # after a reviewed change
-```
+**Enforced natively via `[workspace.lints.clippy]`.** Root `Cargo.toml` denies
+`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`,
+`clippy::unreachable`, `clippy::todo`, and `clippy::unimplemented`, and every
+library crate inherits those lints via `[lints] workspace = true`. Test code is
+exempted via `clippy.toml` (`allow-unwrap-in-tests`, `allow-expect-in-tests`,
+`allow-panic-in-tests`) and `#![cfg_attr(test, allow(..., clippy::unreachable))]`.
 
 **Do not type the number here — run the script.** Every hand-written count this
 section has carried has been wrong, in the same direction, for the same reason.

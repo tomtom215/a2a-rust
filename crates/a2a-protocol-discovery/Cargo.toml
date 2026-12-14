@@ -41,3 +41,6 @@ tokio               = { workspace = true, features = ["rt-multi-thread"] }
 default = ["tls-rustls"]
 ## Fetch cards over `https://` (an agent that announces `scheme=https`).
 tls-rustls = ["a2a-protocol-client/tls-rustls"]
+
+[lints]
+workspace = true

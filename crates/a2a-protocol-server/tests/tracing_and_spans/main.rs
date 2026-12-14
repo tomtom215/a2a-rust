@@ -9,6 +9,12 @@
 //! concurrent threads never poison `tracing`'s callsite interest cache.
 
 #![cfg(feature = "tracing")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 mod auth_secret_redaction;
 #[cfg(all(feature = "tls-rustls", feature = "otel"))]

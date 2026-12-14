@@ -4,6 +4,12 @@
 //! Agent card signing, RFC 8785 canonicalization, JKU, and post-quantum signing tests.
 
 #![cfg(any(feature = "signing", feature = "signing-ring"))]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 mod card_signature_as_received;
 mod post_quantum_signing;

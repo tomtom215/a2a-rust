@@ -172,15 +172,13 @@ these crates raises its minimum to the fixed version. Updating an a2a crate
 alone does neither when the old version still satisfies the requirement —
 an adopter found exactly that with rustls and RUSTSEC-2026-0285 on 0.12.1.
 
-From 0.14.0 on, no requirement in a published manifest admits a
-version with a RustSec advisory: `scripts/check_advisory_floors.py`, a CI gate, tests every
-published version each normal and build dependency admits against the RustSec
-database. So upgrading these crates moves you off every advisory, known
-when the release was cut, in the crates they depend on directly. It says
-nothing about those crates' own dependencies, which their requirements
-govern; for those, and for advisories published since, update the
-dependency yourself (`cargo update -p rustls`) and run `cargo audit` or
-`cargo deny check advisories` against your own lockfile.
+This repository gates its own lockfiles against the RustSec and OSV databases
+via `cargo deny check advisories` (`deny.toml`) and OSV-Scanner
+(`.github/workflows/osv.yml`), and keeps direct dependency floors current at
+release time. For transitive dependencies and advisories published after a
+release, update the dependency in your own lockfile (for example
+`cargo update -p rustls`) and run `cargo audit` or `cargo deny check advisories`
+against your own lockfile.
 
 ## Disclosure Timeline
 

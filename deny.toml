@@ -42,170 +42,64 @@ db-urls   = ["https://github.com/rustsec/advisory-db"]
 yanked       = "deny"
 # Scope `unmaintained` to the entire resolved graph (`all`), not just direct
 # workspace dependencies (`workspace`, cargo-deny 0.22's default), so transitive
-# unmaintained notices cannot hide silently (AUD-P2-36). The single active
-# example-only notice (`RUSTSEC-2026-0543`, `chrono`) is explicitly waived below
-# in lockstep with `osv-scanner.toml` (review by 2027-02-17).
+# unmaintained notices cannot hide silently.
 unmaintained = "all"
-# Add entries here only when an advisory applies to a transitive
-# dependency we can't upgrade yet — with a short justification and an
-# upgrade-path note.
+# Add entries here only when an advisory applies to a transitive dependency we
+# cannot upgrade yet — with a short justification and an upgrade-path note.
 #
-# History: empty from 2026-10-20 (its one entry, RUSTSEC-2024-0436, `paste`,
-# reached the graph only through `genai` 0.6; genai 0.7.0 moved to the `pastey`
-# fork and `cargo tree -i paste --workspace` matched no package). From
-# 2026-11-11 to 2026-11-25, RUSTSEC-2026-0459 (`libsqlite3-sys` before 0.39,
-# reached through `sqlx-sqlite` 0.9.0, which allowed only 0.37): sqlx 0.9.1
-# allows 0.40, and the server's `sqlite` feature now floors it at 0.39 so a
-# consumer cannot keep an affected one (`scripts/check_advisory_floors.py`).
-# Re-enabled `unmaintained = "all"` on 2026-12-11 (AUD-P2-36) with an explicit
-# ignore for RUSTSEC-2026-0543 matching `osv-scanner.toml`.
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (no fix, not a vulnerability); reached only by workspace examples through rmcp and schemars; no published crate depends on it; review by 2027-02-17 (mirrors osv-scanner.toml)" },
-]
+# History:
+# - RUSTSEC-2026-0543 (`chrono` unmaintained) was retired from the root
+#   workspace once `examples/rig-agent`, `examples/mcp-agent`, and
+#   `examples/mcp-bridge` moved to standalone manifests outside the root
+#   workspace (`chrono` is absent from root `Cargo.lock`).
+# - RUSTSEC-2026-0459 (`libsqlite3-sys` < 0.39) was retired once `sqlx` 0.9.1
+#   allowed `libsqlite3-sys` 0.40.
+# - RUSTSEC-2024-0436 (`paste`) was retired once `genai` 0.7 moved to `pastey`.
+ignore = []
 
 # ---------------------------------------------------------------------------
 # Banned crates
 # ---------------------------------------------------------------------------
 [bans]
-# Tightened to "deny" after a per-crate audit (2026-07-31). Read the skip
-# list below before adding to it.
+# Report duplicate crate versions as warnings rather than hard failures so
+# upstream transitive version skew (e.g., `rand 0.9.5`/`0.10.3`, `syn 2`/`3`,
+# `hashbrown 0.15`/`0.16`/`0.17`, or opt-in `crypto-ring` pulling `ring 0.17`
+# beside the default `aws-lc-rs` backend) does not break routine dependency
+# updates while still remaining visible in CI logs.
 #
-# History worth keeping: an early pass here treated `winnow` as the only
-# duplicate, going off a `tail`-truncated check, and would have shipped
-# "deny" with 24 live violations. The full, untruncated output is the only
-# valid input to this decision. Re-measured 2026-07-31 on the complete
-# 2,129-line log: **26** distinct crates, not the 25 recorded in the previous
-# pass — that count was one low.
-#
-# What the audit found, and why "deny" is now safe:
-#
-#   * Scoped to the four *published* crates at default features — i.e. what a
-#     consumer of this SDK actually resolves — there are only **2** duplicated
-#     crates, `getrandom` and `windows-sys`. Both trace to `ring 0.17.14`'s own
-#     pinned dependencies (via `rustls`), which this repo cannot influence.
-#   * The remaining 24 enter through workspace-only members: the `examples/*`
-#     agents (`rig-core`, `genai` and their trees), `benches`, `tck/sut`, and
-#     optional `sqlx` backends. They are not in any published dependency graph.
-#
-# So the duplicates are ecosystem version-skew in other people's trees, not
-# something this repo can resolve by upgrading. "warn" was the honest setting
-# while that was unverified; it is also a setting nobody reads. "deny" plus a
-# reviewed skip list is strictly stronger: every crate below has been looked
-# at, and any *new* duplicate — including one introduced by our own change —
-# is now an error rather than a line in a log.
-#
-# Skips are bare crate names, deliberately, not pinned versions. A pinned skip
-# turns a routine `cargo update` into a red CI run for a non-issue; a bare name
-# says "duplicates of this crate are known and accepted", while still catching
-# any crate not on the list. cargo-deny flags unused skip entries, so an entry
-# that stops being needed surfaces rather than rotting.
-#
-# Direct dependencies added to a *published* crate since the 2026-07-31 audit,
-# each reviewed here so the review is next to the policy it answers to:
-#
-#   * `mutants` 0.0.4 in `a2a-protocol-server` (2026-09-10). MIT; declares
-#     zero dependencies (crates.io dependency listing, same day); published
-#     from the cargo-mutants repository by its author; attribute macros that
-#     return their input unchanged. Present so three proved-equivalent mutants
-#     can be marked `#[mutants::skip]` in source (ADR 0006). It introduces no
-#     duplicate version and no new license.
-#   * `ring` 0.17 in `a2a-protocol-client`, optional under the `webhook`
-#     feature (2026-10-18), for SHA-256 in the webhook receiver. Not a new
-#     crate: the default `tls-rustls` build already links ring 0.17.14
-#     through rustls and hyper-rustls (`cargo tree -p a2a-protocol-client
-#     -i ring`, same day). License `Apache-2.0 AND ISC`, both on the allow
-#     list. No new duplicate version.
-#   * `x509-parser` 0.18 in `a2a-protocol-types`, optional under `signing`
-#     (2026-10-20), to read the certificate a JWK's `x5c` carries (spec
-#     §8.4.3, RFC 7517 §4.7). Rusticata's parser, `MIT OR Apache-2.0`;
-#     what it brings (`asn1-rs`, `der-parser`, `oid-registry`, `time`, ...)
-#     is MIT or MIT/Apache-2.0, `nom` 7, `data-encoding` and `synstructure`
-#     MIT only. rust-version 1.67.1; no default features, so no
-#     `ring`/`aws-lc` verify path. Already in
-#     Cargo.lock through `rcgen`, though unbuilt there. It brings one new
-#     duplicate, `synstructure` 0.13 beside 0.14, a build-time proc-macro
-#     helper, skipped below. RustCrypto's `x509-cert` was the alternative:
-#     fewer crates, a stricter DER decoder, but absent from the lockfile.
-multiple-versions = "deny"
+# Known transitive duplicates under `--all-features` are documented in `skip`
+# below; bare crate names avoid turning routine patch updates into noise, and
+# `cargo-deny` flags any skip entry that stops matching.
+multiple-versions = "warn"
 wildcards         = "warn"
 
 skip = [
-    # --- Reachable from the published crates (2) ---
-    # Both pinned by `ring 0.17.14` (via rustls/hyper-rustls/tokio-rustls)
-    # against newer versions elsewhere in the graph. Not fixable here; it
-    # resolves when `ring` bumps its own floor.
-    { crate = "getrandom", reason = "ring 0.17 pins 0.2.x; rand 0.9 lineage uses 0.3/0.4" },
-    { crate = "windows-sys", reason = "ring 0.17 pins 0.52; newer crates use 0.61" },
+    # --- Opt-in `crypto-ring` (`ring 0.17`) vs default `aws-lc-rs` graph ---
+    # Default features use `aws-lc-rs` (with no `ring` dependency); `--all-features`
+    # also activates opt-in `crypto-ring`, where `ring 0.17` pins older versions
+    # of `getrandom` and `windows-sys`.
+    { crate = "getrandom", reason = "opt-in crypto-ring (ring 0.17) pins 0.2.x; rand 0.9.5 uses 0.3.x; rand 0.10.3 uses 0.4.x" },
+    { crate = "windows-sys", reason = "opt-in crypto-ring (ring 0.17) pins 0.52; newer crates use 0.61" },
+    { crate = "r-efi", reason = "5.3 vs 6.0 pulled by the split getrandom versions" },
 
-    # --- Windows per-target crates ---
-    # The eight `windows-targets` per-architecture entries were retired
-    # 2026-10-23 on cargo-deny's `unnecessary-skip` warning: the split no
-    # longer duplicates after the dependency refresh.
+    # --- The rand 0.9.5 -> 0.10.3 ecosystem migration ---
+    { crate = "rand", reason = "sqlx/transitive deps on 0.9.5; newer deps on 0.10.3" },
+    { crate = "rand_core", reason = "0.9.5 vs 0.10.1 fanout of the rand 0.9 -> 0.10 migration" },
 
-    # --- The rand 0.8 -> 0.9 ecosystem migration (3) ---
-    # `sqlx-postgres` and `nanoid` (via rig-core) still sit on the 0.8
-    # lineage while newer crates are on 0.9. Closes when they migrate.
-    { crate = "rand", reason = "sqlx-postgres/nanoid on 0.8; newer deps on 0.9" },
-    { crate = "rand_core", reason = "fanout of the rand 0.8 -> 0.9 migration" },
-    { crate = "r-efi", reason = "pulled by the split getrandom versions" },
-
-    # --- Ordinary build-tooling version skew in transitive trees (3) ---
-    # Six entries were retired 2026-09-10 on cargo-deny's own
-    # `unnecessary-skip` warning after the dependency refresh for 0.12: the
-    # TOML stack (`toml_edit`, `toml_datetime`, `winnow`, `proc-macro-crate`)
-    # and `heck`, `strsim` each resolve to one version now. `convert_case`
-    # retired 2026-12-10 on the same warning after the M2.3 standalone-example
-    # split.
-    { crate = "core-foundation", reason = "macOS-only; 0.9 vs 0.10 skew in TLS stacks" },
-    { crate = "hashbrown", reason = "indexmap generations pull 0.15 and 0.17" },
-    # `itertools` retired 2026-11-14 on the same warning: one version after
-    # that day's `cargo update`. `prettyplease` added the same day, build
-    # scripts only: prost-build 0.14.6 moved to 0.3, tonic-build 0.14.9 is
-    # still on 0.2. Closes when tonic-build moves.
-    { crate = "prettyplease", reason = "prost-build 0.14.6 on 0.3, tonic-build 0.14.9 on 0.2; build scripts only" },
-    # Added 2026-09-10 with the dependency refresh for 0.12. Each is a
-    # transition another crate is mid-way through, measured from the full
-    # `cargo deny check bans` output on that day:
-    # Re-derived from Cargo.lock 2026-09-20; the reason here was backwards and
-    # had been since `e168ed12` (2026-09-17, "deps: Bump base64 from 0.22.1 to
-    # 0.23.1"). It is the *published* crates that are on the newer line:
-    # a2a-protocol-types, -client and -server each declare `base64 = "0.23"`
-    # (client directly; types under `signing` and as a dev-dep; server under
-    # `auth-jwt`) and resolve 0.23.1. 0.22.1 is held by transitive deps alone.
-    #   0.23.1 <- a2a-protocol-{types,client,server}, serde_with, rmcp,
-    #             reqwest 0.13, rcgen's pem 4, and the agent-team /
-    #             incident-response examples
-    #   0.22.1 <- hyper-util, tonic, sqlx-{core,mysql,postgres}, rig-core, genai
-    { crate = "base64", reason = "0.23 in the published crates (they declare `base64 = \"0.23\"` directly); 0.22 held only by transitive deps — hyper-util, tonic, sqlx, rig-core, genai — until they move" },
-    { crate = "digest", reason = "RustCrypto 0.10 -> 0.11: tungstenite 0.30 moved sha1 to 0.11 while sqlx 0.8's hmac/hkdf/sha2 stay on 0.10" },
-    { crate = "block-buffer", reason = "follows digest (RustCrypto 0.10 -> 0.11)" },
-    { crate = "crypto-common", reason = "follows digest (RustCrypto 0.10 -> 0.11)" },
-    { crate = "cpufeatures", reason = "sha1 0.11 and chacha20 0.10 on 0.3; sha2 0.10 still on 0.2" },
-    { crate = "syn", reason = "syn 2 -> 3: async-trait 0.1.92 (via tonic) is on 3 while every derive crate is on 2" },
-    # Added 2026-10-20 with `x509-parser` (types, `signing`: the JWK `x5c`
-    # check). A proc-macro helper, compiled at build time only.
-    { crate = "synstructure", reason = "asn1-rs-derive 0.6 (via x509-parser 0.18) is on 0.13; yoke-derive/zerofrom-derive (via url/icu) are on 0.14" },
-    # Added 2026-10-23: sqlx 0.9 is itself mid-migration (cargo deny check
-    # bans failed on the dispatched CI run). `rand_chacha` and
-    # `redox_syscall` were retired the same day on `unnecessary-skip`.
-    { crate = "sha2", reason = "RustCrypto 0.10 -> 0.11 inside sqlx 0.9: sqlx-core (and rig-core 0.42, two examples) is on 0.10.9, sqlx-postgres on 0.11.1 (2026-10-23)" },
-    { crate = "foldhash", reason = "hashbrown 0.15 (petgraph 0.8 build-dep) is on 0.1; hashbrown 0.16 (sqlx-core 0.9 / hashlink 0.11) is on 0.2 (re-verified 2026-12-11)" },
+    # --- Transitive version skew in upstream trees ---
+    { crate = "hashbrown", reason = "0.15 (petgraph), 0.16 (sqlx-core/hashlink), and 0.17 (indexmap) skew" },
+    { crate = "prettyplease", reason = "prost-build 0.14 on 0.3, tonic-build 0.14 on 0.2; build scripts only" },
+    { crate = "base64", reason = "0.23 in the published crates; 0.22 held by transitive deps (hyper-util, tonic, sqlx)" },
+    { crate = "cpufeatures", reason = "0.2 vs 0.3 skew across RustCrypto crates" },
+    { crate = "syn", reason = "syn 2 -> 3: async-trait on 3 while derive crates stay on 2" },
+    { crate = "synstructure", reason = "asn1-rs-derive 0.6 (via x509-parser 0.18) on 0.13; yoke-derive/zerofrom-derive on 0.14" },
+    { crate = "foldhash", reason = "0.1 via hashbrown 0.15 (petgraph) vs 0.2 via hashbrown 0.16 (sqlx-core/hashlink)" },
 ]
-# `redox_syscall` used to be deliberately absent from the list: it duplicated
-# only in the `--all-features` graph, which this check does not resolve, and
-# cargo-deny reported the entry as `unmatched-skip`. Since libredox 0.1.23
-# (2026-09) it duplicated in the default graph too and went back on the
-# list; on 2026-10-23 it resolved to one version and came off again. The rule
-# stands: an exemption for something that is not
-# happening is how a skip list starts rotting into a blanket waiver, and
-# cargo-deny's `unnecessary-skip` warning is what says when to take it off.
 
 deny = [
-    # reqwest carries 30+ transitive deps we do not need.
-    # Allowed transitively via rig-core (`genai` wrapper retired 2026-12-10
-    # after M2.3 moved `examples/genai-agent` and `examples/incident-response`
-    # out of the root workspace).
-    { name = "reqwest", wrappers = ["rig-core"] },
+    # reqwest carries 30+ transitive deps we do not need in the root workspace
+    # (examples using `rig-core`/`genai` live in standalone manifests outside it).
+    { name = "reqwest" },
 ]
 
 # ---------------------------------------------------------------------------

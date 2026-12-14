@@ -74,8 +74,8 @@ one.
 
 ```bash
 export OPENAI_API_KEY=sk-...
-RIG_MODEL=gpt-4o-mini cargo run -p rig-a2a-agent   # RIG_MODEL defaults to qwen3:1.7b
-RIG_MODEL=gpt-4o cargo run -p rig-a2a-agent
+RIG_MODEL=gpt-4o-mini cargo run --manifest-path examples/rig-agent/Cargo.toml   # RIG_MODEL defaults to qwen3:1.7b
+RIG_MODEL=gpt-4o cargo run --manifest-path examples/rig-agent/Cargo.toml
 ```
 
 ## Running fully local — no API key
@@ -154,7 +154,7 @@ curl -L -o model.gguf \
 # 3. Point the rig agent at it
 export OPENAI_API_KEY=local              # any non-empty value
 export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
-RIG_MODEL=qwen3:1.7b A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p rig-a2a-agent
+RIG_MODEL=qwen3:1.7b A2A_BIND_ADDR=127.0.0.1:8080 cargo run --manifest-path examples/rig-agent/Cargo.toml
 ```
 
 In a container, bind every address and say where callers reach it:

@@ -2312,12 +2312,11 @@ fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
         out.push(len as u8);
     } else {
         let len_bytes = len.to_be_bytes();
-        // `len >= 0x80` guarantees at least one non-zero big-endian byte, so
-        // `position` is always `Some` here — no fallback index is reachable.
+        // `len >= 0x80` guarantees at least one non-zero big-endian byte.
         let first_nonzero = len_bytes
             .iter()
             .position(|&b| b != 0)
-            .expect("len >= 0x80 has a non-zero big-endian byte");
+            .unwrap_or(len_bytes.len() - 1);
         let significant = &len_bytes[first_nonzero..];
         // Long-form initial octet is `0x80 + <number of length octets>` per
         // X.690 §8.1.3.5. `significant.len()` is at most the width of `usize`

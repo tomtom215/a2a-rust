@@ -103,6 +103,10 @@ impl CurrentTrace {
     /// is `bytes[..8]`, therefore contain that byte. This is a property of
     /// RFC 9562 §5.4, not a probability argument.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "RFC 9562 §5.4 v4 UUID byte 6 is always 0x40..=0x4f, so trace_id and span_id are structurally non-zero"
+    )]
     pub fn start_root() -> TraceContext {
         let trace_id = *uuid::Uuid::new_v4().as_bytes();
         let mut span_id = [0_u8; 8];

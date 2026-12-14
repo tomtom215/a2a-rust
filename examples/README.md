@@ -4,9 +4,10 @@
 # Examples
 
 End-to-end examples for the [a2a-rust](https://github.com/tomtom215/a2a-rust)
-SDK. Most are `publish = false` crates in the root workspace; three standalone
-examples (`deploy-agent`, `genai-agent`, `incident-response`) carry their own
-manifests outside the root workspace and take `--manifest-path`. All depend on
+SDK. Most are `publish = false` crates in the root workspace; six standalone
+examples (`deploy-agent`, `genai-agent`, `incident-response`, `rig-agent`,
+`mcp-agent`, `mcp-bridge`) carry their own manifests outside the root workspace
+and take `--manifest-path`. All depend on
 the SDK by path, so run them from the repository root. [`harness/`](harness/)
 is not an example: it is the shared library that computes the coverage matrix.
 
@@ -36,11 +37,11 @@ command. "Exits" means a default run checks itself and exits with a status;
 | [agent-team](agent-team/) | A team of agents over JSON-RPC, REST and gRPC, plus one serving all four bindings: 100 end-to-end tests, with a feature table computed from the results; the SDK's dogfood suite | `cargo run -p agent-team` | Nothing | Exits |
 | [resilient-agent](resilient-agent/) | Durability across a handler restart (SQLite stores reopened by a fresh handler, including a task cut off mid-stream); failure injection with the numbers the SDK reports; two replicas over in-memory and shared PostgreSQL stores (cross-replica event replay via the shared event log and shared rate limiting; PostgreSQL also supports cross-replica steering via `PostgresTurnClaims`). States the exact boundaries: no automatic executor retry or mid-turn resume, and in-handler push delivery does not re-queue failures unless a durable `PushOutbox` (`SqlitePushOutbox` / `PostgresPushOutbox`) is configured | `cargo run -p resilient-agent` | PostgreSQL, optionally | Exits |
 | [genai-agent](genai-agent/) | An LLM-backed agent through [genai](https://crates.io/crates/genai); all four bindings and the surface matrix | `cargo run --manifest-path examples/genai-agent/Cargo.toml` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
-| [rig-agent](rig-agent/) | A rig-core agent with tool calling: a bounded tool loop over a two-tool catalogue, showing where tool calling sits relative to A2A. Passes the in-repo TCK (21 of 21 graded, 1 not applicable; gated by `tck.yml`) | `cargo run -p rig-a2a-agent` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
+| [rig-agent](rig-agent/) | A rig-core agent with tool calling: a bounded tool loop over a two-tool catalogue, showing where tool calling sits relative to A2A. Passes the in-repo TCK (21 of 21 graded, 1 not applicable; gated by `tck.yml`) | `cargo run --manifest-path examples/rig-agent/Cargo.toml` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
 | [tool-loop-agent](tool-loop-agent/) | Tool calling from the SDK alone: `ToolLoopExecutor` over `OpenAiChatModel` (feature `tool-loop`, ADR 0022), two service-inventory tools, asked one question through the A2A client; prints the answer and the `tool-trace` artifact | `cargo run -p tool-loop-agent -- "a question"` | A model (`TOOL_LOOP_BASE_URL`) | Exits |
 | [live-model](live-model/) | The SDK end to end against a real model: the tool loop streamed and signature-verified on all four bindings, provenance refusal, idempotency, budget exhaustion, delegation under a budget, halt and an approval quorum of two, each reported pass, fail or not exercised. The README records runs with Qwen3-1.7B and Qwen3.5-2B on llama-server | `cargo run --release -p live-model` | A model (`LIVE_BASE_URL`) | Exits |
-| [mcp-agent](mcp-agent/) | Tools over MCP: spawns an MCP server, discovers its tools with `tools/list`, and derives its card's skills from the answer. Ships the server too | `cargo build -p mcp-a2a-agent && cargo run -p mcp-a2a-agent --bin mcp-a2a-agent` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
-| [mcp-bridge](mcp-bridge/) | The reverse: an A2A agent callable as an MCP tool. One MCP tool per skill, A2A tasks mapped onto MCP tasks; progress, cancellation and `isError` all cross | `cargo build -p a2a-mcp-bridge && cargo run -p a2a-mcp-bridge --bin bridge-demo` | Nothing | Exits |
+| [mcp-agent](mcp-agent/) | Tools over MCP: spawns an MCP server, discovers its tools with `tools/list`, and derives its card's skills from the answer. Ships the server too | `cargo build --manifest-path examples/mcp-agent/Cargo.toml && cargo run --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-a2a-agent` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
+| [mcp-bridge](mcp-bridge/) | The reverse: an A2A agent callable as an MCP tool. One MCP tool per skill, A2A tasks mapped onto MCP tasks; progress, cancellation and `isError` all cross | `cargo build --manifest-path examples/mcp-bridge/Cargo.toml && cargo run --manifest-path examples/mcp-bridge/Cargo.toml --bin bridge-demo` | Nothing | Exits |
 | [langfuse-agent](langfuse-agent/) | Two agents in one Langfuse trace, exported by the SDK's own `Telemetry` with no tracing code in either agent | `cargo run -p langfuse-agent -- "a question"` | A self-hosted Langfuse | Exits |
 | [multi-lang-team](multi-lang-team/) | A Rust coordinator delegating to Python, JavaScript, Go, Java and Rust workers; all four bindings and the surface matrix | `cargo run -p multi-lang-team` | The worker agents, optionally | Exits; `A2A_BIND_ADDR` serves |
 | [swarm](swarm/) | A coordinator, supervisors and workers, every hop a real A2A call: fan-out throughput, retry by `FailureClass`, and cancellation, with a control arm showing that A2A cascades no cancellation on its own | `cargo run --release -p swarm` | A model, optionally | Exits |
@@ -125,9 +126,11 @@ a matrix cell never ran, and in `incident-response` `3` a hardening check
 failed and `4` a capability went unexercised. `ci.yml`'s `example-surface`
 job runs five of the six, each leg proven able to fail by injection, and
 `resilient-agent` and `swarm` beside them; its `dogfood` job runs
-`agent-team`. `hello-agent`, `mcp-agent`, `mcp-bridge` and `langfuse-agent`
-are covered by their tests under `cargo test --workspace`, and standalone
-`deploy-agent` by `cargo test --manifest-path examples/deploy-agent/Cargo.toml`.
+`agent-team`. `hello-agent` and `langfuse-agent` are covered by their tests
+under `cargo test --workspace`; standalone `deploy-agent` is tested via
+`cargo test --manifest-path examples/deploy-agent/Cargo.toml`, and standalone
+`mcp-agent` and `mcp-bridge` carry their own test suites under
+`cargo test --manifest-path examples/<name>/Cargo.toml`.
 
 ### Beyond the protocol
 
@@ -152,7 +155,7 @@ CI does not have, and say so rather than letting a full matrix imply
 otherwise. `genai-agent` and `rig-agent` print `LLM leg: NOT EXERCISED` and
 label every fallback answer; `multi-lang-team` prints each worker it cannot
 reach as `not reachable`; `swarm` reports its model scenario as skipped. CI
-runs `mcp-agent`'s and `langfuse-agent`'s tests but never a model or a
+runs `langfuse-agent`'s tests but never a model or a
 Langfuse instance. The protocol surface is measured either way; the
 integration is not.
 

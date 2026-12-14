@@ -6,6 +6,12 @@
 //! instead of being silently overridden by the crate's built-in provider.
 
 #![cfg(any(feature = "tls-rustls", feature = "tls-rustls-ring"))]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::sync::Arc;
 

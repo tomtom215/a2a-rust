@@ -23,3 +23,6 @@ tracing-subscriber = { workspace = true, features = ["registry", "env-filter"] }
 opentelemetry         = { version = "0.33" }
 opentelemetry_sdk     = { version = "0.33", features = ["trace", "testing"] }
 tracing-opentelemetry = { version = ">=0.34, <0.35", default-features = false }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

@@ -267,7 +267,7 @@ Without `Telemetry::builder()`, the agent requires only the SDK's default featur
 
 ### Deploy Agent (the other end of the funnel)
 
-`deploy-agent`, `incident-response`, and `genai-agent` carry standalone Cargo manifests outside the root workspace so their optional dependencies do not unify into workspace builds; pass `--manifest-path` when running them from the repository root:
+`deploy-agent`, `incident-response`, `genai-agent`, `rig-agent`, `mcp-agent`, and `mcp-bridge` carry standalone Cargo manifests outside the root workspace so their optional dependencies do not unify into workspace builds; pass `--manifest-path` when running them from the repository root:
 
 ```sh
 cargo run --manifest-path examples/deploy-agent/Cargo.toml
@@ -349,8 +349,8 @@ at your local server — see each example's page), so name a hosted model to use
 a key:
 
 ```bash
-# rig AI framework (https://github.com/0xPlaygrounds/rig)
-OPENAI_API_KEY=sk-... RIG_MODEL=gpt-4o-mini cargo run -p rig-a2a-agent
+# rig AI framework (https://github.com/0xPlaygrounds/rig; standalone manifest)
+OPENAI_API_KEY=sk-... RIG_MODEL=gpt-4o-mini cargo run --manifest-path examples/rig-agent/Cargo.toml
 
 # genai multi-provider LLM client (https://crates.io/crates/genai; standalone manifest)
 OPENAI_API_KEY=sk-... GENAI_MODEL=gpt-4o-mini cargo run --manifest-path examples/genai-agent/Cargo.toml

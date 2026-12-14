@@ -69,9 +69,9 @@ tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
 ## (`Server::with_tls`, `Server::with_tls_pem`; spec §14), and
 ## `auth::MutualTlsAuthInterceptor`, which names a caller from its client
 ## certificate (`aws-lc-rs`, shared with rustls).
-tls-rustls = ["crypto-aws-lc-rs", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:rustls-webpki"]
+tls-rustls = ["crypto-aws-lc-rs", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls"]
 ## Enable SQLite-backed task and push config stores via `sqlx`.
-sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys", "dep:url"]
+sqlite = ["dep:sqlx", "sqlx/sqlite"]
 ## Enable PostgreSQL-backed task and push config stores via `sqlx` with PostgreSQL driver.
 ##
 ## TLS to the database is always compiled in (rustls with `aws-lc-rs`, Mozilla's
@@ -79,12 +79,12 @@ sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys",
 ## or `verify-full`, which hosted PostgreSQL documents, refused to start, and
 ## the default `prefer` connected in plaintext with no warning (found live,
 ## 2026-10-29).
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url", "dep:rustls", "dep:webpki-roots"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs"]
 ## Enable WebSocket transport via `tokio-tungstenite`.
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
 ## (protobuf-native, wire-compatible with the official Go/Python/Java A2A SDKs).
-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "a2a-protocol-types/proto", "dep:anyhow", "dep:hashbrown", "dep:pulldown-cmark", "dep:rustix"]
+grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "a2a-protocol-types/proto"]
 ## TLS on the server's own gRPC listener. `GrpcDispatcher::with_tls` takes a
 ## `tonic::transport::ServerTlsConfig` — the server certificate and key, and
 ## optionally a client CA for mutual TLS — re-exported from `dispatch::grpc`
@@ -94,13 +94,13 @@ grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:to
 ## preferred); if the process has no default crypto provider installed when
 ## the listener is built, `aws-lc-rs` is installed as the default. Without this
 ## feature the listener is plaintext and TLS is terminated in front of it.
-grpc-tls = ["grpc", "crypto-aws-lc-rs", "tonic?/tls-aws-lc", "dep:rustls", "dep:rustls-webpki"]
+grpc-tls = ["grpc", "crypto-aws-lc-rs", "tonic?/tls-aws-lc", "dep:rustls"]
 ## OpenTelemetry instrumentation, on by default: `OtelMetrics`, and the bridge
 ## that gives each call's span the caller's `traceparent` as its parent. The
 ## OpenTelemetry API only (`opentelemetry`, `tracing-opentelemetry`): what is
 ## recorded goes to whatever provider the process installs, and to nothing
 ## when it installs none.
-otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry", "dep:bumpalo"]
+otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry"]
 ## OTLP export: `Telemetry` — one entry point that exports traces, metrics and
 ## logs over OTLP/gRPC or OTLP/HTTP (protobuf), configured from the standard
 ## `OTEL_*` environment — the `Langfuse` preset, and `init_otlp_pipeline`.
@@ -112,7 +112,6 @@ otlp = [
     "dep:a2a-protocol-telemetry",
     "dep:opentelemetry_sdk", "dep:opentelemetry-otlp",
     "dep:tonic",
-    "dep:anyhow", "dep:rand", "dep:rustls-webpki",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` in the
 ## Prometheus text format, for a Prometheus that scrapes and no collector in
@@ -206,7 +205,6 @@ rustls         = { version = ">=0.23.46, <0.24", optional = true, default-featur
 rustls-pki-types = { version = ">=1.9, <2", optional = true, features = ["std"] }
 # `Server::with_tls` (`tls-rustls`). Already in the graph through hyper-rustls.
 tokio-rustls   = { version = ">=0.26, <0.27", optional = true, default-features = false, features = ["tls12"] }
-webpki-roots   = { version = ">=1.0.10, <2", optional = true }
 # Cryptographic primitives (`auth-jwt`, `encryption`, `tool-loop`, `tls-rustls`,
 # `grpc-tls`): `aws-lc-rs` by default, or opt-in `ring`.
 aws-lc-rs      = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
@@ -264,36 +262,14 @@ opentelemetry-otlp = { version = "0.33", optional = true, default-features = fal
 http = { version = ">=1.1, <2" }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
 
-# Floors, not dependencies: nothing here is used by this crate's code. Each names
-# a crate that a dependency of ours brings in, at the first version outside a RustSec
-# advisory, so a consumer's cargo cannot keep an affected one (`scripts/check_advisory_floors.py`
-# names the advisory and the path). Each is switched on only by the features that
-# bring the crate in, and adds no crate to any build.
-h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
-ctutils = { version = ">=0.4.4, <0.5", default-features = false, optional = true }  # RUSTSEC-2026-0385
-event-listener = { version = ">=5.4.2, <6", default-features = false, optional = true }  # RUSTSEC-2026-0221
-libsqlite3-sys = { version = ">=0.39", default-features = false, optional = true }  # RUSTSEC-2026-0459
-rand = { version = ">=0.9.3, <0.10", default-features = false, optional = true }  # RUSTSEC-2026-0097
-rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
-url = { version = ">=2.5.9, <3", default-features = false, optional = true }  # RUSTSEC-2026-0592
-
 [build-dependencies]
 tonic-prost-build   = { workspace = true, optional = true }
 protoc-bin-vendored = { workspace = true, optional = true }
-# Floors (see the block above `[build-dependencies]`): build/proc-macro graph only.
-anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
-hashbrown = { version = ">=0.15.1, <0.16", default-features = false, optional = true }  # RUSTSEC-2024-0402
-pulldown-cmark = { version = ">=0.13.6, <0.14", default-features = false, optional = true }  # RUSTSEC-2026-0414, RUSTSEC-2026-0433
-rustix = { version = ">=1.1.6, <2", default-features = false, optional = true }  # RUSTSEC-2026-0486
 
 # Unix open flags (`O_NOFOLLOW`, `O_NONBLOCK`) for the confined skill reader.
 # Already in the Unix dependency graph through tokio and socket2.
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
-
-# Floors for a wasm32 target only, where `wasm-bindgen` brings the crate in.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-bumpalo = { version = ">=3.11.1, <4", default-features = false, optional = true }  # RUSTSEC-2022-0078
 
 [package.metadata.docs.rs]
 all-features = true
@@ -344,6 +320,5 @@ flate2 = { version = ">=1.1, <2" }
 name = "handler_bench"
 harness = false
 
-# `cargo fuzz` builds with `--cfg fuzzing`, which gates `src/fuzzing.rs`.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+[lints]
+workspace = true

@@ -9,6 +9,13 @@
 //! therefore executes inside a dedicated child process spawned with
 //! `--exact --test-threads=1`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "otel")]
 mod card_request_telemetry;
 #[cfg(feature = "otel")]

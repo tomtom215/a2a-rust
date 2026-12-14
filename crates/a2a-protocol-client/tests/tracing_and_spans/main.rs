@@ -8,6 +8,13 @@
 //! `Interest::always()` so concurrent threads running under `with_default` /
 //! `set_default` never poison `tracing`'s global callsite interest cache.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "tracing")]
 mod card_fetch_log_redaction;
 #[cfg(feature = "otel")]

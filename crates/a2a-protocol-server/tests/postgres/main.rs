@@ -12,6 +12,12 @@
 //! ```
 
 #![cfg(feature = "postgres")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 #[path = "../support/aes_gcm.rs"]
 mod aes_gcm;

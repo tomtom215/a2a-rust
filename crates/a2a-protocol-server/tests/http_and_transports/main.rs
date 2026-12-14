@@ -3,6 +3,13 @@
 
 //! Consolidated `http_and_transports` integration tests for `a2a-protocol-server`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "tls-rustls")]
 #[path = "../support/tls_server.rs"]
 mod tls_server;
