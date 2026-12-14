@@ -119,7 +119,7 @@ dependencies = [
  "prost",
  "protoc-bin-vendored",
  "pulldown-cmark",
- "rand 0.9.5",
+ "rand 0.10.5",
  "ring",
  "rustix",
  "rustls",
