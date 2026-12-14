@@ -30,11 +30,7 @@ pub(super) async fn validate_a2a_request(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let started = Instant::now();
-    let mut resp = match check_request(
-        &req,
-        state.config.require_version_header,
-        &state.config.supported_versions,
-    ) {
+    let mut resp = match check_request(&req, &state.config) {
         Err(resp) => refused(*resp),
         Ok(version) => {
             if let Some(v) = version {
@@ -43,6 +39,8 @@ pub(super) async fn validate_a2a_request(
             let requested_ext = if matches!(
                 req.uri().path(),
                 "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
+            ) || super::super::AdminControlPlane::matches_path(
+                req.uri().path(),
             ) {
                 None
             } else {
@@ -68,18 +66,37 @@ pub(super) async fn validate_a2a_request(
 }
 
 /// Validates `req` before routing, returning the negotiated `ProtocolVersion`
-/// (`None` for versionless discovery/probe routes) or the refusal response.
+/// (`None` for versionless discovery/probe/admin routes) or the refusal response.
 fn check_request(
     req: &axum::extract::Request,
-    require_version: bool,
-    supported_versions: &[a2a_protocol_types::ProtocolVersion],
+    config: &super::super::DispatchConfig,
 ) -> Result<Option<a2a_protocol_types::ProtocolVersion>, Box<axum::response::Response>> {
+    let query_len = req.uri().query().map_or(0, str::len);
+    if query_len > config.max_query_string_length {
+        return Err(Box::new(super::plain_error(
+            414,
+            &format!(
+                "query string too long: {query_len} bytes exceeds {} byte limit",
+                config.max_query_string_length
+            ),
+        )));
+    }
     let path = req.uri().path();
     if super::super::rest::query::contains_path_traversal(path) {
         return Err(Box::new(super::plain_error(
             400,
             "invalid path: path traversal not allowed",
         )));
+    }
+    if let Err(err) = super::super::check_forwarded_headers(req.headers()) {
+        return Err(Box::new(handler_error_to_response(
+            &crate::error::ServerError::Protocol(err),
+        )));
+    }
+    // Admin routes run their own authentication and body bounds and do not
+    // require A2A data-plane version headers.
+    if super::super::AdminControlPlane::matches_path(path) {
+        return Ok(None);
     }
     // The card's path is versionless for every method, so a method it does
     // not perform is its `405` with `Allow`, as on the other listeners, not a
@@ -98,11 +115,15 @@ fn check_request(
         )));
     }
     let version = super::super::requested_version(req.headers(), req.uri());
-    super::super::negotiate_version_header(version.as_deref(), require_version, supported_versions)
-        .map(Some)
-        .map_err(|err| {
-            Box::new(handler_error_to_response(
-                &crate::error::ServerError::Protocol(err),
-            ))
-        })
+    super::super::negotiate_version_header(
+        version.as_deref(),
+        config.require_version_header,
+        &config.supported_versions,
+    )
+    .map(Some)
+    .map_err(|err| {
+        Box::new(handler_error_to_response(
+            &crate::error::ServerError::Protocol(err),
+        ))
+    })
 }

@@ -142,6 +142,12 @@ impl JsonRpcDispatcher {
         req: hyper::Request<Incoming>,
         started: std::time::Instant,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        if let Err(err) = super::check_forwarded_headers(req.headers()) {
+            self.record_unrouted(started, err.code);
+            let body = error_response_bytes(None, &ServerError::Protocol(err));
+            return json_response(400, body);
+        }
+
         // Content-Type, then A2A-Version per spec §3.6.2: an absent or empty
         // version is interpreted as protocol 0.3 and rejected under the
         // strict default (reference-SDK parity); only 1.0 (any patch) is

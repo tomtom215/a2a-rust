@@ -19,28 +19,32 @@ use a2a_protocol_types::security::SecurityScheme;
 
 use crate::interceptor::ServerInterceptorChain;
 
-/// Whether `card` requires a credential: some security requirement, on the
-/// card or a skill, and none of them empty. An empty requirement (`{}`) is
-/// `OpenAPI`'s way of making authentication optional, so a card listing one
-/// asks for nothing a handler must enforce.
+/// Whether a single `securityRequirements` list (the card's own, or one
+/// skill's) requires a credential: non-empty and containing no empty (`{}`)
+/// anonymous alternative.
+fn list_requires_credentials(
+    list: Option<&[a2a_protocol_types::security::SecurityRequirement]>,
+) -> bool {
+    let Some(list) = list else {
+        return false;
+    };
+    !list.is_empty() && list.iter().all(|req| !req.schemes.is_empty())
+}
+
+/// Whether `card` requires a credential: either the card-level
+/// `securityRequirements` or any skill's `securityRequirements` independently
+/// demands authentication (i.e. is non-empty and lists no empty `{}`
+/// optional-auth alternative).
+///
+/// Evaluating each scope independently ensures a single public skill declaring
+/// `[{}]` cannot disable the startup authentication guard for other protected
+/// skills or for card-level security requirements.
 fn requires_credentials(card: &AgentCard) -> bool {
-    let lists = std::iter::once(card.security_requirements.as_deref())
-        .chain(
-            card.skills
-                .iter()
-                .map(|s| s.security_requirements.as_deref()),
-        )
-        .flatten();
-    let mut any = false;
-    for list in lists {
-        for requirement in list {
-            if requirement.schemes.is_empty() {
-                return false;
-            }
-            any = true;
-        }
-    }
-    any
+    list_requires_credentials(card.security_requirements.as_deref())
+        || card
+            .skills
+            .iter()
+            .any(|skill| list_requires_credentials(skill.security_requirements.as_deref()))
 }
 
 /// Checks the cards against `chain`; the reason the build is refused, if it is.
@@ -186,5 +190,84 @@ pub fn is_bearer(scheme: &SecurityScheme) -> bool {
         SecurityScheme::Http(http) => http.scheme.eq_ignore_ascii_case("bearer"),
         SecurityScheme::OAuth2(_) | SecurityScheme::OpenIdConnect(_) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
+    use a2a_protocol_types::security::SecurityRequirement;
+
+    use super::*;
+
+    fn req_bearer() -> SecurityRequirement {
+        SecurityRequirement::new(HashMap::from([(
+            "bearer".to_owned(),
+            a2a_protocol_types::StringList::new(Vec::new()),
+        )]))
+    }
+
+    fn req_empty() -> SecurityRequirement {
+        SecurityRequirement::new(HashMap::new())
+    }
+
+    fn base_card() -> AgentCard {
+        AgentCard::new("agent", "1.0", AgentInterface::rest("https://agent.test"))
+    }
+
+    #[test]
+    fn public_skill_does_not_disable_auth_guard_for_protected_skill() {
+        let mut public_skill = AgentSkill::new("ping", "Ping", "Public health check");
+        public_skill.security_requirements = Some(vec![req_empty()]);
+
+        let mut protected_skill = AgentSkill::new("transfer", "Transfer", "Protected op");
+        protected_skill.security_requirements = Some(vec![req_bearer()]);
+
+        let card = base_card()
+            .with_skill(public_skill)
+            .with_skill(protected_skill);
+        assert!(
+            requires_credentials(&card),
+            "one [{{}}] public skill must not disable requires_credentials for a protected skill"
+        );
+    }
+
+    #[test]
+    fn public_skill_does_not_disable_auth_guard_for_protected_card_level_requirement() {
+        let mut public_skill = AgentSkill::new("ping", "Ping", "Public health check");
+        public_skill.security_requirements = Some(vec![req_empty()]);
+
+        let mut card = base_card().with_skill(public_skill);
+        card.security_requirements = Some(vec![req_bearer()]);
+        assert!(
+            requires_credentials(&card),
+            "one [{{}}] public skill must not disable protected card-level security_requirements"
+        );
+    }
+
+    #[test]
+    fn optional_card_level_does_not_disable_auth_guard_for_protected_skill() {
+        let mut protected_skill = AgentSkill::new("admin", "Admin", "Protected op");
+        protected_skill.security_requirements = Some(vec![req_bearer()]);
+
+        let mut card = base_card().with_skill(protected_skill);
+        card.security_requirements = Some(vec![req_empty()]);
+        assert!(
+            requires_credentials(&card),
+            "card-level [{{}}] must not disable a skill's protected security_requirements"
+        );
+    }
+
+    #[test]
+    fn all_optional_or_empty_requirements_do_not_require_credentials() {
+        let mut optional_skill = AgentSkill::new("ping", "Ping", "Optional auth");
+        optional_skill.security_requirements = Some(vec![req_bearer(), req_empty()]);
+
+        let mut card = base_card().with_skill(optional_skill);
+        card.security_requirements = Some(vec![req_empty()]);
+        assert!(!requires_credentials(&card));
+        assert!(!requires_credentials(&base_card()));
     }
 }

@@ -203,6 +203,11 @@ impl WebSocketUpgrades {
                 .check(head)
                 .map_err(|r| Box::new(from_handshake(r)))?;
         }
+        if let Err(err) = crate::dispatch::check_forwarded_headers(headers) {
+            return Err(Box::new(crate::dispatch::rest::server_error_to_response(
+                &crate::error::ServerError::Protocol(err),
+            )));
+        }
         let version =
             super::check_a2a_version(head, ws.require_version_header, &ws.supported_versions)
                 .map_err(|r| Box::new(from_handshake(r)))?;

@@ -265,6 +265,9 @@ pub struct WebSocketTransportConfig {
     /// [`ClientError::TooManyPendingRequests`] rather than queued invisibly;
     /// it is retryable, and a later attempt finds room once responses arrive.
     pub max_pending_requests: usize,
+    /// Whether credential-bearing upgrade headers are allowed over plaintext
+    /// `ws://` to non-loopback hosts. Default: `false` (fail-closed).
+    allow_plaintext_credentials: bool,
     /// See [`with_tls_config`](Self::with_tls_config).
     #[cfg(feature = "tls-rustls")]
     tls: Option<WsTls>,
@@ -299,6 +302,9 @@ impl std::fmt::Debug for WebSocketTransportConfig {
             .field("connect_timeout", &self.connect_timeout)
             .field("max_message_size", &self.max_message_size)
             .field("max_pending_requests", &self.max_pending_requests);
+        if self.allow_plaintext_credentials {
+            f.field("allow_plaintext_credentials", &true);
+        }
         #[cfg(feature = "tls-rustls")]
         f.field("tls", &self.tls);
         f.finish()
@@ -316,6 +322,7 @@ impl Default for WebSocketTransportConfig {
             extensions: Vec::new(),
             max_message_size: crate::transport::DEFAULT_MAX_RESPONSE_SIZE,
             max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
+            allow_plaintext_credentials: false,
             #[cfg(feature = "tls-rustls")]
             tls: None,
         }
@@ -406,6 +413,23 @@ impl WebSocketTransportConfig {
     #[must_use]
     pub const fn with_max_message_size(mut self, max_bytes: usize) -> Self {
         self.max_message_size = max_bytes;
+        self
+    }
+
+    /// Refuses sending credential-bearing upgrade headers over plaintext
+    /// `ws://` to non-loopback hosts (the default).
+    #[must_use]
+    pub const fn require_https_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = false;
+        self
+    }
+
+    /// Explicitly opts in to sending credential-bearing upgrade headers over
+    /// plaintext `ws://` to non-loopback hosts (for local or tunneled
+    /// development only).
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = true;
         self
     }
 
@@ -563,6 +587,11 @@ impl WebSocketTransport {
     ) -> ClientResult<Self> {
         let endpoint = endpoint.into();
         validate_ws_url(&endpoint)?;
+        crate::plaintext::check_headers_for_endpoint(
+            &endpoint,
+            &config.extra_headers,
+            config.allow_plaintext_credentials,
+        )?;
         let first = open(&endpoint, &config).await?;
         Ok(Self {
             endpoint,
@@ -613,6 +642,11 @@ impl WebSocketTransport {
 /// Opens one WebSocket connection and starts its reader and writer tasks.
 #[allow(clippy::too_many_lines)]
 async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult<Inner> {
+    crate::plaintext::check_headers_for_endpoint(
+        endpoint,
+        &config.extra_headers,
+        config.allow_plaintext_credentials,
+    )?;
     // Normalize scheme case (`WS://` -> `ws://`, `WSS://` -> `wss://`) per
     // RFC 3986 §3.1 so downstream tungstenite's `scheme_str()` TLS check never
     // treats an uppercase `WSS://` URI as unsupported or plaintext.

@@ -450,8 +450,14 @@ impl ClientBuilder {
             transport
         };
 
-        // Spec §13.4, against the endpoint calls go to (after any fallback).
-        self.interceptors.arm_plaintext_check(&self.endpoint);
+        // Spec §13.4, against the endpoint calls go to (after any fallback and
+        // bare-address normalization so plaintext bare gRPC targets are guarded).
+        let guard_endpoint = crate::transport::grpc::normalize_endpoint(
+            &self.endpoint,
+            self.grpc_bare_address_scheme,
+        )
+        .unwrap_or_else(|_| self.endpoint.clone());
+        self.interceptors.arm_plaintext_check(&guard_endpoint);
         Ok(A2aClient::new(transport, self.interceptors, self.config)
             .with_peer(peer)
             .with_declared(self.declared)

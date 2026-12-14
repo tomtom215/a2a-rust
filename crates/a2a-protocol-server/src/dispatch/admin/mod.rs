@@ -23,7 +23,6 @@ pub mod http;
 
 pub use http::AdminDispatcher;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,7 +36,7 @@ use a2a_protocol_types::error::A2aError;
 use crate::call_context::CallContext;
 use crate::error::{ServerError, ServerResult};
 use crate::handler::{HaltScope, RequestHandler};
-use crate::interceptor::{ServerInterceptor, ServerInterceptorChain};
+use crate::interceptor::{InterceptedCall, ServerInterceptor, ServerInterceptorChain};
 use crate::store::StoredHalt;
 use crate::store::lease::LeaseInfo;
 
@@ -63,11 +62,54 @@ pub struct AdminControlPlane {
 
 struct Inner {
     handler: Arc<RequestHandler>,
+    pre_auth: Vec<Arc<dyn ServerInterceptor>>,
+    auth: Arc<dyn ServerInterceptor>,
+    post_auth: Vec<Arc<dyn ServerInterceptor>>,
     interceptors: ServerInterceptorChain,
     require_caller_identity: bool,
     max_body_size: usize,
     body_read_timeout: Duration,
     max_leases: usize,
+}
+
+impl Inner {
+    fn rebuild_chain(&mut self) {
+        self.interceptors =
+            build_admin_chain(&self.handler, &self.pre_auth, &self.auth, &self.post_auth);
+    }
+}
+
+fn build_admin_chain(
+    handler: &RequestHandler,
+    pre_auth: &[Arc<dyn ServerInterceptor>],
+    auth: &Arc<dyn ServerInterceptor>,
+    post_auth: &[Arc<dyn ServerInterceptor>],
+) -> ServerInterceptorChain {
+    let mut chain = ServerInterceptorChain::new();
+    if handler.interceptors.exposes_internal_errors() {
+        chain.expose_internal_errors();
+    }
+    for interceptor in pre_auth {
+        chain.push(Arc::clone(interceptor));
+    }
+    chain.push(Arc::clone(auth));
+    for interceptor in post_auth {
+        chain.push(Arc::clone(interceptor));
+    }
+    #[cfg(feature = "audit")]
+    if let Some(log) = &handler.audit {
+        chain.install_audit(
+            Arc::new(crate::audit::PreAuthAuditInterceptor {
+                log: Arc::clone(log),
+                metrics: Arc::clone(&handler.metrics),
+            }),
+            Arc::new(crate::audit::AuditInterceptor {
+                log: Arc::clone(log),
+                metrics: Arc::clone(&handler.metrics),
+            }),
+        );
+    }
+    chain
 }
 
 impl std::fmt::Debug for AdminControlPlane {
@@ -90,6 +132,11 @@ impl std::fmt::Debug for AdminControlPlane {
 impl AdminControlPlane {
     /// Builds an authenticated admin control plane for `handler`.
     ///
+    /// By default [`require_caller_identity`](Self::require_caller_identity) is
+    /// enabled (`true`) so every admin action is attributed to a verified
+    /// caller identity; call `.require_caller_identity(false)` only when using
+    /// an unlabelled credential intentionally.
+    ///
     /// # Errors
     ///
     /// Returns [`ServerError::InvalidParams`] if `auth.authenticates()` is
@@ -103,18 +150,46 @@ impl AdminControlPlane {
                     .into(),
             ));
         }
-        let mut interceptors = ServerInterceptorChain::new();
-        interceptors.push(Arc::new(auth));
+        let auth: Arc<dyn ServerInterceptor> = Arc::new(auth);
+        let interceptors = build_admin_chain(&handler, &[], &auth, &[]);
         Ok(Self {
             inner: Arc::new(Inner {
                 handler,
+                pre_auth: Vec::new(),
+                auth,
+                post_auth: Vec::new(),
                 interceptors,
-                require_caller_identity: false,
+                require_caller_identity: true,
                 max_body_size: DEFAULT_ADMIN_MAX_BODY_SIZE,
                 body_read_timeout: Duration::from_secs(10),
                 max_leases: DEFAULT_ADMIN_MAX_LEASES,
             }),
         })
+    }
+
+    /// Registers an interceptor that runs *before* the authenticating
+    /// interceptor (for example
+    /// [`AuthFailureThrottle`](crate::AuthFailureThrottle) or a pre-auth
+    /// [`RateLimitInterceptor`](crate::RateLimitInterceptor)).
+    ///
+    /// Multiple pre-auth interceptors run in registration order before
+    /// authentication; their `on_complete` hooks always execute on both
+    /// accepted and rejected admin calls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Internal`] if this handle has already been
+    /// cloned and shared.
+    pub fn with_pre_auth_interceptor(
+        mut self,
+        interceptor: impl ServerInterceptor,
+    ) -> ServerResult<Self> {
+        let inner = Arc::get_mut(&mut self.inner).ok_or_else(|| {
+            ServerError::Internal("cannot mutate AdminControlPlane after cloning".into())
+        })?;
+        inner.pre_auth.push(Arc::new(interceptor));
+        inner.rebuild_chain();
+        Ok(self)
     }
 
     /// Appends an additional interceptor (for example an authorization check
@@ -129,13 +204,14 @@ impl AdminControlPlane {
         let inner = Arc::get_mut(&mut self.inner).ok_or_else(|| {
             ServerError::Internal("cannot mutate AdminControlPlane after cloning".into())
         })?;
-        inner.interceptors.push(Arc::new(interceptor));
+        inner.post_auth.push(Arc::new(interceptor));
+        inner.rebuild_chain();
         Ok(self)
     }
 
-    /// Requires the authenticator to establish a non-empty
+    /// Controls whether the authenticator must establish a non-empty
     /// [`CallContext::caller_identity`] on every admin call (fail-closed
-    /// `403` / `PERMISSION_DENIED` otherwise).
+    /// `403` / `PERMISSION_DENIED` otherwise). Default: `true`.
     ///
     /// # Errors
     ///
@@ -189,54 +265,49 @@ impl AdminControlPlane {
         self.inner.body_read_timeout
     }
 
-    /// Authenticates `headers` against the admin interceptor chain. Fails
-    /// closed when no authenticator is present or any interceptor rejects.
-    pub(super) async fn authenticate(
+    /// Starts an [`InterceptedCall`] lifecycle guard over the admin interceptor
+    /// chain so `after` and `on_complete` always run for every admin RPC.
+    pub(super) fn begin_call<'a>(&'a self, ctx: &'a CallContext) -> InterceptedCall<'a> {
+        self.inner.interceptors.begin(ctx)
+    }
+
+    /// Authenticates `ctx` through `call` against the admin interceptor chain.
+    /// Fails closed when no authenticator is present, any interceptor rejects,
+    /// or `require_caller_identity` is enabled and no caller identity was set.
+    pub(super) async fn authenticate_call(
         &self,
-        method: &str,
-        headers: HashMap<String, String>,
-    ) -> ServerResult<CallContext> {
+        call: &mut InterceptedCall<'_>,
+        ctx: &CallContext,
+    ) -> ServerResult<()> {
         if !self.inner.interceptors.has_authenticator() {
             return Err(ServerError::Protocol(A2aError::unauthenticated(
                 "admin control plane requires authentication",
                 crate::auth::BEARER_CHALLENGE,
             )));
         }
-        let ctx = CallContext::new(method).with_http_headers(headers);
-        self.inner
-            .interceptors
-            .run_before(&ctx)
-            .await
-            .map_err(ServerError::Protocol)?;
+        call.before().await.map_err(ServerError::Protocol)?;
         if self.inner.require_caller_identity && ctx.caller_identity().is_none() {
             return Err(ServerError::Protocol(A2aError::permission_denied(
                 "admin control plane requires an identified caller",
             )));
         }
-        Ok(ctx)
-    }
-
-    pub(super) async fn finish(&self, ctx: &CallContext) -> ServerResult<()> {
-        self.inner
-            .interceptors
-            .run_after(ctx)
-            .await
-            .map_err(ServerError::Protocol)
+        Ok(())
     }
 
     /// Authenticated `ListHalts` execution.
-    pub(super) async fn exec_list_halts(
-        &self,
-        ctx: &CallContext,
-    ) -> ServerResult<ListHaltsResponse> {
+    pub(super) async fn exec_list_halts(&self) -> ServerResult<ListHaltsResponse> {
         let halts = self.inner.handler.active_halts().await?;
-        self.finish(ctx).await?;
         Ok(ListHaltsResponse::new(
             halts.into_iter().map(stored_to_entry).collect(),
         ))
     }
 
     /// Authenticated `Halt` execution.
+    ///
+    /// When a shared [`HaltStore`](crate::store::HaltStore) is configured and
+    /// persisting the halt failed (`report.persisted == Some(false)`), returns
+    /// an unavailable error (HTTP `503` / gRPC `UNAVAILABLE`) so operators do
+    /// not mistake a local-only halt for a durable fleet-wide halt.
     pub(super) async fn exec_halt(
         &self,
         ctx: &CallContext,
@@ -250,7 +321,11 @@ impl AdminControlPlane {
         let scope = to_halt_scope(&req.scope)?;
         let actor = resolve_actor(req.by.as_deref(), ctx);
         let report = self.inner.handler.halt(scope, &actor, &req.reason).await;
-        self.finish(ctx).await?;
+        if report.persisted == Some(false) {
+            return Err(ServerError::Protocol(A2aError::unavailable(
+                "halt applied locally but failed to persist to the shared halt store",
+            )));
+        }
         Ok(HaltActionResponse::new(
             req.scope,
             report.stopped,
@@ -266,15 +341,18 @@ impl AdminControlPlane {
     ) -> ServerResult<ResumeActionResponse> {
         let scope = to_halt_scope(&req.scope)?;
         let actor = resolve_actor(req.by.as_deref(), ctx);
-        let resumed = self.inner.handler.resume(scope, &actor).await?;
-        self.finish(ctx).await?;
+        let resumed = self
+            .inner
+            .handler
+            .resume(scope, &actor)
+            .await
+            .map_err(withholdable_store_error)?;
         Ok(ResumeActionResponse::new(req.scope, resumed))
     }
 
     /// Authenticated `ListLeases` execution.
     pub(super) async fn exec_list_leases(
         &self,
-        ctx: &CallContext,
         req: &ListLeasesRequest,
     ) -> ServerResult<ListLeasesResponse> {
         let cap = req
@@ -286,14 +364,24 @@ impl AdminControlPlane {
             .inner
             .handler
             .list_leases(req.tenant.as_deref(), cap.saturating_add(1))
-            .await?;
+            .await
+            .map_err(withholdable_store_error)?;
         let truncated = rows.len() > cap;
         rows.truncate(cap);
-        self.finish(ctx).await?;
         Ok(ListLeasesResponse::new(
             rows.into_iter().map(lease_to_entry).collect(),
             truncated,
         ))
+    }
+}
+
+/// Converts a store-originated [`ServerError::Internal`] into a protocol
+/// internal error so [`InterceptedCall::finish`] logs and withholds raw
+/// database/backend details unless `expose_internal_errors()` is enabled.
+fn withholdable_store_error(err: ServerError) -> ServerError {
+    match err {
+        ServerError::Internal(msg) => ServerError::Protocol(A2aError::internal(msg)),
+        other => other,
     }
 }
 

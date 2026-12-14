@@ -19,7 +19,52 @@ use crate::error::{ClientError, ClientResult};
 use crate::interceptor::ClientRequest;
 
 /// Headers that carry a credential whoever wrote them.
-const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "proxy-authorization", "cookie"];
+pub const CREDENTIAL_HEADERS: [&str; 7] = [
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "api-key",
+    "x-admin-token",
+    "x-auth-token",
+];
+
+/// Returns the first header name in `headers` matching [`CREDENTIAL_HEADERS`]
+/// (case-insensitively).
+pub fn credential_header_name<V>(headers: &std::collections::HashMap<String, V>) -> Option<&str> {
+    headers
+        .keys()
+        .find(|name| {
+            CREDENTIAL_HEADERS
+                .iter()
+                .any(|c| name.eq_ignore_ascii_case(c))
+        })
+        .map(String::as_str)
+}
+
+/// Refuses sending credential-bearing headers to a plaintext non-loopback
+/// `endpoint` unless `allow_plaintext` is `true`.
+///
+/// # Errors
+///
+/// Returns [`ClientError::InsecureTransport`] naming the header and endpoint
+/// origin (never the credential value).
+pub fn check_headers_for_endpoint<V>(
+    endpoint: &str,
+    headers: &std::collections::HashMap<String, V>,
+    allow_plaintext: bool,
+) -> ClientResult<()> {
+    if !allow_plaintext
+        && crate::loopback::is_plaintext_endpoint(endpoint)
+        && let Some(cred) = credential_header_name(headers)
+    {
+        return Err(ClientError::InsecureTransport(format!(
+            "{cred} to {}",
+            crate::loopback::origin(endpoint)
+        )));
+    }
+    Ok(())
+}
 
 /// Where credentials go, and what to do when the endpoint is plaintext.
 /// Its `Debug` shows names and an origin, never a credential.

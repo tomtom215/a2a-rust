@@ -29,6 +29,7 @@ mod credential_rotation;
 mod crypto_nist_gcm;
 mod extended_card_per_caller;
 mod file_url_ssrf;
+mod forwarded_header_hardening;
 mod hsts_wire;
 mod jsonrpc_auth_before_params;
 mod jwks_cold_cache_failures;

@@ -226,3 +226,570 @@ async fn admin_grpc_lists_leases_with_tenant_filter() {
     assert_eq!(leased.leases.len(), 1);
     assert_eq!(leased.leases[0].task_id, "g1");
 }
+
+struct GrpcCountingInterceptor {
+    before: Arc<std::sync::atomic::AtomicUsize>,
+    completed: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl a2a_protocol_server::ServerInterceptor for GrpcCountingInterceptor {
+    fn before<'a>(
+        &'a self,
+        _ctx: &'a a2a_protocol_server::CallContext,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        self.before
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn after<'a>(
+        &'a self,
+        _ctx: &'a a2a_protocol_server::CallContext,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn on_complete<'a>(
+        &'a self,
+        _ctx: &'a a2a_protocol_server::CallContext,
+        _outcome: a2a_protocol_server::interceptor::CallOutcome<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        self.completed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+
+struct GrpcFailingPutHaltStore;
+
+impl a2a_protocol_server::store::HaltStore for GrpcFailingPutHaltStore {
+    fn load(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Vec<a2a_protocol_server::store::StoredHalt>,
+                    >,
+                > + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn put<'a>(
+        &'a self,
+        _halt: &'a a2a_protocol_server::store::StoredHalt,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::internal(
+                "halt store write unavailable",
+            ))
+        })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _scope: &'a a2a_protocol_server::handler::HaltScope,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<bool>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+#[tokio::test]
+async fn admin_grpc_runs_on_complete_and_records_required_audit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let before = Arc::new(AtomicUsize::new(0));
+    let completed = Arc::new(AtomicUsize::new(0));
+
+    #[cfg(feature = "audit")]
+    let audit_store: Arc<dyn a2a_protocol_server::audit::AuditStore> =
+        Arc::new(a2a_protocol_server::audit::InMemoryAuditStore::new());
+    #[cfg(feature = "audit")]
+    let audit_log = Arc::new(
+        a2a_protocol_server::audit::AuditLog::new(Arc::clone(&audit_store)).require_record(true),
+    );
+
+    let builder = RequestHandlerBuilder::new(InstantWorker).without_agent_card();
+    #[cfg(feature = "audit")]
+    let builder = builder.with_audit(Arc::clone(&audit_log));
+    let handler = Arc::new(builder.build().expect("handler"));
+
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth())
+        .expect("admin")
+        .with_interceptor(GrpcCountingInterceptor {
+            before: Arc::clone(&before),
+            completed: Arc::clone(&completed),
+        })
+        .expect("interceptor");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+    let ch = connect_grpc(addr).await;
+
+    let _listed: ListHaltsResponse = grpc_unary(
+        ch.clone(),
+        ADMIN_GRPC_LIST_HALTS,
+        Some("ops-secret"),
+        &ListHaltsRequest::new(),
+    )
+    .await
+    .expect("list");
+    assert_eq!(before.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        completed.load(Ordering::SeqCst),
+        1,
+        "on_complete must run on admin gRPC RPC"
+    );
+
+    #[cfg(feature = "audit")]
+    {
+        let exported = audit_log.export("").await.expect("export");
+        let calls = exported
+            .iter()
+            .filter(|r| r.kind == a2a_protocol_extensions::audit::kind::CALL)
+            .count();
+        assert!(calls >= 1, "admin gRPC RPC must emit a `call` audit record");
+        let reconciled = audit_log
+            .reconcile_unresolved("", 0, std::time::Duration::ZERO)
+            .await
+            .expect("reconcile");
+        assert!(
+            reconciled.is_empty(),
+            "admin gRPC RPC must not leak in-flight required-audit entries: {reconciled:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_grpc_requires_caller_identity_by_default() {
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(InstantWorker)
+            .without_agent_card()
+            .build()
+            .expect("handler"),
+    );
+    let unlabelled = BearerTokenAuthInterceptor::new(["anon-token"]);
+    let admin = AdminControlPlane::new(Arc::clone(&handler), unlabelled).expect("admin");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+    let ch = connect_grpc(addr).await;
+
+    let err = grpc_unary::<_, ListHaltsResponse>(
+        ch,
+        ADMIN_GRPC_LIST_HALTS,
+        Some("anon-token"),
+        &ListHaltsRequest::new(),
+    )
+    .await
+    .expect_err("unlabelled token must be refused by default");
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
+}
+
+#[tokio::test]
+async fn admin_grpc_halt_returns_unavailable_when_persistence_fails() {
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(InstantWorker)
+            .without_agent_card()
+            .with_halt_store(GrpcFailingPutHaltStore)
+            .build()
+            .expect("handler"),
+    );
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+    let ch = connect_grpc(addr).await;
+
+    let err = grpc_unary::<_, HaltActionResponse>(
+        ch,
+        ADMIN_GRPC_HALT,
+        Some("ops-secret"),
+        &CreateHaltRequest::new(AdminHaltScope::all(), "persist-fail"),
+    )
+    .await
+    .expect_err("failed halt persistence must return UNAVAILABLE");
+    assert_eq!(err.code(), tonic::Code::Unavailable);
+}
+
+#[tokio::test]
+async fn admin_grpc_authenticates_before_protobuf_decode() {
+    use hyper::client::conn::http2;
+
+    let (addr, _ch, _stop) = spawn_admin_grpc().await;
+
+    // Send a raw HTTP/2 gRPC request with NO Authorization header and a
+    // corrupt protobuf payload (invalid wire type 7 in field tag) inside a
+    // valid gRPC 5-byte length-prefixed frame. If protobuf decode runs before
+    // auth, tonic returns grpc-status=13 (INTERNAL) instead of 16 (UNAUTHENTICATED).
+    let stream = TcpStream::connect(addr).await.expect("connect");
+    let (mut sender, conn) =
+        http2::handshake(hyper_util::rt::TokioExecutor::new(), TokioIo::new(stream))
+            .await
+            .expect("h2 handshake");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    // gRPC frame: compressed=0, length=4, payload=[0xFF, 0xFF, 0xFF, 0xFF] (corrupt protobuf)
+    let corrupt_frame = Bytes::from_static(&[0x00, 0x00, 0x00, 0x00, 0x04, 0xFF, 0xFF, 0xFF, 0xFF]);
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}{ADMIN_GRPC_HALT}"))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(Full::new(corrupt_frame))
+        .expect("req");
+    let resp = sender.send_request(req).await.expect("send");
+    let header_status = resp
+        .headers()
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let collected = resp.into_body().collect().await.expect("collect");
+    let trailer_status = collected
+        .trailers()
+        .and_then(|t| t.get("grpc-status"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let grpc_status = header_status.or(trailer_status);
+    assert_eq!(
+        grpc_status.as_deref(),
+        Some("16"),
+        "unauthenticated corrupt protobuf on admin gRPC must be rejected as UNAUTHENTICATED (16) BEFORE decode, got grpc-status={grpc_status:?}"
+    );
+}
+
+#[tokio::test]
+async fn admin_grpc_pre_auth_interceptor_throttles_brute_force_attempts() {
+    use a2a_protocol_server::auth::{AuthFailureThrottle, AuthFailureThrottleConfig};
+
+    #[cfg(feature = "audit")]
+    let audit_store: Arc<dyn a2a_protocol_server::audit::AuditStore> =
+        Arc::new(a2a_protocol_server::audit::InMemoryAuditStore::new());
+    #[cfg(feature = "audit")]
+    let audit_log = Arc::new(
+        a2a_protocol_server::audit::AuditLog::new(Arc::clone(&audit_store)).require_record(true),
+    );
+    let builder = RequestHandlerBuilder::new(InstantWorker).without_agent_card();
+    #[cfg(feature = "audit")]
+    let builder = builder.with_audit(Arc::clone(&audit_log));
+    let handler = Arc::new(builder.build().expect("handler"));
+
+    let throttle = AuthFailureThrottle::new(
+        AuthFailureThrottleConfig::default()
+            .with_max_failures(2)
+            .with_window_secs(60),
+    )
+    .expect("throttle");
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth())
+        .expect("admin")
+        .with_pre_auth_interceptor(throttle)
+        .expect("pre-auth throttle");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+    let ch = connect_grpc(addr).await;
+
+    for _ in 0..2 {
+        let err = grpc_unary::<_, ListHaltsResponse>(
+            ch.clone(),
+            ADMIN_GRPC_LIST_HALTS,
+            Some("wrong-token"),
+            &ListHaltsRequest::new(),
+        )
+        .await
+        .expect_err("bad token must fail");
+        assert_eq!(err.code(), tonic::Code::Unauthenticated);
+    }
+
+    let throttled = grpc_unary::<_, ListHaltsResponse>(
+        ch,
+        ADMIN_GRPC_LIST_HALTS,
+        Some("ops-secret"),
+        &ListHaltsRequest::new(),
+    )
+    .await
+    .expect_err("third attempt must be throttled before auth");
+    assert_eq!(throttled.code(), tonic::Code::ResourceExhausted);
+
+    #[cfg(feature = "audit")]
+    {
+        let reconciled = audit_log
+            .reconcile_unresolved("", 0, std::time::Duration::ZERO)
+            .await
+            .expect("reconcile");
+        assert!(
+            reconciled.is_empty(),
+            "throttled admin gRPC calls must not leak unresolved in-flight audit entries: {reconciled:?}"
+        );
+    }
+}
+
+struct FailingRemoveHaltStore;
+
+impl a2a_protocol_server::store::HaltStore for FailingRemoveHaltStore {
+    fn load(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Vec<a2a_protocol_server::store::StoredHalt>,
+                    >,
+                > + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn put<'a>(
+        &'a self,
+        _halt: &'a a2a_protocol_server::store::StoredHalt,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _scope: &'a a2a_protocol_server::handler::HaltScope,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<bool>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::internal(
+                "postgres://secret-internal-host:5432/prod_halts connection refused",
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn admin_grpc_withholds_internal_errors_from_clients() {
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(InstantWorker)
+            .without_agent_card()
+            .with_halt_store(FailingRemoveHaltStore)
+            .build()
+            .expect("handler"),
+    );
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+    let ch = connect_grpc(addr).await;
+
+    let err = grpc_unary::<_, ResumeActionResponse>(
+        ch,
+        ADMIN_GRPC_RESUME,
+        Some("ops-secret"),
+        &ResumeHaltRequest::new(AdminHaltScope::all()),
+    )
+    .await
+    .expect_err("failing halt store remove must error");
+    assert_eq!(err.code(), tonic::Code::Internal);
+    assert!(
+        !err.message().contains("secret-internal-host"),
+        "admin gRPC must withhold internal error details by default, got: {}",
+        err.message()
+    );
+}
+
+#[tokio::test]
+async fn admin_grpc_corrupt_frame_from_authenticated_caller_completes_required_audit() {
+    use hyper::client::conn::http2;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let completed = Arc::new(AtomicUsize::new(0));
+    #[cfg(feature = "audit")]
+    let audit_store: Arc<dyn a2a_protocol_server::audit::AuditStore> =
+        Arc::new(a2a_protocol_server::audit::InMemoryAuditStore::new());
+    #[cfg(feature = "audit")]
+    let audit_log = Arc::new(
+        a2a_protocol_server::audit::AuditLog::new(Arc::clone(&audit_store)).require_record(true),
+    );
+    let builder = RequestHandlerBuilder::new(InstantWorker).without_agent_card();
+    #[cfg(feature = "audit")]
+    let builder = builder.with_audit(Arc::clone(&audit_log));
+    let handler = Arc::new(builder.build().expect("handler"));
+
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth())
+        .expect("admin")
+        .with_interceptor(GrpcCountingInterceptor {
+            before: Arc::new(AtomicUsize::new(0)),
+            completed: Arc::clone(&completed),
+        })
+        .expect("interceptor");
+    let (addr, _stop) =
+        spawn_grpc(GrpcDispatcher::new(handler, GrpcConfig::default()).with_admin(admin)).await;
+
+    let stream = TcpStream::connect(addr).await.expect("connect");
+    let (mut sender, conn) =
+        http2::handshake(hyper_util::rt::TokioExecutor::new(), TokioIo::new(stream))
+            .await
+            .expect("h2 handshake");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    // Authenticated caller sends a corrupt protobuf frame.
+    let corrupt_frame = Bytes::from_static(&[0x00, 0x00, 0x00, 0x00, 0x04, 0xFF, 0xFF, 0xFF, 0xFF]);
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}{ADMIN_GRPC_HALT}"))
+        .header("authorization", "Bearer ops-secret")
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(Full::new(corrupt_frame))
+        .expect("req");
+    let resp = sender.send_request(req).await.expect("send");
+    let _ = resp.into_body().collect().await.expect("collect");
+
+    assert_eq!(
+        completed.load(Ordering::SeqCst),
+        1,
+        "on_complete must run even when tonic rejects a corrupt frame from an authenticated caller"
+    );
+    #[cfg(feature = "audit")]
+    {
+        let reconciled = audit_log
+            .reconcile_unresolved("", 0, std::time::Duration::ZERO)
+            .await
+            .expect("reconcile");
+        assert!(
+            reconciled.is_empty(),
+            "corrupt admin gRPC frame must not leak unresolved in-flight audit entries: {reconciled:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn grpc_data_plane_and_admin_surfaces_reject_malformed_forwarded_headers() {
+    use hyper::client::conn::http2;
+
+    let (addr, _ch, _stop) = spawn_admin_grpc().await;
+
+    let stream = TcpStream::connect(addr).await.expect("connect");
+    let (mut sender, conn) =
+        http2::handshake(hyper_util::rt::TokioExecutor::new(), TokioIo::new(stream))
+            .await
+            .expect("h2 handshake");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    let empty_grpc_frame = Bytes::from_static(&[0x00, 0x00, 0x00, 0x00, 0x00]);
+    let xff_obs = hyper::header::HeaderValue::from_bytes(b"\xff, 198.51.100.1").expect("obs-text");
+
+    // 1. AdminGrpcService rejects malformed Forwarded and obs-text XFF with INVALID_ARGUMENT (3).
+    for (hdr_name, hdr_val) in [
+        (
+            "forwarded",
+            hyper::header::HeaderValue::from_static(r#"x=", for=198.51.100.1"#),
+        ),
+        ("x-forwarded-for", xff_obs.clone()),
+    ] {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}{ADMIN_GRPC_LIST_HALTS}"))
+            .header("authorization", "Bearer ops-secret")
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .header(hdr_name, hdr_val)
+            .body(Full::new(empty_grpc_frame.clone()))
+            .expect("req");
+        let resp = sender.send_request(req).await.expect("send");
+        let header_status = resp
+            .headers()
+            .get("grpc-status")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let collected = resp.into_body().collect().await.expect("collect");
+        let trailer_status = collected
+            .trailers()
+            .and_then(|t| t.get("grpc-status"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        assert_eq!(
+            header_status.or(trailer_status).as_deref(),
+            Some("3"),
+            "AdminGrpcService must reject malformed {hdr_name} with INVALID_ARGUMENT (3)"
+        );
+    }
+
+    // 2. AdminHttpService (HTTP/2 /admin/v1/halts on GrpcDispatcher) rejects with HTTP 400.
+    for (hdr_name, hdr_val) in [
+        (
+            "forwarded",
+            hyper::header::HeaderValue::from_static(r#"x=", for=198.51.100.1"#),
+        ),
+        ("x-forwarded-for", xff_obs.clone()),
+    ] {
+        let req = hyper::Request::builder()
+            .method("GET")
+            .uri(format!("http://{addr}{ADMIN_HALTS_PATH}"))
+            .header("authorization", "Bearer ops-secret")
+            .header(hdr_name, hdr_val)
+            .body(Full::new(Bytes::new()))
+            .expect("req");
+        let resp = sender.send_request(req).await.expect("send");
+        assert_eq!(
+            resp.status().as_u16(),
+            400,
+            "AdminHttpService must reject malformed {hdr_name} with HTTP 400"
+        );
+    }
+
+    // 3. Regular data-plane gRPC (lf.a2a.v1.A2AService/ListTasks) rejects with INVALID_ARGUMENT (3).
+    for (hdr_name, hdr_val) in [
+        (
+            "forwarded",
+            hyper::header::HeaderValue::from_static(r#"x=", for=198.51.100.1"#),
+        ),
+        ("x-forwarded-for", xff_obs),
+    ] {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/lf.a2a.v1.A2AService/ListTasks"))
+            .header("a2a-version", "1.0")
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .header(hdr_name, hdr_val)
+            .body(Full::new(empty_grpc_frame.clone()))
+            .expect("req");
+        let resp = sender.send_request(req).await.expect("send");
+        let header_status = resp
+            .headers()
+            .get("grpc-status")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let collected = resp.into_body().collect().await.expect("collect");
+        let trailer_status = collected
+            .trailers()
+            .and_then(|t| t.get("grpc-status"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        assert_eq!(
+            header_status.or(trailer_status).as_deref(),
+            Some("3"),
+            "data-plane gRPC must reject malformed {hdr_name} with INVALID_ARGUMENT (3)"
+        );
+    }
+}

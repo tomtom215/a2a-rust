@@ -736,6 +736,11 @@ impl WebSocketDispatcher {
                     if let Err(refused) = origins.check(&head) {
                         return Ok(http_upgrade::from_handshake(refused));
                     }
+                    if let Err(err) = super::check_forwarded_headers(head.headers()) {
+                        return Ok(crate::dispatch::rest::server_error_to_response(
+                            &crate::error::ServerError::Protocol(err),
+                        ));
+                    }
                     let version =
                         match check_a2a_version(&head, require_version, &supported_versions) {
                             Ok(v) => v,

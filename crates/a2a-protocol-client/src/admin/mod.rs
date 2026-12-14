@@ -39,29 +39,11 @@ const DEFAULT_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default TCP connect timeout for [`AdminClient`] calls.
 const DEFAULT_ADMIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Header names treated as credentials for the plaintext-transport guard.
-const ADMIN_CREDENTIAL_HEADERS: [&str; 7] = [
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "x-api-key",
-    "api-key",
-    "x-admin-token",
-    "x-auth-token",
-];
-
 /// Returns the first credential-bearing header name present in `headers`.
 pub(super) fn plaintext_credential_header(
     headers: &HashMap<String, Zeroizing<String>>,
 ) -> Option<&str> {
-    headers
-        .keys()
-        .find(|name| {
-            ADMIN_CREDENTIAL_HEADERS
-                .iter()
-                .any(|c| name.eq_ignore_ascii_case(c))
-        })
-        .map(String::as_str)
+    crate::plaintext::credential_header_name(headers)
 }
 
 /// HTTP client for an agent's authenticated admin control plane

@@ -92,6 +92,30 @@ fn default_guard_refuses_plaintext_credentials_to_remote_host() {
 }
 
 #[test]
+fn default_guard_refuses_api_key_and_admin_token_headers_case_insensitively() {
+    for endpoint in ["http://agent.example/a2a", "ws://agent.example/ws"] {
+        let mut guard = Guard::default();
+        guard.arm(endpoint);
+        for header in [
+            "x-api-key",
+            "X-API-Key",
+            "api-key",
+            "API-Key",
+            "x-admin-token",
+            "X-Admin-Token",
+            "x-auth-token",
+            "X-Auth-Token",
+        ] {
+            let req = request(&[header], &[]);
+            assert!(
+                matches!(guard.check(&req), Err(ClientError::InsecureTransport(_))),
+                "{header} over {endpoint} must be refused by default PlaintextGuard"
+            );
+        }
+    }
+}
+
+#[test]
 fn without_refuse_the_call_goes_and_is_logged_once() {
     let mut guard = Guard::default();
     guard.allow_plaintext();

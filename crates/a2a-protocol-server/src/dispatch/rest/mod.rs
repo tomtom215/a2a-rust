@@ -23,10 +23,10 @@ pub(crate) use error_response::{error_json_response, server_error_to_response};
 pub(crate) use error_response::{params_from_slice, params_from_value};
 #[cfg(feature = "axum")]
 pub(crate) use params::Unreadable;
+pub(super) use response::probe;
 #[cfg(feature = "axum")]
 pub(crate) use response::ready_body;
 pub(crate) use response::{extended_card_response, json_ok_response};
-pub(super) use response::{probe, read_body_limited};
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -139,14 +139,6 @@ impl RestDispatcher {
         let query = req.uri().query().unwrap_or("").to_owned();
         trace_debug!(http_method = %method, %path, "dispatching REST request");
 
-        // Handle CORS preflight requests.
-        if method == "OPTIONS" {
-            if let Some(ref cors) = self.cors {
-                return cors.preflight_response();
-            }
-            return health_response();
-        }
-
         // Reject oversized query strings (DoS protection).
         if query.len() > self.config.max_query_string_length {
             let mut resp = refused(error_json_response(
@@ -157,10 +149,29 @@ impl RestDispatcher {
                     self.config.max_query_string_length
                 ),
             ));
-            if let Some(ref cors) = self.cors {
+            if !super::AdminControlPlane::matches_path(&path)
+                && let Some(ref cors) = self.cors
+            {
                 cors.apply_headers(&mut resp);
             }
             return resp;
+        }
+
+        // Admin control plane routes are handled before public CORS preflight
+        // and deliberately never receive public CORS headers.
+        if super::AdminControlPlane::matches_path(&path) {
+            return match &self.admin {
+                Some(admin) => admin.dispatch_http(req).await,
+                None => refused(not_found_response()),
+            };
+        }
+
+        // Handle CORS preflight requests (data-plane routes only).
+        if method == "OPTIONS" {
+            if let Some(ref cors) = self.cors {
+                return cors.preflight_response();
+            }
+            return health_response();
         }
 
         // Liveness is a constant; readiness asks the handler. Until
@@ -174,15 +185,12 @@ impl RestDispatcher {
             return resp;
         }
 
-        if super::AdminControlPlane::matches_path(&path) {
-            let mut resp = match &self.admin {
-                Some(admin) => admin.dispatch_http(req).await,
-                None => refused(not_found_response()),
-            };
-            if let Some(ref cors) = self.cors {
-                cors.apply_headers(&mut resp);
-            }
-            return resp;
+        // Reject malformed / non-ASCII proxy-forwarded headers before auth,
+        // rate-limiting, or fallback logic can observe them.
+        if let Err(err) = super::check_forwarded_headers(req.headers()) {
+            return refused(server_error_to_response(
+                &crate::error::ServerError::Protocol(err),
+            ));
         }
 
         // Validate Content-Type for POST/PUT/PATCH requests. 400, not 415:

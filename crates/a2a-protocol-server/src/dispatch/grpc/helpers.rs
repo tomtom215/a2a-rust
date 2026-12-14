@@ -56,6 +56,8 @@ pub(super) fn validated_metadata_for(
     require_version: bool,
     supported: &[a2a_protocol_types::ProtocolVersion],
 ) -> Result<HashMap<String, String>, Status> {
+    crate::dispatch::check_forwarded_headers(metadata.as_ref())
+        .map_err(|e| server_error_to_status(&ServerError::Protocol(e)))?;
     let mut headers = extract_metadata(metadata);
     let version = crate::dispatch::negotiate_version_metadata(&headers, require_version, supported)
         .map_err(|e| server_error_to_status(&ServerError::Protocol(e)))?;

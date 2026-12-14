@@ -110,7 +110,7 @@ pub fn is_negotiable_path(path: &str) -> bool {
     !matches!(
         path,
         "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
-    ) && !path.starts_with("/admin/v1/")
+    ) && !crate::dispatch::AdminControlPlane::matches_path(path)
 }
 
 /// The `type/subtype` of a media type, without parameters or whitespace.

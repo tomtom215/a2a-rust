@@ -103,7 +103,9 @@ pub(crate) const fn has_credentials(opts: &GlobalOpts) -> bool {
 /// `false`, both `--header` and `--client-cert` are omitted while `--cacert`
 /// trust roots are preserved.
 pub(crate) fn fetch_options(opts: &GlobalOpts, with_credentials: bool) -> CardFetchOptions {
-    let mut options = CardFetchOptions::default().with_timeout(Duration::from_secs(opts.timeout));
+    let mut options = CardFetchOptions::default()
+        .require_https_credentials()
+        .with_timeout(Duration::from_secs(opts.timeout));
     if with_credentials {
         let headers = header_map(opts);
         // The caller decided that `--header` goes to the JWK Set's host too
@@ -360,6 +362,7 @@ pub async fn connect(url: &str, opts: &GlobalOpts) -> Result<(A2aClient, Route),
         // here and handed over. Headers ride the upgrade request — the
         // transport's own documentation says per-request ones are dropped.
         let mut config = WebSocketTransportConfig::default()
+            .require_https_credentials()
             .with_request_timeout(timeout)
             .with_send_timeout(send_timeout)
             .with_connect_timeout(timeout.min(DEFAULT_CONNECT_TIMEOUT))

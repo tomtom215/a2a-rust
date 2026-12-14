@@ -118,6 +118,9 @@ pub struct CardFetchOptions {
     /// See [`with_require_signature`](Self::with_require_signature).
     #[cfg(feature = "signing")]
     require_signature: bool,
+    /// Whether credential-bearing headers may be sent over plaintext `http://`
+    /// to non-loopback hosts. Default: `false` (fail-closed).
+    allow_plaintext_credentials: bool,
     /// See [`with_tls_config`](Self::with_tls_config).
     #[cfg(feature = "tls-rustls")]
     tls: Option<Arc<rustls::ClientConfig>>,
@@ -128,6 +131,9 @@ impl std::fmt::Debug for CardFetchOptions {
         let mut f = f.debug_struct("CardFetchOptions");
         f.field("header_names", &crate::redact::names(self.headers.keys()))
             .field("timeout", &self.timeout);
+        if self.allow_plaintext_credentials {
+            f.field("allow_plaintext_credentials", &true);
+        }
         #[cfg(feature = "signing")]
         f.field(
             "jwks_header_names",
@@ -151,6 +157,7 @@ impl Default for CardFetchOptions {
             #[cfg(feature = "signing")]
             jwks_headers: HashMap::new(),
             timeout: CARD_FETCH_BUDGET,
+            allow_plaintext_credentials: false,
             #[cfg(feature = "signing")]
             signature_keys: None,
             #[cfg(feature = "signing")]
@@ -288,6 +295,22 @@ impl CardFetchOptions {
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Refuses sending credential-bearing headers over plaintext `http://` to
+    /// non-loopback hosts (the default).
+    #[must_use]
+    pub const fn require_https_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = false;
+        self
+    }
+
+    /// Explicitly opts in to sending credential-bearing headers over plaintext
+    /// `http://` to non-loopback hosts (for local or tunneled development only).
+    #[must_use]
+    pub const fn allow_plaintext_credentials(mut self) -> Self {
+        self.allow_plaintext_credentials = true;
         self
     }
 
@@ -920,6 +943,11 @@ async fn fetch_inner(
     cached: Option<&CachedCard>,
     options: &CardFetchOptions,
 ) -> ClientResult<Fetched> {
+    crate::plaintext::check_headers_for_endpoint(
+        url,
+        &options.headers,
+        options.allow_plaintext_credentials,
+    )?;
     let mut builder = hyper::Request::builder()
         .method(hyper::Method::GET)
         .uri(crate::redact::without_userinfo(url))

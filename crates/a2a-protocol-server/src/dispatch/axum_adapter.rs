@@ -140,6 +140,7 @@ mod validate;
 pub struct A2aRouter {
     handler: Arc<RequestHandler>,
     config: super::DispatchConfig,
+    admin: Option<super::AdminControlPlane>,
     #[cfg(feature = "websocket")]
     websocket: Option<super::websocket::WebSocketUpgrades>,
     /// The router [`Dispatcher::dispatch`](crate::serve::Dispatcher::dispatch)
@@ -176,10 +177,19 @@ impl A2aRouter {
         Self {
             handler,
             config,
+            admin: None,
             #[cfg(feature = "websocket")]
             websocket: None,
             router: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Opts into serving the authenticated admin control plane
+    /// (`/admin/v1/halts`, `/admin/v1/leases`) on this router.
+    #[must_use]
+    pub fn with_admin(mut self, admin: super::AdminControlPlane) -> Self {
+        self.admin = Some(admin);
+        self
     }
 
     /// Serves the WebSocket binding on this router too (audit B-25, ADR
@@ -236,6 +246,16 @@ impl A2aRouter {
         // No upgrade route without the feature: merging an empty router adds none.
         #[cfg(not(feature = "websocket"))]
         let websocket = Router::new();
+        let admin_router = self.admin.clone().map_or_else(Router::new, |admin| {
+            Router::new()
+                .route(
+                    "/admin/v1/{*rest}",
+                    axum::routing::any(handle_admin_request),
+                )
+                .route("/admin/v1/", axum::routing::any(handle_admin_request))
+                .route("/admin/v1", axum::routing::any(handle_admin_request))
+                .with_state(admin)
+        });
         let card_handler = card_handler(&self.handler, self.config.agent_card_max_age);
         let state = A2aState {
             handler: Arc::clone(&self.handler),
@@ -250,6 +270,7 @@ impl A2aRouter {
             // this router is merged into, and axum refuses to merge two routers that both have one.
             .method_not_allowed_fallback(method_not_allowed)
             .with_state(state)
+            .merge(admin_router)
             .merge(websocket)
             .layer(axum::extract::DefaultBodyLimit::max(max_body))
             .layer(axum::middleware::from_fn_with_state(
@@ -374,6 +395,33 @@ impl crate::serve::Dispatcher for A2aRouter {
             None => Box::pin(std::future::ready(true)),
         }
     }
+}
+
+/// Dispatches `/admin/v1/*` requests through [`AdminControlPlane`],
+/// authenticating before reading the request body.
+async fn handle_admin_request(
+    State(admin): State<super::AdminControlPlane>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    if let Err(err) = super::check_forwarded_headers(req.headers()) {
+        return handler_error_to_response(&crate::error::ServerError::Protocol(err));
+    }
+    let (parts, body) = req.into_parts();
+    let mut headers = super::header_fields(&parts.headers);
+    headers.insert(":path".to_owned(), parts.uri.path().to_owned());
+    let peer = super::peer_of(&parts.extensions).or_else(|| {
+        parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|info| info.0)
+    });
+    super::record_peer_addr(&mut headers, peer);
+    super::record_peer_certificate(&mut headers, super::certificate_of(&parts.extensions));
+    let query = parts.uri.query().unwrap_or("");
+    let resp = admin
+        .dispatch_http_parts(parts.method, parts.uri.path(), query, headers, body)
+        .await;
+    hyper_to_axum(resp)
 }
 
 /// `GET /` with `Upgrade: websocket` (ADR 0055); any other `GET /` is not

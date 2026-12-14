@@ -13,6 +13,7 @@ pub mod combined;
 #[cfg(any(feature = "websocket", feature = "grpc"))]
 pub(crate) mod connection_limit;
 pub mod cors;
+mod forwarded;
 #[cfg(feature = "grpc")]
 pub mod grpc;
 pub mod hsts;
@@ -28,6 +29,7 @@ mod well_known;
 pub use admin::{AdminControlPlane, AdminDispatcher};
 pub use combined::CombinedDispatcher;
 pub use cors::CorsConfig;
+pub(crate) use forwarded::{check_forwarded_headers, is_forwarded_header};
 #[cfg(feature = "grpc")]
 pub use grpc::{GrpcConfig, GrpcDispatcher};
 pub use hsts::Hsts;
@@ -76,12 +78,8 @@ pub struct DispatchConfig {
     pub body_read_timeout: std::time::Duration,
     /// Maximum query string length. Default: 4096.
     ///
-    /// Honoured by [`RestDispatcher`], which
-    /// checks it before parsing. **Not** by the Axum router, which serves the
-    /// same REST routes but hands query parsing to Axum's `Query` extractor —
-    /// so "REST only", as this line used to read, named the binding when it
-    /// meant the type. What bounds a query string there is the HTTP server's
-    /// own header limits, not this number.
+    /// Honoured by both [`RestDispatcher`] and the Axum router (`A2aRouter`),
+    /// returning HTTP `414 URI Too Long` when exceeded.
     pub max_query_string_length: usize,
     /// SSE keep-alive interval. Default: 30 seconds.
     ///
@@ -163,7 +161,7 @@ impl DispatchConfig {
         self
     }
 
-    /// Sets the maximum query string length (REST only).
+    /// Sets the maximum query string length (HTTP+JSON / Axum REST routes).
     #[must_use]
     pub const fn with_max_query_string_length(mut self, length: usize) -> Self {
         self.max_query_string_length = length;
@@ -344,14 +342,34 @@ pub(crate) fn header_fields(
 
 /// The value of the field `name` (any case): its lines joined in order with
 /// `", "`, or with `"; "` for `cookie`, which HTTP/2 splits into one line per
-/// cookie (RFC 9113 §8.2.3). A line that is not visible ASCII is left out;
-/// `None` when no line is left.
+/// cookie (RFC 9113 §8.2.3).
+///
+/// For proxy-forwarded identity and client-certificate headers
+/// (`x-forwarded-for`, `forwarded`, `x-forwarded-client-cert`,
+/// `x-amzn-mtls-clientcert`, `x-ssl-client-cert`), lines containing non-ASCII
+/// `obs-text` bytes are preserved lossily from `HeaderValue::as_bytes()` rather
+/// than silently dropped, so a client-injected `obs-text` byte cannot discard a
+/// proxy-appended entry on the right. For other headers, non-visible-ASCII
+/// lines are omitted; `None` when no line is left.
 pub(crate) fn field_value(headers: &hyper::HeaderMap, name: &str) -> Option<String> {
     let separator = if name.eq_ignore_ascii_case("cookie") {
         "; "
     } else {
         ", "
     };
+    if is_forwarded_header(name) {
+        let lines: Vec<std::borrow::Cow<'_, str>> = headers
+            .get_all(name)
+            .iter()
+            .map(|line| {
+                line.to_str().map_or_else(
+                    |_| String::from_utf8_lossy(line.as_bytes()),
+                    std::borrow::Cow::Borrowed,
+                )
+            })
+            .collect();
+        return (!lines.is_empty()).then(|| lines.join(separator));
+    }
     let lines: Vec<&str> = headers
         .get_all(name)
         .iter()

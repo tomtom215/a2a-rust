@@ -349,11 +349,14 @@ async fn admin_verified_caller_identity_cannot_be_spoofed_by_request_by_field() 
         "verified caller identity must win over untrusted request `by`"
     );
 
-    // Without a verified caller identity (unlabelled token + non-strict plane),
+    // Without a verified caller identity (unlabelled token + explicitly relaxed plane),
     // caller-supplied `by` is used as fallback.
     let handler2 = make_handler(InstantWorker);
     let unlabelled = BearerTokenAuthInterceptor::new(["anon-admin"]);
-    let relaxed = AdminControlPlane::new(handler2, unlabelled).expect("relaxed");
+    let relaxed = AdminControlPlane::new(handler2, unlabelled)
+        .expect("relaxed")
+        .require_caller_identity(false)
+        .expect("opt out of caller identity");
     let (addr2, _stop2) = spawn_http(AdminDispatcher::new(relaxed)).await;
     let fallback_req = serde_json::to_vec(
         &CreateHaltRequest::new(AdminHaltScope::tenant("globex"), "fallback-test")
@@ -474,4 +477,281 @@ async fn admin_http_leases_listing_postgres() {
 
     store.release(&tenant_a, "t1").await.expect("cleanup a");
     store.release(&tenant_b, "t2").await.expect("cleanup b");
+}
+
+struct CountingCompletionInterceptor {
+    before: Arc<std::sync::atomic::AtomicUsize>,
+    completed: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ServerInterceptor for CountingCompletionInterceptor {
+    fn before<'a>(
+        &'a self,
+        _ctx: &'a CallContext,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.before
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn after<'a>(
+        &'a self,
+        _ctx: &'a CallContext,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn on_complete<'a>(
+        &'a self,
+        _ctx: &'a CallContext,
+        _outcome: a2a_protocol_server::interceptor::CallOutcome<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        self.completed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+
+struct FailingPutHaltStore;
+
+impl a2a_protocol_server::store::HaltStore for FailingPutHaltStore {
+    fn load(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = A2aResult<Vec<a2a_protocol_server::store::StoredHalt>>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn put<'a>(
+        &'a self,
+        _halt: &'a a2a_protocol_server::store::StoredHalt,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::internal(
+                "halt store write unavailable",
+            ))
+        })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _scope: &'a a2a_protocol_server::handler::HaltScope,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<bool>> + Send + 'a>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+#[tokio::test]
+async fn admin_http_runs_on_complete_and_records_required_audit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let before = Arc::new(AtomicUsize::new(0));
+    let completed = Arc::new(AtomicUsize::new(0));
+
+    #[cfg(feature = "audit")]
+    let audit_store: Arc<dyn a2a_protocol_server::audit::AuditStore> =
+        Arc::new(a2a_protocol_server::audit::InMemoryAuditStore::new());
+    #[cfg(feature = "audit")]
+    let audit_log = Arc::new(
+        a2a_protocol_server::audit::AuditLog::new(Arc::clone(&audit_store)).require_record(true),
+    );
+
+    let builder = RequestHandlerBuilder::new(InstantWorker).without_agent_card();
+    #[cfg(feature = "audit")]
+    let builder = builder.with_audit(Arc::clone(&audit_log));
+    let handler = Arc::new(builder.build().expect("handler"));
+
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth())
+        .expect("admin")
+        .with_interceptor(CountingCompletionInterceptor {
+            before: Arc::clone(&before),
+            completed: Arc::clone(&completed),
+        })
+        .expect("interceptor");
+    let (addr, _stop) = spawn_http(AdminDispatcher::new(admin)).await;
+
+    // 1. Successful RPC.
+    let (status, _, _) = send_ops(addr, "GET", ADMIN_HALTS_PATH, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(before.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        completed.load(Ordering::SeqCst),
+        1,
+        "on_complete must run after successful admin HTTP RPC"
+    );
+
+    // 2. Failing RPC (empty halt reason -> 400).
+    let bad_body =
+        serde_json::to_vec(&CreateHaltRequest::new(AdminHaltScope::all(), "   ")).expect("json");
+    let (status, _, _) = send_ops(addr, "POST", ADMIN_HALTS_PATH, Some(&bad_body)).await;
+    assert_eq!(status, 400);
+    assert_eq!(before.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        completed.load(Ordering::SeqCst),
+        2,
+        "on_complete must run after failed admin HTTP RPC"
+    );
+
+    #[cfg(feature = "audit")]
+    {
+        let exported = audit_log.export("").await.expect("export");
+        let call_records: Vec<_> = exported
+            .iter()
+            .filter(|r| r.kind == a2a_protocol_extensions::audit::kind::CALL)
+            .collect();
+        assert!(
+            call_records.len() >= 2,
+            "admin HTTP RPCs must write `call` outcome records to the audit log, got {call_records:?}"
+        );
+        // No in-flight entries leaked under required audit.
+        let reconciled = audit_log
+            .reconcile_unresolved("", 0, Duration::ZERO)
+            .await
+            .expect("reconcile");
+        assert!(
+            reconciled.is_empty(),
+            "completed admin HTTP RPCs must not leave unresolved in-flight audit entries: {reconciled:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_http_requires_caller_identity_by_default() {
+    let handler = make_handler(InstantWorker);
+    let unlabelled = BearerTokenAuthInterceptor::new(["anon-token"]);
+    let admin = AdminControlPlane::new(Arc::clone(&handler), unlabelled).expect("admin");
+    let (addr, _stop) = spawn_http(AdminDispatcher::new(admin)).await;
+
+    let (status, _, _) = send_http(addr, "GET", ADMIN_HALTS_PATH, Some("anon-token"), None).await;
+    assert_eq!(
+        status, 403,
+        "AdminControlPlane must default to require_caller_identity = true"
+    );
+}
+
+#[tokio::test]
+async fn admin_http_halt_returns_503_when_persistence_fails() {
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(InstantWorker)
+            .without_agent_card()
+            .with_halt_store(FailingPutHaltStore)
+            .build()
+            .expect("handler"),
+    );
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (addr, _stop) = spawn_http(AdminDispatcher::new(admin)).await;
+
+    let halt_body = serde_json::to_vec(&CreateHaltRequest::new(
+        AdminHaltScope::all(),
+        "persist-fail",
+    ))
+    .expect("json");
+    let (status, _, _) = send_ops(addr, "POST", ADMIN_HALTS_PATH, Some(&halt_body)).await;
+    assert_eq!(
+        status, 503,
+        "halt persistence failure (report.persisted == Some(false)) must return HTTP 503"
+    );
+}
+
+#[tokio::test]
+async fn admin_routes_strip_public_cors_headers_on_rest_and_combined() {
+    use a2a_protocol_server::dispatch::CorsConfig;
+
+    let handler = make_handler(InstantWorker);
+    let admin_rest = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (rest_addr, _s1) = spawn_http(
+        RestDispatcher::new(Arc::clone(&handler))
+            .with_cors(CorsConfig::permissive())
+            .with_admin(admin_rest),
+    )
+    .await;
+
+    let admin_comb = AdminControlPlane::new(Arc::clone(&handler), ops_auth()).expect("admin");
+    let (comb_addr, _s2) = spawn_http(
+        CombinedDispatcher::new(handler)
+            .with_cors(CorsConfig::permissive())
+            .with_admin(admin_comb),
+    )
+    .await;
+
+    for (label, addr) in [("rest", rest_addr), ("combined", comb_addr)] {
+        for (method, path, token) in [
+            ("GET", ADMIN_HALTS_PATH, Some("ops-secret")),
+            ("GET", ADMIN_HALTS_PATH, None),
+            ("OPTIONS", ADMIN_HALTS_PATH, None),
+            ("OPTIONS", "/admin/v1", None),
+            ("GET", "/admin/v1", Some("ops-secret")),
+            ("GET", ADMIN_LEASES_PATH, Some("ops-secret")),
+        ] {
+            let (_status, headers, _) = send_http(addr, method, path, token, None).await;
+            for name in headers.keys() {
+                assert!(
+                    !name.as_str().starts_with("access-control-"),
+                    "{label} {method} {path} must not emit public CORS header {name}: {headers:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn admin_http_pre_auth_interceptor_throttles_brute_force_attempts() {
+    use a2a_protocol_server::auth::{AuthFailureThrottle, AuthFailureThrottleConfig};
+
+    #[cfg(feature = "audit")]
+    let audit_store: Arc<dyn a2a_protocol_server::audit::AuditStore> =
+        Arc::new(a2a_protocol_server::audit::InMemoryAuditStore::new());
+    #[cfg(feature = "audit")]
+    let audit_log = Arc::new(
+        a2a_protocol_server::audit::AuditLog::new(Arc::clone(&audit_store)).require_record(true),
+    );
+    let builder = RequestHandlerBuilder::new(InstantWorker).without_agent_card();
+    #[cfg(feature = "audit")]
+    let builder = builder.with_audit(Arc::clone(&audit_log));
+    let handler = Arc::new(builder.build().expect("handler"));
+
+    let throttle = AuthFailureThrottle::new(
+        AuthFailureThrottleConfig::default()
+            .with_max_failures(2)
+            .with_window_secs(60),
+    )
+    .expect("throttle");
+    let admin = AdminControlPlane::new(Arc::clone(&handler), ops_auth())
+        .expect("admin")
+        .with_pre_auth_interceptor(throttle)
+        .expect("pre-auth throttle");
+    let (addr, _stop) = spawn_http(AdminDispatcher::new(admin)).await;
+
+    // Two bad attempts are counted by AuthFailureThrottle::on_complete (401).
+    for _ in 0..2 {
+        let (status, _, _) =
+            send_http(addr, "GET", ADMIN_HALTS_PATH, Some("wrong-secret"), None).await;
+        assert_eq!(status, 401);
+    }
+    // Third attempt (even with a valid token) is throttled BEFORE auth (429).
+    let (status, headers, _) =
+        send_http(addr, "GET", ADMIN_HALTS_PATH, Some("ops-secret"), None).await;
+    assert_eq!(
+        status, 429,
+        "pre-auth AuthFailureThrottle must return 429 after max_failures"
+    );
+    assert!(headers.contains_key("retry-after"));
+
+    // Pre-auth rejections under required audit must never leak in-flight entries.
+    #[cfg(feature = "audit")]
+    {
+        let reconciled = audit_log
+            .reconcile_unresolved("", 0, Duration::ZERO)
+            .await
+            .expect("reconcile");
+        assert!(
+            reconciled.is_empty(),
+            "throttled admin HTTP calls must not leak unresolved in-flight audit entries: {reconciled:?}"
+        );
+    }
 }

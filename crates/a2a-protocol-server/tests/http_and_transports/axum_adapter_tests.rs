@@ -1119,3 +1119,234 @@ async fn axum_does_not_echo_extensions_on_pre_dispatch_refusals() {
         Some(EXT)
     );
 }
+
+#[tokio::test]
+async fn axum_router_enforces_max_query_string_length_with_414() {
+    use a2a_protocol_server::dispatch::DispatchConfig;
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .without_agent_card()
+            .build()
+            .expect("handler"),
+    );
+    let cfg = DispatchConfig::default().with_max_query_string_length(32);
+    let router = A2aRouter::with_config(handler, cfg).into_router();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    // Short query (<= 32 bytes) succeeds.
+    let ok_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/tasks?pageSize=10"))
+        .header("a2a-version", "1.0")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let ok_resp = client.request(ok_req).await.expect("resp");
+    assert_eq!(ok_resp.status().as_u16(), 200);
+
+    // Oversized query (> 32 bytes) must be rejected with HTTP 414 URI Too Long.
+    let long_q = "a".repeat(64);
+    let long_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/tasks?contextId={long_q}"))
+        .header("a2a-version", "1.0")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let long_resp = client.request(long_req).await.expect("resp");
+    assert_eq!(
+        long_resp.status().as_u16(),
+        414,
+        "A2aRouter must enforce DispatchConfig::max_query_string_length with HTTP 414"
+    );
+}
+
+#[tokio::test]
+async fn axum_router_with_admin_serves_authenticated_control_plane() {
+    use a2a_protocol_extensions::admin::{
+        ADMIN_HALTS_PATH, ADMIN_LEASES_PATH, AdminHaltScope, CreateHaltRequest, ListHaltsResponse,
+        ListLeasesResponse, ResumeActionResponse,
+    };
+    use a2a_protocol_server::BearerTokenAuthInterceptor;
+    use a2a_protocol_server::dispatch::AdminControlPlane;
+    use a2a_protocol_server::store::lease::{InMemoryLeaseStore, LeaseStore};
+
+    let leases = InMemoryLeaseStore::new();
+    let now_ms = a2a_protocol_server::store::lease::now_unix_ms();
+    leases
+        .grant("acme", "axum-task-1", 60_000, now_ms + 60_000)
+        .await
+        .expect("grant");
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .without_agent_card()
+            .with_lease_store(leases)
+            .build()
+            .expect("handler"),
+    );
+    let auth = BearerTokenAuthInterceptor::with_labelled_tokens([("ops-secret", "ops")]);
+    let admin = AdminControlPlane::new(Arc::clone(&handler), auth).expect("admin");
+    let router = A2aRouter::new(handler).with_admin(admin).into_router();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    // Unauthenticated request fails closed with 401 (no A2A-Version required).
+    let unauth = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}{ADMIN_HALTS_PATH}"))
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(unauth).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 401);
+
+    // Authenticated halt succeeds.
+    let halt_body = serde_json::to_vec(&CreateHaltRequest::new(
+        AdminHaltScope::tenant("acme"),
+        "axum-halt",
+    ))
+    .expect("json");
+    let halt_req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}{ADMIN_HALTS_PATH}"))
+        .header("authorization", "Bearer ops-secret")
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(halt_body)))
+        .expect("req");
+    let resp = client.request(halt_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+
+    // Authenticated list halts sees the halt.
+    let list_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}{ADMIN_HALTS_PATH}"))
+        .header("authorization", "Bearer ops-secret")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(list_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = resp.into_body().collect().await.expect("body").to_bytes();
+    let listed: ListHaltsResponse = serde_json::from_slice(&body).expect("list");
+    assert_eq!(listed.halts.len(), 1);
+    assert_eq!(listed.halts[0].reason, "axum-halt");
+
+    // Authenticated leases listing works.
+    let leases_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}{ADMIN_LEASES_PATH}?tenant=acme"))
+        .header("authorization", "Bearer ops-secret")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(leases_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = resp.into_body().collect().await.expect("body").to_bytes();
+    let lease_resp: ListLeasesResponse = serde_json::from_slice(&body).expect("leases");
+    assert_eq!(lease_resp.leases.len(), 1);
+    assert_eq!(lease_resp.leases[0].task_id, "axum-task-1");
+
+    // Authenticated resume lifts the halt.
+    let resume_req = hyper::Request::builder()
+        .method("DELETE")
+        .uri(format!(
+            "http://{addr}{ADMIN_HALTS_PATH}?scope=tenant&tenant=acme"
+        ))
+        .header("authorization", "Bearer ops-secret")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(resume_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = resp.into_body().collect().await.expect("body").to_bytes();
+    let resumed: ResumeActionResponse = serde_json::from_slice(&body).expect("resume");
+    assert!(resumed.resumed);
+}
+
+#[tokio::test]
+async fn axum_router_with_admin_omits_required_extensions_and_honors_base_path() {
+    use a2a_protocol_extensions::admin::ADMIN_HALTS_PATH;
+    use a2a_protocol_server::BearerTokenAuthInterceptor;
+    use a2a_protocol_server::dispatch::{AdminControlPlane, DispatchConfig};
+    use a2a_protocol_types::agent_card::{
+        AgentCapabilities, AgentCard, AgentInterface, AgentSkill,
+    };
+    use a2a_protocol_types::extensions::AgentExtension;
+
+    let card = AgentCard::new(
+        "ext-agent",
+        "1.0",
+        AgentInterface::rest("https://agent.test"),
+    )
+    .with_description("test agent with required extension")
+    .with_skill(AgentSkill::new("echo", "Echo", "echo").with_tags(vec!["echo".to_owned()]))
+    .with_capabilities(AgentCapabilities::none().with_extensions(vec![
+        AgentExtension::new("https://example.com/ext/required").with_required(true),
+    ]));
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .with_agent_card(card)
+            .build()
+            .expect("handler"),
+    );
+    let auth = BearerTokenAuthInterceptor::with_labelled_tokens([("ops-secret", "ops")]);
+    let admin = AdminControlPlane::new(Arc::clone(&handler), auth).expect("admin");
+    let config = DispatchConfig::default()
+        .with_base_path("/api")
+        .expect("base_path")
+        .with_max_query_string_length(32);
+    let router = A2aRouter::with_config(handler, config)
+        .with_admin(admin)
+        .into_router();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    // Base-path-prefixed admin request succeeds without A2A-Version and MUST NOT
+    // stamp data-plane A2A-Extensions even when the agent card declares a required extension.
+    let list_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/api{ADMIN_HALTS_PATH}"))
+        .header("authorization", "Bearer ops-secret")
+        .header("a2a-extensions", "https://example.com/ext/required")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(list_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert!(
+        resp.headers()
+            .get(a2a_protocol_types::A2A_EXTENSIONS_HEADER)
+            .is_none(),
+        "admin control-plane responses on A2aRouter must not emit data-plane A2A-Extensions header: {:?}",
+        resp.headers()
+    );
+
+    // Oversized query string on base-path admin route still returns 414.
+    let long_q = "a".repeat(64);
+    let long_req = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/api{ADMIN_HALTS_PATH}?{long_q}"))
+        .header("authorization", "Bearer ops-secret")
+        .body(Full::new(Bytes::new()))
+        .expect("req");
+    let resp = client.request(long_req).await.expect("resp");
+    assert_eq!(resp.status().as_u16(), 414);
+}

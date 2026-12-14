@@ -881,30 +881,35 @@ enum KeySource {
 }
 
 struct RemoteJwks {
+    state: Arc<RemoteJwksState>,
+    ttl: Duration,
+    /// The least time between a completed fetch and a refetch a key-id miss asks for.
+    refetch_interval: Duration,
+    /// The longest one request waits for keys, queueing included
+    /// ([`DEFAULT_JWKS_FETCH_BUDGET`]).
+    fetch_budget: Duration,
+}
+
+type FetchOutcome = A2aResult<(Jwks, u64)>;
+type FetchWatchRx = tokio::sync::watch::Receiver<Option<FetchOutcome>>;
+
+struct RemoteJwksState {
     url: String,
     /// When discovered via OIDC, the originating issuer URL used to enforce
     /// issuer-origin-aware SSRF and DNS pinning policy on every JWKS refresh.
     oidc_issuer: Option<String>,
-    ttl: Duration,
-    /// The least time between a fetch and a refetch a key-id miss asks for.
-    refetch_interval: Duration,
     cache: RwLock<Option<CachedJwks>>,
-    /// Whether a fetch is currently executing and when the last fetch began;
-    /// held under one mutex so `refetch` cannot observe "not in flight" before
-    /// another caller starts a fetch and updates `last_attempt`.
+    /// Active single-flight fetch watch channel and when the last fetch
+    /// completed; held under one mutex so callers atomically either coalesce
+    /// onto an active detached fetch or start a new one.
     refresh_state: std::sync::Mutex<RefreshState>,
-    refresh_lock: tokio::sync::Mutex<()>,
     /// How the last fetch that failed ended, and when, so the requests behind
     /// it are answered with that failure instead of each making a fetch of
-    /// their own (adversarial review R4); read and written under
-    /// `refresh_lock`.
+    /// their own.
     last_failure: std::sync::Mutex<Option<FailedFetch>>,
     /// Requests currently waiting for a refresh, to bound them
     /// ([`MAX_REFRESH_WAITERS`]).
     waiting: std::sync::atomic::AtomicUsize,
-    /// The longest one request waits for keys, queueing included
-    /// ([`DEFAULT_JWKS_FETCH_BUDGET`]).
-    fetch_budget: Duration,
     client: JwksHttpClient,
 }
 
@@ -931,19 +936,33 @@ pub const DEFAULT_JWKS_REFETCH_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct RefreshState {
-    in_flight: bool,
+    in_flight: Option<FetchWatchRx>,
     last_attempt: Option<std::time::Instant>,
 }
 
-/// Clears `RefreshState::in_flight` on drop, including cancellation or panic.
-struct InFlightGuard<'a>(&'a std::sync::Mutex<RefreshState>);
+/// Clears `RefreshState::in_flight` if the detached single-flight task panics
+/// or is cancelled before normal completion, without stamping `last_attempt`
+/// so a subsequent caller can immediately fetch a rotated key.
+struct DetachedInFlightGuard {
+    state: Arc<RemoteJwksState>,
+    armed: bool,
+}
 
-impl Drop for InFlightGuard<'_> {
+impl DetachedInFlightGuard {
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DetachedInFlightGuard {
     fn drop(&mut self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .in_flight = false;
+        if self.armed {
+            self.state
+                .refresh_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .in_flight = None;
+        }
     }
 }
 
@@ -1037,17 +1056,18 @@ impl JwtAuthInterceptor {
         Self {
             validator,
             keys: KeySource::Remote(Box::new(RemoteJwks {
-                url,
-                oidc_issuer,
+                state: Arc::new(RemoteJwksState {
+                    url,
+                    oidc_issuer,
+                    cache: RwLock::new(None),
+                    refresh_state: std::sync::Mutex::new(RefreshState::default()),
+                    last_failure: std::sync::Mutex::new(None),
+                    waiting: std::sync::atomic::AtomicUsize::new(0),
+                    client,
+                }),
                 ttl: DEFAULT_JWKS_TTL,
                 refetch_interval: DEFAULT_JWKS_REFETCH_INTERVAL,
-                cache: RwLock::new(None),
-                refresh_state: std::sync::Mutex::new(RefreshState::default()),
-                refresh_lock: tokio::sync::Mutex::new(()),
-                last_failure: std::sync::Mutex::new(None),
-                waiting: std::sync::atomic::AtomicUsize::new(0),
                 fetch_budget: DEFAULT_JWKS_FETCH_BUDGET,
-                client,
             })),
         }
     }
@@ -1257,36 +1277,50 @@ impl Drop for WaitingGuard<'_> {
 impl RemoteJwks {
     /// Returns the cached JWKS, fetching when absent or stale.
     ///
-    /// Requests that find the cache cold or expired queue on one lock, and the
-    /// first to hold it fetches. If that fetch fails, the requests behind it
-    /// are given **its error** and do not fetch, until a jittered cooldown
-    /// (the [refetch interval](JwtAuthInterceptor::with_jwks_refetch_interval))
-    /// has passed: a provider that is down is asked once, not once per request,
-    /// and no request waits through a queue of failing fetches. The wait itself
-    /// is bounded, by the fetch budget and by [`MAX_REFRESH_WAITERS`]. Every
-    /// path stays fail closed: no keys, no validation.
+    /// Requests that find the cache cold or expired coalesce onto one detached
+    /// single-flight fetch task so dropping one caller mid-fetch cannot abort
+    /// the fetch for waiters or poison the refetch cooldown. If that fetch
+    /// fails, requests behind it receive **its error** and do not fetch again
+    /// until a jittered cooldown
+    /// ([`with_jwks_refetch_interval`](JwtAuthInterceptor::with_jwks_refetch_interval))
+    /// elapses. Waiting is bounded by [`fetch_budget`](Self::fetch_budget) and
+    /// [`MAX_REFRESH_WAITERS`]. Every path stays fail closed: no keys, no
+    /// validation.
     async fn get(&self) -> A2aResult<(Jwks, u64)> {
         if let Some(entry) = self.cached_fresh_entry() {
             return Ok(entry);
         }
-        let _waiting = WaitingGuard::enter(&self.waiting).ok_or_else(|| {
+        let _waiting = WaitingGuard::enter(&self.state.waiting).ok_or_else(|| {
             A2aError::unavailable("too many requests are waiting for the identity provider's keys")
         })?;
-        // The fetch is bounded by the budget itself and its failure is shared, so
-        // a waiter ends within about one budget; the second is for the hand-over.
-        let refreshed = tokio::time::timeout(
-            self.fetch_budget.saturating_add(Duration::from_secs(1)),
-            async {
-                let _guard = self.refresh_lock.lock().await;
-                // Re-check after acquiring the lock: another caller may have fetched.
+        let rx = {
+            let mut st = self
+                .state
+                .refresh_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(rx) = st.in_flight.clone() {
+                rx
+            } else {
+                // Re-check under the coordinator lock: a fetch may have just finished.
                 if let Some(entry) = self.cached_fresh_entry() {
                     return Ok(entry);
                 }
-                if let Some(error) = self.recent_failure() {
+                if let Some(error) = self.state.recent_failure() {
                     return Err(error);
                 }
-                self.fetch_and_cache().await
-            },
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                st.in_flight = Some(rx.clone());
+                drop(st);
+                self.spawn_fetch(tx);
+                rx
+            }
+        };
+        // The detached fetch is bounded by `fetch_budget` itself; the extra
+        // second covers hand-over wakeup.
+        let refreshed = tokio::time::timeout(
+            self.fetch_budget.saturating_add(Duration::from_secs(1)),
+            wait_for_fetch(rx),
         )
         .await;
         refreshed.unwrap_or_else(|_| {
@@ -1296,6 +1330,160 @@ impl RemoteJwks {
         })
     }
 
+    /// Fetches the key set again for a token whose key id the cached set
+    /// (at `seen_generation`) lacks, unless the last completed fetch finished
+    /// within `refetch_interval` or a recent fetch failure is still in
+    /// cooldown; then, or when the fetch fails, `None`.
+    ///
+    /// Runs the HTTP fetch in a detached single-flight task and records
+    /// `last_attempt` only after the fetch completes, so an unauthenticated
+    /// caller dropping mid-fetch cannot abort coalesced waiters or poison the
+    /// cooldown against a legitimate caller presenting a newly rotated key.
+    async fn refetch(&self, seen_generation: u64) -> Option<Jwks> {
+        // Another caller may already have refreshed the cache after our `get()`.
+        if let Some((jwks, generation)) = self.cached_fresh_entry()
+            && generation != seen_generation
+        {
+            return Some(jwks);
+        }
+        // Fast-path before taking a waiter slot: refuse immediately during
+        // failure cooldown or after a completed fetch within `refetch_interval`
+        // when no detached refresh is currently in flight.
+        let fast_refuse = {
+            let st = self
+                .state
+                .refresh_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            st.in_flight.is_none()
+                && (self.state.recent_failure().is_some()
+                    || st
+                        .last_attempt
+                        .is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval)))
+        };
+        if fast_refuse {
+            // Re-check the cache after observing `in_flight.is_none()`: a
+            // completed refresh published the new generation before clearing
+            // `in_flight`.
+            if let Some((jwks, generation)) = self.cached_fresh_entry()
+                && generation != seen_generation
+            {
+                return Some(jwks);
+            }
+            return None;
+        }
+        let waiting = WaitingGuard::enter(&self.state.waiting);
+        if waiting.is_none() {
+            trace_warn!(
+                "too many requests are waiting for a JWKS refetch; rejecting unknown key id"
+            );
+        }
+        let _waiting = waiting?;
+        let rx = {
+            let mut st = self
+                .state
+                .refresh_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(rx) = st.in_flight.clone() {
+                rx
+            } else {
+                if let Some((jwks, generation)) = self.cached_fresh_entry()
+                    && generation != seen_generation
+                {
+                    return Some(jwks);
+                }
+                if self.state.recent_failure().is_some()
+                    || st
+                        .last_attempt
+                        .is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval))
+                {
+                    return None;
+                }
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                st.in_flight = Some(rx.clone());
+                drop(st);
+                self.spawn_fetch(tx);
+                rx
+            }
+        };
+        let refreshed = tokio::time::timeout(
+            self.fetch_budget.saturating_add(Duration::from_secs(1)),
+            wait_for_fetch(rx),
+        )
+        .await;
+        match refreshed {
+            Ok(Ok((jwks, _))) => Some(jwks),
+            Ok(Err(_error)) => {
+                trace_warn!(error = %_error, "JWKS refetch for an unknown key id failed");
+                None
+            }
+            Err(_) => {
+                trace_warn!("JWKS refetch for an unknown key id timed out waiting for keys");
+                None
+            }
+        }
+    }
+
+    fn spawn_fetch(&self, tx: tokio::sync::watch::Sender<Option<FetchOutcome>>) {
+        drop(tokio::spawn(self.build_fetch_future(tx)));
+    }
+
+    fn build_fetch_future(
+        &self,
+        tx: tokio::sync::watch::Sender<Option<FetchOutcome>>,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let state = Arc::clone(&self.state);
+        let fetch_budget = self.fetch_budget;
+        let refetch_interval = self.refetch_interval;
+        // Construct the guard BEFORE entering `async move` so it is captured in
+        // the future's initial state and clears `in_flight` even if the task is
+        // dropped before its first poll or `tokio::spawn` panics.
+        let mut guard = DetachedInFlightGuard {
+            state: Arc::clone(&state),
+            armed: true,
+        };
+        async move {
+            let outcome = state.fetch_and_cache(fetch_budget, refetch_interval).await;
+            // Record `last_attempt` ONLY AFTER `fetch().await` has completed
+            // (never before the fetch or on cancellation/panic), and clear
+            // `in_flight` atomically under the same mutex after publishing the
+            // new cache generation or failure cooldown.
+            {
+                let mut st = state
+                    .refresh_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                st.last_attempt = Some(std::time::Instant::now());
+                st.in_flight = None;
+            }
+            guard.disarm();
+            let _ = tx.send(Some(outcome));
+        }
+    }
+
+    fn cached_fresh_entry(&self) -> Option<(Jwks, u64)> {
+        self.state.cached_fresh_entry(self.ttl)
+    }
+}
+
+async fn wait_for_fetch(mut rx: FetchWatchRx) -> FetchOutcome {
+    loop {
+        let current = rx.borrow_and_update().clone();
+        if let Some(outcome) = current {
+            return outcome;
+        }
+        if rx.changed().await.is_err() {
+            return rx.borrow().clone().unwrap_or_else(|| {
+                Err(A2aError::unavailable(
+                    "the identity provider's key refresh ended unexpectedly",
+                ))
+            });
+        }
+    }
+}
+
+impl RemoteJwksState {
     /// The error of the last failed fetch, while its cooldown lasts.
     fn recent_failure(&self) -> Option<A2aError> {
         let failure = self
@@ -1311,14 +1499,12 @@ impl RemoteJwks {
     /// Remembers a failed fetch for a cooldown of the refetch interval, plus up
     /// to a fifth of it again so that replicas that failed together do not
     /// ask together. A zero interval remembers nothing.
-    fn record_failure(&self, error: &A2aError) {
-        if self.refetch_interval.is_zero() {
+    fn record_failure(&self, error: &A2aError, refetch_interval: Duration) {
+        if refetch_interval.is_zero() {
             return;
         }
         let fifth = u32::try_from(uuid::Uuid::new_v4().as_u128() % 200).unwrap_or(0);
-        let cooldown = self
-            .refetch_interval
-            .saturating_add(self.refetch_interval / 1000 * fifth);
+        let cooldown = refetch_interval.saturating_add(refetch_interval / 1000 * fifth);
         *self
             .last_failure
             .lock()
@@ -1329,114 +1515,16 @@ impl RemoteJwks {
         });
     }
 
-    /// Whether a fetch began within `refetch_interval` (called under `refresh_lock`).
-    fn attempted_recently(&self) -> bool {
-        self.refresh_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .last_attempt
-            .is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval))
-    }
-
-    /// Whether a fetch began within `refetch_interval` and is no longer in flight.
-    ///
-    /// Reading `in_flight` and `last_attempt` under the same mutex prevents a
-    /// concurrent caller from observing "no fetch in flight" just before a
-    /// peer starts a fetch and updates `last_attempt`, which would otherwise
-    /// cause the first caller to reject instead of coalescing onto the fetch.
-    fn completed_attempt_recently(&self) -> bool {
-        let state = self
-            .refresh_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (in_flight, last_attempt) = (state.in_flight, state.last_attempt);
-        drop(state);
-        !in_flight && last_attempt.is_some_and(|at| too_soon(at.elapsed(), self.refetch_interval))
-    }
-
-    /// Fetches the key set again for a token whose key id the cached set
-    /// (at `seen_generation`) lacks, unless the last fetch began within
-    /// `refetch_interval` or a recent fetch failure is still in cooldown; then,
-    /// or when the fetch fails, `None`.
-    ///
-    /// Shares the same [`MAX_REFRESH_WAITERS`] bound, timeout budget and
-    /// failure cooldown as [`get`](Self::get), so an unauthenticated flood of
-    /// unknown `kid` tokens cannot queue unbounded waiters behind a slow or
-    /// unreachable identity provider, while concurrent callers arriving during
-    /// an in-flight rotation refetch wait for it (up to the waiter cap) and
-    /// receive the newly rotated keys.
-    async fn refetch(&self, seen_generation: u64) -> Option<Jwks> {
-        // Another caller may already have refreshed the cache after our `get()`.
-        if let Some((jwks, generation)) = self.cached_fresh_entry()
-            && generation != seen_generation
-        {
-            return Some(jwks);
-        }
-        // Fast-path before taking a waiter slot or contending on `refresh_lock`:
-        // refuse immediately during failure cooldown, or after a completed fetch
-        // within `refetch_interval` when no refresh is currently in flight.
-        if self.recent_failure().is_some() || self.completed_attempt_recently() {
-            // Re-check the cache after observing `!in_flight`: a refresh that
-            // completed between our first cache read and acquiring
-            // `refresh_state` published the new generation before clearing
-            // `in_flight`.
-            if let Some((jwks, generation)) = self.cached_fresh_entry()
-                && generation != seen_generation
-            {
-                return Some(jwks);
-            }
-            return None;
-        }
-        let waiting = WaitingGuard::enter(&self.waiting);
-        if waiting.is_none() {
-            trace_warn!(
-                "too many requests are waiting for a JWKS refetch; rejecting unknown key id"
-            );
-        }
-        let _waiting = waiting?;
-        let refreshed = tokio::time::timeout(
-            self.fetch_budget.saturating_add(Duration::from_secs(1)),
-            async {
-                let _guard = self.refresh_lock.lock().await;
-                if let Some((jwks, generation)) = self.cached_fresh_entry()
-                    && generation != seen_generation
-                {
-                    return Some(jwks);
-                }
-                if self.recent_failure().is_some() || self.attempted_recently() {
-                    return None;
-                }
-                match self.fetch_and_cache().await {
-                    Ok((jwks, _)) => Some(jwks),
-                    Err(_error) => {
-                        trace_warn!(error = %_error, "JWKS refetch for an unknown key id failed");
-                        None
-                    }
-                }
-            },
-        )
-        .await;
-        if refreshed.is_err() {
-            trace_warn!("JWKS refetch for an unknown key id timed out waiting for keys");
-        }
-        refreshed.ok().flatten()
-    }
-
-    /// Fetches the key set and caches it; the caller holds `refresh_lock`.
-    async fn fetch_and_cache(&self) -> A2aResult<(Jwks, u64)> {
-        {
-            let mut state = self
-                .refresh_state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.in_flight = true;
-            state.last_attempt = Some(std::time::Instant::now());
-        }
-        let _in_flight = InFlightGuard(&self.refresh_state);
-        let jwks = match self.fetch().await {
+    /// Fetches the key set and caches it inside the single-flight detached task.
+    async fn fetch_and_cache(
+        &self,
+        fetch_budget: Duration,
+        refetch_interval: Duration,
+    ) -> FetchOutcome {
+        let jwks = match self.fetch(fetch_budget).await {
             Ok(jwks) => jwks,
             Err(error) => {
-                self.record_failure(&error);
+                self.record_failure(&error, refetch_interval);
                 return Err(error);
             }
         };
@@ -1462,13 +1550,13 @@ impl RemoteJwks {
         Ok((jwks, generation))
     }
 
-    fn cached_fresh_entry(&self) -> Option<(Jwks, u64)> {
+    fn cached_fresh_entry(&self, ttl: Duration) -> Option<(Jwks, u64)> {
         let guard = self
             .cache
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.as_ref().and_then(|c| {
-            if cache_is_fresh(c.fetched_at.elapsed(), self.ttl) {
+            if cache_is_fresh(c.fetched_at.elapsed(), ttl) {
                 Some((c.jwks.clone(), c.generation))
             } else {
                 None
@@ -1476,7 +1564,7 @@ impl RemoteJwks {
         })
     }
 
-    async fn fetch(&self) -> A2aResult<Jwks> {
+    async fn fetch(&self, fetch_budget: Duration) -> A2aResult<Jwks> {
         let (parsed, allow_loopback, allow_lan) = if let Some(ref issuer) = self.oidc_issuer {
             let parsed = a2a_protocol_net::ssrf::check_oidc_discovered_url(&self.url, issuer)
                 .map_err(|err| format_jwks_rejection("JWKS URL", &self.url, &err))?;
@@ -1496,7 +1584,7 @@ impl RemoteJwks {
             allow_loopback,
             allow_lan,
             "JWKS",
-            self.fetch_budget,
+            fetch_budget,
         )
         .await?;
         let jwks = Jwks::from_json(&body)?;
@@ -2401,8 +2489,9 @@ mod tests {
         let error = A2aError::unavailable("the provider is down");
         let mut cooldowns = std::collections::BTreeSet::new();
         for _ in 0..400 {
-            remote.record_failure(&error);
+            remote.state.record_failure(&error, remote.refetch_interval);
             let cooldown = remote
+                .state
                 .last_failure
                 .lock()
                 .unwrap()
@@ -2964,6 +3053,87 @@ mod tests {
             chain.has_authenticator(),
             "a chain guarded by a JWT interceptor must satisfy the \
              extended-agent-card authentication requirement"
+        );
+    }
+
+    #[tokio::test]
+    async fn detached_in_flight_guard_clears_slot_on_panic_without_stamping_last_attempt() {
+        let state = Arc::new(RemoteJwksState {
+            url: "http://127.0.0.1:1/jwks".to_owned(),
+            oidc_issuer: None,
+            cache: RwLock::new(None),
+            refresh_state: std::sync::Mutex::new(RefreshState::default()),
+            last_failure: std::sync::Mutex::new(None),
+            waiting: std::sync::atomic::AtomicUsize::new(0),
+            client: build_jwks_client(),
+        });
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        state.refresh_state.lock().unwrap().in_flight = Some(rx.clone());
+
+        let state_for_task = Arc::clone(&state);
+        let handle = tokio::spawn(async move {
+            let _tx = tx;
+            let _guard = DetachedInFlightGuard {
+                state: state_for_task,
+                armed: true,
+            };
+            panic!("simulated panic during JWKS fetch");
+        });
+        assert!(handle.await.is_err());
+
+        // `in_flight` must be cleared, `last_attempt` must remain `None`, and
+        // waiters on `rx` must wake up with `Err` rather than hanging.
+        let (in_flight_none, last_attempt_none) = {
+            let st = state.refresh_state.lock().unwrap();
+            (st.in_flight.is_none(), st.last_attempt.is_none())
+        };
+        assert!(in_flight_none, "panic must clear in_flight");
+        assert!(
+            last_attempt_none,
+            "panic/cancellation must never stamp last_attempt"
+        );
+        let err = wait_for_fetch(rx)
+            .await
+            .expect_err("dropped sender must wake waiter with error");
+        assert!(err.is_unavailable(), "expected unavailable, got {err:?}");
+    }
+
+    #[test]
+    fn dropping_unpolled_fetch_future_clears_in_flight_without_stamping_last_attempt() {
+        let state = Arc::new(RemoteJwksState {
+            url: "http://127.0.0.1:1/jwks".to_owned(),
+            oidc_issuer: None,
+            cache: RwLock::new(None),
+            refresh_state: std::sync::Mutex::new(RefreshState::default()),
+            last_failure: std::sync::Mutex::new(None),
+            waiting: std::sync::atomic::AtomicUsize::new(0),
+            client: build_jwks_client(),
+        });
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        state.refresh_state.lock().unwrap().in_flight = Some(rx);
+
+        let jwks = RemoteJwks {
+            state: Arc::clone(&state),
+            ttl: DEFAULT_JWKS_TTL,
+            refetch_interval: DEFAULT_JWKS_REFETCH_INTERVAL,
+            fetch_budget: Duration::from_secs(1),
+        };
+        // Construct the detached fetch future and drop it WITHOUT ever polling it
+        // (simulating runtime shutdown / cancellation before first poll).
+        let fut = jwks.build_fetch_future(tx);
+        drop(fut);
+
+        let (in_flight_none, last_attempt_none) = {
+            let st = state.refresh_state.lock().unwrap();
+            (st.in_flight.is_none(), st.last_attempt.is_none())
+        };
+        assert!(
+            in_flight_none,
+            "dropping an unpolled detached fetch future must still clear in_flight"
+        );
+        assert!(
+            last_attempt_none,
+            "dropping an unpolled detached fetch future must not stamp last_attempt"
         );
     }
 }

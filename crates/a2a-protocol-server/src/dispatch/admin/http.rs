@@ -71,96 +71,163 @@ impl Dispatcher for AdminDispatcher {
 }
 
 impl AdminControlPlane {
-    /// Whether `path` targets the `/admin/v1/` namespace handled by this
+    /// Whether `path` targets the `/admin/v1` namespace handled by this
     /// control plane.
     #[must_use]
     pub fn matches_path(path: &str) -> bool {
-        path == ADMIN_HALTS_PATH || path == ADMIN_LEASES_PATH || path.starts_with("/admin/v1/")
+        path == "/admin/v1"
+            || path == ADMIN_HALTS_PATH
+            || path == ADMIN_LEASES_PATH
+            || path.starts_with("/admin/v1/")
     }
 
     /// Dispatches a hyper HTTP request to `/admin/v1/halts` or
-    /// `/admin/v1/leases`, authenticating **before** reading the body.
+    /// `/admin/v1/leases`, authenticating **before** reading the body and
+    /// wrapping the full RPC lifecycle in `InterceptedCall` so `after` and
+    /// `on_complete` always run.
     pub async fn dispatch_http(
         &self,
         req: hyper::Request<Incoming>,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        if let Err(err) = crate::dispatch::check_forwarded_headers(req.headers()) {
+            return server_error_to_response(&ServerError::Protocol(err));
+        }
         let method = req.method().clone();
         let path = req.uri().path().to_owned();
         let query = req.uri().query().unwrap_or("").to_owned();
         let headers = extract_http_headers(&req);
+        self.dispatch_http_parts(method, &path, &query, headers, req.into_body())
+            .await
+    }
 
-        let route_res = resolve_route(&method, &path);
+    /// Dispatches an HTTP admin request with any hyper-compatible body
+    /// (`Incoming`, `tonic::body::Body`, `axum::body::Body`) through a single
+    /// `InterceptedCall`-wrapped lifecycle.
+    pub(crate) async fn dispatch_http_parts<B>(
+        &self,
+        method: hyper::Method,
+        path: &str,
+        query: &str,
+        headers: HashMap<String, String>,
+        body_stream: B,
+    ) -> hyper::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
+        let route_res = resolve_route(&method, path);
         let auth_method = route_res.map_or("AdminUnknown", AdminRoute::method_name);
-        let ctx = match self.authenticate(auth_method, headers).await {
-            Ok(ctx) => ctx,
-            Err(err) => return server_error_to_response(&err),
-        };
+        let ctx = CallContext::new(auth_method).with_http_headers(headers);
+        let mut call = self.begin_call(&ctx);
+
+        if let Err(err) = self.authenticate_call(&mut call, &ctx).await {
+            let err = call
+                .finish::<()>(Err(err))
+                .await
+                .expect_err("finish preserves Err");
+            return server_error_to_response(&err);
+        }
+
         let route = match route_res {
             Ok(route) => route,
-            Err((status, msg)) => return error_json_response(status, msg),
+            Err((status, msg)) => {
+                let err = if status == 405 {
+                    ServerError::InvalidParams(msg.to_owned())
+                } else {
+                    ServerError::MethodNotFound(msg.to_owned())
+                };
+                let _ = call.finish::<()>(Err(err)).await;
+                return error_json_response(status, msg);
+            }
         };
+
         let body = if route.reads_body() {
-            match crate::dispatch::rest::read_body_limited(
-                req.into_body(),
+            match read_admin_body_limited(
+                body_stream,
                 self.max_body_size(),
                 self.body_read_timeout(),
             )
             .await
             {
                 Ok(bytes) => bytes,
-                Err((status, msg)) => return error_json_response(status, &msg),
+                Err((status, msg)) => {
+                    let err = if status == 413 {
+                        ServerError::PayloadTooLarge(msg.clone())
+                    } else {
+                        ServerError::InvalidParams(msg.clone())
+                    };
+                    let _ = call.finish::<()>(Err(err)).await;
+                    return error_json_response(status, &msg);
+                }
             }
         } else {
             Bytes::new()
         };
-        self.execute_http_route(route, &ctx, &query, &body).await
+
+        let result = self.execute_http_route(route, &ctx, query, &body).await;
+        match call.finish(result).await {
+            Ok(resp) => resp,
+            Err(err) => server_error_to_response(&err),
+        }
     }
 
-    /// Shared dispatch entry point after authentication and bounded body read
-    /// (used by both HTTP and gRPC HTTP-fallback paths).
-    pub(super) async fn execute_http_route(
+    /// Executes the matched admin route after authentication and bounded body read.
+    async fn execute_http_route(
         &self,
         route: AdminRoute,
         ctx: &CallContext,
         query: &str,
         body: &[u8],
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> ServerResult<hyper::Response<BoxBody<Bytes, Infallible>>> {
         match route {
-            AdminRoute::ListHalts => match self.exec_list_halts(ctx).await {
-                Ok(resp) => json_ok_response(&resp),
-                Err(err) => server_error_to_response(&err),
-            },
+            AdminRoute::ListHalts => Ok(json_ok_response(&self.exec_list_halts().await?)),
             AdminRoute::CreateHalt => {
-                let parsed: CreateHaltRequest = match parse_json_body(body) {
-                    Ok(v) => v,
-                    Err(err) => return server_error_to_response(&err),
-                };
-                match self.exec_halt(ctx, parsed).await {
-                    Ok(resp) => json_ok_response(&resp),
-                    Err(err) => server_error_to_response(&err),
-                }
+                let parsed: CreateHaltRequest = parse_json_body(body)?;
+                Ok(json_ok_response(&self.exec_halt(ctx, parsed).await?))
             }
             AdminRoute::ResumeHalt => {
-                let parsed = match parse_resume_request(body, query) {
-                    Ok(v) => v,
-                    Err(err) => return server_error_to_response(&err),
-                };
-                match self.exec_resume(ctx, parsed).await {
-                    Ok(resp) => json_ok_response(&resp),
-                    Err(err) => server_error_to_response(&err),
-                }
+                let parsed = parse_resume_request(body, query)?;
+                Ok(json_ok_response(&self.exec_resume(ctx, parsed).await?))
             }
             AdminRoute::ListLeases => {
-                let parsed = match parse_leases_query(query) {
-                    Ok(v) => v,
-                    Err(err) => return server_error_to_response(&err),
-                };
-                match self.exec_list_leases(ctx, &parsed).await {
-                    Ok(resp) => json_ok_response(&resp),
-                    Err(err) => server_error_to_response(&err),
-                }
+                let parsed = parse_leases_query(query)?;
+                Ok(json_ok_response(&self.exec_list_leases(&parsed).await?))
             }
         }
+    }
+}
+
+async fn read_admin_body_limited<B>(
+    body: B,
+    max_size: usize,
+    timeout: std::time::Duration,
+) -> Result<Bytes, (u16, String)>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
+    use http_body_util::{BodyExt as _, LengthLimitError, Limited};
+
+    if let Some(upper) = body.size_hint().upper()
+        && upper > max_size as u64
+    {
+        return Err((
+            413,
+            format!("admin request body too large: {upper} bytes exceeds {max_size} byte limit"),
+        ));
+    }
+    let limited = Limited::new(body, max_size);
+    match tokio::time::timeout(timeout, limited.collect()).await {
+        Err(_) => Err((408, "admin request body read timed out".to_owned())),
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(err)) => Err(if err.downcast_ref::<LengthLimitError>().is_some() {
+            (
+                413,
+                format!("admin request body too large: exceeds {max_size} byte limit"),
+            )
+        } else {
+            (400, err.to_string())
+        }),
     }
 }
 
