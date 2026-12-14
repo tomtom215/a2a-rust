@@ -431,6 +431,10 @@ impl ServerInterceptor for RateLimitInterceptor {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn is_pre_audit_gate(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

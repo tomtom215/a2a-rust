@@ -102,6 +102,7 @@ mod sharded_wal_tests;
 pub(crate) mod tests;
 
 pub use a2a_protocol_extensions::audit as record;
+pub use interceptor::DEFAULT_MAX_PRE_AUTH_AUDITS_PER_SEC;
 pub use log::AuditLog;
 pub use outcomes::{DeadLetterOutcome, UnresolvedCall};
 #[cfg(feature = "encryption")]
@@ -111,7 +112,7 @@ pub use privacy::{
 pub use retention::{AuditRetention, Erased, PurgeReport, SIX_MONTHS};
 pub use store::{
     Appended, AuditStore, BoxFuture, InMemoryAuditStore, LegalHold, NamedAppend,
-    SEALED_VALUE_PREFIX, Sealer, SubjectKey, sid_marker,
+    SEALED_VALUE_PREFIX, Sealer, SubjectKey, WAL_RECORD_ID_KEY, sid_marker,
 };
 pub use wal::{AuditWalConfig, AuditWalSpool, DEFAULT_WAL_MAX_BYTES, DEFAULT_WAL_MAX_RECORDS};
 
@@ -120,7 +121,7 @@ pub use postgres::PostgresAuditStore;
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteAuditStore;
 
-pub(crate) use interceptor::AuditInterceptor;
+pub(crate) use interceptor::{AuditInterceptor, PreAuthAuditInterceptor};
 pub(crate) use task_store::AuditedTaskStore;
 
 use a2a_protocol_extensions::audit::{digest_of, kind};

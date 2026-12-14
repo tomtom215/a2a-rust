@@ -7,15 +7,20 @@ use a2a_protocol_extensions::audit::{Checkpoint, MERKLE_CHECKPOINT_KIND};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::postgres::PgPool;
 
-pub(super) const SCHEMA: [&str; 6] = [
+pub(super) const SCHEMA: [&str; 8] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
-        chain   TEXT    NOT NULL,
-        seq     BIGINT  NOT NULL CHECK (seq > 0),
-        time_ms BIGINT  NOT NULL,
-        hash    TEXT    NOT NULL,
-        record  TEXT    NOT NULL,
+        chain         TEXT    NOT NULL,
+        seq           BIGINT  NOT NULL CHECK (seq > 0),
+        time_ms       BIGINT  NOT NULL,
+        hash          TEXT    NOT NULL,
+        record        TEXT    NOT NULL,
+        wal_record_id TEXT,
         PRIMARY KEY (chain, seq)
     )",
+    "ALTER TABLE a2a_audit_records ADD COLUMN IF NOT EXISTS wal_record_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_a2a_audit_records_wal_id
+     ON a2a_audit_records(chain, wal_record_id)
+     WHERE wal_record_id IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS a2a_audit_checkpoints (
         chain      TEXT    NOT NULL,
         seq        BIGINT  NOT NULL,
@@ -64,10 +69,10 @@ pub(super) const PRUNE_EMPTY_CHAIN_SQL: &str = "DELETE FROM a2a_audit_chains
        AND NOT EXISTS (SELECT 1 FROM a2a_audit_records WHERE chain = $1)
        AND NOT EXISTS (SELECT 1 FROM a2a_audit_checkpoints WHERE chain = $1)";
 
-/// Stores a sealed record unless its `(chain, seq)` is taken.
+/// Stores a sealed record unless its `(chain, seq)` or `(chain, wal_record_id)` is taken.
 pub(super) const INSERT_SQL: &str =
-    "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
-                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (chain, seq) DO NOTHING";
+    "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record, wal_record_id)
+                 VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING";
 
 /// Exclusive advisory lock on the logical base-chain namespace (62-bit key,
 /// low bits `00`).

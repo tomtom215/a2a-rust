@@ -12,13 +12,14 @@ use sqlx::sqlite::SqlitePool;
 
 use super::store::{
     Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, record_millis,
+    wal_record_id_of,
 };
 
 mod fence;
 mod sql;
 use sql::{
-    PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, ensure_chains_catalog, i64_of, json,
-    parse, u64_of,
+    PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, SCHEMA, db, ensure_chains_catalog,
+    ensure_wal_record_id_column, i64_of, json, parse, u64_of,
 };
 
 /// An [`AuditStore`] in `SQLite` tables `a2a_audit_records`,
@@ -53,6 +54,7 @@ impl SqliteAuditStore {
         for ddl in SCHEMA {
             sqlx::query(ddl).execute(&pool).await?;
         }
+        ensure_wal_record_id_column(&pool).await?;
         ensure_chains_catalog(&pool).await?;
         Ok(Self { pool })
     }
@@ -91,14 +93,15 @@ impl AuditStore for SqliteAuditStore {
                 .await
                 .map_err(|e| db(&e))?;
             let done = sqlx::query(
-                "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
-                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (chain, seq) DO NOTHING",
+                "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record, wal_record_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
             )
             .bind(&record.chain)
             .bind(i64_of(record.seq))
             .bind(record_millis(record))
             .bind(&record.hash)
             .bind(json(record)?)
+            .bind(wal_record_id_of(record))
             .execute(&mut *tx)
             .await
             .map_err(|e| db(&e))?;
@@ -135,6 +138,25 @@ impl AuditStore for SqliteAuditStore {
             .await
             .map_err(|e| db(&e))?;
             rows.iter().map(|r| parse(&r.get::<String, _>(0))).collect()
+        })
+    }
+
+    fn find_by_wal_record_id<'a>(
+        &'a self,
+        chain: &'a str,
+        wal_record_id: &'a str,
+    ) -> BoxFuture<'a, A2aResult<Option<AuditRecord>>> {
+        Box::pin(async move {
+            let row: Option<String> = sqlx::query_scalar(
+                "SELECT record FROM a2a_audit_records
+                 WHERE chain = ?1 AND wal_record_id = ?2 LIMIT 1",
+            )
+            .bind(chain)
+            .bind(wal_record_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| db(&e))?;
+            row.as_deref().map(parse).transpose()
         })
     }
 

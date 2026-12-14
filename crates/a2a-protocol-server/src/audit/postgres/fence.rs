@@ -13,7 +13,9 @@ use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::postgres::PgPool;
 
-use super::super::store::{NamedAppend, Sealer, logical_base, record_millis, sid_marker};
+use super::super::store::{
+    NamedAppend, Sealer, logical_base, record_millis, sid_marker, wal_record_id_of,
+};
 use super::sql::{
     HEAD_AND_CLOCK_SQL, INSERT_SQL, LOCK_BASE_SHARED_SQL, LOCK_BASE_SQL, LOCK_CATALOG_SQL,
     LOCK_SHARD_SQL, PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of,
@@ -85,12 +87,14 @@ pub(super) async fn append_next(
         .zip(row.get::<Option<String>, _>(1))
         .map(|(seq, hash)| (u64_of(seq), hash));
     let record: AuditRecord = seal(head, Some(row.get::<i64, _>(2))).await?;
+    let wal_id = wal_record_id_of(&record);
     let done = sqlx::query(INSERT_SQL)
         .bind(&record.chain)
         .bind(i64_of(record.seq))
         .bind(record_millis(&record))
         .bind(&record.hash)
         .bind(json(&record)?)
+        .bind(wal_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| db(&e))?;
@@ -100,13 +104,11 @@ pub(super) async fn append_next(
             .execute(&mut *tx)
             .await
             .map_err(|e| db(&e))?;
+        tx.commit().await.map_err(|e| db(&e))?;
+        return Ok(NamedAppend::Stored(Box::new(record)));
     }
-    tx.commit().await.map_err(|e| db(&e))?;
-    Ok(if done.rows_affected() == 1 {
-        NamedAppend::Stored(Box::new(record))
-    } else {
-        NamedAppend::Lost
-    })
+    tx.rollback().await.map_err(|e| db(&e))?;
+    Ok(NamedAppend::Lost)
 }
 
 /// Deletes records through `seq` under the exclusive logical base lock unless

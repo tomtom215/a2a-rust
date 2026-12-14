@@ -15,7 +15,9 @@ use a2a_protocol_types::error::A2aResult;
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
-use super::super::store::{NamedAppend, Sealer, logical_base, record_millis, sid_marker};
+use super::super::store::{
+    NamedAppend, Sealer, logical_base, record_millis, sid_marker, wal_record_id_of,
+};
 use super::sql::{PRUNE_EMPTY_CHAIN_SQL, REGISTER_CHAIN_SQL, db, i64_of, json, u64_of};
 use super::{Truncation, truncate_log};
 
@@ -42,12 +44,13 @@ pub(super) async fn append_next_naming(
     let mut tx = crate::sqlite_pool::begin_immediate(pool)
         .await
         .map_err(|e| db(&e))?;
+    let wal_id = wal_record_id_of(&record);
     let done = sqlx::query(
-        "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record)
-         SELECT ?1, ?2, ?3, ?4, ?5
+        "INSERT INTO a2a_audit_records (chain, seq, time_ms, hash, record, wal_record_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?9
          WHERE (SELECT count(*) FROM a2a_audit_subject_keys
                 WHERE chain = ?8 AND sid IN (SELECT value FROM json_each(?6))) = ?7
-         ON CONFLICT (chain, seq) DO NOTHING",
+         ON CONFLICT DO NOTHING",
     )
     .bind(&record.chain)
     .bind(i64_of(record.seq))
@@ -57,6 +60,7 @@ pub(super) async fn append_next_naming(
     .bind(&wanted)
     .bind(i64::try_from(sids.len()).unwrap_or(i64::MAX))
     .bind(key_chain)
+    .bind(wal_id)
     .execute(&mut *tx)
     .await
     .map_err(|e| db(&e))?;
@@ -68,6 +72,20 @@ pub(super) async fn append_next_naming(
             .map_err(|e| db(&e))?;
         tx.commit().await.map_err(|e| db(&e))?;
         return Ok(NamedAppend::Stored(Box::new(record)));
+    }
+    if let Some(wid) = wal_id {
+        let dup: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM a2a_audit_records WHERE chain = ?1 AND wal_record_id = ?2)",
+        )
+        .bind(&record.chain)
+        .bind(wid)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| db(&e))?;
+        if dup {
+            tx.rollback().await.map_err(|e| db(&e))?;
+            return Ok(NamedAppend::Lost);
+        }
     }
     // Nothing stored: a key is gone, or the position was taken. Which one is
     // read after the fact; either way the caller seals afresh and asks again.

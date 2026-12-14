@@ -439,11 +439,15 @@ impl RequestHandlerBuilder {
     /// Records every call, run, task event and cancel request in `log`, a
     /// hash chain per tenant (the `audit` feature; ADR 0015).
     ///
-    /// The recording interceptor is placed first in the chain, whatever order
-    /// `with_interceptor` was called in, so it records calls that
-    /// authentication refuses. The task store is wrapped so that each event
-    /// written to a task's event log is also recorded. Records go to the
-    /// tenant's chain, `""` for a single-tenant server.
+    /// When authenticating interceptors are registered, authenticated
+    /// admission (`call.started`, when required) and call recording are placed
+    /// *after* pre-audit traffic gates (`AuthFailureThrottle`,
+    /// `RateLimitInterceptor`) and authentication interceptors so
+    /// unauthenticated or throttled floods cannot saturate the audit store and
+    /// `call.started` carries the authenticated `actor`. Unthrottled pre-auth
+    /// denials still produce bounded `call` records. The task store is wrapped
+    /// so that each event written to a task's event log is also recorded.
+    /// Records go to the tenant's chain, `""` for a single-tenant server.
     #[cfg(feature = "audit")]
     #[must_use]
     pub fn with_audit(mut self, log: Arc<crate::audit::AuditLog>) -> Self {
@@ -1353,10 +1357,16 @@ impl RequestHandlerBuilder {
         #[cfg(feature = "audit")]
         let task_store: Arc<dyn TaskStore> = match &self.audit {
             Some(log) => {
-                interceptors.push_front(Arc::new(crate::audit::AuditInterceptor {
-                    log: Arc::clone(log),
-                    metrics: Arc::clone(&self.metrics),
-                }));
+                interceptors.install_audit(
+                    Arc::new(crate::audit::PreAuthAuditInterceptor {
+                        log: Arc::clone(log),
+                        metrics: Arc::clone(&self.metrics),
+                    }),
+                    Arc::new(crate::audit::AuditInterceptor {
+                        log: Arc::clone(log),
+                        metrics: Arc::clone(&self.metrics),
+                    }),
+                );
                 Arc::new(crate::audit::AuditedTaskStore {
                     inner: task_store,
                     log: Arc::clone(log),

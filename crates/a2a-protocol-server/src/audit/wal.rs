@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
+use super::outcomes::DeadLetterOutcome;
 #[cfg(feature = "encryption")]
 use crate::store::encrypted::ContentCipher;
 
@@ -126,6 +127,9 @@ pub struct AuditWalSpool {
     #[cfg(feature = "encryption")]
     cipher: Option<Arc<dyn ContentCipher>>,
     io: tokio::sync::Mutex<WalState>,
+    /// Serializes appends and reads on `dead_letter_path` so concurrent
+    /// `read_dead_letters` calls never observe half-written lines.
+    dead_letter_io: tokio::sync::Mutex<()>,
     file: Arc<StdMutex<Option<File>>>,
     recovered: StdMutex<Vec<AuditRecord>>,
     corrupt_lines_skipped: AtomicU64,
@@ -194,6 +198,7 @@ impl AuditWalSpool {
                 bytes: final_bytes,
                 drained_since_compact: 0,
             }),
+            dead_letter_io: tokio::sync::Mutex::new(()),
             file: Arc::new(StdMutex::new(None)),
             recovered: StdMutex::new(records),
             corrupt_lines_skipped: AtomicU64::new(corrupt),
@@ -221,7 +226,10 @@ impl AuditWalSpool {
     ) -> A2aResult<Self> {
         validate_config(&config)?;
         let path = path.into();
-        ensure_parent_dir(&path)?;
+        let dir_path = path.clone();
+        tokio::task::spawn_blocking(move || ensure_parent_dir(&dir_path))
+            .await
+            .map_err(|e| A2aError::internal(format!("audit WAL directory task failed: {e}")))??;
 
         let (records, corrupt, bytes, needs_compact) =
             codec::recover_encrypted(&path, config.max_bytes, &*cipher).await?;
@@ -251,6 +259,7 @@ impl AuditWalSpool {
                 bytes: final_bytes,
                 drained_since_compact: 0,
             }),
+            dead_letter_io: tokio::sync::Mutex::new(()),
             file: Arc::new(StdMutex::new(None)),
             recovered: StdMutex::new(records),
             corrupt_lines_skipped: AtomicU64::new(corrupt),
@@ -409,13 +418,52 @@ impl AuditWalSpool {
         &self,
         record: &AuditRecord,
         reason: &str,
+        attempts: u32,
     ) -> A2aResult<()> {
-        let line = encode_record(self, record, Some(reason)).await?;
+        let line = encode_record(self, record, Some((reason, attempts))).await?;
+        let _dl_guard = self.dead_letter_io.lock().await;
         let path = self.dead_letter_path.clone();
         let fsync = self.config.fsync;
         tokio::task::spawn_blocking(move || io::append_dead_letter_sync(&path, &line, fsync))
             .await
             .map_err(|e| A2aError::internal(format!("audit dead-letter task failed: {e}")))?
+    }
+
+    /// Reads (and decrypts, when this WAL was opened with
+    /// `AuditWalSpool::open_encrypted`) every intact entry from the companion
+    /// `.deadletter.ndjson` file.
+    ///
+    /// Returns an empty `Vec` if no dead-letter file exists yet. Respects
+    /// [`AuditWalConfig::max_bytes`] and [`AuditWalConfig::fail_on_corruption`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dead-letter file exceeds `max_bytes`, I/O fails,
+    /// or `fail_on_corruption` is enabled and any line fails checksum/AEAD
+    /// verification.
+    pub async fn read_dead_letters(&self) -> A2aResult<Vec<DeadLetterOutcome>> {
+        let _dl_guard = self.dead_letter_io.lock().await;
+        #[cfg(feature = "encryption")]
+        let (entries, corrupt) = if let Some(cipher) = &self.cipher {
+            codec::recover_encrypted_dead_letters(
+                &self.dead_letter_path,
+                self.config.max_bytes,
+                &**cipher,
+            )
+            .await?
+        } else {
+            codec::recover_plain_dead_letters(&self.dead_letter_path, self.config.max_bytes).await?
+        };
+        #[cfg(not(feature = "encryption"))]
+        let (entries, corrupt) =
+            codec::recover_plain_dead_letters(&self.dead_letter_path, self.config.max_bytes)
+                .await?;
+        handle_corruption(
+            &self.dead_letter_path,
+            corrupt,
+            self.config.fail_on_corruption,
+        )?;
+        Ok(entries)
     }
 }
 
@@ -423,21 +471,21 @@ impl AuditWalSpool {
 async fn encode_record(
     spool: &AuditWalSpool,
     record: &AuditRecord,
-    reason: Option<&str>,
+    dead_letter: Option<(&str, u32)>,
 ) -> A2aResult<Vec<u8>> {
     if let Some(cipher) = &spool.cipher {
-        return codec::encode_encrypted_line(record, &**cipher, reason).await;
+        return codec::encode_encrypted_line(record, &**cipher, dead_letter).await;
     }
-    codec::encode_plain_line(record, reason)
+    codec::encode_plain_line(record, dead_letter)
 }
 
 #[cfg(not(feature = "encryption"))]
 fn encode_record(
     _spool: &AuditWalSpool,
     record: &AuditRecord,
-    reason: Option<&str>,
+    dead_letter: Option<(&str, u32)>,
 ) -> std::future::Ready<A2aResult<Vec<u8>>> {
-    std::future::ready(codec::encode_plain_line(record, reason))
+    std::future::ready(codec::encode_plain_line(record, dead_letter))
 }
 
 fn validate_config(config: &AuditWalConfig) -> A2aResult<()> {

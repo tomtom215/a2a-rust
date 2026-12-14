@@ -5,8 +5,9 @@
 
 //! The audit log: seals records into per-tenant chains and stores them.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use a2a_protocol_extensions::audit::{
     AuditRecord, ChainReport, ChainVerifier, Checkpoint, CheckpointSigner, TrustedKey,
@@ -15,7 +16,7 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 
 #[cfg(feature = "encryption")]
 use super::privacy::Resolved;
-use super::store::{AuditStore, BoxFuture, NamedAppend, Sealer};
+use super::store::{AuditStore, BoxFuture, NamedAppend, Sealer, wal_record_id_of};
 
 mod locks;
 mod runs;
@@ -30,6 +31,10 @@ const MAX_APPEND_ATTEMPTS: usize = 8;
 
 /// Read page size when exporting or verifying a whole chain.
 const READ_PAGE: usize = 1_000;
+
+/// Maximum number of distinct chains tracked for retryable failed periodic
+/// checkpoints.
+const MAX_PENDING_CHECKPOINTS: usize = 4_096;
 
 /// The audit log: the one place records are sealed.
 ///
@@ -51,6 +56,11 @@ pub struct AuditLog {
     locks: ChainLocks,
     runs: StdMutex<Runs>,
     failures: AtomicU64,
+    checkpoint_failures: AtomicU64,
+    /// Chains whose periodic checkpoint failed after the audit row committed,
+    /// storing the highest `(seq, hash)` awaiting checkpoint retry.
+    pending_checkpoints: StdMutex<HashMap<String, (u64, String)>>,
+    pre_auth_limiter: super::interceptor::PreAuthAuditLimiter,
     pub(super) replica_id: Option<String>,
     pub(super) retention: super::AuditRetention,
     pub(super) retention_configured: bool,
@@ -69,6 +79,10 @@ impl std::fmt::Debug for AuditLog {
             .field("require_record", &self.require_record)
             .field("replica_id", &self.replica_id)
             .field("failures", &self.failures.load(Ordering::Relaxed))
+            .field(
+                "checkpoint_failures",
+                &self.checkpoint_failures.load(Ordering::Relaxed),
+            )
             .field("pending_outcomes", &self.pending_outcomes())
             .finish_non_exhaustive()
     }
@@ -87,6 +101,9 @@ impl AuditLog {
             locks: StdMutex::new(std::collections::HashMap::new()),
             runs: StdMutex::new(Runs::default()),
             failures: AtomicU64::new(0),
+            checkpoint_failures: AtomicU64::new(0),
+            pending_checkpoints: StdMutex::new(HashMap::new()),
+            pre_auth_limiter: super::interceptor::PreAuthAuditLimiter::default(),
             replica_id: None,
             retention: super::AuditRetention::six_months(),
             retention_configured: false,
@@ -184,6 +201,103 @@ impl AuditLog {
         self.failures.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Sets the maximum number of pre-auth denial audit records written per
+    /// second when authenticating interceptors reject unauthenticated calls
+    /// (default: [`DEFAULT_MAX_PRE_AUTH_AUDITS_PER_SEC`](super::DEFAULT_MAX_PRE_AUTH_AUDITS_PER_SEC)).
+    #[must_use]
+    pub fn with_max_pre_auth_audits_per_sec(mut self, max_per_sec: u32) -> Self {
+        self.pre_auth_limiter = super::interceptor::PreAuthAuditLimiter::new(max_per_sec);
+        self
+    }
+
+    /// How many unauthenticated/pre-auth denial audit records were suppressed
+    /// because the per-second pre-auth denial cap was exceeded.
+    #[must_use]
+    pub fn pre_auth_denials_suppressed(&self) -> u64 {
+        self.pre_auth_limiter.suppressed()
+    }
+
+    pub(super) fn try_admit_pre_auth_denial_audit(&self) -> bool {
+        self.pre_auth_limiter.try_admit()
+    }
+
+    /// How many periodic checkpoint signing/storage attempts failed after the
+    /// underlying audit record had already committed to the chain.
+    #[must_use]
+    pub fn checkpoint_failures(&self) -> u64 {
+        self.checkpoint_failures.load(Ordering::Relaxed)
+    }
+
+    /// Number of chains that currently have a failed periodic checkpoint queued
+    /// for retry.
+    #[must_use]
+    pub fn pending_checkpoints(&self) -> usize {
+        self.pending_checkpoints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Retries all periodic checkpoints that previously failed after their
+    /// audit record committed; returns how many chains still have a pending
+    /// checkpoint.
+    pub async fn flush_pending_checkpoints(&self) -> usize {
+        let chains: Vec<String> = self
+            .pending_checkpoints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for chain in chains {
+            let _guard = self.lock_chain(&chain).await;
+            self.retry_pending_checkpoint_for(&chain).await;
+        }
+        self.pending_checkpoints()
+    }
+
+    fn note_checkpoint_failure(&self, chain: &str, seq: u64, hash: &str) {
+        self.checkpoint_failures.fetch_add(1, Ordering::Relaxed);
+        let mut pending = self
+            .pending_checkpoints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = pending.get_mut(chain) {
+            if seq >= entry.0 {
+                *entry = (seq, hash.to_owned());
+            }
+        } else if pending.len() < MAX_PENDING_CHECKPOINTS {
+            pending.insert(chain.to_owned(), (seq, hash.to_owned()));
+        }
+    }
+
+    fn clear_pending_checkpoint_through(&self, chain: &str, seq: u64) {
+        let mut pending = self
+            .pending_checkpoints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pending.get(chain).is_some_and(|(p_seq, _)| *p_seq <= seq) {
+            pending.remove(chain);
+        }
+    }
+
+    async fn retry_pending_checkpoint_for(&self, chain: &str) {
+        let target = self
+            .pending_checkpoints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chain)
+            .cloned();
+        if let Some((seq, hash)) = target
+            && self
+                .sign_checkpoint("checkpoint", chain, seq, &hash)
+                .await
+                .is_ok()
+        {
+            self.clear_pending_checkpoint_through(chain, seq);
+        }
+    }
+
     /// Takes the append lock of `chain`, waiting for it.
     ///
     /// The map keeps an entry for a chain only while someone holds or awaits
@@ -218,7 +332,20 @@ impl AuditLog {
     pub async fn append(&self, mut record: AuditRecord) -> A2aResult<AuditRecord> {
         record.chain = self.stream_chain(&record.chain);
         let _guard = self.lock_chain(&record.chain).await;
-        self.append_locked(record).await
+        self.append_locked_inner(record, true).await
+    }
+
+    /// Like [`append`](Self::append), but lets [`append_required`](Self::append_required)
+    /// skip the redundant pre-insert dedup lookup on a freshly generated
+    /// `walRecordId` while still enforcing uniqueness atomically in the store.
+    pub(super) async fn append_with_dedup_hint(
+        &self,
+        mut record: AuditRecord,
+        check_wal_dedup: bool,
+    ) -> A2aResult<AuditRecord> {
+        record.chain = self.stream_chain(&record.chain);
+        let _guard = self.lock_chain(&record.chain).await;
+        self.append_locked_inner(record, check_wal_dedup).await
     }
 
     /// [`append`](Self::append), for a caller already holding the chain's
@@ -235,6 +362,21 @@ impl AuditLog {
     /// only when a sealer has found the chain empty, which is once in a
     /// chain's life, so no append pays for it.
     pub(super) async fn append_locked(&self, record: AuditRecord) -> A2aResult<AuditRecord> {
+        self.append_locked_inner(record, true).await
+    }
+
+    pub(super) async fn append_locked_inner(
+        &self,
+        record: AuditRecord,
+        check_wal_dedup: bool,
+    ) -> A2aResult<AuditRecord> {
+        let wal_id = wal_record_id_of(&record).map(str::to_owned);
+        if check_wal_dedup
+            && let Some(wid) = wal_id.as_deref()
+            && let Some(existing) = self.store.find_by_wal_record_id(&record.chain, wid).await?
+        {
+            return Ok(existing);
+        }
         #[cfg(feature = "encryption")]
         let mut resolved = match &self.privacy {
             Some(privacy) => Some(privacy.resolve(&*self.store, &record).await?),
@@ -268,17 +410,49 @@ impl AuditLog {
             match self.store_next(&record.chain, &sids, &seal).await {
                 Ok(NamedAppend::Stored(sealed)) => {
                     if self.checkpoint_every > 0 && sealed.seq % self.checkpoint_every == 0 {
-                        self.sign_checkpoint("checkpoint", &sealed.chain, sealed.seq, &sealed.hash)
-                            .await?;
+                        // Decouple periodic checkpoint failures from the already-committed
+                        // hash-chain row so callers/WAL never re-append a duplicate (`W1-02`).
+                        if let Err(_cp_err) = self
+                            .sign_checkpoint("checkpoint", &sealed.chain, sealed.seq, &sealed.hash)
+                            .await
+                        {
+                            trace_warn!(
+                                chain = %sealed.chain,
+                                seq = sealed.seq,
+                                error = %_cp_err,
+                                "audit: record committed to chain but periodic checkpoint failed; queued for retry"
+                            );
+                            self.note_checkpoint_failure(&sealed.chain, sealed.seq, &sealed.hash);
+                        } else {
+                            self.clear_pending_checkpoint_through(&sealed.chain, sealed.seq);
+                        }
+                    } else {
+                        // Best-effort retry of any previously failed periodic checkpoint.
+                        self.retry_pending_checkpoint_for(&sealed.chain).await;
                     }
                     return Ok(*sealed);
                 }
-                Ok(NamedAppend::Lost) => lost += 1,
+                Ok(NamedAppend::Lost) => {
+                    if let Some(wid) = wal_id.as_deref()
+                        && let Some(existing) =
+                            self.store.find_by_wal_record_id(&record.chain, wid).await?
+                    {
+                        return Ok(existing);
+                    }
+                    lost += 1;
+                }
                 // Another replica deleted a key this record was to be sealed
                 // under, between resolving it and now: nothing was stored.
-                // Resolving again makes a new key, and a record sealed under it
-                // is one its people can be revealed from.
+                // Check `wal_record_id` first so a racing replay whose record
+                // already committed before subject erasure never re-creates an
+                // orphan subject key; otherwise re-resolve and retry.
                 Ok(NamedAppend::KeyGone) => {
+                    if let Some(wid) = wal_id.as_deref()
+                        && let Some(existing) =
+                            self.store.find_by_wal_record_id(&record.chain, wid).await?
+                    {
+                        return Ok(existing);
+                    }
                     lost += 1;
                     #[cfg(feature = "encryption")]
                     if let Some(privacy) = &self.privacy {

@@ -428,6 +428,10 @@ impl ServerInterceptor for AuthFailureThrottle {
             }
         })
     }
+
+    fn is_pre_audit_gate(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

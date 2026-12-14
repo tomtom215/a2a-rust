@@ -157,6 +157,25 @@ pub struct CallContext {
 
     /// Strictly parsed A2A protocol version negotiated for this call (`F-019`).
     protocol_version: ProtocolVersion,
+
+    /// Set synchronously when the post-auth [`AuditInterceptor`] enters
+    /// `before`, so [`PreAuthAuditInterceptor`] does not emit a duplicate
+    /// pre-auth denial record for calls already handed to post-auth auditing.
+    #[cfg(feature = "audit")]
+    post_auth_audit_entered: OnceLock<()>,
+
+    /// Set on a required [`AuditInterceptor`] right before writing
+    /// `call.started` (after any `wait_for_pending_drain` barrier), so a call
+    /// cancelled before admission was even attempted does not spool a bogus
+    /// `call` outcome during a store outage.
+    #[cfg(feature = "audit")]
+    audit_start_attempted: OnceLock<()>,
+
+    /// Set when a required [`AuditInterceptor`] itself refuses admission due to
+    /// an unavailable audit store, so its `on_complete` does not amplify the
+    /// outage by spooling a redundant `call` record for an unadmitted request.
+    #[cfg(feature = "audit")]
+    audit_admission_refused: OnceLock<()>,
 }
 
 /// Hand-written so a caller's credentials cannot reach a log through a
@@ -195,7 +214,7 @@ impl std::fmt::Debug for CallContext {
             .field("task_id", &self.task_id)
             .field("received_at", &self.received_at)
             .field("protocol_version", &self.protocol_version)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -379,7 +398,43 @@ impl CallContext {
             task_id: None,
             received_at: std::time::Instant::now(),
             protocol_version: ProtocolVersion::V1_0,
+            #[cfg(feature = "audit")]
+            post_auth_audit_entered: OnceLock::new(),
+            #[cfg(feature = "audit")]
+            audit_start_attempted: OnceLock::new(),
+            #[cfg(feature = "audit")]
+            audit_admission_refused: OnceLock::new(),
         }
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn mark_post_auth_audit_entered(&self) {
+        let _ = self.post_auth_audit_entered.set(());
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn post_auth_audit_entered(&self) -> bool {
+        self.post_auth_audit_entered.get().is_some()
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn mark_audit_start_attempted(&self) {
+        let _ = self.audit_start_attempted.set(());
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn audit_start_attempted(&self) -> bool {
+        self.audit_start_attempted.get().is_some()
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn mark_audit_admission_refused(&self) {
+        let _ = self.audit_admission_refused.set(());
+    }
+
+    #[cfg(feature = "audit")]
+    pub(crate) fn audit_admission_refused(&self) -> bool {
+        self.audit_admission_refused.get().is_some()
     }
 
     /// A random identifier for this call, made by the server when the context

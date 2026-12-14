@@ -115,3 +115,17 @@ pub enum NamedAppend {
 pub(in crate::audit) fn record_millis(record: &AuditRecord) -> i64 {
     a2a_protocol_types::parse_iso8601_to_unix_millis(&record.time).unwrap_or(0)
 }
+
+/// `AuditRecord.detail` key carrying the stable idempotency identifier
+/// assigned to spooled/required records for deduplicated WAL replay.
+pub const WAL_RECORD_ID_KEY: &str = "walRecordId";
+
+/// Extracts the non-empty `walRecordId` idempotency key from `record.detail`, if present.
+#[must_use]
+pub(in crate::audit) fn wal_record_id_of(record: &AuditRecord) -> Option<&str> {
+    record
+        .detail
+        .get(WAL_RECORD_ID_KEY)
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+}

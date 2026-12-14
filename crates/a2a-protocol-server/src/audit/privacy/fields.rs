@@ -132,7 +132,7 @@ mod tests {
     /// Keys the server's own records write that name no person: ids, counts,
     /// flags and fixed words. A key added to a record must be put in one of
     /// the lists above or here, by someone who decided which.
-    const NOT_A_PERSON: [&str; 17] = [
+    const NOT_A_PERSON: [&str; 18] = [
         "action",
         "artifactId",
         "callId",
@@ -150,6 +150,7 @@ mod tests {
         "startedSeq",
         "stopped",
         "tasks",
+        "walRecordId",
     ];
 
     /// Every key written literally as `detail.insert("<key>"` (the dot may

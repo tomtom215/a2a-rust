@@ -11,9 +11,10 @@ use a2a_protocol_types::error::A2aResult;
 mod types;
 use types::no_subject_keys;
 pub use types::{
-    Appended, BoxFuture, NamedAppend, SEALED_VALUE_PREFIX, Sealer, SubjectKey, sid_marker,
+    Appended, BoxFuture, NamedAppend, SEALED_VALUE_PREFIX, Sealer, SubjectKey, WAL_RECORD_ID_KEY,
+    sid_marker,
 };
-pub(super) use types::{logical_base, record_millis};
+pub(super) use types::{logical_base, record_millis, wal_record_id_of};
 
 /// A legal hold: while one is placed on a chain, retention deletes nothing
 /// from it.
@@ -113,6 +114,41 @@ pub trait AuditStore: Send + Sync + 'static {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, A2aResult<Vec<AuditRecord>>>;
+
+    /// Finds an already-stored record on `chain` carrying the given
+    /// [`WAL_RECORD_ID_KEY`] idempotency key.
+    ///
+    /// Built-in stores (`InMemoryAuditStore`, `SqliteAuditStore`,
+    /// `PostgresAuditStore`) enforce `(chain, wal_record_id)` uniqueness
+    /// atomically and override this method with an O(1) indexed lookup. Custom
+    /// stores inherit this page-scanning fallback so WAL replay remains
+    /// idempotent without breaking existing `AuditStore` implementations.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    fn find_by_wal_record_id<'a>(
+        &'a self,
+        chain: &'a str,
+        wal_record_id: &'a str,
+    ) -> BoxFuture<'a, A2aResult<Option<AuditRecord>>> {
+        Box::pin(async move {
+            let mut after = 0u64;
+            loop {
+                let page = self.read(chain, after, 1_000).await?;
+                let Some(last) = page.last() else {
+                    return Ok(None);
+                };
+                after = last.seq;
+                if let Some(found) = page
+                    .into_iter()
+                    .find(|r| wal_record_id_of(r) == Some(wal_record_id))
+                {
+                    return Ok(Some(found));
+                }
+            }
+        })
+    }
 
     /// Every chain that holds a record or a checkpoint.
     fn chains(&self) -> BoxFuture<'_, A2aResult<Vec<String>>>;

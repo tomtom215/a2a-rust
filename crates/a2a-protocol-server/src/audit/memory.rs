@@ -15,13 +15,14 @@ use tokio::sync::RwLock;
 
 use super::store::{
     Appended, AuditStore, BoxFuture, LegalHold, NamedAppend, Sealer, SubjectKey, logical_base,
-    record_millis, sid_marker,
+    record_millis, sid_marker, wal_record_id_of,
 };
 
 #[derive(Default)]
 struct Chain {
     records: BTreeMap<u64, AuditRecord>,
     checkpoints: BTreeMap<(u64, String), Checkpoint>,
+    wal_ids: HashMap<String, u64>,
 }
 
 /// An [`AuditStore`] in memory: for tests and for deployments that ship
@@ -71,6 +72,7 @@ fn delete_through_locked(
     };
     c.checkpoints
         .retain(|(s, kind), _| *s >= seq || kind == MERKLE_CHECKPOINT_KIND);
+    c.wal_ids.retain(|_, s| *s > seq);
     removed
 }
 
@@ -93,12 +95,38 @@ impl AuditStore for InMemoryAuditStore {
         Box::pin(async move {
             let mut chains = self.chains.write().await;
             let c = chains.entry(record.chain.clone()).or_default();
+            if let Some(wid) = wal_record_id_of(record)
+                && c.wal_ids.contains_key(wid)
+            {
+                return Ok(Appended::Conflict);
+            }
             if c.records.contains_key(&record.seq) {
                 return Ok(Appended::Conflict);
             }
             c.records.insert(record.seq, record.clone());
+            if let Some(wid) = wal_record_id_of(record) {
+                c.wal_ids.insert(wid.to_owned(), record.seq);
+            }
             drop(chains);
             Ok(Appended::Stored)
+        })
+    }
+
+    fn find_by_wal_record_id<'a>(
+        &'a self,
+        chain: &'a str,
+        wal_record_id: &'a str,
+    ) -> BoxFuture<'a, A2aResult<Option<AuditRecord>>> {
+        Box::pin(async move {
+            let chains = self.chains.read().await;
+            Ok(chains
+                .get(chain)
+                .and_then(|c| {
+                    c.wal_ids
+                        .get(wal_record_id)
+                        .and_then(|seq| c.records.get(seq))
+                })
+                .cloned())
         })
     }
 
@@ -327,10 +355,18 @@ impl AuditStore for InMemoryAuditStore {
                 .last_key_value()
                 .map(|(seq, r)| (*seq, r.hash.clone()));
             let record = seal(head, None).await?;
+            if let Some(wid) = wal_record_id_of(&record)
+                && c.wal_ids.contains_key(wid)
+            {
+                return Ok(NamedAppend::Lost);
+            }
             if c.records.contains_key(&record.seq) {
                 return Ok(NamedAppend::Lost);
             }
             c.records.insert(record.seq, record.clone());
+            if let Some(wid) = wal_record_id_of(&record) {
+                c.wal_ids.insert(wid.to_owned(), record.seq);
+            }
             drop(chains);
             drop(keys);
             Ok(NamedAppend::Stored(Box::new(record)))

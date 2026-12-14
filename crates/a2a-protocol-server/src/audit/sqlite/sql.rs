@@ -9,11 +9,12 @@ use sqlx::sqlite::SqlitePool;
 
 pub(super) const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS a2a_audit_records (
-        chain   TEXT    NOT NULL,
-        seq     INTEGER NOT NULL CHECK (seq > 0),
-        time_ms INTEGER NOT NULL,
-        hash    TEXT    NOT NULL,
-        record  TEXT    NOT NULL,
+        chain         TEXT    NOT NULL,
+        seq           INTEGER NOT NULL CHECK (seq > 0),
+        time_ms       INTEGER NOT NULL,
+        hash          TEXT    NOT NULL,
+        record        TEXT    NOT NULL,
+        wal_record_id TEXT,
         PRIMARY KEY (chain, seq)
     )",
     "CREATE TABLE IF NOT EXISTS a2a_audit_checkpoints (
@@ -66,6 +67,39 @@ pub(super) async fn ensure_chains_catalog(pool: &SqlitePool) -> Result<(), sqlx:
     sqlx::query(CREATE_CHAINS_SQL).execute(&mut *tx).await?;
     sqlx::query(BACKFILL_CHAINS_SQL).execute(&mut *tx).await?;
     tx.commit().await
+}
+
+/// Ensures the nullable `wal_record_id` column and partial unique index exist
+/// on `a2a_audit_records` for idempotent WAL replay, upgrading
+/// pre-existing databases cleanly without losing rows.
+pub(super) async fn ensure_wal_record_id_column(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let has_col: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('a2a_audit_records') WHERE name = 'wal_record_id')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !has_col {
+        let mut tx = crate::sqlite_pool::begin_immediate(pool).await?;
+        let still_missing: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('a2a_audit_records') WHERE name = 'wal_record_id')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if still_missing {
+            sqlx::query("ALTER TABLE a2a_audit_records ADD COLUMN wal_record_id TEXT")
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_a2a_audit_records_wal_id
+         ON a2a_audit_records(chain, wal_record_id)
+         WHERE wal_record_id IS NOT NULL",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub(super) const REGISTER_CHAIN_SQL: &str =

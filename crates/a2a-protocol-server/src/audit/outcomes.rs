@@ -26,7 +26,20 @@ use dead_letter::{AuditErrorClass, MAX_DEAD_LETTER, classify_audit_error};
 use state::{RETRY_CEILING, RETRY_FLOOR, Spooled, call_id_of, lock};
 
 use super::log::AuditLog;
+use super::store::{WAL_RECORD_ID_KEY, wal_record_id_of};
 use super::wal::AuditWalSpool;
+
+/// Ensures `record.detail["walRecordId"]` holds a stable idempotency UUID so
+/// WAL crash+restart replay or post-commit retry never appends duplicate rows
+///.
+fn ensure_wal_record_id(record: &mut AuditRecord) {
+    if wal_record_id_of(record).is_none() {
+        record.detail.insert(
+            WAL_RECORD_ID_KEY.to_owned(),
+            uuid::Uuid::new_v4().to_string().into(),
+        );
+    }
+}
 
 /// Records a log holds for a store that is refusing them. A record past it is
 /// counted as lost.
@@ -103,6 +116,43 @@ impl AuditLog {
     #[must_use]
     pub const fn has_wal_spool(&self) -> bool {
         self.outcomes.wal.is_some()
+    }
+
+    /// The attached disk WAL spool, if any.
+    #[must_use]
+    pub fn wal_spool(&self) -> Option<&AuditWalSpool> {
+        self.outcomes.wal.as_deref()
+    }
+
+    /// Reads (and decrypts, when encrypted) dead-lettered records persisted on
+    /// disk in the attached WAL's `.deadletter.ndjson` file, or returns an
+    /// empty `Vec` if no disk WAL is attached.
+    ///
+    /// # Errors
+    ///
+    /// As [`AuditWalSpool::read_dead_letters`].
+    pub async fn read_wal_dead_letters(&self) -> A2aResult<Vec<DeadLetterOutcome>> {
+        match self.outcomes.wal.as_deref() {
+            Some(wal) => wal.read_dead_letters().await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Signals the background WAL/spool retry task to stop promptly.
+    ///
+    /// Also triggered automatically when the last [`Arc<AuditLog>`] is dropped.
+    pub fn shutdown(&self) {
+        self.outcomes.shutdown.cancel();
+    }
+
+    /// Returns the attached disk WAL iff writing to it cannot leak plaintext
+    /// PII when `AuditPrivacy` is active.
+    fn writable_wal(&self) -> Option<&Arc<AuditWalSpool>> {
+        let wal = self.outcomes.wal.as_ref()?;
+        if self.is_private() && !wal.is_encrypted() {
+            return None;
+        }
+        Some(wal)
     }
 
     /// Whether the attached disk WAL spool encrypts frames at rest (`None` when
@@ -184,21 +234,36 @@ impl AuditLog {
     /// The store's refusal; the record is then in the spool.
     pub(crate) async fn append_required(
         self: &Arc<Self>,
-        record: AuditRecord,
+        mut record: AuditRecord,
     ) -> A2aResult<AuditRecord> {
+        let had_wal_id = wal_record_id_of(&record).is_some();
+        ensure_wal_record_id(&mut record);
         let Ok(permit) = Arc::clone(&self.outcomes.in_flight_writes).try_acquire_owned() else {
             self.spool(record).await;
             return Err(A2aError::unavailable(
                 "audit write concurrency limit reached; record spooled",
             ));
         };
-        let log = Arc::clone(self);
-        tokio::spawn(async move {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
             let _permit = permit;
-            match log.append(record.clone()).await {
+            return match self
+                .append_with_dedup_hint(record.clone(), had_wal_id)
+                .await
+            {
                 Ok(sealed) => Ok(sealed),
                 Err(e) => {
-                    log.spool(record).await;
+                    self.spool_inner(record).await;
+                    Err(e)
+                }
+            };
+        };
+        let log = Arc::clone(self);
+        rt.spawn(async move {
+            let _permit = permit;
+            match log.append_with_dedup_hint(record.clone(), had_wal_id).await {
+                Ok(sealed) => Ok(sealed),
+                Err(e) => {
+                    log.spool_inner(record).await;
                     Err(e)
                 }
             }
@@ -207,11 +272,36 @@ impl AuditLog {
         .unwrap_or_else(|e| Err(A2aError::internal(format!("an audit write failed: {e}"))))
     }
 
-    async fn spool(self: &Arc<Self>, mut record: AuditRecord) {
+    /// Cancellation-safe spooling wrapper: detaches disk WAL persistence +
+    /// `on_persisted` into a bounded spawned task so dropping a client future
+    /// mid-`spool()` never skips `on_persisted()` or loses the record.
+    async fn spool(self: &Arc<Self>, record: AuditRecord) {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            if let Ok(permit) = Arc::clone(&self.outcomes.in_flight_spools).try_acquire_owned() {
+                let log = Arc::clone(self);
+                let _ = rt
+                    .spawn(async move {
+                        let _permit = permit;
+                        log.spool_inner(record).await;
+                    })
+                    .await;
+                return;
+            }
+            // Detached disk-WAL spool tasks are saturated: fall back
+            // synchronously to the bounded in-memory spool (zero `.await`
+            // points, so inherently cancellation-safe).
+            self.spool_memory(record);
+            return;
+        }
+        self.spool_inner(record).await;
+    }
+
+    async fn spool_inner(self: &Arc<Self>, mut record: AuditRecord) {
         record.chain = self.stream_chain(&record.chain);
+        ensure_wal_record_id(&mut record);
         if let Some(wal) = &self.outcomes.wal {
             // Defense in depth: never persist unprotected PII to an unencrypted
-            // disk WAL when AuditPrivacy is enabled (AUD-P0-04).
+            // disk WAL when AuditPrivacy is enabled (AUD-P0-04, W1-02).
             if self.is_private() && !wal.is_encrypted() {
                 trace_error!(
                     kind = %record.kind,
@@ -236,26 +326,35 @@ impl AuditLog {
                     )
                     .await;
                 match committed {
-                    Ok(true) => self.ensure_retrying(),
+                    Ok(true) => {
+                        self.ensure_retrying();
+                        return;
+                    }
                     Ok(false) => {
                         self.outcomes.lost.fetch_add(1, Ordering::Relaxed);
                         trace_error!(
                             kind = %record.kind,
                             "audit: disk WAL spool is full, a record is lost"
                         );
+                        return;
                     }
                     Err(_err) => {
-                        self.outcomes.lost.fetch_add(1, Ordering::Relaxed);
                         trace_error!(
                             kind = %record.kind,
                             error = %_err,
-                            "audit: disk WAL spool write failed, a record is lost"
+                            "audit: disk WAL spool write failed; falling back to in-memory spool"
                         );
+                        // Fall through to the bounded in-memory spool below (`W1-02`).
                     }
                 }
-                return;
             }
         }
+        self.spool_memory(record);
+    }
+
+    fn spool_memory(self: &Arc<Self>, mut record: AuditRecord) {
+        record.chain = self.stream_chain(&record.chain);
+        ensure_wal_record_id(&mut record);
         {
             let mut pending = lock(&self.outcomes.pending);
             if pending.len() >= MAX_PENDING {
@@ -276,37 +375,63 @@ impl AuditLog {
         if self.pending_outcomes() == 0 {
             return 0;
         }
-        let log = Arc::clone(self);
-        tokio::spawn(async move { log.drain(false).await })
-            .await
-            .unwrap_or_else(|_| self.pending_outcomes())
+        self.drain_detached(false).await
     }
 
     /// Ordered barrier called by [`AuditInterceptor::before`](super::AuditInterceptor)
     /// when a required log has pending outcomes: serializes behind any active
     /// drain (preventing `call.started` leapfrogging, `AUD-P2-26`) while
     /// respecting failure backoff so live traffic cannot amplify retries or
-    /// poison counters during a store outage (`AUD-P0-05`). Returns the number
-    /// of pending outcomes still queued.
+    /// poison counters during a store outage (`AUD-P0-05`). Runs the drain in a
+    /// cancellation-safe detached task so dropping a request future
+    /// never aborts draining or WAL compaction. Returns the number of pending
+    /// outcomes still queued.
     pub(super) async fn wait_for_pending_drain(self: &Arc<Self>) -> usize {
         if self.pending_outcomes() == 0 {
             return 0;
         }
         self.ensure_retrying_if_pending();
-        self.drain(true).await
+        self.drain_detached(true).await
     }
 
-    async fn drain(&self, respect_backoff: bool) -> usize {
-        let _one = self.outcomes.draining.lock().await;
+    /// Single-flight cancellation-safe drain: acquires the drain mutex first
+    /// (so concurrent waiters never spawn redundant tasks), checks backoff, and
+    /// detaches the actual drain + WAL compaction onto a spawned task owning
+    /// the mutex guard so dropping the caller future cannot abort mid-drain
+    ///.
+    async fn drain_detached(self: &Arc<Self>, respect_backoff: bool) -> usize {
+        let guard = Arc::clone(&self.outcomes.draining).lock_owned().await;
+        if self.pending_outcomes() == 0 {
+            drop(guard);
+            return 0;
+        }
         if respect_backoff {
             let now = tokio::time::Instant::now();
             if lock(&self.outcomes.backoff)
                 .0
                 .is_some_and(|until| now < until)
             {
+                drop(guard);
                 return self.pending_outcomes();
             }
         }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let log = Arc::clone(self);
+            return rt
+                .spawn(async move {
+                    let remaining = log.drain_locked().await;
+                    drop(guard);
+                    remaining
+                })
+                .await
+                .unwrap_or_else(|_| self.pending_outcomes());
+        }
+        let remaining = self.drain_locked().await;
+        drop(guard);
+        remaining
+    }
+
+    async fn drain_locked(&self) -> usize {
         let mut drained = 0usize;
         loop {
             let Some(record) = lock(&self.outcomes.pending)
@@ -364,7 +489,9 @@ impl AuditLog {
         if drained == 0 {
             return;
         }
-        if let Some(wal) = &self.outcomes.wal
+        // Never write/compact plaintext PII into an unencrypted disk WAL when
+        // `AuditPrivacy` is active (`W1-02`).
+        if let Some(wal) = self.writable_wal()
             && let Err(_err) = wal
                 .sync_after_drain(drained, || {
                     lock(&self.outcomes.pending)
@@ -392,9 +519,10 @@ impl AuditLog {
             return false;
         };
         let reason = err.message.clone();
-        if let Some(wal) = &self.outcomes.wal
-            && (!self.is_private() || wal.is_encrypted())
-            && let Err(_dl_err) = wal.append_dead_letter(&gone.record, &reason).await
+        if let Some(wal) = self.writable_wal()
+            && let Err(_dl_err) = wal
+                .append_dead_letter(&gone.record, &reason, attempts)
+                .await
         {
             trace_error!(
                 error = %_dl_err,
@@ -449,23 +577,50 @@ impl AuditLog {
     }
 
     fn ensure_retrying(self: &Arc<Self>) {
+        if self.outcomes.shutdown.is_cancelled() {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         if self.outcomes.retrying.swap(true, Ordering::SeqCst) {
             return;
         }
-        let log = Arc::clone(self);
-        drop(tokio::spawn(async move {
+        let weak = Arc::downgrade(self);
+        let shutdown = self.outcomes.shutdown.clone();
+        drop(rt.spawn(async move {
             let mut wait = RETRY_FLOOR;
             loop {
-                tokio::time::sleep(wait).await;
-                if log.drain(false).await > 0 {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => {
+                        if let Some(log) = weak.upgrade() {
+                            log.outcomes.retrying.store(false, Ordering::SeqCst);
+                        }
+                        return;
+                    }
+                    () = tokio::time::sleep(wait) => {}
+                }
+                let Some(log) = weak.upgrade() else {
+                    return;
+                };
+                if log.outcomes.shutdown.is_cancelled() {
+                    log.outcomes.retrying.store(false, Ordering::SeqCst);
+                    return;
+                }
+                if log.drain_detached(false).await > 0 {
                     wait = (wait.saturating_mul(2)).min(RETRY_CEILING);
+                    drop(log);
                     continue;
                 }
                 log.outcomes.retrying.store(false, Ordering::SeqCst);
-                if log.pending_outcomes() == 0 || log.outcomes.retrying.swap(true, Ordering::SeqCst)
+                if log.outcomes.shutdown.is_cancelled()
+                    || log.pending_outcomes() == 0
+                    || log.outcomes.retrying.swap(true, Ordering::SeqCst)
                 {
                     return;
                 }
+                drop(log);
                 wait = RETRY_FLOOR;
             }
         }));
