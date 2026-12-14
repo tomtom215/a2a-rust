@@ -485,7 +485,6 @@ impl EventQueueWriter for TerminalTracking {
     // returns `Ok(())` (the channel closes when the writer drops), so
     // replacing this forwarding body with `Ok(())` changes nothing any test
     // can observe (ADR 0006).
-    #[mutants::skip]
     fn close<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.close()
     }

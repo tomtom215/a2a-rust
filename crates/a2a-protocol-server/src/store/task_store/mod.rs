@@ -640,7 +640,6 @@ pub trait TaskStore: Send + Sync + 'static {
     // cargo-mutants' replacement, `Box::pin(async move { Ok(None) })`, is the
     // same future. No test can distinguish the two (ADR 0006). The stores this
     // crate ships override the method, and each override is tested.
-    #[mutants::skip]
     fn idempotency_holder<'a>(
         &'a self,
         key: &'a str,

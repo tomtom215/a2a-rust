@@ -199,7 +199,6 @@ pub trait ToolPolicy: Send + Sync + 'static {
     // arguments are discarded first, so `move` captures nothing. No test can
     // distinguish the two (ADR 0006). On PR #210 it timed out (a 300 s test
     // run against the incremental gate's 300 s cap) rather than surviving.
-    #[mutants::skip]
     fn approved<'a>(
         &'a self,
         request: &'a PolicyRequest<'a>,

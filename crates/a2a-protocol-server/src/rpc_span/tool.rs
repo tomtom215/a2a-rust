@@ -303,7 +303,6 @@ impl AgentRun {
     // compiled out, so any mutant of it builds and passes unchanged; and
     // `AgentRun` is a unit struct, so it has no other value to return
     // (ADR 0006).
-    #[mutants::skip]
     pub fn start(_meter: &GenAiMeter, _agent: Option<&str>, _model: &str) -> Self {
         Self
     }

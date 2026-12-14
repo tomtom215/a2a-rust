@@ -32,7 +32,6 @@ fn refuse(why: impl Into<String>) -> ServerResult<()> {
 // `without_audit_and_encryption_the_profile_names_the_features` (applied by
 // hand with the default features, 2026-11-17). ADR 0006.
 #[cfg(not(all(feature = "audit", feature = "encryption")))]
-#[mutants::skip]
 fn refuse_without_audit_features() -> ServerResult<()> {
     refuse(
         "needs an audit log that seals what its records say about people, which \

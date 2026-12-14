@@ -178,7 +178,6 @@ impl TenantLimits {
     // `Default::default()`, which in a function returning `TenantLimitsBuilder`
     // resolves to `<TenantLimitsBuilder as Default>::default()` — the very call
     // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     #[must_use]
     pub fn builder() -> TenantLimitsBuilder {
         TenantLimitsBuilder::default()
@@ -335,7 +334,6 @@ impl PerTenantConfig {
     // Equivalent mutant: the `Default::default()` replacement resolves to
     // `<PerTenantConfigBuilder as Default>::default()`, the call written here
     // (ADR 0006).
-    #[mutants::skip]
     #[must_use]
     pub fn builder() -> PerTenantConfigBuilder {
         PerTenantConfigBuilder::default()

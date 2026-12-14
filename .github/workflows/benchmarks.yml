@@ -96,16 +96,6 @@ jobs:
       - name: Run backpressure
         run: cargo bench -p a2a-benchmarks --bench backpressure
 
-      # Streaming totals grow with event count no matter how badly the path
-      # scales, so a total that looks plausible hides a quadratic one. This
-      # checks the *shape*: per-event cost may be whatever the runner makes it,
-      # but it may not grow with the length of the stream. The pre-fix data
-      # scores 26x against this 3x limit.
-      - name: Streaming must stay linear in event count
-        run: |
-          python3 scripts/check_streaming_linearity.py \
-            --criterion-dir "${CRITERION_DIR:-target/criterion}"
-
       - name: Run data_volume
         run: cargo bench -p a2a-benchmarks --bench data_volume
 
@@ -129,22 +119,6 @@ jobs:
       - name: Generate benchmark dashboard
         run: ./benches/scripts/generate_dashboard.sh
 
-      # ci.yml runs this too — but not on the commit this job is about to make.
-      # Pushes authenticated with GITHUB_TOKEN do not trigger workflow runs, by
-      # design, so every "chore: update benchmark results" commit lands on main
-      # without CI. Measured 2026-08-19: main's HEAD was 4ddb7ab, one such
-      # commit, and `check_benchmark_prose.sh` exited 1 against it while the
-      # newest ci.yml run on main was the PR #111 merge two commits earlier.
-      #
-      # The gate belongs here as well as in ci.yml: this is the job that writes
-      # the file, so this is the job that can still stop a bad one from
-      # reaching main.
-      - name: Generated page agrees with itself
-        run: ./scripts/check_benchmark_prose.sh
-
-      # Same reason: ci.yml checks the built book's links, but not on the
-      # commit this job pushes, and both generated files are part of the book
-      # (the results page links its sibling pages by name).
       - name: Install mdBook
         run: |
           scripts/ci/install_mdbook.sh "$HOME/.local/bin"

@@ -236,7 +236,6 @@ impl Inbound {
     // 0006).
     #[cfg(not(feature = "signing"))]
     #[allow(clippy::unnecessary_wraps, clippy::unused_self)] // the signing build's shape
-    #[mutants::skip]
     pub const fn check(
         &self,
         _message: &Message,

@@ -136,14 +136,6 @@ pub(crate) fn parse_numeric_ipv4(host: &str) -> Option<Ipv4Addr> {
     // Pack per `inet_aton`'s part-count rules: every part but the last names
     // exactly one byte, and the last part absorbs all the low-order bytes the
     // earlier parts did not name — one for `a.b.c.d`, four for a bare `n`.
-    //
-    // Written as "fill the leading octets, then bound and place the tail"
-    // rather than as one shift-and-or expression per part count. The earlier
-    // form carried three near-identical guards and twelve `<<`/`|` operators,
-    // and because the shifted fields never overlap, swapping `|` for `^` or
-    // `+` in any of them changed nothing — equivalent mutants that said
-    // nothing about the tests. Here each operator has exactly one job and a
-    // boundary that observes it.
     let (last, head) = vals.split_last()?;
     let mut octets = [0_u8; 4];
     for (slot, part) in octets.iter_mut().zip(head) {

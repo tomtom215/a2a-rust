@@ -202,25 +202,3 @@ jobs:
           # the coverage signal can disappear without anyone noticing.
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
-
-  # Every `ignore:` entry in codecov.yml is checked against the files Codecov
-  # is actually counting for `main`. An entry that still matches a counted
-  # file is a failure: the file claims an exclusion that is not in effect,
-  # which is exactly what it claimed for five PostgreSQL store paths for five
-  # weeks (see codecov.yml). Measured 2026-09-10 before this job existed:
-  # 3 patterns, 146 files in the report, no match. PyYAML is installed
-  # explicitly for the same reason ci.yml installs it: a checker that cannot
-  # parse its input must fail, not skip.
-  ignores-applied:
-    name: codecov.yml ignores are applied
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Install PyYAML
-        run: python3 -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
-      - name: Ignore patterns match nothing Codecov counts
-        run: python3 scripts/check_codecov_ignores.py

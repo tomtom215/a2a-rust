@@ -319,7 +319,6 @@ pub trait LeaseStore: Send + Sync + 'static {
     ///
     /// When the store cannot be read.
     // Equivalent mutant: default body returns an empty Vec (ADR 0006).
-    #[mutants::skip]
     fn lapsed_leases<'a>(
         &'a self,
         _now_ms: i64,
@@ -462,7 +461,6 @@ pub trait LeaseStore: Send + Sync + 'static {
     /// # Errors
     ///
     /// When the store cannot be read.
-    #[mutants::skip]
     fn list_leases<'a>(
         &'a self,
         _tenant: Option<&'a str>,

@@ -33,7 +33,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "mutants",
  "opentelemetry",
  "prost",
  "protoc-bin-vendored",
@@ -79,7 +78,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "mutants",
  "pin-project-lite",
  "ring",
  "rustls",
@@ -111,7 +109,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "mutants",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
@@ -162,7 +159,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "mutants",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-http",
@@ -1532,12 +1528,6 @@ name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
-
-[[package]]
-name = "mutants"
-version = "0.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "add0ac067452ff1aca8c5002111bd6b1c895baee6e45fcbc44e0193aea17be56"
 
 [[package]]
 name = "num-conv"

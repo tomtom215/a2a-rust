@@ -67,7 +67,6 @@ impl ClientBuilder {
     // has no `Default`) and `None` is what the body returns, since `self.pool`
     // is an `Option<Infallible>` and has no `Some` to map.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     fn pool_origins(&self) -> Option<Arc<Origins>> {
         self.pool.map(|never| match never {})
     }
@@ -217,7 +216,6 @@ fn pinned_client(
 // the one build that has it (`--no-default-features`, checked 2026-11-06) the
 // mutant does not compile (E0277: hyper-util's `Client` has no `Default`).
 #[cfg(not(feature = "tls-rustls"))]
-#[mutants::skip]
 fn pinned_client(
     _config: &ClientConfig,
     _pool: Option<&PoolHandle>,

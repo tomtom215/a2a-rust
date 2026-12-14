@@ -59,7 +59,6 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for AdminGrpcSer
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Infallible>> + Send>>;
 
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
         Poll::Ready(Ok(()))
     }
@@ -192,7 +191,6 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for AdminHttpSer
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Infallible>> + Send>>;
 
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
         Poll::Ready(Ok(()))
     }

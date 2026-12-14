@@ -26,6 +26,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::module_name_repetitions)]
+#![cfg_attr(test, allow(clippy::too_many_lines))]
 
 // The README's code blocks compile as doctests, as every published crate's do
 // (`scripts/check_readme_doctests.py`).

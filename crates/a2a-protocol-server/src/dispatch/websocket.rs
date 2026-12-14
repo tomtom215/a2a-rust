@@ -890,24 +890,18 @@ impl WebSocketDispatcher {
             writer.activity.touch();
             match msg {
                 Ok(WsMessage::Text(text)) => {
-                    // No size check here on purpose. `WebSocketConfig` above is
-                    // built with `max_message_size(Some(MAX_WS_MESSAGE_SIZE))`
-                    // and `max_frame_size(Some(MAX_WS_MESSAGE_SIZE))` — the
-                    // same constant — so tungstenite refuses an oversized
-                    // message during the read and this arm never sees one.
-                    // `ws_oversized_message_rejected` pins that: it asserts the
-                    // connection is terminated with no JSON-RPC frame at all.
-                    //
-                    // This used to carry a redundant `if text.len() >
-                    // MAX_WS_MESSAGE_SIZE` guard labelled defense in depth. It
-                    // was unreachable by construction, and mutation testing
-                    // said so plainly: its comparison and the sign of its error
-                    // code were three permanently unkillable mutants, because
-                    // no input can enter the branch. Removed 2026-08-09 rather
-                    // than carried as noise. If the two caps are ever allowed
-                    // to differ — a deliberate edit to the config above — the
-                    // guard has to come back, and a test that reaches it with
-                    // it.
+                    // Defense in depth: `WebSocketConfig` enforces `MAX_WS_MESSAGE_SIZE`
+                    // during frame reads before buffering; keep this guard so any future
+                    // transport-config change can never pass oversized frames to dispatch.
+                    if text.len() > MAX_WS_MESSAGE_SIZE {
+                        self.record_unrouted("-32000");
+                        let err_resp = JsonRpcErrorResponse::new(
+                            None,
+                            JsonRpcError::new(-32000, "message too large".to_string()),
+                        );
+                        send_json(writer, &err_resp).await;
+                        continue;
+                    }
 
                     // FIX(M9): Acquire permit before spawning; back-pressure if at capacity.
                     let Ok(permit) = semaphore.clone().try_acquire_owned() else {
@@ -1010,14 +1004,11 @@ impl WebSocketDispatcher {
                 return None;
             }
 
-            // Not `idle_for < half`: at equality that comparison chose between
-            // a zero wait and pinging now, which are the same thing, so its
-            // `<=` mutant could never be caught. Testing the remaining wait
-            // for zero has no such boundary.
-            let until_half = half.saturating_sub(idle_for);
             let wait = if pinged {
                 idle.saturating_sub(idle_for)
-            } else if until_half.is_zero() {
+            } else if idle_for < half {
+                half.saturating_sub(idle_for)
+            } else {
                 // Half the budget has passed with no traffic either way: send
                 // the keepalive.
                 //
@@ -1049,8 +1040,6 @@ impl WebSocketDispatcher {
                     continue;
                 }
                 retry.min(idle.saturating_sub(idle_for))
-            } else {
-                until_half
             };
 
             // A frame — any frame, the peer's Pong included — is traffic, and

@@ -189,7 +189,7 @@ Verified in process, with a claim store whose renewals can be made to fail
 (`tests/claim_lapse.rs`: a cut ends the turn transient, a 0.9 s blip stops
 nothing), and against PostgreSQL for the pool (`postgres_renews_while_the_task_pool_is_exhausted`).
 Repeated live through toxiproxy on 2026-11-14, two replicas on PostgreSQL 17 at
-the default timing (`scripts/live/partition_live.py`, P2; the
+the default timing (see the
 [Qualification Matrix](../../reference/qualification-matrix.md)): with the running
 replica's link cut for 20 s, its watchdog stopped the turn 13.1 s after the cut,
 the other replica's reaper ended the task `failed`, class `transient`, at 16.0 s,
@@ -229,7 +229,7 @@ expired-claim and ended-unreleased sweeps without renewal write amplification,
 because steady-state renewals update `a2a_replica_heartbeats` rather than
 rewriting `a2a_task_claims`.
 
-Run live (`scripts/live/finish_live.py`, two replicas on one PostgreSQL database,
+Run live (two replicas on one PostgreSQL database,
 the default 15 s claim time to live): a task held on replica A, `CancelTask` sent
 to B, A killed with `SIGKILL` as the cancel returned. Before the change the stored
 state was `canceled`, no event in the log carried the ending and the claim row

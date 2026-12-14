@@ -160,7 +160,6 @@ impl Service<Name> for PinResolver {
     // Equivalent mutant: cargo-mutants replaces the body with
     // `Poll::from(Ok(()))`, which is `Poll::Ready(Ok(()))`, the value written
     // here. No test can tell the two apart (ADR 0006).
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }

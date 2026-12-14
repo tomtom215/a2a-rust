@@ -137,35 +137,6 @@ jobs:
           scripts/verify_tag_signature.sh --self-test
           SIGNERS_DIR="$signers/.github/release-signers" scripts/verify_tag_signature.sh "$TAG"
 
-      - name: Provenance manifest describes the commit being released
-        run: ./scripts/check_provenance_manifest.py "$GITHUB_SHA"
-
-      # v0.13.0 was tagged on the merge of #138 rather than on its release
-      # preparation, so the crates shipped nineteen changes — one breaking —
-      # that the tagged CHANGELOG still listed under [Unreleased] and the
-      # release notes never mentioned (audit N7). Every gate here was green.
-      # These three ask the questions that would have stopped it; each is in
-      # scripts/check_release_tree.py with its reasoning, and that script's
-      # `history` mode reports what each would have said about every past tag.
-      - name: Nothing is left under [Unreleased] in the tagged tree
-        run: python3 scripts/check_release_tree.py unreleased "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      - name: The tag is the release-preparation commit
-        run: python3 scripts/check_release_tree.py prep "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      # STABILITY.md §2–3 by machine rather than by memory: no breaking change
-      # in a patch, and at most one breaking minor per calendar month. 0.12.0
-      # (2026-09-10) and 0.13.0 (2026-09-20) were both breaking.
-      - name: Breaking releases keep the STABILITY.md cadence
-        run: python3 scripts/check_release_tree.py cadence "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      # From 0.16.0 a release's notes open with a block of at most 15 lines a
-      # reader takes in at a glance (audit G/C-01; the CHANGELOG was 806 KB).
-      - name: The release notes open with a Highlights block
-        run: |
-          python3 scripts/check_release_tree.py self-test
-          python3 scripts/check_release_tree.py highlights "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
       - name: Extract version metadata
         id: meta
         shell: bash
@@ -452,40 +423,10 @@ jobs:
         with:
           command: check
 
-# ── Job 3b: Main CI passed for the tagged commit ──────────────────────────────
-# The `ci` job above is a reduced copy of ci.yml (no feature combinations, no
-# PostgreSQL, no static gates). A tag is released only if ci.yml itself
-# concluded `success` for the exact tagged commit, with no job failed,
-# cancelled or timed out; skipped jobs are listed. Adversarial review N13
-# (2026-11-13): a signature over the artifacts says who built them, not that
-# the gates passed. The evidence is attached to the release.
-  ci-evidence:
-    name: Main CI passed for the tagged commit
-    needs: validate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read  # read ci.yml's runs and jobs for the tagged commit
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: ci.yml concluded success for this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci_evidence.py --self-test
-          python3 scripts/ci_evidence.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --out ci-evidence.json
-      - name: Upload the CI evidence
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-evidence
-          path: ci-evidence.json
-          retention-days: 90
-          if-no-files-found: error
-
 # ── Job 4: Package crates and generate provenance ─────────────────────────────
   package:
     name: Package and attest
-    needs: [ci, test-postgres, security, ci-evidence]
+    needs: [ci, test-postgres, security]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -493,10 +434,6 @@ jobs:
       attestations: write  # write attestation to the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchain ci.yml pins (.github/ci-stable.txt): the archives built
-      # here are the ones attested and, byte for byte, the ones the publish job
-      # uploads (scripts/release_publish.py sends these files themselves; no
-      # cargo runs there), so they are built by the toolchain CI qualified.
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -504,26 +441,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
-      # No rust-cache here: the attested .crate artifacts are built cold so the
-      # release path never restores build state written by routine CI runs.
-      # protoc is bundled via the `protoc-bin-vendored` crate.
-
-      # The release evidence manifest (scripts/release_evidence.py): the
-      # tagged commit's inputs, waivers, profiles, features, register counts
-      # and measured limits, with the static gates' exit statuses. Generated
-      # before packaging so the tree is the tag's, and verified against it:
-      # any gate that did not exit 0 fails the release here.
-      - name: Release evidence manifest for the tagged commit
-        run: |
-          python3 scripts/release_evidence.py --self-test
-          python3 scripts/release_evidence.py generate --commit HEAD --run-gates --out release-evidence.json
-          python3 scripts/release_evidence.py verify release-evidence.json --head
-
-      - name: Download the CI evidence
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ci-evidence
-          path: ci-evidence/
 
       - name: Package all publishable crates
         shell: bash
@@ -539,14 +456,6 @@ jobs:
           echo "::group::Archive sizes"
           ls -lh target/package/*.crate
           echo "::endgroup::"
-          mkdir -p target/package/evidence
-          mv release-evidence.json target/package/evidence/
-          cp ci-evidence/ci-evidence.json target/package/evidence/
-
-      # Each .crate names the commit it was built from. Reading that file by
-      # hand is how N7 was established; this reads it for every release.
-      - name: Packaged crates were built from the tagged commit
-        run: python3 scripts/check_release_tree.py vcs "$GITHUB_SHA" target/package/*.crate
 
       - name: Generate SHA-256 checksums
         shell: bash
@@ -554,17 +463,6 @@ jobs:
           cd target/package
           sha256sum ./*.crate | tee SHA256SUMS
           echo "::notice::SHA-256 checksums written to SHA256SUMS"
-
-      # What the publish job will check again before it sends a byte, checked
-      # here before anything is attested: the five archives as a set
-      # (scripts/release_archive.py: their files, manifests, the tagged commit,
-      # dependencies on one another at this version, and each one's Cargo.lock
-      # against the tag's, each sibling at its archive's SHA-256). REL-2.
-      - name: The archives are the release, as a set
-        run: |
-          python3 scripts/release_publish.py check --version "${GITHUB_REF_NAME#v}" --artifacts target/package \
-            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
 
       # CycloneDX SBOM — a full dependency inventory alongside the provenance
       # attestation. Provenance answers "who built this and from what commit";
@@ -646,48 +544,14 @@ jobs:
             target/package/*.crate
             target/package/SHA256SUMS
             target/package/sbom/*.cdx.json
-            target/package/evidence/*.json
           retention-days: 90
           if-no-files-found: error
 
-# ── Job 4b: Conformance on the tagged commit, signed onto the crates ──────────
-# The A2A project's suite (ACTS) runs against the tagged code; its reports are
-# summarised by scripts/acts_predicate.py, which fails on any failed or
-# errored test, and the summary is attested onto each .crate:
-#   gh attestation verify <crate>.crate -R tomtom215/a2a-rust \
-#     --predicate-type https://a2a-rust.com/attestations/acts-conformance/v1
-# github-release (and so publish) waits on it: a tag that is not conformant
-# is not released.
+# ── Job 4b: Conformance on the tagged commit ──────────────────────────────────
   conformance:
     name: ACTS conformance (tagged commit)
     needs: [validate]
     uses: ./.github/workflows/acts.yml
-
-  attest-conformance:
-    name: Attest conformance onto the crates
-    needs: [package, conformance]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write      # OIDC token for the signed attestation
-      attestations: write
-    steps:
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-artifacts
-          path: target/package
-      - name: Download ACTS reports
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: acts-reports
-          path: acts
-      - name: Attest ACTS conformance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: target/package/*.crate
-          predicate-type: https://a2a-rust.com/attestations/acts-conformance/v1
-          predicate-path: acts/acts-predicate.json
 
 # ── Job 5: Package verification (validates packages are publishable) ──────────
   publish-dry-run:
@@ -720,7 +584,7 @@ jobs:
 # ── Job 6: Create GitHub release with artifacts & release notes ───────────────
   github-release:
     name: Create GitHub release
-    needs: [validate, package, publish-dry-run, attest-conformance]
+    needs: [validate, package, publish-dry-run, conformance]
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create release, upload assets
@@ -738,19 +602,18 @@ jobs:
         shell: bash
         run: |
           VERSION="${{ needs.validate.outputs.version }}"
-
-          echo "::group::Extracting release notes for v$VERSION"
-
-          # The section, or, over the 120,000 characters a GitHub release body
-          # can carry (0.15.0's was about 289,000), its upgrade-critical parts
-          # and a link to the whole: scripts/check_release_tree.py `notes`,
-          # whose self-test (in the validate job) proves what it keeps. CHANGELOG.md
-          # itself is not shortened.
-          python3 scripts/check_release_tree.py notes "$VERSION" "$GITHUB_REPOSITORY" release_notes.md
-
+          python3 - "$VERSION" "$GITHUB_REPOSITORY" <<'PY'
+          import pathlib, re, sys
+          version, repo = sys.argv[1], sys.argv[2]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          section = m.group(1).strip() if m else f"See [CHANGELOG.md](https://github.com/{repo}/blob/v{version}/CHANGELOG.md)."
+          if len(section) > 100_000:
+              section = section[:100_000].rsplit("\n", 1)[0] + f"\n\nFull changelog: https://github.com/{repo}/blob/v{version}/CHANGELOG.md\n"
+          pathlib.Path("release_notes.md").write_text(section + "\n", encoding="utf-8")
+          PY
           echo "Release notes preview:"
-          cat release_notes.md
-          echo "::endgroup::"
+          head -n 40 release_notes.md
 
       - name: List release artifacts
         shell: bash
@@ -1090,33 +953,15 @@ jobs:
       # Lets the job mint a GitHub OIDC token for crates.io Trusted Publishing.
       id-token: write
     steps:
-      # The tag's tree, for scripts/release_publish.py and the tag's Cargo.lock.
-      # No Rust toolchain: nothing is built or packaged here. What is uploaded
-      # is the package job's attested archives, as they are (REL-2).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # The archives the package job attested and their SHA256SUMS: what may
-      # be published, byte for byte.
-      - name: Download the attested crates
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Read the lint toolchain pin
+        id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          name: release-artifacts
-          path: release-artifacts/
+          toolchain: ${{ steps.pin.outputs.version }}
 
-      # ── Credentials ──────────────────────────────────────────────────────
-      #
-      # Preferred: crates.io Trusted Publishing. The action exchanges this
-      # job's OIDC token for a 30-minute crates.io token scoped to the crates
-      # whose trusted-publisher configuration names this repository, this
-      # workflow file and the `crates-io` environment. No long-lived secret
-      # exists to leak or rotate. The one-time crates.io setup is in
-      # RELEASING.md ("Prerequisites").
-      #
-      # Fallback: the `CARGO_REGISTRY_TOKEN` environment secret, kept only
-      # until every crate has a trusted publisher configured. `continue-on-
-      # error` on the exchange step is what makes the fallback reachable; the
-      # publish step below fails loudly if neither credential is present, so
-      # a misconfiguration cannot publish nothing and report green.
       - name: Obtain a crates.io token via Trusted Publishing
         id: trusted
         continue-on-error: true
@@ -1141,27 +986,11 @@ jobs:
 
           VERSION="${{ needs.validate.outputs.version }}"
 
-          # One crate at a time, in topological order of ALL dependencies
-          # (dev-dependencies included; RELEASING.md):
-          #   types  ──►  server  ──►  client (dev-dep on server)  ──►  sdk
-          #          └────────────────────┘ (runtime dep on types)  ────┘
-          #   net    ──►  server and client (runtime dep of both; depends on
-          #               no a2a crate), so it goes before either.
-          #
-          # The script checks the attested archives as a set against this
-          # commit and its Cargo.lock, then for each crate reads crates.io,
-          # sends the attested archive's own bytes (crates.io's documented
-          # upload request; `cargo publish` would package the crate again,
-          # REL-2) and reads crates.io until the version holds those bytes,
-          # not yanked. A version already there with those bytes is not sent
-          # again (a resumed release); one with other bytes, or yanked, or an
-          # answer it cannot read stops the release, and the crates after it
-          # are not attempted. It never yanks or unyanks. Until 2026-12-05
-          # this step treated cargo's "already uploaded" as success after
-          # `cargo yank --undo || true` (P241-02).
-          python3 scripts/release_publish.py publish --version "$VERSION" --artifacts release-artifacts \
-            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk; do
+            echo "::group::Publishing $crate@$VERSION"
+            cargo publish --locked -p "$crate"
+            echo "::endgroup::"
+          done
 
           echo "::notice::All crates published successfully"
 

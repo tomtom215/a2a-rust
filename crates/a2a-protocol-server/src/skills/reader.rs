@@ -204,7 +204,6 @@ fn identity(metadata: &fs::Metadata) -> (u64, u64) {
 /// equal to itself, so `(0, 1)`, `(1, 0)` and `(1, 1)` behave exactly as
 /// `(0, 0)` does. It is also compiled only off Unix, where no Linux mutation run
 /// builds it: those three survived there for that reason too.
-#[mutants::skip]
 #[cfg(not(unix))]
 const fn identity(_: &fs::Metadata) -> (u64, u64) {
     (0, 0)

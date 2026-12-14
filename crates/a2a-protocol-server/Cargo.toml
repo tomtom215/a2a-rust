@@ -159,11 +159,6 @@ a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensio
 a2a-protocol-net        = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 a2a-protocol-telemetry  = { version = "0.17.0", path = "../a2a-protocol-telemetry", optional = true }
 serde           = { workspace = true }
-# `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006,
-# "Equivalent mutants"). Attribute-only, zero transitive dependencies, MIT,
-# published by the cargo-mutants author; a regular dependency because
-# cargo-mutants builds the library outside `cfg(test)`.
-mutants         = { version = ">=0.0.4, <0.1" }
 serde_json     = { workspace = true, features = ["raw_value"] }
 # The field path of a request that does not deserialize, for the
 # google.rpc.BadRequest detail §11.6 asks for. MIT OR Apache-2.0, by the

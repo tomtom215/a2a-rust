@@ -37,7 +37,7 @@ connections PostgreSQL's defaults allow, which is the sizing rule
 
 ## Store faults
 
-PostgreSQL 17 in Docker, the replica built in release mode (`scripts/live/`).
+PostgreSQL 17 in Docker, the replica built in release mode.
 
 | Fault | Outcome |
 |---|---|

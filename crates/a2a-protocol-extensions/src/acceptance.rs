@@ -415,13 +415,28 @@ mod tests {
             );
             assert_eq!(without_refusal_signals(e).data, None);
         }
-        // A single non-signal detail object stays untouched.
-        let single_other = A2aError::with_data(
+        // Every single non-signal detail object (including near-misses on each
+        // predicate) stays untouched, and error code/message are preserved.
+        for kept in [other, wrong_type, wrong_domain, wrong_reason] {
+            let single = A2aError::with_data(
+                a2a_protocol_types::error::ErrorCode::InvalidParams,
+                "keep-me",
+                kept.clone(),
+            );
+            let cleaned = without_refusal_signals(single);
+            assert_eq!(
+                cleaned.code,
+                a2a_protocol_types::error::ErrorCode::InvalidParams
+            );
+            assert_eq!(cleaned.message, "keep-me");
+            assert_eq!(cleaned.data, Some(kept));
+        }
+        let empty_array = A2aError::with_data(
             a2a_protocol_types::error::ErrorCode::InternalError,
             "x",
-            other.clone(),
+            serde_json::json!([]),
         );
-        assert_eq!(without_refusal_signals(single_other).data, Some(other));
+        assert_eq!(without_refusal_signals(empty_array).data, None);
         let plain = A2aError::internal("x");
         assert_eq!(without_refusal_signals(plain.clone()).data, plain.data);
     }

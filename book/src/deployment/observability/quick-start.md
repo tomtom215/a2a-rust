@@ -147,9 +147,9 @@ receiver with TLS and client-certificate options, and this repository's own
 `hyper` and `tonic` test collectors and forward proxy).
 
 On 2026-11-14 the stack moved to Collector 0.164.0, Prometheus 3.16.0, Tempo 3.1.1 and Grafana 13.3.0.
-`scripts/live/adopter/06-observability.sh` ran against it: every service exported metrics, traces and logs,
+An end-to-end verification pass ran against it: every service exported metrics, traces and logs,
 Tempo returned each service's traces, and the dashboard checker found the same panels with data, and the same
-without (they need model calls, push deliveries or failures, which that script does not make), as its recorded
+without (they need model calls, push deliveries or failures, which that pass did not make), as its recorded
 run on the earlier images.
 
 The compose stack currently pins Collector 0.166.0, Prometheus 3.16.0,

@@ -146,48 +146,6 @@ updates:
     commit-message:
       prefix: "deps(loom)"
 
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/agent-a2a-rs
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-a2a-rs-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/agent-a2a-rust
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-a2a-rust-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/loadgen
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-loadgen-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

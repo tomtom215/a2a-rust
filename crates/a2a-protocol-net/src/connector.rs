@@ -195,7 +195,6 @@ where
     // Equivalent mutant: cargo-mutants replaces the body with
     // `Poll::from(Ok(()))`, and `Poll::from(t)` is `Poll::Ready(t)`, the value
     // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }

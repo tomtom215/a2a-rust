@@ -517,7 +517,6 @@ pub(crate) fn http_client(options: &CardFetchOptions) -> HttpClient {
 // `Client` has no `Default` (E0277, checked 2026-11-06), so the mutant does
 // not compile.
 #[cfg(not(feature = "tls-rustls"))]
-#[mutants::skip]
 pub(crate) fn http_client(_options: &CardFetchOptions) -> HttpClient {
     crate::transport::plain_http_client(Duration::from_secs(10))
 }

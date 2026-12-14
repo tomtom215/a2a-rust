@@ -118,7 +118,6 @@ pub fn read() -> Option<Snapshot> {
 // function with the platform gate flipped by hand). If `const` is ever removed
 // from it, drop this skip and let `nothing_is_read_outside_linux` carry it.
 #[cfg(not(target_os = "linux"))]
-#[mutants::skip]
 pub const fn read() -> Option<Snapshot> {
     None
 }

@@ -63,7 +63,6 @@ impl HttpsClient {
     // has no `Default` (E0277, checked 2026-11-06), so the mutant does not
     // compile.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     pub fn plain() -> Self {
         Self::plain_with_rules(environment_rules())
     }
@@ -75,7 +74,6 @@ impl HttpsClient {
     // has no `Default` (E0277, checked 2026-11-06), so the mutant does not
     // compile.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     pub fn plain_with_rules(rules: Arc<Matcher>) -> Self {
         Self::assemble(rules, Connector::new)
     }

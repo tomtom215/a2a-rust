@@ -73,7 +73,6 @@ impl Write for PlainConn {
     // `AsyncWrite::poll_flush` of the stream, and tokio's (1.54.1,
     // `net/tcp/stream.rs`) is `// tcp flush is a no-op`, `Poll::Ready(Ok(()))`.
     // No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.project().inner.poll_flush(cx)
     }
@@ -123,7 +122,6 @@ impl Service<http::Uri> for PlainConnector {
     // Equivalent mutant: cargo-mutants replaces the body with
     // `Poll::from(Ok(()))`, and `Poll::from(t)` is `Poll::Ready(t)`, the value
     // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }

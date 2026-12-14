@@ -37,6 +37,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::module_name_repetitions)]
+#![cfg_attr(test, allow(clippy::too_many_lines))]
 
 // The README is this crate's crates.io page. Compiling its examples as
 // doctests keeps it true to the API: until 2026-09-23 nothing did, and it

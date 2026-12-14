@@ -76,7 +76,6 @@ impl tower_service::Service<Name> for Resolver {
     // `poll_ready` (hyper-util 0.1.21, `client/legacy/connect/dns.rs`) is
     // `Poll::Ready(Ok(()))`. No test can tell the two apart (ADR 0006); if
     // `system` ever becomes another type, drop this skip.
-    #[mutants::skip]
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.system.poll_ready(cx)
     }

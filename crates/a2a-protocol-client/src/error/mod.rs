@@ -210,9 +210,6 @@ pub enum ClientError {
 }
 
 impl fmt::Display for ClientError {
-    // One arm per variant of a non-exhaustive enum: a table, which no
-    // extraction would make shorter to read.
-    #[expect(clippy::too_many_lines, reason = "one arm per ClientError variant")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Http(e) => write!(f, "HTTP error: {e}"),

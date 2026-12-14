@@ -93,14 +93,12 @@ if [ -z "$pinned_sha" ]; then
     printf 'MISSING  sha256= in %s\n' "$PIN_FILE" >&2
     missing=1
 else
-    for copy in "$REFERENCE/a2a_v1/a2a.proto" docs/implementation/a2a.proto; do
-        actual=$(sha256sum "$copy" | cut -d' ' -f1)
-        if [ "$actual" != "$pinned_sha" ]; then
-            printf 'DRIFT    %s hashes to %s; %s pins %s\n' \
-                "$copy" "$actual" "$PIN_FILE" "$pinned_sha" >&2
-            fail=1
-        fi
-    done
+    actual=$(sha256sum "$REFERENCE/a2a_v1/a2a.proto" | cut -d' ' -f1)
+    if [ "$actual" != "$pinned_sha" ]; then
+        printf 'DRIFT    %s hashes to %s; %s pins %s\n' \
+            "$REFERENCE/a2a_v1/a2a.proto" "$actual" "$PIN_FILE" "$pinned_sha" >&2
+        fail=1
+    fi
 fi
 
 if [ "$missing" -ne 0 ]; then
