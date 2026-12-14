@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# Static application security testing (CodeQL) and dependency vulnerability
+# scanning (OSV-Scanner) across all 11 tracked Cargo.lock files.
+
+name: Security
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '13 4 * * 2'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - name: Analyze
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: /language:${{ matrix.language }}
+
+  osv-scanner:
+    name: OSV-Scanner (all 11 Cargo.lock files)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan all tracked Cargo.lock files
+        id: scan
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          scan-args: |-
+            --output=results.json
+            --format=json
+            --lockfile=Cargo.lock
+            --lockfile=examples/deploy-agent/Cargo.lock
+            --lockfile=examples/genai-agent/Cargo.lock
+            --lockfile=examples/incident-response/Cargo.lock
+            --lockfile=examples/mcp-agent/Cargo.lock
+            --lockfile=examples/mcp-bridge/Cargo.lock
+            --lockfile=examples/rig-agent/Cargo.lock
+            --lockfile=fuzz/Cargo.lock
+            --lockfile=itk/Cargo.lock
+            --lockfile=tools/a2a-codegen/Cargo.lock
+            --lockfile=verification/loom-halt/Cargo.lock
+        continue-on-error: true
+      - name: Verify scan produced results
+        if: ${{ steps.scan.outcome == 'failure' }}
+        run: |
+          if [ ! -s results.json ]; then
+            echo "::error::OSV-Scanner failed without writing results.json."
+            exit 1
+          fi
+      - name: Generate SARIF and enforce vulnerability gate
+        uses: google/osv-scanner-action/osv-reporter-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --output=osv-rust.sarif
+            --new=results.json
+            --gh-annotations=false
+            --fail-on-vuln=true
+      - name: Upload SARIF artifact
+        if: ${{ !cancelled() && hashFiles('osv-rust.sarif') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osv-scanner-sarif
+          path: osv-rust.sarif
+          retention-days: 5
+      - name: Upload SARIF to Code Scanning
+        if: ${{ !cancelled() && hashFiles('osv-rust.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: osv-rust.sarif

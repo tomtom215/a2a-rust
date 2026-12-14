@@ -1,22 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# OpenSSF Scorecard: the repository's supply-chain posture, scored by the
-# OpenSSF's own checks (branch protection, pinned dependencies, token
-# permissions, signed releases, fuzzing, SAST, and the rest), published to
-# api.scorecard.dev for the README badge and uploaded to code scanning.
-#
-# The shape is constrained by the Scorecard API, which rejects published
-# results from a workflow that breaks any of these (scorecard-action v2.4.4
-# README, "Workflow Restrictions"): no top-level `env` or `defaults`; no
-# workflow-level write permission; `id-token: write` only on the Scorecard
-# job; in that job no `env`, `defaults`, containers or services, an Ubuntu
-# hosted runner, and only checkout, upload-artifact, upload-sarif,
-# scorecard-action and harden-runner as steps. Adding anything else here
-# makes the publish fail, not the check pass.
-#
-# A score is a dashboard, not a gate: this workflow fails only if Scorecard
-# itself cannot run.
+# OpenSSF Scorecard supply-chain posture workflow (published to api.scorecard.dev
+# and uploaded to Code Scanning). Keeps the exact shape required by the Scorecard
+# API: no top-level env/defaults, no workflow-level write permissions, and only
+# checkout, scorecard-action, upload-artifact, and upload-sarif steps.
 
 name: Scorecard
 
@@ -28,15 +16,22 @@ on:
     - cron: '41 5 * * 1'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions: read-all
 
 jobs:
   analysis:
     name: Scorecard analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      security-events: write  # Upload Scorecard SARIF to Code Scanning
-      id-token: write         # OIDC token for publishing results to api.scorecard.dev
+      actions: read
+      contents: read
+      security-events: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,14 +45,14 @@ jobs:
           results_format: sarif
           publish_results: true
 
-      - name: Upload the SARIF as an artifact
+      - name: Upload SARIF artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorecard-sarif
           path: scorecard.sarif
           retention-days: 5
 
-      - name: Upload to code scanning
+      - name: Upload to Code Scanning
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           sarif_file: scorecard.sarif

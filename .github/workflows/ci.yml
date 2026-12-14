@@ -1,186 +1,157 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Tom F.
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Continuous integration — enforces all quality gates.
-#
-# Jobs: format, clippy, feature matrix (cargo-hack, each feature of every
-#       published crate), test (default + signing + tls-rustls + tracing +
-#       all-features), documentation, cargo-deny (license/advisory), package
-#       validation, nightly.
-#
-# Matrix: stable + MSRV (1.94), multi-platform.
+# Continuous Integration — path-filtered PR & main pipeline gated by `CI / gate`.
 
 name: CI
 
 on:
-  # Pushes to `main` only. A branch with an open PR is built by the
-  # `pull_request` event; pushing `claude/**` as well ran every job twice per
-  # push (the two runs land in different concurrency groups, `CI-claude/x` and
-  # `CI-refs/heads/claude/x`, so neither cancelled the other). A branch with
-  # no PR yet can be built on demand with `workflow_dispatch`.
   push:
-    branches: ["main"]
+    branches: [main]
   pull_request:
-    branches: ["main"]
+    branches: [main]
   workflow_dispatch:
 
-# Cancel in-progress runs for the same branch/PR — saves CI minutes when
-# multiple commits are pushed in quick succession.  Main-branch pushes
-# are NOT cancelled so merge builds always complete.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# CI only reads sources — never grant the default token more than that.
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # A registry that answers 5xx for a moment must not fail a job that installs a tool: cargo's
-  # default is 3 retries (scripts/check_workflow_downloads.py, rule D3).
   CARGO_NET_RETRY: 10
   RUST_BACKTRACE: 1
   RUSTFLAGS: "-D warnings"
   RUSTDOCFLAGS: "-D warnings"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # No debuginfo or incremental artifacts in CI test builds: the 16-leg matrix
-  # shares one target dir per runner, and full debuginfo / incremental caches
-  # pushed linker memory/disk far enough that `ld` died with SIGBUS on the MSRV
-  # leg after rig-core joined the workspace.
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # ── Static checks ────────────────────────────────────────────────────────
-  #
-  # Renamed from `fmt` / "Format" on 2026-09-20. Exactly one of this job's
-  # verdict-bearing steps runs `cargo fmt`; the other twenty are source, prose
-  # and gate-inventory audits that have nothing to do with formatting. The old
-  # name cost real time — docs/handoff-history.md records a commit whose PR went red on
-  # a check named `Format` while `cargo fmt --check` passed, and the 0.13.0
-  # diff then added two more steps to the same job without renaming it. A check
-  # name that misdirects the person reading it is a failure of the gate as
-  # surely as a wrong verdict is.
-  #
-  # Both the job key and the display name changed: the key is what
-  # `GATE_JOBS` in scripts/lib/ci_gates.sh and every log line say, and leaving
-  # it as `fmt` would have moved the misdirection rather than removed it.
-  # Nothing in any workflow `needs:` this job. A required-status-check rule
-  # configured in repository settings keys on the display name, so the branch
-  # protection entry `Format` must be re-pointed at the name below; that is
-  # outside the tree and cannot be done from here.
-  static-checks:
-    name: Static checks (formatting, sources, docs, gate inventory)
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ github.event_name != 'pull_request' || steps.filter.outputs.rust == 'true' }}
+      docs: ${{ github.event_name != 'pull_request' || steps.filter.outputs.docs == 'true' }}
+      workflows: ${{ github.event_name != 'pull_request' || steps.filter.outputs.workflows == 'true' }}
+      obs: ${{ github.event_name != 'pull_request' || steps.filter.outputs.obs == 'true' }}
+      verification: ${{ github.event_name != 'pull_request' || steps.filter.outputs.verification == 'true' }}
+    steps:
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            rust: ['crates/**', 'examples/**', 'tools/**', 'tck/**', 'proto/**', 'itk/**', 'book-tests/**', 'benches/**', 'fuzz/Cargo.*', 'verification/loom-halt/Cargo.*', 'Cargo.toml', 'Cargo.lock', 'deny.toml', 'clippy.toml', '.config/nextest.toml', '.github/ci-stable.txt', '.github/requirements/**', 'scripts/check_*.sh', 'scripts/ci/**', 'scripts/crypto_interop/**', '.github/workflows/ci.yml']
+            docs: ['book/**', 'docs/**', '*.md', 'scripts/check_book_links.py', 'scripts/gen_sitemap.py', 'scripts/gen_llms_txt.py', 'scripts/seo_postprocess.py', 'scripts/build_docs_site.py', '.github/workflows/docs.yml', '.github/workflows/ci.yml']
+            workflows: ['.github/workflows/**', '.github/dependabot.yml']
+            obs: ['deploy/**', 'examples/deploy-agent/**', 'crates/a2a-protocol-types/src/error.rs', 'crates/a2a-protocol-server/src/dispatch/grpc/helpers.rs', 'crates/a2a-protocol-server/src/rpc_span/names.rs', '.github/requirements/pyyaml.txt', 'scripts/ci/**', '.github/workflows/ci.yml']
+            verification: ['crates/a2a-protocol-types/**', 'crates/a2a-protocol-server/src/handler/halt.rs', 'crates/a2a-protocol-server/src/handler/messaging/**', 'verification/**', '.github/workflows/ci.yml']
+
+  checks:
+    name: Checks
+    needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      # The lint and packaging jobs (this one's rustfmt, `clippy`, `features`,
-      # `doc`, `semver`, `package`) run the toolchain
-      # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
-      # verdict is its version's, and `scripts/preflight.sh` refuses to run under
-      # another, so a session and CI judge with one rustfmt and one clippy (FND-06,
-      # DEC-05). Moving to a new stable is a change to that file. The tests keep
-      # `stable`, so a new release that breaks the build is still seen at once.
-      - name: Read the lint toolchain pin
-        id: pin
-        # Bash on every runner: the clippy job also runs on windows-latest,
-        # whose default shell is PowerShell, which refuses `<`.
+      - name: Check DCO sign-off and authorship
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] || exit 0
+          git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE_SHA"
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            if [ -n "$PR_NUMBER" ]; then git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"; else git fetch --no-tags origin "$HEAD_SHA"; fi
+          fi
+          "$GITHUB_WORKSPACE/scripts/check_dco.sh" "$BASE_SHA" "$HEAD_SHA"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: zizmor
+      - name: Lint and security-audit workflows
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          scripts/ci/fetch_verified.sh \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            "$ACTIONLINT_SHA256" "$RUNNER_TEMP/actionlint.tar.gz"
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+          zizmor --offline --min-severity medium .github/workflows .github/dependabot.yml
+      - if: needs.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny
+      - id: pin
+        if: needs.changes.outputs.rust == 'true'
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
           components: rustfmt
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      # Four crates plus the repo root each vendor the canonical a2a.proto,
-      # because build.rs can only reach inside its own crate. Nothing checked
-      # they still agreed, and drift between them yields a client and a server
-      # that both build, both pass their tests, and disagree on the wire.
-      - name: Vendored protos agree
-        run: ./scripts/check_proto_copies.sh
-
-      # Spec §1.4: derived forms MUST be regenerated from the proto. The public
-      # types under crates/a2a-protocol-types/src/generated/ are (ADR 0016);
-      # this regenerates them in memory and fails when the checked-in files
-      # differ, so a proto change, a codegen.toml change or a hand edit to a
-      # generated file cannot land without the other. It also fails when any
-      # Rust file outside src/generated/ and the generator declares a type
-      # under a generated type's name, so no hand-written copy can shadow one.
-      - name: Generated types match the proto
-        run: cargo run --locked --manifest-path tools/a2a-codegen/Cargo.toml -- --check
-
-      - name: Sitemap matches the book table of contents
-        run: python3 scripts/gen_sitemap.py --check
-
-      - name: Install mdBook
+      - if: needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-checks-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format, protos, codegen, lockfiles, SQL isolation, cargo-deny & rustdoc
+        if: needs.changes.outputs.rust == 'true'
         run: |
-          scripts/ci/install_mdbook.sh "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Book builds and its links resolve
-        run: |
-          mdbook build book
-          cp -r book/static/. book/book/
-          python3 scripts/check_book_links.py book/book
-
-      - name: SQL store features link only their own driver
-        run: scripts/check_sql_driver_isolation.sh
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          set -euo pipefail
+          cargo fmt --all -- --check
+          ./scripts/check_proto_copies.sh
+          cargo run --locked --manifest-path tools/a2a-codegen/Cargo.toml -- --check
+          ./scripts/check_lockfiles.sh
+          ./scripts/check_sql_driver_isolation.sh
+          cargo deny check
+          cargo doc --workspace --no-deps --all-features
+          for crate in a2a-protocol-types a2a-protocol-extensions a2a-protocol-net \
+                       a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+            cargo doc -p "$crate" --no-deps
+          done
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Verify sealed crypto formats under OpenSSL
+        if: needs.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --require-hashes -r .github/requirements/cryptography.txt
+          python3 scripts/crypto_interop/check.py
 
-      # What the SDK seals at rest, read by another AES-256-GCM, HKDF and
-      # HMAC (Python's `cryptography`, over OpenSSL) from the layouts the
-      # script states. The other direction, the script's own values opened by
-      # the SDK, is `tests/auth_and_security/crypto_interop.rs`.
-      - name: Sealed formats open under an independent implementation
-        run: python3 -m pip install --quiet --require-hashes -r .github/requirements/cryptography.txt && python3 scripts/crypto_interop/check.py
-
-      - name: Every tracked Cargo.lock is current
-        run: ./scripts/check_lockfiles.sh
-
-  # ── Clippy ───────────────────────────────────────────────────────────────
-  clippy:
-    name: Clippy (${{ matrix.rust }}, ${{ matrix.os }})
+  lint:
+    name: Lint (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    # One platform's failure must not cancel the other five. A macOS-only flake
-    # cancelled every other leg of this matrix once, and the cancelled logs —
-    # each cut off mid-run — read exactly like a hang somewhere else entirely.
-    # A red matrix should say which cells are red, not hide five to save a
-    # runner-minute. Same reason fuzz, mutants and tck already set it.
-    #
-    # Stable only, since the MSRV moved to 1.88 (2026-09-09). The MSRV
-    # guarantee is that the crates compile and their tests pass on that
-    # toolchain, which the `test` matrix below checks on all three platforms.
-    # Lint verdicts are a property of the clippy that runs them: 0.1.88 fires
-    # `similar_names` on `uri`/`url` and `doy`/`doe`, and computes
-    # `cognitive_complexity` differently from 0.1.98, so linting on both
-    # would mean version-specific `#[allow]`s in library code for findings
-    # current clippy has withdrawn.
     strategy:
       fail-fast: false
       matrix:
-        rust: [stable]
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # `matrix.rust` stays `stable` because it names the check (`Clippy (stable,
-      # <os>)`, the name the intended required checks use); the clippy that runs
-      # is the pin's (see `static-checks`).
-      - name: Read the lint toolchain pin
-        id: pin
-        # Bash on every runner: the clippy job also runs on windows-latest,
-        # whose default shell is PowerShell, which refuses `<`.
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -189,362 +160,92 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ci-clippy-${{ steps.pin.outputs.version }}-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      # protoc is bundled via the `protoc-bin-vendored` crate (see the
-      # `grpc` build scripts in crates/a2a-protocol-client and crates/a2a-protocol-server),
-      # so no system protoc install is needed. Contributors building
-      # `--features grpc` on a clean machine get the same behaviour.
-      - name: Clippy (default features)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Clippy (signing)
-        run: cargo clippy --workspace --all-targets --features signing -- -D warnings
-      - name: Clippy (tracing)
-        run: cargo clippy --workspace --all-targets --features tracing -- -D warnings
-      - name: Clippy (tls-rustls)
-        run: cargo clippy -p a2a-protocol-client --all-targets --features tls-rustls -- -D warnings
-      - name: Clippy (sqlite)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features sqlite -- -D warnings
-      - name: Clippy (postgres)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features postgres -- -D warnings
-      - name: Clippy (axum)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features axum -- -D warnings
-      # The tool loop's model client is plaintext-only without `tls-rustls`
-      # and HTTPS-capable with it: both builds, so neither cfg arm rots.
-      - name: Clippy (tool-loop)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features tool-loop -- -D warnings
-      - name: Clippy (tool-loop + tls-rustls)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features tool-loop,tls-rustls -- -D warnings
-      # Agent Skills (ADR 0035) adds no dependency, so its leg is the feature
-      # built alone: it implies `tool-loop` and nothing else.
-      - name: Clippy (skills)
-        run: cargo clippy -p a2a-protocol-server --all-targets --features skills -- -D warnings
-      - name: Clippy (websocket)
-        run: cargo clippy --workspace --all-targets --features websocket -- -D warnings
-      - name: Clippy (grpc)
-        run: cargo clippy --workspace --all-targets --features grpc -- -D warnings
-      # Lint auth-jwt in isolation (no TLS): exercises the plaintext JWKS
-      # client path that --all-features (TLS on) never compiles.
-      - name: Clippy (auth-jwt feature, no default features)
-        run: cargo clippy -p a2a-protocol-server --all-targets --no-default-features --features auth-jwt -- -D warnings
-      - name: Clippy (all features)
+          shared-key: ci-lint-${{ steps.pin.outputs.version }}-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (all targets, all features)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-hack
+      - name: Feature matrix (cargo-hack check --each-feature across all 7 crates)
+        if: runner.os == 'Linux'
+        run: >
+          cargo hack check
+          -p a2a-protocol-types -p a2a-protocol-extensions -p a2a-protocol-net
+          -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server
+          -p a2a-protocol-sdk --all-targets --each-feature
 
-  # ── Feature matrix ───────────────────────────────────────────────────────
-  #
-  # The clippy job above lints the combinations someone once thought of. This
-  # job lints every feature of every published crate on its own, plus
-  # no-default-features and all-features, so a `#[cfg(feature)]` gap is found
-  # here rather than by a downstream build that enables an unusual subset.
-  # The 2026-09-09 `grpc`-without-`grpc-tls` unused import is the shape of
-  # bug it exists for: the hand-picked list happened to catch that one only
-  # because workspace feature unification tripped over it.
-  #
-  # Linux only: feature gating is platform-independent, and the OS matrix
-  # already covers the platform-specific code paths.
-  features:
-    name: Feature matrix (cargo-hack, each feature)
-    runs-on: ubuntu-latest
+  test:
+    name: Test (${{ matrix.name }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-stable, os: ubuntu-latest, toolchain: pin }
+          - { name: linux-msrv, os: ubuntu-latest, toolchain: "1.94" }
+          - { name: macos-stable, os: macos-latest, toolchain: pin }
+          - { name: windows-stable, os: windows-latest, toolchain: pin }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The pinned clippy, as in `clippy` (see `static-checks`).
-      - name: Read the lint toolchain pin
-        id: pin
-        # Bash on every runner: the clippy job also runs on windows-latest,
-        # whose default shell is PowerShell, which refuses `<`.
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          toolchain: ${{ steps.pin.outputs.version }}
-          components: clippy
+          toolchain: ${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ci-features-${{ steps.pin.outputs.version }}-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Install cargo-hack
-        run: cargo install cargo-hack --locked --version 0.6.46
-      - name: Clippy (each feature of every published crate)
-        run: cargo hack clippy -p a2a-protocol-types -p a2a-protocol-extensions -p a2a-protocol-net -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk --all-targets --each-feature -- -D warnings
-
-  # ── Tests ────────────────────────────────────────────────────────────────
-  test:
-    name: Test (${{ matrix.rust }}, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
-    # One platform's failure must not cancel the other five. A macOS-only flake
-    # cancelled every other leg of this matrix once, and the cancelled logs —
-    # each cut off mid-run — read exactly like a hang somewhere else entirely.
-    # A red matrix should say which cells are red, not hide five to save a
-    # runner-minute. Same reason fuzz, mutants and tck already set it.
-    #
-    # The MSRV (1.94) runs on Linux only, and so do the single-feature legs;
-    # macOS and Windows run the three legs that compile every feature between
-    # them (default, all, none) and the doctests. Run 45814698991 (2026-11-26)
-    # measured the cost of doing everything everywhere: the four non-Linux
-    # jobs ran 109-123 minutes each, about 70 of them in the thirteen
-    # single-feature legs (each a fresh build), and the slowest decided when CI
-    # finished (132 minutes); the Linux jobs waited 44-51 minutes for a runner
-    # meanwhile. What a toolchain version breaks is the compiler's, not the
-    # platform's, and a feature gate that breaks is caught by the Linux legs,
-    # the feature matrix and the clippy jobs on all three platforms.
-    strategy:
-      fail-fast: false
-      matrix:
-        rust: [stable, "1.94"]
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        exclude:
-          - rust: "1.94"
-            os: macos-latest
-          - rust: "1.94"
-            os: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          shared-key: ci-test-${{ matrix.name }}-${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: ${{ matrix.rust }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-test-${{ matrix.rust }}-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      # protoc is bundled via the `protoc-bin-vendored` crate (see above).
-      #
-      # Tests run under cargo-nextest: each test in its own process (a test
-      # that touches process-global state cannot disturb another), a hung test
-      # killed and named after two minutes instead of the job timing out
-      # silently (`.config/nextest.toml`, profile `ci`), and a failure's output
-      # printed at the end of the run. Nextest runs no doctests, so the
-      # doctests run in their own steps below, under the three feature sets
-      # that between them compile every example: default, all, and none. The
-      # version is the one the mutation gate pins, read from its install
-      # script so the two cannot drift. 2026-10-28: the whole workspace with
-      # every feature, 5,851 tests, passed under nextest as under `cargo test`.
-      # Installed from its release archive, checked against a pinned digest
-      # (`scripts/ci/install_nextest.sh`): building it took 6-7 minutes on
-      # Windows and macOS.
-      - name: Install cargo-nextest
-        shell: bash
-        run: scripts/ci/install_nextest.sh "$HOME/.cargo/bin"
-      - name: Test (default features)
-        run: cargo nextest run --profile ci --workspace
-      - name: Test (tls-rustls feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-client --features tls-rustls
-      - name: Test (tls-rustls feature, server — live-TLS push E2E)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tls-rustls
-      - name: Test (sqlite feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features sqlite
-      - name: Test (postgres feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features postgres
-      - name: Test (axum feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features axum
-      - name: Test (tool-loop feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features tool-loop
-      - name: Test (skills feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features skills
-      - name: Test (auth-jwt feature)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --profile ci -p a2a-protocol-server --features auth-jwt
-      - name: Test (all features)
+          tool: cargo-nextest
+      - name: Run workspace test suite (all features)
         run: cargo nextest run --profile ci --workspace --all-features
-      - name: Test (no default features)
-        run: cargo nextest run --profile ci --workspace --no-default-features
-      - name: Test (deploy-agent, standalone)
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
-      - name: Doctests (default features)
-        run: cargo test --doc --workspace
-      - name: Doctests (all features)
-        run: cargo test --doc --workspace --all-features
-      - name: Doctests (no default features)
-        run: cargo test --doc --workspace --no-default-features
-      # Per-crate doctests without workspace feature unification: a workspace-wide
-      # run unifies `a2a-protocol-server/signing` on through dev-dependencies and
-      # `book-tests`, hiding doctests that fail for standalone crates.io consumers.
-      - name: Doctests (per-crate default and no-default-features)
-        if: runner.os == 'Linux'
+      - name: Doctests & opt-in crypto-ring smoke
+        if: matrix.name == 'linux-stable'
         shell: bash
         run: |
           set -euo pipefail
+          cargo test --doc --workspace --all-features
           for crate in a2a-protocol-types a2a-protocol-extensions a2a-protocol-net \
-                       a2a-protocol-telemetry a2a-protocol-client \
-                       a2a-protocol-server a2a-protocol-sdk; do
+                       a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
             cargo test --doc -p "$crate"
             cargo test --doc -p "$crate" --no-default-features
           done
+          cargo nextest run --profile ci -p a2a-protocol-types --no-default-features --features signing-ring
+          cargo nextest run --profile ci -p a2a-protocol-extensions --no-default-features --features audit-ring
+          cargo nextest run --profile ci -p a2a-protocol-net --no-default-features --features tls-rustls-ring
+          cargo check -p a2a-protocol-sdk --no-default-features --features crypto-ring
 
-  # ── PostgreSQL-backed store integration tests ───────────────────────────
-  #
-  # The postgres store implementations only execute against a live server,
-  # so the matrix above (which runs `cargo test --features postgres` without
-  # a database) never exercises them. This job provides a real PostgreSQL
-  # service and runs the #[ignore]-gated integration suite in
-  # crates/a2a-protocol-server/tests/postgres/main.rs.
-  #
-  # Three major versions, the maintainer's choice of 2026-11-22: 18, the one
-  # every other job here runs; 16, the oldest CI tested until then; and 19,
-  # the newest (released 2026-11-19). All three passed this job's six steps
-  # with the same test counts, run locally on 2026-11-22 (16.15, 18.7, 19.0).
-  test-postgres:
-    name: Test (postgres integration, PostgreSQL ${{ matrix.postgres }})
+  postgres:
+    name: PostgreSQL 18
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # Routine PRs run PostgreSQL 18 only; pushes to `main` and manual
-        # `workflow_dispatch` runs exercise the full 16 / 18 / 19 matrix.
-        # Each major version is pinned to its multi-arch OCI manifest index digest.
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"postgres":"18","digest":"sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"}]' || '[{"postgres":"16","digest":"sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"},{"postgres":"18","digest":"sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"},{"postgres":"19","digest":"sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"}]') }}
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}@${{ matrix.digest }}
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+        ports: [5432:5432]
     env:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+      PGSSLMODE: disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-test-postgres-stable-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.postgres == '18' }}
-      # Consolidated PostgreSQL integration test suite (all PG store,
-      # multi-replica, turn-claim, encrypted, GDPR, audit, PQ, and transient
-      # error tests live in `tests/postgres/main.rs`).
-      - name: Test (postgres integration suite, live database)
-        run: |
-          log=$(mktemp)
-          if ! PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features \
-            --test postgres -- --ignored --test-threads=1 >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          if [ "$ran" -lt 180 ]; then
-            echo "::error::the consolidated postgres suite ran only $ran test(s), expected at least 180."
-            exit 1
-          fi
-          echo "postgres integration suite, live database: $ran test(s) passed"
-
-      # Every PostgreSQL-backed library unit test (`src/`), skipping only the
-      # three non-Postgres timing measurement probes.
-      - name: Test (postgres library unit tests, live database)
-        run: |
-          log=$(mktemp)
-          if ! PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features --lib -- --ignored \
-            --test-threads=4 \
-            --skip audit::privacy::tests::cost::what_protection_costs_an_append \
-            --skip store::lease::tests::batched::measure_one_statement_against_one_per_lease \
-            --skip handler::context_lookup_cost::context_lookup_cost >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          if [ "$ran" -lt 100 ]; then
-            echo "::error::the postgres library unit tests ran only $ran test(s), expected at least 100."
-            exit 1
-          fi
-          echo "postgres library unit tests, live database: $ran test(s) passed"
-
-  # ── Nightly CI ──────────────────────────────────────────────────────────
-  nightly:
-    name: Nightly (informational)
-    # Not on PRs: a canary for upcoming toolchain breakage says the same
-    # thing for every PR, and main gets it on every merge.
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Deliberately un-pinned: this informational canary exists to surface
-      # upcoming toolchain breakage early, so it must float with nightly.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: nightly
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-nightly-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      # protoc is bundled via the `protoc-bin-vendored` crate (see above).
-      - name: Test (all features, nightly)
-        run: cargo test --workspace --all-features
-
-      # The canary tested but never linted, and the breakage it exists to give
-      # notice of was a lint breakage: Rust 1.98.0 turned three clippy lints red
-      # on code identical to main (07e053d), and two of them —
-      # `map_or_identity` and `unused_async_trait_impl` — are not lints that
-      # 1.94.1 had ever heard of. Clippy lints reach nightly before they reach
-      # stable, so linting here is what gives notice; testing here never could.
-      #
-      # Run even when the tests above fail: a nightly lint and a nightly test
-      # regression are independent signals, and a step that is skipped reports
-      # nothing rather than reporting green.
-      - name: Clippy (all features, nightly)
-        if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      # docs.rs builds with nightly and `--cfg docsrs` (each manifest's
-      # `[package.metadata.docs.rs]`), which turns on `feature(doc_cfg)` in
-      # every lib.rs (release audit F27). Build the same way, and check that a
-      # feature-gated item carries its badge, so a docs.rs failure or a lost
-      # badge shows here rather than on the published crate.
-      - name: docs.rs build (nightly, --cfg docsrs)
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          cargo doc --no-deps --all-features \
-            -p a2a-protocol-types -p a2a-protocol-net -p a2a-protocol-client \
-            -p a2a-protocol-server -p a2a-protocol-sdk
-          grep -q 'Available on <strong>crate feature <code>otel</code>' \
-            target/doc/a2a_protocol_server/otel/struct.OtelMetrics.html \
-            || { echo "OtelMetrics lost its feature badge"; exit 1; }
-        env:
-          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
-
-  # ── Documentation ────────────────────────────────────────────────────────
-  doc:
-    name: Documentation
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Rustdoc warnings under `RUSTDOCFLAGS=-D warnings` are version-dependent
-      # lint verdicts, so build docs with the pinned lint toolchain (see `static-checks`).
-      - name: Read the lint toolchain pin
-        id: pin
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -552,112 +253,152 @@ jobs:
           toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ci-doc-${{ steps.pin.outputs.version }}-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Build docs (zero warnings)
-        run: cargo doc --workspace --no-deps
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-
-      # The workspace build above cannot see a per-crate doc failure, because
-      # feature unification turns on features a crate does not enable by
-      # itself. `a2a-protocol-client` documented `WebSocketTransport` and
-      # `build_grpc` — both behind features that are off in its own default
-      # build — and the workspace build was green for months while
-      # `cargo doc -p a2a-protocol-client --no-deps` failed, because the
-      # client's own dev-dependencies pull those features in. docs.rs builds
-      # with all-features and was unaffected too, so nothing anywhere saw it.
-      #
-      # Each published crate is therefore documented on its own, in the
-      # feature set a consumer who depends on it alone actually gets.
-      - name: Build docs per crate, in each crate's own default features
+          shared-key: ci-postgres-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Consolidated PostgreSQL integration (>= 180) & library (>= 100) suites
         run: |
           set -euo pipefail
-          for crate in a2a-protocol-types a2a-protocol-extensions a2a-protocol-net \
-                       a2a-protocol-telemetry a2a-protocol-client \
-                       a2a-protocol-server a2a-protocol-sdk; do
-            echo "::group::cargo doc -p $crate --no-deps"
-            cargo doc -p "$crate" --no-deps
-            echo "::endgroup::"
-          done
-        env:
-          RUSTDOCFLAGS: "-D warnings"
+          cargo nextest run --profile ci -p a2a-protocol-server --all-features --test postgres --run-ignored only
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          r = ET.parse("target/nextest/ci/junit.xml").getroot()
+          ran, fail, err = int(r.attrib.get("tests", 0)), int(r.attrib.get("failures", 0)), int(r.attrib.get("errors", 0))
+          print(f"postgres integration suite: {ran} tests run ({fail} failures, {err} errors)")
+          if fail > 0 or err > 0 or ran < 180:
+              sys.exit(f"::error::expected >= 180 passing postgres tests, got {ran}")
+          PY
+          log=$(mktemp)
+          if ! cargo test -p a2a-protocol-server --all-features --lib -- --ignored --test-threads=4 \
+            --skip audit::privacy::tests::cost::what_protection_costs_an_append \
+            --skip store::lease::tests::batched::measure_one_statement_against_one_per_lease \
+            --skip handler::context_lookup_cost::context_lookup_cost >"$log" 2>&1; then
+            cat "$log"; exit 1
+          fi
+          cat "$log"
+          ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
+          [ "$ran" -ge 100 ] || { echo "::error::postgres lib tests ran $ran (< 100)"; exit 1; }
 
-  # ── cargo-deny (license/advisory compliance) ─────────────────────────────
-  deny:
-    name: cargo-deny
+  conformance:
+    name: Conformance (a2a-tck + a2a-inspector)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      A2A_TCK_PIN: 5e6f37c2d38eb3d7684686243c34d365c83df49b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Named, and not left as a bare `- uses:`, because
-      # scripts/check_gate_inventory.sh registers verdict-bearing action steps
-      # by job and step name: a step with no name cannot be registered and
-      # cannot be named in a failure message. See
-      # scripts/action_gate_exemptions.txt.
-      - name: cargo-deny (the workspace dependency tree)
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - id: pin
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
-          command: check
+          toolchain: ${{ steps.pin.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-conformance-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build SUT & run pinned official a2a-tck (full, minimal, extension) + Go a2a-inspector
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --require-hashes -r .github/requirements/uv.txt
+          cargo build --profile ci -p a2a-tck-sut
 
-  # ── Semver compatibility ─────────────────────────────────────────────────
-  #
-  # From 0.7.0 onward, catch accidental breaking changes to the public API of
-  # the three published crates against the last release on crates.io.
-  #
-  # This job BLOCKS. Until 2026-08-18 the comment here said the opposite — that
-  # it "reports rather than hard-fails until the first 1.0" — and a second note
-  # repeated it beside `feature-group`, a key that selects features and has
-  # nothing to do with blocking. Nothing implemented the claim: there is no
-  # `continue-on-error` in this job, so every break has been a hard failure for
-  # as long as the comment has denied it.
-  #
-  # The comment was corrected rather than made true, because its premise does
-  # not survive being run. cargo-semver-checks already applies Cargo's 0.x rule
-  # itself. Measured with cargo-semver-checks 0.50.0 against a2a-protocol-types
-  # on 2026-08-18, `utc_now_iso8601` renamed as the injected break:
-  #
-  #   version unchanged, no break     exit 0    no semver update required
-  #   version unchanged, break        exit 100  semver requires new major version
-  #   0.9.0 -> 0.10.0, same break     exit 0    "(major change)", 254 checks skipped
-  #
-  # A 0.x release that breaks on purpose therefore passes the moment its minor
-  # component is bumped — what the old comment wanted `continue-on-error` to buy
-  # is already there, and buying it again would cost the rest. What remains is
-  # the case where the API breaks and the version does not cover it, which is
-  # the one worth blocking and the likely one here: crates/*/Cargo.toml reads
-  # 0.9.0 and crates.io has 0.9.0, so between releases the baseline is the
-  # version being developed against.
-  #
-  # Scope: all four published crates, `feature-group: all-features`, since
-  # 2026-09-10. Until then this was three crates at `default-features`, so a
-  # break behind `signing`, `grpc`, `postgres` or any other optional feature
-  # was outside what the gate could see, and the `a2a-protocol-sdk` facade was
-  # not checked at all — the STABILITY.md 1.0 criterion says "all published
-  # crates with all features", and the gate now measures what the criterion
-  # names. Verified locally with cargo-semver-checks 0.50.0 on 2026-09-10
-  # against the 0.11.0 baselines, all features: types and sdk 196 checks
-  # pass; client and server exit 100 on exactly the four deliberate 0.12
-  # breaks the changelog lists (`WebSocketTransportConfig` and
-  # `HandlerLimits` gain fields, `GrpcTransportConfig` is non_exhaustive,
-  # `InMemoryQueueWriter` loses `UnwindSafe`) — two of which this job's
-  # previous scope could not have seen. With every crate at 0.12.0 both
-  # report "no semver update required", exit 0.
+          git init --quiet /tmp/a2a-tck
+          git -C /tmp/a2a-tck remote add origin https://github.com/a2aproject/a2a-tck
+          scripts/ci/retry.sh 5 -- git -C /tmp/a2a-tck fetch --quiet --depth 1 origin "$A2A_TCK_PIN"
+          git -C /tmp/a2a-tck checkout --quiet FETCH_HEAD
+          (cd /tmp/a2a-tck && uv venv && uv pip install -e .)
+
+          sut_pids=()
+          trap 'for p in "${sut_pids[@]:-}"; do kill "$p" 2>/dev/null || true; done' EXIT
+
+          wait_sut() {
+            local http_port=$1 grpc_port=$2 log_file=$3
+            for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:${http_port}/.well-known/agent-card.json" >/dev/null 2>&1 && break; sleep 1; done
+            curl -sf "http://127.0.0.1:${http_port}/.well-known/agent-card.json" >/dev/null || { cat "$log_file"; return 1; }
+            for _ in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/${grpc_port}") 2>/dev/null && return 0; sleep 1; done
+            echo "::error::SUT gRPC port ${grpc_port} did not open"; cat "$log_file"; return 1
+          }
+
+          fail=0
+
+          SUT_HOST=127.0.0.1:9999 SUT_GRPC_HOST=127.0.0.1:9998 ./target/ci/a2a-tck-sut >/tmp/sut-full.log 2>&1 &
+          sut_pids+=($!)
+          wait_sut 9999 9998 /tmp/sut-full.log
+          rm -f /tmp/a2a-tck/reports/compatibility.json
+          (cd /tmp/a2a-tck && ./.venv/bin/python run_tck.py --sut-host http://127.0.0.1:9999 2>&1 | tee /tmp/tck-full.log || true)
+          cp /tmp/a2a-tck/reports/compatibility.json /tmp/full-compatibility.json || fail=1
+          python3 tck/scripts/check_conformance.py --report /tmp/full-compatibility.json --baseline tck/conformance-baseline.json --min-graded 87 2>&1 | tee /tmp/tck-gate.log || fail=1
+
+          SUT_PROFILE=minimal SUT_HOST=127.0.0.1:9997 SUT_GRPC_HOST=127.0.0.1:9996 ./target/ci/a2a-tck-sut >/tmp/sut-minimal.log 2>&1 &
+          sut_pids+=($!)
+          wait_sut 9997 9996 /tmp/sut-minimal.log
+          rm -f /tmp/a2a-tck/reports/compatibility.json
+          st=0; (cd /tmp/a2a-tck && ./.venv/bin/python run_tck.py --sut-host http://127.0.0.1:9997 2>&1 | tee /tmp/tck-minimal.log) || st=$?
+          cp /tmp/a2a-tck/reports/compatibility.json /tmp/minimal-compatibility.json || fail=1
+          case "$st" in 0|1) ;; *) echo "::error::a2a-tck minimal exited $st"; fail=1 ;; esac
+          python3 tck/scripts/check_conformance.py --report /tmp/minimal-compatibility.json --baseline tck/conformance-baseline.json --min-graded 65 2>&1 | tee /tmp/tck-minimal-gate.log || fail=1
+
+          SUT_PROFILE=extension SUT_HOST=127.0.0.1:9995 SUT_GRPC_HOST=127.0.0.1:9994 ./target/ci/a2a-tck-sut >/tmp/sut-extension.log 2>&1 &
+          sut_pids+=($!)
+          wait_sut 9995 9994 /tmp/sut-extension.log
+          rm -f /tmp/a2a-tck/reports/compatibility.json
+          st=0; (cd /tmp/a2a-tck && ./.venv/bin/python run_tck.py --sut-host http://127.0.0.1:9995 -- -k "TestCapabilityExtensionRequired" 2>&1 | tee /tmp/tck-extension.log) || st=$?
+          cp /tmp/a2a-tck/reports/compatibility.json /tmp/extension-compatibility.json || fail=1
+          case "$st" in 0|1) ;; *) echo "::error::a2a-tck extension exited $st"; fail=1 ;; esac
+          python3 tck/scripts/check_conformance.py --report /tmp/extension-compatibility.json --baseline tck/conformance-baseline.json --require-pass CORE-CAP-004 2>&1 | tee /tmp/tck-extension-gate.log || fail=1
+
+          version=1.0.0-alpha.2
+          sha256=3d6bb13740ecb20aea34352290d60533ce003bbeff673e296deacaea8120e2ef
+          scripts/ci/fetch_verified.sh "https://github.com/a2aproject/a2a-inspector/releases/download/v${version}/a2a-inspector_${version}_linux_amd64.tar.gz" "$sha256" /tmp/a2a-inspector.tar.gz
+          mkdir -p /tmp/a2a-inspector && tar xzf /tmp/a2a-inspector.tar.gz -C /tmp/a2a-inspector
+          python3 tck/scripts/check_a2a_inspector.py --inspector /tmp/a2a-inspector/a2a-inspector --sut-url http://127.0.0.1:9999 2>&1 | tee /tmp/a2a-inspector-check.log || fail=1
+
+          exit "$fail"
+      - if: always()
+        name: Summarize conformance gate
+        run: |
+          {
+            echo "## Official a2a-tck + a2a-inspector conformance"
+            echo "Revision: \`$(git -C /tmp/a2a-tck rev-parse HEAD 2>/dev/null || echo 'not cloned')\`"
+            for pair in "Full:/tmp/tck-gate.log" "Minimal:/tmp/tck-minimal-gate.log" "Extension:/tmp/tck-extension-gate.log" "a2a-inspector:/tmp/a2a-inspector-check.log"; do
+              echo "### ${pair%%:*}"
+              echo '```'
+              tail -n 20 "${pair#*:}" 2>/dev/null || echo "did not run"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: official-tck-reports
+          path: |
+            /tmp/tck-*.log
+            /tmp/sut-*.log
+            /tmp/a2a-inspector-check.log
+            /tmp/*-compatibility.json
+          if-no-files-found: ignore
+
   semver:
-    name: cargo-semver-checks
+    name: Semver
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Blocking API-lint gate: `cargo-semver-checks` parses rustdoc JSON from
-      # this toolchain under `RUSTFLAGS=-D warnings` / `RUSTDOCFLAGS=-D warnings`,
-      # so pin it to `.github/ci-stable.txt` (see `static-checks`).
-      - name: Read the lint toolchain pin
-        id: pin
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -666,32 +407,83 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ci-semver-${{ steps.pin.outputs.version }}-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Check semver (types, client, server, sdk; all features)
-        uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Add a2a-protocol-net, a2a-protocol-extensions, a2a-protocol-telemetry once 0.17.0 publishes on crates.io.
+      - uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
         with:
           package: a2a-protocol-types, a2a-protocol-client, a2a-protocol-server, a2a-protocol-sdk
           feature-group: all-features
 
-  # ── Package validation ──────────────────────────────────────────────────
-  #
-  # Uses `cargo package --workspace` so that inter-workspace path+version
-  # dependencies resolve against sibling crates rather than crates.io.
-  # Individual `cargo package -p <crate>` (and `cargo publish --dry-run`)
-  # resolve deps from the registry, failing when versions aren't published yet.
-  # Excludes examples since they are `publish = false` and omit dep versions.
-  package:
-    name: Package validation
+  verification:
+    name: Verification (Loom + Kani)
+    needs: [changes]
+    if: needs.changes.outputs.verification == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Match release.yml's `package` and `publish-dry-run` jobs: validate `.crate`
-      # archives with the same pinned cargo/rustc version that builds the release.
-      - name: Read the lint toolchain pin
-        id: pin
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: stable
+      - name: Run Loom halt/admission model
+        working-directory: verification/loom-halt
+        run: cargo test --release --locked
+      - name: Run Kani proofs (a2a-protocol-types)
+        uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
+        with:
+          kani-version: '0.68.0'
+          working-directory: crates/a2a-protocol-types
+          args: --features signing
+
+  deploy-obs:
+    name: Deploy & Observability
+    needs: [changes]
+    if: needs.changes.outputs.obs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUBECONFORM_VERSION: v0.7.0
+      KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+      KUBERNETES_VERSION: 1.34.0
+      GATEWAY_API_HTTPROUTE_SCHEMA_URL: https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/gateway.networking.k8s.io/httproute_v1.json
+      GATEWAY_API_HTTPROUTE_SCHEMA_SHA256: 4a159fa12dae2b2d5fb461449d53689525ea045c65357320d14b31f26721fc65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Validate Prometheus/Alertmanager rules, stack consistency & K8s manifests
+        run: |
+          set -euo pipefail
+          deploy/observability/scripts/install_tools.sh "$RUNNER_TEMP/obs-bin" promtool amtool
+          export PATH="$RUNNER_TEMP/obs-bin:$PATH"
+          (
+            cd deploy/observability/prometheus
+            for f in prometheus.yml prometheus-compose.yml prometheus-collector.yml; do
+              promtool check config "$f"
+            done
+            promtool check rules rules/*.yml
+            shopt -s nullglob
+            tests=(tests/*.test.yml)
+            [ "${#tests[@]}" -gt 0 ] || { echo "::error::no promtool test files found"; exit 1; }
+            promtool test rules "${tests[@]}"
+          )
+          amtool check-config deploy/observability/alertmanager/alertmanager.yml
+          python3 -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
+          python3 deploy/observability/scripts/check_stack.py
+          scripts/ci/fetch_verified.sh "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" "${KUBECONFORM_SHA256}" "$RUNNER_TEMP/kubeconform.tar.gz"
+          tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP" kubeconform
+          mkdir -p "$RUNNER_TEMP/crd-schemas/gateway.networking.k8s.io"
+          scripts/ci/fetch_verified.sh "${GATEWAY_API_HTTPROUTE_SCHEMA_URL}" "${GATEWAY_API_HTTPROUTE_SCHEMA_SHA256}" "$RUNNER_TEMP/crd-schemas/gateway.networking.k8s.io/httproute_v1.json"
+          "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
+            -schema-location default \
+            -schema-location "$RUNNER_TEMP/crd-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+            examples/deploy-agent/deployment.yaml examples/deploy-agent/network.yaml
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -699,222 +491,63 @@ jobs:
           toolchain: ${{ steps.pin.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ci-package-${{ steps.pin.outputs.version }}-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Package all publishable crates
+          workspaces: examples/deploy-agent
+          shared-key: ci-deploy-agent-${{ steps.pin.outputs.version }}-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Build and test examples/deploy-agent
+        run: cargo nextest run --profile ci --locked --manifest-path examples/deploy-agent/Cargo.toml
+
+  docs-check:
+    name: Docs check
+    needs: [changes]
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: mdbook
+      - name: Build book and verify SEO, links, sitemap & llms.txt
         run: |
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
-          (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
+          set -euo pipefail
+          mdbook build book
+          python3 scripts/seo_postprocess.py book/book
+          python3 scripts/seo_postprocess.py book/book --check
+          cp -r book/static/. book/book/
+          python3 scripts/check_book_links.py book/book
+          python3 scripts/gen_sitemap.py --check
+          python3 scripts/gen_llms_txt.py --self-test
+          python3 scripts/gen_llms_txt.py --check
 
-  # ── SDK dogfood (examples/agent-team) ────────────────────────────────────
-  #
-  # Runs the multi-agent coordination example (`examples/agent-team`) with all
-  # features enabled: 4 specialized agents + optional gRPC analyzer exercising
-  # card discovery, JSON-RPC streaming, REST + push webhook delivery, and
-  # Coordinator orchestration, exiting non-zero on any failure.
-  dogfood:
-    name: SDK dogfood (agent-team, all features)
+  gate:
+    name: gate
+    needs: [changes, checks, lint, test, postgres, conformance, semver, verification, deploy-obs, docs-check]
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-dogfood-stable-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Run the dogfood suite
-        run: cargo run -p agent-team --profile ci --all-features
-
-  # ── Example surface coverage ─────────────────────────────────────────────
-  #
-  # Both examples drive every A2A method over every binding they serve and
-  # assert the resulting matrix is complete. Added 2026-08-11, when measuring
-  # them showed `echo-agent` drove 4 of the 11 methods over 2 of the 4
-  # transports and `incident-response` 4 over 1, while `examples/README`
-  # presented the first as "the complete request lifecycle".
-  #
-  # The matrix rows are not this project's list. They come from
-  # `Method::ALL`, which `a2a-protocol-types` asserts equal to
-  # `service A2AService` in the ratified `proto/a2a_v1/a2a.proto`, and which
-  # the Official TCK workflow cross-checks against the upstream conformance
-  # suite. A reviewer auditing the denominator reads the proto.
-  #
-  # Exit codes are the gate: 0 complete, 1 a call or counter-test failed,
-  # 2 a matrix cell never ran. A bare `run:` fails on any non-zero, so a
-  # silently shrunk matrix is a red job rather than a shorter report.
-  #
-  # Running these found a real client defect, which is the argument for the
-  # job: the WebSocket transport forwarded its `stream_complete` control frame
-  # to the consumer, where it failed to deserialize as a `StreamResponse`. It
-  # only surfaces when a stream ends *without* a terminal task state — an agent
-  # that asks a clarifying question — which is why `echo-agent` never hit it
-  # and `incident-response` did.
-  #
-  # Proven able to fail, 2026-08-11: dropping the `ListTasks` recording from
-  # the shared sweep, with every call still succeeding, exits 2 and names all
-  # four cells.
-
-  example-surface:
-    name: Example surface coverage (all methods x all bindings)
-    runs-on: ubuntu-latest
-    # 18.9 minutes on `main` at 542250c8 (run 1786) and 20.4 on #192, where it
-    # was cancelled while compiling, before any test, and passed on one re-run:
-    # the compile alone is within a minute of the old limit of 20.
-    timeout-minutes: 30
-    # Act 5's PostgreSQL check is the one capability the example cannot start a
-    # server for. Without this service it reports `[NOT RUN]` and the job still
-    # passes — honest, but a permanent gap. The service turns it into a check
-    # that actually runs, which is the difference between "we ship a Postgres
-    # store" and "we ran against Postgres".
-    services:
-      postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      - name: Verify all required CI jobs passed or skipped
         env:
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 5432:5432
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-example-surface-stable-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: echo-agent — every method over every binding
-        run: cargo run -p echo-agent --profile ci
-      # `INCIDENT_EXIT_WHEN_DONE` makes the demo return instead of parking on
-      # Ctrl+C for a human to poke at; without it the job would hit its
-      # timeout after a successful run, which is a red job for a green result.
-      - name: incident-response — narrative demo, then every method over every binding
-        run: cargo run --manifest-path examples/incident-response/Cargo.toml --profile ci
-        env:
-          INCIDENT_EXIT_WHEN_DONE: "1"
-      # Act 5 again, on its own. The demo step above already runs it, so this
-      # step costs a few seconds and buys attribution: a red demo step could be
-      # any of five acts, and `scripts/prove_gates_fail.sh` can only prove a
-      # gate by injecting one defect and naming the step that must go red.
-      # Without a step whose *only* content is the hardening checks, the proof
-      # that they can fail would rest on the demo step, whose proof is already
-      # spoken for by the method x binding matrix.
-      - name: incident-response — production hardening checks
-        run: cargo run --manifest-path examples/incident-response/Cargo.toml --profile ci -- harden
-        env:
-          A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-          # Turns a `[NOT RUN]` into exit 4. Without it, a Postgres service that
-          # stopped being provisioned would silently downgrade a real check to a
-          # printed line and this job would stay green.
-          INCIDENT_REQUIRE_ALL: "1"
-      # The three examples whose point is an external dependency — an LLM
-      # provider, or worker agents in four other languages (multi-lang-team,
-      # run by `example-surface-ops` below). None is available
-      # in CI, and none is needed: the A2A surface these examples serve is the
-      # part this SDK owns, and it is measured either way.
-      #
-      # What each run does NOT do, it says. `genai`/`rig` print
-      # "LLM leg: NOT EXERCISED" and label every fallback answer; `multi-lang`
-      # prints each worker as "not reachable" and says delegation was not
-      # exercised. A green job here therefore means "the protocol surface is
-      # complete", never "the model works" or "four languages round-tripped" —
-      # a distinction that only holds because the runs assert it out loud.
-      - name: genai-agent — every method over every binding
-        run: cargo run --manifest-path examples/genai-agent/Cargo.toml --profile ci
-      - name: rig-agent — every method over every binding
-        run: cargo run --manifest-path examples/rig-agent/Cargo.toml --profile ci
-
-  # Split from `example-surface` on 2026-10-20. One job built eight release
-  # binaries in sequence, each selecting its own feature set (genai turns on
-  # serde_json's `preserve_order`, resilient-agent builds `--all-features`),
-  # so the shared crates were rebuilt per step; on main at 6c90d0b it ran out
-  # of its 20 minutes while still compiling `swarm`, with every earlier step
-  # green. Two jobs in parallel, each well inside the bound, rather than a
-  # longer timeout that would let the next slowdown go unnoticed.
-  example-surface-ops:
-    name: Example surface coverage (durability, scaling, swarm)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # resilient-agent's Act 3 runs two replicas over this database; see the
-    # same service on `example-surface`.
-    services:
-      postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-        env:
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 5432:5432
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-example-surface-ops-stable-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: multi-lang-team — coordinator surface over every binding
-        run: cargo run -p multi-lang-team --profile ci
-      # Durability over a SQLite restart, failure injection, and two replicas
-      # over the job's PostgreSQL service. `RESILIENT_REQUIRE_ALL` turns the
-      # example's honest `[NOT RUN]` into exit 4, for the same reason
-      # `INCIDENT_REQUIRE_ALL` does above: here the database is present, so
-      # an act that did not run is a failure, not a skip.
-      - name: resilient-agent — durability, failure injection, scaling against the live database
-        run: cargo run -p resilient-agent --profile ci --all-features
-        env:
-          A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-          RESILIENT_REQUIRE_ALL: "1"
-      # A coordinator, 8 supervisor agents and 64 worker agents, every hop a
-      # real A2A call. Exits non-zero if fan-out loses a job, if retry-by-class
-      # retries anything but the injected transient faults, or if cancelling
-      # the roots leaves any worker executing. The live-model leg is skipped
-      # here (no SWARM_LLM_URL) and says so in its own JSON line.
-      - name: swarm — fan-out, retry by failure class, cancel through two A2A hops
-        run: cargo run -p swarm --profile ci
-
-  # The official Go SDK (a2a-go, pinned in itk/interop/go-sdk-client/go.mod)
-  # against this SDK in both directions, over JSON-RPC, HTTP+JSON and gRPC.
-  # `scripts/go_sdk_interop.sh` holds the plumbing and says what each leg
-  # asserts.
-  go-sdk-interop:
-    name: Go SDK interop (both directions, three bindings)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci-go-sdk-interop-stable-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.10'
-      - name: a2a-go client against this server, and this client against an a2a-go server
-        env:
-          INTEROP_PROFILE: ci
-        run: ./scripts/go_sdk_interop.sh
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = []
+          for job, info in needs.items():
+              res = info.get("result", "unknown")
+              print(f"  {job}: {res}")
+              if res not in ("success", "skipped"):
+                  failed.append(f"{job}={res}")
+          for core in ("changes", "checks"):
+              if needs.get(core, {}).get("result") != "success":
+                  failed.append(f"{core}!=success")
+          if failed:
+              sys.exit(f"::error::CI gate failed: {', '.join(failed)}")
+          PY

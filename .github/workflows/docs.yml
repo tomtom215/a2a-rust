@@ -1,95 +1,74 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Tom F.
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# Builds the versioned documentation site (mdBook + rustdoc API reference +
+# llms.txt + SEO metadata) with read-only permissions and deploys to GitHub Pages.
+# Also dispatched on `main` by `release.yml::deploy-docs` after a release so the
+# new tag becomes the site root without using the privileged `workflow_run` trigger.
 
-name: Deploy Documentation
+name: Docs
 
-# A finished release deploys too: the site's root is the latest release's
-# book, so a new tag must reach it without waiting for the next push to main.
-# `release.yml::deploy-docs` triggers this workflow on `main` via
-# `workflow_dispatch` (using a dedicated zero-checkout job with `actions: write`),
-# avoiding the privileged `workflow_run` trigger while still running on `main`
-# so the `github-pages` environment protection rule allows deployment.
 on:
   push:
     branches: [main]
+    paths:
+      - "book/**"
+      - "crates/**"
+      - "scripts/build_docs_site.py"
+      - "scripts/gen_llms_txt.py"
+      - "scripts/seo_postprocess.py"
+      - "scripts/gen_sitemap.py"
+      - "scripts/check_book_links.py"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build:
     name: Build documentation
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      # Always main, with every tag: /dev/ is main's book whichever event ran
-      # this, and each release line's book is built from its tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-
       - name: Install mdBook
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: mdbook
+      - name: Build book and verify per-page SEO metadata
         run: |
-          scripts/ci/install_mdbook.sh "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Build book
-        run: mdbook build book
-
-      - name: Write per-page SEO metadata
-        # The served HTML carries each page's own canonical URL, share URL,
-        # titles and description, and noindex on print.html and 404.html;
-        # the check fails the deploy if any page does not. See the script.
-        run: |
+          set -euo pipefail
+          mdbook build book
           python3 scripts/seo_postprocess.py book/book
           python3 scripts/seo_postprocess.py book/book --check
-
-      # Nightly, as docs.rs uses: `--cfg docsrs` turns on `feature(doc_cfg)`
-      # (release audit F27), which stable refuses (E0554), and it is what puts
-      # each item's feature badge on the page.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: nightly
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      # The site carried no API reference at all: `deployment/cicd.md` said to
-      # consider "linking to docs.rs once published", which leaves the book's
-      # hand-written API Quick Reference as the only signature listing on the
-      # site — and nothing regenerates that. rustdoc is generated from the code
-      # on every deploy, so it cannot drift.
-      #
-      # `--no-deps` keeps this to the seven published crates rather than every
-      # transitive dependency: dependency docs would multiply build time and
-      # output size for pages nobody visits from here.
-      - name: Build API documentation
-        run: |
-          cargo doc --no-deps --all-features \
-            -p a2a-protocol-types \
-            -p a2a-protocol-extensions \
-            -p a2a-protocol-net \
-            -p a2a-protocol-telemetry \
-            -p a2a-protocol-client \
-            -p a2a-protocol-server \
-            -p a2a-protocol-sdk
+        with:
+          shared-key: docs-nightly-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build API docs (--cfg docsrs) & assemble versioned site
         env:
           RUSTDOCFLAGS: "--cfg docsrs -D warnings"
-
-      - name: Place API documentation under /api/
         run: |
           set -euo pipefail
+          cargo doc --no-deps --all-features \
+            -p a2a-protocol-types -p a2a-protocol-extensions -p a2a-protocol-net \
+            -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk
           mkdir -p book/book/api
           cp -r --no-preserve=mode target/doc/. book/book/api/
-          # rustdoc emits no landing page with `--no-deps`, so /api/ alone
-          # would 404. Redirect it at the umbrella crate.
           cat > book/book/api/index.html <<'HTML'
           <!doctype html>
           <meta charset="utf-8">
@@ -98,69 +77,34 @@ jobs:
           <link rel="canonical" href="a2a_protocol_sdk/index.html">
           <p>Redirecting to <a href="a2a_protocol_sdk/index.html">a2a-protocol-sdk</a>.</p>
           HTML
-          # Fail loudly rather than deploying an empty /api/: a 404 that only
-          # appears in production is exactly what this step exists to prevent.
-          for crate in a2a_protocol_types a2a_protocol_extensions a2a_protocol_net a2a_protocol_telemetry a2a_protocol_client a2a_protocol_server a2a_protocol_sdk; do
-            test -f "book/book/api/$crate/index.html" \
-              || { echo "rustdoc output missing for $crate"; exit 1; }
+          for crate in a2a_protocol_types a2a_protocol_extensions a2a_protocol_net \
+                       a2a_protocol_telemetry a2a_protocol_client a2a_protocol_server a2a_protocol_sdk; do
+            test -f "book/book/api/$crate/index.html" || { echo "rustdoc missing for $crate"; exit 1; }
           done
-          echo "API docs staged for 7 crates"
-
-      - name: Copy static assets into build output
-        # Mirrors everything under `book/static/` into the built site so that
-        # crawlable files (robots.txt, sitemap.xml) and vendored assets
-        # (book/static/vendor/*) land at their expected URLs. Vendoring is
-        # intentional: corp egress proxies block fonts.googleapis.com and
-        # cdn.jsdelivr.net, and fetching them at runtime used to silently
-        # break the benchmark dashboard for enterprise visitors.
-        run: |
-          set -euo pipefail
-          # --no-preserve=mode because the runner's umask flips some bits that
-          # `cp -a` otherwise preserves and trips GitHub Pages permission checks.
           cp -r --no-preserve=mode book/static/. book/book/
           python3 scripts/gen_llms_txt.py --self-test
           python3 scripts/gen_llms_txt.py --check
           python3 scripts/gen_llms_txt.py --full book/book/llms-full.txt
-          # Sanity-check the critical files landed where they are expected.
-          test -f book/book/robots.txt
-          test -f book/book/sitemap.xml
-          test -f book/book/llms.txt
-          test -f book/book/llms-full.txt
-          test -f book/book/vendor/chart.umd.min.js
-          test -f book/book/reference/benchmark-dashboard.html
-
-      # Everything above built main's book; it becomes /dev/. The root is the
-      # latest release's book and /vX.Y/ each release line's, built from
-      # their tags with the same mdBook; see the script's docstring for the
-      # layout and why only the root is indexed.
-      - name: Build every release line's book and assemble the versioned site
-        run: python3 scripts/build_docs_site.py build --dev book/book --out site
-
-      - name: Versioned site is complete
-        run: |
-          set -euo pipefail
+          for f in robots.txt sitemap.xml llms.txt llms-full.txt vendor/chart.umd.min.js reference/benchmark-dashboard.html; do
+            test -f "book/book/$f" || { echo "missing static asset: $f"; exit 1; }
+          done
+          python3 scripts/build_docs_site.py build --dev book/book --out site
           python3 scripts/build_docs_site.py check site
-          test -f site/llms.txt
-          test -f site/llms-full.txt
-          test ! -e site/dev/llms.txt
-          test ! -e site/dev/llms-full.txt
-
-      # Omit `actions/configure-pages` here: none of its outputs or SSG config
-      # mutations are used, neither `upload-pages-artifact` nor `deploy-pages`
-      # depends on it, and its `GET /repos/{owner}/{repo}/pages` call fails with
-      # 403 when `build` holds only `contents: read` (no `pages:` permission).
-      - name: Upload artifact
+          test -f site/llms.txt && test -f site/llms-full.txt
+          test ! -e site/dev/llms.txt && test ! -e site/dev/llms-full.txt
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
 
   deploy:
     name: Deploy documentation
-    needs: build
+    needs: [build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      pages: write     # Deploy built documentation site to GitHub Pages
-      id-token: write  # OIDC token required by actions/deploy-pages
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

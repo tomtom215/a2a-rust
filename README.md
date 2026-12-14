@@ -13,7 +13,7 @@
 # a2a-rust — Agent2Agent (A2A) Protocol SDK for Rust
 
 [![CI](https://github.com/tomtom215/a2a-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/tomtom215/a2a-rust/actions/workflows/ci.yml)
-[![in-repo TCK](https://github.com/tomtom215/a2a-rust/actions/workflows/tck.yml/badge.svg)](https://github.com/tomtom215/a2a-rust/actions/workflows/tck.yml)
+[![Nightly](https://github.com/tomtom215/a2a-rust/actions/workflows/nightly.yml/badge.svg)](https://github.com/tomtom215/a2a-rust/actions/workflows/nightly.yml)
 [![codecov](https://codecov.io/gh/tomtom215/a2a-rust/graph/badge.svg)](https://codecov.io/gh/tomtom215/a2a-rust)
 [![Crates.io](https://img.shields.io/crates/v/a2a-protocol-sdk.svg)](https://crates.io/crates/a2a-protocol-sdk)
 [![docs.rs](https://img.shields.io/docsrs/a2a-protocol-sdk)](https://docs.rs/a2a-protocol-sdk)
@@ -496,13 +496,13 @@ Published as `0.x`. All 11 A2A methods are implemented across the four transport
 
 ### Conformance Summary
 
-Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37c`), **87 of 115 MUST requirements pass and 0 fail** on the full profile (5 skipped, 7 manual, 16 not tested by the upstream suite; capability-negotiation requirements `CORE-CAP-*` are graded by CI's minimal and required-extension profiles). In addition, `official-tck.yml` validates the live SUT across JSON-RPC, HTTP+JSON, and gRPC using the official Go `a2aproject/a2a-inspector` binary (`v1.0.0-alpha.2`, SHA-256 verified), and `crates/a2a-protocol-sdk/tests/binding_equivalence/` verifies 4-binding equivalence (`BIND-EQUIV-*`) and outside-in raw WebSocket wire conformance.
+Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37c`), **87 of 115 MUST requirements pass and 0 fail** on the full profile (5 skipped, 7 manual, 16 not tested by the upstream suite; capability-negotiation requirements `CORE-CAP-*` are graded by CI's minimal and required-extension profiles). In addition, `ci.yml` (`conformance`) validates the live SUT across JSON-RPC, HTTP+JSON, and gRPC using the official Go `a2aproject/a2a-inspector` binary (`v1.0.0-alpha.2`, SHA-256 verified), and `crates/a2a-protocol-sdk/tests/binding_equivalence/` verifies 4-binding equivalence (`BIND-EQUIV-*`) and outside-in raw WebSocket wire conformance.
 
 | Suite | Scope | Latest Result | Evidence |
 |---|---|---|---|
-| **Official TCK** (`a2a-tck`) + **Go `a2a-inspector`** | Full + minimal/extension profiles & live inspector checks (JSON-RPC, HTTP+JSON, gRPC) | 87 / 115 MUST pass, **0 fail**; inspector 0 findings across all 3 bindings | [`docs/official-tck-findings.md`](docs/official-tck-findings.md), [`.github/workflows/official-tck.yml`](.github/workflows/official-tck.yml) |
-| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`acts/reports/2026-10-08/`](acts/reports/2026-10-08/), [`.github/workflows/acts.yml`](.github/workflows/acts.yml) |
-| **4-Binding Equivalence & Interop** | JSON-RPC, REST, WebSocket, gRPC equivalence + official Python/Go SDK interop | Gated on every push and pull request | [`crates/a2a-protocol-sdk/tests/binding_equivalence/`](crates/a2a-protocol-sdk/tests/binding_equivalence/), [`.github/workflows/tck.yml`](.github/workflows/tck.yml) |
+| **Official TCK** (`a2a-tck`) + **Go `a2a-inspector`** | Full + minimal/extension profiles & live inspector checks (JSON-RPC, HTTP+JSON, gRPC) | 87 / 115 MUST pass, **0 fail**; inspector 0 findings across all 3 bindings | [`docs/official-tck-findings.md`](docs/official-tck-findings.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`acts/reports/2026-10-08/`](acts/reports/2026-10-08/), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
+| **4-Binding Equivalence & Interop** | JSON-RPC, REST, WebSocket, gRPC equivalence + official Python/Go SDK interop | Gated in CI & nightly interop | [`crates/a2a-protocol-sdk/tests/binding_equivalence/`](crates/a2a-protocol-sdk/tests/binding_equivalence/), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
 
 [ROADMAP.md](ROADMAP.md) is the honest counterpart to this section: it tracks verification gaps, open design decisions, and items remaining before `1.0`.
 

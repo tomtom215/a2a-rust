@@ -78,7 +78,7 @@ await_card() {
 
 echo "── build ───────────────────────────────────────────────────────────────"
 cargo build ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} -p echo-agent -p a2a-example-harness --bin echo-agent --bin go_sdk_interop
-( cd itk/interop/go-sdk-client && go build -o "$WORK/go-sdk-client" . && go build -o "$WORK/go-sdk-agent" ./cmd/server )
+( cd itk/interop/go-sdk-client && go build -mod=readonly -o "$WORK/go-sdk-client" . && go build -mod=readonly -o "$WORK/go-sdk-agent" ./cmd/server )
 
 verdict=0
 
