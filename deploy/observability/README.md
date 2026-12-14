@@ -77,7 +77,7 @@ job `otelcol` and `rules/stack-alerts.yml` watches.
 | `docker-compose.prod.yml` | The stack closed down for a shared host: Grafana login, only Grafana and OTLP published, a memory limit on the Collector |
 | `otel-collector/config.yaml` | The Collector on its own: OTLP in on 4317 (gRPC) and 4318 (HTTP), a Prometheus exporter on 8889; traces and logs go to its `debug` exporter, so add exporters for your trace and log backends |
 | `prometheus/rules/a2a-recording.yml` | Recording rules: call rate, error ratio and latency quantiles per binding and method, unanswered requests, push-delivery outcomes, client-side calls |
-| `prometheus/rules/a2a-alerts.yml` | Fourteen alerts on the agents; the book's *Alerts and runbooks* page has one section for each |
+| `prometheus/rules/a2a-alerts.yml` | Twenty-two alerts on the agents; the book's *Alerts and runbooks* page has one section for each |
 | `prometheus/rules/stack-alerts.yml` | Six alerts on the stack: the Collector down, dropping, refusing or queueing; Prometheus failing to evaluate rules or to reach Alertmanager |
 | `prometheus/tests/*.test.yml` | `promtool` unit tests: each alert fires on the input it is for and not on a control (CI: `.github/workflows/observability.yml`) |
 | `scripts/check_stack.py` | What promtool cannot check: the rules' caller-class pattern against the crates' error codes, image digests, the compose Prometheus file, and the generated Kubernetes manifests (`--write-kubernetes` regenerates `deploy/kubernetes/observability/`) |

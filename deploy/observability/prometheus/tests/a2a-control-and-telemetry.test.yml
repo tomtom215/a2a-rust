@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+#
+# promtool unit tests for telemetry self-health and control-plane alerts. Run:
+#   promtool test rules deploy/observability/prometheus/tests/a2a-control-and-telemetry.test.yml
+
+rule_files:
+  - ../rules/a2a-recording.yml
+  - ../rules/a2a-alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # Job a drops trace export batches every minute; metrics exports succeed.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_telemetry_export_failed_total{job="a",signal="traces"}'
+        values: '0+2x30'
+      - series: 'a2a_telemetry_export_failed_total{job="a",signal="metrics"}'
+        values: '0x30'
+      - series: 'a2a_telemetry_export_failed_total{job="b",signal="logs"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: A2ATelemetryExportFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: A2ATelemetryExportFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a, signal: traces}
+            exp_annotations:
+              summary: "a: OTLP traces exports are failing"
+              description: "The agent's traces exporter has dropped batches after exhausting retries for 10 minutes. Telemetry for traces is being lost."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2atelemetryexportfailing"
+
+  # Job a refuses 12 requests/min (0.2/s) on tenant_cap; job b refuses 1/min (below threshold).
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_refusals_total{job="a",cause="tenant_cap"}'
+        values: '0+12x30'
+      - series: 'a2a_server_refusals_total{job="b",cause="stream_cap"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: A2AServerRefusalsHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a, cause: tenant_cap}
+            exp_annotations:
+              summary: "a: 0.20 requests/s refused (tenant_cap)"
+              description: "Requests have been refused before any work more than 0.1 times a second for 10 minutes due to tenant_cap. Check capacity limits or the backing store named by cause."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aserverrefusalshigh"
+
+  # Unresolved lease appears at 1 on first OTel export (job a); sustained lapsed leases on job b;
+  # healthy low lapsed rate on job c.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_lease_events_total{job="a",event="unresolved"}'
+        values: '_x2 1x30'
+      - series: 'a2a_server_lease_events_total{job="b",event="lapsed"}'
+        values: '0+6x30'
+      - series: 'a2a_server_lease_events_total{job="c",event="lapsed"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: A2ALeaseUnresolved
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a}
+            exp_annotations:
+              summary: "a: unresolved task lease(s) need operator attention"
+              description: "The lease reaper found one or more lapsed leases it could not place under a caller partition in the last hour. Those leases remain held until an operator drains them."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aleaseunresolved"
+      - eval_time: 25m
+        alertname: A2ALeaseLapsedHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, job: b}
+            exp_annotations:
+              summary: "b: 0.10 task leases/s lapsing"
+              description: "Delegated task leases have lapsed more than 0.05 times a second for 15 minutes, stopping running or parked tasks. Upstream delegators may be stopping or failing to renew leases."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aleaselapsedhigh"
+
+  # Halt action on job a and stopped tasks on job b both trigger A2AHaltTriggered;
+  # a resume action on job c stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_halts_total{job="a",scope="tenant",action="halt"}'
+        values: '_x2 1x20'
+      - series: 'a2a_server_halt_stopped_tasks_total{job="b",scope="all"}'
+        values: '_x2 3x20'
+      - series: 'a2a_server_halts_total{job="c",scope="tenant",action="resume"}'
+        values: '_x2 1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: A2AHaltTriggered
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a, scope: tenant}
+            exp_annotations:
+              summary: "a: halt applied (scope=tenant)"
+              description: "A kill-switch halt was applied or stopped running tasks in the last 15 minutes for scope tenant. Confirm the halt is intentional and resume when the incident ends."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2ahalttriggered"
+          - exp_labels: {severity: warning, job: b, scope: all}
+            exp_annotations:
+              summary: "b: halt applied (scope=all)"
+              description: "A kill-switch halt was applied or stopped running tasks in the last 15 minutes for scope all. Confirm the halt is intentional and resume when the incident ends."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2ahalttriggered"
+
+  # Job a continuously reaps expired turn claims; job b has none.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_claim_events_total{job="a",event="reaped"}'
+        values: '0+2x30'
+      - series: 'a2a_server_claim_events_total{job="b",event="reaped"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: A2ATurnClaimsReaped
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a, event: reaped}
+            exp_annotations:
+              summary: "a: turn claims are being recovered (reaped)"
+              description: "The claim reaper has recovered tasks (reaped) in every five-minute window for 10 minutes: replicas are crashing, being killed before drain finishes, or stalling past the claim lease."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aturnclaimsreaped"
+
+  # Job a resyncs frequently; job b wakes almost exclusively on timeouts;
+  # job c wakes on notifications (healthy).
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_subscribe_wakes_total{job="a",cause="resync"}'
+        values: '0+3x30'
+      - series: 'a2a_server_subscribe_wakes_total{job="b",cause="timeout"}'
+        values: '0+9x30'
+      - series: 'a2a_server_subscribe_wakes_total{job="b",cause="notification"}'
+        values: '0+1x30'
+      - series: 'a2a_server_subscribe_wakes_total{job="c",cause="notification"}'
+        values: '0+10x30'
+      - series: 'a2a_server_subscribe_wakes_total{job="c",cause="timeout"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: A2ASubscribeNotificationsDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a}
+            exp_annotations:
+              summary: "a: cross-replica subscribe notifications degraded"
+              description: "Subscribe streams are repeatedly resyncing their notification listener or falling back to poll timeouts (>80% timeouts over 15 minutes). Check database LISTEN connectivity."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2asubscribenotificationsdegraded"
+          - exp_labels: {severity: warning, job: b}
+            exp_annotations:
+              summary: "b: cross-replica subscribe notifications degraded"
+              description: "Subscribe streams are repeatedly resyncing their notification listener or falling back to poll timeouts (>80% timeouts over 15 minutes). Check database LISTEN connectivity."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2asubscribenotificationsdegraded"
+
+  # Job a drops 30% of steering messages (full + unread) above traffic floor;
+  # job b delivers 95% (healthy); job c drops 100% below traffic floor.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_steering_total{job="a",outcome="delivered"}'
+        values: '0+7x30'
+      - series: 'a2a_server_steering_total{job="a",outcome="full"}'
+        values: '0+2x30'
+      - series: 'a2a_server_steering_total{job="a",outcome="unread"}'
+        values: '0+1x30'
+      - series: 'a2a_server_steering_total{job="b",outcome="delivered"}'
+        values: '0+19x30'
+      - series: 'a2a_server_steering_total{job="b",outcome="ended"}'
+        values: '0+1x30'
+      - series: 'a2a_server_steering_total{job="c",outcome="full"}'
+        values: '0+0.5x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: A2ASteeringDropRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, job: a}
+            exp_annotations:
+              summary: "a: 30% of steering messages were dropped or refused"
+              description: "More than 20% of steering messages ended as full, ended, too_large, halted or unread for 15 minutes while handling more than 0.05 a second. Split by outcome with a2a:server_steering:rate5m."
+              runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2asteeringdropratiohigh"

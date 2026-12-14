@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use a2a_protocol_extensions::budget::BudgetHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{LoopError, Origin, ToolLoop};
@@ -165,11 +166,13 @@ impl ToolLoop {
     /// whose key is in `done` is not run: the earlier result is returned,
     /// marked, and no span is opened and nothing counted in `run`, since
     /// nothing ran.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn call(
         &self,
         run: &AgentRun,
         call: &ToolCall,
         cancel: &CancellationToken,
+        budget: Option<&BudgetHandle>,
         scope: &str,
         done: &mut HashMap<String, String>,
         origin: Origin<'_>,
@@ -211,18 +214,24 @@ impl ToolLoop {
             span.failed("invalid_arguments");
             return Ok((format!("error: {why}"), CallStatus::Failed));
         }
-        if let Some(refused) = self
-            .decide(call, tool.read_only(), &arguments, scope, origin, &span)
-            .await
+        if let Some(refused) = crate::tool_loop::run_support::within_budget(
+            cancel,
+            budget,
+            &span,
+            self.decide(call, tool.read_only(), &arguments, scope, origin, &span),
+        )
+        .await?
         {
             return refused;
         }
         let invocation = ToolInvocation::new(arguments, key.clone());
-        let result = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(LoopError::Cancelled),
-            result = span.instrument(tool.call(invocation)) => result,
-        };
+        let result = crate::tool_loop::run_support::within_budget(
+            cancel,
+            budget,
+            &span,
+            tool.call(invocation),
+        )
+        .await?;
         Self::settled(
             result,
             &span,

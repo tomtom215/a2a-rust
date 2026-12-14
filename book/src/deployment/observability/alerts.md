@@ -3,7 +3,7 @@
 
 # Alerts and runbooks
 
-`deploy/observability/prometheus/rules/` ships 20 alerts: 14 on the agents
+`deploy/observability/prometheus/rules/` ships 28 alerts: 22 on the agents
 (`a2a-alerts.yml`) and 6 on the observability stack itself
 (`stack-alerts.yml`). Each one's `runbook_url` annotation links to its
 section below: what it means, and what to check first. Thresholds are
@@ -116,7 +116,9 @@ it.
 ## `A2APushDeliveryFailing`
 
 **warning.** Over 20% of push deliveries failed, timed out or were not
-delivered for 15 minutes (`outcome!="delivered"`). Split by outcome with
+delivered for 15 minutes (`outcome!~"delivered|reservation_settled"`). Outbox
+crash-recovery rows (`reservation_settled`) are excluded from both numerator
+and denominator because they are not delivery attempts. Split by outcome with
 `a2a:push_deliveries:rate5m`: `failed` and `timeout` point at the receiver,
 `suspended` and `gone` at the policy that stopped delivering to it,
 `dead_lettered` at poison-pill payloads quarantined by the push outbox
@@ -183,6 +185,64 @@ second to it. Failed means the agent's failure by the rule above, or no
 answer at all (`timeout`, `transport`, a response that did not decode); a 404
 or `TaskNotFound` is the caller's own mistake and is not counted. The client
 dashboard's *Failures by kind* shows every kind.
+
+## `A2ATelemetryExportFailing`
+
+**warning.** The agent's own OTLP exporter dropped batches of `signal`
+(`traces`, `metrics`, or `logs`) after exhausting retries for 10 minutes
+(`a2a_telemetry_export_failed_total`). Check connectivity and authentication to
+the collector or backend configured for that signal.
+
+## `A2AServerRefusalsHigh`
+
+**warning.** Requests were refused before any work more than 0.1 times a second
+for 10 minutes (`a2a_server_refusals_total`), split by `cause` (`stream_cap`,
+`tenant_cap`, `push_config_cap`, `context_lock_cap`, `idempotency_store`,
+`event_log`, `halt_store`, `rate_limit_store`, `quota_store`). Inspect whether
+a capacity cap is undersized or a backing store is failing closed.
+
+## `A2ALeaseUnresolved`
+
+**warning.** The lease reaper found one or more lapsed leases it could not place
+under a caller partition in the last hour
+(`a2a_server_lease_events_total{event="unresolved"}`). Those leases remain held
+until an operator drains them.
+
+## `A2ALeaseLapsedHigh`
+
+**warning.** Delegated task leases lapsed more than 0.05 times a second for 15
+minutes (`a2a_server_lease_events_total{event="lapsed"}`), stopping running or
+parked tasks. Check whether upstream delegating agents are crashing or failing
+to renew leases.
+
+## `A2AHaltTriggered`
+
+**warning.** A kill-switch halt was applied (`a2a_server_halts_total{action="halt"}`)
+or stopped running tasks (`a2a_server_halt_stopped_tasks_total`) within the last
+15 minutes for the reported `scope`. Verify the halt is intentional and resume
+the scope once the incident is resolved.
+
+## `A2ATurnClaimsReaped`
+
+**warning.** The claim reaper recovered tasks (`event="reaped"` or `"finished"`)
+in every five-minute window for 10 minutes (`a2a_server_claim_events_total`).
+Check for pod crash loops, OOM kills, or pods being killed before graceful
+drain completes.
+
+## `A2ASubscribeNotificationsDegraded`
+
+**warning.** Cross-replica `SubscribeToTask` streams repeatedly resynced their
+notification listener (`cause="resync"`) or fell back to poll timeouts
+(`>80%` `cause="timeout"` over 15 minutes on `a2a_server_subscribe_wakes_total`).
+Inspect PostgreSQL `LISTEN` connectivity or pooler configuration.
+
+## `A2ASteeringDropRatioHigh`
+
+**warning.** More than 20% of steering messages ended as `full`, `ended`,
+`too_large`, `halted`, or `unread` for 15 minutes while handling more than 0.05
+a second (`a2a_server_steering_total`). Split by `outcome` with
+`a2a:server_steering:rate5m` to distinguish undersized inboxes from late or
+halted steering sends.
 
 ## `OTelCollectorDown`
 

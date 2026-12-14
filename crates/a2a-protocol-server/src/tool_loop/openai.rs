@@ -16,6 +16,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 use super::model::{ChatMessage, ChatRequest, ModelError, ModelTurn, TextSink, ToolModel};
 use super::openai_parse::parse_completion;
@@ -60,7 +61,7 @@ pub struct OpenAiChatModel {
     client: PushHttpClient,
     endpoint: hyper::Uri,
     model: String,
-    api_key: Option<String>,
+    api_key: Option<Zeroizing<String>>,
     timeout: Duration,
     dns_timeout: Duration,
     max_response_bytes: usize,
@@ -149,7 +150,7 @@ impl OpenAiChatModel {
     /// none.
     #[must_use]
     pub fn with_api_key(mut self, key: impl Into<String>) -> Self {
-        self.api_key = Some(key.into());
+        self.api_key = Some(Zeroizing::new(key.into()));
         self
     }
 
@@ -195,8 +196,8 @@ impl OpenAiChatModel {
 
     /// Adds `fields` to every request body: `temperature`,
     /// `chat_template_kwargs`, `tool_choice` and the like. The fields this
-    /// client writes itself — `model`, `messages`, and `tools` when there
-    /// are tools — win over an extra of the same name.
+    /// client writes itself — `model`, `messages`, `stream`, `stream_options`,
+    /// and `tools` when there are tools — win over an extra of the same name.
     #[must_use]
     pub fn with_extra_body(mut self, fields: Map<String, Value>) -> Self {
         self.extra.extend(fields);
@@ -256,14 +257,15 @@ impl OpenAiChatModel {
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .header(hyper::header::ACCEPT, accept);
         if accept == EVENT_STREAM && self.close_after_stream {
-            // See `with_stream_connection_reuse`: llama-server closes the
-            // connection after a streamed answer, and a pooled one would
+            // See `with_close_after_stream`: older llama-server builds close
+            // the connection after a streamed answer, and a pooled one would
             // carry the next turn into the close.
             builder = builder.header(hyper::header::CONNECTION, "close");
         }
         if let Some(key) = &self.api_key {
-            let mut value = hyper::header::HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| {
+            let bearer = Zeroizing::new(format!("Bearer {}", key.as_str()));
+            let mut value =
+                hyper::header::HeaderValue::from_str(bearer.as_str()).map_err(|_| {
                     ModelError::Config(
                         "the API key holds characters an HTTP header cannot carry".to_owned(),
                     )
@@ -335,7 +337,7 @@ impl OpenAiChatModel {
             .headers()
             .get(hyper::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with(EVENT_STREAM));
+            .is_some_and(is_event_stream);
         if streamed {
             return super::openai_stream::read(response.into_body(), self.max_response_bytes, sink)
                 .await;
@@ -385,7 +387,12 @@ impl ToolModel for OpenAiChatModel {
         &'a self,
         request: ChatRequest<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelTurn, ModelError>> + Send + 'a>> {
-        let body = serde_json::to_vec(&self.request_body(request)).map(Bytes::from);
+        let mut body = self.request_body(request);
+        if let Value::Object(fields) = &mut body {
+            fields.insert("stream".to_owned(), Value::Bool(false));
+            fields.remove("stream_options");
+        }
+        let body = serde_json::to_vec(&body).map(Bytes::from);
         Box::pin(async move {
             let body = body.map_err(|e| ModelError::Config(format!("request encoding: {e}")))?;
             tokio::time::timeout(self.timeout, self.exchange(body))
@@ -395,10 +402,10 @@ impl ToolModel for OpenAiChatModel {
     }
 
     /// Asks for the turn as a stream (`"stream": true`, with its usage), and
-    /// hands `text` each piece of the answer as it arrives. Each streamed
-    /// turn has a connection of its own (`Connection: close`) unless
-    /// [`with_stream_connection_reuse`](Self::with_stream_connection_reuse)
-    /// was called.
+    /// hands `text` each piece of the answer as it arrives. Streamed turns
+    /// reuse pooled connections by default; call
+    /// [`with_close_after_stream`](Self::with_close_after_stream) to send
+    /// `Connection: close` for servers that drop the socket after streaming.
     fn complete_streaming<'a>(
         &'a self,
         request: ChatRequest<'a>,
@@ -417,6 +424,14 @@ impl ToolModel for OpenAiChatModel {
                 .unwrap_or(Err(ModelError::Timeout(self.timeout)))
         })
     }
+}
+
+/// Returns `true` when `content_type`'s media-type essence is
+/// `text/event-stream`, matched ASCII case-insensitively and ignoring optional
+/// parameters such as `; charset=utf-8`.
+fn is_event_stream(content_type: &str) -> bool {
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    essence.eq_ignore_ascii_case(EVENT_STREAM)
 }
 
 /// One conversation message on the wire.
@@ -453,12 +468,14 @@ fn wire_message(message: &ChatMessage) -> Value {
 
 /// Reads up to `limit` bytes of `body` and drops the rest unread.
 async fn read_prefix(mut body: hyper::body::Incoming, limit: usize) -> Vec<u8> {
+    let cap = limit.saturating_add(4);
     let mut out = Vec::new();
     while out.len() < limit {
         match body.frame().await {
             Some(Ok(frame)) => {
                 if let Ok(data) = frame.into_data() {
-                    out.extend_from_slice(&data);
+                    let take = data.len().min(cap.saturating_sub(out.len()));
+                    out.extend_from_slice(&data[..take]);
                 }
             }
             Some(Err(_)) | None => break,

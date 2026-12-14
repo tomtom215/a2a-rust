@@ -12,10 +12,13 @@ use super::{CombinedDispatcher, Config, ServeConfig, Vars, bind, handler, redact
 // open from it (audit A14, A15), with the helpers that read the start's log.
 mod database;
 
+const TEST_TOKEN: &str = "deploy-test-token";
+
 fn config(port: u16) -> Config {
     Config::from_vars(Vars {
         port: Some(port.to_string()),
         agent_url: Some("http://agent.example.com".to_owned()),
+        auth_tokens: Some(format!("test-caller={TEST_TOKEN}")),
         ..Vars::default()
     })
     .expect("config")
@@ -25,7 +28,13 @@ fn config(port: u16) -> Config {
 /// does, because the point of this example is the wiring — asserting on
 /// the handler directly would skip exactly the part that can be wrong.
 async fn spawn(serve: ServeConfig) -> (String, Arc<a2a_protocol_sdk::server::RequestHandler>) {
-    let config = config(8080);
+    spawn_with_config(config(8080), serve).await
+}
+
+async fn spawn_with_config(
+    config: Config,
+    serve: ServeConfig,
+) -> (String, Arc<a2a_protocol_sdk::server::RequestHandler>) {
     let handler = handler(&config).await.expect("handler");
     let server = a2a_protocol_sdk::server::Server::bind("127.0.0.1:0")
         .await
@@ -38,16 +47,25 @@ async fn spawn(serve: ServeConfig) -> (String, Arc<a2a_protocol_sdk::server::Req
 }
 
 async fn get(url: &str) -> (u16, String) {
-    request("GET", url, None).await
+    request("GET", url, None, None).await
 }
 
 async fn post(url: &str, body: &str) -> (u16, String) {
-    request("POST", url, Some(body)).await
+    request("POST", url, Some(body), Some(TEST_TOKEN)).await
+}
+
+async fn post_unauthenticated(url: &str, body: &str) -> (u16, String) {
+    request("POST", url, Some(body), None).await
 }
 
 /// Minimal HTTP over a raw socket — this example deliberately carries no
 /// HTTP client dependency, and one test helper is cheaper than one.
-async fn request(method: &str, url: &str, body: Option<&str>) -> (u16, String) {
+async fn request(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    bearer: Option<&str>,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let rest = url.strip_prefix("http://").expect("http url");
@@ -60,6 +78,9 @@ async fn request(method: &str, url: &str, body: Option<&str>) -> (u16, String) {
     let mut req = format!(
         "{method} /{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nA2A-Version: 1.0\r\n"
     );
+    if let Some(token) = bearer {
+        req.push_str(&format!("authorization: Bearer {token}\r\n"));
+    }
     if let Some(b) = body {
         req.push_str("content-type: application/json\r\n");
         req.push_str(&format!("content-length: {}\r\n", b.len()));
@@ -291,6 +312,133 @@ fn a_password_in_the_query_is_not_logged_either() {
     assert_eq!(redacted("not a url"), "not a url");
 }
 
+/// libpq keyword/value connection strings (including single-quoted values with
+/// escaped quotes/backslashes/spaces and `sslpassword`) must be redacted too.
+#[test]
+fn libpq_keyword_value_passwords_are_redacted() {
+    assert_eq!(
+        redacted("host=db port=5432 user=agent password=s3cret dbname=a2a"),
+        "host=db port=5432 user=agent password=*** dbname=a2a"
+    );
+    assert_eq!(
+        redacted("host=db sslpassword=tls-secret sslmode=verify-full"),
+        "host=db sslpassword=*** sslmode=verify-full"
+    );
+    assert_eq!(
+        redacted("host=db password='my secret pass' dbname=a2a"),
+        "host=db password=*** dbname=a2a"
+    );
+    assert_eq!(
+        redacted(r"host=db password='it\'s a \'secret\' \\' sslpassword='tls \'key\'' dbname=a2a"),
+        "host=db password=*** sslpassword=*** dbname=a2a"
+    );
+    assert_eq!(
+        redacted("host=db PASSWORD = 'upper secret' dbname=a2a"),
+        "host=db PASSWORD = *** dbname=a2a"
+    );
+    assert_eq!(
+        redacted("postgres://db:5432/a2a?sslpassword=keypass&sslmode=require"),
+        "postgres://db:5432/a2a?sslpassword=***&sslmode=require"
+    );
+    assert_eq!(
+        redacted(r"host=db password=foo\ bar dbname=a2a"),
+        "host=db password=*** dbname=a2a"
+    );
+    assert_eq!(
+        redacted("host=db user=agent passwordless=yes dbname=a2a"),
+        "host=db user=agent passwordless=yes dbname=a2a"
+    );
+    // A libpq connection string whose other parameter carries `://` (e.g.
+    // application_name) must still be parsed as libpq and redact passwords.
+    assert_eq!(
+        redacted(
+            "host=db application_name=https://agent.example.com password=s3cret sslpassword='tls secret'"
+        ),
+        "host=db application_name=https://agent.example.com password=*** sslpassword=***"
+    );
+    // Multi-byte UTF-8 following a backslash escape must never panic.
+    assert_eq!(
+        redacted(r"host=db user=a\é password='s3cr\ét' dbname=a2a"),
+        r"host=db user=a\é password=*** dbname=a2a"
+    );
+}
+
+/// Production profile is the default: starting without `A2A_AUTH_TOKENS` (and
+/// without explicit `A2A_ALLOW_INSECURE_DEV=true`) fails closed.
+#[tokio::test]
+async fn production_profile_refuses_start_without_auth_tokens() {
+    let cfg = Config::from_vars(Vars::default()).expect("config parses");
+    let err = handler(&cfg)
+        .await
+        .expect_err("Profile::Production must reject startup without authentication");
+    assert!(
+        err.to_string().contains("authenticating interceptor"),
+        "unexpected error: {err}"
+    );
+}
+
+/// Unauthenticated A2A requests are rejected with 401 while probes stay open.
+#[tokio::test]
+async fn unauthenticated_requests_are_rejected_and_rate_limit_enforced() {
+    let cfg = Config::from_vars(Vars {
+        agent_url: Some("http://agent.example.com".to_owned()),
+        auth_tokens: Some(format!("caller={TEST_TOKEN}")),
+        rate_limit_requests: Some("2".to_owned()),
+        rate_limit_window_secs: Some("60".to_owned()),
+        ..Vars::default()
+    })
+    .expect("config");
+    let (base, _) = spawn_with_config(cfg, ServeConfig::production()).await;
+
+    let body = r#"{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"Ada"}]}}"#;
+    let (status, _) = post_unauthenticated(&format!("{base}/message:send"), body).await;
+    assert_eq!(status, 401, "unauthenticated call must be rejected");
+
+    // Two authenticated calls succeed within the window of 2.
+    let (s1, _) = post(&format!("{base}/message:send"), body).await;
+    assert_eq!(s1, 200);
+    let (s2, _) = post(&format!("{base}/message:send"), body).await;
+    assert_eq!(s2, 200);
+    // Third call in the same window is rate-limited.
+    let (s3, _) = post(&format!("{base}/message:send"), body).await;
+    assert_eq!(s3, 429, "third request beyond window cap must be 429");
+}
+
+/// Explicit `A2A_ALLOW_INSECURE_DEV=true` opts into `Profile::LocalDevelopment`.
+#[tokio::test]
+async fn insecure_dev_opt_in_allows_local_unauthenticated_start() {
+    let cfg = Config::from_vars(Vars {
+        agent_url: Some("http://agent.example.com".to_owned()),
+        insecure_dev: Some("true".to_owned()),
+        ..Vars::default()
+    })
+    .expect("config");
+    let (base, _) = spawn_with_config(cfg, ServeConfig::default()).await;
+    let body = r#"{"message":{"messageId":"m-dev","role":"ROLE_USER","parts":[{"text":"Dev"}]}}"#;
+    let (status, resp) = post_unauthenticated(&format!("{base}/message:send"), body).await;
+    assert_eq!(status, 200, "insecure dev mode should answer: {resp}");
+    assert!(resp.contains("Hello, Dev!"), "{resp}");
+}
+
+/// The background retention loop exits promptly when the shutdown token fires,
+/// both while idle between sweeps and while a sweep is in flight.
+#[tokio::test]
+async fn retention_loop_exits_promptly_on_shutdown_cancellation() {
+    let shutdown = a2a_protocol_sdk::server::CancellationToken::new();
+    let cancel = shutdown.clone();
+    let task = tokio::spawn(super::retention::run_with_interval(
+        Duration::from_secs(3600),
+        shutdown,
+        || async { std::future::pending::<Result<u64, String>>().await },
+    ));
+    tokio::task::yield_now().await;
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("retention task must stop promptly on cancellation")
+        .expect("retention task must not panic");
+}
+
 /// Every deployed deploy-agent advertised version 0.0.0, so the card could not
 /// tell one rollout from the next (audit A27). The image build sets
 /// `AGENT_VERSION` from the release tag; unset, the crate's own version stands.
@@ -356,10 +504,10 @@ fn task_retention_is_read_and_refused_like_the_other_configuration() {
 #[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
 async fn the_sweep_deletes_finished_tasks_and_keeps_running_ones() {
     use a2a_protocol_sdk::prelude::{Task, TaskState, TaskStatus};
-    use a2a_protocol_sdk::server::store::{PostgresTaskStore, TaskStore};
+    use a2a_protocol_sdk::server::store::{TaskStore, TenantAwarePostgresTaskStore};
 
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let store = PostgresTaskStore::new_with_pool_size(&url, 2)
+    let store = TenantAwarePostgresTaskStore::new_with_pool_size(&url, 2)
         .await
         .expect("store");
     let run = std::time::SystemTime::now()
@@ -394,4 +542,78 @@ async fn the_sweep_deletes_finished_tasks_and_keeps_running_ones() {
     assert!(store.get(&done.id).await.expect("get").is_none());
     assert!(store.get(&working.id).await.expect("get").is_some());
     store.delete(&working.id).await.expect("cleanup");
+}
+
+/// Full production startup over real PostgreSQL: `Profile::Production` with
+/// `BearerTokenAuthInterceptor`, `TenantAwarePostgresTaskStore`,
+/// `TenantAwarePostgresPushConfigStore`, `PostgresHaltStore`, and
+/// `PostgresLeaseStore` starts cleanly, serves authenticated requests, rejects
+/// unauthenticated ones, and isolates callers' tasks.
+#[tokio::test]
+#[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
+async fn production_postgres_handler_starts_serves_and_isolates_callers() {
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let cfg = Config::from_vars(Vars {
+        agent_url: Some("https://agent.example.com".to_owned()),
+        a2a_database_url: Some(url),
+        auth_tokens: Some("alice=tok-alice-pg,bob=tok-bob-pg".to_owned()),
+        retention_hours: Some("0".to_owned()),
+        ..Vars::default()
+    })
+    .expect("config");
+    let (base, _) = spawn_with_config(
+        cfg,
+        ServeConfig::production().with_tls_terminated_in_front(),
+    )
+    .await;
+
+    let (ready_status, ready_body) = get(&format!("{base}/ready")).await;
+    assert_eq!(
+        ready_status, 200,
+        "/ready should be 200 over PG: {ready_body}"
+    );
+
+    let send_body =
+        r#"{"message":{"messageId":"m-pg-1","role":"ROLE_USER","parts":[{"text":"Alice"}]}}"#;
+    let (unauth, _) = post_unauthenticated(&format!("{base}/message:send"), send_body).await;
+    assert_eq!(unauth, 401, "unauthenticated call must be rejected");
+
+    let (alice_status, alice_resp) = request(
+        "POST",
+        &format!("{base}/message:send"),
+        Some(send_body),
+        Some("tok-alice-pg"),
+    )
+    .await;
+    assert_eq!(alice_status, 200, "alice send must succeed: {alice_resp}");
+    assert!(alice_resp.contains("Hello, Alice!"), "{alice_resp}");
+
+    // Extract Alice's task ID and confirm Bob cannot read it (spec §13.1).
+    let after_task = alice_resp
+        .split_once("\"task\":")
+        .map_or(alice_resp.as_str(), |(_, rest)| rest);
+    let task_id = after_task
+        .split_once("\"id\":\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(id, _)| id)
+        .expect("task id in response");
+    let (alice_get, _) = request(
+        "GET",
+        &format!("{base}/tasks/{task_id}"),
+        None,
+        Some("tok-alice-pg"),
+    )
+    .await;
+    assert_eq!(alice_get, 200, "alice can read her own task");
+    let (bob_get, _) = request(
+        "GET",
+        &format!("{base}/tasks/{task_id}"),
+        None,
+        Some("tok-bob-pg"),
+    )
+    .await;
+    assert_eq!(
+        bob_get, 404,
+        "bob must not see alice's task across caller isolation"
+    );
 }

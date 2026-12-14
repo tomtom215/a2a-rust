@@ -39,7 +39,7 @@ impl ToolLoop {
     ) -> Result<ModelTurn, LoopError> {
         let mut retries = 0;
         loop {
-            let result = self.turn(request, cancel, sink).await;
+            let result = self.turn(request, cancel, sink, budget).await;
             let Err(LoopError::Model(ModelError::RateLimited { retry_after, .. })) = &result else {
                 return result;
             };

@@ -8,10 +8,62 @@
 
 use a2a_protocol_extensions::budget::{BudgetHandle, Exhausted, TOKENS_METER};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use super::model::ToolCall;
 use super::run::LoopError;
 use super::trace::{self, Sink};
+
+/// Remaining wall-clock time on `budget`, or [`LoopError::Budget`] when the
+/// deadline has already expired.
+pub(super) fn remaining_time(
+    budget: Option<&BudgetHandle>,
+) -> Result<Option<std::time::Duration>, LoopError> {
+    match budget.and_then(BudgetHandle::remaining_time) {
+        Some(std::time::Duration::ZERO) => Err(LoopError::Budget(Exhausted::Time)),
+        other => Ok(other),
+    }
+}
+
+/// Runs `fut` inside `span`, abandoning it promptly if `cancel` fires or
+/// `budget`'s wall-clock deadline expires.
+pub(super) async fn within_budget<F, T>(
+    cancel: &CancellationToken,
+    budget: Option<&BudgetHandle>,
+    span: &crate::rpc_span::GenAiSpan,
+    fut: F,
+) -> Result<T, LoopError>
+where
+    F: std::future::Future<Output = T>,
+{
+    if cancel.is_cancelled() {
+        return Err(LoopError::Cancelled);
+    }
+    match remaining_time(budget) {
+        Err(err) => {
+            span.failed("budget_exhausted");
+            Err(err)
+        }
+        Ok(Some(remaining)) => {
+            let timeout = tokio::time::sleep(remaining);
+            tokio::pin!(timeout);
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(LoopError::Cancelled),
+                () = &mut timeout => {
+                    span.failed("budget_exhausted");
+                    Err(LoopError::Budget(Exhausted::Time))
+                }
+                result = span.instrument(fut) => Ok(result),
+            }
+        }
+        Ok(None) => tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(LoopError::Cancelled),
+            result = span.instrument(fut) => Ok(result),
+        },
+    }
+}
 
 /// [`LoopError::Budget`] once `budget`'s deadline has passed or its
 /// [`TOKENS_METER`] has nothing left: a turn would only overdraw it.

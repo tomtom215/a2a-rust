@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! [`OpenAiChatModel`]: a [`ToolModel`] for the chat-completions API that
-//! `OpenAI`, llama.cpp's llama-server, vLLM and Ollama all serve.
-
 //! A whole (unstreamed) chat completion's body, as a [`ModelTurn`].
 
 use serde::Deserialize;

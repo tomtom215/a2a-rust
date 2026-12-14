@@ -109,6 +109,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "libc",
  "libsqlite3-sys",
  "opentelemetry",
  "pin-project-lite",

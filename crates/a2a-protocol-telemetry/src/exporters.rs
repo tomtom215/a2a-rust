@@ -50,11 +50,13 @@ pub struct Target {
 }
 
 /// `url` without a `user:password@` in its authority.
-fn without_userinfo(url: &str) -> String {
+pub fn without_userinfo(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };
-    let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    let (authority, path) = rest
+        .find(['/', '?', '#'])
+        .map_or((rest, ""), |i| rest.split_at(i));
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);

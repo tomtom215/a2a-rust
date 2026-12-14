@@ -283,3 +283,236 @@ fn openai_chat_model_accepts_uppercase_https_and_defaults_port_to_443() {
         .expect("uppercase HTTP scheme must be accepted");
     assert_eq!(plain.server(), Some(("api.example.com", 80)));
 }
+
+#[tokio::test]
+async fn extra_body_cannot_override_stream_flag_on_complete_or_streaming() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // 1. Non-streaming complete() must force "stream": false and strip "stream_options"
+    //    even if extra_body sets "stream": true.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0_u8; 16 * 1024];
+        let n = stream.read(&mut buf).await.unwrap();
+        let body = r#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes()).await.unwrap();
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    });
+    let mut extra = Map::new();
+    extra.insert("stream".to_owned(), Value::Bool(true));
+    extra.insert("stream_options".to_owned(), json!({"include_usage": false}));
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls()
+        .with_extra_body(extra);
+    let messages = [ChatMessage::User("hi".to_owned())];
+    let turn = model
+        .complete(ChatRequest::new("", &messages, &[]))
+        .await
+        .expect("complete succeeds");
+    assert_eq!(turn.text, "ok");
+    let raw = server.await.unwrap();
+    let sent: Value = serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert_eq!(
+        sent["stream"],
+        Value::Bool(false),
+        "extra_body must not override non-streaming stream=false: {sent}"
+    );
+    assert!(
+        sent.get("stream_options").is_none(),
+        "non-streaming request must not carry stream_options: {sent}"
+    );
+
+    // 2. Streaming complete_streaming() must force "stream": true even if extra_body sets false.
+    let mut extra_false = Map::new();
+    extra_false.insert("stream".to_owned(), Value::Bool(false));
+    let sent_stream = one_streamed_turn(|base| {
+        OpenAiChatModel::new(base, "m")
+            .unwrap()
+            .allow_private_urls()
+            .with_extra_body(extra_false)
+    })
+    .await;
+    let body_str = &sent_stream[sent_stream.find("\r\n\r\n").unwrap() + 4..];
+    let sent_val: Value = serde_json::from_str(body_str).unwrap();
+    assert_eq!(
+        sent_val["stream"],
+        Value::Bool(true),
+        "extra_body must not override streaming stream=true: {sent_val}"
+    );
+}
+
+#[tokio::test]
+async fn streaming_matches_content_type_case_insensitively_with_parameters() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0_u8; 16 * 1024];
+        let _ = stream.read(&mut buf).await.unwrap();
+        // Multi-line SSE with CRLF and uppercase Content-Type + charset parameter.
+        let body = "data: {\"choices\":[{\"index\":0,\r\ndata: \"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\ndata: {trailing garbage ignored}\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes()).await.unwrap();
+    });
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [ChatMessage::User("hi".to_owned())];
+    let turn = model
+        .complete_streaming(
+            ChatRequest::new("", &messages, &[]),
+            &crate::tool_loop::TextSink::new(1, tx),
+        )
+        .await
+        .expect("case-insensitive Content-Type with multi-line CRLF SSE must parse");
+    assert_eq!(turn.text, "hi");
+    assert_eq!(rx.try_recv().unwrap(), (1, "hi".to_owned()));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn streaming_handles_bare_cr_and_split_crlf_frames() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0_u8; 16 * 1024];
+        let _ = stream.read(&mut buf).await.unwrap();
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).await.unwrap();
+        // Split \r and \n across chunks, plus bare \r line endings.
+        let chunks: &[&[u8]] = &[
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"A\"}}]}\r",
+            b"\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"B\"},\"finish_reason\":\"stop\"}]}\r\rdata: [DONE]\r\r",
+        ];
+        for c in chunks {
+            let frame = format!("{:x}\r\n", c.len());
+            stream.write_all(frame.as_bytes()).await.unwrap();
+            stream.write_all(c).await.unwrap();
+            stream.write_all(b"\r\n").await.unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        stream.write_all(b"0\r\n\r\n").await.unwrap();
+    });
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [ChatMessage::User("hi".to_owned())];
+    let turn = model
+        .complete_streaming(
+            ChatRequest::new("", &messages, &[]),
+            &crate::tool_loop::TextSink::new(1, tx),
+        )
+        .await
+        .expect("bare CR and split CRLF SSE must parse");
+    assert_eq!(turn.text, "AB");
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn streaming_preserves_multibyte_utf8_split_across_chunks_and_eof_done_without_newline() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0_u8; 16 * 1024];
+        let _ = stream.read(&mut buf).await.unwrap();
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).await.unwrap();
+        // Split 2-byte 'é' (C3 A9) and 4-byte '🚀' (F0 9F 9A 80) across chunks,
+        // and terminate with `data: [DONE]` at EOF without trailing newline or finish_reason.
+        let full = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"café 🚀\"}}]}\n\ndata: [DONE]";
+        let bytes = full.as_bytes();
+        let e_pos = full.find('é').unwrap();
+        let rocket_pos = full.find('🚀').unwrap();
+        let chunks: &[&[u8]] = &[
+            &bytes[..=e_pos],
+            &bytes[e_pos + 1..rocket_pos + 2],
+            &bytes[rocket_pos + 2..],
+        ];
+        for c in chunks {
+            let frame = format!("{:x}\r\n", c.len());
+            stream.write_all(frame.as_bytes()).await.unwrap();
+            stream.write_all(c).await.unwrap();
+            stream.write_all(b"\r\n").await.unwrap();
+            stream.flush().await.unwrap();
+        }
+        stream.write_all(b"0\r\n\r\n").await.unwrap();
+    });
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [ChatMessage::User("hi".to_owned())];
+    let turn = model
+        .complete_streaming(
+            ChatRequest::new("", &messages, &[]),
+            &crate::tool_loop::TextSink::new(1, tx),
+        )
+        .await
+        .expect("split UTF-8 and EOF [DONE] must parse cleanly");
+    assert_eq!(turn.text, "café 🚀");
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn streaming_rejects_oversized_line_before_newline_and_ignores_similar_content_type() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // 1. Single SSE line without any newline exceeding max_response_bytes fails with ResponseTooLarge.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0_u8; 16 * 1024];
+        let _ = stream.read(&mut buf).await.unwrap();
+        let body = format!("data: {}", "x".repeat(4096));
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+    });
+    let model = OpenAiChatModel::new(&base, "m")
+        .unwrap()
+        .allow_private_urls()
+        .with_max_response_bytes(512);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [ChatMessage::User("hi".to_owned())];
+    let err = model
+        .complete_streaming(
+            ChatRequest::new("", &messages, &[]),
+            &crate::tool_loop::TextSink::new(1, tx),
+        )
+        .await
+        .expect_err("oversized newline-less SSE body must be rejected");
+    assert!(
+        matches!(err, ModelError::ResponseTooLarge(512)),
+        "expected ResponseTooLarge(512), got {err:?}"
+    );
+    server.await.unwrap();
+
+    // 2. Content-Type `text/event-stream-extra` must NOT match `text/event-stream`.
+    assert!(!is_event_stream("text/event-stream-extra"));
+    assert!(!is_event_stream("application/json"));
+    assert!(is_event_stream("  TEXT/Event-Stream ; charset=utf-8 "));
+}

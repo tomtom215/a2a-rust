@@ -217,6 +217,35 @@ tests:
               description: "Over 20% of push-notification attempts failed, timed out or were cut short by push_delivery_timeout for 15 minutes. Split by outcome with a2a:push_deliveries:rate5m."
               runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2apushdeliveryfailing"
 
+  # reservation_settled is an outbox crash-recovery counter, NOT a push delivery
+  # failure: high reservation_settled volume must NOT inflate the push delivery
+  # failure ratio or fire A2APushDeliveryFailing.
+  - interval: 1m
+    input_series:
+      - series: 'a2a_server_push_deliveries_total{job="settled-ok",outcome="delivered"}'
+        values: '0+8x30'
+      - series: 'a2a_server_push_deliveries_total{job="settled-ok",outcome="failed"}'
+        values: '0+1x30'
+      - series: 'a2a_server_push_deliveries_total{job="settled-ok",outcome="reservation_settled"}'
+        values: '0+10x30'
+      - series: 'a2a_server_push_deliveries_total{job="settled-only",outcome="delivered"}'
+        values: '0+5x30'
+      - series: 'a2a_server_push_deliveries_total{job="settled-only",outcome="reservation_settled"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: A2APushDeliveryFailing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: round(a2a:push_delivery_failure_ratio:rate5m{job="settled-ok"}, 0.001)
+        eval_time: 25m
+        exp_samples:
+          - labels: '{job="settled-ok"}'
+            value: 0.111
+      - expr: a2a:push_delivery_failure_ratio:rate5m{job="settled-only"}
+        eval_time: 25m
+        exp_samples: []
+
   # Ten calls a minute, two of them over 5 s (20%), against a control at
   # 50 ms; streaming calls, every one over 5 s, are excluded; and a method
   # with one slow call a minute is under the traffic floor.

@@ -103,6 +103,7 @@ async fn fail_invalid_transition(
         to = %next,
         "invalid state transition rejected (background); marking task as failed"
     );
+    let prev_status = last_task.status.clone();
     last_task.status = crate::handler::event_processing::end_status::failed_status(
         &crate::handler::event_processing::end_status::FailReason::Unexplained,
         &last_task.id,
@@ -122,9 +123,10 @@ async fn fail_invalid_transition(
         trace_error!(
             task_id = %task_id,
             error = %e,
-            "background processor: failed to persist failed state after invalid transition"
+            "background processor: failed to persist failed state after invalid transition; reverting"
         );
         metrics.on_persistence_error(persistence_operation::FAILED_STATE, e.metric_label());
+        last_task.status = prev_status;
         return Outcome::StoreFailed;
     }
     Outcome::Persisted
@@ -1375,11 +1377,62 @@ mod tests {
         );
     }
 
-    /// Covers lines 53-59: invalid state transition where the subsequent save
-    /// of the Failed state also fails. The task should still be marked Failed
-    /// in memory even when the save fails.
+    /// When an invalid transition triggers `fail_invalid_transition` and the
+    /// store write fails (`Outcome::StoreFailed`), `last_task.status` must be
+    /// reverted so subsequent transitions/reads do not observe an unpersisted
+    /// phantom `Failed` terminal state.
     #[tokio::test]
-    async fn invalid_transition_save_failure_still_marks_failed() {
+    async fn invalid_transition_store_failure_reverts_status_and_allows_recovery() {
+        let failing_store = FailingSaveStore::new();
+        let task_id = TaskId::new("t-inv-revert");
+
+        failing_store
+            .inner
+            .save(&make_task("t-inv-revert", TaskState::Working))
+            .await
+            .unwrap();
+        let mut last_task = make_task("t-inv-revert", TaskState::Working);
+
+        // Working -> Submitted is invalid; fail_invalid_transition tries to
+        // persist Failed, which fails against FailingSaveStore.
+        let outcome = process_event_bg(
+            Ok(make_status_event("t-inv-revert", TaskState::Submitted)),
+            &task_id,
+            &mut last_task,
+            deps(&failing_store),
+        )
+        .await;
+
+        assert_eq!(outcome, Outcome::StoreFailed);
+        assert_eq!(
+            last_task.status.state,
+            TaskState::Working,
+            "in-memory status must revert to Working when persisting Failed returns StoreFailed"
+        );
+
+        // A subsequent valid transition against a healthy store must succeed
+        // rather than colliding with a phantom terminal Failed state.
+        let healthy_store = InMemoryTaskStore::new();
+        healthy_store
+            .save(&make_task("t-inv-revert", TaskState::Working))
+            .await
+            .unwrap();
+        let next_outcome = process_event_bg(
+            Ok(make_status_event("t-inv-revert", TaskState::Completed)),
+            &task_id,
+            &mut last_task,
+            deps(&healthy_store),
+        )
+        .await;
+        assert_eq!(next_outcome, Outcome::Persisted);
+        assert_eq!(last_task.status.state, TaskState::Completed);
+    }
+
+    /// Invalid state transition where the subsequent save of the Failed state
+    /// also fails: the store write failed (`Outcome::StoreFailed`), so the
+    /// in-memory status must revert to match what is persisted.
+    #[tokio::test]
+    async fn invalid_transition_save_failure_reverts_status() {
         let task_store = FailingSaveStore::new();
         let task_id = TaskId::new("t-inv-fail");
 
@@ -1390,11 +1443,11 @@ mod tests {
             .unwrap();
         let mut last_task = make_task("t-inv-fail", TaskState::Working);
 
-        // Working -> Submitted is invalid; the handler marks Failed, but the
-        // FailingSaveStore will make the save fail too.
+        // Working -> Submitted is invalid; the handler attempts to persist
+        // Failed, and FailingSaveStore fails the write.
         let event: A2aResult<StreamResponse> =
             Ok(make_status_event("t-inv-fail", TaskState::Submitted));
-        process_event_bg(
+        let outcome = process_event_bg(
             event,
             &task_id,
             &mut last_task,
@@ -1407,12 +1460,11 @@ mod tests {
         )
         .await;
 
-        // Even though save failed, in-memory state should be Failed (not reverted to Working)
-        // because the invalid transition logic sets Failed and returns early.
+        assert_eq!(outcome, Outcome::StoreFailed);
         assert_eq!(
             last_task.status.state,
-            TaskState::Failed,
-            "task should be marked Failed even if save fails after invalid transition"
+            TaskState::Working,
+            "task status must revert when persisting Failed returns StoreFailed"
         );
     }
 

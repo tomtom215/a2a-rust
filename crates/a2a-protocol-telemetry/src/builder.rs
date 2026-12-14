@@ -427,6 +427,7 @@ impl TelemetryBuilder {
             .compression
             .map_or_else(|| compression::from_env(env, signal, &self.notes), Some);
         if let (Signal::Traces, Some(lf)) = (signal, &self.langfuse) {
+            lf.validate_endpoint()?;
             let endpoint = lf.traces_endpoint();
             return Ok(Target {
                 signal,

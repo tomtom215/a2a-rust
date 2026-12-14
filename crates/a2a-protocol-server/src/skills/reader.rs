@@ -29,10 +29,10 @@
 //! - A hard link, which has no path to resolve, can name any file the
 //!   linker can read. Someone who can write inside the directory and read
 //!   the target already has the target.
-//! - A regular file replaced by a FIFO between the check that it is a regular
-//!   file and the open blocks the thread that opens it (the read runs on
-//!   tokio's blocking pool, and the call is abandoned when the run is
-//!   cancelled or times out) until something opens the FIFO for writing.
+//! - On Unix, the resolved path is opened with `O_NOFOLLOW | O_NONBLOCK`, so a
+//!   trailing symlink swapped in after resolution fails immediately with
+//!   `ELOOP` and a FIFO swapped in never blocks the thread before [`verify`]
+//!   rejects it.
 //!
 //! A skill's directory is expected to be written by the operator, or by a
 //! project's authors, and not by the process's other tenants.
@@ -152,6 +152,23 @@ pub(super) fn readable(path: &str) -> Result<(&'static str, PathBuf), Refusal> {
     Ok((dir, clean))
 }
 
+/// Opens `path` for reading without following a trailing symlink and without
+/// blocking on a FIFO on Unix.
+#[cfg(unix)]
+pub(super) fn open_regular_handle(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Opens `path` for reading.
+#[cfg(not(unix))]
+pub(super) fn open_regular_handle(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
 /// Opens `relative` under `root` for reading, requiring that it resolve to a
 /// regular file inside `boundary`. `root` and `boundary` are resolved paths.
 pub(super) fn open_within(root: &Path, relative: &Path, boundary: &Path) -> Result<File, Refusal> {
@@ -166,9 +183,27 @@ pub(super) fn open_within(root: &Path, relative: &Path, boundary: &Path) -> Resu
     if !metadata.is_file() {
         return Err(Refusal::NotAFile);
     }
-    let file = File::open(&resolved).map_err(|e| from_io(&e))?;
+    let file = open_regular_handle(&resolved).map_err(|e| {
+        #[cfg(unix)]
+        if is_nofollow_error(&e) {
+            return Refusal::ChangedWhileOpening;
+        }
+        from_io(&e)
+    })?;
     verify(&file, &resolved, boundary)?;
     Ok(file)
+}
+
+#[cfg(unix)]
+fn is_nofollow_error(e: &io::Error) -> bool {
+    match e.raw_os_error() {
+        Some(libc::ELOOP) => true,
+        #[cfg(target_os = "freebsd")]
+        Some(libc::EMLINK) => true,
+        #[cfg(target_os = "netbsd")]
+        Some(libc::EFTYPE) => true,
+        _ => false,
+    }
 }
 
 /// Requires that `file`, opened from `resolved`, is still what `resolved`

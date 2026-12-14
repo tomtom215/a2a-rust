@@ -146,6 +146,14 @@ impl TenantAwarePostgresTaskStore {
         Self::from_pool(pool).await
     }
 
+    /// Returns a reference to the underlying `PostgreSQL` connection pool so
+    /// sibling stores (such as [`PostgresHaltStore`](super::PostgresHaltStore)
+    /// or [`PostgresLeaseStore`](super::PostgresLeaseStore)) can share it.
+    #[must_use]
+    pub const fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Creates a store from an existing connection pool.
     ///
     /// The pool keeps its own settings; for the ones [`new`](Self::new)

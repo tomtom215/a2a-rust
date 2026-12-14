@@ -137,3 +137,76 @@ fn content_in_parts_is_their_text() {
     assert_eq!(pieces(&mut rx), ["Checkout", " is up."]);
     assert_eq!(turn.finish().expect("a turn").text, "Checkout is up.");
 }
+
+/// Frames arriving after `[DONE]` are ignored cleanly.
+#[test]
+fn trailing_frames_after_done_are_ignored() {
+    let (sink, mut rx) = sink();
+    let mut turn = Turn::default();
+    turn.data(
+        r#"{"choices":[{"index":0,"delta":{"content":"final"},"finish_reason":"stop"}]}"#,
+        &sink,
+    )
+    .expect("chunk");
+    turn.data("[DONE]", &sink).expect("done");
+    // Trailing garbage or extra deltas after [DONE] must not error or mutate the turn.
+    turn.data("{not json at all", &sink)
+        .expect("trailing garbage after [DONE] is ignored");
+    turn.data(
+        r#"{"choices":[{"index":0,"delta":{"content":"extra"}}]}"#,
+        &sink,
+    )
+    .expect("trailing delta after [DONE] is ignored");
+    assert_eq!(pieces(&mut rx), ["final"]);
+    assert_eq!(turn.finish().expect("turn").text, "final");
+}
+
+/// A hostile upstream sending unbounded distinct tool-call indices cannot OOM
+/// the stream accumulator.
+#[test]
+fn hostile_unbounded_tool_call_indices_are_capped() {
+    let (sink, _rx) = sink();
+    let mut turn = Turn::default();
+    let mut rejected = false;
+    for idx in 0..1024 {
+        let payload = format!(
+            r#"{{"choices":[{{"index":0,"delta":{{"tool_calls":[{{"index":{idx},"id":"c{idx}","function":{{"name":"t","arguments":"{{}}"}}}}]}}}}]}}"#
+        );
+        if matches!(
+            turn.data(&payload, &sink),
+            Err(ModelError::InvalidResponse(_))
+        ) {
+            rejected = true;
+            break;
+        }
+    }
+    assert!(
+        rejected,
+        "stream must cap distinct tool-call indices to prevent OOM"
+    );
+}
+
+/// A hostile upstream streaming unbounded tool-call argument bytes is rejected.
+#[test]
+fn hostile_unbounded_tool_call_arguments_are_capped() {
+    let (sink, _rx) = sink();
+    let mut turn = Turn::default();
+    let big_piece = "a".repeat(64 * 1024);
+    let payload = format!(
+        r#"{{"choices":[{{"index":0,"delta":{{"tool_calls":[{{"index":0,"function":{{"arguments":"{big_piece}"}}}}]}}}}]}}"#
+    );
+    let mut rejected = false;
+    for _ in 0..64 {
+        if matches!(
+            turn.data(&payload, &sink),
+            Err(ModelError::ResponseTooLarge(_) | ModelError::InvalidResponse(_))
+        ) {
+            rejected = true;
+            break;
+        }
+    }
+    assert!(
+        rejected,
+        "stream must cap accumulated tool-call argument size"
+    );
+}

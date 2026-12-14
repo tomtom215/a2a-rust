@@ -100,11 +100,15 @@ async fn the_configured_pool_sizes_are_the_ones_the_stores_open() {
     let (log, refused) = log_of(&config).await;
     assert!(refused.contains("cannot open the task store"), "{refused}");
     assert!(
-        line(&log, "PostgreSQL task store: opening its pool").contains("pool_size=4"),
+        line(&log, "PostgreSQL tenant task store: opening its pool").contains("pool_size=4"),
         "{log}"
     );
     assert!(
-        line(&log, "PostgreSQL push-config store: opening its pool").contains("pool_size=3"),
+        line(
+            &log,
+            "PostgreSQL tenant push-config store: opening its pool"
+        )
+        .contains("pool_size=3"),
         "{log}"
     );
     assert!(

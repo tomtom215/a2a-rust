@@ -195,6 +195,16 @@ impl PostgresTaskStore {
         })
     }
 
+    /// Returns the underlying PostgreSQL connection pool.
+    ///
+    /// Suitable for sharing with stores written for [`Self::pool_options`]
+    /// retry semantics such as [`PostgresHaltStore`](super::PostgresHaltStore)
+    /// and [`PostgresLeaseStore`](super::PostgresLeaseStore).
+    #[must_use]
+    pub const fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// The options [`new`](Self::new) opens its pool with, to build a pool
     /// for [`from_pool`](Self::from_pool) that behaves the same: sqlx pings a
     /// connection before handing it out only when it has been idle a second

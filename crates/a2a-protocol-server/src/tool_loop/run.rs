@@ -170,9 +170,11 @@ impl ToolLoop {
         self.run_within(user_text, cancel, None).await
     }
 
-    /// [`run`](Self::run), held to `budget` when there is one: no turn
-    /// starts once its deadline has passed, and each reply's reported token
-    /// usage (input plus output) is charged to its [`TOKENS_METER`](a2a_protocol_extensions::budget::TOKENS_METER), the run
+    /// [`run`](Self::run), held to `budget` when there is one: no turn or tool
+    /// call starts once its deadline has passed, active model turns and tool
+    /// calls are cancelled if the deadline expires mid-flight, and each
+    /// reply's reported token usage (input plus output) is charged to its
+    /// [`TOKENS_METER`](a2a_protocol_extensions::budget::TOKENS_METER), the run
     /// ending once that is spent. A provider that reports no usage charges
     /// nothing.
     ///
@@ -294,7 +296,7 @@ impl ToolLoop {
                 run,
                 calls,
                 step,
-                (cancel, scope, origin),
+                (cancel, scope, origin, budget),
                 &side,
                 &mut progress,
                 &mut journal,
@@ -343,7 +345,12 @@ impl ToolLoop {
         run: &AgentRun,
         calls: Vec<ToolCall>,
         step: (usize, bool),
-        (cancel, scope, origin): (&CancellationToken, &str, Origin<'_>),
+        (cancel, scope, origin, budget): (
+            &CancellationToken,
+            &str,
+            Origin<'_>,
+            Option<&BudgetHandle>,
+        ),
         side: &Side<'_>,
         progress: &mut Progress,
         journal: &mut RunJournal<'_>,
@@ -352,6 +359,7 @@ impl ToolLoop {
             if cancel.is_cancelled() {
                 return Err(LoopError::Cancelled);
             }
+            super::run_support::out_of_time(budget)?;
             // Written before the call runs: a call the journal cannot record is
             // not run.
             if journal.enabled() {
@@ -359,7 +367,15 @@ impl ToolLoop {
                 journal.save(step, progress).await?;
             }
             match self
-                .call(run, &call, cancel, scope, &mut progress.done, origin)
+                .call(
+                    run,
+                    &call,
+                    cancel,
+                    budget,
+                    scope,
+                    &mut progress.done,
+                    origin,
+                )
                 .await
             {
                 Ok((content, status)) => {
@@ -389,12 +405,14 @@ impl ToolLoop {
         Ok(())
     }
 
-    /// One model turn, in its span, abandoned if `cancel` fires.
+    /// One model turn, in its span, abandoned if `cancel` fires or `budget`
+    /// expires.
     async fn turn(
         &self,
         request: ChatRequest<'_>,
         cancel: &CancellationToken,
         sink: Option<&super::model::TextSink>,
+        budget: Option<&BudgetHandle>,
     ) -> Result<super::model::ModelTurn, LoopError> {
         let span = GenAiSpan::chat(
             self.model.provider_name(),
@@ -402,14 +420,16 @@ impl ToolLoop {
             self.model.server(),
             &self.meter,
         );
-        let result = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(LoopError::Cancelled),
-            result = span.instrument(sink.map_or_else(
+        let result = super::run_support::within_budget(
+            cancel,
+            budget,
+            &span,
+            sink.map_or_else(
                 || self.model.complete(request),
                 |sink| self.model.complete_streaming(request, sink),
-            )) => result,
-        };
+            ),
+        )
+        .await?;
         match result {
             Ok(reply) => {
                 let usage = reply.usage.unwrap_or_default();

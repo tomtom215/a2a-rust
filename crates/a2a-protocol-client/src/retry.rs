@@ -549,7 +549,23 @@ impl Transport for RetryTransport {
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
-        Box::pin(self.run_borrowed_unary(method, params, extra_headers, query))
+        Box::pin(async move {
+            warn_if_unhonoured_idempotency_key(
+                method,
+                params,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
+                    .inner
+                    .send_borrowed_request_with_query(method, params, extra_headers, query)
+                    .await;
+            }
+            self.run_borrowed_unary(method, params, extra_headers, query)
+                .await
+        })
     }
 
     fn send_borrowed_streaming_request_with_query<'a>(
@@ -559,7 +575,28 @@ impl Transport for RetryTransport {
         extra_headers: &'a HashMap<String, String>,
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
-        Box::pin(self.run_borrowed_streaming(method, params, extra_headers, query))
+        Box::pin(async move {
+            warn_if_unhonoured_idempotency_key(
+                method,
+                params,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
+                    .inner
+                    .send_borrowed_streaming_request_with_query(
+                        method,
+                        params,
+                        extra_headers,
+                        query,
+                    )
+                    .await;
+            }
+            self.run_borrowed_streaming(method, params, extra_headers, query)
+                .await
+        })
     }
 
     // The retry loops live here, so the query reaches the wrapped transport
@@ -1265,6 +1302,119 @@ mod tests {
             apply_jitter(Duration::from_secs(3), -0.5),
             Duration::from_secs(3),
             "negative factor must short-circuit to backoff"
+        );
+    }
+
+    #[tokio::test]
+    async fn borrowed_send_paths_warn_on_unhonoured_idempotency_key() {
+        use std::sync::atomic::Ordering;
+
+        struct OkBorrowedTransport;
+        impl Transport for OkBorrowedTransport {
+            fn send_request<'a>(
+                &'a self,
+                _method: &'a str,
+                _params: serde_json::Value,
+                _extra_headers: &'a HashMap<String, String>,
+            ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>>
+            {
+                Box::pin(async { Ok(serde_json::json!({})) })
+            }
+            fn send_streaming_request<'a>(
+                &'a self,
+                _method: &'a str,
+                _params: serde_json::Value,
+                _extra_headers: &'a HashMap<String, String>,
+            ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+                Box::pin(async {
+                    Err(ClientError::Transport(
+                        "streaming stub not expected to succeed".into(),
+                    ))
+                })
+            }
+            fn supports_borrowed_params(&self) -> bool {
+                true
+            }
+            fn send_borrowed_request_with_query<'a>(
+                &'a self,
+                _method: &'a str,
+                _params: &'a serde_json::Value,
+                _extra_headers: &'a HashMap<String, String>,
+                _query: &'a [(String, String)],
+            ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>>
+            {
+                Box::pin(async { Ok(serde_json::json!({})) })
+            }
+            fn send_borrowed_streaming_request_with_query<'a>(
+                &'a self,
+                _method: &'a str,
+                _params: &'a serde_json::Value,
+                _extra_headers: &'a HashMap<String, String>,
+                _query: &'a [(String, String)],
+            ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+                Box::pin(async {
+                    Err(ClientError::Transport(
+                        "streaming stub not expected to succeed".into(),
+                    ))
+                })
+            }
+        }
+
+        let keyed_params = keyed_send_params(GOOD_KEY);
+        let headers = HashMap::new();
+
+        // 1. Unary borrowed send with peer_honours_idempotency = false must trigger the latch.
+        let unary = RetryTransport::new(Box::new(OkBorrowedTransport), RetryPolicy::default());
+        assert!(!unary.warned_unhonoured_key.load(Ordering::Relaxed));
+        unary
+            .send_borrowed_request_with_query("SendMessage", &keyed_params, &headers, &[])
+            .await
+            .unwrap();
+        assert!(
+            unary.warned_unhonoured_key.load(Ordering::Relaxed),
+            "send_borrowed_request_with_query must invoke warn_if_unhonoured_idempotency_key"
+        );
+
+        // 2. Streaming borrowed send with peer_honours_idempotency = false must trigger the latch.
+        let streaming = RetryTransport::new(Box::new(OkBorrowedTransport), RetryPolicy::default());
+        assert!(!streaming.warned_unhonoured_key.load(Ordering::Relaxed));
+        let _ = streaming
+            .send_borrowed_streaming_request_with_query(
+                "SendStreamingMessage",
+                &keyed_params,
+                &headers,
+                &[],
+            )
+            .await;
+        assert!(
+            streaming.warned_unhonoured_key.load(Ordering::Relaxed),
+            "send_borrowed_streaming_request_with_query must invoke warn_if_unhonoured_idempotency_key"
+        );
+
+        // 3. max_retries == 0 on borrowed send still triggers the warning latch.
+        let zero_retries = RetryTransport::new(
+            Box::new(OkBorrowedTransport),
+            RetryPolicy::default().with_max_retries(0),
+        );
+        zero_retries
+            .send_borrowed_request_with_query("SendMessage", &keyed_params, &headers, &[])
+            .await
+            .unwrap();
+        assert!(
+            zero_retries.warned_unhonoured_key.load(Ordering::Relaxed),
+            "borrowed send with max_retries == 0 must still warn on unhonoured key"
+        );
+
+        // 4. When peer_honours_idempotency = true, the latch must stay false.
+        let honoured = RetryTransport::new(Box::new(OkBorrowedTransport), RetryPolicy::default())
+            .with_peer_honouring_idempotency(true);
+        honoured
+            .send_borrowed_request_with_query("SendMessage", &keyed_params, &headers, &[])
+            .await
+            .unwrap();
+        assert!(
+            !honoured.warned_unhonoured_key.load(Ordering::Relaxed),
+            "must not warn when peer honours idempotency"
         );
     }
 

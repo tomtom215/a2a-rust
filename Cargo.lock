@@ -246,6 +246,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "libc",
  "libsqlite3-sys",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -325,6 +326,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

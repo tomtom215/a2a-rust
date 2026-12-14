@@ -181,4 +181,52 @@ mod links {
             Err(Refusal::ChangedWhileOpening)
         );
     }
+
+    #[test]
+    fn open_regular_handle_refuses_symlinks_with_eloop() {
+        let scratch = Scratch::new("nofollow");
+        let root = skill_dir(&scratch);
+        let target = root.join("references/guide.md");
+        let link = root.join("references/swapped_link.md");
+        symlink(&target, &link);
+        let err = open_regular_handle(&link)
+            .expect_err("O_NOFOLLOW must reject a symlink instead of following it");
+        assert_eq!(
+            err.raw_os_error(),
+            Some(libc::ELOOP),
+            "expected ELOOP when opening symlink with O_NOFOLLOW, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn open_regular_handle_never_blocks_on_fifo() {
+        let scratch = Scratch::new("fifo");
+        let root = skill_dir(&scratch);
+        let fifo = root.join("references/pipe.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success(), "mkfifo failed: {status}");
+
+        // open_within on a FIFO must refuse immediately as NotAFile.
+        assert_eq!(read(&root, "references/pipe.fifo"), Err(Refusal::NotAFile));
+
+        // Direct open (simulating a TOCTOU swap from regular file to FIFO) must
+        // return immediately without blocking for a writer.
+        let fifo_clone = fifo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = open_regular_handle(&fifo_clone);
+            let _ = tx.send(res);
+        });
+        let opened = rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .expect("O_NONBLOCK must prevent open from blocking on a writerless FIFO")
+            .expect("O_NONBLOCK opens a reader end on a FIFO immediately");
+        assert_eq!(
+            verify(&opened, &fifo, &root.join("references")),
+            Err(Refusal::ChangedWhileOpening)
+        );
+    }
 }
