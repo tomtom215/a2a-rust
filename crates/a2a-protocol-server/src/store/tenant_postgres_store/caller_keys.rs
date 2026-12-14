@@ -11,9 +11,16 @@ use a2a_protocol_types::task::Task;
 
 use super::{TenantAwarePostgresTaskStore, to_a2a_error};
 use crate::store::caller_keys::{
-    CallerErasure, CallerKeyMigration, ExportedTask, is_callers_partition, moved_partition,
-    partition_tenant,
+    CallerErasure, CallerKeyMigration, ExportedTask, moved_partition, partition_tenant,
 };
+
+const EXPORT_PAGE_SIZE: i64 = 500;
+
+/// Expression index locating one caller's partitions in `a2a_caller_partitions`
+/// without scanning every other caller in the deployment.
+pub(super) const PG_CATALOG_CALLER_INDEX_SQL: &str = r"CREATE INDEX IF NOT EXISTS idx_a2a_caller_partitions_caller
+    ON a2a_caller_partitions ((substr(partition, strpos(partition, E'\x1f') + 1)), partition)
+    WHERE strpos(partition, E'\x1f') > 0";
 
 /// Creates and once-backfills the indexed `a2a_caller_partitions` catalog table
 /// plus `BEFORE INSERT` triggers across all four tenant tables so caller
@@ -197,16 +204,21 @@ impl TenantAwarePostgresTaskStore {
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> Result<CallerErasure, sqlx::Error> {
+        if caller.is_empty() {
+            return Ok(CallerErasure::default());
+        }
         let mut tx = crate::store::pg_retry::retry(&*self.metrics, || self.pool.begin()).await?;
-        let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
-                .fetch_all(&mut *tx)
-                .await?;
+        let partitions: Vec<(String,)> = sqlx::query_as(
+            r"SELECT partition FROM a2a_caller_partitions
+               WHERE strpos(partition, E'\x1f') > 0
+                 AND substr(partition, strpos(partition, E'\x1f') + 1) = $1
+               ORDER BY partition ASC",
+        )
+        .bind(caller)
+        .fetch_all(&mut *tx)
+        .await?;
         let mut done = CallerErasure::default();
         for (partition,) in partitions {
-            if !is_callers_partition(&partition, caller) {
-                continue;
-            }
             // Serialize with concurrent `BEFORE INSERT` catalog triggers under
             // READ COMMITTED so no in-flight insert commits after the catalog
             // entry is pruned.
@@ -245,7 +257,8 @@ impl TenantAwarePostgresTaskStore {
     }
 
     /// Exports every task stored in `caller`'s isolated partitions across all
-    /// tenants with hydrated message history (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// tenants with hydrated message history (GDPR Art. 15 / 20), paginated
+    /// over each partition's primary key.
     ///
     /// # Errors
     ///
@@ -255,8 +268,14 @@ impl TenantAwarePostgresTaskStore {
             return Ok(Vec::new());
         }
         let partitions: Vec<(String,)> = crate::store::pg_retry::retry(&*self.metrics, || {
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
-                .fetch_all(&self.pool)
+            sqlx::query_as(
+                r"SELECT partition FROM a2a_caller_partitions
+                   WHERE strpos(partition, E'\x1f') > 0
+                     AND substr(partition, strpos(partition, E'\x1f') + 1) = $1
+                   ORDER BY partition ASC",
+            )
+            .bind(caller)
+            .fetch_all(&self.pool)
         })
         .await
         .map_err(|e| to_a2a_error(&e))?;
@@ -265,33 +284,64 @@ impl TenantAwarePostgresTaskStore {
             let Some(tenant) = partition_tenant(&partition, caller) else {
                 continue;
             };
-            let rows: Vec<(serde_json::Value,)> =
-                crate::store::pg_retry::retry(&*self.metrics, || {
-                    sqlx::query_as(
-                        "SELECT data FROM tenant_tasks
-                         WHERE tenant_id = $1 ORDER BY updated_at ASC, id ASC",
-                    )
-                    .bind(&partition)
-                    .fetch_all(&self.pool)
-                })
-                .await
+            let mut after_id: Option<String> = None;
+            loop {
+                let rows: Vec<(String, serde_json::Value)> = match after_id.as_deref() {
+                    None => {
+                        crate::store::pg_retry::retry(&*self.metrics, || {
+                            sqlx::query_as(
+                                "SELECT id, data FROM tenant_tasks
+                                 WHERE tenant_id = $1
+                                 ORDER BY id ASC LIMIT $2",
+                            )
+                            .bind(&partition)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                        })
+                        .await
+                    }
+                    Some(last_id) => {
+                        crate::store::pg_retry::retry(&*self.metrics, || {
+                            sqlx::query_as(
+                                "SELECT id, data FROM tenant_tasks
+                                 WHERE tenant_id = $1 AND id > $2
+                                 ORDER BY id ASC LIMIT $3",
+                            )
+                            .bind(&partition)
+                            .bind(last_id)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                        })
+                        .await
+                    }
+                }
                 .map_err(|e| to_a2a_error(&e))?;
-            let mut page: Vec<(String, Task)> = Vec::with_capacity(rows.len());
-            for (val,) in rows {
-                let task: Task = serde_json::from_value(val)
-                    .map_err(|e| A2aError::internal(format!("export_caller deserialize: {e}")))?;
-                page.push((String::new(), task));
-            }
-            crate::store::task_messages::postgres::hydrate_page(
-                &self.pool,
-                &*self.metrics,
-                Some(&partition),
-                &mut page,
-                None,
-            )
-            .await?;
-            for (_, task) in page {
-                out.push(ExportedTask::new(tenant.to_owned(), task));
+                if rows.is_empty() {
+                    break;
+                }
+                let page_len = rows.len();
+                let mut page: Vec<(String, Task)> = Vec::with_capacity(page_len);
+                for (id, val) in rows {
+                    after_id = Some(id);
+                    let task: Task = serde_json::from_value(val).map_err(|e| {
+                        A2aError::internal(format!("export_caller deserialize: {e}"))
+                    })?;
+                    page.push((String::new(), task));
+                }
+                crate::store::task_messages::postgres::hydrate_page(
+                    &self.pool,
+                    &*self.metrics,
+                    Some(&partition),
+                    &mut page,
+                    None,
+                )
+                .await?;
+                for (_, task) in page {
+                    out.push(ExportedTask::new(tenant.to_owned(), task));
+                }
+                if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                    break;
+                }
             }
         }
         Ok(out)

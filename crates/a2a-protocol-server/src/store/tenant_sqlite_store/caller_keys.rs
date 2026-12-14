@@ -12,9 +12,15 @@ use sqlx::sqlite::SqlitePool;
 
 use super::{TenantAwareSqliteTaskStore, to_a2a_error};
 use crate::store::caller_keys::{
-    CallerErasure, CallerKeyMigration, ExportedTask, is_callers_partition, moved_partition,
-    partition_tenant,
+    CallerErasure, CallerKeyMigration, ExportedTask, moved_partition, partition_tenant,
 };
+
+const EXPORT_PAGE_SIZE: i64 = 500;
+
+const CREATE_CATALOG_CALLER_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_a2a_caller_partitions_caller
+     ON a2a_caller_partitions (substr(partition, instr(partition, char(31)) + 1), partition)
+     WHERE instr(partition, char(31)) > 0";
 
 const CREATE_CATALOG_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_caller_partitions (
     partition TEXT PRIMARY KEY
@@ -125,10 +131,16 @@ impl TenantAwareSqliteTaskStore {
         .fetch_one(pool)
         .await?;
         if ready > 0 {
+            sqlx::query(CREATE_CATALOG_CALLER_INDEX_SQL)
+                .execute(pool)
+                .await?;
             return Ok(());
         }
         let mut tx = crate::sqlite_pool::begin_immediate(pool).await?;
         sqlx::query(CREATE_CATALOG_SQL).execute(&mut *tx).await?;
+        sqlx::query(CREATE_CATALOG_CALLER_INDEX_SQL)
+            .execute(&mut *tx)
+            .await?;
         for trigger in CATALOG_TRIGGERS {
             sqlx::query(trigger).execute(&mut *tx).await?;
         }
@@ -181,17 +193,22 @@ impl TenantAwareSqliteTaskStore {
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> Result<CallerErasure, sqlx::Error> {
+        if caller.is_empty() {
+            return Ok(CallerErasure::default());
+        }
         let mut conn = crate::sqlite_pool::acquire_secure_delete(&self.pool).await?;
         let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn).await?;
-        let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions")
-                .fetch_all(&mut *tx)
-                .await?;
+        let partitions: Vec<(String,)> = sqlx::query_as(
+            "SELECT partition FROM a2a_caller_partitions
+             WHERE instr(partition, char(31)) > 0
+               AND substr(partition, instr(partition, char(31)) + 1) = ?1
+             ORDER BY partition ASC",
+        )
+        .bind(caller)
+        .fetch_all(&mut *tx)
+        .await?;
         let mut done = CallerErasure::default();
         for (partition,) in partitions {
-            if !is_callers_partition(&partition, caller) {
-                continue;
-            }
             // Side tables first: their foreign keys name the task.
             let mut partition_rows = 0u64;
             for table in [
@@ -224,7 +241,8 @@ impl TenantAwareSqliteTaskStore {
     }
 
     /// Exports every task stored in `caller`'s isolated partitions across all
-    /// tenants with hydrated message history (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// tenants with hydrated message history (GDPR Art. 15 / 20), paginated
+    /// over each partition's primary key.
     ///
     /// # Errors
     ///
@@ -233,39 +251,74 @@ impl TenantAwareSqliteTaskStore {
         if caller.is_empty() {
             return Ok(Vec::new());
         }
-        let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT partition FROM a2a_caller_partitions ORDER BY partition ASC")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
+        let partitions: Vec<(String,)> = sqlx::query_as(
+            "SELECT partition FROM a2a_caller_partitions
+             WHERE instr(partition, char(31)) > 0
+               AND substr(partition, instr(partition, char(31)) + 1) = ?1
+             ORDER BY partition ASC",
+        )
+        .bind(caller)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
         let mut out = Vec::new();
         for (partition,) in partitions {
             let Some(tenant) = partition_tenant(&partition, caller) else {
                 continue;
             };
-            let rows: Vec<(String, String)> = sqlx::query_as(
-                "SELECT updated_at, data FROM tenant_tasks
-                 WHERE tenant_id = ?1 ORDER BY updated_at ASC, id ASC",
-            )
-            .bind(&partition)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| to_a2a_error(&e))?;
-            let mut page: Vec<(String, Task)> = Vec::with_capacity(rows.len());
-            for (updated_at, raw) in rows {
-                let task: Task = serde_json::from_str(&raw)
-                    .map_err(|e| A2aError::internal(format!("export_caller deserialize: {e}")))?;
-                page.push((updated_at, task));
-            }
-            crate::store::task_messages::sqlite::hydrate_page(
-                &self.pool,
-                Some(&partition),
-                &mut page,
-                None,
-            )
-            .await?;
-            for (_, task) in page {
-                out.push(ExportedTask::new(tenant.to_owned(), task));
+            let mut after_id: Option<String> = None;
+            loop {
+                let rows: Vec<(String, String, String)> = match after_id.as_deref() {
+                    None => {
+                        sqlx::query_as(
+                            "SELECT id, updated_at, data FROM tenant_tasks
+                             WHERE tenant_id = ?1
+                             ORDER BY id ASC LIMIT ?2",
+                        )
+                        .bind(&partition)
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                    }
+                    Some(last_id) => {
+                        sqlx::query_as(
+                            "SELECT id, updated_at, data FROM tenant_tasks
+                             WHERE tenant_id = ?1 AND id > ?2
+                             ORDER BY id ASC LIMIT ?3",
+                        )
+                        .bind(&partition)
+                        .bind(last_id)
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                    }
+                }
+                .map_err(|e| to_a2a_error(&e))?;
+                if rows.is_empty() {
+                    break;
+                }
+                let page_len = rows.len();
+                let mut page: Vec<(String, Task)> = Vec::with_capacity(page_len);
+                for (id, updated_at, raw) in rows {
+                    after_id = Some(id);
+                    let task: Task = serde_json::from_str(&raw).map_err(|e| {
+                        A2aError::internal(format!("export_caller deserialize: {e}"))
+                    })?;
+                    page.push((updated_at, task));
+                }
+                crate::store::task_messages::sqlite::hydrate_page(
+                    &self.pool,
+                    Some(&partition),
+                    &mut page,
+                    None,
+                )
+                .await?;
+                for (_, task) in page {
+                    out.push(ExportedTask::new(tenant.to_owned(), task));
+                }
+                if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                    break;
+                }
             }
         }
         Ok(out)

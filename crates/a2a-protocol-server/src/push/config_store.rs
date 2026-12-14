@@ -126,26 +126,40 @@ pub trait PushConfigStore: Send + Sync + 'static {
     }
 
     /// Removes every caller-isolated push config belonging to `caller` across
-    /// all tenants (GDPR Art. 17; `AUD-P0-06`).
+    /// all tenants (GDPR Art. 17).
+    ///
+    /// Stores that do not isolate callers fail closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
     ///
     /// # Errors
     ///
-    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the operation fails.
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller partition erasure, or an
+    /// underlying storage error.
     fn erase_caller_partitions<'a>(
         &'a self,
         _caller: &'a str,
     ) -> Pin<
         Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
     > {
-        Box::pin(async { Ok(crate::store::caller_keys::CallerErasure::default()) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this push config store does not support caller partition erasure",
+            ))
+        })
     }
 
     /// Exports all push configs stored in `caller`'s isolated partitions across
-    /// every tenant (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// every tenant (GDPR Art. 15 / 20).
+    ///
+    /// Stores that do not isolate callers fail closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
     ///
     /// # Errors
     ///
-    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) if the operation fails.
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller data export, or an underlying
+    /// storage error.
     fn export_caller<'a>(
         &'a self,
         _caller: &'a str,
@@ -156,7 +170,11 @@ pub trait PushConfigStore: Send + Sync + 'static {
                 + 'a,
         >,
     > {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this push config store does not support caller data export",
+            ))
+        })
     }
 }
 

@@ -148,3 +148,20 @@ fn context(key: &str, revision: u64) -> Vec<u8> {
         .to_string()
         .into_bytes()
 }
+
+/// Decodes (and opens with `cipher` when sealed) a stored step-journal body for
+/// GDPR data-subject export.
+pub async fn decode_checkpoint_body(
+    key: &str,
+    revision: u64,
+    body: &str,
+    #[cfg(feature = "encryption")] cipher: Option<&Arc<dyn crate::store::encrypted::ContentCipher>>,
+) -> Result<RunCheckpoint, JournalError> {
+    let handle = JournalHandle {
+        store: None,
+        #[cfg(feature = "encryption")]
+        cipher: cipher.cloned(),
+        max_body: super::limits::DEFAULT_CHECKPOINT_LIMIT,
+    };
+    handle.decode(key, revision, body).await
+}

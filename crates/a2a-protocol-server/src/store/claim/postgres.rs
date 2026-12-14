@@ -53,6 +53,11 @@ pub const CREATE_TABLE_SQL: &str = create_table!();
 /// Renewal reads by owner.
 pub const CREATE_OWNER_INDEX_SQL: &str = create_owner_index!();
 
+/// Expression index locating one caller's turn claims without scanning unrelated callers.
+pub const CREATE_CALLER_INDEX_SQL: &str = r"CREATE INDEX IF NOT EXISTS idx_a2a_task_claims_caller
+    ON a2a_task_claims ((substr(scope, strpos(scope, E'\x1f') + 1)), scope, task_id)
+    WHERE strpos(scope, E'\x1f') > 0";
+
 /// Both, for pg migration 8.
 pub const MIGRATION_SQL: &str = concat!(create_table!(), ";", create_owner_index!());
 
@@ -129,6 +134,7 @@ impl PostgresTurnClaims {
             &[
                 CREATE_TABLE_SQL,
                 CREATE_OWNER_INDEX_SQL,
+                CREATE_CALLER_INDEX_SQL,
                 CREATE_HEARTBEATS_TABLE_SQL,
                 ADD_HEARTBEAT_MANAGED_SQL,
                 CREATE_EXPIRES_INDEX_SQL,
@@ -467,6 +473,23 @@ impl TurnClaimStore for PostgresTurnClaims {
     }
 
     fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
-        Box::pin(steering::erase_caller(&self.pool, &*self.metrics, caller))
+        Box::pin(steering::erase_caller(
+            &self.pool,
+            &*self.metrics,
+            &self.steering_ready,
+            caller,
+        ))
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerTurnClaimExport> {
+        Box::pin(steering::export_caller(
+            &self.pool,
+            &*self.metrics,
+            &self.steering_ready,
+            caller,
+        ))
     }
 }

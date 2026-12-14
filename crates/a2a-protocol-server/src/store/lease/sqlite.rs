@@ -28,11 +28,12 @@ mod group;
 mod sql;
 
 use sql::{
-    CLAIMS_HERE_SQL, CREATE_GENERATION_SQL, CREATE_GROUP_INDEX_SQL,
-    CREATE_GROUPS_DEADLINE_INDEX_SQL, CREATE_GROUPS_TABLE_SQL, CREATE_INDEX_SQL, CREATE_TABLE_SQL,
-    DEADLINE_SQL, DEADLINES_SQL, EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL,
-    LAPSED_AFTER_SQL, LAPSED_HEAD_SQL, LAPSED_SQL, NEXT_GENERATION_SQL, RELEASE_FENCED_SQL,
-    RELEASE_LAPSED_SQL, RENEW_SQL, SEED_GENERATION_SQL, SWEEP_SQL,
+    CLAIMS_HERE_SQL, CREATE_GENERATION_SQL, CREATE_GROUP_INDEX_SQL, CREATE_GROUPS_CALLER_INDEX_SQL,
+    CREATE_GROUPS_DEADLINE_INDEX_SQL, CREATE_GROUPS_TABLE_SQL, CREATE_INDEX_SQL,
+    CREATE_LEASES_CALLER_INDEX_SQL, CREATE_TABLE_SQL, DEADLINE_SQL, DEADLINES_SQL,
+    EXPIRE_GRANT_SQL, EXPIRE_SQL, GRANT_CLAIMED_SQL, GRANT_SQL, LAPSED_AFTER_SQL, LAPSED_HEAD_SQL,
+    LAPSED_SQL, NEXT_GENERATION_SQL, RELEASE_FENCED_SQL, RELEASE_LAPSED_SQL, RENEW_SQL,
+    SEED_GENERATION_SQL, SWEEP_SQL,
 };
 
 /// Leases in a SQLite table, `a2a_leases`, created if absent.
@@ -80,6 +81,8 @@ impl SqliteLeaseStore {
             CREATE_INDEX_SQL,
             CREATE_GROUP_INDEX_SQL,
             CREATE_GROUPS_DEADLINE_INDEX_SQL,
+            CREATE_LEASES_CALLER_INDEX_SQL,
+            CREATE_GROUPS_CALLER_INDEX_SQL,
             CREATE_GENERATION_SQL,
             SEED_GENERATION_SQL,
         ] {
@@ -487,5 +490,12 @@ impl LeaseStore for SqliteLeaseStore {
 
     fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
         Box::pin(self.erase_caller_impl(caller))
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerLeaseExport> {
+        Box::pin(self.export_caller_impl(caller))
     }
 }

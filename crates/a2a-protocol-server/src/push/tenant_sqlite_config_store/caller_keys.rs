@@ -10,9 +10,10 @@ use a2a_protocol_types::error::A2aResult;
 
 use super::{Sealing, TenantAwareSqlitePushConfigStore, to_a2a_error};
 use crate::store::caller_keys::{
-    CallerErasure, CallerKeyMigration, ExportedPushConfig, is_callers_partition, moved_partition,
-    partition_tenant,
+    CallerErasure, CallerKeyMigration, ExportedPushConfig, moved_partition, partition_tenant,
 };
+
+const EXPORT_PAGE_SIZE: i64 = 500;
 
 impl TenantAwareSqlitePushConfigStore {
     /// Moves each caller partition `map` renames to its new key, in one
@@ -93,37 +94,36 @@ impl TenantAwareSqlitePushConfigStore {
     ///
     /// A database error; nothing is removed then.
     pub async fn erase_caller(&self, caller: &str) -> A2aResult<CallerErasure> {
+        if caller.is_empty() {
+            return Ok(CallerErasure::default());
+        }
         let mut conn = crate::sqlite_pool::acquire_secure_delete(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?;
         let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
             .await
             .map_err(|e| to_a2a_error(&e))?;
-        let partitions: Vec<(String,)> =
-            sqlx::query_as("SELECT DISTINCT tenant_id FROM tenant_push_configs")
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?;
-        let mut done = CallerErasure::default();
-        for (partition,) in partitions {
-            if !is_callers_partition(&partition, caller) {
-                continue;
-            }
-            done.rows += sqlx::query("DELETE FROM tenant_push_configs WHERE tenant_id = ?1")
-                .bind(&partition)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| to_a2a_error(&e))?
-                .rows_affected();
-            done.partitions += 1;
-        }
+        let deleted_tenants: Vec<(String,)> = sqlx::query_as(
+            "DELETE FROM tenant_push_configs
+             WHERE instr(tenant_id, char(31)) > 0
+               AND substr(tenant_id, instr(tenant_id, char(31)) + 1) = ?1
+             RETURNING tenant_id",
+        )
+        .bind(caller)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| to_a2a_error(&e))?;
         tx.commit().await.map_err(|e| to_a2a_error(&e))?;
         crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
-        Ok(done)
+        let rows = u64::try_from(deleted_tenants.len()).unwrap_or(u64::MAX);
+        let distinct: std::collections::HashSet<&str> =
+            deleted_tenants.iter().map(|(t,)| t.as_str()).collect();
+        let partitions = u64::try_from(distinct.len()).unwrap_or(u64::MAX);
+        Ok(CallerErasure { partitions, rows })
     }
 
     /// Exports every push config stored in `caller`'s isolated partitions
-    /// across all tenants (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// across all tenants (GDPR Art. 15 / 20), paginated via the caller index.
     ///
     /// # Errors
     ///
@@ -132,31 +132,59 @@ impl TenantAwareSqlitePushConfigStore {
         if caller.is_empty() {
             return Ok(Vec::new());
         }
-        let partitions: Vec<(String,)> = sqlx::query_as(
-            "SELECT DISTINCT tenant_id FROM tenant_push_configs ORDER BY tenant_id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| to_a2a_error(&e))?;
         let mut out = Vec::new();
-        for (partition,) in partitions {
-            let Some(tenant) = partition_tenant(&partition, caller) else {
-                continue;
-            };
-            let rows: Vec<(String, String, String)> = sqlx::query_as(
-                "SELECT task_id, id, data FROM tenant_push_configs
-                 WHERE tenant_id = ?1 ORDER BY task_id ASC, id ASC",
-            )
-            .bind(&partition)
-            .fetch_all(&self.pool)
-            .await
+        let mut cursor: Option<(String, String, String)> = None;
+        loop {
+            let rows: Vec<(String, String, String, String)> = match &cursor {
+                None => {
+                    sqlx::query_as(
+                        "SELECT tenant_id, task_id, id, data FROM tenant_push_configs
+                         WHERE instr(tenant_id, char(31)) > 0
+                           AND substr(tenant_id, instr(tenant_id, char(31)) + 1) = ?1
+                         ORDER BY tenant_id ASC, task_id ASC, id ASC
+                         LIMIT ?2",
+                    )
+                    .bind(caller)
+                    .bind(EXPORT_PAGE_SIZE)
+                    .fetch_all(&self.pool)
+                    .await
+                }
+                Some((after_tenant, after_task, after_id)) => {
+                    sqlx::query_as(
+                        "SELECT tenant_id, task_id, id, data FROM tenant_push_configs
+                         WHERE instr(tenant_id, char(31)) > 0
+                           AND substr(tenant_id, instr(tenant_id, char(31)) + 1) = ?1
+                           AND (tenant_id, task_id, id) > (?2, ?3, ?4)
+                         ORDER BY tenant_id ASC, task_id ASC, id ASC
+                         LIMIT ?5",
+                    )
+                    .bind(caller)
+                    .bind(after_tenant.as_str())
+                    .bind(after_task.as_str())
+                    .bind(after_id.as_str())
+                    .bind(EXPORT_PAGE_SIZE)
+                    .fetch_all(&self.pool)
+                    .await
+                }
+            }
             .map_err(|e| to_a2a_error(&e))?;
-            for (task_id, id, data) in rows {
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for (partition, task_id, id, data) in rows {
+                let tenant = partition_tenant(&partition, caller)
+                    .unwrap_or(&partition)
+                    .to_owned();
                 let config = self
                     .sealing
                     .decode_text(&data, &Sealing::context(&partition, &task_id, &id))
                     .await?;
-                out.push(ExportedPushConfig::new(tenant.to_owned(), config));
+                cursor = Some((partition, task_id, id));
+                out.push(ExportedPushConfig::new(tenant, config));
+            }
+            if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                break;
             }
         }
         Ok(out)

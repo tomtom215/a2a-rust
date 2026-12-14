@@ -206,6 +206,7 @@ impl TenantAwarePostgresTaskStore {
                 // plus O(R) replica heartbeats and indexed `hand_off_until` (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,
                 crate::store::claim::postgres::CREATE_OWNER_INDEX_SQL,
+                crate::store::claim::postgres::CREATE_CALLER_INDEX_SQL,
                 crate::store::claim::postgres::CREATE_HEARTBEATS_TABLE_SQL,
                 crate::store::claim::postgres::ADD_HEARTBEAT_MANAGED_SQL,
                 crate::store::claim::postgres::CREATE_EXPIRES_INDEX_SQL,
@@ -219,8 +220,9 @@ impl TenantAwarePostgresTaskStore {
                 crate::store::claim::upgrade::CLAIM_FUNCTION_SQL,
                 crate::store::claim::upgrade::INSTALL_ON_TENANT_TASKS_SQL,
                 crate::store::claim::upgrade::INSTALL_ON_TENANT_TASK_EVENTS_SQL,
-                // Indexed caller-partition catalog + triggers (`AUD-P0-06`).
+                // Indexed caller-partition catalog + triggers.
                 caller_keys::PG_CATALOG_SCHEMA_SQL,
+                caller_keys::PG_CATALOG_CALLER_INDEX_SQL,
             ],
         )
         .await?;

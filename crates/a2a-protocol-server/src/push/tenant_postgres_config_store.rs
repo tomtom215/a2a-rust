@@ -116,13 +116,18 @@ impl TenantAwarePostgresPushConfigStore {
         // empty database do not race. See `store::pg_schema`.
         crate::store::pg_schema::apply(
             &pool,
-            &["CREATE TABLE IF NOT EXISTS tenant_push_configs (
-                tenant_id TEXT NOT NULL DEFAULT '',
-                task_id   TEXT NOT NULL,
-                id        TEXT NOT NULL,
-                data      JSONB NOT NULL,
-                PRIMARY KEY (tenant_id, task_id, id)
-            )"],
+            &[
+                "CREATE TABLE IF NOT EXISTS tenant_push_configs (
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    task_id   TEXT NOT NULL,
+                    id        TEXT NOT NULL,
+                    data      JSONB NOT NULL,
+                    PRIMARY KEY (tenant_id, task_id, id)
+                )",
+                r"CREATE INDEX IF NOT EXISTS idx_tenant_push_configs_caller
+                    ON tenant_push_configs ((substr(tenant_id, strpos(tenant_id, E'\x1f') + 1)), tenant_id, task_id, id)
+                    WHERE strpos(tenant_id, E'\x1f') > 0",
+            ],
         )
         .await?;
 

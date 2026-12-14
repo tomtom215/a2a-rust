@@ -13,11 +13,15 @@ use sqlx::Row as _;
 use sqlx::sqlite::{SqlitePool, SqliteRow};
 
 use super::sqlite_sql::{
-    BEGIN_SQL, CLAIM_CANDIDATES_SQL, CLAIM_ONE_SQL, CREATE_TABLE_SQL, INDEX_DDL, MIGRATE_COLUMNS,
-    OPEN_PAGE_SQL, OPEN_SQL, PROGRESS_FENCED_SQL, PROGRESS_SQL, PURGE_SQL, RELEASE_CLAIM_SQL,
-    RENEW_CLAIM_SQL, SETTLE_FENCED_SQL, SETTLE_SQL,
+    BEGIN_SQL, CLAIM_CANDIDATES_SQL, CLAIM_ONE_SQL, CREATE_TABLE_SQL,
+    ERASE_CALLER_OWNER_PARTITION_SQL, ERASE_CALLER_OWNER_SQL, ERASE_CALLER_TENANT_PARTITION_SQL,
+    EXPORT_CALLER_AFTER_SQL, EXPORT_CALLER_HEAD_SQL, INDEX_DDL, MIGRATE_COLUMNS, OPEN_PAGE_SQL,
+    OPEN_SQL, PROGRESS_FENCED_SQL, PROGRESS_SQL, PURGE_SQL, RELEASE_CLAIM_SQL, RENEW_CLAIM_SQL,
+    SETTLE_FENCED_SQL, SETTLE_SQL,
 };
 use super::{Fut, epoch_to_i64, record_from_row, split_tenant_filter};
+
+const EXPORT_PAGE_SIZE: i64 = 500;
 
 /// Delegation records in a SQLite table, `a2a_delegations`, created or
 /// migrated if absent.
@@ -354,45 +358,24 @@ impl DelegationJournal for SqliteDelegationJournal {
             let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
                 .await
                 .map_err(|e| failed("erase_caller", &e))?;
-            let mut removed = sqlx::query("DELETE FROM a2a_delegations WHERE owner = ?1")
+            let mut removed = sqlx::query(ERASE_CALLER_OWNER_SQL)
                 .bind(caller)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| failed("erase_caller", &e))?
                 .rows_affected();
-            let owners: Vec<(String,)> = sqlx::query_as(
-                "SELECT DISTINCT owner FROM a2a_delegations WHERE instr(owner, char(31)) > 0",
-            )
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|e| failed("erase_caller", &e))?;
-            for (owner,) in owners {
-                if crate::store::caller_keys::is_callers_partition(&owner, caller) {
-                    removed += sqlx::query("DELETE FROM a2a_delegations WHERE owner = ?1")
-                        .bind(&owner)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| failed("erase_caller", &e))?
-                        .rows_affected();
-                }
-            }
-            let tenants: Vec<(String,)> = sqlx::query_as(
-                "SELECT DISTINCT tenant FROM a2a_delegations
-                 WHERE tenant IS NOT NULL AND instr(tenant, char(31)) > 0",
-            )
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|e| failed("erase_caller", &e))?;
-            for (tenant,) in tenants {
-                if crate::store::caller_keys::is_callers_partition(&tenant, caller) {
-                    removed += sqlx::query("DELETE FROM a2a_delegations WHERE tenant = ?1")
-                        .bind(&tenant)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| failed("erase_caller", &e))?
-                        .rows_affected();
-                }
-            }
+            removed += sqlx::query(ERASE_CALLER_OWNER_PARTITION_SQL)
+                .bind(caller)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?
+                .rows_affected();
+            removed += sqlx::query(ERASE_CALLER_TENANT_PARTITION_SQL)
+                .bind(caller)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| failed("erase_caller", &e))?
+                .rows_affected();
             tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
             crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
             Ok(removed)
@@ -404,28 +387,42 @@ impl DelegationJournal for SqliteDelegationJournal {
             if caller.is_empty() {
                 return Ok(Vec::new());
             }
-            let rows = sqlx::query(
-                "SELECT id, owner, agent, tenant, idempotency_key, task_id,
-                        last_event_id, outcome, started_at_ms, updated_at_ms,
-                        group_id, holder_id, lease_until_ms, fence_epoch,
-                        params_blob, budget_blob
-                 FROM a2a_delegations
-                 WHERE owner = ?1
-                    OR instr(owner, char(31)) > 0
-                    OR (tenant IS NOT NULL AND instr(tenant, char(31)) > 0)
-                 ORDER BY started_at_ms ASC, id ASC",
-            )
-            .bind(caller)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| failed("export_caller", &e))?;
-            let decoded = decode_rows("export_caller", &rows)?;
-            Ok(decoded
-                .into_iter()
-                .filter(|r| {
-                    a2a_protocol_extensions::delegation_journal::record_belongs_to_caller(r, caller)
-                })
-                .collect())
+            let mut out = Vec::new();
+            let mut cursor: Option<(i64, String)> = None;
+            loop {
+                let rows = match &cursor {
+                    None => {
+                        sqlx::query(EXPORT_CALLER_HEAD_SQL)
+                            .bind(caller)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                            .await
+                    }
+                    Some((after_ms, after_id)) => {
+                        sqlx::query(EXPORT_CALLER_AFTER_SQL)
+                            .bind(caller)
+                            .bind(*after_ms)
+                            .bind(after_id.as_str())
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                            .await
+                    }
+                }
+                .map_err(|e| failed("export_caller", &e))?;
+                if rows.is_empty() {
+                    break;
+                }
+                let page_len = rows.len();
+                let decoded = decode_rows("export_caller", &rows)?;
+                if let Some(last) = decoded.last() {
+                    cursor = Some((last.started_at_ms, last.id.clone()));
+                }
+                out.extend(decoded);
+                if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                    break;
+                }
+            }
+            Ok(out)
         })
     }
 }

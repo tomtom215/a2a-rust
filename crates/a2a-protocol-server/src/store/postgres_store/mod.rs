@@ -275,6 +275,7 @@ impl PostgresTaskStore {
                 // the other half of pg migration 8 and 13 (`F-011`).
                 crate::store::claim::postgres::CREATE_TABLE_SQL,
                 crate::store::claim::postgres::CREATE_OWNER_INDEX_SQL,
+                crate::store::claim::postgres::CREATE_CALLER_INDEX_SQL,
                 crate::store::claim::postgres::CREATE_HEARTBEATS_TABLE_SQL,
                 crate::store::claim::postgres::ADD_HEARTBEAT_MANAGED_SQL,
                 crate::store::claim::postgres::CREATE_EXPIRES_INDEX_SQL,

@@ -163,6 +163,106 @@ impl ExportedPushConfig {
     }
 }
 
+/// One task lease exported for a GDPR Art. 15 / 20 data-subject access or
+/// portability request, paired with its logical tenant name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ExportedLease {
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// Task identifier holding the lease.
+    pub task_id: String,
+    /// Configured lease TTL in milliseconds.
+    pub ttl_ms: i64,
+    /// Effective deadline in Unix milliseconds (including any parent lease group).
+    pub deadline_ms: i64,
+    /// Monotonic grant generation.
+    pub generation: u64,
+    /// Parent lease group identifier, if granted under a lease group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// Whether the lease is currently lapsed or marked expired.
+    pub lapsed: bool,
+}
+
+/// One hierarchical lease group exported for a GDPR Art. 15 / 20 data-subject
+/// access or portability request, paired with its logical tenant name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ExportedLeaseGroup {
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// Lease group identifier.
+    pub group_id: String,
+    /// Configured group TTL in milliseconds.
+    pub ttl_ms: i64,
+    /// Group deadline in Unix milliseconds.
+    pub deadline_ms: i64,
+}
+
+/// All task leases and lease groups exported for one caller across every
+/// caller-isolated partition.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct CallerLeaseExport {
+    /// Task leases belonging to the caller.
+    #[serde(default)]
+    pub leases: Vec<ExportedLease>,
+    /// Hierarchical lease groups belonging to the caller.
+    #[serde(default)]
+    pub groups: Vec<ExportedLeaseGroup>,
+}
+
+/// One active turn claim exported for a GDPR Art. 15 / 20 data-subject access
+/// or portability request, paired with its logical tenant name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ExportedTurnClaim {
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// Task identifier claimed by the running turn.
+    pub task_id: String,
+    /// Replica identifier holding the claim.
+    pub owner: String,
+    /// Whether cancellation has been requested for this turn.
+    pub cancel_requested: bool,
+}
+
+/// One queued steering message exported for a GDPR Art. 15 / 20 data-subject
+/// access or portability request, paired with its logical tenant name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ExportedSteeringMessage {
+    /// Monotonic sequence number of the steering message.
+    pub seq: i64,
+    /// Logical tenant identifier (`""` for the default un-tenanted partition).
+    pub tenant: String,
+    /// Task identifier when the claim that queued this steering message is still active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Raw steering message payload as stored.
+    pub message: String,
+}
+
+/// All turn claims and queued steering messages exported for one caller across
+/// every caller-isolated partition.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct CallerTurnClaimExport {
+    /// Active turn claims belonging to the caller.
+    #[serde(default)]
+    pub claims: Vec<ExportedTurnClaim>,
+    /// Queued and orphaned steering messages attributed to the caller.
+    #[serde(default)]
+    pub steering_messages: Vec<ExportedSteeringMessage>,
+}
+
 /// Whether `partition` is one of `caller`'s, in any tenant. An empty
 /// `caller` names nobody, so it matches nothing.
 pub(crate) fn is_callers_partition(partition: &str, caller: &str) -> bool {

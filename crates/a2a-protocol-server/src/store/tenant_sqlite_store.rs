@@ -204,6 +204,7 @@ impl TenantAwareSqliteTaskStore {
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
             crate::store::claim::sqlite::CREATE_TABLE_SQL,
             crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL,
+            crate::store::claim::sqlite::CREATE_CALLER_INDEX_SQL,
         ] {
             sqlx::query(ddl).execute(pool).await?;
         }

@@ -42,6 +42,11 @@ pub const CREATE_TABLE_SQL: &str = create_table!();
 /// Renewal reads by owner.
 pub const CREATE_OWNER_INDEX_SQL: &str = create_owner_index!();
 
+/// Expression index locating one caller's turn claims without scanning unrelated callers.
+pub const CREATE_CALLER_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS idx_a2a_task_claims_caller
+    ON a2a_task_claims (substr(scope, instr(scope, char(31)) + 1), scope, task_id)
+    WHERE instr(scope, char(31)) > 0";
+
 /// Both, for migration 9.
 pub const MIGRATION_SQL: &str = concat!(create_table!(), ";\n", create_owner_index!(), ";");
 
@@ -128,7 +133,11 @@ impl SqliteTurnClaims {
     ///
     /// [`A2aError::internal`] if the table cannot be created.
     pub async fn from_pool(pool: SqlitePool) -> A2aResult<Self> {
-        for statement in [CREATE_TABLE_SQL, CREATE_OWNER_INDEX_SQL] {
+        for statement in [
+            CREATE_TABLE_SQL,
+            CREATE_OWNER_INDEX_SQL,
+            CREATE_CALLER_INDEX_SQL,
+        ] {
             sqlx::query(statement)
                 .execute(&pool)
                 .await
@@ -448,6 +457,21 @@ impl TurnClaimStore for SqliteTurnClaims {
     }
 
     fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
-        Box::pin(steering::erase_caller(&self.pool, caller))
+        Box::pin(steering::erase_caller(
+            &self.pool,
+            &self.steering_ready,
+            caller,
+        ))
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerTurnClaimExport> {
+        Box::pin(steering::export_caller(
+            &self.pool,
+            &self.steering_ready,
+            caller,
+        ))
     }
 }

@@ -48,6 +48,16 @@ pub(super) const CREATE_GROUPS_DEADLINE_INDEX_SQL: &str =
     "CREATE INDEX IF NOT EXISTS a2a_lease_groups_deadline
     ON a2a_lease_groups (deadline_ms)";
 
+pub(super) const CREATE_LEASES_CALLER_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS a2a_leases_caller
+    ON a2a_leases (substr(tenant, instr(tenant, char(31)) + 1), tenant, task_id)
+    WHERE instr(tenant, char(31)) > 0";
+
+pub(super) const CREATE_GROUPS_CALLER_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS a2a_lease_groups_caller
+    ON a2a_lease_groups (substr(tenant, instr(tenant, char(31)) + 1), tenant, group_id)
+    WHERE instr(tenant, char(31)) > 0";
+
 pub(super) const GRANT_SQL: &str =
     "INSERT INTO a2a_leases (tenant, task_id, ttl_ms, deadline_ms, generation, group_id)
     VALUES (?1, ?2, ?3, ?4, ?5, NULL)
@@ -193,3 +203,47 @@ pub(super) const LIST_LEASES_SQL: &str = "SELECT l.tenant, l.task_id, l.ttl_ms,
     LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
     WHERE (?1 IS NULL OR l.tenant = ?1)
     ORDER BY l.tenant, l.task_id LIMIT ?2";
+
+pub(super) const ERASE_CALLER_LEASES_SQL: &str = "DELETE FROM a2a_leases
+    WHERE instr(tenant, char(31)) > 0
+      AND substr(tenant, instr(tenant, char(31)) + 1) = ?1";
+
+pub(super) const ERASE_CALLER_GROUPS_SQL: &str = "DELETE FROM a2a_lease_groups
+    WHERE instr(tenant, char(31)) > 0
+      AND substr(tenant, instr(tenant, char(31)) + 1) = ?1";
+
+pub(super) const EXPORT_CALLER_LEASES_HEAD_SQL: &str = "SELECT l.tenant, l.task_id, l.ttl_ms,
+            MAX(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT NULL AND l.expired_deadline_ms = l.deadline_ms)
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE instr(l.tenant, char(31)) > 0
+      AND substr(l.tenant, instr(l.tenant, char(31)) + 1) = ?1
+    ORDER BY l.tenant ASC, l.task_id ASC LIMIT ?2";
+
+pub(super) const EXPORT_CALLER_LEASES_AFTER_SQL: &str = "SELECT l.tenant, l.task_id, l.ttl_ms,
+            MAX(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT NULL AND l.expired_deadline_ms = l.deadline_ms)
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE instr(l.tenant, char(31)) > 0
+      AND substr(l.tenant, instr(l.tenant, char(31)) + 1) = ?1
+      AND (l.tenant, l.task_id) > (?2, ?3)
+    ORDER BY l.tenant ASC, l.task_id ASC LIMIT ?4";
+
+pub(super) const EXPORT_CALLER_GROUPS_HEAD_SQL: &str =
+    "SELECT tenant, group_id, ttl_ms, deadline_ms
+    FROM a2a_lease_groups
+    WHERE instr(tenant, char(31)) > 0
+      AND substr(tenant, instr(tenant, char(31)) + 1) = ?1
+    ORDER BY tenant ASC, group_id ASC LIMIT ?2";
+
+pub(super) const EXPORT_CALLER_GROUPS_AFTER_SQL: &str =
+    "SELECT tenant, group_id, ttl_ms, deadline_ms
+    FROM a2a_lease_groups
+    WHERE instr(tenant, char(31)) > 0
+      AND substr(tenant, instr(tenant, char(31)) + 1) = ?1
+      AND (tenant, group_id) > (?2, ?3)
+    ORDER BY tenant ASC, group_id ASC LIMIT ?4";

@@ -10,11 +10,18 @@ use a2a_protocol_types::error::A2aResult;
 use sqlx::sqlite::SqlitePool;
 
 use super::sql::{
+    ERASE_CALLER_GROUPS_SQL, ERASE_CALLER_LEASES_SQL, EXPORT_CALLER_GROUPS_AFTER_SQL,
+    EXPORT_CALLER_GROUPS_HEAD_SQL, EXPORT_CALLER_LEASES_AFTER_SQL, EXPORT_CALLER_LEASES_HEAD_SQL,
     GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_DEADLINES_SQL, LIST_LEASES_SQL,
     NEXT_GENERATION_SQL, RELEASE_FENCED_SQL, RENEW_GROUP_SQL, SWEEP_GROUPS_SQL, UPSERT_GROUP_SQL,
 };
 use super::{SqliteLeaseStore, failed};
+use crate::store::caller_keys::{
+    CallerLeaseExport, ExportedLease, ExportedLeaseGroup, partition_tenant,
+};
 use crate::store::lease::{LapsedLeases, LeaseInfo, deadline_lapsed, now_unix_ms};
+
+const EXPORT_PAGE_SIZE: i64 = 500;
 
 /// Idempotently adds the `group_id` column to a pre-existing `a2a_leases` table.
 pub(super) async fn add_group_id(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -212,33 +219,119 @@ impl SqliteLeaseStore {
         let mut tx = crate::sqlite_pool::begin_immediate_on(&mut conn)
             .await
             .map_err(|e| failed("erase_caller", &e))?;
-        let tenants: Vec<(String,)> = sqlx::query_as(
-            "SELECT tenant FROM a2a_leases WHERE instr(tenant, char(31)) > 0
-             UNION SELECT tenant FROM a2a_lease_groups WHERE instr(tenant, char(31)) > 0",
-        )
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|e| failed("erase_caller", &e))?;
-        let mut removed = 0u64;
-        for (tenant,) in tenants {
-            if !crate::store::caller_keys::is_callers_partition(&tenant, caller) {
-                continue;
-            }
-            removed += sqlx::query("DELETE FROM a2a_leases WHERE tenant = ?1")
-                .bind(&tenant)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failed("erase_caller", &e))?
-                .rows_affected();
-            removed += sqlx::query("DELETE FROM a2a_lease_groups WHERE tenant = ?1")
-                .bind(&tenant)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failed("erase_caller", &e))?
-                .rows_affected();
-        }
+        let mut removed = sqlx::query(ERASE_CALLER_LEASES_SQL)
+            .bind(caller)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
+        removed += sqlx::query(ERASE_CALLER_GROUPS_SQL)
+            .bind(caller)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
         tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
         crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
         Ok(removed)
+    }
+
+    pub(super) async fn export_caller_impl(&self, caller: &str) -> A2aResult<CallerLeaseExport> {
+        type LeaseRow = (String, String, i64, i64, i64, Option<String>, bool);
+        type GroupRow = (String, String, i64, i64);
+        if caller.is_empty() {
+            return Ok(CallerLeaseExport::default());
+        }
+        let now = now_unix_ms();
+        let mut leases = Vec::new();
+        let mut lease_cursor: Option<(String, String)> = None;
+        loop {
+            let rows: Vec<LeaseRow> = match &lease_cursor {
+                None => {
+                    sqlx::query_as(EXPORT_CALLER_LEASES_HEAD_SQL)
+                        .bind(caller)
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                }
+                Some((after_tenant, after_task)) => {
+                    sqlx::query_as(EXPORT_CALLER_LEASES_AFTER_SQL)
+                        .bind(caller)
+                        .bind(after_tenant.as_str())
+                        .bind(after_task.as_str())
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                }
+            }
+            .map_err(|e| failed("export_caller", &e))?;
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for (partition, task_id, ttl_ms, deadline_ms, generation, group_id, expired) in rows {
+                let logical_tenant = partition_tenant(&partition, caller)
+                    .unwrap_or(&partition)
+                    .to_owned();
+                lease_cursor = Some((partition, task_id.clone()));
+                leases.push(ExportedLease {
+                    tenant: logical_tenant,
+                    task_id,
+                    ttl_ms,
+                    deadline_ms,
+                    generation: u64::try_from(generation).unwrap_or(0),
+                    group_id,
+                    lapsed: expired || deadline_lapsed(deadline_ms, now),
+                });
+            }
+            if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                break;
+            }
+        }
+
+        let mut groups = Vec::new();
+        let mut group_cursor: Option<(String, String)> = None;
+        loop {
+            let rows: Vec<GroupRow> = match &group_cursor {
+                None => {
+                    sqlx::query_as(EXPORT_CALLER_GROUPS_HEAD_SQL)
+                        .bind(caller)
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                }
+                Some((after_tenant, after_group)) => {
+                    sqlx::query_as(EXPORT_CALLER_GROUPS_AFTER_SQL)
+                        .bind(caller)
+                        .bind(after_tenant.as_str())
+                        .bind(after_group.as_str())
+                        .bind(EXPORT_PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                }
+            }
+            .map_err(|e| failed("export_caller", &e))?;
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for (partition, group_id, ttl_ms, deadline_ms) in rows {
+                let logical_tenant = partition_tenant(&partition, caller)
+                    .unwrap_or(&partition)
+                    .to_owned();
+                group_cursor = Some((partition, group_id.clone()));
+                groups.push(ExportedLeaseGroup {
+                    tenant: logical_tenant,
+                    group_id,
+                    ttl_ms,
+                    deadline_ms,
+                });
+            }
+            if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                break;
+            }
+        }
+
+        Ok(CallerLeaseExport { leases, groups })
     }
 }

@@ -30,7 +30,7 @@ use record::Reserve;
 #[cfg(test)]
 pub(super) use record::USAGE_READ;
 
-const SCHEMA: [&str; 5] = [
+const SCHEMA: [&str; 7] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq         INTEGER PRIMARY KEY AUTOINCREMENT,
         delivery_id TEXT    NOT NULL UNIQUE,
@@ -63,6 +63,11 @@ const SCHEMA: [&str; 5] = [
     // Read by nothing since the quota's counts (2026-12-04); kept, as an
     // earlier build's table has it.
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant ON a2a_push_outbox (tenant, bytes)",
+    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_caller
+        ON a2a_push_outbox (caller, seq) WHERE caller IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant_caller
+        ON a2a_push_outbox (substr(tenant, instr(tenant, char(31)) + 1), seq)
+        WHERE instr(tenant, char(31)) > 0",
 ];
 
 /// A [`PushOutbox`] in an SQLite database; see the module documentation.

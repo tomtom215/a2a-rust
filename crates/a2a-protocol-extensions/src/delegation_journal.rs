@@ -32,7 +32,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_types::error::{A2aError, A2aResult};
 
 mod memory;
 mod types;
@@ -283,23 +283,41 @@ pub trait DelegationJournal: Send + Sync + 'static {
 
     /// Permanently deletes all delegation records (open and settled, including
     /// `params_blob` and `budget_blob`) belonging to `caller` across all
-    /// tenants (GDPR Art. 17; `AUD-P0-06`). Returns the number of rows removed.
+    /// tenants (GDPR Art. 17). Returns the number of rows removed.
+    ///
+    /// Defaults to failing closed with [`A2aError::unsupported_operation`] so
+    /// custom journals that do not implement caller erasure never silently
+    /// claim zero rows removed.
     ///
     /// # Errors
     ///
-    /// When the store cannot be written.
+    /// Returns [`A2aError::unsupported_operation`] when the journal does not
+    /// implement caller erasure, or an underlying storage error.
     fn erase_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, u64> {
-        Box::pin(async { Ok(0) })
+        Box::pin(async {
+            Err(A2aError::unsupported_operation(
+                "this delegation journal does not support caller erasure",
+            ))
+        })
     }
 
     /// Exports all delegation records belonging to `caller` across all tenants,
-    /// ordered by `(started_at_ms ASC, id ASC)` (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// ordered by `(started_at_ms ASC, id ASC)` (GDPR Art. 15 / 20).
+    ///
+    /// Defaults to failing closed with [`A2aError::unsupported_operation`] so
+    /// custom journals that do not implement caller export never silently
+    /// omit records.
     ///
     /// # Errors
     ///
-    /// When the store cannot be read.
+    /// Returns [`A2aError::unsupported_operation`] when the journal does not
+    /// implement caller export, or an underlying storage error.
     fn export_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, Vec<DelegationRecord>> {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async {
+            Err(A2aError::unsupported_operation(
+                "this delegation journal does not support caller data export",
+            ))
+        })
     }
 }
 

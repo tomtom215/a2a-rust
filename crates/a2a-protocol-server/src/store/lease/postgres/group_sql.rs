@@ -28,6 +28,16 @@ pub(super) const CREATE_GROUPS_DEADLINE_INDEX_SQL: &str =
     "CREATE INDEX IF NOT EXISTS a2a_lease_groups_deadline
     ON a2a_lease_groups (deadline_ms)";
 
+/// Expression index locating one caller's task leases without scanning unrelated callers.
+pub(super) const CREATE_LEASES_CALLER_INDEX_SQL: &str = r"CREATE INDEX IF NOT EXISTS a2a_leases_caller
+    ON a2a_leases ((substr(tenant, strpos(tenant, E'\x1f') + 1)), tenant, task_id)
+    WHERE strpos(tenant, E'\x1f') > 0";
+
+/// Expression index locating one caller's lease groups without scanning unrelated callers.
+pub(super) const CREATE_GROUPS_CALLER_INDEX_SQL: &str = r"CREATE INDEX IF NOT EXISTS a2a_lease_groups_caller
+    ON a2a_lease_groups ((substr(tenant, strpos(tenant, E'\x1f') + 1)), tenant, group_id)
+    WHERE strpos(tenant, E'\x1f') > 0";
+
 macro_rules! now_ms {
     () => {
         "floor(extract(epoch from now()) * 1000)::bigint"
@@ -147,3 +157,53 @@ pub(super) const LIST_LEASES_SQL: &str = concat!(
     WHERE ($1::text IS NULL OR l.tenant = $1)
     ORDER BY l.tenant, l.task_id LIMIT $2"
 );
+
+pub(super) const ERASE_CALLER_LEASES_SQL: &str = r"DELETE FROM a2a_leases
+    WHERE strpos(tenant, E'\x1f') > 0
+      AND substr(tenant, strpos(tenant, E'\x1f') + 1) = $1";
+
+pub(super) const ERASE_CALLER_GROUPS_SQL: &str = r"DELETE FROM a2a_lease_groups
+    WHERE strpos(tenant, E'\x1f') > 0
+      AND substr(tenant, strpos(tenant, E'\x1f') + 1) = $1";
+
+pub(super) const EXPORT_CALLER_LEASES_HEAD_SQL: &str = concat!(
+    r#"SELECT l.tenant, l.task_id, l.ttl_ms,
+            GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR "#,
+    now_ms!(),
+    r#" > GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)))
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE strpos(l.tenant, E'\x1f') > 0
+      AND substr(l.tenant, strpos(l.tenant, E'\x1f') + 1) = $1
+    ORDER BY l.tenant ASC, l.task_id ASC LIMIT $2"#
+);
+
+pub(super) const EXPORT_CALLER_LEASES_AFTER_SQL: &str = concat!(
+    r#"SELECT l.tenant, l.task_id, l.ttl_ms,
+            GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)),
+            l.generation, l.group_id,
+            (l.expired_deadline_ms IS NOT DISTINCT FROM l.deadline_ms OR "#,
+    now_ms!(),
+    r#" > GREATEST(l.deadline_ms, COALESCE(g.deadline_ms, l.deadline_ms)))
+    FROM a2a_leases l
+    LEFT JOIN a2a_lease_groups g ON g.tenant = l.tenant AND g.group_id = l.group_id
+    WHERE strpos(l.tenant, E'\x1f') > 0
+      AND substr(l.tenant, strpos(l.tenant, E'\x1f') + 1) = $1
+      AND (l.tenant, l.task_id) > ($2, $3)
+    ORDER BY l.tenant ASC, l.task_id ASC LIMIT $4"#
+);
+
+pub(super) const EXPORT_CALLER_GROUPS_HEAD_SQL: &str = r"SELECT tenant, group_id, ttl_ms, deadline_ms
+    FROM a2a_lease_groups
+    WHERE strpos(tenant, E'\x1f') > 0
+      AND substr(tenant, strpos(tenant, E'\x1f') + 1) = $1
+    ORDER BY tenant ASC, group_id ASC LIMIT $2";
+
+pub(super) const EXPORT_CALLER_GROUPS_AFTER_SQL: &str = r"SELECT tenant, group_id, ttl_ms, deadline_ms
+    FROM a2a_lease_groups
+    WHERE strpos(tenant, E'\x1f') > 0
+      AND substr(tenant, strpos(tenant, E'\x1f') + 1) = $1
+      AND (tenant, group_id) > ($2, $3)
+    ORDER BY tenant ASC, group_id ASC LIMIT $4";

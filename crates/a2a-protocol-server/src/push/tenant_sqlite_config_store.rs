@@ -99,6 +99,13 @@ impl TenantAwareSqlitePushConfigStore {
         )
         .execute(&pool)
         .await?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_tenant_push_configs_caller
+             ON tenant_push_configs (substr(tenant_id, instr(tenant_id, char(31)) + 1), tenant_id, task_id, id)
+             WHERE instr(tenant_id, char(31)) > 0",
+        )
+        .execute(&pool)
+        .await?;
 
         Ok(Self {
             pool,

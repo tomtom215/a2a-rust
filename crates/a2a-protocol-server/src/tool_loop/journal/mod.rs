@@ -411,9 +411,33 @@ pub trait StepJournal: Send + Sync + 'static {
     fn erase<'a>(&'a self, principal: &'a str, tenant: Option<&'a str>) -> JournalFuture<'a, u64>;
 
     /// Deletes every run belonging to `caller` across all tenants (GDPR Art.
-    /// 17; `AUD-P0-06`). Delegates to [`erase`](Self::erase) with `tenant = None`.
+    /// 17). Delegates to [`erase`](Self::erase) with `tenant = None`.
     fn erase_caller<'a>(&'a self, caller: &'a str) -> JournalFuture<'a, u64> {
         self.erase(caller, None)
+    }
+
+    /// Every run of `principal`, in `tenant` when one is given, WITH its
+    /// checkpoint body, ordered by `run_key`: for GDPR Art. 15 / 20 data-subject
+    /// export.
+    ///
+    /// Defaults to listing keys via [`runs_of`](Self::runs_of) and loading each
+    /// entry via [`load`](Self::load); the built-in stores override this to
+    /// fetch full entries in paginated batches.
+    fn entries_of<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+    ) -> JournalFuture<'a, Vec<(String, JournalEntry)>> {
+        Box::pin(async move {
+            let summaries = self.runs_of(principal, tenant).await?;
+            let mut out = Vec::with_capacity(summaries.len());
+            for summary in summaries {
+                if let Some(entry) = self.load(&summary.key).await? {
+                    out.push((summary.key, entry));
+                }
+            }
+            Ok(out)
+        })
     }
 }
 

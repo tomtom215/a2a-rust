@@ -211,6 +211,9 @@ impl SqliteTaskStore {
         sqlx::query(crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL)
             .execute(&pool)
             .await?;
+        sqlx::query(crate::store::claim::sqlite::CREATE_CALLER_INDEX_SQL)
+            .execute(&pool)
+            .await?;
 
         sqlx::query("CREATE INDEX IF NOT EXISTS idx_tasks_context_id ON tasks(context_id)")
             .execute(&pool)

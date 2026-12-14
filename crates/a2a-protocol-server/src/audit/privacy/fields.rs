@@ -20,24 +20,7 @@ use a2a_protocol_types::error::A2aResult;
 use serde_json::{Map, Value};
 
 use super::refused;
-
-/// The detail fields whose value is one person, sealed under that person's
-/// key in the context of the field's name.
-///
-/// - `requestedBy`: who asked for an approval.
-/// - `erasedCaller`: whose task data an erasure removed.
-/// - `reviewFor`: the requester an approver answered for, through a review
-///   grant.
-/// - `haltedCaller`: the caller stopped by a `HaltScope::Caller` halt.
-pub(super) const PERSON_FIELDS: [&str; 4] =
-    ["requestedBy", "erasedCaller", "reviewFor", "haltedCaller"];
-
-/// The detail fields whose value is a list of people, each element sealed
-/// under its own person's key in the context `<field>/<index>`.
-///
-/// - `actors`: the agents that acted for the actor (RFC 8693, ADR 0021).
-/// - `approvedBy`: the approvers a quorum had counted.
-pub(super) const PERSON_LISTS: [&str; 2] = ["actors", "approvedBy"];
+pub(super) use crate::audit::retention::{PERSON_FIELDS, PERSON_LISTS, names_in_clear};
 
 /// The detail fields that are free text, sealed under the actor's key.
 pub(super) const TEXT_FIELDS: [&str; 1] = ["reason"];
@@ -108,21 +91,6 @@ pub(super) fn people_in(detail: &Map<String, Value>) -> A2aResult<Vec<(Slot, Str
         }
     }
     Ok(out)
-}
-
-/// Whether `detail` names `subject` in the clear in any person slot. Unlike
-/// [`people_in`] it does not refuse a malformed list: it reports on what is
-/// stored, whatever wrote it.
-pub(super) fn names_in_clear(detail: &Map<String, Value>, subject: &str) -> bool {
-    PERSON_FIELDS
-        .iter()
-        .any(|f| detail.get(*f).and_then(Value::as_str) == Some(subject))
-        || PERSON_LISTS.iter().any(|f| {
-            detail
-                .get(*f)
-                .and_then(Value::as_array)
-                .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(subject)))
-        })
 }
 
 #[cfg(test)]

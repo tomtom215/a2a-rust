@@ -59,6 +59,14 @@ pub(super) const INDEX_DDL: &[&str] = &[
         ON a2a_delegations (owner, lease_until_ms, started_at_ms, id) WHERE outcome IS NULL",
     "CREATE INDEX IF NOT EXISTS a2a_delegations_group
         ON a2a_delegations (owner, group_id) WHERE group_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS a2a_delegations_owner_all
+        ON a2a_delegations (owner, started_at_ms, id)",
+    "CREATE INDEX IF NOT EXISTS a2a_delegations_owner_caller
+        ON a2a_delegations (substr(owner, instr(owner, char(31)) + 1), started_at_ms, id)
+        WHERE instr(owner, char(31)) > 0",
+    "CREATE INDEX IF NOT EXISTS a2a_delegations_tenant_caller
+        ON a2a_delegations (substr(tenant, instr(tenant, char(31)) + 1), started_at_ms, id)
+        WHERE tenant IS NOT NULL AND instr(tenant, char(31)) > 0",
 ];
 
 pub(super) const BEGIN_SQL: &str = "INSERT INTO a2a_delegations
@@ -168,3 +176,84 @@ pub(super) const RELEASE_CLAIM_SQL: &str = "UPDATE a2a_delegations
 
 pub(super) const PURGE_SQL: &str = "DELETE FROM a2a_delegations
      WHERE outcome IS NOT NULL AND updated_at_ms < ?1";
+
+pub(super) const ERASE_CALLER_OWNER_SQL: &str = "DELETE FROM a2a_delegations WHERE owner = ?1";
+
+pub(super) const ERASE_CALLER_OWNER_PARTITION_SQL: &str = "DELETE FROM a2a_delegations
+     WHERE instr(owner, char(31)) > 0
+       AND substr(owner, instr(owner, char(31)) + 1) = ?1";
+
+pub(super) const ERASE_CALLER_TENANT_PARTITION_SQL: &str = "DELETE FROM a2a_delegations
+     WHERE tenant IS NOT NULL
+       AND instr(tenant, char(31)) > 0
+       AND substr(tenant, instr(tenant, char(31)) + 1) = ?1";
+
+pub(super) const EXPORT_CALLER_HEAD_SQL: &str = "WITH by_owner AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE owner = ?1
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?2
+    ),
+    by_owner_caller AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE instr(owner, char(31)) > 0
+          AND substr(owner, instr(owner, char(31)) + 1) = ?1
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?2
+    ),
+    by_tenant_caller AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE tenant IS NOT NULL
+          AND instr(tenant, char(31)) > 0
+          AND substr(tenant, instr(tenant, char(31)) + 1) = ?1
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?2
+    ),
+    page_ids AS (
+        SELECT id, started_at_ms FROM by_owner
+        UNION
+        SELECT id, started_at_ms FROM by_owner_caller
+        UNION
+        SELECT id, started_at_ms FROM by_tenant_caller
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?2
+    )
+    SELECT d.id, d.owner, d.agent, d.tenant, d.idempotency_key, d.task_id,
+           d.last_event_id, d.outcome, d.started_at_ms, d.updated_at_ms,
+           d.group_id, d.holder_id, d.lease_until_ms, d.fence_epoch,
+           d.params_blob, d.budget_blob
+    FROM a2a_delegations d
+    JOIN page_ids p ON p.id = d.id
+    ORDER BY d.started_at_ms ASC, d.id ASC";
+
+pub(super) const EXPORT_CALLER_AFTER_SQL: &str = "WITH by_owner AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE owner = ?1 AND (started_at_ms, id) > (?2, ?3)
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?4
+    ),
+    by_owner_caller AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE instr(owner, char(31)) > 0
+          AND substr(owner, instr(owner, char(31)) + 1) = ?1
+          AND (started_at_ms, id) > (?2, ?3)
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?4
+    ),
+    by_tenant_caller AS (
+        SELECT id, started_at_ms FROM a2a_delegations
+        WHERE tenant IS NOT NULL
+          AND instr(tenant, char(31)) > 0
+          AND substr(tenant, instr(tenant, char(31)) + 1) = ?1
+          AND (started_at_ms, id) > (?2, ?3)
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?4
+    ),
+    page_ids AS (
+        SELECT id, started_at_ms FROM by_owner
+        UNION
+        SELECT id, started_at_ms FROM by_owner_caller
+        UNION
+        SELECT id, started_at_ms FROM by_tenant_caller
+        ORDER BY started_at_ms ASC, id ASC LIMIT ?4
+    )
+    SELECT d.id, d.owner, d.agent, d.tenant, d.idempotency_key, d.task_id,
+           d.last_event_id, d.outcome, d.started_at_ms, d.updated_at_ms,
+           d.group_id, d.holder_id, d.lease_until_ms, d.fence_epoch,
+           d.params_blob, d.budget_blob
+    FROM a2a_delegations d
+    JOIN page_ids p ON p.id = d.id
+    ORDER BY d.started_at_ms ASC, d.id ASC";

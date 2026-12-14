@@ -9,11 +9,18 @@
 use a2a_protocol_types::error::A2aResult;
 
 use super::group_sql::{
+    ERASE_CALLER_GROUPS_SQL, ERASE_CALLER_LEASES_SQL, EXPORT_CALLER_GROUPS_AFTER_SQL,
+    EXPORT_CALLER_GROUPS_HEAD_SQL, EXPORT_CALLER_LEASES_AFTER_SQL, EXPORT_CALLER_LEASES_HEAD_SQL,
     GRANT_GROUPED_CLAIMED_SQL, GRANT_GROUPED_SQL, GROUP_LAPSED_MANY_SQL, LIST_LEASES_SQL,
     RELEASE_FENCED_MANY_SQL, RENEW_GROUP_SQL, SWEEP_GROUPS_SQL,
 };
 use super::{PostgresLeaseStore, failed};
+use crate::store::caller_keys::{
+    CallerLeaseExport, ExportedLease, ExportedLeaseGroup, partition_tenant,
+};
 use crate::store::lease::{LapsedLeases, LeaseInfo};
+
+const EXPORT_PAGE_SIZE: i64 = 500;
 
 impl PostgresLeaseStore {
     pub(super) async fn grant_grouped_fenced_impl(
@@ -178,32 +185,129 @@ impl PostgresLeaseStore {
             crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || self.pool.begin())
                 .await
                 .map_err(|e| failed("erase_caller", &e))?;
-        let tenants: Vec<(String,)> = sqlx::query_as(
-            "SELECT tenant FROM a2a_leases WHERE strpos(tenant, chr(31)) > 0
-             UNION SELECT tenant FROM a2a_lease_groups WHERE strpos(tenant, chr(31)) > 0",
-        )
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|e| failed("erase_caller", &e))?;
-        let mut removed = 0u64;
-        for (tenant,) in tenants {
-            if !crate::store::caller_keys::is_callers_partition(&tenant, caller) {
-                continue;
-            }
-            removed += sqlx::query("DELETE FROM a2a_leases WHERE tenant = $1")
-                .bind(&tenant)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failed("erase_caller", &e))?
-                .rows_affected();
-            removed += sqlx::query("DELETE FROM a2a_lease_groups WHERE tenant = $1")
-                .bind(&tenant)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failed("erase_caller", &e))?
-                .rows_affected();
-        }
+        let mut removed = sqlx::query(ERASE_CALLER_LEASES_SQL)
+            .bind(caller)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
+        removed += sqlx::query(ERASE_CALLER_GROUPS_SQL)
+            .bind(caller)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed("erase_caller", &e))?
+            .rows_affected();
         tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
         Ok(removed)
+    }
+
+    pub(super) async fn export_caller_impl(&self, caller: &str) -> A2aResult<CallerLeaseExport> {
+        type LeaseRow = (String, String, i64, i64, i64, Option<String>, bool);
+        type GroupRow = (String, String, i64, i64);
+        if caller.is_empty() {
+            return Ok(CallerLeaseExport::default());
+        }
+        let mut leases = Vec::new();
+        let mut lease_cursor: Option<(String, String)> = None;
+        loop {
+            let rows: Vec<LeaseRow> = match &lease_cursor {
+                None => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(EXPORT_CALLER_LEASES_HEAD_SQL)
+                            .bind(caller)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+                Some((after_tenant, after_task)) => {
+                    let after_tenant = after_tenant.as_str();
+                    let after_task = after_task.as_str();
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(EXPORT_CALLER_LEASES_AFTER_SQL)
+                            .bind(caller)
+                            .bind(after_tenant)
+                            .bind(after_task)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+            }
+            .map_err(|e| failed("export_caller", &e))?;
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for (partition, task_id, ttl_ms, deadline_ms, generation, group_id, lapsed) in rows {
+                let logical_tenant = partition_tenant(&partition, caller)
+                    .unwrap_or(&partition)
+                    .to_owned();
+                lease_cursor = Some((partition, task_id.clone()));
+                leases.push(ExportedLease {
+                    tenant: logical_tenant,
+                    task_id,
+                    ttl_ms,
+                    deadline_ms,
+                    generation: u64::try_from(generation).unwrap_or(0),
+                    group_id,
+                    lapsed,
+                });
+            }
+            if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                break;
+            }
+        }
+
+        let mut groups = Vec::new();
+        let mut group_cursor: Option<(String, String)> = None;
+        loop {
+            let rows: Vec<GroupRow> = match &group_cursor {
+                None => {
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(EXPORT_CALLER_GROUPS_HEAD_SQL)
+                            .bind(caller)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+                Some((after_tenant, after_group)) => {
+                    let after_tenant = after_tenant.as_str();
+                    let after_group = after_group.as_str();
+                    crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+                        sqlx::query_as(EXPORT_CALLER_GROUPS_AFTER_SQL)
+                            .bind(caller)
+                            .bind(after_tenant)
+                            .bind(after_group)
+                            .bind(EXPORT_PAGE_SIZE)
+                            .fetch_all(&self.pool)
+                    })
+                    .await
+                }
+            }
+            .map_err(|e| failed("export_caller", &e))?;
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for (partition, group_id, ttl_ms, deadline_ms) in rows {
+                let logical_tenant = partition_tenant(&partition, caller)
+                    .unwrap_or(&partition)
+                    .to_owned();
+                group_cursor = Some((partition, group_id.clone()));
+                groups.push(ExportedLeaseGroup {
+                    tenant: logical_tenant,
+                    group_id,
+                    ttl_ms,
+                    deadline_ms,
+                });
+            }
+            if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+                break;
+            }
+        }
+
+        Ok(CallerLeaseExport { leases, groups })
     }
 }

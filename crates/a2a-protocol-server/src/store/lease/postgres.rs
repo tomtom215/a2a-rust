@@ -26,8 +26,8 @@ mod group_sql;
 mod sql;
 
 use group_sql::{
-    ADD_GROUP_ID_SQL, CREATE_GROUP_INDEX_SQL, CREATE_GROUPS_DEADLINE_INDEX_SQL,
-    CREATE_GROUPS_TABLE_SQL,
+    ADD_GROUP_ID_SQL, CREATE_GROUP_INDEX_SQL, CREATE_GROUPS_CALLER_INDEX_SQL,
+    CREATE_GROUPS_DEADLINE_INDEX_SQL, CREATE_GROUPS_TABLE_SQL, CREATE_LEASES_CALLER_INDEX_SQL,
 };
 use sql::{
     ADD_EXPIRED_SQL, ADD_GENERATION_SQL, ADD_KEY_VERSION_SQL, CLAIMS_HERE_SQL,
@@ -71,6 +71,8 @@ impl PostgresLeaseStore {
                 CREATE_PRE_PARTITION_INDEX_SQL,
                 CREATE_GROUP_INDEX_SQL,
                 CREATE_GROUPS_DEADLINE_INDEX_SQL,
+                CREATE_LEASES_CALLER_INDEX_SQL,
+                CREATE_GROUPS_CALLER_INDEX_SQL,
             ],
         )
         .await
@@ -489,5 +491,12 @@ impl LeaseStore for PostgresLeaseStore {
 
     fn erase_caller<'a>(&'a self, caller: &'a str) -> Fut<'a, u64> {
         Box::pin(self.erase_caller_impl(caller))
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerLeaseExport> {
+        Box::pin(self.export_caller_impl(caller))
     }
 }

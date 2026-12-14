@@ -82,7 +82,7 @@ mod drafts;
 mod executor;
 mod idempotency;
 mod journal;
-mod journal_codec;
+pub(crate) mod journal_codec;
 mod journaling;
 mod limit;
 mod limits;

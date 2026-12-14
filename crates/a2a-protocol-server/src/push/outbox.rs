@@ -334,15 +334,41 @@ pub trait PushOutbox: Send + Sync + 'static {
     }
 
     /// Permanently removes all live and dead-lettered outbox rows belonging to
-    /// `caller` across all tenants (GDPR Art. 17; `AUD-P0-06`).
+    /// `caller` across all tenants (GDPR Art. 17).
+    ///
+    /// Defaults to failing closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the outbox does not support caller erasure, or an underlying
+    /// storage error.
     fn erase_caller<'a>(&'a self, _caller: &'a str) -> OutboxFuture<'a, u64> {
-        Box::pin(async { Ok(0) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this push outbox does not support caller erasure",
+            ))
+        })
     }
 
     /// Exports all decodable outbox deliveries belonging to `caller` across all
-    /// tenants (GDPR Art. 15 / 20; `AUD-P0-06`).
+    /// tenants (GDPR Art. 15 / 20).
+    ///
+    /// Defaults to failing closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the outbox does not support caller export, or an underlying
+    /// storage error.
     fn export_caller<'a>(&'a self, _caller: &'a str) -> OutboxFuture<'a, Vec<NewDelivery>> {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this push outbox does not support caller data export",
+            ))
+        })
     }
 }
 

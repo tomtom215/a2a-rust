@@ -26,8 +26,9 @@ const OWNER_COLUMNS: [(&str, &str); 4] = [
     ("completed", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
-const INDEX_SQL: [&str; 2] = [
+const INDEX_SQL: [&str; 3] = [
     "CREATE INDEX IF NOT EXISTS idx_a2a_run_journal_principal ON a2a_run_journal(principal, tenant)",
+    "CREATE INDEX IF NOT EXISTS idx_a2a_run_journal_principal_key ON a2a_run_journal(principal, run_key)",
     "CREATE INDEX IF NOT EXISTS idx_a2a_run_journal_updated ON a2a_run_journal(completed, updated_at)",
 ];
 
@@ -253,6 +254,62 @@ impl StepJournal for SqliteStepJournal {
             .map_err(|e| failed("erase", &e))?;
             crate::sqlite_pool::checkpoint_truncate(&mut conn).await;
             Ok(done.rows_affected())
+        })
+    }
+
+    fn entries_of<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+    ) -> JournalFuture<'a, Vec<(String, JournalEntry)>> {
+        const PAGE_SIZE: i64 = 500;
+        Box::pin(async move {
+            let mut out = Vec::new();
+            let mut after_key: Option<String> = None;
+            loop {
+                let rows = match after_key.as_deref() {
+                    None => {
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "SELECT {COLUMNS} FROM a2a_run_journal
+                             WHERE principal = ?1 AND (?2 IS NULL OR tenant = ?2)
+                             ORDER BY run_key ASC LIMIT ?3"
+                        )))
+                        .bind(principal)
+                        .bind(tenant)
+                        .bind(PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                    }
+                    Some(last_key) => {
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "SELECT {COLUMNS} FROM a2a_run_journal
+                             WHERE principal = ?1 AND (?2 IS NULL OR tenant = ?2)
+                               AND run_key > ?3
+                             ORDER BY run_key ASC LIMIT ?4"
+                        )))
+                        .bind(principal)
+                        .bind(tenant)
+                        .bind(last_key)
+                        .bind(PAGE_SIZE)
+                        .fetch_all(&self.pool)
+                        .await
+                    }
+                }
+                .map_err(|e| failed("entries_of", &e))?;
+                if rows.is_empty() {
+                    break;
+                }
+                let page_len = rows.len();
+                for r in &rows {
+                    let (key, entry) = entry_of(r);
+                    after_key = Some(key.clone());
+                    out.push((key, entry));
+                }
+                if i64::try_from(page_len).unwrap_or(i64::MAX) < PAGE_SIZE {
+                    break;
+                }
+            }
+            Ok(out)
         })
     }
 }

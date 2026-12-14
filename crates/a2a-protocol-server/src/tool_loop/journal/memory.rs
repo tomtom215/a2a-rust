@@ -125,4 +125,21 @@ impl StepJournal for InMemoryStepJournal {
             Ok(gone as u64)
         })
     }
+
+    fn entries_of<'a>(
+        &'a self,
+        principal: &'a str,
+        tenant: Option<&'a str>,
+    ) -> JournalFuture<'a, Vec<(String, JournalEntry)>> {
+        Box::pin(async move {
+            let mut out: Vec<(String, JournalEntry)> = self
+                .lock()
+                .iter()
+                .filter(|(_, e)| e.owner.is_of(principal, tenant))
+                .map(|(k, e)| (k.clone(), e.clone()))
+                .collect();
+            out.sort_by(|a, b| a.0.cmp(&b.0));
+            Ok(out)
+        })
+    }
 }

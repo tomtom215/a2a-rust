@@ -4,7 +4,7 @@
 //! The PostgreSQL outbox's table, and what an earlier build's table is missing.
 
 /// Applied in order, under the crate's schema lock.
-pub(super) const SCHEMA: [&str; 19] = [
+pub(super) const SCHEMA: [&str; 21] = [
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox (
         seq                BIGSERIAL   PRIMARY KEY,
         delivery_id        TEXT        NOT NULL UNIQUE,
@@ -49,6 +49,12 @@ pub(super) const SCHEMA: [&str; 19] = [
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_webhook
         ON a2a_push_outbox (tenant, caller, task_id, config_id, seq)",
     "CREATE INDEX IF NOT EXISTS a2a_push_outbox_due ON a2a_push_outbox (due_at)",
+    // Indexed caller lookups for GDPR export and erasure without table scans.
+    "CREATE INDEX IF NOT EXISTS a2a_push_outbox_caller
+        ON a2a_push_outbox (caller, seq) WHERE caller IS NOT NULL",
+    r"CREATE INDEX IF NOT EXISTS a2a_push_outbox_tenant_caller
+        ON a2a_push_outbox ((substr(tenant, strpos(tenant, E'\x1f') + 1)), seq)
+        WHERE strpos(tenant, E'\x1f') > 0",
     // Pre-allocated replica global-quota leases (F-005): one row per active
     // replica so normal writes take only per-tenant advisory locks.
     "CREATE TABLE IF NOT EXISTS a2a_push_outbox_leases (

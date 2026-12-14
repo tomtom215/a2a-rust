@@ -16,6 +16,7 @@ mod tests;
 
 pub use log::Erasure;
 pub(in crate::audit) use protect::Resolved;
+pub(in crate::audit) use reveal::record_names_any_sid;
 
 use std::collections::HashMap;
 use std::sync::Arc;

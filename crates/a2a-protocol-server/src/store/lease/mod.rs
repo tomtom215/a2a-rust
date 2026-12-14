@@ -470,10 +470,42 @@ pub trait LeaseStore: Send + Sync + 'static {
     }
 
     /// Permanently removes every lease and lease-group row in `caller`'s
-    /// isolated partitions across all tenants (GDPR Art. 17; `AUD-P0-06`).
+    /// isolated partitions across all tenants (GDPR Art. 17).
     ///
-    /// Returns the total number of rows deleted.
+    /// Returns the total number of rows deleted. Defaults to failing closed
+    /// with [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller erasure, or an underlying storage error.
     fn erase_caller<'a>(&'a self, _caller: &'a str) -> LeaseFut<'a, u64> {
-        Box::pin(async { Ok(0) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this lease store does not support caller erasure",
+            ))
+        })
+    }
+
+    /// Exports every task lease and hierarchical lease group in `caller`'s
+    /// isolated partitions across all tenants (GDPR Art. 15 / 20).
+    ///
+    /// Defaults to failing closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller data export, or an underlying
+    /// storage error.
+    fn export_caller<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> LeaseFut<'a, crate::store::caller_keys::CallerLeaseExport> {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this lease store does not support caller data export",
+            ))
+        })
     }
 }

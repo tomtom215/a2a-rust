@@ -36,6 +36,7 @@ struct Entry {
 #[derive(Debug)]
 struct Queued {
     seq: i64,
+    scope: String,
     token: String,
     message: String,
 }
@@ -185,6 +186,7 @@ impl TurnClaimStore for InMemoryTurnClaims {
             let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
             queue.push(Queued {
                 seq,
+                scope: scope.to_owned(),
                 token,
                 message: message.to_owned(),
             });
@@ -234,8 +236,9 @@ impl TurnClaimStore for InMemoryTurnClaims {
                 return Ok(0);
             }
             // Hold `claims` then `steering` together (never across `.await`) so
-            // removing caller claims and sweeping orphaned steering rows cannot
-            // race a concurrent `claim` + `hand_steering`.
+            // removing caller claims and caller steering rows cannot race a
+            // concurrent `claim` + `hand_steering`, and other callers' orphaned
+            // steering entries are never touched.
             let mut claims = self.lock();
             let mut removed_claims = 0usize;
             claims.retain(|(scope, _), _| {
@@ -246,17 +249,68 @@ impl TurnClaimStore for InMemoryTurnClaims {
                     true
                 }
             });
-            let live_tokens: std::collections::HashSet<&str> =
-                claims.values().map(|e| e.token.as_str()).collect();
             let mut queue = self.queue();
             let before = queue.len();
-            queue.retain(|q| live_tokens.contains(q.token.as_str()));
+            queue.retain(|q| !crate::store::caller_keys::is_callers_partition(&q.scope, caller));
             let steering_rows =
                 u64::try_from(before.saturating_sub(queue.len())).unwrap_or(u64::MAX);
             drop(queue);
             drop(claims);
             let claim_rows = u64::try_from(removed_claims).unwrap_or(u64::MAX);
             Ok(claim_rows.saturating_add(steering_rows))
+        })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerTurnClaimExport> {
+        use crate::store::caller_keys::{
+            CallerTurnClaimExport, ExportedSteeringMessage, ExportedTurnClaim, partition_tenant,
+        };
+        Box::pin(async move {
+            if caller.is_empty() {
+                return Ok(CallerTurnClaimExport::default());
+            }
+            let claims_guard = self.lock();
+            let mut exported_claims = Vec::new();
+            let mut task_by_token: HashMap<&str, &str> = HashMap::new();
+            for ((scope, task_id), entry) in claims_guard.iter() {
+                if let Some(tenant) = partition_tenant(scope, caller) {
+                    task_by_token.insert(entry.token.as_str(), task_id.as_str());
+                    exported_claims.push(ExportedTurnClaim {
+                        tenant: tenant.to_owned(),
+                        task_id: task_id.clone(),
+                        owner: entry.owner.clone(),
+                        cancel_requested: entry.cancel_requested,
+                    });
+                }
+            }
+            let queue_guard = self.queue();
+            let mut steering_messages: Vec<ExportedSteeringMessage> = queue_guard
+                .iter()
+                .filter_map(|q| {
+                    let tenant = partition_tenant(&q.scope, caller)?;
+                    Some(ExportedSteeringMessage {
+                        seq: q.seq,
+                        tenant: tenant.to_owned(),
+                        task_id: task_by_token.get(q.token.as_str()).map(|&t| t.to_owned()),
+                        message: q.message.clone(),
+                    })
+                })
+                .collect();
+            drop(queue_guard);
+            drop(claims_guard);
+            exported_claims.sort_unstable_by(|a, b| {
+                a.tenant
+                    .cmp(&b.tenant)
+                    .then_with(|| a.task_id.cmp(&b.task_id))
+            });
+            steering_messages.sort_unstable_by_key(|m| m.seq);
+            Ok(CallerTurnClaimExport {
+                claims: exported_claims,
+                steering_messages,
+            })
         })
     }
 }

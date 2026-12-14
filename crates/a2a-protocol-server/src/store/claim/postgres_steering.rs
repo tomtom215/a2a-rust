@@ -20,12 +20,37 @@ use super::{Handed, PendingSteering};
 const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_task_steering (
     seq      BIGSERIAL PRIMARY KEY,
     token    TEXT NOT NULL,
-    message  TEXT NOT NULL
+    message  TEXT NOT NULL,
+    scope    TEXT
 )";
+
+/// Additive migration adding `scope` to legacy `a2a_task_steering` tables.
+const ADD_SCOPE_COLUMN_SQL: &str =
+    "ALTER TABLE a2a_task_steering ADD COLUMN IF NOT EXISTS scope TEXT";
+
+/// Backfills `scope` on legacy rows whose claim still exists in `a2a_task_claims`.
+const BACKFILL_SCOPE_SQL: &str = "UPDATE a2a_task_steering s
+    SET scope = c.scope
+    FROM a2a_task_claims c
+    WHERE (s.scope IS NULL OR s.scope = '') AND c.token = s.token";
 
 /// Reads and deletes go by claim.
 const CREATE_INDEX_SQL: &str =
     "CREATE INDEX IF NOT EXISTS idx_a2a_task_steering_token ON a2a_task_steering(token, seq)";
+
+/// Expression index locating one caller's queued and orphaned steering rows
+/// without scanning unrelated callers.
+const CREATE_SCOPE_CALLER_INDEX_SQL: &str = r"CREATE INDEX IF NOT EXISTS idx_a2a_task_steering_scope_caller
+    ON a2a_task_steering ((substr(scope, strpos(scope, E'\x1f') + 1)), seq)
+    WHERE scope IS NOT NULL AND strpos(scope, E'\x1f') > 0";
+
+/// Partial index covering any legacy pre-migration rows without `scope` so
+/// fallback lookups never sequential-scan populated modern tables.
+const CREATE_UNSCOPED_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS idx_a2a_task_steering_unscoped
+    ON a2a_task_steering (token, seq)
+    WHERE scope IS NULL OR scope = ''";
+
+const EXPORT_PAGE_SIZE: i64 = 500;
 
 /// The channel a stored message is announced on, with no payload: a signal
 /// to look, which a handler that missed it makes up at its next poll.
@@ -42,12 +67,48 @@ fn failed(what: &str, e: &sqlx::Error) -> A2aError {
 pub(super) async fn ensure(pool: &PgPool, ready: &OnceCell<()>) -> A2aResult<()> {
     ready
         .get_or_try_init(|| async {
-            crate::store::pg_schema::apply(pool, &[CREATE_TABLE_SQL, CREATE_INDEX_SQL])
-                .await
-                .map_err(|e| failed("migrate", &e))
+            crate::store::pg_schema::apply(
+                pool,
+                &[
+                    CREATE_TABLE_SQL,
+                    ADD_SCOPE_COLUMN_SQL,
+                    CREATE_INDEX_SQL,
+                    CREATE_UNSCOPED_INDEX_SQL,
+                    BACKFILL_SCOPE_SQL,
+                    CREATE_SCOPE_CALLER_INDEX_SQL,
+                ],
+            )
+            .await
+            .map_err(|e| failed("migrate", &e))
         })
         .await?;
     Ok(())
+}
+
+/// Ensures an already-existing legacy `a2a_task_steering` table has the
+/// `scope` column and caller index before GDPR erasure/export reads it,
+/// without creating the table for deployments that never use steering.
+async fn ensure_if_exists(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+    ready: &OnceCell<()>,
+) -> A2aResult<bool> {
+    if ready.initialized() {
+        return Ok(true);
+    }
+    let exists: bool = crate::store::pg_retry::retry(metrics, || {
+        sqlx::query_scalar(
+            "SELECT to_regclass(format('%I.%I', current_schema(), 'a2a_task_steering')) IS NOT NULL",
+        )
+        .fetch_one(pool)
+    })
+    .await
+    .map_err(|e| failed("check table", &e))?;
+    if !exists {
+        return Ok(false);
+    }
+    ensure(pool, ready).await?;
+    Ok(true)
 }
 
 /// Locks the claim on `(scope, task_id)` `FOR SHARE` so any concurrent
@@ -118,12 +179,13 @@ pub(super) async fn hand(
         .map_err(|e| failed("hand", &e))?;
     let capacity = i64::try_from(capacity).unwrap_or(i64::MAX);
     let stored: Option<(i64,)> = sqlx::query_as(
-        "INSERT INTO a2a_task_steering (token, message)
-         SELECT $1::text, $2::text
-         WHERE (SELECT count(*) FROM a2a_task_steering WHERE token = $1::text) < $3::bigint
+        "INSERT INTO a2a_task_steering (token, scope, message)
+         SELECT $1::text, $2::text, $3::text
+         WHERE (SELECT count(*) FROM a2a_task_steering WHERE token = $1::text) < $4::bigint
          RETURNING seq",
     )
     .bind(&token)
+    .bind(scope)
     .bind(message)
     .bind(capacity)
     .fetch_optional(&mut *tx)
@@ -225,68 +287,262 @@ pub(super) async fn sweep(pool: &PgPool, metrics: &dyn crate::metrics::Metrics) 
     Ok(done.rows_affected())
 }
 
-/// Permanently removes every claim and queued steering message in `caller`'s
-/// isolated partitions (`AUD-P0-06`, GDPR Art. 17).
+/// Permanently removes every claim and queued (or orphaned) steering message in
+/// `caller`'s isolated partitions (GDPR Art. 17) without touching other callers'
+/// orphaned steering rows.
 pub(super) async fn erase_caller(
     pool: &PgPool,
     metrics: &dyn crate::metrics::Metrics,
+    ready: &OnceCell<()>,
     caller: &str,
 ) -> A2aResult<u64> {
     if caller.is_empty() {
         return Ok(0);
     }
+    let has_steering = ensure_if_exists(pool, metrics, ready).await?;
     let mut tx = crate::store::pg_retry::retry(metrics, || pool.begin())
         .await
         .map_err(|e| failed("erase_caller", &e))?;
-    let has_steering: bool = sqlx::query_scalar(
-        "SELECT to_regclass(format('%I.%I', current_schema(), 'a2a_task_steering')) IS NOT NULL",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| failed("erase_caller", &e))?;
-    let scopes: Vec<(String,)> = sqlx::query_as(
-        "SELECT DISTINCT scope FROM a2a_task_claims WHERE strpos(scope, chr(31)) > 0",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| failed("erase_caller", &e))?;
     let mut removed = 0u64;
-    for (scope,) in scopes {
-        if !crate::store::caller_keys::is_callers_partition(&scope, caller) {
-            continue;
-        }
-        if has_steering {
-            removed += sqlx::query(
-                "DELETE FROM a2a_task_steering
-                 WHERE token IN (SELECT token FROM a2a_task_claims WHERE scope = $1)",
-            )
-            .bind(&scope)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| failed("erase_caller", &e))?
-            .rows_affected();
-        }
-        removed += sqlx::query("DELETE FROM a2a_task_claims WHERE scope = $1")
-            .bind(&scope)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| failed("erase_caller", &e))?
-            .rows_affected();
-    }
     if has_steering {
-        // Also sweep orphaned steering rows whose claims expired/released
-        // before erasure so caller PII cannot linger in `a2a_task_steering`.
+        // Delete all steering rows attributed to `caller` via `scope` (both
+        // live and orphaned), using `idx_a2a_task_steering_scope_caller`.
         removed += sqlx::query(
-            "DELETE FROM a2a_task_steering s
-             WHERE NOT EXISTS (SELECT 1 FROM a2a_task_claims c WHERE c.token = s.token)",
+            r"DELETE FROM a2a_task_steering
+               WHERE scope IS NOT NULL
+                 AND strpos(scope, E'\x1f') > 0
+                 AND substr(scope, strpos(scope, E'\x1f') + 1) = $1",
         )
+        .bind(caller)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| failed("erase_caller", &e))?
+        .rows_affected();
+        // Also delete any legacy pre-migration rows with NULL/empty `scope`
+        // whose live claim still belongs to `caller`.
+        removed += sqlx::query(
+            r"DELETE FROM a2a_task_steering
+               WHERE (scope IS NULL OR scope = '')
+                 AND token IN (
+                     SELECT token FROM a2a_task_claims
+                     WHERE strpos(scope, E'\x1f') > 0
+                       AND substr(scope, strpos(scope, E'\x1f') + 1) = $1
+                 )",
+        )
+        .bind(caller)
         .execute(&mut *tx)
         .await
         .map_err(|e| failed("erase_caller", &e))?
         .rows_affected();
     }
+    removed += sqlx::query(
+        r"DELETE FROM a2a_task_claims
+           WHERE strpos(scope, E'\x1f') > 0
+             AND substr(scope, strpos(scope, E'\x1f') + 1) = $1",
+    )
+    .bind(caller)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| failed("erase_caller", &e))?
+    .rows_affected();
     tx.commit().await.map_err(|e| failed("erase_caller", &e))?;
     Ok(removed)
+}
+
+/// Exports all turn claims and queued/orphaned steering messages attributed to
+/// `caller`'s isolated partitions (GDPR Art. 15 / 20), paginated via caller
+/// expression indexes.
+pub(super) async fn export_caller(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+    ready: &OnceCell<()>,
+    caller: &str,
+) -> A2aResult<crate::store::caller_keys::CallerTurnClaimExport> {
+    if caller.is_empty() {
+        return Ok(crate::store::caller_keys::CallerTurnClaimExport::default());
+    }
+    let has_steering = ensure_if_exists(pool, metrics, ready).await?;
+    let claims = export_claims_pages(pool, metrics, caller).await?;
+    let steering_messages = if has_steering {
+        export_steering_pages(pool, metrics, caller).await?
+    } else {
+        Vec::new()
+    };
+    Ok(crate::store::caller_keys::CallerTurnClaimExport {
+        claims,
+        steering_messages,
+    })
+}
+
+async fn export_claims_pages(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+    caller: &str,
+) -> A2aResult<Vec<crate::store::caller_keys::ExportedTurnClaim>> {
+    use crate::store::caller_keys::{ExportedTurnClaim, partition_tenant};
+
+    let mut claims = Vec::new();
+    let mut claim_cursor: Option<(String, String)> = None;
+    loop {
+        let rows: Vec<(String, String, String, bool)> = match &claim_cursor {
+            None => {
+                crate::store::pg_retry::retry(metrics, || {
+                    sqlx::query_as(
+                        r"SELECT scope, task_id, owner, cancel_requested
+                           FROM a2a_task_claims
+                           WHERE strpos(scope, E'\x1f') > 0
+                             AND substr(scope, strpos(scope, E'\x1f') + 1) = $1
+                           ORDER BY scope ASC, task_id ASC
+                           LIMIT $2",
+                    )
+                    .bind(caller)
+                    .bind(EXPORT_PAGE_SIZE)
+                    .fetch_all(pool)
+                })
+                .await
+            }
+            Some((after_scope, after_task)) => {
+                let after_scope = after_scope.as_str();
+                let after_task = after_task.as_str();
+                crate::store::pg_retry::retry(metrics, || {
+                    sqlx::query_as(
+                        r"SELECT scope, task_id, owner, cancel_requested
+                           FROM a2a_task_claims
+                           WHERE strpos(scope, E'\x1f') > 0
+                             AND substr(scope, strpos(scope, E'\x1f') + 1) = $1
+                             AND (scope, task_id) > ($2, $3)
+                           ORDER BY scope ASC, task_id ASC
+                           LIMIT $4",
+                    )
+                    .bind(caller)
+                    .bind(after_scope)
+                    .bind(after_task)
+                    .bind(EXPORT_PAGE_SIZE)
+                    .fetch_all(pool)
+                })
+                .await
+            }
+        }
+        .map_err(|e| failed("export_caller", &e))?;
+        if rows.is_empty() {
+            break;
+        }
+        let page_len = rows.len();
+        for (scope, task_id, owner, cancel_requested) in rows {
+            let tenant = partition_tenant(&scope, caller)
+                .unwrap_or(&scope)
+                .to_owned();
+            claim_cursor = Some((scope, task_id.clone()));
+            claims.push(ExportedTurnClaim {
+                tenant,
+                task_id,
+                owner,
+                cancel_requested,
+            });
+        }
+        if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(claims)
+}
+
+async fn export_steering_pages(
+    pool: &PgPool,
+    metrics: &dyn crate::metrics::Metrics,
+    caller: &str,
+) -> A2aResult<Vec<crate::store::caller_keys::ExportedSteeringMessage>> {
+    use crate::store::caller_keys::{ExportedSteeringMessage, partition_tenant};
+
+    let mut steering_messages = Vec::new();
+    let mut after_seq = i64::MIN;
+    loop {
+        let rows: Vec<(i64, String, Option<String>, String)> =
+            crate::store::pg_retry::retry(metrics, || {
+                sqlx::query_as(
+                    r"SELECT s.seq, s.scope, c.task_id, s.message
+                       FROM a2a_task_steering s
+                       LEFT JOIN a2a_task_claims c ON c.token = s.token
+                       WHERE s.scope IS NOT NULL
+                         AND strpos(s.scope, E'\x1f') > 0
+                         AND substr(s.scope, strpos(s.scope, E'\x1f') + 1) = $1
+                         AND s.seq > $2
+                       ORDER BY s.seq ASC
+                       LIMIT $3",
+                )
+                .bind(caller)
+                .bind(after_seq)
+                .bind(EXPORT_PAGE_SIZE)
+                .fetch_all(pool)
+            })
+            .await
+            .map_err(|e| failed("export_caller", &e))?;
+        if rows.is_empty() {
+            break;
+        }
+        let page_len = rows.len();
+        for (seq, scope, task_id, message) in rows {
+            after_seq = seq;
+            let tenant = partition_tenant(&scope, caller)
+                .unwrap_or(&scope)
+                .to_owned();
+            steering_messages.push(ExportedSteeringMessage {
+                seq,
+                tenant,
+                task_id,
+                message,
+            });
+        }
+        if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+            break;
+        }
+    }
+    // Include any legacy pre-migration rows with NULL/empty `scope` whose
+    // live claim belongs to `caller` (rolling-upgrade safety).
+    let mut legacy_after_seq = i64::MIN;
+    loop {
+        let rows: Vec<(i64, String, String, String)> =
+            crate::store::pg_retry::retry(metrics, || {
+                sqlx::query_as(
+                    r"SELECT s.seq, c.scope, c.task_id, s.message
+                       FROM a2a_task_steering s
+                       JOIN a2a_task_claims c ON c.token = s.token
+                       WHERE (s.scope IS NULL OR s.scope = '')
+                         AND strpos(c.scope, E'\x1f') > 0
+                         AND substr(c.scope, strpos(c.scope, E'\x1f') + 1) = $1
+                         AND s.seq > $2
+                       ORDER BY s.seq ASC
+                       LIMIT $3",
+                )
+                .bind(caller)
+                .bind(legacy_after_seq)
+                .bind(EXPORT_PAGE_SIZE)
+                .fetch_all(pool)
+            })
+            .await
+            .map_err(|e| failed("export_caller", &e))?;
+        if rows.is_empty() {
+            break;
+        }
+        let page_len = rows.len();
+        for (seq, scope, task_id, message) in rows {
+            legacy_after_seq = seq;
+            let tenant = partition_tenant(&scope, caller)
+                .unwrap_or(&scope)
+                .to_owned();
+            steering_messages.push(ExportedSteeringMessage {
+                seq,
+                tenant,
+                task_id: Some(task_id),
+                message,
+            });
+        }
+        if i64::try_from(page_len).unwrap_or(i64::MAX) < EXPORT_PAGE_SIZE {
+            break;
+        }
+    }
+    steering_messages.sort_by_key(|m| m.seq);
+    Ok(steering_messages)
 }
 
 /// The listener's task, aborted when the last store clone is dropped.

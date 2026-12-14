@@ -20,13 +20,57 @@
 //! never deleted, so the next append always has something to link to.
 
 use std::collections::BTreeSet;
+#[cfg(feature = "encryption")]
+use std::collections::HashSet;
 use std::time::Duration;
 
 use a2a_protocol_extensions::audit::{Actor, AuditRecord, kind};
 use a2a_protocol_types::error::{A2aError, A2aResult};
+use serde_json::{Map, Value};
 
 use super::log::AuditLog;
 use super::store::{LegalHold, logical_base};
+
+/// Page size when scanning an audit chain for subject records or legal holds.
+const SUBJECT_SCAN_PAGE: usize = 1_000;
+
+/// The detail fields whose value is one person, sealed under that person's
+/// key in the context of the field's name.
+///
+/// - `requestedBy`: who asked for an approval.
+/// - `erasedCaller`: whose task data an erasure removed.
+/// - `reviewFor`: the requester an approver answered for, through a review
+///   grant.
+/// - `haltedCaller`: the caller stopped by a `HaltScope::Caller` halt.
+pub(super) const PERSON_FIELDS: [&str; 4] =
+    ["requestedBy", "erasedCaller", "reviewFor", "haltedCaller"];
+
+/// The detail fields whose value is a list of people, each element sealed
+/// under its own person's key in the context `<field>/<index>`.
+///
+/// - `actors`: the agents that acted for the actor (RFC 8693, ADR 0021).
+/// - `approvedBy`: the approvers a quorum had counted.
+pub(super) const PERSON_LISTS: [&str; 2] = ["actors", "approvedBy"];
+
+/// Whether `detail` names `subject` in the clear in any person slot.
+pub(super) fn names_in_clear(detail: &Map<String, Value>, subject: &str) -> bool {
+    PERSON_FIELDS
+        .iter()
+        .any(|f| detail.get(*f).and_then(Value::as_str) == Some(subject))
+        || PERSON_LISTS.iter().any(|f| {
+            detail
+                .get(*f)
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(subject)))
+        })
+}
+
+/// Whether `record` names `subject` in the clear as its actor or in any
+/// person-carrying detail slot.
+pub(super) fn record_names_in_clear(record: &AuditRecord, subject: &str) -> bool {
+    record.actor.as_ref().is_some_and(|a| a.subject == subject)
+        || names_in_clear(&record.detail, subject)
+}
 
 /// Six months, rounded up: the longest six consecutive calendar months
 /// (July–December) are 184 days.
@@ -315,7 +359,7 @@ impl AuditLog {
 
     /// Whether a legal hold is placed on `chain` or its logical base chain,
     /// read from the store now.
-    pub(super) async fn is_held(&self, chain: &str) -> A2aResult<bool> {
+    pub(crate) async fn is_held(&self, chain: &str) -> A2aResult<bool> {
         let base = logical_base(chain);
         Ok(self
             .store()
@@ -323,6 +367,189 @@ impl AuditLog {
             .await?
             .iter()
             .any(|hold| hold.chain == chain || hold.chain == base))
+    }
+
+    /// Returns any chains under an active legal hold that block erasing
+    /// `caller`: every chain in `explicit_chains` that is held (directly or via
+    /// its logical base chain), plus any other held chain in the audit store
+    /// that contains keys or records attributing activity to `caller`.
+    pub(crate) async fn held_chains_blocking_erasure(
+        &self,
+        caller: &str,
+        explicit_chains: &[&str],
+    ) -> A2aResult<Vec<String>> {
+        let holds = self.store().holds().await?;
+        if holds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut blocking = BTreeSet::new();
+        for &chain in explicit_chains {
+            let base = logical_base(chain);
+            if holds
+                .iter()
+                .any(|hold| hold.chain == chain || hold.chain == base)
+            {
+                blocking.insert(base.to_owned());
+            }
+        }
+        for hold in &holds {
+            let base = logical_base(&hold.chain);
+            if blocking.contains(base) {
+                continue;
+            }
+            if self.chain_references_subject(base, caller).await? {
+                blocking.insert(base.to_owned());
+            }
+        }
+        Ok(blocking.into_iter().collect())
+    }
+
+    /// Exports every audit record attributable to `caller` across `chains` (or
+    /// across all chains in the store when `chains` is `None`), ordered
+    /// deterministically by `(time, chain, seq)` (GDPR Art. 15).
+    ///
+    /// When [`AuditPrivacy`](super::AuditPrivacy) is enabled, sealed fields
+    /// belonging to `caller` are opened while third-party sealed handles stay
+    /// opaque so other data subjects' identities are not disclosed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::invalid_params`] when `caller` is empty, or an
+    /// underlying store / decryption error.
+    pub async fn export_subject(
+        &self,
+        caller: &str,
+        chains: Option<&[&str]>,
+    ) -> A2aResult<Vec<AuditRecord>> {
+        if caller.is_empty() {
+            return Err(A2aError::invalid_params(
+                "caller identity must not be empty",
+            ));
+        }
+        let streams = self.resolve_export_streams(chains).await?;
+        let mut results = Vec::new();
+        for stream in streams {
+            #[cfg(feature = "encryption")]
+            let caller_sids = self.subject_sids_for_stream(&stream, caller).await?;
+            let mut after = 0u64;
+            loop {
+                let page = self.store().read(&stream, after, SUBJECT_SCAN_PAGE).await?;
+                let page_len = page.len();
+                let Some(last) = page.last() else { break };
+                after = last.seq;
+                for record in page {
+                    let in_clear = record_names_in_clear(&record, caller);
+                    #[cfg(feature = "encryption")]
+                    let sealed_match = !caller_sids.is_empty()
+                        && super::privacy::record_names_any_sid(&record, &caller_sids);
+                    #[cfg(not(feature = "encryption"))]
+                    let sealed_match = false;
+                    if !in_clear && !sealed_match {
+                        continue;
+                    }
+                    #[cfg(feature = "encryption")]
+                    let exported = match &self.privacy {
+                        Some(privacy) if !caller_sids.is_empty() => {
+                            privacy
+                                .reveal_for_sids(&**self.store(), &record, &caller_sids)
+                                .await?
+                        }
+                        _ => record,
+                    };
+                    #[cfg(not(feature = "encryption"))]
+                    let exported = record;
+                    results.push(exported);
+                }
+                if page_len < SUBJECT_SCAN_PAGE {
+                    break;
+                }
+            }
+        }
+        results.sort_by(|a, b| {
+            a.time
+                .cmp(&b.time)
+                .then_with(|| a.chain.cmp(&b.chain))
+                .then_with(|| a.seq.cmp(&b.seq))
+        });
+        Ok(results)
+    }
+
+    async fn resolve_export_streams(&self, chains: Option<&[&str]>) -> A2aResult<BTreeSet<String>> {
+        let mut streams = BTreeSet::new();
+        if let Some(requested) = chains {
+            for &chain in requested {
+                let base = logical_base(chain);
+                for stream in self.logical_chains(base).await? {
+                    streams.insert(stream);
+                }
+            }
+        } else {
+            for stream in self.store().chains().await? {
+                streams.insert(stream);
+            }
+        }
+        Ok(streams)
+    }
+
+    async fn chain_references_subject(&self, base: &str, caller: &str) -> A2aResult<bool> {
+        let streams = self.logical_chains(base).await?;
+        #[cfg(feature = "encryption")]
+        if let Some(privacy) = &self.privacy {
+            if !privacy
+                .keys_of(&**self.store(), base, caller)
+                .await?
+                .is_empty()
+            {
+                return Ok(true);
+            }
+            for stream in streams.iter().filter(|s| s.as_str() != base) {
+                if !privacy
+                    .keys_of(&**self.store(), stream, caller)
+                    .await?
+                    .is_empty()
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        for stream in &streams {
+            let mut after = 0u64;
+            loop {
+                let page = self.store().read(stream, after, SUBJECT_SCAN_PAGE).await?;
+                let page_len = page.len();
+                let Some(last) = page.last() else { break };
+                after = last.seq;
+                if page.iter().any(|r| record_names_in_clear(r, caller)) {
+                    return Ok(true);
+                }
+                if page_len < SUBJECT_SCAN_PAGE {
+                    break;
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    #[cfg(feature = "encryption")]
+    async fn subject_sids_for_stream(
+        &self,
+        stream: &str,
+        caller: &str,
+    ) -> A2aResult<HashSet<String>> {
+        let Some(privacy) = &self.privacy else {
+            return Ok(HashSet::new());
+        };
+        let base = logical_base(stream);
+        let mut sids = HashSet::new();
+        for key in privacy.keys_of(&**self.store(), base, caller).await? {
+            sids.insert(key.sid);
+        }
+        if stream != base {
+            for key in privacy.keys_of(&**self.store(), stream, caller).await? {
+                sids.insert(key.sid);
+            }
+        }
+        Ok(sids)
     }
 
     /// The record `purge` anchors at and deletes through for `chain`: the last

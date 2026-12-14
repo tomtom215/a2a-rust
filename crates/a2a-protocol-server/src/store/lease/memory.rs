@@ -456,4 +456,61 @@ impl LeaseStore for InMemoryLeaseStore {
         };
         Box::pin(async move { Ok(removed) })
     }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerLeaseExport> {
+        use crate::store::caller_keys::{
+            CallerLeaseExport, ExportedLease, ExportedLeaseGroup, partition_tenant,
+        };
+        let export = if caller.is_empty() {
+            CallerLeaseExport::default()
+        } else {
+            let now = super::now_unix_ms();
+            let state = self.state();
+            let mut leases: Vec<ExportedLease> = state
+                .leases
+                .iter()
+                .filter_map(|((t, task_id), lease)| {
+                    let logical_tenant = partition_tenant(t, caller)?;
+                    Some(ExportedLease {
+                        tenant: logical_tenant.to_owned(),
+                        task_id: task_id.clone(),
+                        ttl_ms: lease.ttl_ms,
+                        deadline_ms: state.effective_deadline(t, lease),
+                        generation: lease.generation,
+                        group_id: lease.group_id.clone(),
+                        lapsed: state.is_entry_lapsed(t, lease, now),
+                    })
+                })
+                .collect();
+            let mut groups: Vec<ExportedLeaseGroup> = state
+                .groups
+                .iter()
+                .filter_map(|((t, group_id), group)| {
+                    let logical_tenant = partition_tenant(t, caller)?;
+                    Some(ExportedLeaseGroup {
+                        tenant: logical_tenant.to_owned(),
+                        group_id: group_id.clone(),
+                        ttl_ms: group.ttl_ms,
+                        deadline_ms: group.deadline_ms,
+                    })
+                })
+                .collect();
+            drop(state);
+            leases.sort_unstable_by(|a, b| {
+                a.tenant
+                    .cmp(&b.tenant)
+                    .then_with(|| a.task_id.cmp(&b.task_id))
+            });
+            groups.sort_unstable_by(|a, b| {
+                a.tenant
+                    .cmp(&b.tenant)
+                    .then_with(|| a.group_id.cmp(&b.group_id))
+            });
+            CallerLeaseExport { leases, groups }
+        };
+        Box::pin(async move { Ok(export) })
+    }
 }

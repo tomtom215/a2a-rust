@@ -301,6 +301,37 @@ impl RequestHandler {
             .map(str::to_owned)
     }
 
+    /// Number of in-flight turns currently running in this process for
+    /// authenticated `caller` across all tenants.
+    pub async fn active_turns_for_caller(&self, caller: &str) -> usize {
+        self.cancellation_tokens
+            .read()
+            .await
+            .values()
+            .filter(|e| e.caller.as_deref() == Some(caller))
+            .count()
+    }
+
+    /// Waits up to `timeout` for every in-flight turn in this process belonging
+    /// to `caller` to finish after a [`HaltScope::Caller`] halt has been
+    /// placed, returning the number of turns still active when the deadline
+    /// elapsed (`0` means all turns drained cleanly).
+    pub async fn drain_caller_turns(&self, caller: &str, timeout: std::time::Duration) -> usize {
+        let deadline = crate::deadline::tokio_from_now(timeout);
+        loop {
+            let active = self.active_turns_for_caller(caller).await;
+            if active == 0 {
+                return 0;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return active;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(10))).await;
+        }
+    }
+
     /// Refuses a send of the job `root` in the current tenant scope (and
     /// optional authenticated `caller`) while it is halted, or while a halt
     /// store has never been read: a process that cannot tell whether it is

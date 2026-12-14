@@ -469,10 +469,44 @@ pub trait TurnClaimStore: Send + Sync + 'static {
     }
 
     /// Permanently removes every turn claim and queued steering message in
-    /// `caller`'s isolated partitions across all tenants (GDPR Art. 17;
-    /// `AUD-P0-06`). Returns total rows removed across claims and steering.
+    /// `caller`'s isolated partitions across all tenants (GDPR Art. 17).
+    ///
+    /// Returns total rows removed across claims and steering. Defaults to
+    /// failing closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller erasure, or an underlying storage error.
     fn erase_caller<'a>(&'a self, _caller: &'a str) -> Fut<'a, u64> {
-        Box::pin(async { Ok(0) })
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this turn claim store does not support caller erasure",
+            ))
+        })
+    }
+
+    /// Exports every turn claim and queued steering message attributed to
+    /// `caller`'s isolated partitions across all tenants (GDPR Art. 15 / 20).
+    ///
+    /// Defaults to failing closed with
+    /// [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::unsupported_operation`](a2a_protocol_types::error::A2aError::unsupported_operation)
+    /// when the store does not support caller data export, or an underlying
+    /// storage error.
+    fn export_caller<'a>(
+        &'a self,
+        _caller: &'a str,
+    ) -> Fut<'a, crate::store::caller_keys::CallerTurnClaimExport> {
+        Box::pin(async {
+            Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                "this turn claim store does not support caller data export",
+            ))
+        })
     }
 }
 
