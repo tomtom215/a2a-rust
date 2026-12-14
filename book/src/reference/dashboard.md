@@ -6,9 +6,9 @@ Interactive visualization of performance measurements for the `a2a-protocol-sdk`
 Rust implementation. All data is auto-generated from
 [Criterion.rs](https://github.com/bheisler/criterion.rs) benchmark results by CI.
 
-<div style="margin: 16px 0; padding: 12px 16px; background: #141417; border: 1px solid #232329; border-radius: 8px; font-size: 14px;">
+<div style="margin: 16px 0; padding: 12px 16px; background: var(--a2a-soft); border: 1px solid var(--a2a-border); border-radius: 8px; font-size: 14px;">
 <strong>Open the interactive dashboard:</strong>
-<a href="benchmark-dashboard.html" style="color: #00e5cc; text-decoration: none; font-weight: 600;">
+<a href="benchmark-dashboard.html" style="color: var(--a2a-link); text-decoration: none; font-weight: 600;">
 Benchmark Dashboard &rarr;
 </a>
 </div>

@@ -12,15 +12,15 @@ built on `hyper` and `rustls` (`a2a-protocol-net`) with no dependency on
 ```rust,no_run
 use a2a_protocol_telemetry::Telemetry;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let telemetry = Telemetry::builder()
-    .with_default_service_name("my-a2a-service")
-    .with_export_where_configured()
-    .build()?;
-telemetry.install_subscriber();
-// Dropping `telemetry` (or calling `telemetry.shutdown()`) flushes exporters.
-# Ok(())
-# }
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let telemetry = Telemetry::builder()
+        .with_default_service_name("my-a2a-service")
+        .with_export_where_configured()
+        .build()?;
+    telemetry.install_subscriber();
+    // Dropping `telemetry` (or calling `telemetry.shutdown()`) flushes exporters.
+    Ok(())
+}
 ```
 
 ## Features

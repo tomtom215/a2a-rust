@@ -24,17 +24,17 @@ Every Rust block in this README is compiled as a doctest of the crate; the
 ones that need a live agent are compiled but not run.
 
 ```rust,no_run
-use a2a_protocol_client::ClientBuilder;
+use a2a_protocol_client::{ClientBuilder, ClientError};
 use a2a_protocol_types::{Message, MessageRole, MessageSendParams, Part};
 
-# #[tokio::main]
-# async fn main() -> Result<(), a2a_protocol_client::ClientError> {
-let client = ClientBuilder::new("http://localhost:3000").build()?;
-let message = Message::new("msg-1", MessageRole::User, vec![Part::text("Hello")]);
-let response = client.send_message(MessageSendParams::new(message)).await?;
-# let _ = response;
-# Ok(())
-# }
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = ClientBuilder::new("http://localhost:3000").build()?;
+    let message = Message::new("msg-1", MessageRole::User, vec![Part::text("Hello")]);
+    let response = client.send_message(MessageSendParams::new(message)).await?;
+    println!("{response:?}");
+    Ok(())
+}
 ```
 
 ## Key Types
@@ -77,17 +77,16 @@ All 11 A2A v1.0 methods are methods of `A2aClient`:
 ## Agent Discovery
 
 ```rust,no_run
-use a2a_protocol_client::{A2aClient, ClientBuilder, resolve_agent_card};
+use a2a_protocol_client::{A2aClient, ClientBuilder, ClientError, resolve_agent_card};
 
-# #[tokio::main]
-# async fn main() -> Result<(), a2a_protocol_client::ClientError> {
-let card = resolve_agent_card("http://localhost:3000").await?;
-let client = ClientBuilder::from_card(&card)?.build()?;
-// or, with no further configuration:
-let client = A2aClient::from_card(&card)?;
-# let _ = client;
-# Ok(())
-# }
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let card = resolve_agent_card("http://localhost:3000").await?;
+    let _configured = ClientBuilder::from_card(&card)?.build()?;
+    // Or, with no further configuration:
+    let _client = A2aClient::from_card(&card)?;
+    Ok(())
+}
 ```
 
 `from_card` considers only interfaces for this SDK's protocol major (an agent
@@ -105,26 +104,31 @@ sets `capabilities.streaming`, `pushNotifications` or `extendedAgentCard` to
 ## Streaming
 
 ```rust,no_run
-use a2a_protocol_client::ClientBuilder;
+use a2a_protocol_client::{ClientBuilder, ClientError};
 use a2a_protocol_types::{Message, MessageRole, MessageSendParams, Part, StreamResponse};
 
-# #[tokio::main]
-# async fn main() -> Result<(), a2a_protocol_client::ClientError> {
-# let client = ClientBuilder::new("http://localhost:3000").build()?;
-# let params = MessageSendParams::new(Message::new("m", MessageRole::User, vec![Part::text("hi")]));
-let mut stream = client.stream_message(params).await?;
-while let Some(event) = stream.next().await {
-    match event? {
-        StreamResponse::StatusUpdate(ev) => println!("status: {:?}", ev.status.state),
-        StreamResponse::ArtifactUpdate(ev) => println!("artifact: {}", ev.artifact.id),
-        StreamResponse::Task(task) => println!("task: {}", task.id),
-        StreamResponse::Message(msg) => println!("message: {:?}", msg.text()),
-        // `StreamResponse` is `#[non_exhaustive]`.
-        _ => {}
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = ClientBuilder::new("http://localhost:3000").build()?;
+    let params = MessageSendParams::new(Message::new(
+        "msg-1",
+        MessageRole::User,
+        vec![Part::text("Hello")],
+    ));
+
+    let mut stream = client.stream_message(params).await?;
+    while let Some(event) = stream.next().await {
+        match event? {
+            StreamResponse::StatusUpdate(ev) => println!("status: {:?}", ev.status.state),
+            StreamResponse::ArtifactUpdate(ev) => println!("artifact: {}", ev.artifact.id),
+            StreamResponse::Task(task) => println!("task: {}", task.id),
+            StreamResponse::Message(msg) => println!("message: {:?}", msg.text()),
+            // `StreamResponse` is `#[non_exhaustive]`.
+            _ => {}
+        }
     }
+    Ok(())
 }
-# Ok(())
-# }
 ```
 
 ## Interceptors & Auth
@@ -133,20 +137,21 @@ while let Some(event) = stream.next().await {
 use std::sync::Arc;
 
 use a2a_protocol_client::{
-    AuthInterceptor, ClientBuilder, CredentialsStore, InMemoryCredentialsStore, RetryPolicy,
-    SessionId,
+    AuthInterceptor, ClientBuilder, ClientError, CredentialsStore, InMemoryCredentialsStore,
+    RetryPolicy, SessionId,
 };
 
-let session = SessionId::new("session-1");
-let store = Arc::new(InMemoryCredentialsStore::new());
-store.set(session.clone(), "bearer", "my-token".into());
+fn main() -> Result<(), ClientError> {
+    let session = SessionId::new("session-1");
+    let store = Arc::new(InMemoryCredentialsStore::new());
+    store.set(session.clone(), "bearer", "my-token".into());
 
-let client = ClientBuilder::new("http://localhost:3000")
-    .with_interceptor(AuthInterceptor::new(store, session))
-    .with_retry_policy(RetryPolicy::default())
-    .build()?;
-# let _ = client;
-# Ok::<(), a2a_protocol_client::ClientError>(())
+    let _client = ClientBuilder::new("http://localhost:3000")
+        .with_interceptor(AuthInterceptor::new(store, session))
+        .with_retry_policy(RetryPolicy::default())
+        .build()?;
+    Ok(())
+}
 ```
 
 ## Transport Selection

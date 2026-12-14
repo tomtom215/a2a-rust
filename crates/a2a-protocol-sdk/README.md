@@ -22,6 +22,8 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust), an independent
 Every Rust block in this README is compiled as a doctest of the crate.
 
 ```rust
+use std::sync::Arc;
+
 use a2a_protocol_sdk::prelude::*;
 
 struct Echo;
@@ -31,15 +33,17 @@ agent_executor!(Echo, |ctx, queue| async {
     emit.status(TaskState::Completed).await
 });
 
-// A published card needs at least one skill, each with a tag (spec §5.7).
-let card = AgentCard::new("echo", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000"))
-    .with_description("An example agent")
-    .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
-let handler = RequestHandlerBuilder::new(Echo).with_agent_card(card).build()?;
-let _dispatcher = JsonRpcDispatcher::new(std::sync::Arc::new(handler));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A published card needs at least one skill, each with a tag (spec §5.7).
+    let card = AgentCard::new("echo", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000"))
+        .with_description("An example agent")
+        .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
+    let handler = RequestHandlerBuilder::new(Echo).with_agent_card(card).build()?;
+    let _dispatcher = JsonRpcDispatcher::new(Arc::new(handler));
 
-let _client = ClientBuilder::new("http://localhost:3000").build()?;
-# Ok::<(), Box<dyn std::error::Error>>(())
+    let _client = ClientBuilder::new("http://localhost:3000").build()?;
+    Ok(())
+}
 ```
 
 ## Modules

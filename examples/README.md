@@ -4,9 +4,11 @@
 # Examples
 
 End-to-end examples for the [a2a-rust](https://github.com/tomtom215/a2a-rust)
-SDK. Each is a `publish = false` crate in this workspace that depends on the
-SDK by path, so run it from the repository root. [`harness/`](harness/) is
-not an example: it is the shared library that computes the coverage matrix.
+SDK. Most are `publish = false` crates in the root workspace; three standalone
+examples (`deploy-agent`, `genai-agent`, `incident-response`) carry their own
+manifests outside the root workspace and take `--manifest-path`. All depend on
+the SDK by path, so run them from the repository root. [`harness/`](harness/)
+is not an example: it is the shared library that computes the coverage matrix.
 
 ## Start here
 
@@ -28,12 +30,12 @@ command. "Exits" means a default run checks itself and exits with a status;
 | Example | What it shows | Run | Needs | Default run |
 |---|---|---|---|---|
 | [hello-agent](hello-agent/) | The smallest complete agent: an executor, a card and a JSON-RPC listener in one file | `cargo run -p hello-agent` | Nothing | Serves |
-| [deploy-agent](deploy-agent/) | The same agent made deployable: `PORT`/`AGENT_URL`/`A2A_DATABASE_URL` configuration, `/health` and `/ready`, graceful shutdown, a Dockerfile and a Kubernetes manifest | `cargo run -p deploy-agent` | Docker or Kubernetes, optionally | Serves |
+| [deploy-agent](deploy-agent/) | The same agent made deployable: `PORT`/`AGENT_URL`/`A2A_DATABASE_URL` configuration, `/health` and `/ready`, graceful shutdown, a Dockerfile and a Kubernetes manifest | `cargo run --manifest-path examples/deploy-agent/Cargo.toml` | Docker or Kubernetes, optionally | Serves |
 | [echo-agent](echo-agent/) | All four bindings behind one handler; drives every method over each and prints the coverage matrix, then runs counter-tests against an agent that declares no optional capabilities | `cargo run -p echo-agent` | Nothing | Exits |
-| [incident-response](incident-response/) | Three agents handling an incident: multi-turn `INPUT_REQUIRED`, delegation, streaming progress, artifacts, cooperative cancellation; then the surface matrix and sixteen production-hardening checks (tenancy, four authentication mechanisms, limits, retries, three task stores, signing, telemetry, HTTPS push, shutdown) | `cargo run -p incident-response` | A model and PostgreSQL, optionally | Serves after the demo; `INCIDENT_EXIT_WHEN_DONE=1` exits |
+| [incident-response](incident-response/) | Three agents handling an incident: multi-turn `INPUT_REQUIRED`, delegation, streaming progress, artifacts, cooperative cancellation; then the surface matrix and sixteen production-hardening checks (tenancy, four authentication mechanisms, limits, retries, three task stores, signing, telemetry, HTTPS push, shutdown) | `cargo run --manifest-path examples/incident-response/Cargo.toml` | A model and PostgreSQL, optionally | Serves after the demo; `INCIDENT_EXIT_WHEN_DONE=1` exits |
 | [agent-team](agent-team/) | A team of agents over JSON-RPC, REST and gRPC, plus one serving all four bindings: 100 end-to-end tests, with a feature table computed from the results; the SDK's dogfood suite | `cargo run -p agent-team` | Nothing | Exits |
-| [resilient-agent](resilient-agent/) | Durability across a handler restart (SQLite stores reopened by a fresh handler, including a task cut off mid-stream); failure injection with the numbers the SDK reports; two replicas over in-memory and shared PostgreSQL stores. Each check states what the SDK does **not** do: no executor retry or resume, no push redelivery, no cross-replica events | `cargo run -p resilient-agent` | PostgreSQL, optionally | Exits |
-| [genai-agent](genai-agent/) | An LLM-backed agent through [genai](https://crates.io/crates/genai); all four bindings and the surface matrix | `cargo run -p genai-a2a-agent` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
+| [resilient-agent](resilient-agent/) | Durability across a handler restart (SQLite stores reopened by a fresh handler, including a task cut off mid-stream); failure injection with the numbers the SDK reports; two replicas over in-memory and shared PostgreSQL stores (cross-replica event replay via the shared event log and shared rate limiting; PostgreSQL also supports cross-replica steering via `PostgresTurnClaims`). States the exact boundaries: no automatic executor retry or mid-turn resume, and in-handler push delivery does not re-queue failures unless a durable `PushOutbox` (`SqlitePushOutbox` / `PostgresPushOutbox`) is configured | `cargo run -p resilient-agent` | PostgreSQL, optionally | Exits |
+| [genai-agent](genai-agent/) | An LLM-backed agent through [genai](https://crates.io/crates/genai); all four bindings and the surface matrix | `cargo run --manifest-path examples/genai-agent/Cargo.toml` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
 | [rig-agent](rig-agent/) | A rig-core agent with tool calling: a bounded tool loop over a two-tool catalogue, showing where tool calling sits relative to A2A. Passes the in-repo TCK (21 of 21 graded, 1 not applicable; gated by `tck.yml`) | `cargo run -p rig-a2a-agent` | A model, optionally | Exits; `A2A_BIND_ADDR` serves |
 | [tool-loop-agent](tool-loop-agent/) | Tool calling from the SDK alone: `ToolLoopExecutor` over `OpenAiChatModel` (feature `tool-loop`, ADR 0022), two service-inventory tools, asked one question through the A2A client; prints the answer and the `tool-trace` artifact | `cargo run -p tool-loop-agent -- "a question"` | A model (`TOOL_LOOP_BASE_URL`) | Exits |
 | [live-model](live-model/) | The SDK end to end against a real model: the tool loop streamed and signature-verified on all four bindings, provenance refusal, idempotency, budget exhaustion, delegation under a budget, halt and an approval quorum of two, each reported pass, fail or not exercised. The README records runs with Qwen3-1.7B and Qwen3.5-2B on llama-server | `cargo run --release -p live-model` | A model (`LIVE_BASE_URL`) | Exits |
@@ -123,9 +125,9 @@ a matrix cell never ran, and in `incident-response` `3` a hardening check
 failed and `4` a capability went unexercised. `ci.yml`'s `example-surface`
 job runs five of the six, each leg proven able to fail by injection, and
 `resilient-agent` and `swarm` beside them; its `dogfood` job runs
-`agent-team`. `hello-agent`,
-`deploy-agent`, `mcp-agent`, `mcp-bridge` and `langfuse-agent` are covered by
-their tests under `cargo test --workspace`.
+`agent-team`. `hello-agent`, `mcp-agent`, `mcp-bridge` and `langfuse-agent`
+are covered by their tests under `cargo test --workspace`, and standalone
+`deploy-agent` by `cargo test --manifest-path examples/deploy-agent/Cargo.toml`.
 
 ### Beyond the protocol
 
@@ -138,7 +140,7 @@ tenant-partitioned variants), agent-card signing, the `Metrics` hook,
 OpenTelemetry both in-process and over OTLP, HTTPS push delivery and graceful
 shutdown. Each asserts the specific wrong answer it rules out, and each was
 proven able to fail by removing the capability it covers. Run them alone with
-`cargo run -p incident-response -- harden`.
+`cargo run --manifest-path examples/incident-response/Cargo.toml -- harden`.
 
 A check that needs something the example cannot start reports `[NOT RUN]`,
 naming what to set, rather than passing quietly. Only PostgreSQL is in that

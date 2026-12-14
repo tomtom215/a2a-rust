@@ -12,13 +12,13 @@ workflow checks that it covers the version being tagged.)
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.17.x  | :white_check_mark: |
-| < 0.17  | :x:                |
+| 0.16.x  | :white_check_mark: |
+| < 0.16  | :x:                |
 
 ### How long a line is supported
 
 Exactly as long as it is the latest minor line. The day a new minor release
-(`0.17.0`) is published, the previous line (`0.16.x`) stops receiving fixes,
+(for example, `0.16.0`) is published, the previous line (`0.15.x`) stops receiving fixes,
 security fixes included; there is no overlap window and no long-term-support
 line. A fix for a vulnerability ships as a patch release of the current line
 — `0.14.1` for GHSA-hr9h-6jvf-wvg6 is the precedent. Pin and plan
@@ -70,10 +70,12 @@ delay a notification you are required to make.
 
 This policy covers **every crate published from this repository**:
 
-* **The four workspace crates** — `a2a-protocol-types`, `a2a-protocol-client`,
-  `a2a-protocol-server` and `a2a-protocol-sdk`. These are the `members` of the
-  root `Cargo.toml` that are published; the example, benchmark, book-test and
-  TCK members are `publish = false` and are not covered.
+* **The published workspace crates** — `a2a-protocol-types`,
+  `a2a-protocol-client`, `a2a-protocol-server`, and `a2a-protocol-sdk` (plus
+  `a2a-protocol-extensions`, `a2a-protocol-net`, and `a2a-protocol-telemetry`
+  from `0.17.0` onward). These are the `members` of the root `Cargo.toml` that
+  are published; the example, benchmark, book-test, discovery, and TCK members
+  are `publish = false` and are not covered.
 * **`bindings/a2a-protocol-slimrpc`**, which is publishable and **is covered by
   this policy**, even though it is deliberately *outside* the root workspace —
   it is not in `Cargo.toml`'s `members` list and carries its own `Cargo.lock`
@@ -140,16 +142,17 @@ Know what you can and cannot verify about a release:
 
 | Artifact | Signed? | How to verify |
 |---|---|---|
-| Git tags `v0.2.0` … `v0.7.0` | **No** | Nothing to verify. These ten are lightweight — unannotated and unsigned — so they carry no tagger identity, no date, and no signature. |
-| Git tags after `v0.14.1` | **Signed** | `release.yml` refuses a release whose tag is not signed by a key in `.github/release-signers/` on `main`. Check one yourself with `scripts/verify_tag_signature.sh <tag>`. |
-| Git tags `v0.8.0` … `v0.14.1` | **Not signed, but annotated** | `git cat-file -t v0.9.0` prints `tag`, and `git for-each-ref` shows a tagger and a date. That establishes *who cut the release and when*; it does not establish authenticity, because nothing is GPG/SSH-signed, so `git tag -v` still cannot verify any release. `release.yml` refuses a lightweight tag, so this holds for every future release. |
+| Git tags `v0.15.0` and later | **Yes (SSH-signed)** | `release.yml` refuses any release whose tag is not signed by a key in `.github/release-signers/` on `main`. Verify with `scripts/verify_tag_signature.sh <tag>` (or `git tag -v <tag>` with `gpg.ssh.allowedSignersFile=.github/release-signers/allowed_signers`). |
+| Git tags `v0.8.0` … `v0.14.1` | **Not signed, but annotated** | `git cat-file -t v0.9.0` prints `tag`, and `git for-each-ref` shows a tagger and a date. That establishes *who cut the release and when*, but these historical tags were not GPG/SSH-signed, so `git tag -v` cannot verify them. |
+| Git tags `v0.2.0` … `v0.7.0` | **No** | Nothing to verify. These ten historical tags are lightweight — unannotated and unsigned — so they carry no tagger identity, no date, and no signature. |
 | Release binaries / SBOMs | Yes | Attested in the release workflow; verify with `gh attestation verify` as [`RELEASING.md`](RELEASING.md) step 3 shows. |
 | Published crates | **No** — integrity only | crates.io records a SHA-256 checksum per `.crate`, which cargo verifies on download. A checksum proves the bytes are the ones crates.io holds, not who published them; this file said "signed" until 2026-09-24. The release's `SHA256SUMS` asset and build attestation are what tie a `.crate` to this repository. |
 
 If you need a cryptographic link between a published version and this
 repository, use the build provenance attestations the release workflow
-attaches (`gh attestation verify`, `RELEASING.md` step 3). Annotation was adopted at `v0.8.0` and is enforced. Signing
-is enforced from the first release after `v0.14.1`: the trusted keys are the
+attaches (`gh attestation verify`, `RELEASING.md` step 3). Tag annotation was
+adopted at `v0.8.0` and is enforced by `release.yml`. Tag signing is enforced
+from `v0.15.0` onward (every release after `v0.14.1`): the trusted keys are the
 files in `.github/release-signers/`, which is also how an adopter obtains
 them.
 

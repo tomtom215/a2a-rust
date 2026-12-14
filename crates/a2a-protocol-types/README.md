@@ -49,41 +49,43 @@ doctest of the crate.
 ```rust
 use a2a_protocol_types::{AgentCard, Message, MessageRole, Part, StreamResponse};
 
-// An agent card, as served at `/.well-known/agent-card.json`.
-let json = r#"{
-    "name": "Weather Agent",
-    "description": "Provides weather forecasts",
-    "version": "1.0.0",
-    "supportedInterfaces": [{
-        "url": "https://weather.example.com/rpc",
-        "protocolBinding": "JSONRPC",
-        "protocolVersion": "1.0"
-    }],
-    "defaultInputModes": ["text/plain"],
-    "defaultOutputModes": ["text/plain"],
-    "skills": [],
-    "capabilities": {}
-}"#;
-let card: AgentCard = serde_json::from_str(json)?;
-assert_eq!(card.name, "Weather Agent");
-
-// A message to send.
-let msg = Message::new("msg-001", MessageRole::User, vec![Part::text("Hello, agent!")]);
-assert_eq!(msg.text(), Some("Hello, agent!"));
-
-// Streaming events. `StreamResponse` is `#[non_exhaustive]`, so a match
-// needs a wildcard arm for variants a later specification adds.
 fn describe(event: &StreamResponse) -> &'static str {
     match event {
         StreamResponse::StatusUpdate(_) => "status",
         StreamResponse::ArtifactUpdate(_) => "artifact",
         StreamResponse::Task(_) => "task",
         StreamResponse::Message(_) => "message",
+        // `StreamResponse` is `#[non_exhaustive]`: keep a wildcard arm.
         _ => "newer event",
     }
 }
-# let _ = describe;
-# Ok::<(), serde_json::Error>(())
+
+fn main() -> Result<(), serde_json::Error> {
+    // An agent card, as served at `/.well-known/agent-card.json`.
+    let json = r#"{
+        "name": "Weather Agent",
+        "description": "Provides weather forecasts",
+        "version": "1.0.0",
+        "supportedInterfaces": [{
+            "url": "https://weather.example.com/rpc",
+            "protocolBinding": "JSONRPC",
+            "protocolVersion": "1.0"
+        }],
+        "defaultInputModes": ["text/plain"],
+        "defaultOutputModes": ["text/plain"],
+        "skills": [],
+        "capabilities": {}
+    }"#;
+    let card: AgentCard = serde_json::from_str(json)?;
+    assert_eq!(card.name, "Weather Agent");
+
+    // A message to send.
+    let msg = Message::new("msg-001", MessageRole::User, vec![Part::text("Hello, agent!")]);
+    assert_eq!(msg.text(), Some("Hello, agent!"));
+    assert_eq!(describe(&StreamResponse::Message(msg)), "message");
+
+    Ok(())
+}
 ```
 
 ## Protocol Constants

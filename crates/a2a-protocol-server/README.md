@@ -11,7 +11,7 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust), an independent
 
 ```toml
 [dependencies]
-a2a-protocol-server = "0.17"
+a2a-protocol-server = "0.16"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -45,19 +45,19 @@ agent_executor!(MyAgent, |ctx, queue| async {
     EventEmitter::new(ctx, queue).complete_with_text("Hello!").await
 });
 
-# #[tokio::main]
-# async fn main() -> Result<(), Box<dyn std::error::Error>> {
-let card = AgentCard::new("my-agent", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000"))
-    .with_description("An example agent")
-    .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
-let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
-Server::bind("0.0.0.0:3000")
-    .await?
-    .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-    .await
-    .into_result()?;
-# Ok(())
-# }
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let card = AgentCard::new("my-agent", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000"))
+        .with_description("An example agent")
+        .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
+    let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
+    Server::bind("0.0.0.0:3000")
+        .await?
+        .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
+        .await
+        .into_result()?;
+    Ok(())
+}
 ```
 
 This runs under `ServeConfig::default()` (a 30 s header-read timeout, a 75 s
@@ -71,27 +71,21 @@ free `serve` and `serve_with_addr` are deprecated since 0.16.0: neither can be
 stopped.
 
 ```rust,no_run
-# use std::sync::Arc;
-# use a2a_protocol_server::{EventEmitter, JsonRpcDispatcher, RequestHandlerBuilder, agent_executor};
-# use a2a_protocol_types::{AgentCard, AgentInterface, AgentSkill, TaskState};
-# struct MyAgent;
-# agent_executor!(MyAgent, |ctx, queue| async {
-#     EventEmitter::new(ctx, queue).status(TaskState::Completed).await
-# });
-use a2a_protocol_server::{ServeConfig, Server, shutdown_signal};
+use std::sync::Arc;
 
-# #[tokio::main]
-# async fn main() -> Result<(), Box<dyn std::error::Error>> {
-# let card = AgentCard::new("my-agent", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000")).with_description("An example agent").with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
-# let handler = Arc::new(RequestHandlerBuilder::new(MyAgent).with_agent_card(card).build()?);
-let report = Server::bind("0.0.0.0:3000")
-    .await?
-    .with_config(ServeConfig::default().with_max_connections(10_000))
-    .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-    .await;
-println!("{report:?}");
-# Ok(())
-# }
+use a2a_protocol_server::{
+    JsonRpcDispatcher, RequestHandler, ServeConfig, Server, shutdown_signal,
+};
+
+pub async fn serve_with_cap(handler: Arc<RequestHandler>) -> std::io::Result<()> {
+    let report = Server::bind("0.0.0.0:3000")
+        .await?
+        .with_config(ServeConfig::default().with_max_connections(10_000))
+        .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
+        .await;
+    println!("{report:?}");
+    Ok(())
+}
 ```
 
 ## Architecture

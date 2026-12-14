@@ -123,6 +123,7 @@ jobs:
           # --no-preserve=mode because the runner's umask flips some bits that
           # `cp -a` otherwise preserves and trips GitHub Pages permission checks.
           cp -r --no-preserve=mode book/static/. book/book/
+          python3 scripts/gen_llms_txt.py --self-test
           python3 scripts/gen_llms_txt.py --check
           python3 scripts/gen_llms_txt.py --full book/book/llms-full.txt
           # Sanity-check the critical files landed where they are expected.
@@ -141,7 +142,13 @@ jobs:
         run: python3 scripts/build_docs_site.py build --dev book/book --out site
 
       - name: Versioned site is complete
-        run: python3 scripts/build_docs_site.py check site
+        run: |
+          set -euo pipefail
+          python3 scripts/build_docs_site.py check site
+          test -f site/llms.txt
+          test -f site/llms-full.txt
+          test ! -e site/dev/llms.txt
+          test ! -e site/dev/llms-full.txt
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

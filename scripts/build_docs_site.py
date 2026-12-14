@@ -59,8 +59,8 @@ API_CRATES = (
 )
 # Root-only files: crawlers read them at the host root and nowhere else.
 ROOT_ONLY = ("robots.txt", "sitemap.xml")
-# Root-only AI discovery files: served at host root (copied from latest release
-# or from dev until the latest release ships them), never duplicated under /vX.Y/ or /dev/.
+# Root-only AI discovery files: served at host root from the latest release
+# tag only (never copied from dev), and never duplicated under /vX.Y/ or /dev/.
 ROOT_ONLY_OPTIONAL = ("llms.txt", "llms-full.txt")
 API_404_MARKER = "a2a-api-redirect"
 # Identifiers this project mints on its own domain, each with the chapter
@@ -126,6 +126,13 @@ def build_line(line: Line, work: Path, mdbook: str, latest: bool) -> Path:
         if not has_path(line.tag, "scripts/seo_postprocess.py"):
             sys.exit(f"error: {line.tag} has no scripts/seo_postprocess.py for the root")
         paths.append("scripts/seo_postprocess.py")
+        # Export every workspace crate manifest at the release tag so
+        # `gen_llms_txt.py` can read the SDK version and each crate's
+        # `publish = false` flag directly instead of guessing.
+        crate_tree = git("ls-tree", "-r", "--name-only", line.tag, "--", "crates").decode()
+        for rel in crate_tree.splitlines():
+            if rel.endswith("/Cargo.toml") and rel.count("/") == 2:
+                paths.append(rel)
     export(line.tag, src, paths)
     subprocess.run([mdbook, "build", "book"], cwd=src, check=True, capture_output=True)
     built = src / "book" / "book"
@@ -136,6 +143,33 @@ def build_line(line: Line, work: Path, mdbook: str, latest: bool) -> Path:
         seo = src / "scripts" / "seo_postprocess.py"
         for extra in ([], ["--check"]):
             subprocess.run([sys.executable, str(seo), str(built), *extra], check=True)
+        # Build llms.txt / llms-full.txt from the latest release tag's own
+        # book and Cargo manifests — never copy unreleased dev/llms.txt to `/`.
+        gen_llms = ROOT / "scripts" / "gen_llms_txt.py"
+        if gen_llms.is_file():
+            if not (built / "llms.txt").is_file():
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(gen_llms),
+                        "--root",
+                        str(src),
+                        "--out",
+                        str(built / "llms.txt"),
+                    ],
+                    check=True,
+                )
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(gen_llms),
+                    "--root",
+                    str(src),
+                    "--full",
+                    str(built / "llms-full.txt"),
+                ],
+                check=True,
+            )
     version = msrv(src / "Cargo.toml")
     if version:
         for page in built.rglob("*.html"):
@@ -205,9 +239,6 @@ def assemble(dev: Path, builds: list[tuple[Line, Path]], out: Path) -> None:
         shutil.copytree(built, out / f"v{line.label}")
         roles[f"v{line.label}"] = line.label
     shutil.copytree(dev, out / "dev")
-    for name in ROOT_ONLY_OPTIONAL:
-        if not (out / name).is_file() and (dev / name).is_file():
-            shutil.copyfile(dev / name, out / name)
     for sub in roles:
         for name in (*ROOT_ONLY, *ROOT_ONLY_OPTIONAL):
             (out / sub / name).unlink(missing_ok=True)
@@ -281,10 +312,26 @@ def check(site: Path) -> list[str]:
         for sub in roles:
             if (site / sub / name).exists():
                 faults.append(f"/{sub}/{name} exists; crawlers read it only at the root")
+    latest_release = versions[0]["release"] if versions else ""
+    llms_path = site / "llms.txt"
+    if llms_path.is_file() and latest_release:
+        llms_text = llms_path.read_text(encoding="utf-8")
+        if f"`a2a-protocol-sdk` `{latest_release}`" not in llms_text:
+            faults.append(
+                f"/llms.txt does not match latest release {latest_release} "
+                "(must be generated from the latest release tag, never dev)"
+            )
+    llms_full_path = site / "llms-full.txt"
+    if llms_full_path.is_file() and latest_release:
+        first_line = llms_full_path.read_text(encoding="utf-8").splitlines()[:1]
+        if not first_line or f"(v{latest_release}," not in first_line[0]:
+            faults.append(
+                f"/llms-full.txt does not match latest release {latest_release} "
+                "(must be generated from the latest release tag, never dev)"
+            )
     for name in ASSET_NAMES:
         if not (site / name).is_file():
             faults.append(f"/{name} is missing")
-    latest_release = versions[0]["release"] if versions else ""
     for v in versions:
         api = (site / "" if v["path"] == "" else site / f"v{v['label']}") / "api" / "index.html"
         if not api.is_file() or sdk_docs(v["release"]) not in api.read_text(encoding="utf-8"):

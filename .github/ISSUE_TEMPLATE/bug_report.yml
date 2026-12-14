@@ -6,14 +6,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Found a **security** vulnerability instead? Don't file it here — see [SECURITY.md](../../SECURITY.md) for how to report it privately.
+        Found a **security** vulnerability instead? Don't file it here — see [SECURITY.md](https://github.com/tomtom215/a2a-rust/blob/main/SECURITY.md) for how to report it privately.
 
   - type: input
     id: crate-version
     attributes:
       label: Crate(s) and version(s)
-      description: e.g. `a2a-protocol-server 0.8.0`. Run `cargo tree -p a2a-protocol-server` if unsure which version resolved.
-      placeholder: a2a-protocol-server 0.8.0
+      description: e.g. `a2a-protocol-server 0.16.0`. Run `cargo tree -p a2a-protocol-server` if unsure which version resolved.
+      placeholder: a2a-protocol-server 0.16.0
     validations:
       required: true
 

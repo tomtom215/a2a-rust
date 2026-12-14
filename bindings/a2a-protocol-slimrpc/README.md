@@ -237,21 +237,20 @@ Every Rust block in this README is compiled as a doctest of the crate; they
 need a live SLIM fabric to run, so they are compiled but not run.
 
 ```rust,no_run
-use a2a_protocol_slimrpc::{SlimName, SlimRpcTransport};
 use a2a_protocol_client::ClientBuilder;
+use a2a_protocol_slimrpc::{SlimName, SlimRpcTransport};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let agent = SlimName::parse("slim://org/demo/echo_agent")?;
-let transport = SlimRpcTransport::builder(agent)
-    .with_shared_secret("caller", std::env::var("SLIM_SECRET")?)?
-    .connect()?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let agent = SlimName::parse("slim://org/demo/echo_agent")?;
+    let transport = SlimRpcTransport::builder(agent)
+        .with_shared_secret("caller", std::env::var("SLIM_SECRET")?)?
+        .connect()?;
 
-let client = ClientBuilder::new("slim://org/demo/echo_agent")
-    .with_custom_transport(transport)
-    .build()?;
-# let _ = client;
-# Ok(())
-# }
+    let _client = ClientBuilder::new("slim://org/demo/echo_agent")
+        .with_custom_transport(transport)
+        .build()?;
+    Ok(())
+}
 ```
 
 Retries, interceptors, auth and the typed method surface all work exactly as
@@ -260,26 +259,26 @@ they do over JSON-RPC — only the wire underneath changes.
 ## Server
 
 ```rust,no_run
-use a2a_protocol_slimrpc::{SlimName, SlimRpcServer};
+use std::sync::Arc;
 
-# use std::sync::Arc;
-# use a2a_protocol_slimrpc::RequestHandler;
-# use a2a_protocol_types::agent_card::AgentCard;
-# async fn example(
-#     handler: Arc<RequestHandler>,
-#     mut card: AgentCard,
-# ) -> Result<(), Box<dyn std::error::Error>> {
-let name = SlimName::parse("slim://org/demo/echo_agent")?;
-let server = SlimRpcServer::builder(handler, name)
-    .with_shared_secret("echo_agent", std::env::var("SLIM_SECRET")?)?
-    .build()?;
+use a2a_protocol_slimrpc::{RequestHandler, SlimName, SlimRpcServer};
+use a2a_protocol_types::agent_card::AgentCard;
 
-// Advertise it so callers can discover the binding.
-card.supported_interfaces.push(server.agent_interface());
+pub async fn serve_agent(
+    handler: Arc<RequestHandler>,
+    mut card: AgentCard,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let name = SlimName::parse("slim://org/demo/echo_agent")?;
+    let server = SlimRpcServer::builder(handler, name)
+        .with_shared_secret("echo_agent", std::env::var("SLIM_SECRET")?)?
+        .build()?;
 
-server.serve().await?;
-# Ok(())
-# }
+    // Advertise it so callers can discover the binding.
+    card.supported_interfaces.push(server.agent_interface());
+
+    server.serve().await?;
+    Ok(())
+}
 ```
 
 `SlimRpcServer::from_app` and `SlimRpcTransport::from_app` take a SLIM app the
@@ -295,29 +294,36 @@ Only `SendMessage` and `SendStreamingMessage` may be broadcast; task management
 stays point-to-point, because a task id is meaningful to exactly one agent.
 
 ```rust,no_run
+use std::sync::Arc;
 use std::time::Duration;
+
 use a2a_protocol_slimrpc::{SlimName, SlimRpcMulticast};
+use a2a_protocol_types::params::MessageSendParams;
+use slim_auth::auth_provider::{AuthProvider, AuthVerifier};
+use slim_service::app::App;
 
-# async fn example(
-#     app: std::sync::Arc<
-#         slim_service::app::App<
-#             slim_auth::auth_provider::AuthProvider,
-#             slim_auth::auth_provider::AuthVerifier,
-#         >,
-#     >,
-#     params: a2a_protocol_types::params::MessageSendParams,
-# ) -> Result<(), Box<dyn std::error::Error>> {
-let group = SlimRpcMulticast::from_app(app, vec![
-    SlimName::parse("slim://org/demo/triage")?,
-    SlimName::parse("slim://org/demo/classify")?,
-])?
-.with_timeout(Duration::from_secs(30));
+pub async fn broadcast(
+    app: Arc<App<AuthProvider, AuthVerifier>>,
+    params: MessageSendParams,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let group = SlimRpcMulticast::from_app(
+        app,
+        vec![
+            SlimName::parse("slim://org/demo/triage")?,
+            SlimName::parse("slim://org/demo/classify")?,
+        ],
+    )?
+    .with_timeout(Duration::from_secs(30));
 
-let outcome = group.send_message(params, None).await?;
-for (agent, response) in outcome.succeeded() { /* … */ }
-for (agent, why) in outcome.failed() { /* … */ }
-# Ok(())
-# }
+    let outcome = group.send_message(params, None).await?;
+    for (agent, response) in outcome.succeeded() {
+        println!("{agent}: {response:?}");
+    }
+    for (agent, why) in outcome.failed() {
+        eprintln!("{agent} failed: {why}");
+    }
+    Ok(())
+}
 ```
 
 `MulticastOutcome` carries **exactly one outcome per invited agent**, always.
@@ -513,36 +519,35 @@ shared secret. Enumerating them in the binding would mean growing a method every
 time SLIM gained one, and silently lagging behind until someone noticed.
 
 ```rust,no_run
-use a2a_protocol_slimrpc::SlimRpcServer;
+use std::sync::Arc;
+
+use a2a_protocol_slimrpc::{RequestHandler, SlimName, SlimRpcServer};
 use slim_auth::auth_provider::{AuthProvider, AuthVerifier};
 use slim_auth::spire::SpireIdentityManager;
 
-# use std::sync::Arc;
-# use a2a_protocol_slimrpc::{RequestHandler, SlimName};
-# async fn example(
-#     handler: Arc<RequestHandler>,
-#     name: SlimName,
-# ) -> Result<(), Box<dyn std::error::Error>> {
-// SPIFFE: one manager, cloned. `SpireIdentityManager` is a unified
-// provider + verifier and generates an MLS signature key at build time, so two
-// separately-built managers carry two different keys and their handshake never
-// completes.
-let mut spiffe = SpireIdentityManager::builder()
-    .with_socket_path("/run/spire/agent.sock")
-    .with_target_spiffe_id("spiffe://example.org/a2a/echo_agent")
-    .with_jwt_audiences(vec!["slim".into()])
-    .build()?;
-spiffe.initialize().await?;
+pub async fn build_spiffe_server(
+    handler: Arc<RequestHandler>,
+    name: SlimName,
+) -> Result<SlimRpcServer, Box<dyn std::error::Error>> {
+    // SPIFFE: one manager, cloned. `SpireIdentityManager` is a unified
+    // provider + verifier and generates an MLS signature key at build time, so two
+    // separately-built managers carry two different keys and their handshake never
+    // completes.
+    let mut spiffe = SpireIdentityManager::builder()
+        .with_socket_path("/run/spire/agent.sock")
+        .with_target_spiffe_id("spiffe://example.org/a2a/echo_agent")
+        .with_jwt_audiences(vec!["slim".into()])
+        .build()?;
+    spiffe.initialize().await?;
 
-let server = SlimRpcServer::builder(handler, name)
-    .with_identity(
-        AuthProvider::spire(spiffe.clone()),
-        AuthVerifier::spire(spiffe),
-    )
-    .build()?;
-# let _ = server;
-# Ok(())
-# }
+    let server = SlimRpcServer::builder(handler, name)
+        .with_identity(
+            AuthProvider::spire(spiffe.clone()),
+            AuthVerifier::spire(spiffe),
+        )
+        .build()?;
+    Ok(server)
+}
 ```
 
 `with_shared_secret` is the convenience for the simplest case. There is no
@@ -580,28 +585,30 @@ that identity as on any other. `server::peer::caller_id` builds it, for an
 approver allowlist or a caller-key migration map.
 
 ```rust,no_run
-use a2a_protocol_server::{AuthFailureThrottle, RateLimitInterceptor};
-use a2a_protocol_slimrpc::{RequestHandlerBuilder, SlimPeerAuthInterceptor};
+use a2a_protocol_server::rate_limit::RateLimitConfig;
+use a2a_protocol_server::{
+    AuthFailureThrottle, AuthFailureThrottleConfig, RateLimitInterceptor,
+};
+use a2a_protocol_slimrpc::{
+    AgentExecutor, RequestHandler, RequestHandlerBuilder, SlimPeerAuthInterceptor,
+};
+use a2a_protocol_types::agent_card::AgentCard;
 
-# use a2a_protocol_server::{AuthFailureThrottleConfig, rate_limit::RateLimitConfig};
-# use a2a_protocol_slimrpc::AgentExecutor;
-# use a2a_protocol_types::agent_card::AgentCard;
-# fn example(
-#     executor: impl AgentExecutor,
-#     card: AgentCard,
-#     throttle_config: AuthFailureThrottleConfig,
-#     rate_config: RateLimitConfig,
-# ) -> Result<(), Box<dyn std::error::Error>> {
-// Interceptors run in the order they are added.
-let handler = RequestHandlerBuilder::new(executor)
-    .with_agent_card(card)
-    .with_interceptor(AuthFailureThrottle::new(throttle_config)?) // before the authenticators
-    .with_interceptor(SlimPeerAuthInterceptor::new())
-    .with_interceptor(RateLimitInterceptor::new(rate_config)?) // after it, to see the identity
-    .build()?;
-# let _ = handler;
-# Ok(())
-# }
+pub fn build_handler(
+    executor: impl AgentExecutor,
+    card: AgentCard,
+    throttle_config: AuthFailureThrottleConfig,
+    rate_config: RateLimitConfig,
+) -> Result<RequestHandler, Box<dyn std::error::Error>> {
+    // Interceptors run in the order they are added.
+    let handler = RequestHandlerBuilder::new(executor)
+        .with_agent_card(card)
+        .with_interceptor(AuthFailureThrottle::new(throttle_config)?) // before the authenticators
+        .with_interceptor(SlimPeerAuthInterceptor::new())
+        .with_interceptor(RateLimitInterceptor::new(rate_config)?) // after it, to see the identity
+        .build()?;
+    Ok(handler)
+}
 ```
 
 - `SlimPeerAuthInterceptor::new()` names each verified caller and refuses
