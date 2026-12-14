@@ -7,9 +7,8 @@
 //!
 //! The wire-compatibility claim of the gRPC binding rests on
 //! `proto/a2a_v1/a2a.proto` being byte-identical to the specification copy
-//! in `docs/implementation/a2a.proto`, and on every crate-local codegen
-//! copy matching it. Cargo packaging requires per-crate copies; this test
-//! is what keeps them honest (see ADR 0009).
+//! in `docs/implementation/a2a.proto` and to the crate-local copy in
+//! `crates/a2a-protocol-types/proto/` (see ADR 0009).
 //!
 //! Sibling paths only exist in a workspace checkout — when this crate is
 //! built from a published package the checks skip silently.
@@ -32,11 +31,7 @@ fn assert_copies_match(relative: &str) {
         .unwrap_or_else(|e| panic!("crate-local {} must exist: {e}", local.display()));
 
     let workspace = manifest_dir().join("../..");
-    let siblings = [
-        workspace.join(relative),
-        workspace.join("crates/a2a-protocol-server").join(relative),
-        workspace.join("crates/a2a-protocol-client").join(relative),
-    ];
+    let siblings = [workspace.join(relative)];
     for path in siblings {
         if let Some(contents) = read_if_present(&path) {
             assert_eq!(

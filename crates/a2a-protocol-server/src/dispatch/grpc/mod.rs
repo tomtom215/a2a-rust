@@ -78,16 +78,9 @@ mod well_known;
 ///
 /// Message types live in [`a2a_protocol_types::proto`]; this module holds
 /// only the service trait and server wrapper.
-pub(crate) mod pb {
-    #![allow(
-        clippy::all,
-        clippy::pedantic,
-        clippy::nursery,
-        missing_docs,
-        unused_qualifications
-    )]
-    tonic::include_proto!("lf.a2a.v1");
-}
+pub(crate) mod lf_a2a_v1;
+
+pub(crate) use lf_a2a_v1 as pb;
 
 pub use config::GrpcConfig;
 pub use dispatcher::{

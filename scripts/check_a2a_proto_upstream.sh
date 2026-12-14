@@ -127,7 +127,7 @@ if [ "$latest" != "$TAG" ]; then
             printf 'check_a2a_proto_upstream: A2A %s changed the proto; this repository vendors %s\n' "$latest" "$TAG" >&2
             diff -u "$VENDORED" "$tmp/latest.proto" | head -80 >&2 || true
             printf '\n  1. Read the diff above and the release notes.\n' >&2
-            printf '  2. Copy the new file over all six vendored copies (check_proto_copies.sh lists them).\n' >&2
+            printf '  2. Copy the new file over the vendored copies (check_proto_copies.sh lists them) and regenerate with tools/a2a-codegen.\n' >&2
             printf '  3. Update tag, commit and sha256 in proto/UPSTREAM in the same commit.\n' >&2
             drift=1
         fi

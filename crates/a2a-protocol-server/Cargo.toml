@@ -84,7 +84,7 @@ postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
 ## (protobuf-native, wire-compatible with the official Go/Python/Java A2A SDKs).
-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "a2a-protocol-types/proto"]
+grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "a2a-protocol-types/proto"]
 ## TLS on the server's own gRPC listener. `GrpcDispatcher::with_tls` takes a
 ## `tonic::transport::ServerTlsConfig` — the server certificate and key, and
 ## optionally a client CA for mutual TLS — re-exported from `dispatch::grpc`
@@ -261,10 +261,6 @@ opentelemetry-otlp = { version = "0.33", optional = true, default-features = fal
 # `net::proxy` (every build); the crate hyper re-exports its types from.
 http = { version = ">=1.1, <2" }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
-
-[build-dependencies]
-tonic-prost-build   = { workspace = true, optional = true }
-protoc-bin-vendored = { workspace = true, optional = true }
 
 # Unix open flags (`O_NOFOLLOW`, `O_NONBLOCK`) for the confined skill reader.
 # Already in the Unix dependency graph through tokio and socket2.

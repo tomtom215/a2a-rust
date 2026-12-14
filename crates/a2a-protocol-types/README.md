@@ -104,7 +104,7 @@ assert_eq!(A2A_VERSION_HEADER, "A2A-Version");
 - **Generated from the proto**: the message and enum types are generated from the vendored `a2a.proto` (ADR 0016) and checked for drift in CI
 - **`#[non_exhaustive]`** on enums for forward-compatible additions, except three closed sets fixed by their standards: `ApiKeyLocation`, `JsonRpcRequestId` and `JsonRpcResponse`
 - **ProtoJSON naming**: `TaskState::Completed` serializes as `"TASK_STATE_COMPLETED"`
-- **No unsafe library code**: `#![forbid(unsafe_code)]` covers `src/`. The build script is outside the attribute's reach and, with the `proto` feature, sets `PROTOC` through `std::env::set_var`, which edition 2024 makes `unsafe`
+- **No unsafe code**: `#![forbid(unsafe_code)]` covers the entire crate, with no `build.rs` and no `unsafe` anywhere in `a2a-protocol-types`
 - **All types documented**: `#![deny(missing_docs)]`
 - **Property-tested**: JSON ser/de round-trip verified via `proptest`
 

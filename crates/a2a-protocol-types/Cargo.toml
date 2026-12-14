@@ -45,8 +45,6 @@ proto = [
     "dep:prost-types",
     "dep:base64",
     "dep:time",
-    "dep:prost-build",
-    "dep:protoc-bin-vendored",
 ]
 
 [dependencies]
@@ -60,10 +58,6 @@ prost       = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
 time        = { workspace = true, optional = true }
 zeroize     = { version = ">=1.8, <2", optional = true, default-features = false, features = ["alloc"] }
-
-[build-dependencies]
-prost-build         = { workspace = true, optional = true }
-protoc-bin-vendored = { workspace = true, optional = true }
 
 [package.metadata.docs.rs]
 all-features = true

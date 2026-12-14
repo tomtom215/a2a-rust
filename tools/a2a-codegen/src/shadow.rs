@@ -18,10 +18,23 @@ use std::process::Command;
 use crate::config::Config;
 
 /// Paths, relative to the repository root, that may declare those names.
-const EXEMPT: [&str; 2] = [
+/// Entries ending in `/` exempt a directory subtree; all other entries exempt
+/// only that exact file.
+const EXEMPT: [&str; 3] = [
     "crates/a2a-protocol-types/src/generated/",
+    "crates/a2a-protocol-types/src/proto/lf_a2a_v1.rs",
     "tools/a2a-codegen/",
 ];
+
+fn is_exempt(path: &str) -> bool {
+    EXEMPT.iter().any(|entry| {
+        if entry.ends_with('/') {
+            path.starts_with(entry)
+        } else {
+            path == *entry
+        }
+    })
+}
 
 /// The Rust name of every generated type: each proto type's, and each
 /// `oneof` enum's that has a path of its own (`PartContent`).
@@ -87,7 +100,7 @@ pub fn find(root: &Path, names: &BTreeSet<String>) -> Result<Vec<String>, String
     let listing = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
     let mut found = Vec::new();
     for path in listing.split('\0').filter(|p| !p.is_empty()) {
-        if EXEMPT.iter().any(|e| path.starts_with(e)) {
+        if is_exempt(path) {
             continue;
         }
         // A file git lists may be deleted in the working tree.
@@ -105,7 +118,20 @@ pub fn find(root: &Path, names: &BTreeSet<String>) -> Result<Vec<String>, String
 
 #[cfg(test)]
 mod tests {
-    use super::declared_name;
+    use super::{declared_name, is_exempt};
+
+    #[test]
+    fn exempt_matches_directory_subtrees_and_exact_files_only() {
+        assert!(is_exempt("crates/a2a-protocol-types/src/generated/task.rs"));
+        assert!(is_exempt(
+            "crates/a2a-protocol-types/src/proto/lf_a2a_v1.rs"
+        ));
+        assert!(is_exempt("tools/a2a-codegen/src/proto.rs"));
+        assert!(!is_exempt(
+            "crates/a2a-protocol-types/src/proto/lf_a2a_v1.rs_shadow.rs"
+        ));
+        assert!(!is_exempt("crates/a2a-protocol-types/src/proto/mod.rs"));
+    }
 
     #[test]
     fn declarations_are_found_with_any_visibility() {

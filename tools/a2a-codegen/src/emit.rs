@@ -267,7 +267,7 @@ fn crate_path(full_name: &str, config: &Config) -> Result<String, String> {
 }
 
 /// Formats `source` with the toolchain's `rustfmt`, as `cargo fmt` would.
-fn rustfmt(source: &str) -> Result<String, String> {
+pub(crate) fn rustfmt(source: &str) -> Result<String, String> {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
     let mut child = Command::new("rustfmt")
@@ -277,20 +277,26 @@ fn rustfmt(source: &str) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run rustfmt: {e}"))?;
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(source.as_bytes())
-        .map_err(|e| format!("rustfmt stdin: {e}"))?;
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("rustfmt: {e}"))?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let (write_res, out_res) = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            let res = stdin.write_all(source.as_bytes());
+            drop(stdin);
+            res
+        });
+        let out = child.wait_with_output();
+        let write = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("rustfmt stdin thread panicked")));
+        (write, out)
+    });
+    let out = out_res.map_err(|e| format!("rustfmt: {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "rustfmt refused the generated source:\n{}\n--- source ---\n{source}",
             String::from_utf8_lossy(&out.stderr)
         ));
     }
+    write_res.map_err(|e| format!("rustfmt stdin: {e}"))?;
     String::from_utf8(out.stdout).map_err(|e| format!("rustfmt output: {e}"))
 }

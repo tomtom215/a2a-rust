@@ -63,7 +63,7 @@ ignore = []
 [bans]
 # Report duplicate crate versions as warnings rather than hard failures so
 # upstream transitive version skew (e.g., `rand 0.9.5`/`0.10.3`, `syn 2`/`3`,
-# `hashbrown 0.15`/`0.16`/`0.17`, or opt-in `crypto-ring` pulling `ring 0.17`
+# `hashbrown 0.16`/`0.17`, or opt-in `crypto-ring` pulling `ring 0.17`
 # beside the default `aws-lc-rs` backend) does not break routine dependency
 # updates while still remaining visible in CI logs.
 #
@@ -87,19 +87,21 @@ skip = [
     { crate = "rand_core", reason = "0.9.5 vs 0.10.1 fanout of the rand 0.9 -> 0.10 migration" },
 
     # --- Transitive version skew in upstream trees ---
-    { crate = "hashbrown", reason = "0.15 (petgraph), 0.16 (sqlx-core/hashlink), and 0.17 (indexmap) skew" },
-    { crate = "prettyplease", reason = "prost-build 0.14 on 0.3, tonic-build 0.14 on 0.2; build scripts only" },
+    { crate = "hashbrown", reason = "0.16 (sqlx-core/hashlink) and 0.17 (indexmap) skew" },
     { crate = "base64", reason = "0.23 in the published crates; 0.22 held by transitive deps (hyper-util, tonic, sqlx)" },
     { crate = "cpufeatures", reason = "0.2 vs 0.3 skew across RustCrypto crates" },
     { crate = "syn", reason = "syn 2 -> 3: async-trait on 3 while derive crates stay on 2" },
     { crate = "synstructure", reason = "asn1-rs-derive 0.6 (via x509-parser 0.18) on 0.13; yoke-derive/zerofrom-derive on 0.14" },
-    { crate = "foldhash", reason = "0.1 via hashbrown 0.15 (petgraph) vs 0.2 via hashbrown 0.16 (sqlx-core/hashlink)" },
 ]
 
 deny = [
     # reqwest carries 30+ transitive deps we do not need in the root workspace
     # (examples using `rig-core`/`genai` live in standalone manifests outside it).
     { name = "reqwest" },
+    # Published workspace crates use committed pure-Rust `protox` codegen
+    # (`tools/a2a-codegen`), keeping native `protoc` binaries and `unsafe set_var`
+    # build scripts out of the workspace dependency graph.
+    { name = "protoc-bin-vendored" },
 ]
 
 # ---------------------------------------------------------------------------

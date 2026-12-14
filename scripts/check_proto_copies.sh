@@ -4,17 +4,12 @@
 #
 # Asserts every vendored copy of the canonical A2A proto is byte-identical.
 #
-# Why copies exist at all: `build.rs` resolves protos relative to
-# CARGO_MANIFEST_DIR, and a published crate can only ship files inside its own
-# directory. Each crate that runs protoc therefore vendors its own tree. That
-# is the standard arrangement and it is fine — as long as something checks the
-# copies still agree.
-#
-# Nothing did. Five copies of a 34 KiB interface definition sat in the tree
-# with no guard, so a fix applied to one and not the others would produce a
-# client and a server that compile cleanly, pass their own tests, and disagree
-# on the wire. That failure is invisible in every gate the project already
-# runs, which is exactly the shape of defect worth a dedicated check.
+# Why copies exist at all: `crates/a2a-protocol-types/proto/` ships inside the
+# published `a2a-protocol-types` crate (for `method.rs` and `proto_schema_sync`
+# schema-parity tests), while `proto/` is the repository-root source of truth
+# that `tools/a2a-codegen` reads to generate both the public domain types and
+# the committed `prost`/`tonic` `lf_a2a_v1.rs` modules. Keeping them checked
+# guarantees the crate-local reference and codegen source never diverge.
 #
 # Exit codes: 0 all copies agree, 1 drift, 2 a copy is missing.
 
@@ -24,16 +19,12 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 # The reference copy. `a2a-protocol-types` owns the message types the rest of
-# the workspace re-exports, so its tree is the natural source of truth.
+# the workspace re-exports, so its tree is the crate-local reference copy.
 REFERENCE="crates/a2a-protocol-types/proto"
 
 # Every other tree that must match it, and why it exists.
-#   crates/a2a-protocol-client/proto — tonic client stubs (feature `grpc`)
-#   crates/a2a-protocol-server/proto — tonic server stubs (feature `grpc`)
-#   proto                            — repo-root copy kept for external readers
+#   proto — repo-root copy read by `tools/a2a-codegen` and external readers
 COPIES=(
-    "crates/a2a-protocol-client/proto"
-    "crates/a2a-protocol-server/proto"
     "proto"
 )
 
@@ -105,9 +96,8 @@ fi
 
 if [ "$fail" -ne 0 ]; then
     printf '\ncheck_proto_copies: vendored protos disagree.\n' >&2
-    printf 'These compile independently, so drift here produces a client and a\n' >&2
-    printf 'server that both build, both pass their tests, and disagree on the\n' >&2
-    printf 'wire. Sync every copy from %s.\n' "$REFERENCE" >&2
+    printf 'Sync %s and proto/ so schema-parity tests and tools/a2a-codegen\n' "$REFERENCE" >&2
+    printf 'read the exact same schema, then regenerate committed modules.\n' >&2
     exit 1
 fi
 

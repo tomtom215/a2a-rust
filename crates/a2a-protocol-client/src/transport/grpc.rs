@@ -55,20 +55,11 @@ use crate::transport::Transport;
 #[cfg(feature = "grpc-tls")]
 pub use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 
-// Include the generated tonic client glue for `lf.a2a.v1.A2AService`.
+// Committed tonic client glue for `lf.a2a.v1.A2AService`.
 // Message types live in `a2a_protocol_types::proto` via `extern_path`.
-mod proto {
-    #![allow(
-        clippy::all,
-        clippy::pedantic,
-        clippy::nursery,
-        missing_docs,
-        unused_qualifications
-    )]
-    tonic::include_proto!("lf.a2a.v1");
-}
+mod lf_a2a_v1;
 
-use proto::a2a_service_client::A2aServiceClient;
+use lf_a2a_v1::a2a_service_client::A2aServiceClient;
 
 // ── GrpcTransportConfig ─────────────────────────────────────────────────────
 

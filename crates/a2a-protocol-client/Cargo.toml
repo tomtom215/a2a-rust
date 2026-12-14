@@ -82,7 +82,7 @@ otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry"]
 websocket = ["dep:tokio-tungstenite", "dep:futures-util"]
 ## Enable gRPC transport via `tonic`. Speaks the canonical `lf.a2a.v1.A2AService`
 ## (protobuf-native, wire-compatible with the official Go/Python/Java A2A SDKs).
-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "a2a-protocol-types/proto"]
+grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "a2a-protocol-types/proto"]
 ## gRPC over TLS. `grpc` alone has no TLS connector — tonic's is a feature —
 ## so an `https://` endpoint, or a bare `host:port` the default policy
 ## dials securely, is refused with a message naming this feature. Verifies
@@ -150,10 +150,6 @@ tonic-prost    = { workspace = true, optional = true }
 tonic-types    = { workspace = true, optional = true }
 prost          = { workspace = true, optional = true }
 tokio-stream   = { workspace = true, optional = true }
-
-[build-dependencies]
-tonic-prost-build   = { workspace = true, optional = true }
-protoc-bin-vendored = { workspace = true, optional = true }
 
 [package.metadata.docs.rs]
 all-features = true

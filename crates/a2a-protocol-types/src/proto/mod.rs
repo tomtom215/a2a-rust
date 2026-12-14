@@ -26,20 +26,9 @@
 //! transport. The gRPC transports in the server and client crates generate
 //! their tonic service stubs against these message types via `extern_path`.
 
-#[allow(
-    clippy::all,
-    clippy::pedantic,
-    clippy::nursery,
-    missing_docs,
-    unused_qualifications,
-    rustdoc::invalid_html_tags,
-    rustdoc::bare_urls
-)]
-mod generated {
-    include!(concat!(env!("OUT_DIR"), "/lf.a2a.v1.rs"));
-}
+mod lf_a2a_v1;
 
-pub use generated::*;
+pub use lf_a2a_v1::*;
 
 /// The protobuf well-known types (`google.protobuf.*`) these messages use,
 /// for a transport that builds or reads one beside them, such as the

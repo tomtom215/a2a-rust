@@ -4,21 +4,24 @@
 [package]
 name        = "a2a-codegen"
 version     = "0.0.0"
-description = "Generates a2a-protocol-types' public types from a2a.proto (ADR 0016)"
+description = "Generates a2a-protocol-types' public types and committed prost/tonic protobuf bindings from a2a.proto (ADR 0016)"
 # A repository tool, never published. Outside the workspace, with its own
-# lockfile, so `protox` and its dependencies stay out of the published
-# crates' graph and their `cargo deny` gate (ADR 0016).
+# lockfile, so `protox`, `prost-build`, `tonic-prost-build`, and their
+# dependencies stay out of the published crates' graph and their `cargo deny`
+# gate (ADR 0016).
 publish      = false
 edition      = "2024"
 rust-version = "1.94"
 license      = "Apache-2.0"
 
 [dependencies]
-protox        = { version = ">=0.10, <0.11", default-features = false }
-prost-reflect = { version = ">=0.16, <0.17" }
-serde         = { version = "1", features = ["derive"] }
-toml          = { version = ">=1.1, <2", default-features = false, features = ["parse", "serde"] }
-sha2          = { version = ">=0.11, <0.12" }
+protox            = { version = ">=0.10, <0.11", default-features = false }
+prost-reflect     = { version = ">=0.16, <0.17" }
+prost-build       = { version = "0.14" }
+tonic-prost-build = { version = "0.14" }
+serde             = { version = "1", features = ["derive"] }
+toml              = { version = ">=1.1, <2", default-features = false, features = ["parse", "serde"] }
+sha2              = { version = ">=0.11, <0.12" }
 
 # Keeps this crate out of the repository's workspace.
 [workspace]
