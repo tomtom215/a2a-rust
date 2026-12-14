@@ -279,11 +279,11 @@ attrs = ["#[non_exhaustive]"]
 derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
-The wire `kind` field (`"task"`) is injected by enclosing discriminated
-unions such as [`crate::events::StreamResponse`] and
-[`crate::responses::SendMessageResponse`]. Standalone `Task` values received
-over the wire may include `kind`; serde silently tolerates unknown fields, so
-no action is needed on the receiving side."""
+Inside enclosing `oneof` unions such as [`crate::events::StreamResponse`] and
+[`crate::responses::SendMessageResponse`], `Task` is encoded as an externally
+tagged `ProtoJSON` member (`{"task": { ... }}`). Standalone `Task` payloads
+serialize directly as JSON objects; legacy v0.3 `kind` fields are ignored on
+input."""
 
 [messages.Task.fields.id]
 type = "crate::task::TaskId"
@@ -376,8 +376,8 @@ why = "the context id newtype"
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
-The wire `kind` field (`"artifact-update"`) is injected by the enclosing
-[`StreamResponse`] discriminated union."""
+Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
+as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`)."""
 
 [messages.TaskArtifactUpdateEvent.fields.task_id]
 type = "crate::task::TaskId"

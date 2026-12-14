@@ -326,7 +326,7 @@ use a2a_protocol_server::dispatch::cors::CorsConfig;
 fn cors_config_construction_with_allowed_origin() {
     let cors = CorsConfig::new("https://example.com");
     assert_eq!(cors.allow_origin, "https://example.com");
-    assert_eq!(cors.allow_methods, "GET, POST, PUT, DELETE, OPTIONS");
+    assert_eq!(cors.allow_methods, "GET, HEAD, POST, PUT, DELETE, OPTIONS");
     assert_eq!(
         cors.allow_headers,
         "content-type, authorization, a2a-version, a2a-extensions, last-event-id, \
@@ -339,7 +339,7 @@ fn cors_config_construction_with_allowed_origin() {
 fn cors_default_permissive() {
     let cors = CorsConfig::permissive();
     assert_eq!(cors.allow_origin, "*");
-    assert_eq!(cors.allow_methods, "GET, POST, PUT, DELETE, OPTIONS");
+    assert_eq!(cors.allow_methods, "GET, HEAD, POST, PUT, DELETE, OPTIONS");
     assert_eq!(
         cors.allow_headers,
         "content-type, authorization, a2a-version, a2a-extensions, last-event-id, \
@@ -362,7 +362,7 @@ fn cors_preflight_response_status_and_headers() {
     );
     assert_eq!(
         headers.get("access-control-allow-methods").unwrap(),
-        "GET, POST, PUT, DELETE, OPTIONS"
+        "GET, HEAD, POST, PUT, DELETE, OPTIONS"
     );
     assert_eq!(
         headers.get("access-control-allow-headers").unwrap(),
@@ -370,6 +370,7 @@ fn cors_preflight_response_status_and_headers() {
          x-a2a-notification-token"
     );
     assert_eq!(headers.get("access-control-max-age").unwrap(), "86400");
+    assert_eq!(headers.get("vary").unwrap(), "Origin");
 }
 
 #[test]
@@ -387,21 +388,19 @@ fn cors_apply_headers_adds_to_existing_response() {
     let headers = resp.headers();
     // Original header is preserved.
     assert_eq!(headers.get("x-custom").unwrap(), "value");
-    // CORS headers are added.
+    // Non-preflight CORS headers are added; preflight-only headers are omitted.
     assert_eq!(
         headers.get("access-control-allow-origin").unwrap(),
         "https://example.com"
     );
     assert_eq!(
-        headers.get("access-control-allow-methods").unwrap(),
-        "GET, POST, PUT, DELETE, OPTIONS"
+        headers.get("access-control-expose-headers").unwrap(),
+        "A2A-Version, A2A-Extensions, ETag, Cache-Control, Last-Modified"
     );
-    assert_eq!(
-        headers.get("access-control-allow-headers").unwrap(),
-        "content-type, authorization, a2a-version, a2a-extensions, last-event-id, \
-         x-a2a-notification-token"
-    );
-    assert_eq!(headers.get("access-control-max-age").unwrap(), "86400");
+    assert_eq!(headers.get("vary").unwrap(), "Origin");
+    assert!(headers.get("access-control-allow-methods").is_none());
+    assert!(headers.get("access-control-allow-headers").is_none());
+    assert!(headers.get("access-control-max-age").is_none());
 }
 
 #[tokio::test]

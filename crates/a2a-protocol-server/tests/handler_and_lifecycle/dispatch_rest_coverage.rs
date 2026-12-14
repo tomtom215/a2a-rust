@@ -288,15 +288,15 @@ async fn cors_preflight_returns_204_with_cors_headers() {
 }
 
 #[tokio::test]
-async fn options_without_cors_returns_health() {
-    // No CORS configured: OPTIONS should fall through to health_response().
+async fn options_without_cors_returns_204() {
+    // No CORS configured: OPTIONS still answers 204 No Content with an empty body.
     let (addr, _handle) = start_rest_server().await;
 
     let (status, body) = http_request(addr, "OPTIONS", "/anything", None, None).await;
-    assert_eq!(status, 200);
+    assert_eq!(status, 204);
     assert!(
-        body.contains("ok"),
-        "OPTIONS without CORS should return health response"
+        body.is_empty(),
+        "OPTIONS without CORS should return empty 204 response, got: {body:?}"
     );
 }
 
@@ -1223,14 +1223,38 @@ mod rest_dispatch_guards {
 // I recorded that as run-to-run variance. It was not: it was never killed,
 // and the final sweep brought it back. "Absent from one run" is not "caught".
 mod slash_cancel_route {
-    use super::{http_client, http_request, make_send_params, start_rest_server};
+    use super::{Arc, RestDispatcher, http_client, http_request, make_handler, make_send_params};
     use a2a_protocol_types::responses::SendMessageResponse;
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
 
     #[tokio::test]
-    async fn post_tasks_id_cancel_is_routed() {
-        let (addr, _handle) = start_rest_server().await;
+    async fn post_tasks_id_cancel_is_routed_when_legacy_routes_enabled() {
+        let dispatcher = Arc::new(RestDispatcher::new(make_handler()).with_legacy_routes(true));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let _handle = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let io = hyper_util::rt::TokioIo::new(stream);
+                let d = Arc::clone(&dispatcher);
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |req| {
+                        let d = Arc::clone(&d);
+                        async move { Ok::<_, std::convert::Infallible>(d.dispatch(req).await) }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
 
         // A real task, so a 404 can only mean the route missed — cancelling an
         // unknown id would itself answer 404 and prove nothing.
@@ -1263,8 +1287,422 @@ mod slash_cancel_route {
 
         assert_ne!(
             status, 404,
-            "the slash-separated cancel route must be routed; 404 on a task \
-             that exists means the match arm is gone. body: {text}"
+            "the legacy slash-separated cancel route must be routed when opted in; body: {text}"
         );
+
+        let (status, _) = http_request(
+            addr,
+            "GET",
+            &format!("/tasks/{task_id}/pushNotificationConfig"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "legacy singular pushNotificationConfig route must work when opted in"
+        );
+    }
+}
+
+#[tokio::test]
+async fn multi_origin_cors_rest_dispatcher_integration() {
+    let cors = CorsConfig::from_origins([
+        "https://allowed-one.example.com",
+        "https://allowed-two.example.com",
+    ]);
+    let (addr, _handle) = start_rest_server_with_cors(make_handler(), Some(cors)).await;
+    let client = http_client();
+
+    // Allowed origin echoed on agent card + Vary: Origin, no preflight headers.
+    let req_ok = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/.well-known/agent-card.json"))
+        .header("origin", "https://allowed-two.example.com")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp_ok = client.request(req_ok).await.unwrap();
+    assert_eq!(resp_ok.status(), 200);
+    assert_eq!(
+        resp_ok
+            .headers()
+            .get("access-control-allow-origin")
+            .unwrap(),
+        "https://allowed-two.example.com"
+    );
+    assert!(
+        resp_ok
+            .headers()
+            .get("access-control-expose-headers")
+            .is_some()
+    );
+    assert!(
+        resp_ok
+            .headers()
+            .get("access-control-allow-methods")
+            .is_none()
+    );
+    assert_eq!(resp_ok.headers().get("vary").unwrap(), "Origin");
+
+    // Disallowed origin strips agent card's default "*" and sets Vary: Origin.
+    let req_bad = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/.well-known/agent-card.json"))
+        .header("origin", "https://untrusted.example.com")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp_bad = client.request(req_bad).await.unwrap();
+    assert_eq!(resp_bad.status(), 200);
+    assert!(
+        resp_bad
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "disallowed origin must not receive ACAO header even on agent card"
+    );
+    assert_eq!(resp_bad.headers().get("vary").unwrap(), "Origin");
+
+    // Extended agent card preserves existing `Vary: Authorization` alongside `Origin`.
+    let req_ext = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/extendedAgentCard"))
+        .header("a2a-version", "1.0")
+        .header("origin", "https://allowed-one.example.com")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp_ext = client.request(req_ext).await.unwrap();
+    assert_eq!(resp_ext.status(), 200);
+    assert_eq!(
+        resp_ext
+            .headers()
+            .get("access-control-allow-origin")
+            .unwrap(),
+        "https://allowed-one.example.com"
+    );
+    let vary = resp_ext.headers().get("vary").unwrap().to_str().unwrap();
+    let vary_tokens: Vec<&str> = vary.split(',').map(str::trim).collect();
+    assert!(vary_tokens.contains(&"Authorization"), "Vary: {vary}");
+    assert!(vary_tokens.contains(&"Accept"), "Vary: {vary}");
+    assert!(vary_tokens.contains(&"Origin"), "Vary: {vary}");
+}
+
+#[tokio::test]
+async fn options_without_cors_returns_204_empty_body_spec() {
+    let (addr, _handle) = start_rest_server().await;
+    let (status, headers, body) =
+        http_request_full(addr, "OPTIONS", "/message:send", None, None).await;
+    assert_eq!(
+        status, 204,
+        "OPTIONS without CORS must return 204 No Content"
+    );
+    assert!(body.is_empty(), "OPTIONS 204 response must have empty body");
+    assert!(headers.get("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn post_agent_card_without_json_content_type_returns_405_with_allow() {
+    let (addr, _handle) = start_rest_server().await;
+    let (status, headers, _body) = http_request_full(
+        addr,
+        "POST",
+        "/.well-known/agent-card.json",
+        Some("not json"),
+        Some("text/plain"),
+    )
+    .await;
+    assert_eq!(
+        status, 405,
+        "POST /.well-known/agent-card.json must return 405 before Content-Type check"
+    );
+    assert_eq!(
+        headers.get("allow").and_then(|v| v.to_str().ok()),
+        Some("GET, HEAD")
+    );
+}
+
+#[tokio::test]
+async fn cors_applied_once_to_agent_card_304_405_and_early_error_responses() {
+    let cors = CorsConfig::new("https://unified-cors.example.com");
+    let (addr, _handle) = start_rest_server_with_cors(make_handler(), Some(cors)).await;
+
+    // 1. Agent card 200.
+    let (status, headers, _) =
+        http_request_full(addr, "GET", "/.well-known/agent-card.json", None, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com")
+    );
+    let etag = headers.get("etag").unwrap().to_str().unwrap().to_owned();
+
+    // 2. Agent card 304 Not Modified.
+    let client = http_client();
+    let req304 = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/.well-known/agent-card.json"))
+        .header("if-none-match", &etag)
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp304 = client.request(req304).await.unwrap();
+    assert_eq!(resp304.status(), 304);
+    assert_eq!(
+        resp304
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com"),
+        "304 agent card response must carry CORS headers"
+    );
+
+    // 3. Agent card 405 Method Not Allowed.
+    let (status, headers, _) = http_request_full(
+        addr,
+        "POST",
+        "/.well-known/agent-card.json",
+        Some("hello"),
+        Some("text/plain"),
+    )
+    .await;
+    assert_eq!(status, 405);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com"),
+        "405 agent card response must carry CORS headers"
+    );
+
+    // 4. 400 unsupported content-type.
+    let (status, headers, _) = http_request_full(
+        addr,
+        "POST",
+        "/message:send",
+        Some("{}"),
+        Some("text/plain"),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com"),
+        "400 unsupported content-type response must carry CORS headers"
+    );
+
+    // 5. 400 path traversal.
+    let (status, headers, _) =
+        http_request_full(addr, "GET", "/tasks/../../etc/passwd", None, None).await;
+    assert_eq!(status, 400);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com"),
+        "400 path traversal response must carry CORS headers"
+    );
+
+    // 6. 400 missing/unsupported version.
+    let req_ver = hyper::Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/tasks"))
+        .header("a2a-version", "9.9")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp_ver = client.request(req_ver).await.unwrap();
+    assert_eq!(resp_ver.status(), 400);
+    assert_eq!(
+        resp_ver
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://unified-cors.example.com"),
+        "400 version refusal must carry CORS headers"
+    );
+}
+
+#[tokio::test]
+async fn legacy_rest_routes_are_disabled_by_default() {
+    let (addr, _handle) = start_rest_server().await;
+    let task_id = create_task(addr).await;
+
+    // 1. Legacy slash-separated cancel `/tasks/{id}/cancel` (spec: `/tasks/{id}:cancel`).
+    let (status, _) = http_request(
+        addr,
+        "POST",
+        &format!("/tasks/{task_id}/cancel"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "legacy /tasks/{{id}}/cancel must return 404 unless opted in"
+    );
+
+    // 2. Legacy singular `pushNotificationConfig` segment (spec: `pushNotificationConfigs`).
+    let (status, _) = http_request(
+        addr,
+        "GET",
+        &format!("/tasks/{task_id}/pushNotificationConfig"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "legacy singular pushNotificationConfig must return 404 unless opted in"
+    );
+
+    // 3. Legacy POST `/tasks/{id}/pushNotificationConfigs/{cid}/delete` (spec: DELETE).
+    let (status, _) = http_request(
+        addr,
+        "POST",
+        &format!("/tasks/{task_id}/pushNotificationConfigs/cfg-1/delete"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "legacy POST .../delete must return 404 unless opted in"
+    );
+}
+
+#[tokio::test]
+async fn head_on_rest_error_and_missing_card_returns_strictly_empty_body_and_exact_content_length()
+{
+    use std::sync::Mutex;
+
+    struct ObservedResponse {
+        key: String,
+        status: u16,
+        content_length: Option<String>,
+        body_len: usize,
+    }
+
+    // Handler WITHOUT an agent card so `HEAD /.well-known/agent-card.json` hits 404.
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(SimpleExecutor)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let dispatcher = Arc::new(RestDispatcher::new(handler));
+    let observed_body_lens: Arc<Mutex<Vec<ObservedResponse>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let recorded = Arc::clone(&observed_body_lens);
+    let handle = tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let d = Arc::clone(&dispatcher);
+            let rec = Arc::clone(&recorded);
+            tokio::spawn(async move {
+                let io = hyper_util::rt::TokioIo::new(stream);
+                let svc = hyper::service::service_fn(move |req| {
+                    let d = Arc::clone(&d);
+                    let rec = Arc::clone(&rec);
+                    async move {
+                        let key = format!("{} {}", req.method(), req.uri().path());
+                        let resp = d.dispatch(req).await;
+                        let (parts, body) = resp.into_parts();
+                        let bytes = body.collect().await.unwrap().to_bytes();
+                        let content_length = parts
+                            .headers
+                            .get(hyper::header::CONTENT_LENGTH)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        rec.lock().unwrap().push(ObservedResponse {
+                            key,
+                            status: parts.status.as_u16(),
+                            content_length,
+                            body_len: bytes.len(),
+                        });
+                        Ok::<_, std::convert::Infallible>(hyper::Response::from_parts(
+                            parts,
+                            Full::new(bytes),
+                        ))
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(io, svc)
+                    .await;
+            });
+        }
+    });
+
+    for path in [
+        "/.well-known/agent-card.json",
+        "/does-not-exist",
+        "/tasks/../../etc",
+    ] {
+        let _ = http_request(addr, "GET", path, None, None).await;
+        let _ = http_request(addr, "HEAD", path, None, None).await;
+    }
+    handle.abort();
+
+    let entries = observed_body_lens.lock().unwrap();
+    for path in [
+        "/.well-known/agent-card.json",
+        "/does-not-exist",
+        "/tasks/../../etc",
+    ] {
+        let get_entry = entries
+            .iter()
+            .find(|e| e.key == format!("GET {path}"))
+            .unwrap();
+        let head_entry = entries
+            .iter()
+            .find(|e| e.key == format!("HEAD {path}"))
+            .unwrap();
+        assert_eq!(
+            head_entry.status, get_entry.status,
+            "HEAD status must match GET for {path}"
+        );
+        assert_eq!(
+            head_entry.content_length.as_deref(),
+            Some(get_entry.body_len.to_string()).as_deref(),
+            "HEAD {path} must preserve exact Content-Length of GET body"
+        );
+        assert_eq!(
+            head_entry.body_len, 0,
+            "HEAD {path} returned by RestDispatcher::dispatch must have 0-byte body, got {}",
+            head_entry.body_len
+        );
+    }
+}
+
+#[tokio::test]
+async fn options_on_admin_route_with_origin_never_emits_public_cors() {
+    let cors = CorsConfig::permissive();
+    let (addr, _handle) = start_rest_server_with_cors(make_handler(), Some(cors)).await;
+
+    let client = http_client();
+    for path in ["/admin/v1", "/admin/v1/halts", "/admin/v1/leases"] {
+        let req = hyper::Request::builder()
+            .method("OPTIONS")
+            .uri(format!("http://{addr}{path}"))
+            .header("origin", "https://evil.example")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp = client.request(req).await.unwrap();
+        for name in [
+            "access-control-allow-origin",
+            "access-control-allow-methods",
+            "access-control-allow-headers",
+            "access-control-expose-headers",
+            "access-control-max-age",
+        ] {
+            assert!(
+                resp.headers().get(name).is_none(),
+                "OPTIONS {path} must NEVER attach public CORS header {name}"
+            );
+        }
     }
 }

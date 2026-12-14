@@ -257,10 +257,11 @@ impl ClientBuilder {
     /// Creates a builder from an [`AgentCard`], choosing the first interface
     /// whose binding appears in `preferences`.
     ///
-    /// Only interfaces whose `protocolVersion` has this SDK's major (1; an
-    /// empty version does not, and a leading `v` is allowed) are considered.
-    /// An agent that also serves v0.3 often lists that endpoint first; it
-    /// speaks another protocol, so it is skipped rather than connected to.
+    /// Only interfaces whose `protocolVersion` parses via
+    /// [`a2a_protocol_types::ProtocolVersion::parse`] as `1.0` (with any
+    /// numeric patch segment) are considered. An agent that also serves v0.3
+    /// often lists that endpoint first; it speaks another protocol, so it is
+    /// skipped rather than connected to.
     ///
     /// Binding names compare ignoring ASCII case. `preferences` is the
     /// *client's* order, not the card's: the first

@@ -42,11 +42,11 @@ use crate::handler::{RequestHandler, SendMessageResult};
 use crate::streaming::build_sse_response;
 
 use error_response::not_found_response;
+use http_body_util::{BodyExt, Full};
 use query::{
     contains_path_traversal, list_push_configs_params, parse_list_tasks_query, parse_query_param,
-    parse_query_param_u32, percent_decode_path, strip_tenant_prefix_for,
+    parse_query_param_u32, percent_decode_path, strip_tenant_prefix_for_mode,
 };
-use response::health_response;
 use span::HttpRoute;
 
 use crate::rpc_span::{RpcSystem, record_if_refused, refused};
@@ -61,6 +61,7 @@ pub struct RestDispatcher {
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
     admin: Option<super::AdminControlPlane>,
+    legacy_routes: bool,
 }
 
 impl RestDispatcher {
@@ -84,6 +85,7 @@ impl RestDispatcher {
             cors: None,
             config,
             admin: None,
+            legacy_routes: false,
         }
     }
 
@@ -95,10 +97,21 @@ impl RestDispatcher {
         self
     }
 
+    /// Enables or disables legacy non-specification REST route aliases
+    /// (`POST /tasks/{id}/cancel`, singular `pushNotificationConfig` segments,
+    /// and `POST /tasks/{task_id}/pushNotificationConfigs/{config_id}/delete`).
+    ///
+    /// Disabled by default so only canonical A2A HTTP+JSON routes are exposed.
+    #[must_use]
+    pub const fn with_legacy_routes(mut self, enabled: bool) -> Self {
+        self.legacy_routes = enabled;
+        self
+    }
+
     /// Sets CORS configuration for this dispatcher.
     ///
-    /// When set, all responses will include CORS headers, and `OPTIONS` preflight
-    /// requests will be handled automatically.
+    /// When set, all data-plane responses include CORS headers, and `OPTIONS`
+    /// preflight requests are handled automatically.
     #[must_use]
     pub fn with_cors(mut self, cors: CorsConfig) -> Self {
         self.cors = Some(cors);
@@ -119,16 +132,38 @@ impl RestDispatcher {
         super::strip_base_path(&mut req, self.config.base_path.as_deref());
         let started = std::time::Instant::now();
         let media = media_type::ResponseMediaType::from_headers(req.headers());
-        let negotiable = media_type::is_negotiable_path(req.uri().path());
+        let is_admin = super::AdminControlPlane::matches_path(req.uri().path());
+        let is_options = *req.method() == hyper::Method::OPTIONS;
+        let is_head = *req.method() == hyper::Method::HEAD;
+        let request_origin = req
+            .headers()
+            .get(hyper::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let negotiable = !is_options && media_type::is_negotiable_path(req.uri().path());
         let mut resp = self.dispatch_unlabelled(req).await;
         record_if_refused(&*self.handler, RpcSystem::HttpJson, started, &mut resp);
         if negotiable {
             media.apply(resp.headers_mut());
         }
+        // Apply public CORS policy once on response exit, never on admin routes.
+        if !is_admin && let Some(ref cors) = self.cors {
+            if is_options && resp.status() == hyper::StatusCode::NO_CONTENT {
+                cors.apply_preflight_headers_for(&mut resp, request_origin.as_deref());
+            } else {
+                cors.apply_headers_for(&mut resp, request_origin.as_deref());
+            }
+        }
+        // RFC 9110 §9.3.2: a HEAD response MUST NOT contain a message body,
+        // while preserving headers (including exact Content-Length).
+        if is_head {
+            let (parts, _body) = resp.into_parts();
+            resp = hyper::Response::from_parts(parts, Full::new(Bytes::new()).boxed());
+        }
         resp
     }
 
-    /// [`dispatch`](Self::dispatch) before media-type negotiation.
+    /// [`dispatch`](Self::dispatch) before media-type negotiation and CORS exit handling.
     #[allow(clippy::too_many_lines)]
     async fn dispatch_unlabelled(
         &self,
@@ -141,7 +176,7 @@ impl RestDispatcher {
 
         // Reject oversized query strings (DoS protection).
         if query.len() > self.config.max_query_string_length {
-            let mut resp = refused(error_json_response(
+            return refused(error_json_response(
                 414,
                 &format!(
                     "query string too long: {} bytes exceeds {} byte limit",
@@ -149,12 +184,6 @@ impl RestDispatcher {
                     self.config.max_query_string_length
                 ),
             ));
-            if !super::AdminControlPlane::matches_path(&path)
-                && let Some(ref cors) = self.cors
-            {
-                cors.apply_headers(&mut resp);
-            }
-            return resp;
         }
 
         // Admin control plane routes are handled before public CORS preflight
@@ -166,39 +195,26 @@ impl RestDispatcher {
             };
         }
 
-        // Handle CORS preflight requests (data-plane routes only).
-        if method == "OPTIONS" {
-            if let Some(ref cors) = self.cors {
-                return cors.preflight_response();
-            }
-            return health_response();
+        // Handle OPTIONS requests (preflight CORS headers, if configured, are
+        // applied once on exit in `dispatch`).
+        if method == hyper::Method::OPTIONS {
+            return hyper::Response::builder()
+                .status(204)
+                .body(Full::new(Bytes::new()).boxed())
+                .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new()).boxed()));
         }
 
         // Liveness is a constant; readiness asks the handler. Until
         // 2026-10-29 `/ready` was the constant too on this dispatcher (and so
         // on `CombinedDispatcher`), though it was documented as probing the
         // task store: a replica whose database was gone stayed in rotation.
-        if let Some(mut resp) = probe(&self.handler, &method, &path).await {
-            if let Some(ref cors) = self.cors {
-                cors.apply_headers(&mut resp);
-            }
+        if let Some(resp) = probe(&self.handler, &method, &path).await {
             return resp;
         }
 
         // Reject malformed / non-ASCII proxy-forwarded headers before auth,
         // rate-limiting, or fallback logic can observe them.
         if let Err(err) = super::check_forwarded_headers(req.headers()) {
-            return refused(server_error_to_response(
-                &crate::error::ServerError::Protocol(err),
-            ));
-        }
-
-        // Validate Content-Type for POST/PUT/PATCH requests. 400, not 415:
-        // `ContentTypeNotSupportedError` is the A2A error this is, §5.4
-        // assigns it 400, and it carries its `ErrorInfo` like every other
-        // A2A error (§11.6). It went out as a bare 400 with no details until
-        // 2026-10-10.
-        if let Err(err) = super::check_request_content_type(req.method(), req.headers()) {
             return refused(server_error_to_response(
                 &crate::error::ServerError::Protocol(err),
             ));
@@ -214,7 +230,8 @@ impl RestDispatcher {
 
         // Agent card is always at the well-known path (no tenant prefix), and
         // every method on it is the card's to answer (`405` for all but GET
-        // and HEAD).
+        // and HEAD) — routed before Content-Type validation so e.g. `POST`
+        // without `application/json` yields `405 Method Not Allowed`.
         if path == "/.well-known/agent-card.json" {
             let call = crate::rpc_span::CardCall::start(
                 self.handler.inbound_trace_policy,
@@ -229,6 +246,17 @@ impl RestDispatcher {
                 });
             call.finish(&resp);
             return resp;
+        }
+
+        // Validate Content-Type for POST/PUT/PATCH requests. 400, not 415:
+        // `ContentTypeNotSupportedError` is the A2A error this is, §5.4
+        // assigns it 400, and it carries its `ErrorInfo` like every other
+        // A2A error (§11.6). It went out as a bare 400 with no details until
+        // 2026-10-10.
+        if let Err(err) = super::check_request_content_type(req.method(), req.headers()) {
+            return refused(server_error_to_response(
+                &crate::error::ServerError::Protocol(err),
+            ));
         }
 
         // Validate the A2A-Version header per spec §3.6.2: absent or empty
@@ -257,7 +285,8 @@ impl RestDispatcher {
         // and config ids are once routed. They were matched raw until
         // 2026-10-12, so an id this SDK's client encoded (a space, `:`, `/`)
         // was looked up encoded and not found. `+` is a literal in a path.
-        let (tenant, rest_path) = strip_tenant_prefix_for(method.as_str(), &path);
+        let (tenant, rest_path) =
+            strip_tenant_prefix_for_mode(method.as_str(), &path, self.legacy_routes);
         let tenant = tenant.map(percent_decode_path);
         let tenant = tenant.as_deref();
 
@@ -289,9 +318,6 @@ impl RestDispatcher {
         {
             resp.headers_mut()
                 .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
-        }
-        if let Some(ref cors) = self.cors {
-            cors.apply_headers(&mut resp);
         }
         resp
     }
@@ -423,8 +449,8 @@ impl RestDispatcher {
                 .await
             }
 
-            // Task cancel (slash-separated variant: /tasks/{id}/cancel).
-            ("POST", ["tasks", id, "cancel"]) => {
+            // Task cancel (legacy slash-separated variant: /tasks/{id}/cancel).
+            ("POST", ["tasks", id, "cancel"]) if self.legacy_routes => {
                 self.call(
                     &http,
                     "CancelTask",
@@ -435,15 +461,12 @@ impl RestDispatcher {
                 .await
             }
 
-            // Push notification configs (accept both plural and singular path segments).
-            (
-                "POST",
-                [
-                    "tasks",
-                    task_id,
-                    "pushNotificationConfigs" | "pushNotificationConfig",
-                ],
-            ) => {
+            // Push notification configs (canonical plural segment; singular
+            // segment and POST .../delete require `with_legacy_routes(true)`).
+            ("POST", ["tasks", task_id, segment])
+                if *segment == "pushNotificationConfigs"
+                    || (self.legacy_routes && *segment == "pushNotificationConfig") =>
+            {
                 self.call(
                     &http,
                     "CreateTaskPushNotificationConfig",
@@ -453,15 +476,10 @@ impl RestDispatcher {
                 )
                 .await
             }
-            (
-                "GET",
-                [
-                    "tasks",
-                    task_id,
-                    "pushNotificationConfigs" | "pushNotificationConfig",
-                    config_id,
-                ],
-            ) => {
+            ("GET", ["tasks", task_id, segment, config_id])
+                if *segment == "pushNotificationConfigs"
+                    || (self.legacy_routes && *segment == "pushNotificationConfig") =>
+            {
                 self.call(
                     &http,
                     "GetTaskPushNotificationConfig",
@@ -471,14 +489,10 @@ impl RestDispatcher {
                 )
                 .await
             }
-            (
-                "GET",
-                [
-                    "tasks",
-                    task_id,
-                    "pushNotificationConfigs" | "pushNotificationConfig",
-                ],
-            ) => {
+            ("GET", ["tasks", task_id, segment])
+                if *segment == "pushNotificationConfigs"
+                    || (self.legacy_routes && *segment == "pushNotificationConfig") =>
+            {
                 self.call(
                     &http,
                     "ListTaskPushNotificationConfigs",
@@ -488,25 +502,26 @@ impl RestDispatcher {
                 )
                 .await
             }
-            (
-                "DELETE",
-                [
-                    "tasks",
-                    task_id,
-                    "pushNotificationConfigs" | "pushNotificationConfig",
-                    config_id,
-                ],
-            )
-            | (
-                "POST",
-                [
-                    "tasks",
-                    task_id,
-                    "pushNotificationConfigs" | "pushNotificationConfig",
-                    config_id,
-                    "delete",
-                ],
-            ) => {
+            ("DELETE", ["tasks", task_id, segment, config_id])
+                if *segment == "pushNotificationConfigs"
+                    || (self.legacy_routes && *segment == "pushNotificationConfig") =>
+            {
+                self.call(
+                    &http,
+                    "DeleteTaskPushNotificationConfig",
+                    "/tasks/{task_id}/pushNotificationConfigs/{config_id}",
+                    headers,
+                    self.handle_delete_push_config(task_id, config_id, tenant, headers),
+                )
+                .await
+            }
+            ("POST", ["tasks", task_id, segment, config_id, "delete"])
+                if self.legacy_routes
+                    && matches!(
+                        *segment,
+                        "pushNotificationConfigs" | "pushNotificationConfig"
+                    ) =>
+            {
                 self.call(
                     &http,
                     "DeleteTaskPushNotificationConfig",

@@ -225,6 +225,215 @@ impl ClientBuilder {
             .with_tenant_policy(self.tenant_policy))
     }
 
+    /// Validates configuration and asynchronously constructs an [`A2aClient`],
+    /// honoring A2A §8.3.2 first-supported interface priority across every
+    /// transport compiled into this build (`JSONRPC`, `HTTP+JSON`/`REST`,
+    /// `GRPC` when `grpc` is enabled, and WebSocket when `websocket` is
+    /// enabled).
+    ///
+    /// Unlike synchronous [`build`](Self::build), which cannot establish
+    /// connection-oriented transports (`GRPC`, WebSocket) and falls back past
+    /// them to HTTP bindings, `build_async` tries the card's compatible
+    /// interfaces in exact card order (or
+    /// [`from_card_preferring`](Self::from_card_preferring) order) and connects
+    /// to the first interface whose transport is supported and succeeds.
+    ///
+    /// # Errors
+    ///
+    /// - [`ClientError::Config`] if a timeout or concurrency cap is invalid, or
+    ///   if an explicitly selected binding is not supported.
+    /// - [`ClientError::InvalidEndpoint`] if the endpoint URL is malformed.
+    /// - [`ClientError::Transport`] if no interface on the card can be built or
+    ///   connected.
+    pub async fn build_async(mut self) -> ClientResult<A2aClient> {
+        self.validate()?;
+        crate::otel_baggage::warn_unknown(&self.config.propagators);
+        if self.config.stream_connect_timeout.is_zero() {
+            return Err(ClientError::Config(
+                "stream_connect_timeout must be non-zero".into(),
+            ));
+        }
+        if self.config.connection_timeout.is_zero() {
+            return Err(ClientError::Config(
+                "connection_timeout must be non-zero".into(),
+            ));
+        }
+        self.check_binding_override(false)?;
+        self.check_max_in_flight()?;
+        #[cfg(feature = "tls-rustls")]
+        self.check_pool()?;
+        self.check_balancing()?;
+        self.send_extensions()?;
+
+        let custom = self.transport_override.as_ref().map(|t| {
+            crate::call_span::Peer::custom(t.rpc_system(), t.server_url(), self.agent.clone())
+                .with_trace_propagation(t.propagates_trace_context())
+        });
+        let (transport, guard_endpoint): (Box<dyn Transport>, String) =
+            if let Some(t) = self.transport_override.take() {
+                (t, self.endpoint.clone())
+            } else if let Some((source, policy)) = self.balancing.take() {
+                (
+                    self.balanced_transport(source, &policy)?,
+                    self.endpoint.clone(),
+                )
+            } else {
+                let binding = self
+                    .preferred_binding
+                    .clone()
+                    .unwrap_or_else(|| BINDING_JSONRPC.into());
+                match self.async_transport(&binding, &self.endpoint).await {
+                    Ok(pair) => pair,
+                    Err(first) => self.fall_back_async(&binding, first).await?,
+                }
+            };
+
+        let transport = Self::limit_in_flight(self.max_in_flight, transport);
+        let transport = self.retry(transport);
+
+        let peer = custom.unwrap_or_else(|| {
+            crate::call_span::Peer::new(
+                self.preferred_binding.as_deref().unwrap_or(BINDING_JSONRPC),
+                &guard_endpoint,
+                self.agent.clone(),
+            )
+        });
+        self.interceptors.arm_plaintext_check(&guard_endpoint);
+        Ok(A2aClient::new(transport, self.interceptors, self.config)
+            .with_peer(peer)
+            .with_declared(self.declared)
+            .with_peer_honouring_idempotency(self.peer_honours_idempotency)
+            .with_content_keys(self.content)
+            .with_tenant_policy(self.tenant_policy))
+    }
+
+    /// Constructs any supported transport asynchronously for `(binding, endpoint)`.
+    /// Returns `(transport, plaintext_guard_endpoint)`.
+    #[cfg_attr(
+        not(any(feature = "grpc", feature = "websocket")),
+        allow(clippy::unused_async, clippy::unused_async_trait_impl)
+    )]
+    async fn async_transport(
+        &self,
+        binding: &str,
+        endpoint: &str,
+    ) -> ClientResult<(Box<dyn Transport>, String)> {
+        use a2a_protocol_types::WEBSOCKET_BINDING_URI;
+
+        use crate::builder::selection::canonical_binding;
+        use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON};
+
+        match canonical_binding(binding) {
+            Some(BINDING_JSONRPC | BINDING_HTTP_JSON) => {
+                let t = http_transport(&self.config, self.pool.as_ref(), binding, endpoint)?;
+                Ok((self.guard_origin(t), endpoint.to_owned()))
+            }
+            Some(BINDING_GRPC) => {
+                #[cfg(feature = "grpc")]
+                {
+                    let grpc_config = self.grpc_transport_config();
+                    let t = crate::transport::grpc::GrpcTransport::connect_with_config(
+                        endpoint,
+                        grpc_config,
+                    )
+                    .await?
+                    .with_stream_connect_timeout(self.config.stream_connect_timeout);
+                    let guard_endpoint = crate::transport::grpc::normalize_endpoint(
+                        endpoint,
+                        self.grpc_bare_address_scheme,
+                    )
+                    .unwrap_or_else(|_| endpoint.to_owned());
+                    Ok((Box::new(t), guard_endpoint))
+                }
+                #[cfg(not(feature = "grpc"))]
+                {
+                    Err(ClientError::Config(GRPC_NOT_SYNC.into()))
+                }
+            }
+            Some(ws) if ws == WEBSOCKET_BINDING_URI => {
+                #[cfg(feature = "websocket")]
+                {
+                    let is_wss = endpoint
+                        .get(..6)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("wss://"));
+                    if matches!(self.config.tls, crate::config::TlsConfig::Disabled) && is_wss {
+                        return Err(ClientError::InvalidEndpoint(format!(
+                            "{endpoint} is wss:// and TLS is disabled (ClientBuilder::without_tls)"
+                        )));
+                    }
+                    let ws_config =
+                        crate::transport::websocket::WebSocketTransportConfig::default()
+                            .with_request_timeout(self.config.request_timeout)
+                            .with_send_timeout(self.config.send_timeout)
+                            .with_connect_timeout(self.config.connection_timeout)
+                            .with_max_message_size(self.config.max_response_size)
+                            .with_extensions(self.extensions.clone());
+                    #[cfg(feature = "tls-rustls")]
+                    let ws_config = match &self.config.tls {
+                        crate::config::TlsConfig::Custom(tls) => {
+                            ws_config.with_tls_config((**tls).clone())
+                        }
+                        _ => ws_config,
+                    };
+                    let t = crate::transport::websocket::WebSocketTransport::connect_with_config(
+                        endpoint, ws_config,
+                    )
+                    .await?;
+                    Ok((Box::new(t), endpoint.to_owned()))
+                }
+                #[cfg(not(feature = "websocket"))]
+                {
+                    Err(ClientError::Config(WS_NOT_SYNC.into()))
+                }
+            }
+            _ => Err(ClientError::Config(format!(
+                "unknown protocol binding: {binding}"
+            ))),
+        }
+    }
+
+    /// Async counterpart to [`fall_back`](Self::fall_back): tries remaining
+    /// card interfaces in exact §8.3.2 order across all compiled bindings.
+    async fn fall_back_async(
+        &mut self,
+        binding: &str,
+        first: ClientError,
+    ) -> ClientResult<(Box<dyn Transport>, String)> {
+        if self.fallback_interfaces.is_empty() {
+            return Err(first);
+        }
+        let mut failures = vec![format!("{binding} at {}: {first}", self.endpoint)];
+        let tenant_from_card = !self.tenant_set;
+        for iface in std::mem::take(&mut self.fallback_interfaces) {
+            match self
+                .async_transport(&iface.protocol_binding, &iface.url)
+                .await
+            {
+                Ok(pair) => {
+                    trace_warn!(
+                        chosen = %binding,
+                        used = %iface.protocol_binding,
+                        url = %iface.url,
+                        "chosen interface could not be connected; using the next one on the card"
+                    );
+                    if tenant_from_card {
+                        self.config.tenant = iface.tenant;
+                    }
+                    self.endpoint = iface.url;
+                    self.preferred_binding = Some(iface.protocol_binding);
+                    return Ok(pair);
+                }
+                Err(e) => {
+                    failures.push(format!("{} at {}: {e}", iface.protocol_binding, iface.url));
+                }
+            }
+        }
+        Err(ClientError::Transport(format!(
+            "no interface on the agent card could be built: {}",
+            failures.join("; ")
+        )))
+    }
+
     /// Checks what [`ClientBuilder::with_extensions`] asks for and adds the
     /// interceptor that sends it, after the caller's.
     fn send_extensions(&mut self) -> ClientResult<()> {
@@ -417,11 +626,16 @@ impl ClientBuilder {
         }
         self.send_extensions()?;
 
+        let guard_endpoint = crate::transport::grpc::normalize_endpoint(
+            &self.endpoint,
+            self.grpc_bare_address_scheme,
+        )
+        .unwrap_or_else(|_| self.endpoint.clone());
         let peer = if let Some(t) = &self.transport_override {
             crate::call_span::Peer::custom(t.rpc_system(), t.server_url(), self.agent.clone())
                 .with_trace_propagation(t.propagates_trace_context())
         } else {
-            crate::call_span::Peer::new("GRPC", &self.endpoint, self.agent.clone())
+            crate::call_span::Peer::new("GRPC", &guard_endpoint, self.agent.clone())
         };
         let transport: Box<dyn Transport> = if let Some(t) = self.transport_override {
             t
@@ -452,11 +666,6 @@ impl ClientBuilder {
 
         // Spec §13.4, against the endpoint calls go to (after any fallback and
         // bare-address normalization so plaintext bare gRPC targets are guarded).
-        let guard_endpoint = crate::transport::grpc::normalize_endpoint(
-            &self.endpoint,
-            self.grpc_bare_address_scheme,
-        )
-        .unwrap_or_else(|_| self.endpoint.clone());
         self.interceptors.arm_plaintext_check(&guard_endpoint);
         Ok(A2aClient::new(transport, self.interceptors, self.config)
             .with_peer(peer)
@@ -474,10 +683,17 @@ impl ClientBuilder {
 /// noticing, which is a mutant no test can kill.
 #[cfg(feature = "grpc")]
 const GRPC_NOT_SYNC: &str = "gRPC transport requires async connect; \
-     use ClientBuilder::build_grpc() or \
+     use ClientBuilder::build_async(), ClientBuilder::build_grpc(), or \
      with_custom_transport(GrpcTransport::connect(...))";
 #[cfg(not(feature = "grpc"))]
 const GRPC_NOT_SYNC: &str = "gRPC transport requires the `grpc` feature flag";
+
+#[cfg(feature = "websocket")]
+const WS_NOT_SYNC: &str = "WebSocket transport requires async connect; \
+     use ClientBuilder::build_async() or \
+     with_custom_transport(WebSocketTransport::connect(...))";
+#[cfg(not(feature = "websocket"))]
+const WS_NOT_SYNC: &str = "WebSocket transport requires the `websocket` feature flag";
 
 #[cfg(test)]
 #[path = "transport_factory_tests.rs"]

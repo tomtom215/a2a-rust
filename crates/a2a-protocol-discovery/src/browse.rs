@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use mdns_sd::{Receiver, ServiceDaemon, ServiceEvent};
 
-use crate::{DiscoveredAgent, DiscoveryError, SERVICE_TYPE};
+use crate::{DiscoveredAgent, DiscoveryError, DiscoveryOptions, SERVICE_TYPE};
 
 /// A change on the link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,13 +42,22 @@ impl std::fmt::Debug for Browser {
 }
 
 impl Browser {
-    /// Starts browsing.
+    /// Starts browsing using default mDNS options (UDP port 5353).
     ///
     /// # Errors
     ///
     /// [`DiscoveryError::Mdns`] when the daemon cannot start.
     pub fn start() -> Result<Self, DiscoveryError> {
-        let daemon = ServiceDaemon::new()?;
+        Self::start_with_options(&DiscoveryOptions::default())
+    }
+
+    /// Starts browsing with explicit [`DiscoveryOptions`].
+    ///
+    /// # Errors
+    ///
+    /// [`DiscoveryError::Mdns`] when the daemon cannot start.
+    pub fn start_with_options(options: &DiscoveryOptions) -> Result<Self, DiscoveryError> {
+        let daemon = options.start_daemon()?;
         let events = daemon.browse(SERVICE_TYPE)?;
         Ok(Self {
             daemon,
@@ -121,7 +130,19 @@ fn deadline_from_now(window: Duration) -> tokio::time::Instant {
 ///
 /// [`DiscoveryError::Mdns`] when the daemon cannot start.
 pub async fn discover(window: Duration) -> Result<Vec<DiscoveredAgent>, DiscoveryError> {
-    let mut browser = Browser::start()?;
+    discover_with_options(window, &DiscoveryOptions::default()).await
+}
+
+/// Like [`discover`], with explicit [`DiscoveryOptions`].
+///
+/// # Errors
+///
+/// [`DiscoveryError::Mdns`] when the daemon cannot start.
+pub async fn discover_with_options(
+    window: Duration,
+    options: &DiscoveryOptions,
+) -> Result<Vec<DiscoveredAgent>, DiscoveryError> {
+    let mut browser = Browser::start_with_options(options)?;
     let mut seen = BTreeMap::new();
     let deadline = deadline_from_now(window);
     while let Ok(Some(event)) = tokio::time::timeout_at(deadline, browser.next()).await {

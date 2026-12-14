@@ -115,6 +115,11 @@ impl JsonRpcDispatcher {
         // extensions the agent honored).
         let requested_extensions =
             super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER);
+        let request_origin = req
+            .headers()
+            .get(hyper::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
 
         // Boxed on clippy's own recommendation: the dispatch future is ~16 KiB,
         // and moving that much state around on the stack per request costs
@@ -130,7 +135,7 @@ impl JsonRpcDispatcher {
                 .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
         }
         if let Some(ref cors) = self.cors {
-            cors.apply_headers(&mut resp);
+            cors.apply_headers_for(&mut resp, request_origin.as_deref());
         }
         resp
     }

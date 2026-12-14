@@ -50,9 +50,47 @@ impl RequestHandler {
     /// task as saved, `input-required`, whose status message says who has
     /// approved and how many are required
     /// ([`QUORUM_METADATA_KEY`](crate::approval::QUORUM_METADATA_KEY)).
-    /// No turn ran, so a stream is that one `Task` and ends, as a stream
-    /// ends at any interrupted state.
-    pub(super) fn respond_waiting(
+    ///
+    /// Interrupted states (`input-required`, `auth-required`) MUST NOT
+    /// prematurely close a streaming response: when `streaming` is true and
+    /// the task is non-terminal, this emits the current `Task` snapshot and
+    /// keeps the stream subscribed across the interrupted state until the task
+    /// resumes and reaches a terminal state.
+    pub(super) async fn respond_waiting(
+        &self,
+        task: Task,
+        streaming: bool,
+        mode: SendMode,
+    ) -> ServerResult<SendMessageResult> {
+        let mut snapshot = task;
+        let response_history_length = mode.response_history_length;
+        shape_response_history(&mut snapshot, response_history_length);
+        if !streaming {
+            return Ok(SendMessageResult::Response(SendMessageResponse::Task(
+                snapshot,
+            )));
+        }
+        if snapshot.status.state.is_terminal() {
+            return Ok(SendMessageResult::Stream(
+                InMemoryQueueReader::snapshot_then_end(StreamResponse::Task(snapshot)),
+            ));
+        }
+        let task_id = snapshot.id.clone();
+        let reader = self
+            .subscription(
+                &task_id,
+                snapshot,
+                move |task| shape_response_history(task, response_history_length),
+                None,
+            )
+            .await?;
+        Ok(SendMessageResult::Stream(reader))
+    }
+
+    /// Answers a steering message queued into a running turn's inbox: returns
+    /// the task carrying the steering delivery receipt (single `Task` event
+    /// when streaming).
+    pub(super) fn respond_steered(
         task: Task,
         streaming: bool,
         mode: SendMode,

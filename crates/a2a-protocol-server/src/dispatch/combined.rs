@@ -157,6 +157,14 @@ impl CombinedDispatcher {
         self
     }
 
+    /// Enables or disables legacy non-specification REST route aliases on the
+    /// underlying HTTP+JSON dispatcher.
+    #[must_use]
+    pub fn with_legacy_routes(mut self, enabled: bool) -> Self {
+        self.rest = self.rest.with_legacy_routes(enabled);
+        self
+    }
+
     /// Whether `req` is the JSON-RPC binding's.
     fn is_jsonrpc<B>(&self, req: &hyper::Request<B>) -> bool {
         req.uri().path() == self.jsonrpc_path

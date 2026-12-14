@@ -91,6 +91,7 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
         if !super::performs(req.method()) {
             return super::method_not_allowed();
         }
+        let is_head = *req.method() == hyper::Method::HEAD;
         // Extract the conditional header before the await point so the
         // non-Send `impl Body` reference doesn't cross it. Every line of it
         // counts (RFC 9110 §5.3), and only a GET or HEAD is answered 304
@@ -113,19 +114,26 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
                             .body(Full::new(Bytes::new()))
                             .unwrap_or_else(|_| fallback_error_response())
                     } else {
+                        let content_length = json.len();
+                        let body = if is_head {
+                            Bytes::new()
+                        } else {
+                            Bytes::from(json)
+                        };
                         hyper::Response::builder()
                             .status(200)
                             .header("content-type", "application/json")
+                            .header("content-length", content_length)
                             .header("access-control-allow-origin", CORS_ALLOW_ALL)
                             .header("etag", &etag)
                             .header("cache-control", self.cache_config.header_value())
-                            .body(Full::new(Bytes::from(json)))
+                            .body(Full::new(body))
                             .unwrap_or_else(|_| fallback_error_response())
                     }
                 }
-                Err(e) => error_response(500, &format!("serialization error: {e}")),
+                Err(e) => error_response_for(500, &format!("serialization error: {e}"), is_head),
             },
-            Err(e) => error_response(500, &format!("card producer error: {e}")),
+            Err(e) => error_response_for(500, &format!("card producer error: {e}"), is_head),
         }
     }
 
@@ -136,6 +144,7 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
                 Ok((json, etag)) => hyper::Response::builder()
                     .status(200)
                     .header("content-type", "application/json")
+                    .header("content-length", json.len())
                     .header("access-control-allow-origin", CORS_ALLOW_ALL)
                     .header("etag", &etag)
                     .header("cache-control", self.cache_config.header_value())
@@ -167,12 +176,25 @@ fn etag_matches(header_value: &str, current: &str) -> bool {
 
 /// Builds a simple JSON error response.
 fn error_response(status: u16, message: &str) -> hyper::Response<Full<Bytes>> {
+    error_response_for(status, message, false)
+}
+
+/// Builds a simple JSON error response, omitting the body bytes for `HEAD`
+/// while preserving the exact `Content-Length`.
+fn error_response_for(status: u16, message: &str, is_head: bool) -> hyper::Response<Full<Bytes>> {
     let body = serde_json::json!({ "error": message });
     let bytes = serde_json::to_vec(&body).unwrap_or_default();
+    let content_length = bytes.len();
+    let payload = if is_head {
+        Bytes::new()
+    } else {
+        Bytes::from(bytes)
+    };
     hyper::Response::builder()
         .status(status)
         .header("content-type", "application/json")
-        .body(Full::new(Bytes::from(bytes)))
+        .header("content-length", content_length)
+        .body(Full::new(payload))
         .unwrap_or_else(|_| fallback_error_response())
 }
 

@@ -19,10 +19,15 @@ impl JsonRpcDispatcher {
         &self,
         req: &hyper::Request<Incoming>,
     ) -> Option<hyper::Response<BoxBody<Bytes, Infallible>>> {
+        let request_origin = req
+            .headers()
+            .get(hyper::header::ORIGIN)
+            .and_then(|v| v.to_str().ok());
+
         // Handle CORS preflight requests.
         if req.method() == "OPTIONS" {
             if let Some(ref cors) = self.cors {
-                return Some(cors.preflight_response());
+                return Some(cors.preflight_response_for(request_origin));
             }
             return Some(json_response(204, Vec::new()));
         }
@@ -37,11 +42,25 @@ impl JsonRpcDispatcher {
                 super::super::card_connection(req.extensions()),
             );
             let mut resp = self.card_handler.as_ref().map_or_else(
-                || json_response(404, br#"{"error":"agent card not configured"}"#.to_vec()),
+                || {
+                    const MISSING_CARD_BODY: &[u8] = br#"{"error":"agent card not configured"}"#;
+                    let is_head = *req.method() == hyper::Method::HEAD;
+                    let body = if is_head {
+                        Vec::new()
+                    } else {
+                        MISSING_CARD_BODY.to_vec()
+                    };
+                    let mut resp = json_response(404, body);
+                    resp.headers_mut().insert(
+                        hyper::header::CONTENT_LENGTH,
+                        hyper::header::HeaderValue::from(MISSING_CARD_BODY.len()),
+                    );
+                    resp
+                },
                 |h| h.handle(req).map(http_body_util::BodyExt::boxed),
             );
             if let Some(ref cors) = self.cors {
-                cors.apply_headers(&mut resp);
+                cors.apply_headers_for(&mut resp, request_origin);
             }
             call.finish(&resp);
             return Some(resp);
@@ -54,7 +73,7 @@ impl JsonRpcDispatcher {
             super::super::rest::probe(&self.handler, req.method(), req.uri().path()).await
         {
             if let Some(ref cors) = self.cors {
-                cors.apply_headers(&mut resp);
+                cors.apply_headers_for(&mut resp, request_origin);
             }
             return Some(resp);
         }

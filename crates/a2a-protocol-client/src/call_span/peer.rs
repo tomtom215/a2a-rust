@@ -60,11 +60,19 @@ impl Peer {
         endpoint: &str,
         agent: Option<Arc<(String, String, String)>>,
     ) -> Self {
-        let system = match binding.to_ascii_uppercase().as_str() {
-            "JSONRPC" => Some("jsonrpc"),
-            "HTTP+JSON" | "REST" => Some("a2a_http_json"),
-            "GRPC" => Some("grpc"),
-            _ => None,
+        let (system, carries_headers, carries_trace_context) = if binding
+            .eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
+            || binding.eq_ignore_ascii_case("WEBSOCKET")
+        {
+            (Some("jsonrpc"), false, true)
+        } else {
+            let sys = match binding.to_ascii_uppercase().as_str() {
+                "JSONRPC" => Some("jsonrpc"),
+                "HTTP+JSON" | "REST" => Some("a2a_http_json"),
+                "GRPC" => Some("grpc"),
+                _ => None,
+            };
+            (sys, sys.is_some(), sys.is_some())
         };
         let (address, port) = target(endpoint);
         Self {
@@ -72,8 +80,8 @@ impl Peer {
             address,
             port,
             agent,
-            carries_headers: system.is_some(),
-            carries_trace_context: system.is_some(),
+            carries_headers,
+            carries_trace_context,
         }
     }
 }

@@ -56,24 +56,35 @@ pub fn strip_tenant_prefix(path: &str) -> (Option<&str>, &str) {
 /// routes: the table `dispatch_rest` matches, by shape. Used to tell a path
 /// that *is* a route from one that only starts like one, so a first segment
 /// named like a route head can still be a tenant when the whole path is not a
-/// route (adversarial review P2, 2026-11-12).
+/// route.
+#[cfg(test)]
 #[must_use]
 pub fn is_route(method: &str, path: &str) -> bool {
+    is_route_with_legacy(method, path, false)
+}
+
+/// Like [`is_route`], with optional legacy non-spec route aliases enabled.
+#[must_use]
+pub fn is_route_with_legacy(method: &str, path: &str, legacy_routes: bool) -> bool {
     let trimmed = path.strip_prefix('/').unwrap_or(path);
     let trimmed = trimmed.strip_suffix('/').unwrap_or(trimmed);
     let segments: Vec<&str> = trimmed.split('/').collect();
-    let push_config =
-        |name: &str| matches!(name, "pushNotificationConfigs" | "pushNotificationConfig");
+    let push_config = |name: &str| {
+        name == "pushNotificationConfigs" || (legacy_routes && name == "pushNotificationConfig")
+    };
     match (method, segments.as_slice()) {
         ("POST", ["message:send" | "message:stream"])
         | ("GET", ["tasks" | "extendedAgentCard"]) => true,
-        ("GET", ["tasks", id]) | ("POST", ["tasks", id, "cancel"]) => !id.is_empty(),
+        ("GET", ["tasks", id]) => !id.is_empty(),
+        ("POST", ["tasks", id, "cancel"]) if legacy_routes => !id.is_empty(),
         ("POST", ["tasks", id]) => id
             .split_once(':')
             .is_some_and(|(id, action)| !id.is_empty() && matches!(action, "cancel" | "subscribe")),
         ("POST" | "GET", ["tasks", id, name]) => !id.is_empty() && push_config(name),
-        ("GET" | "DELETE", ["tasks", id, name, config])
-        | ("POST", ["tasks", id, name, config, "delete"]) => {
+        ("GET" | "DELETE", ["tasks", id, name, config]) => {
+            !id.is_empty() && !config.is_empty() && push_config(name)
+        }
+        ("POST", ["tasks", id, name, config, "delete"]) if legacy_routes => {
             !id.is_empty() && !config.is_empty() && push_config(name)
         }
         _ => false,
@@ -87,7 +98,18 @@ pub fn is_route(method: &str, path: &str) -> bool {
 /// a route always routes as itself (`GET /tasks/tasks` is `GetTask` with the id
 /// `tasks`), which is why a client names a tenant that collides with a route
 /// head in the primary binding's form (`?tenant=`) instead.
+#[cfg_attr(not(any(test, feature = "axum")), allow(dead_code))]
 pub fn strip_tenant_prefix_for<'a>(method: &str, path: &'a str) -> (Option<&'a str>, &'a str) {
+    strip_tenant_prefix_for_mode(method, path, false)
+}
+
+/// Like [`strip_tenant_prefix_for`], parameterized by whether legacy REST
+/// route aliases are enabled.
+pub fn strip_tenant_prefix_for_mode<'a>(
+    method: &str,
+    path: &'a str,
+    legacy_routes: bool,
+) -> (Option<&'a str>, &'a str) {
     if path.starts_with("/tenants/") {
         return strip_tenant_prefix(path);
     }
@@ -97,7 +119,10 @@ pub fn strip_tenant_prefix_for<'a>(method: &str, path: &'a str) -> (Option<&'a s
         let first = &no_slash[..slash_pos];
         let remaining = &no_slash[slash_pos..];
         let head = remaining[1..].split('/').next().unwrap_or("");
-        if !first.is_empty() && is_route_head(head) && !is_route(method, path) {
+        if !first.is_empty()
+            && is_route_head(head)
+            && !is_route_with_legacy(method, path, legacy_routes)
+        {
             return (Some(first), remaining);
         }
     }
@@ -549,7 +574,6 @@ mod tests {
             ("GET", "/tasks/message"),
             ("GET", "/tasks/t1"),
             ("POST", "/tasks/t1:cancel"),
-            ("POST", "/tasks/t1/cancel"),
             ("GET", "/tasks/t1/pushNotificationConfigs"),
             ("POST", "/message:send"),
             ("GET", "/extendedAgentCard"),
@@ -561,6 +585,13 @@ mod tests {
                 "{method} {path}"
             );
         }
+        // Legacy slash-cancel is only a route when opted into.
+        assert!(!is_route("POST", "/tasks/t1/cancel"));
+        assert!(is_route_with_legacy("POST", "/tasks/t1/cancel", true));
+        assert_eq!(
+            strip_tenant_prefix_for_mode("POST", "/tasks/t1/cancel", true),
+            (None, "/tasks/t1/cancel")
+        );
         for (method, path) in [
             ("GET", "/message:send"),
             ("POST", "/tasks"),
@@ -569,20 +600,41 @@ mod tests {
             ("POST", "/tasks//cancel"),
         ] {
             assert!(!is_route(method, path), "{method} {path} is not a route");
+            assert!(
+                !is_route_with_legacy(method, path, true),
+                "{method} {path} is not a route even with legacy enabled"
+            );
         }
     }
 
-    /// The routes that name one push-notification config: its three spellings, in
-    /// both names the config goes by, each needing a task id, a config id and one
-    /// of the two names. A route with any of them missing or wrong is not one, so
-    /// the first segment of it can still be a tenant.
+    /// The routes that name one push-notification config: canonical routes by
+    /// default, plus legacy singular / POST-delete spellings when legacy mode
+    /// is enabled.
     #[test]
     fn a_route_naming_a_push_config_needs_a_task_a_config_and_its_name() {
-        for name in ["pushNotificationConfigs", "pushNotificationConfig"] {
-            for (method, tail) in [("GET", ""), ("DELETE", ""), ("POST", "/delete")] {
-                let path = format!("/tasks/t1/{name}/c1{tail}");
-                assert!(is_route(method, &path), "{method} {path} is a route");
-            }
+        for (method, tail) in [("GET", ""), ("DELETE", "")] {
+            let path = format!("/tasks/t1/pushNotificationConfigs/c1{tail}");
+            assert!(
+                is_route(method, &path),
+                "{method} {path} is a canonical route"
+            );
+        }
+        // Legacy singular and POST .../delete routes are disabled by default
+        // and enabled when legacy mode is opted in.
+        for (method, path) in [
+            ("GET", "/tasks/t1/pushNotificationConfig/c1"),
+            ("DELETE", "/tasks/t1/pushNotificationConfig/c1"),
+            ("POST", "/tasks/t1/pushNotificationConfigs/c1/delete"),
+            ("POST", "/tasks/t1/pushNotificationConfig/c1/delete"),
+        ] {
+            assert!(
+                !is_route(method, path),
+                "{method} {path} must not be a default route"
+            );
+            assert!(
+                is_route_with_legacy(method, path, true),
+                "{method} {path} must be a route when legacy is enabled"
+            );
         }
         for (method, path) in [
             // No config id (an empty segment, not an absent one).
@@ -602,6 +654,10 @@ mod tests {
             ("GET", "/tasks/t1/pushNotificationConfigs/c1/delete"),
         ] {
             assert!(!is_route(method, path), "{method} {path} is not a route");
+            assert!(
+                !is_route_with_legacy(method, path, true),
+                "{method} {path} is not a route even with legacy enabled"
+            );
         }
     }
 

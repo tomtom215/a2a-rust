@@ -85,17 +85,29 @@ fn a_card_with_no_compatible_version_is_refused_with_what_it_offers() {
     );
 }
 
-/// a2a-go writes `v`-prefixed versions as readily as bare ones (its
-/// `makeTransportKey` adds the `v` when absent).
+/// Spec §3.6: `Major.Minor` (`1.0`) with any optional numeric `.Patch`
+/// segment is compatible; malformed forms (`v1.0`, `1`, `1.0.garbage`, etc.)
+/// are rejected uniformly via `ProtocolVersion::parse`.
 #[test]
-fn prefixed_versions_count_as_compatible() {
-    for version in ["v1.0", "V1", "1", "1.0.0", "1.0.1"] {
+fn patch_versions_count_as_compatible_and_malformed_versions_are_rejected() {
+    for version in ["1.0", "1.0.0", "1.0.1"] {
         let card = card(vec![
             iface(BINDING_JSONRPC, "0.3", "http://localhost:1111/v03"),
             iface(BINDING_JSONRPC, version, "http://localhost:1111/ok"),
         ]);
         let builder = ClientBuilder::from_card(&card).expect("from_card");
         assert_eq!(builder.endpoint, "http://localhost:1111/ok", "{version:?}");
+    }
+    for bad in ["v1.0", "V1", "1", "1.0.garbage", "1.0abc", "1.0.2.3"] {
+        let card = card(vec![
+            iface(BINDING_JSONRPC, bad, "http://localhost:1111/bad"),
+            iface(BINDING_JSONRPC, "1.0", "http://localhost:1111/ok"),
+        ]);
+        let builder = ClientBuilder::from_card(&card).expect("from_card");
+        assert_eq!(
+            builder.endpoint, "http://localhost:1111/ok",
+            "malformed version {bad:?} must be skipped"
+        );
     }
 }
 
@@ -301,4 +313,29 @@ fn card_only_11() -> AgentCard {
         "1.1",
         "http://localhost:1111/v11",
     )])
+}
+
+#[test]
+fn from_card_preferring_matches_canonical_binding_aliases() {
+    let card = card(vec![
+        iface(BINDING_JSONRPC, "1.0", "http://localhost:1111/rpc"),
+        iface(BINDING_HTTP_JSON, "1.0", "http://localhost:2222/rest"),
+        iface(
+            a2a_protocol_types::WEBSOCKET_BINDING_URI,
+            "1.0",
+            "ws://localhost:3333/ws",
+        ),
+    ]);
+
+    let rest = ClientBuilder::from_card_preferring(&card, &["REST".into()]).expect("REST alias");
+    assert_eq!(
+        rest.endpoint, "http://localhost:2222/rest",
+        "preference \"REST\" must match card's \"HTTP+JSON\" interface"
+    );
+
+    let ws = ClientBuilder::from_card_preferring(&card, &["WEBSOCKET".into()]).expect("WS alias");
+    assert_eq!(
+        ws.endpoint, "ws://localhost:3333/ws",
+        "preference \"WEBSOCKET\" must match card's WEBSOCKET_BINDING_URI interface"
+    );
 }

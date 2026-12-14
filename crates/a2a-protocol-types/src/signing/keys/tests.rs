@@ -348,3 +348,174 @@ fn malformed_verifying_key_does_not_panic_jwk_conversion() {
         );
     }
 }
+
+/// 2048-bit RSA test private key (PKCS#1 DER) and its public half (SPKI & PKCS#1).
+const RSA_PKCS1_PRIV: &str = "308204a3020100028201010093b0fc0be35bcaaae4e00957a9e5244ebfc134a3f555f5ba13d9d45090b1cdd99d92a4620bd618996e64eaadc6d810c93e68f0ed174471ab5df4cadb9ed572e6e1fadbdd4847729d452632785750ed488674581dc91b31608eadb108a9f173031929a4d998848bd57fc4002735207bd6688649d4bfe6b016770304026cbbccbaae4a6c681678e397b5239991c0077c20d5a3b15c077791815f10a8ddec3c0a545826601b0ae5755c7f72a7ebb5d7883e533512c8ac620dae7f5ebfa999ae6294dbe8502b6fc8deef515d436cd719e2507ffb950fcee0798e0699af822662dc0ceed77e05e945f0b98a453e53efa7c58bc0a0968c078ff7ac278669fff390e94f02030100010282010019c3d1649d8840e5e941b03f8bd2feaf82424955a51216e91c576ef3931a81a7ca166ff8eec9adc6ee7c4a78806ce718c47b7834544fcb68b2de669943af46f942490a1c2364db78d63c60a79fcbed692e93935fb6dab89578ae9268c984e6a48eba361903c373c58e217a495cba4b004f81c5d58898ccf54e53c75a48efc63a330eccbfc256d5e7133aae0b9388745f8bf9f8c20c9bcd1bb830a5329757ec3ec41ffc1e0dcde58371094c49cf62db4f5f100df908e08fa99fb0a9d76c0325e222400032c3405760cb05f418ac2e8b438d63fab42e77ae678f46c7d5eb0767a1a408fe0e030860d9ffd36719e8079675accd41fc6c140dca2db6369fde79414102818100cb393d74fb0675a55898fee1a3ff912041b9bb7b1e83656b53eb095650fa33553882e76bff7e6225f80663a176ecf424838e7fca111c7baaef62b9f43b62a6a82a4d9a6a23ce4c2fa49b083957770c1d4a8e0c2bd0f94bc193355e6f56871ab0f7d7eda15f6f413dcbe0b17d712e094bb69e21ddc9598d44e878a31971c6d96102818100ba0bd610e2bd24d74f504a8570ea6e429a1acd485984b130dc9655187d15a608a1b164b5b80a7519ad39ad6ff00a05d23d78783c2428b2242dbf4eb9839646f22d394c35296d39a0d53f7697614a7e3331ad36aa826affde5ef69e7cae604c128d18760f78ca42c9954bb289b615a29b3035f02d0b2c0d291f1d717f813450af028181009ace60ad72e769c8e9a3aa4d32436546e02a5ed19bddd5ed1b40e89cf31494f3ef1770b88928ba1558496dadbacd27f184b19150d9160c729ae666e6d03206e80549963e12467d2cb1c4535072fb41a4327de071a43fb360a305bd892cadc03c5ca004e9afac2d53a8b1e222bf8ba51322ea74bbe13cb16b73772a2f20c7ac210281804e0922ec083eefd203e998a86a195ad042d5551fb0b4b0a1df148b72ef1c827d025d66f1b5d56512b50f09497774acc667943d527494414c5d87eddc706e3b29df80360fe265771397febb9e79678691b09787e3733ab04234b0daff4f21032790d91ec4149539f855cfdf7e55cab35ec695093dcb7ed9b252e3c5b4869c4bef02818047907a1b7bbbd78fbaae0bc419bad7cc3d78f1c876b4953f2eec535d779446b970eea58f470a350a3792eaf3181abad621c485da10b45003c20770e432fc87f8057e9c539244f68b215e3c62e69de7ac0d6943b66f24a777f570445334db394ccaf389677b56778e2a5e322207c4fec2a27ae3cd2566674d5ac7c2f433bc0a2c";
+const RSA_SPKI: &str = "30820122300d06092a864886f70d01010105000382010f003082010a028201010093b0fc0be35bcaaae4e00957a9e5244ebfc134a3f555f5ba13d9d45090b1cdd99d92a4620bd618996e64eaadc6d810c93e68f0ed174471ab5df4cadb9ed572e6e1fadbdd4847729d452632785750ed488674581dc91b31608eadb108a9f173031929a4d998848bd57fc4002735207bd6688649d4bfe6b016770304026cbbccbaae4a6c681678e397b5239991c0077c20d5a3b15c077791815f10a8ddec3c0a545826601b0ae5755c7f72a7ebb5d7883e533512c8ac620dae7f5ebfa999ae6294dbe8502b6fc8deef515d436cd719e2507ffb950fcee0798e0699af822662dc0ceed77e05e945f0b98a453e53efa7c58bc0a0968c078ff7ac278669fff390e94f0203010001";
+const RSA_PKCS1_PUB: &str = "3082010a028201010093b0fc0be35bcaaae4e00957a9e5244ebfc134a3f555f5ba13d9d45090b1cdd99d92a4620bd618996e64eaadc6d810c93e68f0ed174471ab5df4cadb9ed572e6e1fadbdd4847729d452632785750ed488674581dc91b31608eadb108a9f173031929a4d998848bd57fc4002735207bd6688649d4bfe6b016770304026cbbccbaae4a6c681678e397b5239991c0077c20d5a3b15c077791815f10a8ddec3c0a545826601b0ae5755c7f72a7ebb5d7883e533512c8ac620dae7f5ebfa999ae6294dbe8502b6fc8deef515d436cd719e2507ffb950fcee0798e0699af822662dc0ceed77e05e945f0b98a453e53efa7c58bc0a0968c078ff7ac278669fff390e94f0203010001";
+
+/// RFC 7517 §4.3: `key_ops` must include `"verify"`, have no duplicates or
+/// unrecognized values, and never conflict with `use` or mix encryption ops.
+#[test]
+fn jwk_enforces_rfc7517_key_ops() {
+    let (_, es, _) = jwks();
+    let base = serde_json::to_value(Jwk::from_verifying_key(&es, Some("es-1"))).unwrap();
+
+    // Valid key_ops combinations succeed.
+    for ops in [
+        serde_json::json!(["verify"]),
+        serde_json::json!(["sign", "verify"]),
+    ] {
+        let mut obj = base.clone();
+        obj["key_ops"] = ops.clone();
+        let jwk: Jwk = serde_json::from_value(obj).unwrap();
+        jwk.verifying_key()
+            .unwrap_or_else(|e| panic!("key_ops {ops} must be accepted: {e}"));
+    }
+
+    // Invalid / conflicting / empty / duplicate key_ops MUST be rejected.
+    for (use_val, ops) in [
+        (Some("sig"), serde_json::json!([])),
+        (Some("sig"), serde_json::json!(["sign"])),
+        (Some("sig"), serde_json::json!(["encrypt"])),
+        (Some("sig"), serde_json::json!(["verify", "encrypt"])),
+        (Some("sig"), serde_json::json!(["verify", "verify"])),
+        (Some("sig"), serde_json::json!(["verify", "bogusOp"])),
+        (None, serde_json::json!([])),
+        (None, serde_json::json!(["verify", "wrapKey"])),
+        (Some("enc"), serde_json::json!(["verify"])),
+    ] {
+        let mut obj = base.clone();
+        match use_val {
+            Some(u) => obj["use"] = serde_json::json!(u),
+            None => {
+                obj.as_object_mut().unwrap().remove("use");
+            }
+        }
+        obj["key_ops"] = ops.clone();
+        let jwk: Jwk = serde_json::from_value(obj).unwrap();
+        assert!(
+            jwk.verifying_key().is_err(),
+            "use={use_val:?}, key_ops={ops} must be rejected"
+        );
+    }
+}
+
+/// JWS verification supports RS256, PS256, and ES384 (raw/PKCS#1, SPKI, and JWKS).
+#[test]
+fn rs256_ps256_and_es384_verify_via_raw_spki_and_jwks() {
+    use ring::rand::SystemRandom;
+    use ring::signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair};
+
+    let rng = SystemRandom::new();
+    let card = card();
+    let payload_b64 = URL_SAFE_NO_PAD.encode(crate::signing::canonicalize_card(&card).unwrap());
+
+    // 1. RS256 & PS256
+    let rsa_pair = RsaKeyPair::from_der(&hex(RSA_PKCS1_PRIV)).unwrap();
+    let rsa_spki = hex(RSA_SPKI);
+    let rsa_pkcs1 = hex(RSA_PKCS1_PUB);
+
+    for (alg, padding) in [
+        (
+            "RS256",
+            &signature::RSA_PKCS1_SHA256 as &dyn signature::RsaEncoding,
+        ),
+        (
+            "PS256",
+            &signature::RSA_PSS_SHA256 as &dyn signature::RsaEncoding,
+        ),
+    ] {
+        let protected =
+            URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"{alg}","typ":"JOSE","kid":"rsa-1"}}"#));
+        let input = format!("{protected}.{payload_b64}");
+        let mut sig_bytes = vec![0_u8; rsa_pair.public().modulus_len()];
+        rsa_pair
+            .sign(padding, &rng, input.as_bytes(), &mut sig_bytes)
+            .unwrap();
+        let sig = crate::extensions::AgentCardSignature {
+            protected,
+            signature: URL_SAFE_NO_PAD.encode(&sig_bytes),
+            header: None,
+        };
+
+        verify_agent_card(&card, &sig, &rsa_pkcs1)
+            .unwrap_or_else(|e| panic!("{alg} PKCS#1 verify failed: {e}"));
+        verify_agent_card(&card, &sig, &rsa_spki)
+            .unwrap_or_else(|e| panic!("{alg} SPKI verify failed: {e}"));
+
+        // Tampered card must fail.
+        let mut tampered = card.clone();
+        tampered.name = "evil".into();
+        assert!(verify_agent_card(&tampered, &sig, &rsa_spki).is_err());
+
+        // Round-trip through Jwk & Jwks.
+        let vk = VerifyingKey::from_bytes(alg, &rsa_spki).unwrap();
+        let jwk = Jwk::try_from_verifying_key(&vk, Some("rsa-1")).unwrap();
+        let set = Jwks::new(vec![jwk]);
+        verify_agent_card_with_jwks(&card, &sig, &set)
+            .unwrap_or_else(|e| panic!("{alg} JWKS verify failed: {e}"));
+    }
+
+    // 2. ES384
+    let p384_pkcs8 =
+        EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P384_SHA384_FIXED_SIGNING, &rng).unwrap();
+    let p384_pair = EcdsaKeyPair::from_pkcs8(
+        &signature::ECDSA_P384_SHA384_FIXED_SIGNING,
+        p384_pkcs8.as_ref(),
+        &rng,
+    )
+    .unwrap();
+    let p384_raw = p384_pair.public_key().as_ref();
+    let protected = URL_SAFE_NO_PAD.encode(r#"{"alg":"ES384","typ":"JOSE","kid":"es384-1"}"#);
+    let input = format!("{protected}.{payload_b64}");
+    let p384_sig_bytes = p384_pair.sign(&rng, input.as_bytes()).unwrap();
+    let p384_sig = crate::extensions::AgentCardSignature {
+        protected,
+        signature: URL_SAFE_NO_PAD.encode(p384_sig_bytes.as_ref()),
+        header: None,
+    };
+    verify_agent_card(&card, &p384_sig, p384_raw).expect("ES384 raw point verify");
+
+    let vk384 = VerifyingKey::from_bytes("ES384", p384_raw).unwrap();
+    let jwk384 = Jwk::try_from_verifying_key(&vk384, Some("es384-1")).unwrap();
+    assert_eq!(jwk384.crv.as_deref(), Some("P-384"));
+    assert_eq!(jwk384.alg.as_deref(), Some("ES384"));
+    verify_agent_card_with_jwks(&card, &p384_sig, &Jwks::new(vec![jwk384]))
+        .expect("ES384 JWKS verify");
+}
+
+#[test]
+fn rsa_spki_rejects_non_empty_der_null_parameter() {
+    // Build a valid 2048-bit PKCS#1 RSAPublicKey DER (n = 2^2047 + 1, e = 65537).
+    let mut n = vec![0x80_u8];
+    n.resize(256, 0x00);
+    n[255] = 0x01;
+    let e = [0x01_u8, 0x00, 0x01];
+    let pkcs1 = super::rsa_pkcs1_der_from_ne(&n, &e).expect("valid pkcs1");
+
+    // Wrap in SubjectPublicKeyInfo with AlgorithmIdentifier carrying a MALFORMED
+    // non-empty DER NULL (tag 0x05, len 0x01, data 0x00).
+    let rsa_oid = [
+        0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+    ];
+    let bad_null = [0x05, 0x01, 0x00];
+    let mut alg_id_body = Vec::new();
+    alg_id_body.extend_from_slice(&rsa_oid);
+    alg_id_body.extend_from_slice(&bad_null);
+    let alg_id = super::der_tlv(0x30, &alg_id_body);
+
+    let mut bit_string_body = Vec::with_capacity(1 + pkcs1.len());
+    bit_string_body.push(0x00); // 0 unused bits
+    bit_string_body.extend_from_slice(&pkcs1);
+    let bit_string = super::der_tlv(0x03, &bit_string_body);
+
+    let mut spki_body = Vec::new();
+    spki_body.extend_from_slice(&alg_id);
+    spki_body.extend_from_slice(&bit_string);
+    let bad_spki = super::der_tlv(0x30, &spki_body);
+
+    let err = VerifyingKey::from_bytes("RS256", &bad_spki)
+        .expect_err("non-empty DER NULL parameter in RSA SPKI must be rejected");
+    assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+}

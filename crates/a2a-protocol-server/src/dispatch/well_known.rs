@@ -41,19 +41,73 @@ pub fn respond<B: hyper::body::Body>(
     req: &hyper::Request<B>,
 ) -> hyper::Response<Full<Bytes>> {
     let asks = req.uri().path() == PATH;
+    let is_head = *req.method() == hyper::Method::HEAD;
     match (card, asks) {
         (Some(card), true) => card.handle(req),
-        (None, true) => not_found(br#"{"error":"agent card not configured"}"#),
-        (_, false) => not_found(br#"{"error":"not found"}"#),
+        (None, true) => not_found(br#"{"error":"agent card not configured"}"#, is_head),
+        (_, false) => not_found(br#"{"error":"not found"}"#, is_head),
     }
 }
 
-fn not_found(body: &'static [u8]) -> hyper::Response<Full<Bytes>> {
-    let mut resp = hyper::Response::new(Full::new(Bytes::from_static(body)));
+fn not_found(body: &'static [u8], is_head: bool) -> hyper::Response<Full<Bytes>> {
+    let payload = if is_head {
+        Bytes::new()
+    } else {
+        Bytes::from_static(body)
+    };
+    let mut resp = hyper::Response::new(Full::new(payload));
     *resp.status_mut() = hyper::StatusCode::NOT_FOUND;
     resp.headers_mut().insert(
         hyper::header::CONTENT_TYPE,
         hyper::header::HeaderValue::from_static("application/json"),
     );
+    resp.headers_mut().insert(
+        hyper::header::CONTENT_LENGTH,
+        hyper::header::HeaderValue::from(body.len()),
+    );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn head_404_returns_empty_body_with_exact_content_length() {
+        for path in [PATH, "/other"] {
+            let get_req = hyper::Request::builder()
+                .method(hyper::Method::GET)
+                .uri(path)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let get_resp = respond(None, &get_req);
+            assert_eq!(get_resp.status(), hyper::StatusCode::NOT_FOUND);
+            let get_body = get_resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(!get_body.is_empty());
+
+            let head_req = hyper::Request::builder()
+                .method(hyper::Method::HEAD)
+                .uri(path)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let head_resp = respond(None, &head_req);
+            assert_eq!(head_resp.status(), hyper::StatusCode::NOT_FOUND);
+            assert_eq!(
+                head_resp
+                    .headers()
+                    .get(hyper::header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok()),
+                Some(get_body.len().to_string()).as_deref(),
+                "HEAD {path} must carry exact Content-Length"
+            );
+            let head_body = head_resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(
+                head_body.is_empty(),
+                "HEAD {path} must have strictly empty body, got {} bytes",
+                head_body.len()
+            );
+        }
+    }
 }

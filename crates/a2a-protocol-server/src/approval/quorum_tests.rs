@@ -312,31 +312,75 @@ async fn approvals_sent_together_to_one_handler_are_both_counted() {
     assert_eq!(resumed.load(Ordering::SeqCst), 1);
 }
 
-/// A streaming approval that does not meet the quorum is answered with the
-/// waiting task, and the stream ends there.
+/// Per A2A#2270 / v1.1 §3.1.2: interrupted states (`input-required`) must NOT
+/// prematurely close a streaming response. A streaming approval short of the
+/// quorum emits the waiting `InputRequired` task and stays open until the
+/// quorum is met and the task reaches a terminal state.
 #[tokio::test]
-async fn a_streaming_approval_short_of_the_quorum_ends_at_the_waiting_task() {
+async fn a_streaming_approval_short_of_quorum_stays_open_across_interrupted_state() {
+    use std::time::Duration;
+
     use a2a_protocol_types::events::StreamResponse;
 
     use crate::streaming::EventQueueReader as _;
 
     let (h, resumed) = handler(ApprovalGate::new().with_quorum(2));
     let (task, req) = asked(&h).await;
-    let params = MessageSendParams::new(answer(&ApprovalDecision::approve(&req), &task, "a-1"));
+    let approve = ApprovalDecision::approve(&req);
+    let params = MessageSendParams::new(answer(&approve, &task, "a-1"));
     let Ok(SendMessageResult::Stream(mut reader)) = h
         .on_send_message(params, true, Some(&as_user("t-bob")))
         .await
     else {
         panic!("expected a stream");
     };
-    let first = reader.read().await.expect("one event").expect("event");
+
+    // First event is the waiting InputRequired task snapshot.
+    let first = reader
+        .read()
+        .await
+        .expect("initial task event")
+        .expect("event");
     let StreamResponse::Task(t) = first.event else {
         panic!("expected the task, got {:?}", first.event);
     };
     assert_eq!(t.status.state, TaskState::InputRequired);
     assert_eq!(recorded(&t).0, ["bearer:bob"]);
-    assert!(reader.read().await.is_none(), "the stream ends");
     assert_eq!(resumed.load(Ordering::SeqCst), 0);
+
+    // The stream MUST NOT prematurely close while waiting in InputRequired.
+    let premature = tokio::time::timeout(Duration::from_millis(80), reader.read()).await;
+    assert!(
+        premature.is_err(),
+        "stream must remain open while task is in interrupted InputRequired state, got: {premature:?}"
+    );
+
+    // Second approver meets the quorum; the open stream receives completion
+    // and only terminates once the task reaches a terminal state.
+    let done = send(&h, "t-carol", answer(&approve, &task, "a-2"))
+        .await
+        .unwrap();
+    assert_eq!(done.status.state, TaskState::Completed);
+
+    let mut saw_completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(item)) = tokio::time::timeout_at(deadline, reader.read()).await {
+        let ev = item.expect("stream event");
+        match ev.event {
+            StreamResponse::StatusUpdate(u) if u.status.state == TaskState::Completed => {
+                saw_completed = true;
+            }
+            StreamResponse::Task(t) if t.status.state == TaskState::Completed => {
+                saw_completed = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_completed,
+        "stream that stayed open across InputRequired must observe task completion"
+    );
+    assert_eq!(resumed.load(Ordering::SeqCst), 1);
 }
 
 #[test]

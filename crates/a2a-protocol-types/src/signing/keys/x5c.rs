@@ -338,11 +338,33 @@ fn holds(spki: &SubjectPublicKeyInfo<'_>, key: &VerifyingKey) -> bool {
                     .is_some_and(|curve| curve == OID_EC_P256)
                 && bits.data.as_ref() == point.as_slice()
         }
+        VerifyingKey::Es384(point) => {
+            id.algorithm == OID_KEY_TYPE_EC_PUBLIC_KEY
+                && id
+                    .parameters
+                    .as_ref()
+                    .filter(|p| p.class() == Class::Universal && p.tag() == Tag::Oid)
+                    .filter(|p| !p.header.is_constructed())
+                    .and_then(|p| p.as_oid().ok())
+                    .is_some_and(|curve| curve == OID_NIST_EC_P384)
+                && bits.data.as_ref() == point.as_slice()
+        }
         // RFC 8410 §3: id-Ed25519, whose parameters MUST be absent.
         VerifyingKey::EdDsa(raw) => {
             id.algorithm == OID_SIG_ED25519
                 && id.parameters.is_none()
                 && bits.data.as_ref() == raw.as_slice()
+        }
+        // RFC 3279 §2.3.1: rsaEncryption with NULL (or absent) parameters and PKCS#1 DER key bits.
+        VerifyingKey::Rs256(pkcs1) | VerifyingKey::Ps256(pkcs1) => {
+            id.algorithm == OID_PKCS1_RSAENCRYPTION
+                && id.parameters.as_ref().is_none_or(|p| {
+                    p.class() == Class::Universal
+                        && p.tag() == Tag::Null
+                        && !p.header.is_constructed()
+                        && p.data.is_empty()
+                })
+                && bits.data.as_ref() == pkcs1.as_slice()
         }
     }
 }

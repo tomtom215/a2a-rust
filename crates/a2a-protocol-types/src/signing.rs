@@ -13,9 +13,12 @@
 //!
 //! # Algorithm support
 //!
-//! ES256 (ECDSA with P-256 and SHA-256) and `EdDSA` (Ed25519, RFC 8037), both
-//! through `ring`. Keys are accepted raw, as `SubjectPublicKeyInfo` DER, or
-//! as a JWK from a JWK Set ([`Jwks`]), selected by the signature's `kid`.
+//! Signing supports `ES256` (ECDSA with P-256 and SHA-256) and `EdDSA`
+//! (Ed25519, RFC 8037). Verification supports `ES256`, `ES384` (ECDSA with
+//! P-384 and SHA-384), `EdDSA`, `RS256` (RSASSA-PKCS1-v1_5 SHA-256), and
+//! `PS256` (RSASSA-PSS SHA-256), all through `ring`. Keys are accepted raw /
+//! PKCS#1 DER, as `SubjectPublicKeyInfo` DER, or as a JWK from a JWK Set
+//! ([`Jwks`]), selected by the signature's `kid`.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -207,24 +210,99 @@ fn write_canonical_string(s: &str, buf: &mut Vec<u8>) {
 
 // ── JWS Signing ─────────────────────────────────────────────────────────────
 
+/// Validates a JWS `jku` URL per RFC 7515 §4.1.2 (must be a well-formed
+/// `https://` URI with a non-empty host, no userinfo, and no whitespace or
+/// control characters).
+fn validate_jku(jku: &str) -> A2aResult<()> {
+    if jku.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be a well-formed https:// URL (RFC 7515 §4.1.2): {jku:?}"
+        )));
+    }
+    let Some((scheme, rest)) = jku.split_once("://") else {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be an https:// URL (RFC 7515 §4.1.2): {jku:?}"
+        )));
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be an https:// URL (RFC 7515 §4.1.2): {jku:?}"
+        )));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be an https:// URL with a valid host and no userinfo (RFC 7515 §4.1.2): {jku:?}"
+        )));
+    }
+    let (host, is_ipv6, port) = if let Some(bracket_rest) = authority.strip_prefix('[') {
+        let Some((ipv6_host, after)) = bracket_rest.split_once(']') else {
+            return Err(A2aError::invalid_params(format!(
+                "jku must be a valid https:// URL (malformed IPv6 host): {jku:?}"
+            )));
+        };
+        let port = if after.is_empty() {
+            None
+        } else if let Some(p) = after.strip_prefix(':') {
+            Some(p)
+        } else {
+            return Err(A2aError::invalid_params(format!(
+                "jku must be a valid https:// URL (malformed authority): {jku:?}"
+            )));
+        };
+        (ipv6_host, true, port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h, false, Some(p))
+    } else {
+        (authority, false, None)
+    };
+    if host.is_empty() {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be an https:// URL with a non-empty host (RFC 7515 §4.1.2): {jku:?}"
+        )));
+    }
+    if is_ipv6 {
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(A2aError::invalid_params(format!(
+                "jku must be a valid https:// URL (invalid IPv6 host): {jku:?}"
+            )));
+        }
+    } else if host.starts_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be a valid https:// URL (invalid host): {jku:?}"
+        )));
+    }
+    if let Some(p) = port
+        && p.parse::<u16>().ok().is_none_or(|n| n == 0)
+    {
+        return Err(A2aError::invalid_params(format!(
+            "jku must be a valid https:// URL (invalid port): {jku:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// The JWS protected header for a card signature (§8.4.2): `alg`, `typ` and
 /// `kid` MUST be present, and `typ` SHOULD be `"JOSE"`. Every signer takes
 /// the key id as a `&str`: a card signature without a `kid` cannot be written.
 /// (`sign_agent_card`, whose key id was an `Option`, was removed in 0.16.0.)
 fn protected_header(alg: &str, key_id: &str, jku: Option<&str>) -> A2aResult<String> {
+    if key_id.trim().is_empty() {
+        return Err(A2aError::invalid_params(
+            "signing key_id (kid) must not be empty",
+        ));
+    }
     let mut header = serde_json::json!({ "alg": alg, "typ": "JOSE", "kid": key_id });
     if let Some(jku) = jku {
         // RFC 7515 §4.1.2: the key set "MUST" be fetched over a connection
         // that provides integrity protection, and "the identity of the
         // server MUST be validated": TLS.
-        let valid_jku = jku
-            .split_once("://")
-            .is_some_and(|(scheme, rest)| scheme.eq_ignore_ascii_case("https") && !rest.is_empty());
-        if !valid_jku {
-            return Err(A2aError::invalid_params(format!(
-                "jku must be an https:// URL (RFC 7515 §4.1.2): {jku:?}"
-            )));
-        }
+        validate_jku(jku)?;
         header["jku"] = serde_json::Value::String(jku.to_owned());
     }
     let header_json = serde_json::to_vec(&header)
@@ -375,20 +453,67 @@ pub fn sign_card_ed25519_with_jku(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SignatureHeader {
-    /// The JWS algorithm (`alg`). `ES256` and `EdDSA` are verifiable by this
-    /// module.
+    /// The JWS algorithm (`alg`). `ES256`, `ES384`, `EdDSA`, `RS256`, and
+    /// `PS256` are verifiable by this module.
     pub alg: String,
     /// The key identifier (`kid`), when the signer supplied one.
     pub kid: Option<String>,
     /// The JWK Set URL (`jku`) to retrieve the signing key from, when present.
     ///
     /// Spec §8.4.3 says public keys **SHOULD** be retrieved over secure
-    /// channels; treat a non-HTTPS `jku`, or one pointing outside the agent's
-    /// own origin, as untrusted.
+    /// channels; non-HTTPS or malformed `jku` values are rejected by
+    /// [`signature_header`]. Treat any `jku` pointing outside an origin the
+    /// verifier independently trusts as untrusted.
     pub jku: Option<String>,
 }
 
-/// Decodes the JWS protected header of an [`AgentCardSignature`].
+/// Parses a JSON object while rejecting duplicate top-level member names
+/// (RFC 7515 §4: JWS protected header parameter names MUST be unique).
+fn parse_unique_json_object(bytes: &[u8]) -> A2aResult<serde_json::Map<String, serde_json::Value>> {
+    struct UniqueObject(serde_json::Map<String, serde_json::Value>);
+
+    impl<'de> serde::Deserialize<'de> for UniqueObject {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            struct Visitor;
+
+            impl<'de> serde::de::Visitor<'de> for Visitor {
+                type Value = UniqueObject;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a JSON object with unique keys")
+                }
+
+                fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+                where
+                    A: serde::de::MapAccess<'de>,
+                {
+                    let mut out = serde_json::Map::new();
+                    while let Some((k, v)) = map.next_entry::<String, serde_json::Value>()? {
+                        if out.contains_key(&k) {
+                            return Err(serde::de::Error::custom(format!(
+                                "duplicate JWS protected header parameter {k:?} (RFC 7515 §4)"
+                            )));
+                        }
+                        out.insert(k, v);
+                    }
+                    Ok(UniqueObject(out))
+                }
+            }
+
+            deserializer.deserialize_map(Visitor)
+        }
+    }
+
+    serde_json::from_slice::<UniqueObject>(bytes)
+        .map(|u| u.0)
+        .map_err(|e| A2aError::invalid_params(format!("invalid header JSON: {e}")))
+}
+
+/// Decodes and validates the JWS protected and unprotected headers of an
+/// [`AgentCardSignature`].
 ///
 /// This performs **no** cryptographic verification — the header is attacker-
 /// controlled until [`verify_agent_card`] succeeds against a key the caller
@@ -397,35 +522,94 @@ pub struct SignatureHeader {
 ///
 /// # Errors
 ///
-/// Returns an error if `protected` is not valid base64url, is not valid JSON,
-/// or carries no `alg`.
+/// Returns [`A2aError`] with [`ErrorCode::InvalidParams`](crate::error::ErrorCode::InvalidParams)
+/// if `protected` is not valid base64url or not a JSON object with unique
+/// parameter names, `header` (when present) is not a JSON object or repeats
+/// any parameter name from `protected` (RFC 7515 §4), `crit` is present
+/// (RFC 7515 §4.1.11), `alg` is missing, `kid` is empty or non-string, or
+/// `jku` is not a well-formed `https://` URL (RFC 7515 §4.1.2).
 pub fn signature_header(sig: &AgentCardSignature) -> A2aResult<SignatureHeader> {
     let header_bytes = URL_SAFE_NO_PAD
         .decode(&sig.protected)
-        .map_err(|e| A2aError::internal(format!("invalid header encoding: {e}")))?;
-    let header: serde_json::Value = serde_json::from_slice(&header_bytes)
-        .map_err(|e| A2aError::internal(format!("invalid header JSON: {e}")))?;
+        .map_err(|e| A2aError::invalid_params(format!("invalid header encoding: {e}")))?;
+    let protected_obj = parse_unique_json_object(&header_bytes)?;
+
+    // RFC 7515 §4: Header Parameter names within the JWS Protected Header and
+    // JWS Unprotected Header MUST be disjoint.
+    if let Some(unprotected) = &sig.header {
+        let unprotected_obj = unprotected.as_object().ok_or_else(|| {
+            A2aError::invalid_params("JWS unprotected header must be a JSON object")
+        })?;
+        for key in unprotected_obj.keys() {
+            if protected_obj.contains_key(key) {
+                return Err(A2aError::invalid_params(format!(
+                    "duplicate JWS header parameter {key:?} in protected and unprotected headers (RFC 7515 §4)"
+                )));
+            }
+        }
+        if unprotected_obj.contains_key("crit") {
+            return Err(A2aError::invalid_params(
+                "signature header names critical extensions (crit), which this verifier does not support",
+            ));
+        }
+        if let Some(val) = unprotected_obj.get("kid") {
+            let s = val
+                .as_str()
+                .ok_or_else(|| A2aError::invalid_params("JWS header kid must be a string"))?;
+            if s.trim().is_empty() {
+                return Err(A2aError::invalid_params("JWS header kid must not be empty"));
+            }
+        }
+        if let Some(val) = unprotected_obj.get("jku") {
+            let s = val
+                .as_str()
+                .ok_or_else(|| A2aError::invalid_params("JWS header jku must be a string"))?;
+            validate_jku(s)?;
+        }
+    }
+
     // RFC 7515 §4.1.11: a JWS naming in `crit` an extension the recipient
     // does not understand is invalid, and `crit` may only be in the
     // protected header. This verifier understands none, so any `crit` is
     // refused; until 2026-10-13 it was ignored.
-    let unprotected = sig.header.as_ref().and_then(|h| h.get("crit"));
-    if header.get("crit").or(unprotected).is_some() {
-        return Err(A2aError::internal(
+    if protected_obj.contains_key("crit") {
+        return Err(A2aError::invalid_params(
             "signature header names critical extensions (crit), which this verifier does not support",
         ));
     }
-    let str_field = |k: &str| {
-        header
-            .get(k)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
+
+    let alg = protected_obj
+        .get("alg")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| A2aError::invalid_params("missing alg in header"))?;
+
+    let kid = match protected_obj.get("kid") {
+        None => None,
+        Some(v) => {
+            let s = v
+                .as_str()
+                .ok_or_else(|| A2aError::invalid_params("JWS header kid must be a string"))?;
+            if s.trim().is_empty() {
+                return Err(A2aError::invalid_params("JWS header kid must not be empty"));
+            }
+            Some(s.to_owned())
+        }
     };
-    Ok(SignatureHeader {
-        alg: str_field("alg").ok_or_else(|| A2aError::internal("missing alg in header"))?,
-        kid: str_field("kid"),
-        jku: str_field("jku"),
-    })
+
+    let jku = match protected_obj.get("jku") {
+        None => None,
+        Some(v) => {
+            let s = v
+                .as_str()
+                .ok_or_else(|| A2aError::invalid_params("JWS header jku must be a string"))?;
+            validate_jku(s)?;
+            Some(s.to_owned())
+        }
+    };
+
+    Ok(SignatureHeader { alg, kid, jku })
 }
 
 // ── JWS Verification ────────────────────────────────────────────────────────
@@ -482,17 +666,19 @@ pub fn signature_header(sig: &AgentCardSignature) -> A2aResult<SignatureHeader> 
 /// * `card` — The agent card that was signed.
 /// * `sig` — The signature to verify.
 /// * `public_key` — the public key for the header's `alg`, already
-///   established by the caller to be currently valid: for ES256 the 65-byte
-///   uncompressed P-256 point or its `SubjectPublicKeyInfo` DER, for `EdDSA`
-///   the 32-byte Ed25519 key or its SPKI DER. Until 2026-10-09 this said
-///   SPKI DER while only the raw point verified; both now do. With a JWK
-///   Set, use [`verify_agent_card_with_jwks`].
+///   established by the caller to be currently valid: for `ES256` the 65-byte
+///   uncompressed P-256 point or its `SubjectPublicKeyInfo` DER, for `ES384`
+///   the 97-byte uncompressed P-384 point or its SPKI DER, for `EdDSA` the
+///   32-byte Ed25519 key or its SPKI DER, and for `RS256`/`PS256` a
+///   2048–8192-bit RSA PKCS#1 `RSAPublicKey` or SPKI DER. With a JWK Set, use
+///   [`verify_agent_card_with_jwks`].
 ///
 /// # Errors
 ///
 /// Returns an error if canonicalization fails, the protected header is
-/// malformed, the algorithm is neither `ES256` nor `EdDSA`, the key is not a
-/// key for it, or the signature is invalid.
+/// malformed, the algorithm is unsupported (`ES256`, `ES384`, `EdDSA`,
+/// `RS256`, and `PS256` are supported), the key is not a key for it, or the
+/// signature is invalid.
 pub fn verify_agent_card(
     card: &AgentCard,
     sig: &AgentCardSignature,
@@ -546,7 +732,7 @@ fn verify_canonical_with_jwks(
     {
         Ok(())
     } else {
-        Err(A2aError::internal("signature verification failed"))
+        Err(A2aError::invalid_params("signature verification failed"))
     }
 }
 
@@ -620,9 +806,9 @@ fn verify_with(
     let signing_input = format!("{}.{}", sig.protected, URL_SAFE_NO_PAD.encode(canonical));
     let sig_bytes = URL_SAFE_NO_PAD
         .decode(&sig.signature)
-        .map_err(|e| A2aError::internal(format!("invalid signature encoding: {e}")))?;
+        .map_err(|e| A2aError::invalid_params(format!("invalid signature encoding: {e}")))?;
     key.verify(alg, signing_input.as_bytes(), &sig_bytes)
-        .map_err(|_| A2aError::internal("signature verification failed"))
+        .map_err(|_| A2aError::invalid_params("signature verification failed"))
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -884,22 +1070,25 @@ mod tests {
         .unwrap();
         let pub_key = key_pair.public_key().as_ref();
 
-        // Craft a signature with an unsupported algorithm in the protected header
-        let header = serde_json::json!({"alg": "RS256"});
-        let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+        // Craft a signature with unsupported algorithms in the protected header
+        for unsupported in ["HS256", "RS512", "none"] {
+            let header = serde_json::json!({"alg": unsupported});
+            let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
 
-        let fake_sig = AgentCardSignature {
-            protected: header_b64,
-            signature: URL_SAFE_NO_PAD.encode(b"fake-sig-data"),
-            header: None,
-        };
+            let fake_sig = AgentCardSignature {
+                protected: header_b64,
+                signature: URL_SAFE_NO_PAD.encode(b"fake-sig-data"),
+                header: None,
+            };
 
-        let err = verify_agent_card(&card, &fake_sig, pub_key).unwrap_err();
-        assert!(
-            err.message.contains("unsupported algorithm"),
-            "should reject unsupported algorithm: {}",
-            err.message
-        );
+            let err = verify_agent_card(&card, &fake_sig, pub_key).unwrap_err();
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+            assert!(
+                err.message.contains("unsupported algorithm"),
+                "should reject unsupported algorithm {unsupported}: {}",
+                err.message
+            );
+        }
     }
 
     #[test]
@@ -1048,20 +1237,29 @@ mod tests {
 
     #[test]
     fn verify_rejects_non_es256_algorithm() {
-        // Guards the alg check that now reads through signature_header:
-        // a header claiming RS256 must be refused, not silently verified
-        // with the ES256 verifier.
+        // Guards the alg check that reads through signature_header:
+        // an unsupported alg (HS256) is refused outright, and an RS256 header
+        // cannot verify against a 65-byte EC key.
         let card = minimal_card();
-        let sig = AgentCardSignature {
-            protected: URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#),
+        let hs_sig = AgentCardSignature {
+            protected: URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256"}"#),
             signature: URL_SAFE_NO_PAD.encode([0_u8; 64]),
             header: None,
         };
-        let err = verify_agent_card(&card, &sig, &[0_u8; 65]).unwrap_err();
+        let err = verify_agent_card(&card, &hs_sig, &[0_u8; 65]).unwrap_err();
+        assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
         assert!(
             format!("{err}").contains("unsupported algorithm"),
             "expected an unsupported-algorithm error, got: {err}"
         );
+
+        let rsa_sig = AgentCardSignature {
+            protected: URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#),
+            signature: URL_SAFE_NO_PAD.encode([0_u8; 64]),
+            header: None,
+        };
+        let err = verify_agent_card(&card, &rsa_sig, &[0_u8; 65]).unwrap_err();
+        assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
     }
 
     // ── Canonicalization boundary tests ──────────────────────────────────
@@ -1163,6 +1361,207 @@ mod tests {
         ] {
             let canonical = String::from_utf8(canonicalize(&value).unwrap()).unwrap();
             assert_eq!(canonical, expected);
+        }
+    }
+
+    /// RFC 7515 §4: Header Parameter names within the JWS Protected Header and
+    /// JWS Unprotected Header MUST be disjoint.
+    #[test]
+    fn rejects_overlapping_protected_and_unprotected_header_params() {
+        let card = minimal_card();
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+            .unwrap();
+        let key_pair = EcdsaKeyPair::from_pkcs8(
+            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            pkcs8.as_ref(),
+            &rng,
+        )
+        .unwrap();
+        let pub_key = key_pair.public_key().as_ref();
+        let mut sig = sign_card_es256(&card, pkcs8.as_ref(), "k-overlap").unwrap();
+
+        // Disjoint unprotected parameter is permitted.
+        sig.header = Some(serde_json::json!({"x-note": "ok"}));
+        verify_agent_card(&card, &sig, pub_key).expect("disjoint unprotected header is valid");
+
+        // Overlapping parameter name (kid, alg, typ) MUST be rejected with InvalidParams.
+        for overlap in [
+            serde_json::json!({"kid": "k-overlap"}),
+            serde_json::json!({"alg": "ES256"}),
+            serde_json::json!({"typ": "JOSE"}),
+        ] {
+            let mut bad = sig.clone();
+            bad.header = Some(overlap.clone());
+            let err = signature_header(&bad).expect_err(&format!("overlap {overlap} must fail"));
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+            let err = verify_agent_card(&card, &bad, pub_key)
+                .expect_err(&format!("verify overlap {overlap} must fail"));
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+        }
+    }
+
+    /// Header hygiene: empty `kid` and malformed/non-HTTPS `jku` must be rejected.
+    #[test]
+    fn rejects_empty_kid_and_malformed_or_non_https_jku() {
+        let card = minimal_card();
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+            .unwrap();
+
+        // Empty/whitespace kid at sign time.
+        for bad_kid in ["", "   "] {
+            let err = sign_card_es256(&card, pkcs8.as_ref(), bad_kid)
+                .expect_err("empty kid must be rejected when signing");
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+        }
+
+        // Empty/whitespace or non-string kid in peer signature header.
+        for hdr in [
+            serde_json::json!({"alg": "ES256", "kid": ""}),
+            serde_json::json!({"alg": "ES256", "kid": "   "}),
+            serde_json::json!({"alg": "ES256", "kid": 123}),
+        ] {
+            let sig = AgentCardSignature {
+                protected: URL_SAFE_NO_PAD.encode(serde_json::to_vec(&hdr).unwrap()),
+                signature: String::new(),
+                header: None,
+            };
+            let err = signature_header(&sig).expect_err(&format!("bad kid {hdr} must fail"));
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+        }
+
+        // Non-HTTPS or malformed jku in peer signature header.
+        for bad_jku in [
+            serde_json::json!("http://example.com/jwks.json"),
+            serde_json::json!("https://"),
+            serde_json::json!("https:///jwks.json"),
+            serde_json::json!("https://example.com/jwks.json with space"),
+            serde_json::json!("https://user@example.com/jwks.json"),
+            serde_json::json!("ftp://example.com/jwks.json"),
+            serde_json::json!(42),
+        ] {
+            let hdr = serde_json::json!({"alg": "ES256", "kid": "k1", "jku": bad_jku});
+            let sig = AgentCardSignature {
+                protected: URL_SAFE_NO_PAD.encode(serde_json::to_vec(&hdr).unwrap()),
+                signature: String::new(),
+                header: None,
+            };
+            let err = signature_header(&sig).expect_err(&format!("bad jku {bad_jku} must fail"));
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+        }
+    }
+
+    /// Peer-supplied malformed JWS / verification failures normalize to `ErrorCode::InvalidParams`.
+    #[test]
+    fn peer_malformed_jws_and_bad_signature_return_invalid_params() {
+        let card = minimal_card();
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+            .unwrap();
+        let key_pair = EcdsaKeyPair::from_pkcs8(
+            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            pkcs8.as_ref(),
+            &rng,
+        )
+        .unwrap();
+        let pub_key = key_pair.public_key().as_ref();
+
+        let bad_b64 = AgentCardSignature {
+            protected: "!!!not-base64!!!".into(),
+            signature: String::new(),
+            header: None,
+        };
+        assert_eq!(
+            signature_header(&bad_b64).unwrap_err().code,
+            crate::error::ErrorCode::InvalidParams
+        );
+
+        let not_json = AgentCardSignature {
+            protected: URL_SAFE_NO_PAD.encode(b"not json"),
+            signature: String::new(),
+            header: None,
+        };
+        assert_eq!(
+            signature_header(&not_json).unwrap_err().code,
+            crate::error::ErrorCode::InvalidParams
+        );
+
+        let no_alg = AgentCardSignature {
+            protected: URL_SAFE_NO_PAD.encode(br#"{"kid":"k1"}"#),
+            signature: String::new(),
+            header: None,
+        };
+        assert_eq!(
+            signature_header(&no_alg).unwrap_err().code,
+            crate::error::ErrorCode::InvalidParams
+        );
+
+        let mut tampered = sign_card_es256(&card, pkcs8.as_ref(), "k1").unwrap();
+        tampered.signature = URL_SAFE_NO_PAD.encode([0_u8; 64]);
+        assert_eq!(
+            verify_agent_card(&card, &tampered, pub_key)
+                .unwrap_err()
+                .code,
+            crate::error::ErrorCode::InvalidParams
+        );
+
+        let jwks = Jwks::new(vec![Jwk::from_verifying_key(
+            &VerifyingKey::from_bytes("ES256", pub_key).unwrap(),
+            Some("k1"),
+        )]);
+        assert_eq!(
+            verify_agent_card_with_jwks(&card, &tampered, &jwks)
+                .unwrap_err()
+                .code,
+            crate::error::ErrorCode::InvalidParams
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_json_keys_within_protected_header() {
+        for raw_json in [
+            r#"{"alg":"none","alg":"ES256","kid":"k1"}"#,
+            r#"{"alg":"ES256","kid":"evil","kid":"good"}"#,
+            r#"{"alg":"ES256","jku":"http://evil.invalid","jku":"https://ok.example/jwks"}"#,
+        ] {
+            let sig = AgentCardSignature {
+                protected: URL_SAFE_NO_PAD.encode(raw_json.as_bytes()),
+                signature: URL_SAFE_NO_PAD.encode([0_u8; 64]),
+                header: None,
+            };
+            let err = signature_header(&sig)
+                .expect_err("RFC 7515 §4 must reject duplicate keys within protected header");
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_jku_hosts_with_extra_colons_backslash_or_bad_chars() {
+        for bad_jku in [
+            "https://a:b:443/jwks.json",
+            "https://evil.example\\trusted.example/jwks.json",
+            "https://exam<ple>.example/jwks.json",
+            "https://[not-valid-ipv6]/jwks.json",
+            "https://.leading.dot/jwks.json",
+            "https://double..dot/jwks.json",
+        ] {
+            let sig = AgentCardSignature {
+                protected: URL_SAFE_NO_PAD.encode(
+                    serde_json::json!({
+                        "alg": "ES256",
+                        "kid": "k1",
+                        "jku": bad_jku
+                    })
+                    .to_string(),
+                ),
+                signature: URL_SAFE_NO_PAD.encode([0_u8; 64]),
+                header: None,
+            };
+            let Err(err) = signature_header(&sig) else {
+                panic!("RFC 7515 §4.1.2 must reject malformed jku {bad_jku:?}");
+            };
+            assert_eq!(err.code, crate::error::ErrorCode::InvalidParams);
         }
     }
 }

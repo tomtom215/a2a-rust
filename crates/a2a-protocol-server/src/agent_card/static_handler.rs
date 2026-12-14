@@ -117,28 +117,35 @@ impl StaticAgentCardHandler {
         if !super::performs(req.method()) {
             return super::method_not_allowed();
         }
+        let is_head = *req.method() == hyper::Method::HEAD;
         let result = check_conditional(req, &self.etag, &self.last_modified);
         match result {
             ConditionalResult::NotModified => self.not_modified_response(),
-            ConditionalResult::SendFull => self.full_response(),
+            ConditionalResult::SendFull => self.full_response(is_head),
         }
     }
 
     /// Handles a request without conditional headers (legacy compatibility).
     #[must_use]
     pub fn handle_unconditional(&self) -> hyper::Response<Full<Bytes>> {
-        self.full_response()
+        self.full_response(false)
     }
 
-    fn full_response(&self) -> hyper::Response<Full<Bytes>> {
+    fn full_response(&self, is_head: bool) -> hyper::Response<Full<Bytes>> {
+        let body = if is_head {
+            Bytes::new()
+        } else {
+            self.card_json.clone()
+        };
         hyper::Response::builder()
             .status(200)
             .header("content-type", "application/json")
+            .header("content-length", self.card_json.len())
             .header("access-control-allow-origin", CORS_ALLOW_ALL)
             .header("etag", &self.etag)
             .header("last-modified", &self.last_modified)
             .header("cache-control", self.cache_config.header_value())
-            .body(Full::new(self.card_json.clone()))
+            .body(Full::new(body))
             .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new())))
     }
 
@@ -381,5 +388,52 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(cc.contains("max-age=7200"));
+    }
+
+    #[tokio::test]
+    async fn head_returns_empty_body_with_exact_content_length_and_headers() {
+        use http_body_util::BodyExt;
+
+        let card = minimal_agent_card();
+        let handler = StaticAgentCardHandler::new(&card).unwrap();
+
+        let get_req = hyper::Request::builder()
+            .method("GET")
+            .uri("/.well-known/agent-card.json")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let get_resp = handler.handle(&get_req);
+        let get_headers = get_resp.headers().clone();
+        let get_body = get_resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(!get_body.is_empty());
+
+        let head_req = hyper::Request::builder()
+            .method("HEAD")
+            .uri("/.well-known/agent-card.json")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let head_resp = handler.handle(&head_req);
+        assert_eq!(head_resp.status(), 200);
+        for name in ["content-type", "etag", "cache-control", "last-modified"] {
+            assert_eq!(
+                head_resp.headers().get(name),
+                get_headers.get(name),
+                "HEAD header {name} must match GET"
+            );
+        }
+        assert_eq!(
+            head_resp
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some(get_body.len().to_string()).as_deref(),
+            "HEAD must carry exact Content-Length of GET body"
+        );
+        let head_body = head_resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            head_body.is_empty(),
+            "HEAD body must be strictly empty, got {} bytes",
+            head_body.len()
+        );
     }
 }

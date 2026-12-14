@@ -175,9 +175,10 @@ impl RequestHandler {
                     Box::pin(self.respond_replay(*task, streaming, mode.response_history_length))
                         .await
                 }
-                Committed::Waiting(task) | Committed::Steered(task) => {
-                    Ok(Self::respond_waiting(*task, streaming, mode))
+                Committed::Waiting(task) => {
+                    Box::pin(self.respond_waiting(*task, streaming, mode)).await
                 }
+                Committed::Steered(task) => Ok(Self::respond_steered(*task, streaming, mode)),
                 Committed::Started(started) => {
                     if mode.use_background {
                         Ok(self

@@ -83,14 +83,17 @@ fn cache_is_fresh(elapsed: Duration, ttl: Duration) -> bool {
 
 // ── Verification keys ─────────────────────────────────────────────────────────
 
-/// A single verification key with its optional key id and the algorithm its
-/// JWK declared, if it declared one.
+/// A single verification key with its optional key id, declared algorithm, and
+/// optional issuer binding (RFC 8725 §3.8).
 #[derive(Clone)]
 struct VerifyKey {
     kid: Option<String>,
     /// The JWK's own `alg` (RFC 7517 4.4). `None` for a key added with
     /// [`Jwks::with_rsa`] or [`Jwks::with_ec_p256`] and for a JWK that names none.
     alg: Option<String>,
+    /// Optional issuer URL this key belongs to (RFC 8725 §3.8). When set, a
+    /// token verified by this key is only accepted if its `iss` claim matches.
+    issuer: Option<String>,
     material: KeyMaterial,
 }
 
@@ -107,6 +110,14 @@ impl VerifyKey {
     /// signature must then verify.
     fn verifies(&self, alg: &str, msg: &[u8], sig: &[u8]) -> bool {
         self.declared_for(alg) && verify_asymmetric(alg, &self.material, msg, sig)
+    }
+
+    /// RFC 8725 §3.8: when this key is bound to a specific issuer, the token's
+    /// `iss` claim MUST match that issuer.
+    fn authorized_for_issuer(&self, claim_iss: Option<&str>) -> bool {
+        self.issuer
+            .as_deref()
+            .is_none_or(|bound| claim_iss == Some(bound))
     }
 }
 
@@ -197,13 +208,13 @@ impl Jwks {
         let mut jwks = Self::new();
         for k in set.keys {
             // Never verify signatures with a key that is not for them: `use`
-            // names another purpose, or `key_ops` leaves out `verify`. Both
-            // members present must agree (RFC 7517 4.3), so either one
-            // forbidding verification is enough.
+            // names another purpose, or `key_ops` is empty, has duplicates,
+            // unrecognized/non-signature operations, or leaves out `verify`
+            // (RFC 7517 §4.2-4.3).
             if k.use_.as_deref().is_some_and(|u| u != "sig")
                 || k.key_ops
                     .as_ref()
-                    .is_some_and(|ops| !ops.iter().any(|o| o == "verify"))
+                    .is_some_and(|ops| !key_ops_allow_verify(ops))
             {
                 continue;
             }
@@ -249,6 +260,7 @@ impl Jwks {
         self.keys.push(VerifyKey {
             kid,
             alg,
+            issuer: None,
             material: KeyMaterial::Rsa(rsa_pkcs1_der(&n, &e)),
         });
         Ok(self)
@@ -285,9 +297,34 @@ impl Jwks {
         self.keys.push(VerifyKey {
             kid,
             alg,
+            issuer: None,
             material: KeyMaterial::EcP256(point),
         });
         Ok(self)
+    }
+
+    /// Binds all unbound keys currently in this set to `issuer` (RFC 8725 §3.8).
+    ///
+    /// When combined with another issuer's key set via [`Self::merge`], tokens
+    /// signed by keys from this set are accepted only when their `iss` claim
+    /// matches `issuer`, preventing cross-issuer key confusion.
+    #[must_use]
+    pub fn with_issuer(mut self, issuer: impl Into<String>) -> Self {
+        let issuer = issuer.into();
+        for key in &mut self.keys {
+            if key.issuer.is_none() {
+                key.issuer = Some(issuer.clone());
+            }
+        }
+        self
+    }
+
+    /// Merges all keys from `other` into this key set, preserving each key's
+    /// individual issuer binding.
+    #[must_use]
+    pub fn merge(mut self, other: Self) -> Self {
+        self.keys.extend(other.keys);
+        self
     }
 
     /// Returns candidate keys for a token whose header carries `kid`, plus
@@ -618,7 +655,7 @@ impl JwtValidator {
         let signing_input = format!("{header_b64}.{claims_b64}");
 
         let alg = header.alg.as_str();
-        let kid_matched = match alg {
+        let verifying_keys: Option<Vec<&VerifyKey>> = match alg {
             "HS256" => {
                 let secret = self
                     .hs256_secret
@@ -627,7 +664,7 @@ impl JwtValidator {
                 let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
                 ring::hmac::verify(&key, signing_input.as_bytes(), &signature)
                     .map_err(|_| ValidateOutcome::Rejected)?;
-                true // HS256 uses no kid
+                None
             }
             "RS256" | "ES256" => {
                 let (candidates, kid_matched) = jwks.candidates(header.kid.as_deref());
@@ -635,10 +672,11 @@ impl JwtValidator {
                     // No keys at all → signal a possible rotation to the caller.
                     return Err(ValidateOutcome::KeyMiss);
                 }
-                let verified = candidates
-                    .iter()
-                    .any(|key| key.verifies(alg, signing_input.as_bytes(), &signature));
-                if !verified {
+                let verified: Vec<&VerifyKey> = candidates
+                    .into_iter()
+                    .filter(|key| key.verifies(alg, signing_input.as_bytes(), &signature))
+                    .collect();
+                if verified.is_empty() {
                     // A present-kid miss is the strongest rotation signal.
                     return Err(if header.kid.is_some() && !kid_matched {
                         ValidateOutcome::KeyMiss
@@ -646,14 +684,22 @@ impl JwtValidator {
                         ValidateOutcome::Rejected
                     });
                 }
-                kid_matched
+                Some(verified)
             }
             _ => return Err(ValidateOutcome::Rejected), // "none" and everything else
         };
-        let _ = kid_matched;
 
         // Signature verified — now the claims.
         let claims: JwtClaims = decode_json(claims_b64).map_err(|()| ValidateOutcome::Rejected)?;
+        // RFC 8725 §3.8: verify that the cryptographically verifying key
+        // belongs to the token's claimed issuer whenever the key is issuer-bound.
+        if let Some(keys) = verifying_keys
+            && !keys
+                .iter()
+                .any(|key| key.authorized_for_issuer(claims.iss.as_deref()))
+        {
+            return Err(ValidateOutcome::Rejected);
+        }
         self.check_claims(&claims)
             .map_err(|()| ValidateOutcome::Rejected)?;
         let missing = self.missing_scopes(claims.scope.as_deref().unwrap_or_default());
@@ -682,17 +728,21 @@ impl JwtValidator {
     fn check_claims(&self, claims: &JwtClaims) -> Result<(), ()> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| ())?
-            .as_secs();
-        self.check_claims_at(claims, now)
+            .map_err(|_| ())?;
+        self.check_claims_at_duration(claims, now)
     }
 
     /// Validates time and identity claims against an explicit `now` (Unix
     /// seconds). Separated from [`check_claims`] so the `exp`/`nbf` boundary
     /// comparisons are deterministically testable without depending on the
     /// wall clock.
+    #[cfg(test)]
     fn check_claims_at(&self, claims: &JwtClaims, now: u64) -> Result<(), ()> {
-        let leeway = self.leeway.as_secs();
+        self.check_claims_at_duration(claims, Duration::from_secs(now))
+    }
+
+    fn check_claims_at_duration(&self, claims: &JwtClaims, now: Duration) -> Result<(), ()> {
+        let leeway = self.leeway;
 
         match claims.exp {
             Some(exp) => {
@@ -810,15 +860,86 @@ struct JwtClaims {
     sub: Option<String>,
     #[serde(default, deserialize_with = "de_aud")]
     aud: Option<Vec<String>>,
-    #[serde(default)]
-    exp: Option<u64>,
-    #[serde(default)]
-    nbf: Option<u64>,
+    #[serde(default, deserialize_with = "de_numeric_date")]
+    exp: Option<Duration>,
+    #[serde(default, deserialize_with = "de_numeric_date")]
+    nbf: Option<Duration>,
+    #[serde(default, deserialize_with = "de_numeric_date")]
+    #[allow(dead_code)]
+    iat: Option<Duration>,
     #[serde(default, deserialize_with = "de_scope")]
     scope: Option<Vec<String>>,
     /// RFC 8693 §4.1 actor chain, read by [`super::actors`].
     #[serde(default)]
     act: Option<serde_json::Value>,
+}
+
+/// Validates RFC 7517 §4.3 `key_ops` for signature verification: non-empty,
+/// no duplicates, no unrecognized or encryption/key-management operations, and
+/// must include `"verify"`.
+fn key_ops_allow_verify(ops: &[String]) -> bool {
+    if ops.is_empty() {
+        return false;
+    }
+    let mut has_verify = false;
+    for (i, op) in ops.iter().enumerate() {
+        if ops[..i].iter().any(|prev| prev == op) {
+            return false;
+        }
+        match op.as_str() {
+            "verify" => has_verify = true,
+            "sign" => {}
+            _ => return false,
+        }
+    }
+    has_verify
+}
+
+/// Converts a floating-point RFC 7519 §2 `NumericDate` to a `Duration` since
+/// the Unix epoch, rejecting `NaN`, infinity, negative values, and overflows.
+fn numeric_date_from_f64(value: f64) -> Option<Duration> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(value).ok()
+}
+
+/// Deserializes an RFC 7519 §2 `NumericDate` claim (`exp`, `nbf`, `iat`).
+///
+/// Accepts JSON integers and finite non-negative fractional numbers (e.g.
+/// `1700000000.5` or `1700000000.0`). Rejects `null`, strings, booleans,
+/// negative numbers, non-finite floats, and overflows.
+fn de_numeric_date<'de, D>(de: D) -> Result<Option<Duration>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct NumericDateVisitor;
+
+    impl serde::de::Visitor<'_> for NumericDateVisitor {
+        type Value = Option<Duration>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a non-negative JSON number (RFC 7519 NumericDate)")
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(Duration::from_secs(v)))
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            u64::try_from(v)
+                .map(|secs| Some(Duration::from_secs(secs)))
+                .map_err(|_| E::custom("NumericDate must be non-negative"))
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+            numeric_date_from_f64(v).map(Some).ok_or_else(|| {
+                E::custom("NumericDate must be a finite, non-negative, in-range number")
+            })
+        }
+    }
+
+    de.deserialize_any(NumericDateVisitor)
 }
 
 /// `scope` is a space-separated string (RFC 9068 §2.2.3, RFC 8693 §4.2);
@@ -2651,8 +2772,9 @@ mod tests {
             iss: None,
             sub: None,
             aud: None,
-            exp,
-            nbf,
+            exp: exp.map(Duration::from_secs),
+            nbf: nbf.map(Duration::from_secs),
+            iat: None,
             scope: None,
             act: None,
         }
@@ -3135,5 +3257,327 @@ mod tests {
             last_attempt_none,
             "dropping an unpolled detached fetch future must not stamp last_attempt"
         );
+    }
+
+    /// RFC 7519 §2: `NumericDate` values (`exp`, `nbf`, `iat`) are JSON numeric
+    /// values and MAY be fractional (e.g. `1700000000.5`, `1700000000.0`), while
+    /// negative, non-finite, or overflowing values must be rejected.
+    #[test]
+    fn numeric_date_accepts_fractional_and_rejects_invalid() {
+        let secret = [0x42_u8; MIN_HS256_SECRET_LEN];
+        let v = base_validator()
+            .with_hs256_secret(secret)
+            .with_leeway(Duration::ZERO);
+        let sign = |claims_json: &str| {
+            let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+            let body = URL_SAFE_NO_PAD.encode(claims_json);
+            let input = format!("{hdr}.{body}");
+            let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret);
+            let sig = ring::hmac::sign(&key, input.as_bytes());
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()))
+        };
+
+        let future = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        // Fractional exp, nbf, iat must be accepted.
+        let tok_frac = sign(&format!(
+            r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u1","exp":{future}.5,"nbf":1700000000.25,"iat":1700000000.75}}"#
+        ));
+        assert!(
+            v.validate(&tok_frac, &Jwks::new()).is_ok(),
+            "RFC 7519 §2 fractional NumericDate claims must be accepted"
+        );
+
+        let tok_dot_zero = sign(&format!(
+            r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u1","exp":{future}.0}}"#
+        ));
+        assert!(
+            v.validate(&tok_dot_zero, &Jwks::new()).is_ok(),
+            "RFC 7519 §2 .0 NumericDate must be accepted"
+        );
+
+        // Negative, overflowing, and non-numeric NumericDate must be rejected.
+        for bad in [
+            r#"{"iss":"https://issuer.test","aud":"a2a-agent","exp":-1}"#.to_owned(),
+            r#"{"iss":"https://issuer.test","aud":"a2a-agent","exp":-1.5}"#.to_owned(),
+            r#"{"iss":"https://issuer.test","aud":"a2a-agent","exp":1e30}"#.to_owned(),
+            format!(
+                r#"{{"iss":"https://issuer.test","aud":"a2a-agent","exp":{future},"nbf":-0.5}}"#
+            ),
+            format!(
+                r#"{{"iss":"https://issuer.test","aud":"a2a-agent","exp":{future},"iat":-10}}"#
+            ),
+            format!(
+                r#"{{"iss":"https://issuer.test","aud":"a2a-agent","exp":{future},"iat":"1700000000"}}"#
+            ),
+        ] {
+            assert!(
+                v.validate(&sign(&bad), &Jwks::new()).is_err(),
+                "invalid NumericDate {bad} must be rejected"
+            );
+        }
+
+        // Fractional boundary precision: now = 1700000000.2s, leeway = 0.
+        let mut claims_frac_exp = claims_at(None, None);
+        claims_frac_exp.iss = Some("https://issuer.test".into());
+        claims_frac_exp.aud = Some(vec!["a2a-agent".into()]);
+        claims_frac_exp.exp = Some(Duration::new(1_700_000_000, 500_000_000));
+        assert!(
+            v.check_claims_at_duration(&claims_frac_exp, Duration::new(1_700_000_000, 200_000_000))
+                .is_ok(),
+            "token before fractional exp must be accepted"
+        );
+        assert!(
+            v.check_claims_at_duration(&claims_frac_exp, Duration::new(1_700_000_000, 500_000_000))
+                .is_err(),
+            "token at exact fractional exp must be rejected"
+        );
+        assert!(numeric_date_from_f64(f64::NAN).is_none());
+        assert!(numeric_date_from_f64(f64::INFINITY).is_none());
+        assert!(numeric_date_from_f64(f64::NEG_INFINITY).is_none());
+        assert!(numeric_date_from_f64(-0.001).is_none());
+        assert!(numeric_date_from_f64(1e30).is_none());
+    }
+
+    /// Explicit negative regression tests for all 4 high-severity RFC 8725 MUSTs:
+    /// - §3.1: algorithm verification (`none`, unallowed algs, asymmetric→HMAC confusion)
+    /// - §3.3: full cryptographic validation (forged/mutated/truncated sig, tampered header/payload)
+    /// - §3.8: key belongs to issuer (cross-issuer key confusion in multi-issuer JWKS)
+    /// - §3.9: audience mismatch (wrong string, wrong array, empty array, missing aud)
+    #[test]
+    fn rfc8725_all_four_high_severity_musts() {
+        let secret = [0x6b_u8; MIN_HS256_SECRET_LEN];
+        let future = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+
+        // ── §3.1: alg verification ──────────────────────────────────────────
+        let v_s31 = base_validator().with_hs256_secret(secret);
+        let jwks_rsa = rsa_jwks();
+        for bad_alg in [
+            "none", "None", "NONE", "HS384", "HS512", "RS384", "RS512", "",
+        ] {
+            let hdr = URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"{bad_alg}","typ":"JWT"}}"#));
+            let body = URL_SAFE_NO_PAD.encode(format!(
+                r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u","exp":{future}}}"#
+            ));
+            let input = format!("{hdr}.{body}");
+            let mac = ring::hmac::sign(
+                &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret),
+                input.as_bytes(),
+            );
+            let tok_with_sig = format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()));
+            let tok_empty_sig = format!("{input}.");
+            assert!(
+                v_s31.validate(&tok_with_sig, &jwks_rsa).is_err(),
+                "RFC 8725 §3.1 must reject alg={bad_alg:?} with sig"
+            );
+            assert!(
+                v_s31.validate(&tok_empty_sig, &jwks_rsa).is_err(),
+                "RFC 8725 §3.1 must reject alg={bad_alg:?} with empty sig"
+            );
+        }
+        // Symmetric confusion: HS256 signed with RSA public key bytes must be rejected.
+        let n_bytes = URL_SAFE_NO_PAD.decode(RS256_N).unwrap();
+        let e_bytes = URL_SAFE_NO_PAD.decode(RS256_E).unwrap();
+        let rsa_pub_der = rsa_pkcs1_der(&n_bytes, &e_bytes);
+        let confused_hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT","kid":"rk1"}"#);
+        let confused_body = URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u","exp":{future}}}"#
+        ));
+        let confused_in = format!("{confused_hdr}.{confused_body}");
+        let confused_mac = ring::hmac::sign(
+            &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &rsa_pub_der),
+            confused_in.as_bytes(),
+        );
+        let confused_tok = format!(
+            "{confused_in}.{}",
+            URL_SAFE_NO_PAD.encode(confused_mac.as_ref())
+        );
+        assert!(
+            base_validator().validate(&confused_tok, &jwks_rsa).is_err(),
+            "RFC 8725 §3.1 must reject HS256 confusion using RSA public key"
+        );
+
+        // ── §3.3: full cryptographic validation ─────────────────────────────
+        let jwks_ec = Jwks::new().with_ec_p256("ek1", ES256_X, ES256_Y).unwrap();
+        assert!(base_validator().validate(ES256_VALID, &jwks_ec).is_ok());
+        assert!(base_validator().validate(RS256_VALID, &jwks_rsa).is_ok());
+
+        // Mutated signature byte, truncated signature, forged zero signature,
+        // tampered payload, and tampered header must all be rejected.
+        let parts: Vec<&str> = ES256_VALID.split('.').collect();
+        let mut mutated_sig = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        mutated_sig[0] ^= 0x01;
+        let tok_mutated = format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            URL_SAFE_NO_PAD.encode(&mutated_sig)
+        );
+        assert!(
+            base_validator().validate(&tok_mutated, &jwks_ec).is_err(),
+            "RFC 8725 §3.3 must reject mutated signature byte"
+        );
+        let tok_truncated = format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            URL_SAFE_NO_PAD.encode(&mutated_sig[..32])
+        );
+        assert!(
+            base_validator().validate(&tok_truncated, &jwks_ec).is_err(),
+            "RFC 8725 §3.3 must reject truncated signature"
+        );
+        let tok_forged = format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            URL_SAFE_NO_PAD.encode([0_u8; 64])
+        );
+        assert!(
+            base_validator().validate(&tok_forged, &jwks_ec).is_err(),
+            "RFC 8725 §3.3 must reject forged zero signature"
+        );
+        let tampered_payload = URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"admin","exp":{future}}}"#
+        ));
+        let tok_tampered_payload = format!("{}.{tampered_payload}.{}", parts[0], parts[2]);
+        assert!(
+            base_validator()
+                .validate(&tok_tampered_payload, &jwks_ec)
+                .is_err(),
+            "RFC 8725 §3.3 must reject tampered payload"
+        );
+        let tampered_header =
+            URL_SAFE_NO_PAD.encode(r#"{"alg":"ES256","typ":"at+jwt","kid":"ek1"}"#);
+        let tok_tampered_header = format!("{tampered_header}.{}.{}", parts[1], parts[2]);
+        assert!(
+            base_validator()
+                .validate(&tok_tampered_header, &jwks_ec)
+                .is_err(),
+            "RFC 8725 §3.3 must reject tampered header"
+        );
+        // Wrong key.
+        assert!(
+            base_validator()
+                .validate(RS256_WRONG_KEY, &jwks_rsa)
+                .is_err()
+        );
+
+        // ── §3.8: key belongs to issuer (cross-issuer key confusion) ────────
+        let rng = ring::rand::SystemRandom::new();
+        let make_ec_key = || {
+            let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(
+                &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+                &rng,
+            )
+            .unwrap();
+            let pair = ring::signature::EcdsaKeyPair::from_pkcs8(
+                &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+                pkcs8.as_ref(),
+                &rng,
+            )
+            .unwrap();
+            let pub_bytes = ring::signature::KeyPair::public_key(&pair)
+                .as_ref()
+                .to_vec();
+            let x = URL_SAFE_NO_PAD.encode(&pub_bytes[1..33]);
+            let y = URL_SAFE_NO_PAD.encode(&pub_bytes[33..65]);
+            (pair, x, y)
+        };
+        let sign_ec = |pair: &ring::signature::EcdsaKeyPair, kid: &str, iss: &str| {
+            let hdr =
+                URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"ES256","typ":"JWT","kid":"{kid}"}}"#));
+            let body = URL_SAFE_NO_PAD.encode(format!(
+                r#"{{"iss":"{iss}","aud":"a2a-agent","sub":"u1","exp":{future}}}"#
+            ));
+            let input = format!("{hdr}.{body}");
+            let sig = pair.sign(&rng, input.as_bytes()).unwrap();
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()))
+        };
+
+        let (key_a, ax, ay) = make_ec_key();
+        let (key_b, bx, by) = make_ec_key();
+        let jwks_multi = Jwks::new()
+            .with_ec_p256("shared-k1", &ax, &ay)
+            .unwrap()
+            .with_issuer("https://issuer-a.example")
+            .merge(
+                Jwks::new()
+                    .with_ec_p256("shared-k1", &bx, &by)
+                    .unwrap()
+                    .with_issuer("https://issuer-b.example"),
+            );
+        let multi_validator = JwtValidator::new()
+            .with_issuer("https://issuer-a.example")
+            .with_issuer("https://issuer-b.example")
+            .with_audience("a2a-agent");
+
+        // Controls: each issuer's key validly signs for its own issuer.
+        let alpha_valid = sign_ec(&key_a, "shared-k1", "https://issuer-a.example");
+        let beta_valid = sign_ec(&key_b, "shared-k1", "https://issuer-b.example");
+        assert!(
+            multi_validator.validate(&alpha_valid, &jwks_multi).is_ok(),
+            "Issuer A key signing for Issuer A must succeed"
+        );
+        assert!(
+            multi_validator.validate(&beta_valid, &jwks_multi).is_ok(),
+            "Issuer B key signing for Issuer B must succeed"
+        );
+
+        // Attack (RFC 8725 §3.8): Issuer B signs a token claiming `iss: Issuer A`!
+        let tok_cross_issuer = sign_ec(&key_b, "shared-k1", "https://issuer-a.example");
+        assert!(
+            matches!(
+                multi_validator.validate(&tok_cross_issuer, &jwks_multi),
+                Err(ValidateOutcome::Rejected)
+            ),
+            "RFC 8725 §3.8 must reject token signed by Issuer B's key claiming Issuer A"
+        );
+
+        // ── §3.9: audience mismatch ─────────────────────────────────────────
+        let sign_hs = |claims_json: &str| {
+            let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+            let body = URL_SAFE_NO_PAD.encode(claims_json);
+            let input = format!("{hdr}.{body}");
+            let mac = ring::hmac::sign(
+                &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret),
+                input.as_bytes(),
+            );
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()))
+        };
+        let v_aud = base_validator().with_hs256_secret(secret);
+        assert!(
+            v_aud
+                .validate(
+                    &sign_hs(&format!(
+                        r#"{{"iss":"https://issuer.test","aud":["other","a2a-agent"],"sub":"u","exp":{future}}}"#
+                    )),
+                    &Jwks::new()
+                )
+                .is_ok(),
+            "valid multi-audience array containing expected aud must succeed"
+        );
+        for bad_claims in [
+            format!(
+                r#"{{"iss":"https://issuer.test","aud":"wrong-agent","sub":"u","exp":{future}}}"#
+            ),
+            format!(
+                r#"{{"iss":"https://issuer.test","aud":["wrong-1","wrong-2"],"sub":"u","exp":{future}}}"#
+            ),
+            format!(r#"{{"iss":"https://issuer.test","aud":[],"sub":"u","exp":{future}}}"#),
+            format!(r#"{{"iss":"https://issuer.test","sub":"u","exp":{future}}}"#),
+        ] {
+            assert!(
+                v_aud.validate(&sign_hs(&bad_claims), &Jwks::new()).is_err(),
+                "RFC 8725 §3.9 must reject audience mismatch/missing: {bad_claims}"
+            );
+        }
     }
 }

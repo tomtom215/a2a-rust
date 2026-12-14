@@ -90,8 +90,10 @@ pub(crate) enum TenantPolicy {
 impl A2aClient {
     /// Creates a client from an [`AgentCard`] using the recommended defaults.
     ///
-    /// Uses the first interface the card lists that this client supports,
-    /// as [`ClientBuilder::from_card`] does (spec §8.3.2).
+    /// Uses the first HTTP interface the card lists that this client can build
+    /// synchronously (`JSONRPC` or `HTTP+JSON`). To honor A2A §8.3.2 priority
+    /// across connection-oriented bindings (`GRPC`, WebSocket) as well, use
+    /// [`Self::from_card_async`] or [`Self::connect`].
     ///
     /// # Errors
     ///
@@ -99,6 +101,30 @@ impl A2aClient {
     /// card URL is malformed or the transport cannot be constructed.
     pub fn from_card(card: &AgentCard) -> ClientResult<Self> {
         ClientBuilder::from_card(card)?.build()
+    }
+
+    /// Asynchronously creates a client from an [`AgentCard`], honoring A2A
+    /// §8.3.2 first-supported interface order across all compiled bindings
+    /// (`JSONRPC`, `HTTP+JSON`, `GRPC`, and WebSocket).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the card offers no compatible interface or no
+    /// supported transport can be constructed or connected.
+    pub async fn from_card_async(card: &AgentCard) -> ClientResult<Self> {
+        ClientBuilder::from_card(card)?.build_async().await
+    }
+
+    /// Discovers the agent's [`AgentCard`] at `base_url`
+    /// (`/.well-known/agent-card.json`) and connects an [`A2aClient`] using the
+    /// first supported interface in the card's §8.3.2 priority order.
+    ///
+    /// # Errors
+    ///
+    /// Returns any card-discovery, interface-selection, or transport-connection
+    /// error.
+    pub async fn connect(base_url: impl AsRef<str>) -> ClientResult<Self> {
+        ClientBuilder::connect(base_url).await?.build_async().await
     }
 
     /// Returns a reference to the active client configuration.

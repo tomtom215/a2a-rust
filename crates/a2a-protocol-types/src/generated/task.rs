@@ -57,11 +57,11 @@ pub enum TaskState {
 /// artifact. If there are multiple turns for a task, these are stored in
 /// history.
 ///
-/// The wire `kind` field (`"task"`) is injected by enclosing discriminated
-/// unions such as [`crate::events::StreamResponse`] and
-/// [`crate::responses::SendMessageResponse`]. Standalone `Task` values received
-/// over the wire may include `kind`; serde silently tolerates unknown fields, so
-/// no action is needed on the receiving side.
+/// Inside enclosing `oneof` unions such as [`crate::events::StreamResponse`] and
+/// [`crate::responses::SendMessageResponse`], `Task` is encoded as an externally
+/// tagged `ProtoJSON` member (`{"task": { ... }}`). Standalone `Task` payloads
+/// serialize directly as JSON objects; legacy v0.3 `kind` fields are ignored on
+/// input.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]

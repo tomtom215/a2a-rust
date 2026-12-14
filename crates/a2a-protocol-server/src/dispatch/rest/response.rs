@@ -117,18 +117,23 @@ pub(in crate::dispatch) async fn probe(
     method: &hyper::Method,
     path: &str,
 ) -> Option<hyper::Response<BoxBody<Bytes, Infallible>>> {
-    if !matches!(method.as_str(), "GET" | "HEAD") {
-        return None;
-    }
-    match path {
-        "/health" => Some(health_response()),
-        "/ready" => Some(ready_response(
-            handler.readiness().await,
-            handler.is_halted_everywhere(),
-        )),
-        "/load" if handler.reports_load() => Some(load_response(&handler.load())),
-        _ => None,
-    }
+    let is_head = match *method {
+        hyper::Method::GET => false,
+        hyper::Method::HEAD => true,
+        _ => return None,
+    };
+    let resp = match path {
+        "/health" => health_response(),
+        "/ready" => ready_response(handler.readiness().await, handler.is_halted_everywhere()),
+        "/load" if handler.reports_load() => load_response(&handler.load()),
+        _ => return None,
+    };
+    Some(if is_head {
+        let (parts, _body) = resp.into_parts();
+        hyper::Response::from_parts(parts, Full::new(Bytes::new()).boxed())
+    } else {
+        resp
+    })
 }
 
 /// `/load`'s answer (ADR 0046): `200` and the report as JSON.
@@ -148,13 +153,17 @@ pub(in crate::dispatch) fn build_json_response(
     status: u16,
     body: Vec<u8>,
 ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
-    hyper::Response::builder()
+    let mut builder = hyper::Response::builder()
         .status(status)
         .header("content-type", a2a_protocol_types::JSON_CONTENT_TYPE)
         .header(
             a2a_protocol_types::A2A_VERSION_HEADER,
             a2a_protocol_types::A2A_VERSION,
-        )
+        );
+    if status != 204 && status != 304 {
+        builder = builder.header(hyper::header::CONTENT_LENGTH, body.len());
+    }
+    builder
         .body(Full::new(Bytes::from(body)).boxed())
         .unwrap_or_else(|_| {
             // Fallback: plain 500 response if builder fails (should never happen
@@ -383,5 +392,42 @@ mod tests {
         assert_eq!(resp.status().as_u16(), 200);
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn head_probe_returns_empty_body_with_exact_content_length() {
+        struct Idle;
+        crate::agent_executor!(Idle, |_ctx, _q| async { Ok(()) });
+        let handler = crate::builder::RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .build()
+            .unwrap();
+
+        for path in ["/health", "/ready"] {
+            let get_resp = probe(&handler, &hyper::Method::GET, path)
+                .await
+                .expect("GET probe");
+            let get_body = get_resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(!get_body.is_empty(), "GET {path} should have body");
+
+            let head_resp = probe(&handler, &hyper::Method::HEAD, path)
+                .await
+                .expect("HEAD probe");
+            assert_eq!(head_resp.status(), 200);
+            assert_eq!(
+                head_resp
+                    .headers()
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok()),
+                Some(get_body.len().to_string()).as_deref(),
+                "HEAD {path} must carry exact Content-Length of GET body"
+            );
+            let head_body = head_resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(
+                head_body.is_empty(),
+                "HEAD {path} body must be strictly empty, got {} bytes",
+                head_body.len()
+            );
+        }
     }
 }

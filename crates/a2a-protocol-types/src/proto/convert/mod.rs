@@ -182,11 +182,26 @@ pub(crate) fn base64_to_bytes(s: &str, field: &'static str) -> Result<Vec<u8>, C
 
 // ── google.protobuf.Timestamp ⇄ RFC 3339 ────────────────────────────────────
 
+/// Minimum valid `google.protobuf.Timestamp.seconds`: `0001-01-01T00:00:00Z`.
+const MIN_TIMESTAMP_SECONDS: i64 = -62_135_596_800;
+
+/// Maximum valid `google.protobuf.Timestamp.seconds`: `9999-12-31T23:59:59Z`.
+const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
+
 /// Formats a protobuf timestamp as an RFC 3339 UTC string.
 pub(crate) fn timestamp_to_rfc3339(
     ts: &prost_types::Timestamp,
     field: &'static str,
 ) -> Result<String, ConvertError> {
+    if !(MIN_TIMESTAMP_SECONDS..=MAX_TIMESTAMP_SECONDS).contains(&ts.seconds) {
+        return Err(ConvertError::new(
+            field,
+            format!(
+                "seconds {} out of range (must be between 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z)",
+                ts.seconds
+            ),
+        ));
+    }
     let nanos = u32::try_from(ts.nanos)
         .ok()
         .filter(|n| *n < 1_000_000_000)
@@ -206,8 +221,17 @@ pub(crate) fn rfc3339_to_timestamp(
 ) -> Result<prost_types::Timestamp, ConvertError> {
     let dt = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
         .map_err(|e| ConvertError::new(field, format!("invalid RFC 3339 timestamp {s:?}: {e}")))?;
+    let seconds = dt.unix_timestamp();
+    if !(MIN_TIMESTAMP_SECONDS..=MAX_TIMESTAMP_SECONDS).contains(&seconds) {
+        return Err(ConvertError::new(
+            field,
+            format!(
+                "timestamp {s:?} out of range (must be between 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z)"
+            ),
+        ));
+    }
     Ok(prost_types::Timestamp {
-        seconds: dt.unix_timestamp(),
+        seconds,
         // `OffsetDateTime::nanosecond()` is the sub-second component in
         // [0, 999_999_999]; i64 → i32 cannot truncate here.
         nanos: i32::try_from(dt.nanosecond()).unwrap_or(0),
@@ -807,5 +831,74 @@ mod tests {
             "expected a range rejection, got: {}",
             err.reason
         );
+    }
+
+    /// `google.protobuf.Timestamp` is defined only for `0001-01-01T00:00:00Z`
+    /// through `9999-12-31T23:59:59.999999999Z`. Out-of-range years (`0000`,
+    /// `< 0001`, `> 9999`) must be rejected in both directions.
+    #[test]
+    fn timestamp_rejects_out_of_range_years_in_both_directions() {
+        // Exact inclusive bounds are accepted in both directions.
+        let min_ts = prost_types::Timestamp {
+            seconds: -62_135_596_800,
+            nanos: 0,
+        };
+        assert_eq!(
+            timestamp_to_rfc3339(&min_ts, "ts").unwrap(),
+            "0001-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            rfc3339_to_timestamp("0001-01-01T00:00:00Z", "ts").unwrap(),
+            min_ts
+        );
+
+        let max_ts = prost_types::Timestamp {
+            seconds: 253_402_300_799,
+            nanos: 999_999_999,
+        };
+        assert_eq!(
+            timestamp_to_rfc3339(&max_ts, "ts").unwrap(),
+            "9999-12-31T23:59:59.999999999Z"
+        );
+        assert_eq!(
+            rfc3339_to_timestamp("9999-12-31T23:59:59.999999999Z", "ts").unwrap(),
+            max_ts
+        );
+
+        // Proto -> RFC 3339 rejects year 0000, negative years, and year >= 10000.
+        for bad_ts in [
+            prost_types::Timestamp {
+                seconds: -62_135_596_801,
+                nanos: 999_999_999,
+            }, // 0000-12-31T23:59:59.999999999Z
+            prost_types::Timestamp {
+                seconds: -62_167_219_200,
+                nanos: 0,
+            }, // 0000-01-01T00:00:00Z
+            prost_types::Timestamp {
+                seconds: 253_402_300_800,
+                nanos: 0,
+            }, // 10000-01-01T00:00:00Z
+        ] {
+            assert!(
+                timestamp_to_rfc3339(&bad_ts, "ts").is_err(),
+                "proto timestamp {bad_ts:?} outside 0001..=9999 must be rejected"
+            );
+        }
+
+        // RFC 3339 -> Proto rejects year 0000, < 0001, > 9999, and offsets crossing bounds.
+        for bad_str in [
+            "0000-01-01T00:00:00Z",
+            "0000-12-31T23:59:59Z",
+            "-0001-01-01T00:00:00Z",
+            "0001-01-01T00:00:00+02:00",
+            "9999-12-31T23:00:00-02:00",
+            "+10000-01-01T00:00:00Z",
+        ] {
+            assert!(
+                rfc3339_to_timestamp(bad_str, "ts").is_err(),
+                "RFC 3339 string {bad_str:?} outside 0001..=9999 UTC must be rejected"
+            );
+        }
     }
 }

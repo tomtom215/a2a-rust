@@ -82,11 +82,14 @@ impl AgentInterface {
 
     /// A `GRPC` interface at `url` (spec §10).
     ///
+    /// Per A2A v1.0.1 §10, gRPC interface addresses use the scheme-less
+    /// authority target form (`host:port`, e.g. `"grpc.example.com:443"`).
+    ///
     /// ```
     /// use a2a_protocol_types::agent_card::AgentInterface;
     ///
     /// assert_eq!(
-    ///     AgentInterface::grpc("https://agent.example.com").protocol_binding,
+    ///     AgentInterface::grpc("grpc.example.com:443").protocol_binding,
     ///     "GRPC",
     /// );
     /// ```
@@ -327,7 +330,7 @@ impl AgentCard {
     /// use a2a_protocol_types::agent_card::{AgentCard, AgentInterface};
     ///
     /// let card = AgentCard::new("a", "1.0.0", AgentInterface::jsonrpc("http://x/rpc"))
-    ///     .with_interface(AgentInterface::grpc("http://x:50051"));
+    ///     .with_interface(AgentInterface::grpc("x.example.com:50051"));
     /// assert_eq!(card.supported_interfaces.len(), 2);
     /// ```
     #[must_use]

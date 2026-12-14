@@ -65,8 +65,72 @@ mod browse;
 mod discovered;
 
 pub use announce::{Advertisement, Announcer, Scheme};
-pub use browse::{Browser, DiscoveryEvent, discover};
+pub use browse::{Browser, DiscoveryEvent, discover, discover_with_options};
 pub use discovered::DiscoveredAgent;
+
+/// Options controlling how the underlying mDNS daemon binds and sends packets.
+///
+/// The default matches standard mDNS (`UDP/5353` on all multicast-capable
+/// interfaces). Setting a non-zero custom [`port`](Self::with_port) isolates
+/// announcements and browsers onto that UDP multicast port, avoiding port 5353
+/// contention with OS-level responders (such as macOS Bonjour) or parallel
+/// test runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DiscoveryOptions {
+    port: Option<u16>,
+    ipv4_only: bool,
+}
+
+impl DiscoveryOptions {
+    /// Creates default mDNS options (standard port 5353, IPv4 and IPv6).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            port: None,
+            ipv4_only: false,
+        }
+    }
+
+    /// Uses a custom UDP multicast port instead of standard port `5353`.
+    ///
+    /// Passing `0` resets to the standard mDNS port (`5353`).
+    #[must_use]
+    pub const fn with_port(mut self, port: u16) -> Self {
+        self.port = if port == 0 { None } else { Some(port) };
+        self
+    }
+
+    /// Restricts the mDNS daemon to IPv4 interfaces only when `true`.
+    #[must_use]
+    pub const fn with_ipv4_only(mut self, ipv4_only: bool) -> Self {
+        self.ipv4_only = ipv4_only;
+        self
+    }
+
+    /// Configured custom UDP port, or `None` for the standard mDNS port `5353`.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        self.port
+    }
+
+    /// Whether IPv6 interfaces are disabled.
+    #[must_use]
+    pub const fn ipv4_only(&self) -> bool {
+        self.ipv4_only
+    }
+
+    pub(crate) fn start_daemon(&self) -> Result<mdns_sd::ServiceDaemon, DiscoveryError> {
+        let daemon = match self.port {
+            Some(port) => mdns_sd::ServiceDaemon::new_with_port(port)?,
+            None => mdns_sd::ServiceDaemon::new()?,
+        };
+        if self.ipv4_only {
+            daemon.disable_interface(mdns_sd::IfKind::IPv6)?;
+        }
+        Ok(daemon)
+    }
+}
 
 /// The DNS-SD service type A2A agents are announced under.
 pub const SERVICE_TYPE: &str = "_a2a._tcp.local.";
@@ -127,5 +191,20 @@ mod tests {
             DiscoveryError::Invalid("port 0".into()).to_string(),
             "invalid advertisement: port 0"
         );
+    }
+
+    #[test]
+    fn discovery_options_defaults_and_builders() {
+        let defaults = DiscoveryOptions::default();
+        assert_eq!(defaults, DiscoveryOptions::new());
+        assert_eq!(defaults.port(), None);
+        assert!(!defaults.ipv4_only());
+
+        let custom = DiscoveryOptions::new().with_port(5354).with_ipv4_only(true);
+        assert_eq!(custom.port(), Some(5354));
+        assert!(custom.ipv4_only());
+
+        let reset = custom.with_port(0);
+        assert_eq!(reset.port(), None);
     }
 }

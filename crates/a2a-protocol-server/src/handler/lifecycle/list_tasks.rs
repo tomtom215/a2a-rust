@@ -69,9 +69,17 @@ impl RequestHandler {
                         }
                     }
 
-                    // Per Section 3.1.4: when includeArtifacts is false (default),
-                    // the artifacts field MUST be omitted entirely from each Task.
-                    if !include_artifacts.unwrap_or(false) {
+                    // Per Section 3.1.4: when includeArtifacts is true, always
+                    // emit the `artifacts` array (using `[]` when a task has no
+                    // artifacts); when false or omitted (default), omit the
+                    // `artifacts` field entirely from each Task.
+                    if include_artifacts.unwrap_or(false) {
+                        for task in &mut result.tasks {
+                            if task.artifacts.is_none() {
+                                task.artifacts = Some(Vec::new());
+                            }
+                        }
+                    } else {
                         for task in &mut result.tasks {
                             task.artifacts = None;
                         }

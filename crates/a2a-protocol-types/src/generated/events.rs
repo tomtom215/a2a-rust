@@ -28,8 +28,8 @@ pub struct TaskStatusUpdateEvent {
 
 /// A task delta where an artifact has been generated.
 ///
-/// The wire `kind` field (`"artifact-update"`) is injected by the enclosing
-/// [`StreamResponse`] discriminated union.
+/// Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
+/// as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]

@@ -5,12 +5,13 @@
 
 use std::sync::Arc;
 
-use super::{GRPC_NOT_SYNC, PoolHandle};
+use super::{GRPC_NOT_SYNC, PoolHandle, WS_NOT_SYNC};
 use crate::builder::selection::canonical_binding;
 use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON, BINDING_JSONRPC, ClientConfig};
 use crate::error::{ClientError, ClientResult};
 use crate::origin::OriginState;
 use crate::transport::{JsonRpcTransport, RestTransport, Transport};
+use a2a_protocol_types::WEBSOCKET_BINDING_URI;
 
 /// Constructs the HTTP transport for `binding` at `endpoint`.
 ///
@@ -63,6 +64,7 @@ pub(super) fn build_http_transport(
             .with_load_origin(load_origin),
         )),
         Some(BINDING_GRPC) => Err(ClientError::Config(GRPC_NOT_SYNC.into())),
+        Some(ws) if ws == WEBSOCKET_BINDING_URI => Err(ClientError::Config(WS_NOT_SYNC.into())),
         _ => Err(ClientError::Config(format!(
             "unknown protocol binding: {binding}"
         ))),
