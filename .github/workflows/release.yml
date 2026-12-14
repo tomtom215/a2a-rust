@@ -14,6 +14,7 @@
 #   validate + package + publish-dry-run + attest-conformance -> github-release
 #   validate + github-release -> publish (crates-io env), cli-binaries -> cli-packaging,
 #                                deploy-agent-image-build -> deploy-agent-image (GHCR, multi-arch, signed)
+#   validate + github-release + publish -> deploy-docs (dispatches docs.yml on main)
 
 name: Release
 
@@ -67,6 +68,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       # RELEASING.md used to say `git tag -a`. The first ten tags are
       # lightweight anyway — bare refs with no tagger, no date, no message —
@@ -171,8 +173,9 @@ jobs:
 
       - name: Verify all crate versions match tag
         shell: bash
+        env:
+          TAG_VER: ${{ steps.meta.outputs.version }}
         run: |
-          TAG_VER="${{ steps.meta.outputs.version }}"
           FAILED=0
 
           echo "::group::Version consistency"
@@ -210,8 +213,9 @@ jobs:
 
       - name: Verify CHANGELOG entry exists
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          VERSION="${{ steps.meta.outputs.version }}"
           VERSION_RE=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
 
           if ! grep -qE "^## \[$VERSION_RE\]" CHANGELOG.md; then
@@ -273,8 +277,9 @@ jobs:
       #     reason written here — not to skip all three by skipping the step.
       - name: Verify CITATION.cff and SECURITY.md match the release
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          VERSION="${{ steps.meta.outputs.version }}"
           FAILED=0
 
           # CITATION.cff must cite the version being released (kept in lock-step
@@ -326,15 +331,15 @@ jobs:
           - name: "test · Linux"
             os: ubuntu-latest
             toolchain: pin
-            command: cargo test --workspace --all-features
+            step: test
           - name: "test · macOS"
             os: macos-latest
             toolchain: pin
-            command: cargo test --workspace --all-features
+            step: test
           - name: "test · Windows"
             os: windows-latest
             toolchain: pin
-            command: cargo test --workspace --all-features
+            step: test
           - name: "clippy"
             os: ubuntu-latest
             # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
@@ -342,7 +347,7 @@ jobs:
             # that gives it, so the release lints with the one CI linted with.
             toolchain: pin
             components: clippy
-            command: cargo clippy --workspace --all-targets --all-features -- -D warnings
+            step: clippy
           - name: "fmt"
             os: ubuntu-latest
             # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
@@ -350,17 +355,19 @@ jobs:
             # that gives it, so the release lints with the one CI linted with.
             toolchain: pin
             components: rustfmt
-            command: cargo fmt --all -- --check
+            step: fmt
           - name: "doc"
             os: ubuntu-latest
             toolchain: pin
-            command: cargo doc --workspace --no-deps
+            step: doc
           - name: "MSRV 1.94"
             os: ubuntu-latest
             toolchain: "1.94"
-            command: cargo check --workspace
+            step: msrv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         # Bash on every runner: this matrix runs on windows-latest too.
@@ -370,10 +377,22 @@ jobs:
         with:
           toolchain: ${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
           components: ${{ matrix.components || '' }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Cold build (no Swatinem/rust-cache): release verification must never
+      # restore cached artifacts from routine CI runs.
       # protoc is bundled via the `protoc-bin-vendored` crate.
       - name: ${{ matrix.name }}
-        run: ${{ matrix.command }}
+        shell: bash
+        env:
+          CI_STEP: ${{ matrix.step }}
+        run: |
+          case "$CI_STEP" in
+            test)   cargo test --workspace --all-features ;;
+            clippy) cargo clippy --workspace --all-targets --all-features -- -D warnings ;;
+            fmt)    cargo fmt --all -- --check ;;
+            doc)    cargo doc --workspace --no-deps ;;
+            msrv)   cargo check --workspace ;;
+            *)      echo "::error::Unknown CI step: $CI_STEP"; exit 1 ;;
+          esac
 
 # ── Job 2b: PostgreSQL integration gate ───────────────────────────────────────
   test-postgres:
@@ -383,7 +402,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -397,6 +416,8 @@ jobs:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -404,7 +425,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Cold build (no Swatinem/rust-cache): release verification must never
+      # restore cached artifacts from routine CI runs.
       - name: Test (postgres integration, live database)
         run: cargo test -p a2a-protocol-server --features postgres --test postgres_store_tests -- --ignored
       - name: Test (multi-replica behaviour, live database)
@@ -419,6 +441,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
@@ -434,6 +458,8 @@ jobs:
       attestations: write  # write attestation to the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -552,6 +578,8 @@ jobs:
     name: ACTS conformance (tagged commit)
     needs: [validate]
     uses: ./.github/workflows/acts.yml
+    with:
+      use_cache: false
 
 # ── Job 5: Package verification (validates packages are publishable) ──────────
   publish-dry-run:
@@ -560,6 +588,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -567,7 +597,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Cold build (no Swatinem/rust-cache): release package verification must
+      # never restore cached artifacts from routine CI runs.
       # protoc is bundled via the `protoc-bin-vendored` crate.
       - name: Verify packages are publishable
         shell: bash
@@ -590,6 +621,8 @@ jobs:
       contents: write  # create release, upload assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -600,8 +633,9 @@ jobs:
       - name: Extract CHANGELOG section for this version
         id: notes
         shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          VERSION="${{ needs.validate.outputs.version }}"
           python3 - "$VERSION" "$GITHUB_REPOSITORY" <<'PY'
           import pathlib, re, sys
           version, repo = sys.argv[1], sys.argv[2]
@@ -625,16 +659,16 @@ jobs:
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IS_PRE: ${{ needs.validate.outputs.is_prerelease }}
         shell: bash
         run: |
-          VERSION="${{ needs.validate.outputs.version }}"
-          IS_PRE="${{ needs.validate.outputs.is_prerelease }}"
           TAG="v${VERSION}"
 
           PRE_FLAG=""
           [[ "$IS_PRE" == "true" ]] && PRE_FLAG="--prerelease"
 
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
 
           # Idempotent: if a release already exists (e.g. created by GitHub
           # Desktop or the web UI when pushing a tag), update it in place
@@ -711,9 +745,11 @@ jobs:
     permissions:
       contents: write      # upload to the release
       id-token: write      # OIDC token for the provenance attestation
-      attestations: write
+      attestations: write  # write SLSA provenance attestation to the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -724,7 +760,10 @@ jobs:
           targets: ${{ matrix.target }}
       # Cold, like the .crate archives: nothing restored from routine CI.
       - name: Build
-        run: cargo build --release --locked -p a2a-cli --target ${{ matrix.target }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p a2a-cli --target "$TARGET"
       - name: Archive with its checksum
         shell: bash
         env:
@@ -761,7 +800,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/a2a-*.${{ matrix.archive }} dist/a2a-*.sha256 --clobber
+          ARCHIVE: ${{ matrix.archive }}
+        run: gh release upload "$TAG" dist/a2a-*."$ARCHIVE" dist/a2a-*.sha256 --clobber
 
 # ── Job 6b2: Rendered Homebrew & winget packaging manifests (opt-in) ──────────
   cli-packaging:
@@ -770,12 +810,14 @@ jobs:
     if: vars.PUBLISH_CLI_BINARIES == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write  # attach rendered packaging manifests to the GitHub release
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Download CLI checksums
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -825,6 +867,8 @@ jobs:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Name the image
         id: image
@@ -878,11 +922,13 @@ jobs:
       contents: read
       packages: write      # push merged multi-arch index to ghcr.io/<owner>/<repo>/deploy-agent
       id-token: write      # OIDC token for the signed attestation
-      attestations: write
+      attestations: write  # store signed SLSA provenance attestation beside the image
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Name the image
         id: image
@@ -950,10 +996,11 @@ jobs:
       url: https://crates.io/crates/a2a-protocol-sdk/${{ needs.validate.outputs.version }}
     permissions:
       contents: read
-      # Lets the job mint a GitHub OIDC token for crates.io Trusted Publishing.
-      id-token: write
+      id-token: write  # mint a GitHub OIDC token for crates.io Trusted Publishing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -971,6 +1018,7 @@ jobs:
         env:
           TRUSTED_TOKEN: ${{ steps.trusted.outputs.token }}
           FALLBACK_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
         shell: bash
         run: |
           if [ -n "$TRUSTED_TOKEN" ]; then
@@ -983,8 +1031,6 @@ jobs:
             echo "::error::No crates.io credential: Trusted Publishing is not configured for this repository/workflow/environment and the CARGO_REGISTRY_TOKEN secret is absent. See RELEASING.md."
             exit 1
           fi
-
-          VERSION="${{ needs.validate.outputs.version }}"
 
           for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk; do
             echo "::group::Publishing $crate@$VERSION"
@@ -1010,3 +1056,19 @@ jobs:
             echo ""
             echo "> docs.rs may take a few minutes to build and index the documentation."
           } >> "$GITHUB_STEP_SUMMARY"
+
+# ── Job 8: Trigger documentation deployment on main ───────────────────────────
+  deploy-docs:
+    name: Trigger documentation deploy
+    needs: [validate, github-release, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write  # dispatch docs.yml on main so the new release tag becomes the site root
+    steps:
+      - name: Dispatch Deploy Documentation on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run docs.yml --ref main --repo "$GH_REPO"

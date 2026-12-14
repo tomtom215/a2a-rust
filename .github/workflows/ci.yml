@@ -76,6 +76,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The lint and packaging jobs (this one's rustfmt, `clippy`, `features`,
       # `doc`, `semver`, `package`, `slimrpc-binding`) run the toolchain
       # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
@@ -179,6 +181,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # `matrix.rust` stays `stable` because it names the check (`Clippy (stable,
       # <os>)`, the name the intended required checks use); the clippy that runs
       # is the pin's (see `static-checks`).
@@ -253,6 +257,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The pinned clippy, as in `clippy` (see `static-checks`).
       - name: Read the lint toolchain pin
         id: pin
@@ -306,6 +312,8 @@ jobs:
             os: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ matrix.rust }}
@@ -407,10 +415,11 @@ jobs:
       matrix:
         # Routine PRs run PostgreSQL 18 only; pushes to `main` and manual
         # `workflow_dispatch` runs exercise the full 16 / 18 / 19 matrix.
-        postgres: ${{ fromJSON(github.event_name == 'pull_request' && '["18"]' || '["16", "18", "19"]') }}
+        # Each major version is pinned to its multi-arch OCI manifest index digest.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"postgres":"18","digest":"sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"}]' || '[{"postgres":"16","digest":"sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"},{"postgres":"18","digest":"sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"},{"postgres":"19","digest":"sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"}]') }}
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}
+        image: postgres:${{ matrix.postgres }}@${{ matrix.digest }}
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -424,6 +433,8 @@ jobs:
       A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -550,6 +561,8 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Deliberately un-pinned: this informational canary exists to surface
       # upcoming toolchain breakage early, so it must float with nightly.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
@@ -603,6 +616,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Rustdoc warnings under `RUSTDOCFLAGS=-D warnings` are version-dependent
       # lint verdicts, so build docs with the pinned lint toolchain (see `static-checks`).
       - name: Read the lint toolchain pin
@@ -652,6 +667,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Named, and not left as a bare `- uses:`, because
       # scripts/check_gate_inventory.sh registers verdict-bearing action steps
       # by job and step name: a step with no name cannot be registered and
@@ -711,6 +728,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Blocking API-lint gate: `cargo-semver-checks` parses rustdoc JSON from
       # this toolchain under `RUSTFLAGS=-D warnings` / `RUSTDOCFLAGS=-D warnings`,
       # so pin it to `.github/ci-stable.txt` (see `static-checks`).
@@ -744,6 +763,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Match release.yml's `package` and `publish-dry-run` jobs: validate `.crate`
       # archives with the same pinned cargo/rustc version that builds the release.
       - name: Read the lint toolchain pin
@@ -814,6 +835,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -870,6 +893,8 @@ jobs:
     # node or network is needed here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read the lint toolchain pin
         id: pin
         shell: bash
@@ -1032,7 +1057,7 @@ jobs:
     # store" and "we ran against Postgres".
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -1044,6 +1069,8 @@ jobs:
           - 5432:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -1107,7 +1134,7 @@ jobs:
     # same service on `example-surface`.
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -1119,6 +1146,8 @@ jobs:
           - 5432:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -1161,6 +1190,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable

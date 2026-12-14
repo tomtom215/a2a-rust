@@ -5,22 +5,17 @@ name: Deploy Documentation
 
 # A finished release deploys too: the site's root is the latest release's
 # book, so a new tag must reach it without waiting for the next push to main.
-# Through `workflow_run` rather than a tag trigger: a `workflow_run` run
-# executes on the default branch, which the `github-pages` environment allows
-# to deploy, and a tag ref may not be. Dispatching from release.yml instead
-# would need `actions: write` there.
+# `release.yml::deploy-docs` triggers this workflow on `main` via
+# `workflow_dispatch` (using a dedicated zero-checkout job with `actions: write`),
+# avoiding the privileged `workflow_run` trigger while still running on `main`
+# so the `github-pages` environment protection rule allows deployment.
 on:
   push:
     branches: [main]
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
@@ -31,8 +26,7 @@ env:
 
 jobs:
   build:
-    # A failed release published nothing new; the site stays as it is.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: Build documentation
     runs-on: ubuntu-latest
     steps:
       # Always main, with every tag: /dev/ is main's book whichever event ran
@@ -41,6 +35,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install mdBook
         run: |
@@ -150,17 +145,22 @@ jobs:
           test ! -e site/dev/llms.txt
           test ! -e site/dev/llms-full.txt
 
-      - name: Configure Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
+      # Omit `actions/configure-pages` here: none of its outputs or SSG config
+      # mutations are used, neither `upload-pages-artifact` nor `deploy-pages`
+      # depends on it, and its `GET /repos/{owner}/{repo}/pages` call fails with
+      # 403 when `build` holds only `contents: read` (no `pages:` permission).
       - name: Upload artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
 
   deploy:
+    name: Deploy documentation
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write     # Deploy built documentation site to GitHub Pages
+      id-token: write  # OIDC token required by actions/deploy-pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

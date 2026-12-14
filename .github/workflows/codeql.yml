@@ -45,9 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      actions: read
+      actions: read           # Required by CodeQL action to read workflow runs
       contents: read
-      security-events: write
+      security-events: write  # Upload SARIF analysis results to Code Scanning
     strategy:
       fail-fast: false
       matrix:

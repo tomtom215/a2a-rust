@@ -67,6 +67,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -125,7 +127,7 @@ jobs:
           SUT_HOST=127.0.0.1:9999 SUT_GRPC_HOST=127.0.0.1:9998 \
             ./target/ci/a2a-tck-sut &
           ready_http=0
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9999/.well-known/agent-card.json > /dev/null 2>&1; then
               ready_http=1
               break
@@ -139,7 +141,7 @@ jobs:
           # Fail loudly if gRPC is not listening. A silent miss here shows up
           # as SKIPPED requirements, which read as a coverage gap in the TCK
           # rather than a broken harness — the gate would stay green.
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if (echo > /dev/tcp/127.0.0.1/9998) 2>/dev/null; then
               echo "SUT ready (http :9999, grpc :9998)"
               exit 0
@@ -240,9 +242,11 @@ jobs:
             tail -n 3 /tmp/tck-full.log 2>/dev/null || echo 'no output'
             echo '```'
             echo
-            echo 'Known failures are baselined in `tck/conformance-baseline.json`'
-            echo 'and tracked in `docs/official-tck-findings.md`. The job is green'
-            echo 'only when the failures match that baseline exactly.'
+            cat <<'EOF'
+          Known failures are baselined in `tck/conformance-baseline.json`
+          and tracked in `docs/official-tck-findings.md`. The job is green
+          only when the failures match that baseline exactly.
+          EOF
           } >> "$GITHUB_STEP_SUMMARY"
 
       # A second run against a deliberately less-capable card. CORE-CAP-001,
@@ -298,7 +302,7 @@ jobs:
         run: |
           SUT_PROFILE=minimal SUT_HOST=127.0.0.1:9997 SUT_GRPC_HOST=127.0.0.1:9996 \
             ./target/ci/a2a-tck-sut &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:9997/.well-known/agent-card.json > /dev/null 2>&1 && break
             sleep 1
           done
@@ -376,7 +380,7 @@ jobs:
         run: |
           SUT_PROFILE=extension SUT_HOST=127.0.0.1:9995 SUT_GRPC_HOST=127.0.0.1:9994 \
             ./target/ci/a2a-tck-sut &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:9995/.well-known/agent-card.json > /dev/null 2>&1 && break
             sleep 1
           done

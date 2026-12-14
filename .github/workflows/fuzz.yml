@@ -59,6 +59,8 @@ jobs:
           - jsonrpc_batch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Install nightly BEFORE rust-cache so rust-cache hashes the nightly
       # rustc version (not the runner's preinstalled stable). `rust-src` is not
@@ -110,13 +112,16 @@ jobs:
 
       # Manual dispatch: 60s smoke per target. Nightly: 10 min per target.
       - name: Run fuzz target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ matrix.target }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "$EVENT_NAME" = "schedule" ]; then
             SECONDS_LIMIT=600
           else
             SECONDS_LIMIT=60
           fi
-          cargo +nightly fuzz run "${{ matrix.target }}" -- \
+          cargo +nightly fuzz run "$TARGET" -- \
             -max_total_time="$SECONDS_LIMIT" -print_final_stats=1
         working-directory: .
 

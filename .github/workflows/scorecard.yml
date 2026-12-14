@@ -35,8 +35,8 @@ jobs:
     name: Scorecard analysis
     runs-on: ubuntu-latest
     permissions:
-      security-events: write
-      id-token: write
+      security-events: write  # Upload Scorecard SARIF to Code Scanning
+      id-token: write         # OIDC token for publishing results to api.scorecard.dev
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

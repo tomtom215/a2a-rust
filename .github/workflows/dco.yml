@@ -41,6 +41,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Fetch the base branch
         run: git fetch --no-tags origin "$BASE_SHA"

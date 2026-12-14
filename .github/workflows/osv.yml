@@ -69,9 +69,9 @@ jobs:
     name: Rust lockfiles (new findings)
     if: github.event_name == 'pull_request'
     permissions:
-      actions: read
+      actions: read           # Required by OSV-Scanner reusable workflow to compare PR runs
       contents: read
-      security-events: write
+      security-events: write  # Upload OSV SARIF results to Code Scanning
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     with:
       results-file-name: osv-rust.sarif
@@ -98,9 +98,9 @@ jobs:
     name: Rust lockfiles
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: read           # Required by OSV-Scanner reusable workflow to compare PR runs
       contents: read
-      security-events: write
+      security-events: write  # Upload OSV SARIF results to Code Scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,9 +158,9 @@ jobs:
   peers:
     name: Conformance peers (informational)
     permissions:
-      actions: read
+      actions: read           # Required by OSV-Scanner reusable workflow to compare PR runs
       contents: read
-      security-events: write
+      security-events: write  # Upload OSV SARIF results to Code Scanning
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     with:
       results-file-name: osv-peers.sarif

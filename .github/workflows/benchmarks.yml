@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F.
 #
-# Benchmark suite — runs criterion benchmarks, generates book page, and
-# commits results. Also provides a PR regression-gate job that compares
-# PR benchmarks against the base branch and fails CI if any per-transport
-# benchmark regresses beyond the configured threshold.
+# Benchmark suite — runs criterion benchmarks, generates book pages, and
+# uploads them as workflow artifacts. Also provides a PR regression-gate job
+# that compares PR benchmarks against the base branch and fails CI if any
+# per-transport benchmark regresses beyond the configured threshold.
 #
 # Trigger:
-#   - schedule / workflow_dispatch → full criterion run + book publish (`bench`).
+#   - schedule / workflow_dispatch → full criterion run + book page artifacts (`bench`).
 #   - pull_request → regression-gate job only (fast subset, fails on
 #     regression beyond `benches/scripts/check_regression.py --threshold`).
 
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
   schedule:
     # Weekly Sunday at 05:30 UTC (off per-push triggers to avoid running 13
-    # full criterion suites and auto-committing on every merge to main).
+    # full criterion suites on every merge to main).
     - cron: '30 5 * * 0'
   pull_request:
     branches: ["main"]
@@ -37,24 +37,23 @@ env:
   RUST_BACKTRACE: 1
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
-# Least privilege: only the `bench` job pushes the dashboard back to main.
+# Least privilege: read-only across every job (generated book pages are
+# uploaded as workflow artifacts rather than pushed directly to main).
 permissions:
   contents: read
 
 jobs:
   bench:
     name: Run Benchmarks
-    permissions:
-      contents: write
-    # Full criterion sweep + book publish only runs on schedule or manual
-    # dispatch. Pull requests are covered by the regression-gate job below,
-    # which runs a focused subset against the base branch.
+    # Full criterion sweep + book artifact generation only runs on schedule or
+    # manual dispatch. Pull requests are covered by the regression-gate job
+    # below, which runs a focused subset against the base branch.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -111,7 +110,7 @@ jobs:
       - name: Run advanced_scenarios
         run: cargo bench -p a2a-benchmarks --bench advanced_scenarios
 
-      # ── Generate and commit book page ────────────────────────────────
+      # ── Generate and archive book pages ──────────────────────────────
 
       - name: Generate benchmark results page
         run: ./benches/scripts/generate_book_page.sh
@@ -130,71 +129,32 @@ jobs:
           cp -r book/static/. book/book/
           python3 scripts/check_book_links.py book/book
 
-      - name: Commit benchmark results to book
-        id: commit
+      # Upload regenerated pages as a workflow artifact rather than pushing
+      # directly to `main`: compatible with PR-only branch protection rulesets
+      # on `main`, avoids invalidating release provenance manifests while a
+      # release is in flight, and keeps this job strictly `contents: read`.
+      - name: Upload generated benchmark book pages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-book-pages
+          path: |
+            book/src/reference/benchmarks.md
+            book/src/reference/benchmark-dashboard.html
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Summarize generated book pages
         run: |
-          # Do not touch main while a release is in flight.
-          #
-          # `check_provenance_manifest.py` requires the released tree to differ
-          # from the manifest's pinned commit by nothing but the manifest. This
-          # commit adds two files to it, so a push landing between a release
-          # merge and its tag fails the release outright. That is what happened
-          # to v0.11.0 on 2026-08-30: this job pushed `chore: update benchmark
-          # results` at 20:25, and the tag cut afterwards failed immediately.
-          #
-          # It was not a race anyone lost by being slow. This workflow triggers
-          # on push to main filtered to `benches/**`, `crates/**`, `Cargo.toml`
-          # and `Cargo.lock`, and every release bumps four crate versions and
-          # both lockfiles — so *merging a release PR is itself what makes this
-          # job run*, and its push always lands in the window. Every release
-          # that touches `crates/**`, which is all of them, hit this.
-          #
-          # The signal for "in flight" is an in-tree version with no matching
-          # tag: true from the moment the release-prep merge lands until the tag
-          # is pushed, and false at every other time. Nothing is lost by
-          # skipping — results are regenerated from scratch on each run, so the
-          # first run after the tag publishes them.
-          #
-          # Fails safe: if the tag fetch fails, no tag is found and the push is
-          # skipped. Leaving main untouched is the conservative direction.
-          git fetch --tags --force --quiet origin || true
-          VERSION=$(grep -m1 '^version' crates/a2a-protocol-types/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
-          if ! git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
-            echo "::notice::in-tree version is v${VERSION} with no such tag — a release is in flight."
-            echo "Not pushing benchmark results: they would invalidate the provenance manifest"
-            echo "that the release gate checks. The first run after v${VERSION} is tagged will"
-            echo "publish them."
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add book/src/reference/benchmarks.md book/src/reference/benchmark-dashboard.html
-          if git diff --cached --quiet; then
-            echo "No benchmark result changes to commit."
-            echo "committed=false" >> "$GITHUB_OUTPUT"
-          else
-            git commit -m "chore: update benchmark results
-
-          Auto-generated by the Benchmarks workflow.
-          Source: benches/scripts/generate_book_page.sh, generate_dashboard.sh"
-            echo "committed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # A GITHUB_TOKEN push creates no workflow run, so dco.yml never sees the
-      # commit above; grade it here, before it leaves. The exemption in
-      # scripts/check_dco.sh holds only while the commit touches the two
-      # generated pages and nothing else — the same script dco.yml runs, so
-      # this job grades its own commit by the rule every other commit meets.
-      # A step of its own, before the push, because that is the order
-      # scripts/check_gate_reachability.py (rule R3) can see.
-      - name: Generated commit passes DCO
-        if: steps.commit.outputs.committed == 'true'
-        run: ./scripts/check_dco.sh HEAD~1 HEAD
-
-      - name: Push benchmark results
-        if: steps.commit.outputs.committed == 'true'
-        run: git push
+          {
+            echo "## Benchmark Book Pages"
+            echo ""
+            if git diff --quiet -- book/src/reference/benchmarks.md book/src/reference/benchmark-dashboard.html; then
+              echo "No changes to \`book/src/reference/benchmarks.md\` or \`book/src/reference/benchmark-dashboard.html\`."
+            else
+              echo "Updated benchmark book pages have been uploaded as the \`benchmark-book-pages\` artifact."
+              echo "Download the artifact and open a PR to publish them to \`main\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # ── Archive raw criterion reports ────────────────────────────────
 
@@ -288,6 +248,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # full history — we check out the base branch
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
@@ -306,9 +267,10 @@ jobs:
         run: cargo bench -p a2a-benchmarks --no-run
 
       - name: Save baseline from base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euxo pipefail
-          BASE_REF="${{ github.base_ref }}"
           # `actions/checkout` above was called with fetch-depth: 0, so the
           # base branch is already in our local refs — no additional fetch
           # needed. A shallow `git fetch --depth=1` here would actively
@@ -327,9 +289,11 @@ jobs:
 
       - name: Compare PR against baseline
         id: compare
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euxo pipefail
-          git checkout "${{ github.event.pull_request.head.sha }}" --
+          git checkout "$HEAD_SHA" --
           echo "::group::PR benchmarks vs pr-base"
           cargo bench -p a2a-benchmarks --bench transport_throughput -- \
             --baseline pr-base --warm-up-time 1 --measurement-time 3 --sample-size 30
@@ -405,11 +369,13 @@ jobs:
 
       - name: Report outcome
         if: always()
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           {
             echo "# Benchmark Regression Gate"
             echo ""
-            echo "Compared this PR against \`${{ github.base_ref }}\` on \`transport_throughput\` and \`protocol_overhead\`."
+            printf "Compared this PR against \`%s\` on \`transport_throughput\` and \`protocol_overhead\`.\n" "$BASE_REF"
             echo "Threshold: **50 %** (95 % CI lower bound of the median); per-benchmark overrides are listed inline as \`[override N%]\`, exclusions as \`[EXCLUDED]\`."
             echo ""
             echo "See [book/src/reference/regression-gate.md](../book/src/reference/regression-gate.md) for why the threshold is this forgiving on GitHub-hosted runners."

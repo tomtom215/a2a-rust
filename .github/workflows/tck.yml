@@ -28,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -46,7 +48,7 @@ jobs:
       - name: Start echo-agent
         run: |
           ./target/ci/echo-agent &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9090/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "echo-agent ready"
               exit 0
@@ -115,6 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -129,7 +133,7 @@ jobs:
       - name: Start SUT (JSON-RPC + REST + gRPC + WebSocket)
         run: |
           ./target/ci/a2a-tck-sut &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9999/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "SUT ready"
               exit 0
@@ -206,7 +210,7 @@ jobs:
           SUT_PROFILE=secured SUT_HOST=127.0.0.1:9899 \
             SUT_GRPC_HOST=127.0.0.1:9898 SUT_WS_HOST=127.0.0.1:9897 \
             ./target/ci/a2a-tck-sut &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9899/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "secured SUT ready"
               exit 0
@@ -235,75 +239,31 @@ jobs:
       matrix:
         include:
           - sdk: python
-            setup: |
-              scripts/ci/retry.sh 3 -- pip install -r itk/agents/python/requirements.txt
-              python itk/agents/python/agent.py &
-              sleep 3
             port: 9100
+            skip_jsonrpc: ""
+            skip_rest: ""
           - sdk: javascript
-            setup: |
-              # Install deps in the FOREGROUND so a slow npm registry can't eat
-              # the readiness-poll window; background only the server. A
-              # backgrounded `npm install` that hasn't finished when the poll
-              # starts leaves the agent unstarted → spurious "failed to start".
-              # Matches the python-sdk / java-sdk legs.
-              cd itk/agents/js-agent
-              ../../../scripts/ci/retry.sh 3 -- npm install
-              node index.js &
-              sleep 3
             port: 9101
+            skip_jsonrpc: ""
+            skip_rest: ""
           - sdk: go
-            setup: |
-              # Build in the FOREGROUND and background only the server, as
-              # the `javascript` leg does for npm: a backgrounded `go run`
-              # still compiling when the readiness poll ends left the agent
-              # unstarted (go-sdk leg, CI run 39287001899).
-              # Resolution is retried (a registry's 429 or a reset is transient
-              # and a second download harmless); the build and the run are not.
-              cd itk/agents/go-agent && ../../../scripts/ci/retry.sh 3 -- go mod download
-              go mod tidy && go build -o agent .
-              ./agent &
-              sleep 3
             port: 9102
+            skip_jsonrpc: ""
+            skip_rest: ""
           - sdk: java
-            setup: |
-              # Compile in the foreground, run in the background (see `go`).
-              # Dependencies first, retried: Maven Central's 429 failed this
-              # suite on main (N26-09). Use explicit GAV coordinates rather
-              # than bare `dependency:`/`exec:` prefixes so Maven never has to
-              # fetch plugin-group `maven-metadata.xml`, and pin IPv4 + bounded
-              # Aether timeouts so a broken IPv6 path fails fast instead of
-              # stalling 7+ minutes behind `-q` and throwing
-              # NoPluginFoundForPrefixException (PR #250).
-              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
-              cd itk/agents/java-agent
-              ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
-                -Daether.connector.connectTimeout=30000 \
-                -Daether.connector.requestTimeout=60000 \
-                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
-                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
-              mvn -q -B -ntp compile
-              mvn -q -B -ntp org.codehaus.mojo:exec-maven-plugin:3.6.4:java &
-              sleep 5
             port: 9103
+            skip_jsonrpc: ""
+            skip_rest: ""
           # ── Agents built on the OFFICIAL SDKs — the runs that prove real
           # cross-SDK interop rather than agreement with our own stubs. ──
           - sdk: python-sdk
-            setup: |
-              scripts/ci/retry.sh 3 -- pip install 'a2a-sdk[http-server]' uvicorn httpx
-              PORT=9110 python itk/agents/python-sdk/agent.py &
-              sleep 3
             port: 9110
+            skip_jsonrpc: ""
+            skip_rest: ""
           - sdk: js-sdk
-            setup: |
-              # Install deps in the FOREGROUND so a slow npm registry can't eat
-              # the readiness-poll window; background only the server (see the
-              # `javascript` leg above). Matches the python-sdk / java-sdk legs.
-              cd itk/agents/js-sdk
-              ../../../scripts/ci/retry.sh 3 -- npm install
-              PORT=9111 node index.js &
-              sleep 3
             port: 9111
+            skip_jsonrpc: ""
+            skip_rest: ""
             # No skips. Both entries this leg carried until 2026-08-30 are
             # gone, for different reasons:
             #
@@ -324,30 +284,13 @@ jobs:
             # about someone else's software, and this one was false for a
             # year.
           - sdk: go-sdk
-            setup: |
-              # Build in the foreground, run in the background (see `go`).
-              cd itk/agents/go-sdk && ../../../scripts/ci/retry.sh 3 -- go mod download
-              go mod tidy && go build -o agent .
-              PORT=9112 ./agent &
-              sleep 5
             port: 9112
+            skip_jsonrpc: ""
+            skip_rest: ""
           - sdk: java-sdk
-            setup: |
-              # Build in a subshell so the `java -jar` below runs from the
-              # repo root with the repo-root-relative jar path (a plain `cd`
-              # would double the prefix and fail with "Unable to access jarfile").
-              # Explicit plugin GAV + IPv4 + bounded Aether timeouts (see `java`).
-              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
-              ( cd itk/agents/java-sdk \
-                && ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
-                  -Daether.connector.connectTimeout=30000 \
-                  -Daether.connector.requestTimeout=60000 \
-                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
-                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins \
-                && mvn -q -B -ntp package -DskipTests )
-              PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
-              sleep 5
             port: 9113
+            skip_jsonrpc: ""
+            skip_rest: ""
             # No skips since 2026-10-12. a2a-java 1.3.0.Final's REST server
             # rejected `application/a2a+json`, which §11 says SHOULD be used,
             # so `a2a_media_type_accepted` was skipped on REST. 1.4.0.Final
@@ -356,6 +299,8 @@ jobs:
             # JSON-RPC half had gone on 2026-08-30, as never a divergence.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -396,31 +341,136 @@ jobs:
         run: cargo build --profile ci -p a2a-tck
 
       - name: Setup ${{ matrix.sdk }} agent
-        run: ${{ matrix.setup }}
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          case "$SDK" in
+            python)
+              scripts/ci/retry.sh 3 -- pip install -r itk/agents/python/requirements.txt
+              python itk/agents/python/agent.py &
+              sleep 3
+              ;;
+            javascript)
+              # Install deps in the FOREGROUND so a slow npm registry can't eat
+              # the readiness-poll window; background only the server. A
+              # backgrounded `npm install` that hasn't finished when the poll
+              # starts leaves the agent unstarted → spurious "failed to start".
+              # Matches the python-sdk / java-sdk legs.
+              cd itk/agents/js-agent
+              ../../../scripts/ci/retry.sh 3 -- npm install
+              node index.js &
+              sleep 3
+              ;;
+            go)
+              # Build in the FOREGROUND and background only the server, as
+              # the `javascript` leg does for npm: a backgrounded `go run`
+              # still compiling when the readiness poll ends left the agent
+              # unstarted (go-sdk leg, CI run 39287001899).
+              # Resolution is retried (a registry's 429 or a reset is transient
+              # and a second download harmless); the build and the run are not.
+              cd itk/agents/go-agent && ../../../scripts/ci/retry.sh 3 -- go mod download
+              go mod tidy && go build -o agent .
+              ./agent &
+              sleep 3
+              ;;
+            java)
+              # Compile in the foreground, run in the background (see `go`).
+              # Dependencies first, retried: Maven Central's 429 failed this
+              # suite on main (N26-09). Use explicit GAV coordinates rather
+              # than bare `dependency:`/`exec:` prefixes so Maven never has to
+              # fetch plugin-group `maven-metadata.xml`, and pin IPv4 + bounded
+              # Aether timeouts so a broken IPv6 path fails fast instead of
+              # stalling 7+ minutes behind `-q` and throwing
+              # NoPluginFoundForPrefixException (PR #250).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
+              cd itk/agents/java-agent
+              ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                -Daether.connector.connectTimeout=30000 \
+                -Daether.connector.requestTimeout=60000 \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+              mvn -q -B -ntp compile
+              mvn -q -B -ntp org.codehaus.mojo:exec-maven-plugin:3.6.4:java &
+              sleep 5
+              ;;
+            python-sdk)
+              scripts/ci/retry.sh 3 -- pip install 'a2a-sdk[http-server]' uvicorn httpx
+              PORT=9110 python itk/agents/python-sdk/agent.py &
+              sleep 3
+              ;;
+            js-sdk)
+              # Install deps in the FOREGROUND so a slow npm registry can't eat
+              # the readiness-poll window; background only the server (see the
+              # `javascript` leg above). Matches the python-sdk / java-sdk legs.
+              cd itk/agents/js-sdk
+              ../../../scripts/ci/retry.sh 3 -- npm install
+              PORT=9111 node index.js &
+              sleep 3
+              ;;
+            go-sdk)
+              # Build in the foreground, run in the background (see `go`).
+              cd itk/agents/go-sdk && ../../../scripts/ci/retry.sh 3 -- go mod download
+              go mod tidy && go build -o agent .
+              PORT=9112 ./agent &
+              sleep 5
+              ;;
+            java-sdk)
+              # Build in a subshell so the `java -jar` below runs from the
+              # repo root with the repo-root-relative jar path (a plain `cd`
+              # would double the prefix and fail with "Unable to access jarfile").
+              # Explicit plugin GAV + IPv4 + bounded Aether timeouts (see `java`).
+              export MAVEN_OPTS="${MAVEN_OPTS:-} -Djava.net.preferIPv4Stack=true"
+              ( cd itk/agents/java-sdk \
+                && ../../../scripts/ci/retry.sh 3 -- mvn -B -e -ntp \
+                  -Daether.connector.connectTimeout=30000 \
+                  -Daether.connector.requestTimeout=60000 \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve \
+                  org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins \
+                && mvn -q -B -ntp package -DskipTests )
+              PORT=9113 java -jar itk/agents/java-sdk/target/quarkus-app/quarkus-run.jar &
+              sleep 5
+              ;;
+            *)
+              echo "::error::Unknown SDK: $SDK"
+              exit 1
+              ;;
+          esac
 
       - name: Wait for agent to be ready
+        env:
+          PORT: ${{ matrix.port }}
         run: |
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:${{ matrix.port }}/.well-known/agent-card.json > /dev/null 2>&1; then
-              echo "Agent ready on port ${{ matrix.port }}"
+          for _ in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:${PORT}/.well-known/agent-card.json" > /dev/null 2>&1; then
+              echo "Agent ready on port ${PORT}"
               exit 0
             fi
             sleep 1
           done
-          echo "Agent failed to start on port ${{ matrix.port }}"
+          echo "Agent failed to start on port ${PORT}"
           exit 1
 
       - name: TCK — ${{ matrix.sdk }} (JSON-RPC)
-        run: >
-          ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
-          --binding jsonrpc
-          ${{ matrix.skip_jsonrpc && format('--skip {0}', matrix.skip_jsonrpc) || '' }}
+        env:
+          PORT: ${{ matrix.port }}
+          SKIPS: ${{ matrix.skip_jsonrpc }}
+        run: |
+          args=(--url "http://127.0.0.1:${PORT}" --binding jsonrpc)
+          if [ -n "${SKIPS}" ]; then
+            args+=(--skip "${SKIPS}")
+          fi
+          ./target/ci/a2a-tck "${args[@]}"
 
       - name: TCK — ${{ matrix.sdk }} (REST)
-        run: >
-          ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }}
-          --binding rest
-          ${{ matrix.skip_rest && format('--skip {0}', matrix.skip_rest) || '' }}
+        env:
+          PORT: ${{ matrix.port }}
+          SKIPS: ${{ matrix.skip_rest }}
+        run: |
+          args=(--url "http://127.0.0.1:${PORT}" --binding rest)
+          if [ -n "${SKIPS}" ]; then
+            args+=(--skip "${SKIPS}")
+          fi
+          ./target/ci/a2a-tck "${args[@]}"
 
   # The client's delegation against a third-party peer that stores a task and
   # then refuses (itk/agents/python-sdk/refuses_after_accept.py, the official
@@ -433,6 +483,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -452,7 +504,7 @@ jobs:
         run: |
           cd itk/agents/python-sdk
           PORT=9311 python refuses_after_accept.py > "$RUNNER_TEMP/peer.log" 2>&1 &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9311/.well-known/agent-card.json > /dev/null; then
               echo "peer ready"; exit 0
             fi
@@ -471,6 +523,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -491,7 +545,7 @@ jobs:
         run: |
           cargo build --profile ci -p echo-agent
           A2A_BIND_ADDR="127.0.0.1:9090" ./target/ci/echo-agent &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9090/.well-known/agent-card.json > /dev/null 2>&1; then
               echo "echo-agent ready"; exit 0
             fi
@@ -518,6 +572,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -545,6 +601,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -608,38 +666,18 @@ jobs:
       matrix:
         include:
           - agent: rig-a2a-agent
-            build: cargo build --profile ci -p rig-a2a-agent -p a2a-tck
             port: 9300
-            setup: |
-              A2A_BIND_ADDR=127.0.0.1:9300 ./target/ci/rig-a2a-agent &
           - agent: genai-a2a-agent
-            build: |
-              cargo build --profile ci -p a2a-tck
-              cargo build --profile ci --manifest-path examples/genai-agent/Cargo.toml
             port: 9301
-            setup: |
-              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/ci/genai-a2a-agent &
           # triage is the agent the book quotes a grade for, and it refuses to
           # answer without the two it delegates to, so this leg brings up all
           # three. Their ports are compiled in, not configurable.
           - agent: incident-response
-            build: |
-              cargo build --profile ci -p a2a-tck
-              cargo build --profile ci --manifest-path examples/incident-response/Cargo.toml
             port: 9200
-            setup: |
-              ./examples/incident-response/target/ci/incident-response logs &
-              ./examples/incident-response/target/ci/incident-response runbook &
-              for i in $(seq 1 30); do
-                if curl -sf http://127.0.0.1:9201/.well-known/agent-card.json > /dev/null 2>&1 \
-                   && curl -sf http://127.0.0.1:9202/.well-known/agent-card.json > /dev/null 2>&1; then
-                  break
-                fi
-                sleep 1
-              done
-              ./examples/incident-response/target/ci/incident-response triage &
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: stable
@@ -649,24 +687,70 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
       - name: Build ${{ matrix.agent }} and TCK
+        env:
+          AGENT: ${{ matrix.agent }}
         run: |
-          ${{ matrix.build }}
+          case "$AGENT" in
+            rig-a2a-agent)
+              cargo build --profile ci -p rig-a2a-agent -p a2a-tck
+              ;;
+            genai-a2a-agent)
+              cargo build --profile ci -p a2a-tck
+              cargo build --profile ci --manifest-path examples/genai-agent/Cargo.toml
+              ;;
+            incident-response)
+              cargo build --profile ci -p a2a-tck
+              cargo build --profile ci --manifest-path examples/incident-response/Cargo.toml
+              ;;
+            *)
+              echo "::error::Unknown example agent: $AGENT"
+              exit 1
+              ;;
+          esac
 
       # Same readiness pattern as the echo-agent and cross-language legs: poll
       # the discovery endpoint rather than sleeping a fixed span, which flakes
       # under load. Deliberately no model configured — see the note above.
       - name: Start example agent
+        env:
+          AGENT: ${{ matrix.agent }}
+          PORT: ${{ matrix.port }}
         run: |
-          ${{ matrix.setup }}
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:${{ matrix.port }}/.well-known/agent-card.json > /dev/null 2>&1; then
-              echo "${{ matrix.agent }} ready on :${{ matrix.port }}"
+          case "$AGENT" in
+            rig-a2a-agent)
+              A2A_BIND_ADDR=127.0.0.1:9300 ./target/ci/rig-a2a-agent &
+              ;;
+            genai-a2a-agent)
+              A2A_BIND_ADDR=127.0.0.1:9301 ./examples/genai-agent/target/ci/genai-a2a-agent &
+              ;;
+            incident-response)
+              ./examples/incident-response/target/ci/incident-response logs &
+              ./examples/incident-response/target/ci/incident-response runbook &
+              for _ in $(seq 1 30); do
+                if curl -sf http://127.0.0.1:9201/.well-known/agent-card.json > /dev/null 2>&1 \
+                   && curl -sf http://127.0.0.1:9202/.well-known/agent-card.json > /dev/null 2>&1; then
+                  break
+                fi
+                sleep 1
+              done
+              ./examples/incident-response/target/ci/incident-response triage &
+              ;;
+            *)
+              echo "::error::Unknown example agent: $AGENT"
+              exit 1
+              ;;
+          esac
+          for _ in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:${PORT}/.well-known/agent-card.json" > /dev/null 2>&1; then
+              echo "${AGENT} ready on :${PORT}"
               exit 0
             fi
             sleep 1
           done
-          echo "${{ matrix.agent }} failed to start"
+          echo "${AGENT} failed to start"
           exit 1
 
       - name: TCK — JSON-RPC binding
-        run: ./target/ci/a2a-tck --url http://127.0.0.1:${{ matrix.port }} --binding jsonrpc
+        env:
+          PORT: ${{ matrix.port }}
+        run: ./target/ci/a2a-tck --url "http://127.0.0.1:${PORT}" --binding jsonrpc

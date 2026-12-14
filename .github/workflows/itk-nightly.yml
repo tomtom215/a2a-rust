@@ -39,8 +39,9 @@ on:
       - 'itk/src/**'
       - 'itk/protos/**'
 
-# Least privilege at the top; the one job below that uploads to the rolling
-# prerelease is granted write access to releases itself.
+# Least privilege at the top; `nightly` runs read-only and hands off JSON
+# metrics via a workflow artifact to the zero-checkout `publish-metrics` job,
+# which is the only job granted `contents: write` (and only on `main`).
 permissions:
   contents: read
 
@@ -48,7 +49,7 @@ permissions:
 # manual runs share one group that is never cancelled. One global group let a
 # PR touching `itk/` cancel the nightly run that publishes `nightly-metrics`.
 concurrency:
-  group: itk-nightly-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+  group: itk-nightly-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -57,12 +58,14 @@ env:
 jobs:
   nightly:
     name: ITK nightly (current vs every peer)
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      has_metrics: ${{ steps.stage-metrics.outputs.has_metrics }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The shared driver in itk/run_itk.sh sources this checkout; placing it
       # here skips the clone the shim would otherwise perform.
@@ -72,6 +75,7 @@ jobs:
           repository: a2aproject/a2a-itk
           ref: ${{ env.A2A_ITK_REVISION }}
           path: itk/a2a-itk
+          persist-credentials: false
 
       # The agent compiles its own copy of the instruction schema; a silent
       # drift from upstream would grade this SDK against the wrong contract.
@@ -90,6 +94,7 @@ jobs:
         with:
           context: itk/a2a-itk
           tags: itk_service:latest
+          push: false
           load: true
           cache-from: type=gha,scope=itk_service
           cache-to: type=gha,mode=max,scope=itk_service
@@ -174,21 +179,88 @@ jobs:
             itk/logs/
           if-no-files-found: ignore
 
-      # Only from main: a workflow_dispatch on a branch validates the run
-      # (the artifact above carries its results) without moving the rolling
-      # tag onto an unmerged commit.
-      - name: Publish itk_rust.json and acts_rust.json to the rolling nightly-metrics prerelease
-        if: always() && github.ref == 'refs/heads/main' && (hashFiles('itk/itk_rust.json') != '' || hashFiles('itk/acts_rust.json') != '')
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      # Stage only the two rolling-metrics JSON files into a clean directory so
+      # the zero-checkout `publish-metrics` job consumes a deterministic layout.
+      - name: Stage metrics for publish job
+        id: stage-metrics
+        if: "!cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p itk-metrics
+          count=0
+          for f in itk/itk_rust.json itk/acts_rust.json; do
+            if [ -f "$f" ] && [ ! -L "$f" ]; then
+              cp "$f" itk-metrics/
+              count=$((count + 1))
+            fi
+          done
+          if [ "$count" -gt 0 ]; then
+            echo "has_metrics=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_metrics=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload metrics artifact
+        if: "!cancelled() && steps.stage-metrics.outputs.has_metrics == 'true'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: nightly-metrics
-          name: ITK nightly metrics
-          body: >-
-            Rolling, machine-readable results of the nightly a2a-itk run
-            (this repository as the system under test against every peer SDK
-            in the ITK matrix). Replaced on every run; see
-            .github/workflows/itk-nightly.yml.
-          prerelease: true
-          files: |
-            itk/itk_rust.json
-            itk/acts_rust.json
+          name: itk-nightly-metrics
+          path: itk-metrics/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Isolated zero-checkout publish job: untrusted PR/build execution in
+  # `nightly` never holds `contents: write`. Only runs on `main` (never on PRs)
+  # when `nightly` actually staged metrics, and validates each downloaded JSON
+  # file before uploading to the rolling `nightly-metrics` prerelease.
+  publish-metrics:
+    name: Publish nightly metrics
+    needs: [nightly]
+    if: "!cancelled() && (needs.nightly.result == 'success' || needs.nightly.result == 'failure') && needs.nightly.outputs.has_metrics == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # Update the rolling nightly-metrics prerelease assets
+    steps:
+      - name: Download metrics artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: itk-nightly-metrics
+          path: itk-metrics
+
+      - name: Publish itk_rust.json and acts_rust.json to the rolling nightly-metrics prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=()
+          for f in itk-metrics/itk_rust.json itk-metrics/acts_rust.json; do
+            if [ -f "$f" ] && [ ! -L "$f" ]; then
+              python3 -m json.tool "$f" >/dev/null
+              files+=("$f")
+            fi
+          done
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No metrics JSON files produced; skipping prerelease update."
+            exit 0
+          fi
+
+          BODY="Rolling, machine-readable results of the nightly a2a-itk run (this repository as the system under test against every peer SDK in the ITK matrix). Replaced on every run; see .github/workflows/itk-nightly.yml."
+
+          if gh release view nightly-metrics --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release edit nightly-metrics --repo "$GH_REPO" \
+              --title "ITK nightly metrics" \
+              --notes "$BODY" \
+              --prerelease
+            gh release upload nightly-metrics --repo "$GH_REPO" --clobber "${files[@]}"
+          else
+            gh release create nightly-metrics --repo "$GH_REPO" \
+              --target main \
+              --title "ITK nightly metrics" \
+              --notes "$BODY" \
+              --prerelease \
+              "${files[@]}"
+          fi
