@@ -101,11 +101,11 @@ impl OpenAiChatModel {
             .parse()
             .map_err(|e| ModelError::Config(format!("'{base_url}' is not a URL: {e}")))?;
         match endpoint.scheme_str() {
-            Some("http") => {}
+            Some(s) if s.eq_ignore_ascii_case("http") => {}
             #[cfg(feature = "tls-rustls")]
-            Some("https") => {}
+            Some(s) if s.eq_ignore_ascii_case("https") => {}
             #[cfg(not(feature = "tls-rustls"))]
-            Some("https") => {
+            Some(s) if s.eq_ignore_ascii_case("https") => {
                 return Err(ModelError::Config(
                     "this build of OpenAiChatModel speaks HTTP only and cannot reach an \
                      https:// endpoint; enable the `tls-rustls` feature (on by default in \
@@ -368,7 +368,11 @@ impl ToolModel for OpenAiChatModel {
             .and_then(|h| h.strip_suffix(']'))
             .unwrap_or(host);
         let port = self.endpoint.port_u16().unwrap_or_else(|| {
-            if self.endpoint.scheme_str() == Some("https") {
+            if self
+                .endpoint
+                .scheme_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("https"))
+            {
                 443
             } else {
                 80

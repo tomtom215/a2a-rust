@@ -224,7 +224,10 @@ impl DnsEndpoints {
             .trim_end_matches(']')
             .to_owned();
         let port = uri.port_u16().unwrap_or_else(|| {
-            if uri.scheme_str() == Some("https") {
+            if uri
+                .scheme_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("https"))
+            {
                 443
             } else {
                 80

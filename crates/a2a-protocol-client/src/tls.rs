@@ -39,7 +39,7 @@
 pub use rustls::ClientConfig;
 
 use a2a_protocol_net::roots::{config_with_roots, root_cert_store};
-pub use a2a_protocol_net::roots::{default_crypto_provider, ring_provider};
+pub use a2a_protocol_net::roots::{crypto_provider, default_crypto_provider, ring_provider};
 
 pub use crate::https_client::{
     HttpsClient, build_https_client_with_config, build_https_client_with_connect_timeout,
@@ -138,7 +138,7 @@ pub fn tls_config_from_pem(
             return Err(bad("the roots", &"no PEM certificate found"));
         }
     }
-    let builder = ClientConfig::builder_with_provider(ring_provider())
+    let builder = ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| bad("protocol versions", &e))?
         .with_root_certificates(store);

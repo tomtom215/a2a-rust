@@ -15,7 +15,9 @@
 //!   forward proxy, generic over the caller's resolver, so the server keeps
 //!   its pinning resolver (audit D-13, SEC-13) and the client its bounded one;
 //! - [`roots`] (feature `tls-rustls`): Mozilla's roots plus the certificates
-//!   `SSL_CERT_FILE` and `SSL_CERT_DIR` name.
+//!   `SSL_CERT_FILE` and `SSL_CERT_DIR` name;
+//! - [`ssrf`]: canonical IP, host, and URL SSRF classification shared by the
+//!   client, server, and discovery crates.
 //!
 //! What differs between the two crates stays in them: the server's explicit
 //! proxy setting for OTLP and its DNS pins, the client's WebSocket and gRPC
@@ -42,6 +44,7 @@ pub mod connector;
 pub mod proxy;
 #[cfg(feature = "tls-rustls")]
 pub mod roots;
+pub mod ssrf;
 
 #[cfg(test)]
 mod test_tracing;

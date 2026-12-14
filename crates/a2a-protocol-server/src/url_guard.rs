@@ -25,8 +25,9 @@
 //! addresses, not the name, is what stops a rebinding resolver from
 //! answering differently the second time.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+use a2a_protocol_net::ssrf;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 mod lookup;
@@ -87,246 +88,50 @@ pub async fn resolve_public_addrs(
 }
 
 /// Returns `true` if the given IPv4 address is not one a public host can have:
-/// the special-purpose registry (RFC 6890) less its documentation ranges.
-///
-/// Until 2026-10-31 the list was loopback, private, link-local, `0.0.0.0` and
-/// CGNAT, and `198.18.0.1`, `224.0.0.1`, `240.0.0.1` and `0.1.2.3` all passed
-/// (audit SEC-12, B-22, D-13; run, not read). The documentation ranges
-/// (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) are still allowed:
-/// nothing routes to them, so a webhook there never succeeds, and tests across
-/// the ecosystem use them as stand-ins for a public host.
-#[allow(clippy::missing_const_for_fn)] // IpAddr methods aren't const-stable everywhere
-pub(crate) fn is_private_v4(v4: Ipv4Addr) -> bool {
-    let [a, b, c, _] = v4.octets();
-    v4.is_loopback()          // 127.0.0.0/8
-        || v4.is_private()    // 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-        || v4.is_link_local() // 169.254.0.0/16
-        || a == 0             // 0.0.0.0/8, "this network" (RFC 1122)
-        || (a == 100 && (b & 0xC0) == 64) // 100.64.0.0/10 (CGNAT)
-        || (a == 192 && b == 0 && c == 0) // 192.0.0.0/24, IETF protocol assignments
-        || (a == 198 && (b & 0xFE) == 18) // 198.18.0.0/15, benchmarking
-        || a >= 224 // 224.0.0.0/4 multicast; 240.0.0.0/4 reserved and 255.255.255.255
+/// delegates to the canonical classifier in [`a2a_protocol_net::ssrf`].
+#[cfg(test)]
+pub(crate) const fn is_private_v4(v4: Ipv4Addr) -> bool {
+    ssrf::is_non_public_v4(v4)
 }
 
-/// Parses the non-canonical numeric IPv4 encodings that `Ipv4Addr::from_str`
-/// rejects but the C resolver (`inet_aton`, and therefore `getaddrinfo` /
-/// `tokio::net::lookup_host`) accepts: a single 32-bit integer, `0x…` hex and
-/// leading-`0` octal parts, and the packed 1-, 2-, and 3-part short forms.
-///
-/// Returns `None` for anything that is not one of these forms — including every
-/// ordinary DNS hostname, which necessarily contains a non-numeric label — so a
-/// caller can normalize-then-check without misclassifying real hostnames.
-///
-/// This mirrors the address delivery will actually dial, closing the gap where
-/// e.g. `http://2852039166/` or `http://0xA9FEA9FE/` (both == 169.254.169.254,
-/// the cloud metadata endpoint) passed the registration-time host check while
-/// resolving to a link-local address at connect time.
+/// Parses non-canonical `inet_aton` numeric IPv4 spellings: delegates to
+/// [`a2a_protocol_net::ssrf::parse_numeric_ipv4`].
 pub(crate) fn parse_numeric_ipv4(host: &str) -> Option<Ipv4Addr> {
-    // `inet_aton` accepts 1..=4 dot-separated C-integer parts. More than four
-    // is refused before any part is parsed, so a host with thousands of dots
-    // costs one `split` and nothing else.
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() > 4 {
-        return None;
-    }
-    let mut vals: Vec<u64> = Vec::with_capacity(parts.len());
-    for p in &parts {
-        vals.push(parse_c_integer(p)?);
-    }
-    // Pack per `inet_aton`'s part-count rules: every part but the last names
-    // exactly one byte, and the last part absorbs all the low-order bytes the
-    // earlier parts did not name — one for `a.b.c.d`, four for a bare `n`.
-    let (last, head) = vals.split_last()?;
-    let mut octets = [0_u8; 4];
-    for (slot, part) in octets.iter_mut().zip(head) {
-        *slot = u8::try_from(*part).ok()?;
-    }
-    let tail_bytes = 4 - head.len();
-    if *last > (1_u64 << (8 * tail_bytes)) - 1 {
-        return None;
-    }
-    let last = u32::try_from(*last).ok()?;
-    octets[head.len()..].copy_from_slice(&last.to_be_bytes()[head.len()..]);
-    Some(Ipv4Addr::from(octets))
+    ssrf::parse_numeric_ipv4(host)
 }
 
-/// Parses one C-style integer: `0x`/`0X` hex, a leading `0` octal, otherwise
-/// decimal. Overflow of `u64` (an over-long literal) yields `None`, so the
-/// caller rejects the host rather than wrapping to an attacker-chosen value.
-pub(crate) fn parse_c_integer(s: &str) -> Option<u64> {
-    if s.is_empty() {
-        return None;
-    }
-    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        if hex.is_empty() {
-            return None;
-        }
-        u64::from_str_radix(hex, 16).ok()
-    } else if s.len() > 1 && s.starts_with('0') {
-        u64::from_str_radix(&s[1..], 8).ok()
-    } else {
-        s.parse::<u64>().ok()
-    }
+/// Recovers an embedded IPv4 address from IPv6 transition encodings: delegates
+/// to [`a2a_protocol_net::ssrf::embedded_ipv4`].
+#[cfg(test)]
+pub(crate) const fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<Ipv4Addr> {
+    ssrf::embedded_ipv4(v6)
 }
 
-/// Recovers an embedded IPv4 address from the IPv6 forms that actually route to
-/// IPv4: IPv4-mapped (`::ffff:a.b.c.d`, what dual-stack sockets dial), the NAT64
-/// well-known prefix (`64:ff9b::a.b.c.d`, RFC 6052), 6to4 (`2002:aabb:ccdd::`,
-/// RFC 3056) and the deprecated IPv4-compatible form (`::a.b.c.d`, RFC 4291 —
-/// excluding `::` and `::1`, which are handled as unspecified/loopback by the
-/// caller).
-///
-/// Without this, an attacker could smuggle a loopback/private/metadata IPv4
-/// target past the SSRF filter by wrapping it in one of these IPv6 encodings.
-pub(crate) fn embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return Some(v4);
-    }
-    let v4_from = |g: u16, h: u16| {
-        let [a, b] = g.to_be_bytes();
-        let [c, d] = h.to_be_bytes();
-        Ipv4Addr::new(a, b, c, d)
-    };
-    match v6.segments() {
-        // IPv4-compatible ::a.b.c.d (deprecated), excluding :: and ::1.
-        [0, 0, 0, 0, 0, 0, g, h] if !(g == 0 && (h == 0 || h == 1)) => Some(v4_from(g, h)),
-        // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052), or 6to4 2002::/16
-        // (RFC 3056), whose IPv4 address is the 32 bits after the prefix.
-        [0x0064, 0xff9b, 0, 0, 0, 0, g, h] | [0x2002, g, h, ..] => Some(v4_from(g, h)),
-        _ => None,
-    }
-}
-
-/// Returns `true` if the given IP address is private, loopback, or link-local.
-#[allow(clippy::missing_const_for_fn)] // IpAddr methods aren't const-stable everywhere
-pub(crate) fn is_private_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_private_v4(v4),
-        IpAddr::V6(v6) => {
-            // Normalize any IPv4 smuggled inside IPv6 back to v4 and re-check, so
-            // `::ffff:127.0.0.1`, `::ffff:169.254.169.254`, `64:ff9b::a.b.c.d`,
-            // etc. cannot bypass the v4 private-range checks above.
-            if let Some(v4) = embedded_ipv4(v6) {
-                return is_private_v4(v4);
-            }
-            let s = v6.segments();
-            v6.is_loopback()          // ::1
-                || v6.is_unspecified() // ::
-                // fc00::/7 (unique local)
-                || (s[0] & 0xfe00) == 0xfc00
-                // fe80::/10 (link-local)
-                || (s[0] & 0xffc0) == 0xfe80
-                // fec0::/10 (site-local, deprecated by RFC 3879 but routed on
-                // some internal networks)
-                || (s[0] & 0xffc0) == 0xfec0
-                // ff00::/8 (multicast)
-                || (s[0] & 0xff00) == 0xff00
-                // 64:ff9b:1::/48 (local-use NAT64, RFC 8215): an operator's
-                // own translation prefix, not the well-known one
-                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001)
-                // 2001::/32 (Teredo, RFC 4380): the IPv4 address inside is
-                // obfuscated, so it cannot be classified
-                || (s[0] == 0x2001 && s[1] == 0)
-                // 100::/64 (discard-only, RFC 6666)
-                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
-        }
-    }
+/// Returns `true` if the given IP address is private, loopback, link-local, or
+/// otherwise non-public: delegates to [`a2a_protocol_net::ssrf::is_non_public_ip`].
+pub(crate) const fn is_private_ip(ip: IpAddr) -> bool {
+    ssrf::is_non_public_ip(ip)
 }
 
 /// [`check_public_url`], with `what` naming the URL in the error.
 pub(crate) fn check(url: &str, what: &str) -> A2aResult<()> {
-    // Parse the URL to extract the host.
-    let uri: hyper::Uri = url
-        .parse()
-        .map_err(|e| A2aError::invalid_params(format!("invalid {what}: {e}")))?;
-
-    // Require http or https scheme.
-    match uri.scheme_str() {
-        Some("http" | "https") => {}
-        Some(other) => {
-            return Err(A2aError::invalid_params(format!(
-                "{what} has unsupported scheme: {other} (expected http or https)"
-            )));
-        }
-        None => {
-            return Err(A2aError::invalid_params(format!(
-                "{what} missing scheme (expected http:// or https://)"
-            )));
-        }
-    }
-
-    let host = uri
-        .host()
-        .ok_or_else(|| A2aError::invalid_params(format!("{what} missing host")))?;
-
-    // Strip brackets from IPv6 addresses (hyper::Uri returns "[::1]" as host).
-    let host_bare = host.trim_start_matches('[').trim_end_matches(']');
-    // One trailing dot is the root label: to the resolver, and to the `url`
-    // crate, `169.254.169.254.` is `169.254.169.254` and `localhost.` is
-    // `localhost`. Every test below used to see the dot and match nothing
-    // (audit N-SEC-1; run: both were accepted).
-    let host_bare = host_bare.strip_suffix('.').unwrap_or(host_bare);
-
-    // Try to parse the host as an IP address directly.
-    if let Ok(ip) = host_bare.parse::<IpAddr>() {
-        if is_private_ip(ip) {
-            return Err(A2aError::invalid_params(format!(
-                "{what} targets private/loopback address: {host}"
-            )));
-        }
-    } else if let Some(v4) = parse_numeric_ipv4(host_bare) {
-        // The canonical parse above only accepts dotted-quad / IPv6. A C-style
-        // numeric host (decimal/hex/octal, and the packed short forms) is not a
-        // valid DNS name but resolves to an IPv4 address at connect time, so
-        // apply the same private-range check to the address it denotes. Without
-        // this, delivery is the only thing that stops `http://2852039166/` from
-        // being stored as a webhook for 169.254.169.254.
-        if is_private_v4(v4) {
-            return Err(A2aError::invalid_params(format!(
-                "{what} targets private/loopback address: {host} ({v4})"
-            )));
-        }
-    } else {
-        check_name(host_bare, host, what)?;
-    }
-
-    Ok(())
+    check_parsed(url, what).map(|_| ())
 }
 
-/// The rules for a host that is a name, not an address in any form
-/// [`check`] recognises. They must not run on an address: `134744072` is
-/// 8.8.8.8 and has no dot, which this would refuse as a single-label name.
-#[allow(clippy::case_sensitive_file_extension_comparisons)] // the name is lowercased first
-fn check_name(host_bare: &str, host: &str, what: &str) -> A2aResult<()> {
-    let host_lower = host_bare.to_ascii_lowercase();
-    if host_lower == "localhost"
-        || host_lower.ends_with(".localhost") // RFC 6761
-        || host_lower.ends_with(".local")
-        || host_lower.ends_with(".internal")
-        || host_lower.ends_with(".home.arpa")
-    // RFC 8375
-    {
-        return Err(A2aError::invalid_params(format!(
-            "{what} targets local/internal hostname: {host}"
-        )));
-    }
-    // A name with an empty label (`a..b`) is no name, and an address spelled
-    // in a form nothing above recognised (`999999999999`) is not one either.
-    if host_bare.split('.').any(str::is_empty) {
-        return Err(A2aError::invalid_params(format!(
-            "{what} host has an empty label: {host}"
-        )));
-    }
-    // A name with no dot is resolved through the search domains of whatever
-    // runs the lookup: `metadata` is the cloud metadata service on GCP,
-    // `kubernetes` and a bare service name are the cluster's. No public host
-    // is addressed that way.
-    if !host_bare.contains('.') {
-        return Err(A2aError::invalid_params(format!(
-            "{what} targets a single-label hostname, which names an internal host: {host}"
-        )));
-    }
-    Ok(())
+fn check_parsed(url: &str, what: &str) -> A2aResult<ssrf::ParsedHttpUrl> {
+    ssrf::check_public_url(url).map_err(|err| {
+        A2aError::invalid_params(match err {
+            ssrf::UrlRejection::InvalidUri(e) => format!("invalid {what}: {e}"),
+            ssrf::UrlRejection::MissingScheme => {
+                format!("{what} missing scheme (expected http:// or https://)")
+            }
+            ssrf::UrlRejection::UnsupportedScheme(other) => {
+                format!("{what} has unsupported scheme: {other} (expected http or https)")
+            }
+            ssrf::UrlRejection::MissingHost => format!("{what} missing host"),
+            other => format!("{what} {other}"),
+        })
+    })
 }
 
 /// Validates a webhook URL with DNS resolution to prevent SSRF DNS rebinding.
@@ -358,14 +163,7 @@ fn check_name(host_bare: &str, host: &str, what: &str) -> A2aResult<()> {
 /// `SocketAddr` carrying 80 would deliver an https webhook to the cleartext
 /// port.
 pub(crate) fn webhook_port(uri: &hyper::Uri) -> u16 {
-    if let Some(explicit) = uri.port_u16() {
-        return explicit;
-    }
-    if uri.scheme_str() == Some("https") {
-        443
-    } else {
-        80
-    }
+    ssrf::default_http_port(uri)
 }
 
 /// The bounded system lookup [`resolve`] uses, for a caller that passes it to
@@ -400,28 +198,24 @@ where
     Fut: std::future::Future<Output = std::io::Result<Vec<SocketAddr>>>,
 {
     // Run synchronous checks first.
-    check(url, what)?;
+    let parsed = check_parsed(url, what)?;
 
-    // Parse URL to extract host and port for DNS resolution.
-    let uri: hyper::Uri = url
-        .parse()
-        .map_err(|e| A2aError::invalid_params(format!("invalid {what}: {e}")))?;
-
-    let host = uri
-        .host()
-        .ok_or_else(|| A2aError::invalid_params(format!("{what} missing host")))?;
-
-    // Strip brackets from IPv6 addresses.
-    let host_bare = host.trim_start_matches('[').trim_end_matches(']');
-
-    // If the host is already a literal IP, validate_webhook_url already checked it.
+    // If the host is already a literal IP, check_parsed already validated it.
     // No DNS will happen at connect time, so no pinning is needed.
-    if host_bare.parse::<IpAddr>().is_ok() {
+    if parsed.is_literal_ip() {
         return Ok(None);
     }
 
+    // For a public `inet_aton` numeric IPv4 spelling, return the decoded
+    // SocketAddr directly so the caller pins the raw host spelling without
+    // re-entering the OS resolver.
+    if let Some(addr) = parsed.numeric_ipv4_socket_addr() {
+        return Ok(Some(vec![addr]));
+    }
+
     // Resolve the hostname and check all resulting IPs.
-    let port = webhook_port(&uri);
+    let host_bare = parsed.canonical_host;
+    let port = parsed.port;
 
     let addr = format!("{host_bare}:{port}");
     let resolved = tokio::time::timeout(dns_timeout, resolve(addr))

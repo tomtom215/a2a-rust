@@ -137,9 +137,11 @@ pub fn matcher_from_env() -> Matcher {
 /// `http://` proxy, the only kind spoken here.
 #[must_use]
 pub fn intercept(rules: &Matcher, dst: &http::Uri) -> Option<Intercept> {
-    rules
-        .intercept(dst)
-        .filter(|i| i.uri().scheme_str() == Some("http"))
+    rules.intercept(dst).filter(|i| {
+        i.uri()
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
+    })
 }
 
 /// The scheme of the proxy that applies to `dst` when it is of a kind not
@@ -148,7 +150,10 @@ pub fn intercept(rules: &Matcher, dst: &http::Uri) -> Option<Intercept> {
 #[must_use]
 pub fn unsupported(rules: &Matcher, dst: &http::Uri) -> Option<String> {
     let found = rules.intercept(dst)?;
-    (found.uri().scheme_str() != Some("http"))
+    found
+        .uri()
+        .scheme_str()
+        .is_none_or(|s| !s.eq_ignore_ascii_case("http"))
         .then(|| found.uri().scheme_str().unwrap_or("").to_owned())
 }
 

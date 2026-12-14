@@ -127,6 +127,24 @@ impl Service<http::Uri> for PlainConnector {
     }
 
     fn call(&mut self, dst: http::Uri) -> Self::Future {
+        if !dst
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
+        {
+            let scheme = dst.scheme_str().unwrap_or("<missing>");
+            let msg = if scheme.eq_ignore_ascii_case("https") {
+                "this build speaks HTTP only and cannot reach an https:// destination; \
+                 enable the `tls-rustls` feature"
+                    .to_owned()
+            } else {
+                format!("unsupported URI scheme `{scheme}` for plaintext HTTP connector")
+            };
+            return Box::pin(std::future::ready(Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                msg,
+            )
+            .into())));
+        }
         let mut tcp = self.tcp.clone();
         let (target, forwarded) = if let Some(proxy) = intercept(&self.rules, &dst) {
             (proxy.uri().clone(), true)

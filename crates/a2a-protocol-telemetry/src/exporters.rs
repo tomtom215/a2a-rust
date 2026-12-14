@@ -150,7 +150,7 @@ impl Target {
                 .map_err(|e| TelemetryError::Tls(format!("extra CA certificate refused: {e}")))?;
         }
         let builder =
-            rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+            rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::crypto_provider())
                 .with_safe_default_protocol_versions()
                 .map_err(|e| TelemetryError::Tls(e.to_string()))?
                 .with_root_certificates(roots);
@@ -234,13 +234,7 @@ impl Target {
             .ok()
             .and_then(|uri| proxy::intercept(&self.proxy, &uri))
             .map(|via| proxy::tunnel(&via, tcp.clone()));
-        let https = endpoint.starts_with("https://");
-        let plain = format!(
-            "http://{}",
-            endpoint
-                .trim_start_matches("https://")
-                .trim_start_matches("http://")
-        );
+        let (https, plain) = split_grpc_scheme(endpoint);
         let channel = tonic::transport::Endpoint::from_shared(plain)
             .map_err(|e| TelemetryError::config("OTLP endpoint", endpoint, e.to_string()))?
             .timeout(self.timeout);
@@ -323,7 +317,7 @@ macro_rules! build_exporter {
                 let mut builder = <$exporter>::builder()
                     .with_tonic()
                     .with_timeout(target.timeout);
-                builder = if endpoint.starts_with("https://") || target.proxied(&endpoint) {
+                builder = if is_https_endpoint(&endpoint) || target.proxied(&endpoint) {
                     builder.with_channel(target.grpc_channel(&endpoint)?)
                 } else {
                     builder.with_endpoint(endpoint)
@@ -397,6 +391,24 @@ pub fn logs(
     runtime: &ExportRuntime,
 ) -> Result<opentelemetry_otlp::LogExporter, TelemetryError> {
     build_exporter!(opentelemetry_otlp::LogExporter, target, runtime)
+}
+
+fn is_https_endpoint(endpoint: &str) -> bool {
+    endpoint
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
+}
+
+fn split_grpc_scheme(endpoint: &str) -> (bool, String) {
+    if let Some((scheme, rest)) = endpoint.split_once("://") {
+        if scheme.eq_ignore_ascii_case("https") {
+            return (true, format!("http://{rest}"));
+        }
+        if scheme.eq_ignore_ascii_case("http") {
+            return (false, format!("http://{rest}"));
+        }
+    }
+    (false, format!("http://{endpoint}"))
 }
 
 #[cfg(test)]

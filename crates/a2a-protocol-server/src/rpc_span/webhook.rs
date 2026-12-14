@@ -162,7 +162,9 @@ fn target(url: &str) -> (String, u16) {
         .unwrap_or_default();
     let port = uri.as_ref().map_or(0, |u| {
         u.port_u16().unwrap_or_else(|| {
-            if u.scheme_str() == Some("https") {
+            if u.scheme_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("https"))
+            {
                 443
             } else {
                 80
@@ -472,5 +474,24 @@ mod bounded_host_tests {
         );
         let long = "x".repeat(MAX_METRIC_HOST_LEN + 1);
         assert_eq!(bounded_endpoint(&long, 443), ("_OTHER".to_owned(), None));
+    }
+}
+
+#[cfg(all(test, feature = "tracing"))]
+mod scheme_case_tests {
+    #[test]
+    fn uppercase_https_webhook_defaults_port_to_443() {
+        assert_eq!(
+            super::target("HTTPS://hooks.example.com/notify"),
+            ("hooks.example.com".to_owned(), 443)
+        );
+        assert_eq!(
+            super::target("HtTpS://hooks.example.com/notify"),
+            ("hooks.example.com".to_owned(), 443)
+        );
+        assert_eq!(
+            super::target("HTTP://hooks.example.com/notify"),
+            ("hooks.example.com".to_owned(), 80)
+        );
     }
 }

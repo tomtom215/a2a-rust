@@ -882,6 +882,9 @@ enum KeySource {
 
 struct RemoteJwks {
     url: String,
+    /// When discovered via OIDC, the originating issuer URL used to enforce
+    /// issuer-origin-aware SSRF and DNS pinning policy on every JWKS refresh.
+    oidc_issuer: Option<String>,
     ttl: Duration,
     /// The least time between a fetch and a refetch a key-id miss asks for.
     refetch_interval: Duration,
@@ -1002,23 +1005,7 @@ impl JwtAuthInterceptor {
     /// (audit SEC-06, NEW-b-5).
     #[must_use]
     pub fn from_jwks_url(validator: JwtValidator, jwks_url: impl Into<String>) -> Self {
-        let url = jwks_url.into();
-        report_misconfiguration(&validator, Some(&url));
-        Self {
-            validator,
-            keys: KeySource::Remote(Box::new(RemoteJwks {
-                url,
-                ttl: DEFAULT_JWKS_TTL,
-                refetch_interval: DEFAULT_JWKS_REFETCH_INTERVAL,
-                cache: RwLock::new(None),
-                refresh_state: std::sync::Mutex::new(RefreshState::default()),
-                refresh_lock: tokio::sync::Mutex::new(()),
-                last_failure: std::sync::Mutex::new(None),
-                waiting: std::sync::atomic::AtomicUsize::new(0),
-                fetch_budget: DEFAULT_JWKS_FETCH_BUDGET,
-                client: build_jwks_client(),
-            })),
-        }
+        Self::from_remote(validator, jwks_url.into(), None, build_jwks_client())
     }
 
     /// Like [`from_jwks_url`](Self::from_jwks_url), but with a caller-supplied
@@ -1037,12 +1024,21 @@ impl JwtAuthInterceptor {
         tls_config: rustls::ClientConfig,
     ) -> Self {
         let client = crate::net::client::HttpsClient::new(&tls_config);
-        let url = jwks_url.into();
-        report_misconfiguration(&validator, Some(&url));
+        Self::from_remote(validator, jwks_url.into(), None, client)
+    }
+
+    fn from_remote(
+        validator: JwtValidator,
+        url: String,
+        oidc_issuer: Option<String>,
+        client: JwksHttpClient,
+    ) -> Self {
+        report_misconfiguration(&validator, Some((&url, oidc_issuer.as_deref())));
         Self {
             validator,
             keys: KeySource::Remote(Box::new(RemoteJwks {
                 url,
+                oidc_issuer,
                 ttl: DEFAULT_JWKS_TTL,
                 refetch_interval: DEFAULT_JWKS_REFETCH_INTERVAL,
                 cache: RwLock::new(None),
@@ -1072,9 +1068,15 @@ impl JwtAuthInterceptor {
     /// Returns an [`A2aError`] when discovery fails, the document names
     /// another issuer or has no `jwks_uri`, or a URL is plaintext.
     pub async fn from_oidc_issuer(issuer: &str, validator: JwtValidator) -> A2aResult<Self> {
-        let (discovered, jwks_url) = discover(&build_jwks_client(), issuer).await?;
+        let client = build_jwks_client();
+        let (discovered, jwks_url) = discover(&client, issuer).await?;
         let validator = bind_discovered(issuer, validator, discovered, &jwks_url)?;
-        Ok(Self::from_jwks_url(validator, jwks_url))
+        Ok(Self::from_remote(
+            validator,
+            jwks_url,
+            Some(issuer.to_owned()),
+            client,
+        ))
     }
 
     /// Like [`from_oidc_issuer`](Self::from_oidc_issuer), verifying the
@@ -1095,8 +1097,11 @@ impl JwtAuthInterceptor {
         let client = crate::net::client::HttpsClient::new(&tls_config);
         let (discovered, jwks_url) = discover(&client, issuer).await?;
         let validator = bind_discovered(issuer, validator, discovered, &jwks_url)?;
-        Ok(Self::from_jwks_url_with_tls_config(
-            validator, jwks_url, tls_config,
+        Ok(Self::from_remote(
+            validator,
+            jwks_url,
+            Some(issuer.to_owned()),
+            client,
         ))
     }
 
@@ -1472,12 +1477,28 @@ impl RemoteJwks {
     }
 
     async fn fetch(&self) -> A2aResult<Jwks> {
-        if !trustworthy_url(&self.url) {
-            return Err(A2aError::internal(
-                "JWKS URL is plaintext; keys must be fetched over https (http only to a loopback host)",
-            ));
-        }
-        let body = http_get_json(&self.client, &self.url, "JWKS", self.fetch_budget).await?;
+        let (parsed, allow_loopback, allow_lan) = if let Some(ref issuer) = self.oidc_issuer {
+            let parsed = a2a_protocol_net::ssrf::check_oidc_discovered_url(&self.url, issuer)
+                .map_err(|err| format_jwks_rejection("JWKS URL", &self.url, &err))?;
+            let (allow_loopback, allow_lan) =
+                a2a_protocol_net::ssrf::oidc_discovered_dns_policy(&parsed, issuer);
+            (parsed, allow_loopback, allow_lan)
+        } else {
+            let parsed = a2a_protocol_net::ssrf::check_jwks_url(&self.url, false)
+                .map_err(|err| format_jwks_rejection("JWKS URL", &self.url, &err))?;
+            let allow_loopback = parsed.is_direct_loopback(false);
+            (parsed, allow_loopback, false)
+        };
+        let body = http_get_json_pinned(
+            &self.client,
+            &self.url,
+            &parsed,
+            allow_loopback,
+            allow_lan,
+            "JWKS",
+            self.fetch_budget,
+        )
+        .await?;
         let jwks = Jwks::from_json(&body)?;
         if jwks.is_empty() {
             return Err(A2aError::internal("JWKS endpoint returned no usable keys"));
@@ -1490,12 +1511,6 @@ impl RemoteJwks {
 
 use http_body_util::Full;
 use hyper::body::Bytes;
-#[cfg(not(feature = "tls-rustls"))]
-use hyper_util::client::legacy::Client;
-#[cfg(not(feature = "tls-rustls"))]
-use hyper_util::client::legacy::connect::HttpConnector;
-#[cfg(not(feature = "tls-rustls"))]
-use hyper_util::rt::TokioExecutor;
 
 /// Total budget for one JWKS or OIDC-discovery fetch — headers **and** body.
 ///
@@ -1516,9 +1531,6 @@ use hyper_util::rt::TokioExecutor;
 /// an availability one.
 const JWKS_FETCH_BUDGET: Duration = Duration::from_secs(30);
 
-#[cfg(not(feature = "tls-rustls"))]
-type JwksHttpClient = Client<HttpConnector, Full<Bytes>>;
-#[cfg(feature = "tls-rustls")]
 type JwksHttpClient = crate::net::client::HttpsClient;
 
 /// One function with the feature split *inside* it, not two `#[cfg]` twins.
@@ -1529,11 +1541,7 @@ type JwksHttpClient = crate::net::client::HttpsClient;
 fn build_jwks_client() -> JwksHttpClient {
     #[cfg(not(feature = "tls-rustls"))]
     {
-        let mut connector = HttpConnector::new();
-        crate::tcp::tune(&mut connector);
-        Client::builder(TokioExecutor::new())
-            .pool_idle_timeout(crate::tcp::POOL_IDLE_TIMEOUT)
-            .build(connector)
+        crate::net::client::HttpsClient::plain()
     }
     #[cfg(feature = "tls-rustls")]
     {
@@ -1543,9 +1551,65 @@ fn build_jwks_client() -> JwksHttpClient {
     }
 }
 
-async fn http_get_json(
+async fn resolve_and_check_jwks_dns<F, Fut>(
+    parsed: &a2a_protocol_net::ssrf::ParsedHttpUrl,
+    allow_loopback: bool,
+    allow_lan: bool,
+    what: &str,
+    deadline: tokio::time::Instant,
+    lookup: F,
+) -> A2aResult<Vec<std::net::SocketAddr>>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = std::io::Result<Vec<std::net::SocketAddr>>>,
+{
+    if let Some(addr) = parsed.numeric_ipv4_socket_addr() {
+        if let Err(reason) =
+            a2a_protocol_net::ssrf::check_resolved_ip(addr.ip(), allow_loopback, allow_lan)
+        {
+            return Err(A2aError::internal(format!(
+                "{what} host {} decoded to disallowed address {}: {reason}",
+                parsed.raw_host,
+                addr.ip()
+            )));
+        }
+        return Ok(vec![addr]);
+    }
+    let host = &parsed.canonical_host;
+    let addr = format!("{host}:{}", parsed.port);
+    let resolved = tokio::time::timeout_at(deadline, lookup(addr))
+        .await
+        .map_err(|_| A2aError::internal(format!("{what} DNS resolution timed out for {host}")))?
+        .map_err(|e| A2aError::internal(format!("{what} DNS resolution failed for {host}: {e}")))?;
+
+    let mut checked = Vec::new();
+    for socket_addr in resolved {
+        if let Err(reason) =
+            a2a_protocol_net::ssrf::check_resolved_ip(socket_addr.ip(), allow_loopback, allow_lan)
+        {
+            return Err(A2aError::internal(format!(
+                "{what} hostname {host} resolved to disallowed address {}: {reason}",
+                socket_addr.ip()
+            )));
+        }
+        if !checked.contains(&socket_addr) {
+            checked.push(socket_addr);
+        }
+    }
+    if checked.is_empty() {
+        return Err(A2aError::internal(format!(
+            "{what} hostname {host} did not resolve to any addresses"
+        )));
+    }
+    Ok(checked)
+}
+
+async fn http_get_json_pinned(
     client: &JwksHttpClient,
     url: &str,
+    parsed: &a2a_protocol_net::ssrf::ParsedHttpUrl,
+    allow_loopback: bool,
+    allow_lan: bool,
     what: &str,
     budget: Duration,
 ) -> A2aResult<Vec<u8>> {
@@ -1558,9 +1622,27 @@ async fn http_get_json(
         .body(Full::new(Bytes::new()))
         .map_err(|e| A2aError::internal(format!("{what} request build failed: {e}")))?;
 
-    // One deadline for the whole fetch — headers *and* body. See
+    // One deadline for the whole fetch — DNS, headers, *and* body. See
     // JWKS_FETCH_BUDGET for why that is not two.
     let deadline = crate::deadline::tokio_from_now(budget);
+
+    // Pin DNS resolution before dialling so a rebinding resolver cannot flip a
+    // public hostname to loopback/private/IMDS between validation and connect.
+    // Skipped for literal IPs and proxied requests (where the proxy resolves).
+    let _pin = if !parsed.is_literal_ip() && !client.proxied(req.uri()) {
+        let addrs = resolve_and_check_jwks_dns(
+            parsed,
+            allow_loopback,
+            allow_lan,
+            what,
+            deadline,
+            crate::url_guard::system_lookup,
+        )
+        .await?;
+        Some(client.pin(parsed.pin_host(), addrs))
+    } else {
+        None
+    };
 
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await
@@ -1608,21 +1690,49 @@ async fn http_get_json(
 /// trailing `/` on either is ignored, as this SDK always has for the
 /// argument).
 async fn discover(client: &JwksHttpClient, issuer: &str) -> A2aResult<(String, String)> {
+    use a2a_protocol_net::ssrf::{self, HostKind};
+
     #[derive(serde::Deserialize)]
     struct Discovery {
         issuer: Option<String>,
         jwks_uri: Option<String>,
     }
-    if !trustworthy_url(issuer) {
+    let parsed_issuer = ssrf::parse_http_url(issuer)
+        .map_err(|err| format_jwks_rejection("OIDC issuer", issuer, &err))?;
+    if !parsed_issuer.is_https && !parsed_issuer.is_direct_loopback(false) {
         return Err(A2aError::internal(format!(
             "OIDC issuer {issuer} is plaintext; discovery must use https (http only to a loopback host)"
         )));
     }
+    match &parsed_issuer.host_kind {
+        HostKind::Ip(ip) if ssrf::is_special_non_lan_ip(*ip) => {
+            return Err(A2aError::internal(format!(
+                "OIDC issuer {issuer} targets disallowed address {ip}"
+            )));
+        }
+        HostKind::NumericIpv4(v4) if ssrf::is_non_public_v4(*v4) => {
+            return Err(A2aError::internal(format!(
+                "OIDC issuer {issuer} targets obfuscated non-public address {v4}"
+            )));
+        }
+        _ => {}
+    }
+
     let url = format!(
         "{}/.well-known/openid-configuration",
         issuer.trim_end_matches('/')
     );
-    let body = http_get_json(client, &url, "OIDC discovery", JWKS_FETCH_BUDGET).await?;
+    let (allow_loopback, allow_lan) = ssrf::oidc_issuer_dns_policy(&parsed_issuer);
+    let body = http_get_json_pinned(
+        client,
+        &url,
+        &parsed_issuer,
+        allow_loopback,
+        allow_lan,
+        "OIDC discovery",
+        JWKS_FETCH_BUDGET,
+    )
+    .await?;
     let doc: Discovery = serde_json::from_slice(&body)
         .map_err(|e| A2aError::internal(format!("OIDC discovery returned invalid JSON: {e}")))?;
     let named = doc
@@ -1640,19 +1750,27 @@ async fn discover(client: &JwksHttpClient, issuer: &str) -> A2aResult<(String, S
 }
 
 /// The validator a discovery result gives: the `jwks_uri` checked to be
-/// fetchable safely, and a validator that names no issuer bound to the
-/// document's, the value its tokens carry (audit SEC-06).
+/// fetchable safely (issuer-origin-aware SSRF policy), and a validator that
+/// names no issuer bound to the document's, the value its tokens carry
+/// (audit SEC-06).
 fn bind_discovered(
     issuer: &str,
     validator: JwtValidator,
     discovered: String,
     jwks_url: &str,
 ) -> A2aResult<JwtValidator> {
-    if !trustworthy_url(jwks_url) {
-        return Err(A2aError::internal(format!(
-            "OIDC discovery for {issuer} names a plaintext jwks_uri ({jwks_url}); \
-             keys must be fetched over https (http only to a loopback host)"
-        )));
+    if let Err(err) = a2a_protocol_net::ssrf::check_oidc_discovered_url(jwks_url, issuer) {
+        return Err(match err {
+            a2a_protocol_net::ssrf::UrlRejection::PlaintextNonLoopback => {
+                A2aError::internal(format!(
+                    "OIDC discovery for {issuer} names a plaintext jwks_uri ({jwks_url}); \
+                     keys must be fetched over https (http only to a loopback host)"
+                ))
+            }
+            other => A2aError::internal(format!(
+                "OIDC discovery for {issuer} names a disallowed jwks_uri ({jwks_url}): {other}"
+            )),
+        });
     }
     Ok(if validator.issuers.is_empty() && !validator.any_issuer {
         validator.with_issuer(discovered)
@@ -1661,29 +1779,24 @@ fn bind_discovered(
     })
 }
 
-/// Whether keys may be fetched from `url`: `https://`, or `http://` to a
-/// loopback host (an identity provider in the same pod or test): the name
-/// `localhost` or a loopback address.
-///
-/// A name under `.localhost` is not one: glibc and musl send it to DNS unless
-/// nss-myhostname or systemd-resolved answers it, so an on-path answer could
-/// point a plaintext key fetch at another host (NEW-b-5). The client's
-/// `fetch_jwks` refuses it too.
-fn trustworthy_url(url: &str) -> bool {
-    let Ok(uri) = url.parse::<hyper::Uri>() else {
-        return false;
-    };
-    match uri.scheme_str() {
-        Some("https") => true,
-        Some("http") => uri.host().is_some_and(|host| {
-            let host = host.trim_start_matches('[').trim_end_matches(']');
-            host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.to_canonical().is_loopback())
-        }),
-        _ => false,
+fn format_jwks_rejection(
+    what: &str,
+    url: &str,
+    err: &a2a_protocol_net::ssrf::UrlRejection,
+) -> A2aError {
+    match err {
+        a2a_protocol_net::ssrf::UrlRejection::PlaintextNonLoopback => A2aError::internal(format!(
+            "{what} is plaintext; keys must be fetched over https (http only to a loopback host)"
+        )),
+        other => A2aError::internal(format!("{what} ({url}) rejected: {other}")),
     }
+}
+
+/// Whether keys may be fetched from `url`, delegating to the canonical SSRF
+/// guard in [`a2a_protocol_net::ssrf::check_jwks_url`].
+#[cfg(test)]
+fn trustworthy_url(url: &str) -> bool {
+    a2a_protocol_net::ssrf::check_jwks_url(url, false).is_ok()
 }
 
 /// Whether a forced refetch `elapsed` after the last fetch began comes too
@@ -1695,15 +1808,23 @@ fn too_soon(elapsed: Duration, interval: Duration) -> bool {
 /// Logs, once per interceptor built, a validator that refuses every token
 /// and a key URL every fetch of will be refused: the failure is otherwise a
 /// `401` for every caller with no reason given to any of them.
-fn report_misconfiguration(validator: &JwtValidator, jwks_url: Option<&str>) {
+fn report_misconfiguration(validator: &JwtValidator, jwks_target: Option<(&str, Option<&str>)>) {
     if let Some(_why) = validator.refuses_everything() {
         trace_error!(reason = _why, "JWT authentication refuses every token");
     }
-    if let Some(_url) = jwks_url.filter(|u| !trustworthy_url(u)) {
-        trace_error!(
-            jwks_url = _url,
-            "JWKS URL is plaintext and not loopback: every key fetch is refused"
+    if let Some((url, oidc_issuer)) = jwks_target {
+        let check = oidc_issuer.map_or_else(
+            || a2a_protocol_net::ssrf::check_jwks_url(url, false),
+            |issuer| a2a_protocol_net::ssrf::check_oidc_discovered_url(url, issuer),
         );
+        if let Err(err) = check {
+            let _ = (url, &err);
+            trace_error!(
+                jwks_url = url,
+                reason = %err,
+                "JWKS URL violates outbound fetch policy: every key fetch is refused"
+            );
+        }
     }
 }
 
@@ -2078,6 +2199,152 @@ mod tests {
         ] {
             assert!(!trustworthy_url(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn jwks_and_oidc_reject_ssrf_ranges_imds_obfuscations_and_accept_uppercase_schemes() {
+        for ok in [
+            "HTTPS://idp.example.com/jwks",
+            "HtTpS://idp.example.com/jwks",
+            "HTTP://localhost:8080/jwks",
+            "HTTP://127.0.0.1:8080/jwks",
+        ] {
+            assert!(trustworthy_url(ok), "{ok} must be accepted");
+        }
+        for bad in [
+            "https://[64:ff9b::169.254.169.254]/jwks",
+            "https://[64:ff9b:1::10.0.0.1]/jwks",
+            "https://[2002:a9fe:a9fe::1]/jwks",
+            "https://[2001::1]/jwks",
+            "https://[fec0::1]/jwks",
+            "https://[100::1]/jwks",
+            "https://240.0.0.1/jwks",
+            "https://198.18.0.1/jwks",
+            "https://192.0.0.1/jwks",
+            "https://169.254.169.254/jwks",
+            "https://100.100.100.200/jwks",
+            "https://[fd00:ec2::254]/jwks",
+            "https://0x7f000001/jwks",
+            "https://2130706433/jwks",
+            "https://0177.0.0.1/jwks",
+            "https://169.254.43518/jwks",
+            "https://user:pass@idp.example.com/jwks",
+            "https://[fe80::1%25eth0]/jwks",
+            "https://idp.example.com../jwks",
+            "https://printer.local/jwks",
+            "https://metadata.google.internal/jwks",
+            "https://router.home.arpa/jwks",
+            "https://evil.localhost/jwks",
+        ] {
+            assert!(!trustworthy_url(bad), "trustworthy_url must refuse {bad}");
+            assert!(
+                bind_discovered(
+                    "https://idp.example.com",
+                    base_validator(),
+                    "https://idp.example.com".to_owned(),
+                    bad,
+                )
+                .is_err(),
+                "bind_discovered must refuse {bad}"
+            );
+        }
+        // Issuer-origin-aware OIDC policy: public issuer cannot steer jwks_uri to loopback or private IPs.
+        for bad in [
+            "https://127.0.0.1/jwks",
+            "http://127.0.0.1/jwks",
+            "https://localhost/jwks",
+            "https://[::1]/jwks",
+            "https://10.0.0.1/jwks",
+            "https://192.168.1.1/jwks",
+        ] {
+            assert!(
+                bind_discovered(
+                    "https://idp.example.com",
+                    base_validator(),
+                    "https://idp.example.com".to_owned(),
+                    bad,
+                )
+                .is_err(),
+                "public issuer must not steer jwks_uri to {bad}"
+            );
+        }
+        // Enterprise internal IdP may advertise its own exact host, not IMDS or another internal host.
+        assert!(
+            bind_discovered(
+                "https://idp.corp.internal",
+                base_validator(),
+                "https://idp.corp.internal".to_owned(),
+                "https://idp.corp.internal/jwks",
+            )
+            .is_ok(),
+            "same-host internal IdP jwks_uri must be allowed"
+        );
+        assert!(
+            bind_discovered(
+                "https://idp.corp.internal",
+                base_validator(),
+                "https://idp.corp.internal".to_owned(),
+                "https://169.254.169.254/jwks",
+            )
+            .is_err(),
+            "internal IdP must not steer jwks_uri to IMDS"
+        );
+    }
+
+    #[tokio::test]
+    async fn jwks_dns_pinning_refuses_rebinding_to_private_or_imds_and_pins_public() {
+        let parsed = a2a_protocol_net::ssrf::check_jwks_url("https://idp.example.com/jwks", false)
+            .expect("valid jwks url");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        for bad in [
+            "127.0.0.1:443",
+            "10.0.0.1:443",
+            "169.254.169.254:443",
+            "100.100.100.200:443",
+            "[fd00:ec2::254]:443",
+            "[64:ff9b::169.254.169.254]:443",
+            "[2002:a9fe:a9fe::1]:443",
+            "[2001::1]:443",
+        ] {
+            let addr: std::net::SocketAddr = bad.parse().unwrap();
+            assert!(
+                resolve_and_check_jwks_dns(
+                    &parsed,
+                    false,
+                    false,
+                    "JWKS",
+                    deadline,
+                    move |_| async move { Ok(vec![addr]) }
+                )
+                .await
+                .is_err(),
+                "JWKS DNS resolution to {bad} must be refused"
+            );
+        }
+        let good: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
+        let pinned = resolve_and_check_jwks_dns(
+            &parsed,
+            false,
+            false,
+            "JWKS",
+            deadline,
+            move |_| async move { Ok(vec![good, good]) },
+        )
+        .await
+        .expect("public IP accepted and deduplicated");
+        assert_eq!(pinned, vec![good]);
+
+        // Numeric IPv4 pins directly under raw host without invoking DNS.
+        let numeric =
+            a2a_protocol_net::ssrf::check_jwks_url("https://0x08080808/jwks", false).unwrap();
+        let numeric_pinned =
+            resolve_and_check_jwks_dns(&numeric, false, false, "JWKS", deadline, |_| async {
+                panic!("numeric IPv4 must not call DNS")
+            })
+            .await
+            .expect("public numeric IPv4 pinned directly");
+        assert_eq!(numeric_pinned, vec!["8.8.8.8:443".parse().unwrap()]);
+        assert_eq!(numeric.pin_host(), "0x08080808");
     }
 
     #[tokio::test]

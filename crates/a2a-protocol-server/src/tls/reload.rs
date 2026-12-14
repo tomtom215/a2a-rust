@@ -68,8 +68,9 @@ impl std::fmt::Debug for ReloadingCertResolver {
 
 impl ReloadingCertResolver {
     /// Reads the certificate chain (leaf first) at `cert_path` and its private
-    /// key (PKCS#8, PKCS#1 or SEC1) at `key_path`, both PEM, signing with the
-    /// `ring` provider.
+    /// key (PKCS#8, PKCS#1 or SEC1) at `key_path`, both PEM, using the
+    /// process-default rustls crypto provider (falling back to `ring` when none
+    /// is installed).
     ///
     /// # Errors
     ///
@@ -83,7 +84,7 @@ impl ReloadingCertResolver {
         Self::with_provider(
             cert_path,
             key_path,
-            a2a_protocol_net::roots::ring_provider(),
+            a2a_protocol_net::roots::crypto_provider(),
         )
     }
 

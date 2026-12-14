@@ -326,3 +326,46 @@ async fn the_system_lookup_answers_with_the_addresses_the_resolver_found() {
         assert_eq!(got, vec![want], "{literal}");
     }
 }
+
+#[test]
+fn userinfo_zone_id_imds_repeated_dots_and_uppercase_schemes_are_handled() {
+    for bad in [
+        "https://user:pass@example.com/hook",
+        "https://127.0.0.1@example.com/hook",
+        "http://[fe80::1%25eth0.com]/hook",
+        "http://[2606:4700::1%25eth0]/hook",
+        "https://example.com../hook",
+        "http://127.0.0.1../hook",
+        "http://100.100.100.200/latest",
+        "https://[fd00:ec2::254]/latest",
+        "https://169.254.43518/latest",
+        "HTTPS://127.0.0.1/hook",
+        "HTTPS://[64:ff9b::169.254.169.254]/hook",
+        "HTTPS://[64:ff9b:1::10.0.0.1]/hook",
+        "HTTPS://[2002:a9fe:a9fe::1]/hook",
+        "HTTPS://[2001::1]/hook",
+        "HTTPS://[fec0::1]/hook",
+        "HTTPS://[100::1]/hook",
+        "HTTPS://240.0.0.1/hook",
+        "HTTPS://198.18.0.1/hook",
+        "HTTPS://192.0.0.1/hook",
+    ] {
+        assert!(refused(bad), "{bad} must be refused");
+    }
+    for ok in [
+        "HTTPS://example.com/hook",
+        "HtTpS://example.com/hook",
+        "HTTP://example.com/hook",
+    ] {
+        assert!(!refused(ok), "{ok} must be accepted");
+    }
+    assert_eq!(
+        webhook_port(&"HTTPS://example.com/hook".parse().unwrap()),
+        443,
+        "uppercase HTTPS must default to port 443"
+    );
+    assert_eq!(
+        webhook_port(&"HTTP://example.com/hook".parse().unwrap()),
+        80
+    );
+}

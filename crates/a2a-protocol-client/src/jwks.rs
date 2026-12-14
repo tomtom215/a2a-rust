@@ -61,22 +61,46 @@ pub const MAX_JWKS_BODY_SIZE: usize = 256 * 1024;
 /// timeout, a non-success status, a body over [`MAX_JWKS_BODY_SIZE`], or a
 /// body that is not a JWK Set.
 pub async fn fetch_jwks(url: &str, options: &CardFetchOptions) -> ClientResult<Jwks> {
-    if !is_trustworthy_url(url) {
-        return Err(ClientError::InvalidEndpoint(format!(
-            "a JWK Set must be fetched over https://, or http:// to a loopback host: {url}"
-        )));
-    }
+    let parsed = a2a_protocol_net::ssrf::check_jwks_url(url, true).map_err(|reason| {
+        ClientError::InvalidEndpoint(format!(
+            "a JWK Set must be fetched over https:// (or http:// to loopback) from a permitted host ({reason}): {url}"
+        ))
+    })?;
+
+    let deadline = crate::deadline::tokio_from_now(options.timeout());
+    let dns_budget = deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .min(crate::ssrf_dns::DEFAULT_DNS_TIMEOUT);
+    let allow_loopback = parsed.is_direct_loopback(true);
+    let proxied = crate::ssrf_dns::is_proxied_by_env(url);
+    let pinned_addrs = crate::ssrf_dns::resolve_and_pin(
+        &parsed,
+        "JWK Set URL",
+        allow_loopback,
+        false,
+        proxied,
+        dns_budget,
+    )
+    .await?;
 
     #[cfg(not(feature = "tls-rustls"))]
     let client = {
-        // The lookup, not only the connect, bounded by the timeout (B-28).
-        let connector =
-            crate::transport::connector::http_connector(std::time::Duration::from_secs(10));
+        let resolver = pinned_addrs
+            .map_or_else(crate::transport::resolver::Resolver::system, |addrs| {
+                crate::transport::resolver::Resolver::pinned_addrs(parsed.pin_host(), addrs)
+            });
+        let connector = crate::transport::connector::resolving_connector(
+            std::time::Duration::from_secs(10),
+            resolver,
+        );
         hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build::<_, Full<Bytes>>(connector)
     };
     #[cfg(feature = "tls-rustls")]
-    let client = options.https_client();
+    let client = pinned_addrs.map_or_else(
+        || options.https_client(),
+        |addrs| options.https_client_pinned(parsed.pin_host(), addrs),
+    );
 
     let mut builder = hyper::Request::builder()
         .method(hyper::Method::GET)
@@ -89,7 +113,6 @@ pub async fn fetch_jwks(url: &str, options: &CardFetchOptions) -> ClientResult<J
         .body(Full::new(Bytes::new()))
         .map_err(|e| ClientError::Transport(e.to_string()))?;
 
-    let deadline = crate::deadline::tokio_from_now(options.timeout());
     let resp = tokio::time::timeout_at(deadline, client.request(req))
         .await
         .map_err(|_| ClientError::Transport("JWK Set fetch timed out".into()))?
@@ -125,25 +148,11 @@ pub async fn fetch_jwks(url: &str, options: &CardFetchOptions) -> ClientResult<J
     serde_json::from_slice(&body).map_err(ClientError::Serialization)
 }
 
-/// `https://` anywhere, or `http://` to a loopback host.
+/// `https://` to a permitted public or loopback host, or `http://` to
+/// `localhost`, `127.0.0.1`, or `[::1]`.
+#[cfg(test)]
 fn is_trustworthy_url(url: &str) -> bool {
-    if url.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = url.strip_prefix("http://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    // Userinfo would let `http://127.0.0.1@evil.example/` pass a prefix test.
-    if authority.contains('@') {
-        return false;
-    }
-    let host = if authority.starts_with('[') {
-        authority.split(']').next().map(|h| format!("{h}]"))
-    } else {
-        authority.split(':').next().map(str::to_owned)
-    };
-    matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    a2a_protocol_net::ssrf::check_jwks_url(url, true).is_ok()
 }
 
 #[cfg(test)]
@@ -169,6 +178,46 @@ mod tests {
             "localhost/jwks.json",
         ] {
             assert!(!is_trustworthy_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn jwks_url_rejects_ssrf_special_ranges_imds_obfuscations_and_accepts_uppercase_schemes() {
+        for ok in [
+            "HTTPS://keys.example.com/jwks.json",
+            "HtTpS://keys.example.com/jwks.json",
+            "HTTP://localhost:8080/jwks.json",
+            "HTTP://127.0.0.1:8080/jwks.json",
+            "HTTP://[::1]:9000/jwks.json",
+        ] {
+            assert!(is_trustworthy_url(ok), "{ok} should be accepted");
+        }
+        for bad in [
+            "https://[64:ff9b::169.254.169.254]/jwks.json",
+            "https://[64:ff9b:1::10.0.0.1]/jwks.json",
+            "https://[2002:a9fe:a9fe::1]/jwks.json",
+            "https://[2001::1]/jwks.json",
+            "https://[fec0::1]/jwks.json",
+            "https://[100::1]/jwks.json",
+            "https://240.0.0.1/jwks.json",
+            "https://198.18.0.1/jwks.json",
+            "https://192.0.0.1/jwks.json",
+            "https://169.254.169.254/jwks.json",
+            "https://100.100.100.200/jwks.json",
+            "https://[fd00:ec2::254]/jwks.json",
+            "https://0x7f000001/jwks.json",
+            "https://2130706433/jwks.json",
+            "https://0177.0.0.1/jwks.json",
+            "https://169.254.43518/jwks.json",
+            "https://user:pass@keys.example.com/jwks.json",
+            "https://[fe80::1%25eth0]/jwks.json",
+            "https://keys.example.com../jwks.json",
+            "https://keys.local/jwks.json",
+            "https://metadata.google.internal/jwks.json",
+            "https://router.home.arpa/jwks.json",
+            "https://evil.localhost/jwks.json",
+        ] {
+            assert!(!is_trustworthy_url(bad), "{bad} must be refused");
         }
     }
 }

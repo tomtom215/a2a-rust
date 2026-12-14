@@ -56,7 +56,10 @@ impl Inner {
         &self,
         mut req: hyper::Request<Full<Bytes>>,
     ) -> hyper_util::client::legacy::ResponseFuture {
-        if req.uri().scheme_str() == Some("http")
+        if req
+            .uri()
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
             && let Some(auth) = crate::proxy::intercept(&self.rules, req.uri())
                 .and_then(|p| p.basic_auth().cloned())
         {
@@ -138,14 +141,26 @@ pub fn build_pinned_https_client(
     connection_timeout: Duration,
     pin: &Pin,
 ) -> HttpsClient {
+    build_pinned_addrs_https_client(tls_config, connection_timeout, &pin.0, vec![pin.1])
+}
+
+/// A client of its own whose connections to `host` go only to `addrs` (in
+/// order): prevents DNS rebinding between SSRF validation and TCP connect
+/// while preserving the URL host for TLS SNI and certificate verification.
+pub fn build_pinned_addrs_https_client(
+    tls_config: ClientConfig,
+    connection_timeout: Duration,
+    host: &str,
+    addrs: Vec<std::net::SocketAddr>,
+) -> HttpsClient {
     let settings = pinned_settings(connection_timeout);
     let rules = Arc::new(crate::proxy::matcher_from_env());
     HttpsClient {
-        kind: Kind::Own(Arc::new(build_inner(
+        kind: Kind::Own(Arc::new(build_inner_with_addrs(
             tls_config,
             &settings,
             rules,
-            Some(pin),
+            Some((host, addrs)),
         ))),
     }
 }
@@ -167,9 +182,23 @@ pub fn build_inner(
     rules: Arc<hyper_util::client::proxy::matcher::Matcher>,
     pin: Option<&Pin>,
 ) -> Inner {
+    build_inner_with_addrs(
+        tls_config,
+        settings,
+        rules,
+        pin.map(|(host, addr)| (host.as_str(), vec![*addr])),
+    )
+}
+
+fn build_inner_with_addrs(
+    tls_config: ClientConfig,
+    settings: &crate::pool::Settings,
+    rules: Arc<hyper_util::client::proxy::matcher::Matcher>,
+    pin: Option<(&str, Vec<std::net::SocketAddr>)>,
+) -> Inner {
     use crate::transport::resolver::Resolver;
-    let resolver = pin.map_or_else(Resolver::system, |(host, addr)| {
-        Resolver::pinned(host, *addr)
+    let resolver = pin.map_or_else(Resolver::system, |(host, addrs)| {
+        Resolver::pinned_addrs(host, addrs)
     });
     let tcp = crate::transport::connector::resolving_connector(settings.connect_timeout, resolver);
     let connector = crate::proxy::ProxyConnector::new(tls_config, Arc::clone(&rules), tcp);

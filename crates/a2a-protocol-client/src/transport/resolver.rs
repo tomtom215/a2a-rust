@@ -23,8 +23,8 @@ use super::dns::BoundedResolver;
 #[derive(Clone, Debug)]
 pub struct Resolver {
     system: GaiResolver,
-    /// The host name answered with `addr`, lower-cased, without brackets.
-    pin: Option<(Arc<str>, SocketAddr)>,
+    /// The host name answered with `addrs`, lower-cased, without brackets.
+    pin: Option<(Arc<str>, Arc<[SocketAddr]>)>,
 }
 
 impl Resolver {
@@ -37,23 +37,32 @@ impl Resolver {
     }
 
     /// `host` resolves to `addr`; every other name to what the system says.
+    #[cfg(test)]
     pub fn pinned(host: &str, addr: SocketAddr) -> Self {
+        Self::pinned_addrs(host, vec![addr])
+    }
+
+    /// `host` resolves to `addrs` in order; every other name to what the system says.
+    pub fn pinned_addrs(host: &str, addrs: Vec<SocketAddr>) -> Self {
         let host = host
             .trim_start_matches('[')
             .trim_end_matches(']')
+            .strip_suffix('.')
+            .unwrap_or_else(|| host.trim_start_matches('[').trim_end_matches(']'))
             .to_ascii_lowercase();
         Self {
             system: GaiResolver::new(),
-            pin: Some((Arc::from(host), addr)),
+            pin: Some((Arc::from(host), Arc::from(addrs))),
         }
     }
 
-    /// The address `name` is pinned to, if it is the pinned one.
-    fn pinned_for(&self, name: &str) -> Option<SocketAddr> {
+    /// The addresses `name` is pinned to, if it is the pinned one.
+    fn pinned_for(&self, name: &str) -> Option<Vec<SocketAddr>> {
+        let normalized = name.strip_suffix('.').unwrap_or(name);
         self.pin
             .as_ref()
-            .filter(|(host, _)| host.eq_ignore_ascii_case(name))
-            .map(|(_, addr)| *addr)
+            .filter(|(host, _)| host.eq_ignore_ascii_case(normalized))
+            .map(|(_, addrs)| addrs.to_vec())
     }
 }
 
@@ -81,8 +90,8 @@ impl tower_service::Service<Name> for Resolver {
     }
 
     fn call(&mut self, name: Name) -> Self::Future {
-        if let Some(addr) = self.pinned_for(name.as_str()) {
-            return Box::pin(std::future::ready(Ok(vec![addr].into_iter())));
+        if let Some(addrs) = self.pinned_for(name.as_str()) {
+            return Box::pin(std::future::ready(Ok(addrs.into_iter())));
         }
         let lookup = self.system.call(name);
         Box::pin(async move { Ok(lookup.await?.collect::<Vec<_>>().into_iter()) })
@@ -136,7 +145,7 @@ mod tests {
     fn brackets_are_not_part_of_the_name() {
         let addr: SocketAddr = "[::1]:443".parse().unwrap();
         let resolver = Resolver::pinned("[::1]", addr);
-        assert_eq!(resolver.pinned_for("::1"), Some(addr));
+        assert_eq!(resolver.pinned_for("::1"), Some(vec![addr]));
         assert_eq!(resolver.pinned_for("::2"), None);
         assert_eq!(Resolver::system().pinned_for("::1"), None);
     }

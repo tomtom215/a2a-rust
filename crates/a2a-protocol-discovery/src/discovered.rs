@@ -5,10 +5,11 @@
 
 //! An agent a browse found, and the card URLs it names.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 use a2a_protocol_client::discovery::{CardFetchOptions, fetch_first_card_from_urls_with_options};
 use a2a_protocol_client::error::{ClientError, ClientResult};
+use a2a_protocol_net::ssrf;
 use a2a_protocol_types::agent_card::AgentCard;
 
 use crate::{DEFAULT_CARD_PATH, Scheme, txt};
@@ -190,72 +191,11 @@ fn is_valid_card_path(path: &str) -> bool {
 }
 
 const fn is_loopback_addr(addr: &IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v4) => v4.is_loopback(),
-        IpAddr::V6(v6) => {
-            if v6.is_loopback() {
-                return true;
-            }
-            match v6.to_ipv4_mapped() {
-                Some(v4) => v4.is_loopback(),
-                None => false,
-            }
-        }
-    }
-}
-
-const fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
-    let o = v4.octets();
-    // Reject Alibaba Cloud IMDS (`100.100.100.200`) in addition to RFC 3927
-    // link-local IMDS (`169.254.0.0/16`), unspecified, multicast, broadcast.
-    let is_alibaba_imds = o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200;
-    v4.is_unspecified()
-        || o[0] == 0
-        || v4.is_link_local()
-        || v4.is_multicast()
-        || v4.is_broadcast()
-        || is_alibaba_imds
-}
-
-const fn is_lan_ipv4(v4: Ipv4Addr) -> bool {
-    let o = v4.octets();
-    let is_shared_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64;
-    v4.is_private() || v4.is_loopback() || is_shared_cgnat
+    ssrf::is_loopback_ip(*addr)
 }
 
 const fn is_usable_addr(addr: &IpAddr, allow_public: bool) -> bool {
-    match addr {
-        IpAddr::V4(v4) => !is_disallowed_ipv4(*v4) && (allow_public || is_lan_ipv4(*v4)),
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return !is_disallowed_ipv4(v4) && (allow_public || is_lan_ipv4(v4));
-            }
-            if v6.is_unspecified() || v6.is_unicast_link_local() || v6.is_multicast() {
-                return false;
-            }
-            let s = v6.segments();
-            // Reject AWS EC2 IPv6 IMDS (`fd00:ec2::254`, inside ULA `fc00::/7`).
-            if matches!(s, [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]) {
-                return false;
-            }
-            // Reject deprecated IPv4-compatible IPv6 (`::a.b.c.d`) except `::1`.
-            if !v6.is_loopback()
-                && s[0] == 0
-                && s[1] == 0
-                && s[2] == 0
-                && s[3] == 0
-                && s[4] == 0
-                && s[5] == 0
-            {
-                return false;
-            }
-            if allow_public {
-                return true;
-            }
-            // RFC 4193 unique local (`fc00::/7`) or loopback (`::1`).
-            v6.is_loopback() || (s[0] & 0xfe00) == 0xfc00
-        }
-    }
+    ssrf::is_usable_mdns_ip(*addr, allow_public)
 }
 
 #[cfg(test)]
@@ -466,5 +406,32 @@ mod tests {
             .expect("a valid record");
         assert_eq!(agent.fullname, r"team\.echo._a2a._tcp.local.");
         assert_eq!(agent.instance, "team.echo");
+    }
+
+    #[test]
+    fn card_urls_reject_nat64_6to4_teredo_sitelocal_discard_reserved_benchmarking_ietf_and_imds() {
+        let special = agent(
+            vec![
+                "64:ff9b::169.254.169.254".parse().unwrap(),
+                "64:ff9b:1::10.0.0.1".parse().unwrap(),
+                "2002:a9fe:a9fe::1".parse().unwrap(),
+                "2001::1".parse().unwrap(),
+                "fec0::1".parse().unwrap(),
+                "100::1".parse().unwrap(),
+                "240.0.0.1".parse().unwrap(),
+                "198.18.0.1".parse().unwrap(),
+                "192.0.0.1".parse().unwrap(),
+                "169.254.169.254".parse().unwrap(),
+                "100.100.100.200".parse().unwrap(),
+                "fd00:ec2::254".parse().unwrap(),
+            ],
+            Scheme::Https,
+        );
+        assert!(special.card_urls().is_empty(), "{:?}", special.card_urls());
+        assert!(
+            special.card_urls_allowing_public().is_empty(),
+            "card_urls_allowing_public must still refuse special/tunnel/IMDS ranges: {:?}",
+            special.card_urls_allowing_public()
+        );
     }
 }

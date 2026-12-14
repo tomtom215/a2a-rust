@@ -381,7 +381,10 @@ impl GrpcTransport {
         let endpoint_str = normalize_endpoint(&raw, config.bare_address_scheme)?;
         // A bare target the policy chose to dial with TLS: the usual failure is
         // a plaintext peer on a private network, so say what to set.
-        let tls_by_policy = !raw.contains("://") && endpoint_str.starts_with("https://");
+        let tls_by_policy = !raw.contains("://")
+            && endpoint_str
+                .split_once("://")
+                .is_some_and(|(s, _)| s.eq_ignore_ascii_case("https"));
 
         let endpoint = tonic::transport::Channel::from_shared(endpoint_str.clone())
             .map_err(|e| ClientError::InvalidEndpoint(format!("invalid gRPC endpoint: {e}")))?
@@ -440,7 +443,10 @@ impl GrpcTransport {
         endpoint_str: &str,
         config: &GrpcTransportConfig,
     ) -> ClientResult<tonic::transport::Endpoint> {
-        if !endpoint_str.starts_with("https://") {
+        if !endpoint_str
+            .split_once("://")
+            .is_some_and(|(s, _)| s.eq_ignore_ascii_case("https"))
+        {
             return Ok(endpoint);
         }
         #[cfg(feature = "grpc-tls")]

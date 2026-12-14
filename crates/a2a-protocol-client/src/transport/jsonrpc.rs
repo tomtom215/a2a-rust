@@ -719,7 +719,14 @@ pub(super) fn validate_url(url: &str) -> ClientResult<()> {
     if url.is_empty() {
         return Err(ClientError::InvalidEndpoint("URL must not be empty".into()));
     }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    let Some((scheme, _)) = url.split_once("://") else {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "URL must start with http:// or https://: {url}"
+        )));
+    };
+    let is_http = scheme.eq_ignore_ascii_case("http");
+    let is_https = scheme.eq_ignore_ascii_case("https");
+    if !is_http && !is_https {
         return Err(ClientError::InvalidEndpoint(format!(
             "URL must start with http:// or https://: {url}"
         )));
@@ -729,7 +736,7 @@ pub(super) fn validate_url(url: &str) -> ClientResult<()> {
     // opaque "scheme is not http" connector error. HTTPS requires the
     // (default) `tls-rustls` feature.
     #[cfg(not(feature = "tls-rustls"))]
-    if url.starts_with("https://") {
+    if is_https {
         return Err(ClientError::InvalidEndpoint(format!(
             "https:// requires the `tls-rustls` feature (enabled by default); \
              this build has it disabled: {url}"
@@ -749,6 +756,15 @@ mod tests {
     #[test]
     fn validate_url_rejects_empty() {
         assert!(validate_url("").is_err());
+    }
+
+    #[test]
+    fn validate_url_accepts_uppercase_schemes() {
+        assert!(validate_url("HTTP://example.com/rpc").is_ok());
+        #[cfg(feature = "tls-rustls")]
+        assert!(validate_url("HTTPS://example.com/rpc").is_ok());
+        #[cfg(not(feature = "tls-rustls"))]
+        assert!(validate_url("HTTPS://example.com/rpc").is_err());
     }
 
     // ── response_id_matches tests ─────────────────────────────────────────

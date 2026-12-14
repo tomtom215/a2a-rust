@@ -90,10 +90,7 @@ pub(super) struct Inner {
 pub(super) fn canonical_base_url(base_url: &str) -> ClientResult<String> {
     super::jsonrpc::validate_url(base_url)?;
     let trimmed = base_url.trim_end_matches('/');
-    let host = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"))
-        .unwrap_or_default();
+    let host = trimmed.split_once("://").map_or("", |(_, rest)| rest);
     if host.is_empty() {
         return Err(ClientError::InvalidEndpoint(format!(
             "invalid base URL (no host): {base_url}"

@@ -27,6 +27,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 a2a-protocol-client = { version = "0.17.0", path = "../a2a-protocol-client", default-features = false }
+a2a-protocol-net    = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 a2a-protocol-types  = { version = "0.17.0", path = "../a2a-protocol-types" }
 # Pinned: the mDNS wire handling is this crate's whole trust surface.
 mdns-sd             = { version = "=0.22.0", default-features = false, features = ["async"] }

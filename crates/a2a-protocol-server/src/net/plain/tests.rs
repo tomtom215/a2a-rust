@@ -197,3 +197,35 @@ fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
     let said = warnings.0.lock().expect("lock").clone();
     assert_eq!(said.len(), 1, "said again: {said:?}");
 }
+
+/// A plaintext build MUST refuse `https://` (and uppercase `HTTPS://`) BEFORE
+/// matching `HTTPS_PROXY`; forwarding an `https://` URI to an `http://` proxy
+/// without TLS would silently downgrade confidentiality and integrity.
+#[tokio::test]
+async fn https_destination_is_refused_even_when_https_proxy_is_configured() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let proxy = format!("http://127.0.0.1:{port}");
+    let mut connector = PlainConnector::new(
+        rules(&[
+            ("HTTPS_PROXY", proxy.as_str()),
+            ("ALL_PROXY", proxy.as_str()),
+        ]),
+        system_tcp(),
+    );
+    for target in [
+        "https://idp.example.com/jwks",
+        "HTTPS://idp.example.com/jwks",
+        "HtTpS://idp.example.com/jwks",
+    ] {
+        let err = connector.call(uri(target)).await.err().unwrap_or_else(|| {
+            panic!("{target} must be refused by PlainConnector even with HTTPS_PROXY")
+        });
+        assert!(
+            err.to_string().contains("tls-rustls") || err.to_string().contains("https"),
+            "{target}: unexpected error {err}"
+        );
+    }
+}

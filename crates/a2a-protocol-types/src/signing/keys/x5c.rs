@@ -12,13 +12,20 @@
 //! - the first certificate holds that same public key (RFC 7517 §4.7);
 //! - **every** certificate in the chain (leaf, intermediates, and root) is
 //!   within its validity period, `notBefore` through `notAfter` inclusive
-//!   (RFC 5280 §4.1.2.5);
+//!   (RFC 5280 §4.1.2.5), has `tbsCertificate.signature == signatureAlgorithm`
+//!   (RFC 5280 §4.1.1.2), and carries no duplicate extensions or unrecognized
+//!   critical extensions (RFC 5280 §4.2);
+//! - the leaf certificate is an end-entity signing certificate: if
+//!   `BasicConstraints` is present it must have `ca: false` (with no
+//!   `pathLenConstraint`), and if `KeyUsage` is present it must include
+//!   `digitalSignature` and must not assert `keyCertSign`;
 //! - each certificate `chain[i]` chains to `chain[i + 1]`: issuer DN matches
-//!   subject DN, `chain[i + 1]` carries `BasicConstraints { ca: true }` with
-//!   a satisfied `pathLenConstraint`, `KeyUsage` (when present) includes
-//!   `keyCertSign`, `tbsCertificate.signature == signatureAlgorithm`, and
-//!   `chain[i]`'s cryptographic signature verifies under `chain[i + 1]`'s public
-//!   key via `ring` (SHA-1 and unknown signature algorithms are refused).
+//!   subject DN, `chain[i + 1]` carries a **critical**
+//!   `BasicConstraints { ca: true }` (RFC 5280 §4.2.1.9) with a satisfied
+//!   `pathLenConstraint`, `KeyUsage` (when present) includes `keyCertSign`,
+//!   and `chain[i]`'s cryptographic signature verifies under `chain[i + 1]`'s
+//!   public key via `ring` (SHA-1 and unknown signature algorithms are
+//!   refused).
 //!
 //! What this does not do: build a path to an external OS or Web PKI trust anchor or
 //! query a CRL/OCSP responder. The JWKS itself is already one the caller trusts
@@ -30,10 +37,12 @@ use base64::engine::general_purpose::STANDARD;
 use ring::signature;
 use x509_parser::asn1_rs::{Class, Tag};
 use x509_parser::certificate::X509Certificate;
+use x509_parser::extensions::ParsedExtension;
 use x509_parser::oid_registry::{
     OID_EC_P256, OID_KEY_TYPE_EC_PUBLIC_KEY, OID_NIST_EC_P384, OID_PKCS1_RSAENCRYPTION,
     OID_PKCS1_SHA256WITHRSA, OID_PKCS1_SHA384WITHRSA, OID_PKCS1_SHA512WITHRSA,
     OID_SIG_ECDSA_WITH_SHA256, OID_SIG_ECDSA_WITH_SHA384, OID_SIG_ED25519,
+    OID_X509_EXT_BASIC_CONSTRAINTS, OID_X509_EXT_KEY_USAGE,
 };
 use x509_parser::prelude::FromDer;
 use x509_parser::time::ASN1Time;
@@ -84,8 +93,18 @@ pub(super) fn admits(x5c: &[String], key: &VerifyingKey, now: u64) -> bool {
     if !holds(leaf.public_key(), key) {
         return false;
     }
-    // Every certificate in the chain — leaf and every issuer — must be valid at `now`.
-    if !chain.iter().all(|cert| cert.validity().is_valid_at(at)) {
+    // Every certificate in the chain — leaf and every issuer — must be valid at
+    // `now`, have matching outer/inner signature algorithms (RFC 5280 §4.1.1.2,
+    // including single-certificate chains), and carry no duplicate or
+    // unrecognized critical extensions (RFC 5280 §4.2).
+    if !chain.iter().all(|cert| {
+        cert.validity().is_valid_at(at)
+            && cert.signature_algorithm == cert.tbs_certificate.signature
+            && extensions_valid(cert)
+    }) {
+        return false;
+    }
+    if !leaf_constraints_valid(leaf) {
         return false;
     }
     // Validate every link `chain[i]` -> `chain[i + 1]` per RFC 7517 §4.7 and RFC 5280 §6.
@@ -97,6 +116,56 @@ pub(super) fn admits(x5c: &[String], key: &VerifyingKey, now: u64) -> bool {
         }
     }
     true
+}
+
+/// Validates RFC 5280 §4.2 extension requirements for any certificate in `x5c`:
+/// no duplicate extension OIDs, well-formed `BasicConstraints` and `KeyUsage`
+/// whenever those OIDs are present (regardless of criticality), and no
+/// critical extensions other than those this verifier recognizes and enforces.
+fn extensions_valid(cert: &X509Certificate<'_>) -> bool {
+    if cert.extensions_map().is_err() {
+        return false;
+    }
+    for ext in cert.extensions() {
+        // `x509-parser`'s `X509Certificate::basic_constraints()` silently
+        // returns `Ok(None)` when `OID_X509_EXT_BASIC_CONSTRAINTS` has
+        // malformed DER; reject any malformed recognized extension up front.
+        if ext.oid == OID_X509_EXT_BASIC_CONSTRAINTS
+            && !matches!(ext.parsed_extension(), ParsedExtension::BasicConstraints(_))
+        {
+            return false;
+        }
+        if ext.oid == OID_X509_EXT_KEY_USAGE
+            && !matches!(ext.parsed_extension(), ParsedExtension::KeyUsage(_))
+        {
+            return false;
+        }
+        if ext.critical {
+            match ext.parsed_extension() {
+                ParsedExtension::BasicConstraints(_) | ParsedExtension::KeyUsage(_) => {}
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// Validates end-entity constraints on the leaf signing certificate:
+/// - if `BasicConstraints` is present, `ca` MUST be `false` (and
+///   `pathLenConstraint` MUST be absent per RFC 5280 §4.2.1.9);
+/// - if `KeyUsage` is present, `digitalSignature` MUST be set and
+///   `keyCertSign` MUST NOT be set (RFC 5280 §4.2.1.3).
+fn leaf_constraints_valid(leaf: &X509Certificate<'_>) -> bool {
+    let Ok(bc) = leaf.basic_constraints() else {
+        return false;
+    };
+    if bc.is_some_and(|bc| bc.value.ca || bc.value.path_len_constraint.is_some()) {
+        return false;
+    }
+    let Ok(ku) = leaf.key_usage() else {
+        return false;
+    };
+    ku.is_none_or(|ku| ku.value.digital_signature() && !ku.value.key_cert_sign())
 }
 
 /// Validates that `issuer` is permitted to issue `child` (with `intermediates_below`
@@ -115,12 +184,13 @@ fn link_valid(
     if child.signature_algorithm != child.tbs_certificate.signature {
         return false;
     }
-    // Issuer MUST be a CA (`BasicConstraints { ca: true }`), and `pathLenConstraint`
-    // (if set) MUST accommodate the number of intermediate CA certificates below it.
+    // RFC 5280 §4.2.1.9: Issuer MUST be a CA (`BasicConstraints { ca: true }`)
+    // with the extension marked critical, and `pathLenConstraint` (if set) MUST
+    // accommodate the number of intermediate CA certificates below it.
     let Ok(Some(bc)) = issuer.basic_constraints() else {
         return false;
     };
-    if !bc.value.ca {
+    if !bc.critical || !bc.value.ca {
         return false;
     }
     if let Some(max_len) = bc.value.path_len_constraint

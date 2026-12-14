@@ -121,6 +121,7 @@ mod proxy;
 mod received;
 mod redact;
 mod single_flight;
+mod ssrf_dns;
 #[cfg(test)]
 mod test_tracing;
 

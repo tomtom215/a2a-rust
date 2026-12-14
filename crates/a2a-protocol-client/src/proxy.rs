@@ -70,8 +70,8 @@ pub type ProxyConnector = a2a_protocol_net::connector::ProxyConnector<
 #[cfg(feature = "websocket")]
 pub fn http_equivalent(dst: &http::Uri) -> http::Uri {
     let scheme = match dst.scheme_str() {
-        Some("ws") => "http",
-        Some("wss") => "https",
+        Some(s) if s.eq_ignore_ascii_case("ws") => "http",
+        Some(s) if s.eq_ignore_ascii_case("wss") => "https",
         _ => return dst.clone(),
     };
     let mut parts = dst.clone().into_parts();

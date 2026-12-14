@@ -613,7 +613,10 @@ impl WebSocketTransport {
 /// Opens one WebSocket connection and starts its reader and writer tasks.
 #[allow(clippy::too_many_lines)]
 async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult<Inner> {
-    let endpoint = endpoint.to_owned();
+    // Normalize scheme case (`WS://` -> `ws://`, `WSS://` -> `wss://`) per
+    // RFC 3986 §3.1 so downstream tungstenite's `scheme_str()` TLS check never
+    // treats an uppercase `WSS://` URI as unsupported or plaintext.
+    let endpoint = normalize_ws_scheme(endpoint);
     {
         // FIX(C3): Build a tungstenite request with extra headers injected into
         // the HTTP upgrade handshake. This ensures auth headers from interceptors
@@ -1598,11 +1601,26 @@ fn build_rpc_request(method: &str, params: serde_json::Value) -> JsonRpcRequest 
     JsonRpcRequest::with_params(id, method, params)
 }
 
+fn normalize_ws_scheme(url: &str) -> String {
+    if let Some((scheme, rest)) = url.split_once("://") {
+        if scheme.eq_ignore_ascii_case("wss") {
+            return format!("wss://{rest}");
+        }
+        if scheme.eq_ignore_ascii_case("ws") {
+            return format!("ws://{rest}");
+        }
+    }
+    url.to_owned()
+}
+
 fn validate_ws_url(url: &str) -> ClientResult<()> {
     if url.is_empty() {
         return Err(ClientError::InvalidEndpoint("URL must not be empty".into()));
     }
-    if !url.starts_with("ws://") && !url.starts_with("wss://") {
+    let valid_scheme = url
+        .split_once("://")
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("ws") || s.eq_ignore_ascii_case("wss"));
+    if !valid_scheme {
         return Err(ClientError::InvalidEndpoint(format!(
             "WebSocket URL must start with ws:// or wss://: {url}"
         )));
@@ -1724,6 +1742,8 @@ mod tests {
     #[test]
     fn validate_ws_url_accepts_wss() {
         assert!(validate_ws_url("wss://agent.example.com/a2a").is_ok());
+        assert!(validate_ws_url("WSS://agent.example.com/a2a").is_ok());
+        assert!(validate_ws_url("WS://localhost:8080/a2a").is_ok());
     }
 
     /// A `wss://` endpoint in a build without TLS names the feature that

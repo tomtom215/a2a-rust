@@ -41,7 +41,7 @@ default = ["tls-rustls", "tracing", "otel", "webhook"]
 ## them (`hyper-util`'s matcher, already in the graph for OTLP export). The
 ## rules, the connector and the root store are `a2a-protocol-net`'s, which the
 ## server crate shares.
-tls-rustls = ["dep:a2a-protocol-net", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki", "dep:ring"]
+tls-rustls = ["a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki", "dep:ring"]
 ## Make `a2a_protocol_types::signing` available (JWS, RFC 8785 canonicalization),
 ## and let card discovery verify signatures.
 ##
@@ -54,7 +54,7 @@ tls-rustls = ["dep:a2a-protocol-net", "a2a-protocol-net/tls-rustls", "dep:hyper-
 signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
-tracing = ["dep:tracing", "a2a-protocol-net?/tracing"]
+tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
 ## OpenTelemetry for the client's spans: each call's `traceparent` names the
 ## call's own span, recorded by a `tracing-opentelemetry` layer, so the agent
 ## called is its child; and `rpc.client.call.duration`, through the global
@@ -87,9 +87,8 @@ testing = []
 [dependencies]
 a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
 a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
-# The proxy rules, the proxy connector and the root store (`tls-rustls`), one
-# implementation shared with the server crate (until 0.16.0 each held a copy).
-a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net", optional = true, default-features = false }
+# Shared SSRF classification, proxy rules, proxy connector, and TLS root store.
+a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 serde          = { workspace = true }
 serde_json     = { workspace = true }
 # RFC 6749 §2.3.1 Basic client authentication for the token_provider module.

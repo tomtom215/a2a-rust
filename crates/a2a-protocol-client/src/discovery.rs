@@ -190,6 +190,27 @@ impl CardFetchOptions {
             })
     }
 
+    /// The HTTP client a fetch with these options uses, with `host` pinned to
+    /// `addrs` so DNS cannot rebind between SSRF validation and TCP connect.
+    #[cfg(all(feature = "tls-rustls", feature = "signing"))]
+    pub(crate) fn https_client_pinned(
+        &self,
+        host: &str,
+        addrs: Vec<std::net::SocketAddr>,
+    ) -> crate::tls::HttpsClient {
+        let tls = self
+            .tls
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(crate::tls::default_tls_config);
+        crate::https_client::build_pinned_addrs_https_client(
+            tls,
+            Duration::from_secs(10),
+            host,
+            addrs,
+        )
+    }
+
     /// Adds one header to the request. An invalid name or value is reported
     /// by the fetch as [`ClientError::Transport`], not here.
     #[must_use]
@@ -834,7 +855,10 @@ fn build_card_url(base_url: &str, path: &str) -> ClientResult<String> {
             "base URL must not be empty".into(),
         ));
     }
-    if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
+    let valid_scheme = base_url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    if !valid_scheme {
         return Err(ClientError::InvalidEndpoint(format!(
             "base URL must start with http:// or https://: {base_url}"
         )));

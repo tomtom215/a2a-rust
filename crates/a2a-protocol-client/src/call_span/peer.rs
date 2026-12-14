@@ -88,8 +88,10 @@ fn target(url: &str) -> (Option<String>, Option<u16>) {
         .map(|h| h.trim_matches(['[', ']']).to_owned());
     let port = uri.as_ref().and_then(|u| {
         u.port_u16().or_else(|| match u.scheme_str() {
-            Some("https" | "wss") => Some(443),
-            Some("http" | "ws") => Some(80),
+            Some(s) if s.eq_ignore_ascii_case("https") || s.eq_ignore_ascii_case("wss") => {
+                Some(443)
+            }
+            Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("ws") => Some(80),
             _ => None,
         })
     });

@@ -121,7 +121,10 @@ impl HttpsClient {
     /// URL carries a user gets its `Proxy-Authorization`; a tunnelled one is
     /// authenticated in the `CONNECT`.
     pub fn request(&self, mut req: hyper::Request<Full<Bytes>>) -> ResponseFuture {
-        if req.uri().scheme_str() == Some("http")
+        if req
+            .uri()
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
             && let Some(auth) =
                 proxy::intercept(&self.rules, req.uri()).and_then(|p| p.basic_auth().cloned())
         {

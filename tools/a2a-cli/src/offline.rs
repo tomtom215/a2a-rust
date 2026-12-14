@@ -48,13 +48,19 @@ pub fn card_sign(card: &Path, key: &Path, alg: SignAlg, kid: &str) -> Result<(),
     print_pretty(&card)
 }
 
+fn is_http_url(s: &str) -> bool {
+    s.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
+}
+
 /// `a2a card verify`: `{"verified": true, ...}`, or exit 1.
 pub async fn card_verify(opts: &GlobalOpts, card: &str, jwks: &str) -> Result<(), CliError> {
     // `card` is shadowed by the parsed card below; the argument is needed again
     // for the host comparison.
     let card_arg = card;
     let options = crate::connect::fetch_options(opts, true);
-    let card: AgentCard = if card.starts_with("http://") || card.starts_with("https://") {
+    let card: AgentCard = if is_http_url(card) {
         if card.ends_with("agent-card.json") {
             fetch_card_from_url_with_options(card, &options).await?
         } else {
@@ -63,23 +69,31 @@ pub async fn card_verify(opts: &GlobalOpts, card: &str, jwks: &str) -> Result<()
     } else {
         read_json(Path::new(card), "an agent card")?
     };
-    let keys: Jwks = if jwks.starts_with("http://") || jwks.starts_with("https://") {
-        // `--header` is for the card's host. A JWK Set on another host does
-        // not get it unless asked for (audit SEC-09 b). A card read from a
-        // file has no host, and the one URL typed is the JWK Set's: there the
-        // header is plainly for it.
-        let card_is_url = card_arg.starts_with("http://") || card_arg.starts_with("https://");
-        let jwks_options = if opts.headers.is_empty()
+    let keys: Jwks = if is_http_url(jwks) {
+        // `--header` and `--client-cert` are for the card's host. A JWK Set on
+        // another host does not get either unless asked for (audit SEC-09 b).
+        // A card read from a file has no host, and the one URL typed is the
+        // JWK Set's: there the credentials are plainly for it.
+        let card_is_url = is_http_url(card_arg);
+        let jwks_options = if !crate::connect::has_credentials(opts)
             || opts.follow_card_origin
             || !card_is_url
             || crate::connect::same_host(card_arg, jwks)
         {
             options
         } else {
-            eprintln!(
-                "note: --header is not sent to the JWK Set's host; \
-                 pass --follow-card-origin to send it"
-            );
+            if !opts.headers.is_empty() {
+                eprintln!(
+                    "note: --header is not sent to the JWK Set's host; \
+                     pass --follow-card-origin to send it"
+                );
+            }
+            if opts.tls_flags.client_cert.is_some() {
+                eprintln!(
+                    "note: --client-cert is not sent to the JWK Set's host; \
+                     pass --follow-card-origin to send it"
+                );
+            }
             crate::connect::fetch_options(opts, false)
         };
         fetch_jwks(jwks, &jwks_options).await?

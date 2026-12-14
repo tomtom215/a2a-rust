@@ -70,7 +70,6 @@ pub fn http_connector(connection_timeout: Duration) -> TcpConnector {
 /// [`http_connector`] resolving names through `resolver`: the system's, or
 /// one that pins a host to an address (ADR 0050). The lookup is bounded by
 /// `connection_timeout` either way (audit B-28).
-#[cfg(feature = "tls-rustls")]
 pub fn resolving_connector(
     connection_timeout: Duration,
     resolver: super::resolver::Resolver,

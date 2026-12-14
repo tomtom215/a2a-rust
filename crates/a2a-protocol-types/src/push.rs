@@ -101,7 +101,10 @@ impl TaskPushNotificationConfig {
         if self.url.is_empty() {
             return Err("push notification URL must not be empty".into());
         }
-        if !self.url.starts_with("https://") && !self.url.starts_with("http://") {
+        let valid_scheme = self.url.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        });
+        if !valid_scheme {
             return Err(format!(
                 "push notification URL must use http:// or https:// scheme: {}",
                 self.url
@@ -207,6 +210,8 @@ mod tests {
     fn validate_accepts_https_url() {
         let cfg = TaskPushNotificationConfig::new("task-1", "https://example.com/webhook");
         assert!(cfg.validate().is_ok());
+        let upper = TaskPushNotificationConfig::new("task-1", "HTTPS://example.com/webhook");
+        assert!(upper.validate().is_ok());
     }
 
     #[test]

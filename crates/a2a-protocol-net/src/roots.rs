@@ -51,28 +51,47 @@ pub fn ring_provider() -> Arc<CryptoProvider> {
     Arc::new(default_crypto_provider())
 }
 
+/// Returns the process-default rustls [`CryptoProvider`] when one has been
+/// installed via [`CryptoProvider::install_default`], falling back to
+/// [`ring_provider`] otherwise.
+///
+/// Honoring an installed process-default provider lets applications supply
+/// FIPS 140-3 or post-quantum (`X25519MLKEM768`) providers once at startup
+/// without having every SDK TLS config silently overridden by `ring`, while
+/// remaining deterministic (never panicking) when multiple providers are linked
+/// and none was installed as the default.
+#[must_use]
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(ring_provider)
+}
+
 /// A config with `store` as its roots and no client certificate.
+///
+/// Uses [`crypto_provider`], honoring any process-default [`CryptoProvider`]
+/// installed by the host application and falling back to `ring`.
 ///
 /// # Panics
 ///
-/// Only if the `ring` provider does not support rustls's default protocol
-/// versions (TLS 1.2 and 1.3), which it does for every `ring` this crate is
-/// pinned against: the construct cannot fail.
+/// Only if the active [`CryptoProvider`] does not support rustls's safe default
+/// protocol versions (TLS 1.2 and 1.3).
 #[must_use]
 pub fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
-    ClientConfig::builder_with_provider(ring_provider())
+    ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
-        .expect("ring provider supports the rustls default protocol versions")
+        .expect("crypto provider supports the rustls default protocol versions")
         .with_root_certificates(store)
         .with_no_client_auth()
 }
 
-/// A [`ClientConfig`] trusting [`root_cert_store`]: TLS 1.2 and 1.3, `ring`,
-/// no client certificate.
+/// A [`ClientConfig`] trusting [`root_cert_store`]: TLS 1.2 and 1.3 on the
+/// active [`crypto_provider`], with no client certificate.
 ///
 /// # Panics
 ///
-/// As [`config_with_roots`]: unreachable for supported `ring` versions.
+/// As [`config_with_roots`]: only if the active [`CryptoProvider`] does not
+/// support rustls's safe default protocol versions.
 #[must_use]
 pub fn default_tls_config() -> ClientConfig {
     // Built once per process: the roots are (`SSL_CERT_FILE` is read once),

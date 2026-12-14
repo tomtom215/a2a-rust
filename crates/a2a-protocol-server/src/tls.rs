@@ -75,8 +75,9 @@ pub fn peer_certificate(session: &rustls::ServerConnection) -> Option<crate::Pee
 
 /// A server configuration from a PEM certificate chain (leaf first) and its
 /// private key (PKCS#8, PKCS#1 or SEC1): rustls' safe defaults (TLS 1.2 and
-/// 1.3) on the `ring` provider, chosen explicitly so that a binary linking
-/// more than one provider cannot panic here, and no client certificate.
+/// 1.3) on the active process-default crypto provider (falling back to `ring`
+/// when none is installed, so a binary linking more than one provider cannot
+/// panic here), and no client certificate.
 ///
 /// # Errors
 ///
@@ -95,7 +96,7 @@ pub fn config_from_pem(cert_chain: &[u8], key: &[u8]) -> std::io::Result<rustls:
     }
     let key = PrivateKeyDer::from_pem_slice(key)
         .map_err(|e| invalid(format!("the private key is not PEM: {e}")))?;
-    rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
+    rustls::ServerConfig::builder_with_provider(a2a_protocol_net::roots::crypto_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| invalid(e.to_string()))?
         .with_no_client_auth()

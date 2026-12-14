@@ -377,12 +377,17 @@ async fn dns_endpoints_pin_each_address_of_the_name() {
     assert!(DnsEndpoints::new("not a url").is_err());
     assert!(DnsEndpoints::new("/path-only").is_err());
     // No port in the URL: the scheme's.
-    for (url, port) in [("https://localhost/a2a", 443), ("http://localhost/a2a", 80)] {
+    for (url, port) in [
+        ("https://localhost/a2a", 443),
+        ("HTTPS://localhost/a2a", 443),
+        ("http://localhost/a2a", 80),
+        ("HTTP://localhost/a2a", 80),
+    ] {
         let found = DnsEndpoints::new(url).unwrap().endpoints().await.unwrap();
         assert_ne!(found.len(), 0);
         assert!(
             found.iter().all(|e| e.addr().unwrap().port() == port),
-            "{found:?}"
+            "{url}: {found:?}"
         );
     }
 }

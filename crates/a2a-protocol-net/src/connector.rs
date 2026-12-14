@@ -200,7 +200,9 @@ where
     }
 
     fn call(&mut self, dst: http::Uri) -> Self::Future {
-        let https = dst.scheme_str() == Some("https");
+        let https = dst
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("https"));
         match (intercept(&self.rules, &dst), https) {
             (None, _) => {
                 if let Some(scheme) = unsupported(&self.rules, &dst) {

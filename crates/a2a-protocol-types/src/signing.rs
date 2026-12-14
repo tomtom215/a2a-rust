@@ -217,7 +217,10 @@ fn protected_header(alg: &str, key_id: &str, jku: Option<&str>) -> A2aResult<Str
         // RFC 7515 §4.1.2: the key set "MUST" be fetched over a connection
         // that provides integrity protection, and "the identity of the
         // server MUST be validated": TLS.
-        if !jku.starts_with("https://") || jku.len() == "https://".len() {
+        let valid_jku = jku
+            .split_once("://")
+            .is_some_and(|(scheme, rest)| scheme.eq_ignore_ascii_case("https") && !rest.is_empty());
+        if !valid_jku {
             return Err(A2aError::invalid_params(format!(
                 "jku must be an https:// URL (RFC 7515 §4.1.2): {jku:?}"
             )));

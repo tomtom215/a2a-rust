@@ -272,3 +272,14 @@ async fn openai_chat_model_refuses_private_endpoints_by_default() {
         "expected ModelError::Config SSRF refusal, got {err:?}"
     );
 }
+
+#[test]
+fn openai_chat_model_accepts_uppercase_https_and_defaults_port_to_443() {
+    let model = OpenAiChatModel::new("HTTPS://api.example.com/v1", "m")
+        .expect("uppercase HTTPS scheme must be accepted");
+    assert_eq!(model.server(), Some(("api.example.com", 443)));
+
+    let plain = OpenAiChatModel::new("HTTP://api.example.com/v1", "m")
+        .expect("uppercase HTTP scheme must be accepted");
+    assert_eq!(plain.server(), Some(("api.example.com", 80)));
+}
