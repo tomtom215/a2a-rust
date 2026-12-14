@@ -78,14 +78,22 @@ impl TenantContext {
 
     /// Invokes `f` with the current partition key without allocating when no
     /// caller partition is active.
-    pub(crate) fn with_partition<R>(mut f: impl FnMut(&str) -> R) -> R {
+    pub(crate) fn with_partition<R>(f: impl FnOnce(&str) -> R) -> R {
         if let Some(caller) = Self::caller() {
             let tenant = Self::current();
             return f(&format!("{tenant}{CALLER_SEPARATOR}{caller}"));
         }
+        let mut f = Some(f);
         CURRENT_TENANT
-            .try_with(|tenant| f(tenant.as_str()))
-            .unwrap_or_else(|_| f(""))
+            .try_with(|tenant| {
+                // `try_with` runs this closure at most once when the task-local is set.
+                let f = f.take().expect("with_partition closure invoked once");
+                f(tenant.as_str())
+            })
+            .unwrap_or_else(|_| {
+                let f = f.take().expect("with_partition fallback invoked once");
+                f("")
+            })
     }
 
     /// The caller this request is isolated to, if any.
@@ -199,40 +207,155 @@ impl CapturedTenant {
         &self.tenant
     }
 
+    /// The captured full partition key (`tenant`, or `tenant + CALLER_SEPARATOR + caller`).
+    #[must_use]
+    pub(crate) fn partition(&self) -> String {
+        self.caller.as_ref().map_or_else(
+            || self.tenant.clone(),
+            |caller| format!("{}{CALLER_SEPARATOR}{caller}", self.tenant),
+        )
+    }
+
     /// Runs `f` with the captured tenant and caller in force, and the
-    /// captured turn's fence when there was one.
+    /// captured turn's fence when there was one (explicitly resetting both
+    /// caller and fence when absent so outer task-locals cannot leak in).
     pub async fn scope<F, R>(self, f: F) -> R
     where
         F: Future<Output = R>,
     {
-        match self.fence {
-            Some(fence) => {
-                Self {
-                    fence: None,
-                    ..self
-                }
-                .scope_tenant(CURRENT_FENCE.scope(std::cell::OnceCell::from(fence), f))
-                .await
-            }
-            None => self.scope_tenant(f).await,
+        let caller_cell = self
+            .caller
+            .map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+        let fence_cell = self
+            .fence
+            .map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+        CURRENT_TENANT
+            .scope(
+                self.tenant,
+                CURRENT_CALLER.scope(caller_cell, CURRENT_FENCE.scope(fence_cell, f)),
+            )
+            .await
+    }
+}
+
+/// A task identifier scoped to its full storage partition
+/// ([`TenantContext::partition`] — tenant, plus caller when callers are
+/// isolated).
+///
+/// Used as the map key for every in-process live-task registry
+/// (`cancellation_tokens`, `EventQueueManager::writers`, `Subscribers`) so
+/// Rust's type system makes bare-`TaskId` lookups impossible inside the server.
+#[derive(Debug, Clone)]
+pub struct PartitionedTaskKey {
+    partition: String,
+    task_id: a2a_protocol_types::task::TaskId,
+}
+
+impl PartitionedTaskKey {
+    /// Creates a key for `task_id` in the explicit `partition`.
+    #[must_use]
+    pub fn new(partition: impl Into<String>, task_id: a2a_protocol_types::task::TaskId) -> Self {
+        Self {
+            partition: partition.into(),
+            task_id,
         }
     }
 
-    async fn scope_tenant<F, R>(self, f: F) -> R
-    where
-        F: Future<Output = R>,
-    {
-        match self.caller {
-            Some(caller) => {
-                CURRENT_TENANT
-                    .scope(
-                        self.tenant,
-                        CURRENT_CALLER.scope(std::cell::OnceCell::from(caller), f),
-                    )
-                    .await
-            }
-            None => TenantContext::scope(self.tenant, f).await,
+    /// Creates a key for `task_id` in the current [`TenantContext::partition`].
+    #[must_use]
+    pub fn current(task_id: a2a_protocol_types::task::TaskId) -> Self {
+        Self {
+            partition: TenantContext::partition(),
+            task_id,
         }
+    }
+
+    /// The task identifier within its partition.
+    #[must_use]
+    pub const fn task_id(&self) -> &a2a_protocol_types::task::TaskId {
+        &self.task_id
+    }
+}
+
+/// Borrowed lookup trait for [`PartitionedTaskKey`] maps, avoiding allocations
+/// on read-path lookups (`HashMap::get`, `HashMap::contains_key`, `HashMap::remove`).
+pub trait PartitionedKeyLookup {
+    /// Returns `(partition, task_id)`.
+    fn key_parts(&self) -> (&str, &str);
+}
+
+impl PartitionedKeyLookup for PartitionedTaskKey {
+    fn key_parts(&self) -> (&str, &str) {
+        (&self.partition, &self.task_id.0)
+    }
+}
+
+/// Zero-allocation borrowed lookup key matching [`PartitionedTaskKey`].
+pub struct PartitionedTaskKeyRef<'a> {
+    partition: &'a str,
+    task_id: &'a str,
+}
+
+impl<'a> PartitionedTaskKeyRef<'a> {
+    /// Creates a borrowed lookup key from `(partition, task_id)`.
+    #[must_use]
+    pub fn new(partition: &'a str, task_id: &'a a2a_protocol_types::task::TaskId) -> Self {
+        Self {
+            partition,
+            task_id: &task_id.0,
+        }
+    }
+
+    /// Creates a borrowed lookup key from raw string slices `(partition, task_id)`.
+    #[must_use]
+    pub const fn from_str(partition: &'a str, task_id: &'a str) -> Self {
+        Self { partition, task_id }
+    }
+
+    /// Coerces to the trait object accepted by `HashMap<PartitionedTaskKey, V>` lookups.
+    #[must_use]
+    pub fn as_lookup(&self) -> &(dyn PartitionedKeyLookup + 'a) {
+        self
+    }
+}
+
+impl PartitionedKeyLookup for PartitionedTaskKeyRef<'_> {
+    fn key_parts(&self) -> (&str, &str) {
+        (self.partition, self.task_id)
+    }
+}
+
+impl<'a> std::borrow::Borrow<dyn PartitionedKeyLookup + 'a> for PartitionedTaskKey {
+    fn borrow(&self) -> &(dyn PartitionedKeyLookup + 'a) {
+        self
+    }
+}
+
+impl PartialEq for PartitionedTaskKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for PartitionedTaskKey {}
+
+impl std::hash::Hash for PartitionedTaskKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
+    }
+}
+
+impl PartialEq for dyn PartitionedKeyLookup + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for dyn PartitionedKeyLookup + '_ {}
+
+impl std::hash::Hash for dyn PartitionedKeyLookup + '_ {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
     }
 }
 
@@ -280,5 +403,30 @@ mod tests {
             );
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn captured_tenant_scope_does_not_leak_outer_caller_or_fence() {
+        let unfenced_acme =
+            TenantContext::scope_request("acme", async { TenantContext::capture() }).await;
+        assert_eq!(unfenced_acme.tenant(), "acme");
+
+        let seen = TenantContext::scope_partition("globex\u{1f}bearer:bob", "fence-bob", async {
+            unfenced_acme
+                .scope(async {
+                    (
+                        TenantContext::current(),
+                        TenantContext::caller(),
+                        TenantContext::fence(),
+                    )
+                })
+                .await
+        })
+        .await;
+        assert_eq!(
+            seen,
+            ("acme".to_owned(), None, None),
+            "entering an unfenced, uncalled CapturedTenant must reset outer caller and fence"
+        );
     }
 }

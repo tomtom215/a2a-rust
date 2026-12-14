@@ -13,6 +13,7 @@ use a2a_protocol_types::task::{Task, TaskState};
 
 use crate::error::{ServerError, ServerResult};
 use crate::request_context::RequestContext;
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 
 use super::super::RequestHandler;
 use super::super::claims::{OwedEnding, OwedMarker, RemoteTurn, UnrecordedEnding};
@@ -75,13 +76,15 @@ impl RequestHandler {
                     // `Canceled` (ADR 0024).
                     let runs_here = {
                         let tokens = self.cancellation_tokens.read().await;
-                        tokens
-                            .get(&task_id)
-                            .map(|entry| {
-                                entry.turn.request_cancel();
-                                entry.token.cancel();
-                            })
-                            .is_some()
+                        TenantContext::with_partition(|partition| {
+                            tokens
+                                .get(PartitionedTaskKeyRef::new(partition, &task_id).as_lookup())
+                                .map(|entry| {
+                                    entry.turn.request_cancel();
+                                    entry.token.cancel();
+                                })
+                                .is_some()
+                        })
                     };
 
                     // No turn runs it here: claim it before anything changes,

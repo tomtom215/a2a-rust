@@ -129,8 +129,8 @@ impl Reaper {
     async fn end_halted(&self, claims: &Arc<TurnClaims>, parked: &ParkedTask) {
         let (partition, task_id) = (parked.partition.as_str(), parked.task_id.as_str());
         let (tenant, caller) = split_partition(partition);
-        // A turn here runs it, or no halt can cover it: nothing to read.
-        if claims.holds_task(task_id) || !self.halted.halts().may_cover(tenant) {
+        // A turn here runs it in this partition, or no halt can cover it: nothing to read.
+        if claims.holds_task(partition, task_id) || !self.halted.halts().may_cover(tenant) {
             return;
         }
         let read = TenantContext::scope_partition(partition, "", async {

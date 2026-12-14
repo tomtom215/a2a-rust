@@ -14,8 +14,9 @@ use crate::error::ServerError;
 use crate::streaming::subscribers::SubscriberSlot;
 
 impl super::RequestHandler {
-    /// A slot for one more subscription to `task` in the current tenant at
-    /// `version`, against this handler's two bounds.
+    /// A slot for one more subscription to `task` in the current partition
+    /// (`TenantContext::partition()`, scoping both tenant and isolated caller)
+    /// at `version`, against this handler's two bounds.
     ///
     /// # Errors
     ///
@@ -26,7 +27,7 @@ impl super::RequestHandler {
         version: ProtocolVersion,
     ) -> Result<SubscriberSlot, ServerError> {
         self.subscribers.take(
-            crate::store::tenant::TenantContext::current(),
+            crate::store::tenant::TenantContext::partition(),
             task.clone(),
             version,
             self.limits.max_subscribers_per_task,
@@ -35,7 +36,10 @@ impl super::RequestHandler {
     }
 
     /// Returns active `SubscribeToTask` subscriber counts grouped by
-    /// negotiated [`ProtocolVersion`] for `task` in `tenant` (`F-019`).
+    /// negotiated [`ProtocolVersion`] for `task` in `tenant` (the task's
+    /// partition key, i.e. [`TenantContext::partition`](crate::store::tenant::TenantContext::partition):
+    /// the tenant alone when callers share tasks, or tenant + caller when
+    /// callers are isolated; `F-019`).
     #[must_use]
     pub fn active_subscriber_versions(
         &self,

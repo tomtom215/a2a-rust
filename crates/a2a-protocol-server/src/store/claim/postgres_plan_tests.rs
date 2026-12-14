@@ -81,6 +81,87 @@ async fn the_reapers_tenant_query_reads_the_state_index_not_the_table() {
     assert_eq!(found, ["task-10000", "task-20000"]);
 }
 
+/// Verifies that `TAKE_ABANDONED_TENANT_SCOPED_SQL` (with `(scope, id)`
+/// `unnest($6::text[], $7::text[])` exclusion) preserves the `Index Scan` on
+/// `idx_tenant_tasks_state` instead of regressing to a `Seq Scan` of
+/// `tenant_tasks`, and excludes only the matching `(scope, task_id)` pair.
+#[tokio::test]
+#[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
+async fn the_scoped_reaper_batch_query_reads_the_state_index_not_the_table() {
+    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
+    let (admin, pool, schema) = seeded(&url).await;
+
+    let explain = format!(
+        "EXPLAIN (FORMAT JSON) {}",
+        super::postgres::TAKE_ABANDONED_TENANT_SCOPED_SQL
+    );
+    // Exclude one of the two running rows ("t0", "task-10000") and verify
+    // the planner still uses `idx_tenant_tasks_state`.
+    let excluded_scopes = vec!["t0".to_owned(), "t1\u{1f}bearer:alice".to_owned()];
+    let excluded_ids = vec!["task-10000".to_owned(), "task-20000".to_owned()];
+    let (plan,): (serde_json::Value,) =
+        crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
+            sqlx::query_as(sqlx::AssertSqlSafe(explain.as_str()))
+                .bind(15_000_i64)
+                .bind(32_i64)
+                .bind(600_000_i64)
+                .bind("plan-reaper")
+                .bind(30_000_i64)
+                .bind(&excluded_scopes)
+                .bind(&excluded_ids)
+                .bind("plan-nonce")
+                .fetch_one(&pool)
+        })
+        .await
+        .unwrap();
+
+    // Execute the scoped batch query inside a rolled-back transaction to verify
+    // ("t0", "task-10000") is skipped while ("t0", "task-20000") is claimed
+    // even though ("t1\u{1f}bearer:alice", "task-20000") was excluded!
+    let mut tx = crate::store::pg_retry::checked(pool.begin()).await.unwrap();
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as(super::postgres::TAKE_ABANDONED_TENANT_SCOPED_SQL)
+            .bind(15_000_i64)
+            .bind(32_i64)
+            .bind(600_000_i64)
+            .bind("plan-reaper")
+            .bind(30_000_i64)
+            .bind(&excluded_scopes)
+            .bind(&excluded_ids)
+            .bind("plan-nonce")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    tx.rollback().await.unwrap();
+
+    crate::store::pg_retry::checked(
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&admin),
+    )
+    .await
+    .unwrap();
+
+    let mut scans = Vec::new();
+    scans_of(&plan, "tenant_tasks", &mut scans);
+    assert_eq!(
+        scans,
+        [(
+            "Index Scan".to_owned(),
+            Some("idx_tenant_tasks_state".to_owned())
+        )],
+        "TAKE_ABANDONED_TENANT_SCOPED_SQL regressed off idx_tenant_tasks_state:\n{plan:#}"
+    );
+    let claimed_ids: Vec<&str> = rows.iter().map(|(_, id, _)| id.as_str()).collect();
+    assert_eq!(
+        claimed_ids,
+        ["task-20000"],
+        "must exclude (t0, task-10000) and still claim (t0, task-20000) despite excluding another partition's task-20000"
+    );
+    assert!(
+        rows[0].2.is_some(),
+        "claimed row must receive a fresh fence token"
+    );
+}
+
 /// A schema of its own holding the store's tables, `ROWS` tasks of which
 /// every ten-thousandth is running, analysed: the admin pool, a pool whose
 /// search path is the schema, and the schema's name.

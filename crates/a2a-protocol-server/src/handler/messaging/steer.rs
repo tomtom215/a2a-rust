@@ -26,7 +26,7 @@ use crate::error::{ServerError, ServerResult};
 use crate::metrics::control::steering as outcome;
 use crate::steering::{Refused, Steered, SteeringConfig};
 use crate::store::claim::Handed;
-use crate::store::tenant::TenantContext;
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 
 /// Whether the task's stored state is one a running turn leaves it in: still
 /// `working`, or `submitted` in the moment before the executor's first write.
@@ -36,10 +36,11 @@ pub(super) const fn running_state(state: TaskState) -> bool {
     matches!(state, TaskState::Working | TaskState::Submitted)
 }
 
-/// Whether the turn in `entry` can be steered: it is this tenant's, its token
-/// is live, and it has not parked the task.
-pub(super) fn steerable(entry: &CancellationEntry, tenant: &str) -> bool {
-    entry.tenant == tenant && second_send_blocked(entry) && !entry.turn.is_parked()
+/// Whether the turn in `entry` can be steered: it belongs to this full
+/// storage partition (`TenantContext::partition()` — tenant and isolated
+/// caller), its token is live, and it has not parked the task.
+pub(super) fn steerable(entry: &CancellationEntry, partition: &str) -> bool {
+    entry.partition == partition && second_send_blocked(entry) && !entry.turn.is_parked()
 }
 
 /// What the turn's replica did with a message.
@@ -159,7 +160,9 @@ impl RequestHandler {
         {
             return Ok(None);
         }
-        let local = self.running_turn(task_id, &TenantContext::current()).await;
+        let local = self
+            .running_turn(task_id, &TenantContext::partition())
+            .await;
         // With no turn here and no claims, nothing can be running anywhere
         // this handler could hand a message to.
         if local.is_none() && self.turn_claims.is_none() {
@@ -168,14 +171,14 @@ impl RequestHandler {
         Ok(Some((task, local)))
     }
 
-    /// The turn of `task_id` running on this handler that a message can be
-    /// delivered to.
-    async fn running_turn(&self, task_id: &TaskId, tenant: &str) -> Option<Arc<ExecutorTurn>> {
+    /// The turn of `task_id` in `partition` running on this handler that a
+    /// message can be delivered to.
+    async fn running_turn(&self, task_id: &TaskId, partition: &str) -> Option<Arc<ExecutorTurn>> {
         self.cancellation_tokens
             .read()
             .await
-            .get(task_id)
-            .filter(|entry| steerable(entry, tenant))
+            .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+            .filter(|entry| steerable(entry, partition))
             .map(|entry| Arc::clone(&entry.turn))
     }
 

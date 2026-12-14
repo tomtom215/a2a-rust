@@ -176,10 +176,10 @@ impl Reaper {
     /// `(ended_count, full_batch)` (`None` once the handler is gone).
     async fn look_batch(&self) -> Option<(usize, bool)> {
         let claims = self.claims.upgrade()?;
-        let exclude = claims.held_task_ids();
+        let exclude = claims.held_scoped_tasks();
         let taken = match claims
             .store
-            .take_abandoned_batch(
+            .take_abandoned_batch_scoped(
                 &claims.owner,
                 claims.ttl,
                 claims.ttl,
@@ -224,9 +224,9 @@ impl Reaper {
         };
         futures_util::stream::iter(found)
             .for_each_concurrent(CONCURRENCY, |(scope, task_id)| async move {
-                // As for an abandoned task: a claim this handler itself holds is
-                // not stale, whatever the table says.
-                if claims.holds_task(&task_id) {
+                // As for an abandoned task: a claim this handler itself holds
+                // in this partition is not stale, whatever the table says.
+                if claims.holds_task(&scope, &task_id) {
                     return;
                 }
                 self.finish(claims, &scope, &task_id).await;

@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::{CancellationEntry, ExecutorTurn, RequestHandler};
 use super::decisions::{evict_aged_token, token_aged, token_still_evictable};
+use crate::store::tenant::{PartitionedTaskKey, TenantContext};
 
 impl RequestHandler {
     /// Sweeps stale tokens if the map is at capacity, then inserts `token`
@@ -47,24 +48,28 @@ impl RequestHandler {
             self.evict_stale_tokens(&stale_ids).await;
         }
 
-        // Phase 3: Insert the new token under WRITE lock.
+        // Phase 3: Insert the new token under WRITE lock, keyed by full
+        // `(TenantContext::partition(), TaskId)`.
+        let partition = TenantContext::partition();
+        let key = PartitionedTaskKey::new(partition.clone(), task_id.clone());
         let turn = Arc::new(ExecutorTurn::with_inbox(inbox));
         let mut tokens = self.cancellation_tokens.write().await;
         tokens.insert(
-            task_id.clone(),
+            key,
             CancellationEntry {
                 token,
                 created_at: Instant::now(),
                 turn: Arc::clone(&turn),
-                tenant: crate::store::tenant::TenantContext::current(),
-                caller: caller.or_else(crate::store::tenant::TenantContext::caller),
+                partition,
+                tenant: TenantContext::current(),
+                caller: caller.or_else(TenantContext::caller),
                 lineage,
             },
         );
         turn
     }
 
-    /// Phase 1: collects `(cancelled, aged)` candidate ids under the READ
+    /// Phase 1: collects `(cancelled, aged)` candidate keys under the READ
     /// lock — non-blocking for other readers, which avoids holding a write
     /// lock during the O(n) sweep of all cancellation tokens.
     ///
@@ -74,21 +79,21 @@ impl RequestHandler {
     /// long-running executor; evicting it would make that task uncancelable,
     /// so aged candidates are only evicted once
     /// [`confirm_aged_candidates`](Self::confirm_aged_candidates) finds their
-    /// event queue gone.
-    async fn collect_stale_candidates(&self) -> (Vec<TaskId>, Vec<TaskId>) {
+    /// event queue gone in their own partition.
+    async fn collect_stale_candidates(&self) -> (Vec<PartitionedTaskKey>, Vec<PartitionedTaskKey>) {
         let tokens = self.cancellation_tokens.read().await;
         if tokens.len() >= self.limits.max_cancellation_tokens {
             let now = Instant::now();
             let mut cancelled = Vec::new();
             let mut aged = Vec::new();
-            for (id, entry) in tokens.iter() {
+            for (key, entry) in tokens.iter() {
                 if entry.token.is_cancelled() {
-                    cancelled.push(id.clone());
+                    cancelled.push(key.clone());
                 } else if token_aged(
                     now.duration_since(entry.created_at),
                     self.limits.max_token_age,
                 ) {
-                    aged.push(id.clone());
+                    aged.push(key.clone());
                 }
             }
             drop(tokens);
@@ -99,15 +104,18 @@ impl RequestHandler {
     }
 
     /// Keeps only the aged candidates whose event queue is no longer
-    /// registered — i.e. the executor has finished but the token lingered. A
-    /// token whose queue is still live is left in place so the task remains
-    /// cancelable.
-    async fn confirm_aged_candidates(&self, aged: Vec<TaskId>) -> Vec<TaskId> {
+    /// registered in that candidate's own partition — i.e. the executor has
+    /// finished but the token lingered. A token whose queue is still live is
+    /// left in place so the task remains cancelable.
+    async fn confirm_aged_candidates(
+        &self,
+        aged: Vec<PartitionedTaskKey>,
+    ) -> Vec<PartitionedTaskKey> {
         let mut evictable = Vec::new();
-        for id in aged {
-            let queue_live = self.event_queue_manager.has_queue(&id).await;
+        for key in aged {
+            let queue_live = self.event_queue_manager.has_queue_for(&key).await;
             if evict_aged_token(queue_live) {
-                evictable.push(id);
+                evictable.push(key);
             }
         }
         evictable
@@ -117,15 +125,15 @@ impl RequestHandler {
     /// each at removal time — a concurrent send may have replaced the entry
     /// with a fresh live token since the read-lock scan (see
     /// [`token_still_evictable`]).
-    async fn evict_stale_tokens(&self, stale_ids: &[TaskId]) {
+    async fn evict_stale_tokens(&self, stale_ids: &[PartitionedTaskKey]) {
         let now = Instant::now();
         let mut tokens = self.cancellation_tokens.write().await;
-        for id in stale_ids {
+        for key in stale_ids {
             let evict = tokens
-                .get(id)
+                .get(key)
                 .is_some_and(|e| token_still_evictable(e, now, self.limits.max_token_age));
             if evict {
-                tokens.remove(id);
+                tokens.remove(key);
             }
         }
     }

@@ -20,6 +20,7 @@ use super::{
     new_in_memory_queue_with_persistence, new_in_memory_queue_with_shared_persistence,
 };
 use crate::metrics::Metrics;
+use crate::store::tenant::{PartitionedTaskKey, PartitionedTaskKeyRef, TenantContext};
 
 // ── QueueLease ───────────────────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ pub enum QueueLease {
 /// `SubscribeToTask` to work even when another SSE stream is active.
 #[derive(Clone)]
 pub struct EventQueueManager {
-    writers: Arc<RwLock<HashMap<TaskId, Arc<InMemoryQueueWriter>>>>,
+    writers: Arc<RwLock<HashMap<PartitionedTaskKey, Arc<InMemoryQueueWriter>>>>,
     /// Channel capacity for new event queues.
     capacity: usize,
     /// Maximum serialized event size in bytes.
@@ -109,7 +110,7 @@ pub struct AppliedMarkGate {
 
 /// The queue map a manager owns.
 #[cfg(test)]
-type Writers = RwLock<HashMap<TaskId, Arc<InMemoryQueueWriter>>>;
+type Writers = RwLock<HashMap<PartitionedTaskKey, Arc<InMemoryQueueWriter>>>;
 
 /// The gates, each with a weak handle on the queue map of the manager it was
 /// made for, so it stops that manager and no other test's. The handle keeps
@@ -308,9 +309,10 @@ impl EventQueueManager {
         &self,
         task_id: &TaskId,
     ) -> (Arc<InMemoryQueueWriter>, Option<InMemoryQueueReader>) {
+        let key = PartitionedTaskKey::current(task_id.clone());
         let mut map = self.writers.write().await;
         #[allow(clippy::option_if_let_else)]
-        let result = if let Some(existing) = map.get(task_id) {
+        let result = if let Some(existing) = map.get(&key) {
             (Arc::clone(existing), None)
         } else if self
             .max_concurrent_queues
@@ -331,7 +333,7 @@ impl EventQueueManager {
                 self.write_timeout,
             );
             let writer = Arc::new(writer);
-            map.insert(task_id.clone(), Arc::clone(&writer));
+            map.insert(key, Arc::clone(&writer));
             (writer, Some(reader))
         };
         let queue_count = map.len();
@@ -359,9 +361,10 @@ impl EventQueueManager {
         Option<InMemoryQueueReader>,
         Option<tokio::sync::mpsc::Receiver<A2aResult<StreamEvent>>>,
     ) {
+        let key = PartitionedTaskKey::current(task_id.clone());
         let mut map = self.writers.write().await;
         #[allow(clippy::option_if_let_else)]
-        let result = if let Some(existing) = map.get(task_id) {
+        let result = if let Some(existing) = map.get(&key) {
             (Arc::clone(existing), None, None)
         } else if self
             .max_concurrent_queues
@@ -380,7 +383,7 @@ impl EventQueueManager {
                 self.write_timeout,
             );
             let writer = Arc::new(self.observed(writer));
-            map.insert(task_id.clone(), Arc::clone(&writer));
+            map.insert(key, Arc::clone(&writer));
             (writer, Some(reader), Some(persistence_rx))
         };
         let queue_count = map.len();
@@ -418,8 +421,9 @@ impl EventQueueManager {
         capacity: Option<usize>,
     ) -> QueueLease {
         let capacity = capacity.unwrap_or(self.capacity);
+        let key = PartitionedTaskKey::current(task_id.clone());
         let mut map = self.writers.write().await;
-        let lease = if map.contains_key(task_id) {
+        let lease = if map.contains_key(&key) {
             QueueLease::Existing
         } else if self
             .max_concurrent_queues
@@ -451,7 +455,7 @@ impl EventQueueManager {
                 QueueConsumer::Collector => self.observed(writer).collected(),
             };
             let writer = Arc::new(writer);
-            map.insert(task_id.clone(), Arc::clone(&writer));
+            map.insert(key, Arc::clone(&writer));
             QueueLease::Created {
                 writer,
                 reader,
@@ -468,15 +472,6 @@ impl EventQueueManager {
         lease
     }
 
-    /// Returns a writer to drive a task's cancellation events **without**
-    /// registering a queue.
-    ///
-    /// If a live queue exists (an in-flight streaming task), its writer is
-    /// returned so the cancel event reaches current subscribers. Otherwise a
-    /// fresh, unregistered writer is returned: the executor has already exited,
-    /// so its events have nowhere to go, and registering one here would leak a
-    /// map entry (and consume a concurrency slot) that nothing ever removes —
-    /// which is exactly what `get_or_create` did on the cancel path.
     /// The highest log position a live queue for `task_id` has assigned, or
     /// `None` when no queue is registered.
     ///
@@ -488,14 +483,31 @@ impl EventQueueManager {
     /// nothing to show for it.
     pub(crate) async fn current_seq(&self, task_id: &TaskId) -> Option<u64> {
         let map = self.writers.read().await;
-        map.get(task_id).map(|w| w.current_seq())
+        TenantContext::with_partition(|partition| {
+            map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                .map(|w| w.current_seq())
+        })
     }
 
+    /// Returns a writer to drive a task's cancellation events **without**
+    /// registering a queue.
+    ///
+    /// If a live queue exists (an in-flight streaming task) in the current
+    /// tenant/caller partition, its writer is returned so the cancel event
+    /// reaches current subscribers. Otherwise a fresh, unregistered writer is
+    /// returned: the executor has already exited, so its events have nowhere
+    /// to go, and registering one here would leak a map entry (and consume a
+    /// concurrency slot) that nothing ever removes — which is exactly what
+    /// `get_or_create` did on the cancel path.
     pub(crate) async fn writer_for_cancel(&self, task_id: &TaskId) -> Arc<InMemoryQueueWriter> {
         {
             let map = self.writers.read().await;
-            if let Some(writer) = map.get(task_id) {
-                return Arc::clone(writer);
+            let found = TenantContext::with_partition(|partition| {
+                map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .map(Arc::clone)
+            });
+            if let Some(writer) = found {
+                return writer;
             }
         }
         let (writer, _reader) = new_in_memory_queue_with_options(
@@ -515,7 +527,10 @@ impl EventQueueManager {
     /// another SSE stream is already consuming events from the same queue.
     pub async fn subscribe(&self, task_id: &TaskId) -> Option<InMemoryQueueReader> {
         let map = self.writers.read().await;
-        map.get(task_id).map(|writer| writer.subscribe())
+        TenantContext::with_partition(|partition| {
+            map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                .map(|writer| writer.subscribe())
+        })
     }
 
     /// Subscribes to a task's event queue with an initial snapshot event.
@@ -556,11 +571,11 @@ impl EventQueueManager {
             gate.reached.notify_one();
             gate.open.notified().await;
         }
-        self.writers
-            .read()
-            .await
-            .get(task_id)
-            .map(|w| w.applied_mark())
+        let map = self.writers.read().await;
+        TenantContext::with_partition(|partition| {
+            map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                .map(|w| w.applied_mark())
+        })
     }
 
     /// A receiver on the task's live queue, the exact position it attached
@@ -574,15 +589,39 @@ impl EventQueueManager {
         tokio::sync::broadcast::Receiver<super::Shared>,
         Arc<super::applied::AppliedMark>,
     )> {
-        let writer = Arc::clone(self.writers.read().await.get(task_id)?);
+        let writer = {
+            let map = self.writers.read().await;
+            TenantContext::with_partition(|partition| {
+                map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .map(Arc::clone)
+            })?
+        };
         let (position, rx) = writer.attach().await;
         Some((position, rx, writer.applied_mark()))
     }
 
-    /// Removes and drops the event queue for the given task.
+    /// Removes and drops the event queue for the given task in the current
+    /// tenant/caller partition.
     pub async fn destroy(&self, task_id: &TaskId) {
         let mut map = self.writers.write().await;
-        map.remove(task_id);
+        TenantContext::with_partition(|partition| {
+            map.remove(PartitionedTaskKeyRef::new(partition, task_id).as_lookup());
+        });
+        let queue_count = map.len();
+        self.live
+            .store(queue_count, std::sync::atomic::Ordering::Relaxed);
+        drop(map);
+        if let Some(ref metrics) = self.metrics {
+            metrics.on_queue_depth_change(queue_count);
+        }
+    }
+
+    /// Removes and drops the event queue for the exact [`PartitionedTaskKey`],
+    /// safe to call from background cleanup tasks running outside any
+    /// [`TenantContext`] scope.
+    pub(crate) async fn destroy_key(&self, key: &PartitionedTaskKey) {
+        let mut map = self.writers.write().await;
+        map.remove(key);
         let queue_count = map.len();
         self.live
             .store(queue_count, std::sync::atomic::Ordering::Relaxed);
@@ -598,13 +637,25 @@ impl EventQueueManager {
         map.len()
     }
 
-    /// Returns `true` if an event queue is currently registered for `task_id`.
+    /// Returns `true` if an event queue is currently registered for `task_id`
+    /// in the current partition.
+    #[cfg(test)]
+    pub(crate) async fn has_queue(&self, task_id: &TaskId) -> bool {
+        let map = self.writers.read().await;
+        TenantContext::with_partition(|partition| {
+            map.contains_key(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+        })
+    }
+
+    /// Returns `true` if an event queue is currently registered for the exact
+    /// [`PartitionedTaskKey`].
     ///
     /// Used by the cancellation-token sweep to avoid evicting the token of a
     /// task whose executor is still live (a long-running task older than
-    /// `max_token_age`), which would otherwise make that task uncancelable.
-    pub(crate) async fn has_queue(&self, task_id: &TaskId) -> bool {
-        self.writers.read().await.contains_key(task_id)
+    /// `max_token_age`), scoped to the candidate token's own partition rather
+    /// than the sweeping request's partition.
+    pub(crate) async fn has_queue_for(&self, key: &PartitionedTaskKey) -> bool {
+        self.writers.read().await.contains_key(key)
     }
 
     /// Returns the configured maximum number of concurrent event queues, if a
@@ -1028,5 +1079,83 @@ mod tests {
                 .is_none(),
             "an unknown task must yield None — pins that Some is not blanket"
         );
+    }
+
+    #[tokio::test]
+    async fn public_api_isolates_colliding_task_id_across_tenants_and_callers() {
+        let manager = EventQueueManager::new();
+        let id = TaskId::new("shared-pub-id");
+
+        // Same tenant, two isolated callers + second tenant, all sharing `id`.
+        let (w_alice, r_alice) = TenantContext::scope_request("acme", async {
+            assert!(TenantContext::set_caller("bearer:alice"));
+            manager.get_or_create(&id).await
+        })
+        .await;
+        assert!(r_alice.is_some(), "alice gets her own queue");
+
+        let (w_bob, r_bob) = TenantContext::scope_request("acme", async {
+            assert!(TenantContext::set_caller("bearer:bob"));
+            manager.get_or_create(&id).await
+        })
+        .await;
+        assert!(
+            r_bob.is_some(),
+            "bob in the same tenant gets an independent queue on colliding TaskId"
+        );
+
+        let (w_globex, r_globex) = TenantContext::scope("globex", manager.get_or_create(&id)).await;
+        assert!(
+            r_globex.is_some(),
+            "globex gets an independent queue on colliding TaskId"
+        );
+        assert_eq!(manager.active_count().await, 3);
+
+        // Subscribing in bob's partition receives ONLY bob's events, not alice's.
+        let mut sub_bob = TenantContext::scope_request("acme", async {
+            assert!(TenantContext::set_caller("bearer:bob"));
+            manager.subscribe(&id).await
+        })
+        .await
+        .expect("bob can subscribe to bob's queue");
+
+        w_alice
+            .write(make_status_event("shared-pub-id", TaskState::Failed))
+            .await
+            .expect("alice write");
+        w_bob
+            .write(make_status_event("shared-pub-id", TaskState::Completed))
+            .await
+            .expect("bob write");
+
+        let bob_ev = sub_bob.read().await.expect("open").expect("event").event;
+        assert!(
+            matches!(
+                bob_ev,
+                StreamResponse::StatusUpdate(ref u) if u.status.state == TaskState::Completed
+            ),
+            "bob's subscriber must see ONLY bob's Completed event, got {bob_ev:?}"
+        );
+
+        // Destroying bob's queue removes ONLY bob's partition, sparing alice and globex.
+        TenantContext::scope_request("acme", async {
+            assert!(TenantContext::set_caller("bearer:bob"));
+            manager.destroy(&id).await;
+        })
+        .await;
+        assert_eq!(manager.active_count().await, 2);
+        assert!(
+            TenantContext::scope_request("acme", async {
+                assert!(TenantContext::set_caller("bearer:alice"));
+                manager.has_queue(&id).await
+            })
+            .await,
+            "alice's queue must survive bob's destroy"
+        );
+        assert!(
+            TenantContext::scope("globex", manager.has_queue(&id)).await,
+            "globex's queue must survive bob's destroy"
+        );
+        drop((w_alice, w_bob, w_globex, r_alice, r_bob, r_globex));
     }
 }

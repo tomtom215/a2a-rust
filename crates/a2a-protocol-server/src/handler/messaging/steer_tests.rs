@@ -432,8 +432,10 @@ pub(super) async fn inbox_of(rig: &Rig, id: &TaskId) -> Arc<Inbox> {
     let tokens = rig.handler.cancellation_tokens.read().await;
     Arc::clone(
         tokens
-            .get(id)
+            .iter()
+            .find(|(k, _)| k.task_id() == id)
             .expect("the turn is registered")
+            .1
             .turn
             .inbox()
             .expect("steering is on"),

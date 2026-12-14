@@ -8,7 +8,9 @@
 #[path = "postgres_reap_ops.rs"]
 mod ops;
 
-pub(super) use ops::{request_cancel, sweep_claims, take_abandoned_batch};
+pub(super) use ops::{
+    request_cancel, sweep_claims, take_abandoned_batch, take_abandoned_batch_scoped,
+};
 
 /// Replica heartbeat table: one row per live replica, updated once per renewal
 /// interval (`O(R)` writes/sec instead of `O(N)` per-task claim writes).
@@ -225,6 +227,87 @@ const TAKE_ABANDONED_TENANT_SQL: &str = concat!(
          INSERT INTO a2a_task_claims
              (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
          SELECT c.scope, c.task_id, $4, $7 || ':' || (row_number() OVER ())::text, FALSE,
+                now() + $5 * interval '1 millisecond', FALSE
+           FROM candidates c
+         ON CONFLICT (scope, task_id) DO NOTHING
+         RETURNING scope, task_id, token
+     )
+     SELECT c.scope, c.task_id, i.token
+       FROM candidates c
+       LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
+);
+
+/// Partition-scoped counterpart to [`TAKE_ABANDONED_PLAIN_SQL`], excluding
+/// `(scope, task_id)` pairs rather than bare task ids.
+const TAKE_ABANDONED_PLAIN_SCOPED_SQL: &str = concat!(
+    "WITH candidates AS (
+         SELECT '' AS scope, t.id AS task_id
+           FROM tasks t
+          WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
+            AND t.updated_at < now() - $1 * interval '1 millisecond'
+            AND NOT EXISTS (
+                SELECT 1 FROM unnest($6::text[], $7::text[]) AS ex(scope, id)
+                 WHERE ex.scope = '' AND ex.id = t.id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM a2a_task_claims c
+                 WHERE c.scope = '' AND c.task_id = t.id AND ",
+    claim_is_live!(),
+    "       )
+            AND NOT EXISTS (
+                SELECT 1 FROM a2a_task_claims lc
+                 WHERE lc.scope = 'a2a.legacy' AND lc.task_id = t.id AND lc.expires_at >= now()
+            )
+            AND (t.hand_off_until IS NULL OR t.hand_off_until <= now() - $3 * interval '1 millisecond')
+          ORDER BY t.updated_at
+          LIMIT $2
+          FOR UPDATE OF t SKIP LOCKED
+     ),
+     inserted AS (
+         INSERT INTO a2a_task_claims
+             (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
+         SELECT c.scope, c.task_id, $4, $8 || ':' || (row_number() OVER ())::text, FALSE,
+                now() + $5 * interval '1 millisecond', FALSE
+           FROM candidates c
+         ON CONFLICT (scope, task_id) DO NOTHING
+         RETURNING scope, task_id, token
+     )
+     SELECT c.scope, c.task_id, i.token
+       FROM candidates c
+       LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
+);
+
+/// Partition-scoped counterpart to [`TAKE_ABANDONED_TENANT_SQL`], excluding
+/// `(scope, task_id)` pairs so a local turn on one partition never blocks
+/// reaping an abandoned colliding `task_id` in another partition.
+pub(in crate::store::claim) const TAKE_ABANDONED_TENANT_SCOPED_SQL: &str = concat!(
+    "WITH candidates AS (
+         SELECT t.tenant_id AS scope, t.id AS task_id
+           FROM tenant_tasks t
+          WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
+            AND t.updated_at < now() - $1 * interval '1 millisecond'
+            AND NOT EXISTS (
+                SELECT 1 FROM unnest($6::text[], $7::text[]) AS ex(scope, id)
+                 WHERE ex.scope = t.tenant_id AND ex.id = t.id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM a2a_task_claims c
+                 WHERE c.scope = t.tenant_id AND c.task_id = t.id AND ",
+    claim_is_live!(),
+    "       )
+            AND NOT EXISTS (
+                SELECT 1 FROM a2a_task_claims lc
+                 WHERE lc.scope = 'a2a.legacy' AND lc.task_id = t.id AND lc.expires_at >= now()
+            )
+            AND (t.hand_off_until IS NULL OR t.hand_off_until <= now() - $3 * interval '1 millisecond')
+          ORDER BY t.updated_at
+          LIMIT $2
+          FOR UPDATE OF t SKIP LOCKED
+     ),
+     inserted AS (
+         INSERT INTO a2a_task_claims
+             (scope, task_id, owner, token, cancel_requested, expires_at, heartbeat_managed)
+         SELECT c.scope, c.task_id, $4, $8 || ':' || (row_number() OVER ())::text, FALSE,
                 now() + $5 * interval '1 millisecond', FALSE
            FROM candidates c
          ON CONFLICT (scope, task_id) DO NOTHING

@@ -32,10 +32,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::task::TaskId;
 
 use super::{HaltScope, Halts, stop};
 use crate::handler::CancellationEntry;
+use crate::store::tenant::{PartitionedTaskKey, PartitionedTaskKeyRef};
 use crate::store::{HaltSignal, HaltStore, StoredHalt};
 
 /// How often a handler with a halt store polls it, unless
@@ -43,8 +43,8 @@ use crate::store::{HaltSignal, HaltStore, StoredHalt};
 /// sets otherwise.
 pub const DEFAULT_HALT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// The tokens of the tasks running in this process.
-type Tokens = tokio::sync::RwLock<HashMap<TaskId, CancellationEntry>>;
+/// The tokens of the tasks running in this process, keyed by `(partition, TaskId)`.
+type Tokens = tokio::sync::RwLock<HashMap<PartitionedTaskKey, CancellationEntry>>;
 
 /// A handler's link to its [`HaltStore`].
 pub struct HaltSync {
@@ -194,17 +194,16 @@ async fn next_signal(
     }
 }
 
-/// Stops `task`'s turn if it runs here in `tenant`, as a `CancelTask` taken
-/// here does: the turn is told a caller asked, then its token fires. The
-/// replica that took the cancel stored `Canceled` with that cause; the store
-/// takes the same terminal state again (`store::terminal`), so the
-/// `Canceled` the executor writes here must say it too, or it replaces the
-/// cause with none (ENG07-D5, 2026-11-29; this said a second terminal write
-/// would be refused).
-async fn cancel_here(tokens: &Tokens, tenant: &str, task: &str) {
-    if let Some(entry) = tokens.read().await.get(&TaskId::new(task))
-        && entry.tenant == tenant
-    {
+/// Stops `task`'s turn if it runs here in `partition` (tenant, and caller
+/// when callers are isolated), as a `CancelTask` taken here does: the turn is
+/// told a caller asked, then its token fires. The replica that took the cancel
+/// stored `Canceled` with that cause; the store takes the same terminal state
+/// again (`store::terminal`), so the `Canceled` the executor writes here must
+/// say it too, or it replaces the cause with none (ENG07-D5, 2026-11-29; this
+/// said a second terminal write would be refused).
+async fn cancel_here(tokens: &Tokens, partition: &str, task: &str) {
+    let lookup = PartitionedTaskKeyRef::from_str(partition, task);
+    if let Some(entry) = tokens.read().await.get(lookup.as_lookup()) {
         trace_info!(task, "cancelled on another replica; stopping it here");
         entry.turn.request_cancel();
         entry.token.cancel();
@@ -214,6 +213,7 @@ async fn cancel_here(tokens: &Tokens, tenant: &str, task: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use a2a_protocol_types::task::TaskId;
 
     /// A cancel another replica took reaches the turn running it here as a
     /// cancel taken here does: the token, and the cause, so the `Canceled`
@@ -226,11 +226,12 @@ mod tests {
         let turn = Arc::new(super::super::super::ExecutorTurn::default());
         let token = tokio_util::sync::CancellationToken::new();
         let tokens: Tokens = tokio::sync::RwLock::new(HashMap::from([(
-            TaskId::new("t"),
+            PartitionedTaskKey::new("", TaskId::new("t")),
             CancellationEntry {
                 token: token.clone(),
                 created_at: std::time::Instant::now(),
                 turn: Arc::clone(&turn),
+                partition: String::new(),
                 tenant: String::new(),
                 caller: None,
                 lineage: a2a_protocol_extensions::lineage::Lineage::origin("t"),

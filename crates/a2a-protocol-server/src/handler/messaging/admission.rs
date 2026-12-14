@@ -17,6 +17,7 @@ use super::super::RequestHandler;
 use super::basis::LeaseRead;
 use super::decisions::second_send_blocked;
 use crate::error::{ServerError, ServerResult};
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 use crate::streaming::{InMemoryQueueReader, InMemoryQueueWriter, QueueConsumer, QueueLease};
 
 /// What a successful lease hands the send path: the writer the executor will
@@ -58,12 +59,23 @@ impl RequestHandler {
     ///
     /// [`ServerError::UnsupportedOperation`] while the task's executor runs.
     pub(super) async fn reject_in_flight_send(&self, task_id: &TaskId) -> ServerResult<()> {
-        let still_blocked = self
-            .cancellation_tokens
-            .read()
-            .await
-            .get(task_id)
-            .is_some_and(second_send_blocked);
+        let still_blocked = if self.task_store.isolates_tenants() {
+            let tokens = self.cancellation_tokens.read().await;
+            TenantContext::with_partition(|partition| {
+                tokens
+                    .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .is_some_and(second_send_blocked)
+            })
+        } else {
+            // An unisolated store (`accept_unisolated_tenants`) holds only one
+            // shared row per `TaskId` across all tenants, so any live turn on
+            // that id must still block a concurrent executor from trampling it.
+            self.cancellation_tokens
+                .read()
+                .await
+                .iter()
+                .any(|(key, entry)| key.task_id() == task_id && second_send_blocked(entry))
+        };
         if !still_blocked {
             return Ok(());
         }
@@ -82,15 +94,14 @@ impl RequestHandler {
     /// stored ([`InMemoryQueueWriter::settled`](crate::streaming::InMemoryQueueWriter)),
     /// so a send that waited here reads the task as that turn left it.
     pub(super) async fn wait_for_parked_turn(&self, task_id: &TaskId) -> bool {
-        let tenant = crate::store::tenant::TenantContext::current();
         let parked_turn = {
             let tokens = self.cancellation_tokens.read().await;
-            tokens
-                .get(task_id)
-                .filter(|entry| {
-                    entry.tenant == tenant && second_send_blocked(entry) && entry.turn.is_parked()
-                })
-                .map(|entry| Arc::clone(&entry.turn))
+            TenantContext::with_partition(|partition| {
+                tokens
+                    .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .filter(|entry| second_send_blocked(entry) && entry.turn.is_parked())
+                    .map(|entry| Arc::clone(&entry.turn))
+            })
         };
         let Some(turn) = parked_turn else {
             return false;

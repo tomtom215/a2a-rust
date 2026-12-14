@@ -111,9 +111,9 @@ impl RequestHandler {
             tokens
                 .iter()
                 .filter(|(_, e)| scope.covers_turn(&e.tenant, &e.lineage.root, e.caller.as_deref()))
-                .map(|(id, e)| {
+                .map(|(key, e)| {
                     stop(&e.turn, &e.token);
-                    id.0.clone()
+                    key.task_id().0.clone()
                 })
                 .collect()
         };
@@ -279,7 +279,7 @@ impl RequestHandler {
             .await
             .iter()
             .filter(|(_, e)| scope.covers(&e.tenant, &e.lineage.root) && !e.token.is_cancelled())
-            .map(|(id, e)| (id.clone(), e.lineage.clone()))
+            .map(|(key, e)| (key.task_id().clone(), e.lineage.clone()))
             .collect();
         running.sort_unstable_by(|a, b| a.0.0.cmp(&b.0.0));
         running
@@ -321,17 +321,16 @@ impl RequestHandler {
         reason.map_or(Ok(()), |reason| Err(ServerError::Halted(reason)))
     }
 
-    /// Stops a turn whose token was just registered, if a halt of its
-    /// tenant landed while it was being admitted. See the module docs.
     /// Tells the replicas sharing the halt store that `task` in the current
-    /// tenant was cancelled, so the one running it stops it (ADR 0024). A
-    /// failed publish is logged, not returned: the store already says
-    /// `Canceled`, and the executor's next write is refused regardless.
+    /// partition (tenant, and caller when callers are isolated) was cancelled,
+    /// so the one running it stops it (ADR 0024). A failed publish is logged,
+    /// not returned: the store already says `Canceled`, and the executor's
+    /// next write is refused regardless.
     pub(crate) async fn publish_cancel(&self, task: &a2a_protocol_types::task::TaskId) {
         let Some(sync) = &self.halt_sync else { return };
         if let Err(_e) = sync
             .store
-            .publish_cancel(&TenantContext::current(), &task.0)
+            .publish_cancel(&TenantContext::partition(), &task.0)
             .await
         {
             trace_warn!(task = %task, error = %_e, "cancel not published to other replicas");

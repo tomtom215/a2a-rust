@@ -202,7 +202,14 @@ async fn a_steering_message_does_not_cancel() {
         .expect("delivered");
     let tokens = rig.handler.cancellation_tokens.read().await;
     assert!(
-        !tokens.get(&id).expect("registered").token.is_cancelled(),
+        !tokens
+            .get(&crate::store::tenant::PartitionedTaskKey::new(
+                "",
+                id.clone()
+            ))
+            .expect("registered")
+            .token
+            .is_cancelled(),
         "the token was not fired"
     );
     drop(tokens);
@@ -266,6 +273,7 @@ async fn only_a_live_unparked_turn_of_this_tenant_can_be_steered() {
         token: tokio_util::sync::CancellationToken::new(),
         created_at: std::time::Instant::now(),
         turn: Arc::new(ExecutorTurn::with_inbox(Some(Arc::new(Inbox::new(1))))),
+        partition: tenant.to_owned(),
         tenant: tenant.to_owned(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin("c"),
@@ -280,6 +288,27 @@ async fn only_a_live_unparked_turn_of_this_tenant_can_be_steered() {
         "no tenant is not acme"
     );
     assert!(super::steer::steerable(&entry(""), ""));
+    // Same-tenant cross-caller partition isolation (W1-01):
+    let caller_entry = CancellationEntry {
+        partition: format!("acme{}bearer:alice", crate::store::tenant::CALLER_SEPARATOR),
+        caller: Some("bearer:alice".to_owned()),
+        ..entry("acme")
+    };
+    assert!(super::steer::steerable(
+        &caller_entry,
+        &format!("acme{}bearer:alice", crate::store::tenant::CALLER_SEPARATOR),
+    ));
+    assert!(
+        !super::steer::steerable(
+            &caller_entry,
+            &format!("acme{}bearer:bob", crate::store::tenant::CALLER_SEPARATOR),
+        ),
+        "another caller in the same tenant cannot steer"
+    );
+    assert!(
+        !super::steer::steerable(&caller_entry, "acme"),
+        "tenant-only partition cannot steer a caller-partitioned turn"
+    );
     let cancelled = entry("acme");
     cancelled.token.cancel();
     assert!(

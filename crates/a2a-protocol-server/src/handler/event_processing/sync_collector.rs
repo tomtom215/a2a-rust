@@ -143,7 +143,12 @@ pub struct SyncCollector {
     limits: crate::handler::HandlerLimits,
     metrics: Arc<dyn crate::metrics::Metrics>,
     cancellation_tokens: Arc<
-        tokio::sync::RwLock<std::collections::HashMap<TaskId, crate::handler::CancellationEntry>>,
+        tokio::sync::RwLock<
+            std::collections::HashMap<
+                crate::store::tenant::PartitionedTaskKey,
+                crate::handler::CancellationEntry,
+            >,
+        >,
     >,
     /// Where each event is marked stored, for a subscriber's snapshot.
     applied: Option<Arc<crate::streaming::event_queue::applied::AppliedMark>>,
@@ -472,16 +477,21 @@ impl SyncCollector {
         }
     }
 
-    /// The running executor's cancellation token, if it is still registered.
+    /// The running executor's cancellation token, if it is still registered
+    /// in the current partition.
     async fn executor_token(
         &self,
         task_id: &TaskId,
     ) -> Option<tokio_util::sync::CancellationToken> {
-        self.cancellation_tokens
-            .read()
-            .await
-            .get(task_id)
-            .map(|entry| entry.token.clone())
+        let tokens = self.cancellation_tokens.read().await;
+        crate::store::tenant::TenantContext::with_partition(|partition| {
+            tokens
+                .get(
+                    crate::store::tenant::PartitionedTaskKeyRef::new(partition, task_id)
+                        .as_lookup(),
+                )
+                .map(|entry| entry.token.clone())
+        })
     }
 
     /// The answer to a send whose event's reservation, under

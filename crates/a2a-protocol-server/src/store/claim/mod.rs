@@ -282,6 +282,64 @@ pub trait TurnClaimStore: Send + Sync + 'static {
         })
     }
 
+    /// Partition-scoped counterpart to
+    /// [`take_abandoned_batch`](Self::take_abandoned_batch): `exclude_scoped`
+    /// names `(scope, task_id)` pairs held locally by this replica so an
+    /// active turn in one tenant/caller partition never suppresses reaping an
+    /// abandoned colliding `task_id` in another partition.
+    ///
+    /// # Errors
+    ///
+    /// The storage's.
+    fn take_abandoned_batch_scoped<'a>(
+        &'a self,
+        owner: &'a str,
+        ttl: Duration,
+        quiet: Duration,
+        hand_off_window: Duration,
+        exclude_scoped: &'a [(String, String)],
+        limit: usize,
+    ) -> Fut<'a, Vec<ClaimedAbandoned>> {
+        Box::pin(async move {
+            if limit == 0 {
+                return Ok(Vec::new());
+            }
+            // Fetch enough candidates so locally-held excluded rows cannot
+            // crowd out genuinely abandoned tasks behind them, while still
+            // capping the returned claims at `limit`.
+            let fetch_limit = limit.saturating_add(exclude_scoped.len());
+            let found = self
+                .abandoned_except_handed_off(quiet, hand_off_window, fetch_limit)
+                .await?;
+            let excluded: std::collections::HashSet<(&str, &str)> = exclude_scoped
+                .iter()
+                .map(|(s, id)| (s.as_str(), id.as_str()))
+                .collect();
+            let mut taken = Vec::with_capacity(found.len().min(limit));
+            for (scope, task_id) in found {
+                if taken.len() >= limit {
+                    break;
+                }
+                if excluded.contains(&(scope.as_str(), task_id.as_str())) {
+                    continue;
+                }
+                let token = uuid::Uuid::new_v4().to_string();
+                match self.claim(&scope, &task_id, owner, &token, ttl).await {
+                    Ok(true) => taken.push(ClaimedAbandoned {
+                        scope,
+                        task_id,
+                        token,
+                    }),
+                    Ok(false) => {}
+                    Err(_e) => {
+                        trace_warn!(task_id, error = %_e, "abandoned task not claimed");
+                    }
+                }
+            }
+            Ok(taken)
+        })
+    }
+
     /// Tasks that are **finished** whose claim is still there and expired for
     /// at least `quiet`: a turn that did not end the way a turn ends.
     ///

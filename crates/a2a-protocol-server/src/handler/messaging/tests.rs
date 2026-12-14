@@ -174,11 +174,12 @@ async fn seed_cancelled_tokens(handler: &RequestHandler, n: usize) -> Vec<TaskId
         let token = tokio_util::sync::CancellationToken::new();
         token.cancel();
         tokens.insert(
-            id.clone(),
+            crate::store::tenant::PartitionedTaskKey::new("", id.clone()),
             CancellationEntry {
                 turn: std::sync::Arc::default(),
                 token,
                 created_at: Instant::now(),
+                partition: String::new(),
                 tenant: String::new(),
                 caller: None,
                 lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -225,7 +226,10 @@ async fn sweep_evicts_cancelled_tokens_once_the_map_is_at_capacity() {
     let tokens = handler.cancellation_tokens.read().await;
     for id in &stale {
         assert!(
-            !tokens.contains_key(id),
+            !tokens.contains_key(&crate::store::tenant::PartitionedTaskKey::new(
+                "",
+                id.clone()
+            )),
             "cancelled token {id:?} should have been evicted by the sweep"
         );
     }
@@ -1969,11 +1973,12 @@ async fn a_live_token_alone_refuses_a_resend() {
         .await
         .unwrap();
     handler.cancellation_tokens.write().await.insert(
-        task_id.clone(),
+        crate::store::tenant::PartitionedTaskKey::new("", task_id.clone()),
         CancellationEntry {
             turn: std::sync::Arc::default(),
             token: tokio_util::sync::CancellationToken::new(),
             created_at: Instant::now(),
+            partition: String::new(),
             tenant: String::new(),
             caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2012,11 +2017,12 @@ async fn a_cancelled_token_alone_does_not_refuse_a_resend() {
     let token = tokio_util::sync::CancellationToken::new();
     token.cancel();
     handler.cancellation_tokens.write().await.insert(
-        task_id.clone(),
+        crate::store::tenant::PartitionedTaskKey::new("", task_id.clone()),
         CancellationEntry {
             turn: std::sync::Arc::default(),
             token,
             created_at: Instant::now(),
+            partition: String::new(),
             tenant: String::new(),
             caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2108,13 +2114,14 @@ async fn a_refused_inline_push_config_releases_the_queue_and_token() {
 async fn seed_aged_token(handler: &RequestHandler, id: &str) -> TaskId {
     let id = TaskId::new(id);
     handler.cancellation_tokens.write().await.insert(
-        id.clone(),
+        crate::store::tenant::PartitionedTaskKey::new("", id.clone()),
         CancellationEntry {
             turn: std::sync::Arc::default(),
             token: tokio_util::sync::CancellationToken::new(),
             created_at: Instant::now()
                 .checked_sub(std::time::Duration::from_secs(2))
                 .expect("two seconds ago is representable on any booted host"),
+            partition: String::new(),
             tenant: String::new(),
             caller: None,
             lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2150,7 +2157,11 @@ async fn the_sweep_evicts_an_aged_token_whose_queue_is_gone() {
         .await;
 
     assert!(
-        !handler.cancellation_tokens.read().await.contains_key(&aged),
+        !handler
+            .cancellation_tokens
+            .read()
+            .await
+            .contains_key(&crate::store::tenant::PartitionedTaskKey::new("", aged)),
         "an aged token with no queue behind it is swept"
     );
 }
@@ -2175,11 +2186,91 @@ async fn the_sweep_keeps_an_aged_token_whose_queue_is_live() {
         .await;
 
     assert!(
-        handler.cancellation_tokens.read().await.contains_key(&aged),
+        handler.cancellation_tokens.read().await.contains_key(
+            &crate::store::tenant::PartitionedTaskKey::new("", aged.clone())
+        ),
         "an aged token whose queue is live is kept"
     );
     drop(writer);
     handler.event_queue_manager.destroy(&aged).await;
+}
+
+/// Regression (W1-01): aged-token queue confirmation must check the candidate's
+/// own partition, not the request's partition or bare `TaskId`.
+///
+/// Here Alice has an aged token with NO live queue while Bob holds a live queue
+/// for the EXACT SAME colliding `TaskId` in the same tenant `"acme"`. A sweep
+/// triggered from `"globex"` must evict Alice's stale token and preserve Bob's
+/// live token.
+#[tokio::test]
+async fn the_sweep_checks_queue_liveness_in_each_candidates_own_partition() {
+    use crate::store::tenant::{CALLER_SEPARATOR, PartitionedTaskKey, TenantContext};
+
+    let handler = handler_with_token_cap(2);
+    let shared_id = TaskId::new("colliding-aged-id");
+    let alice_part = format!("acme{CALLER_SEPARATOR}bearer:alice");
+    let bob_part = format!("acme{CALLER_SEPARATOR}bearer:bob");
+    let alice_key = PartitionedTaskKey::new(&alice_part, shared_id.clone());
+    let bob_key = PartitionedTaskKey::new(&bob_part, shared_id.clone());
+    let old = Instant::now()
+        .checked_sub(std::time::Duration::from_secs(2))
+        .expect("two seconds ago is representable");
+
+    {
+        let mut tokens = handler.cancellation_tokens.write().await;
+        for (key, partition, caller) in [
+            (alice_key.clone(), &alice_part, "bearer:alice"),
+            (bob_key.clone(), &bob_part, "bearer:bob"),
+        ] {
+            tokens.insert(
+                key,
+                CancellationEntry {
+                    turn: std::sync::Arc::default(),
+                    token: tokio_util::sync::CancellationToken::new(),
+                    created_at: old,
+                    partition: partition.clone(),
+                    tenant: "acme".to_owned(),
+                    caller: Some(caller.to_owned()),
+                    lineage: a2a_protocol_extensions::lineage::Lineage::origin("root"),
+                },
+            );
+        }
+    }
+
+    // Only Bob has a live queue for `shared_id`.
+    let crate::streaming::QueueLease::Created { writer, .. } =
+        TenantContext::scope_partition(&bob_part, "", async {
+            handler
+                .event_queue_manager
+                .lease(&shared_id, crate::streaming::QueueConsumer::Collector, None)
+                .await
+        })
+        .await
+    else {
+        panic!("bob's queue must lease");
+    };
+
+    // Trigger the sweep from an unrelated tenant ("globex") so `TenantContext`
+    // during sweep matches neither Alice nor Bob.
+    let _ = TenantContext::scope("globex", async {
+        handler
+            .on_send_message(make_params(None), false, None)
+            .await
+    })
+    .await;
+
+    let tokens = handler.cancellation_tokens.read().await;
+    assert!(
+        !tokens.contains_key(&alice_key),
+        "alice's stale aged token (no queue in alice's partition) must be evicted even though bob has a live queue on the same TaskId"
+    );
+    assert!(
+        tokens.contains_key(&bob_key),
+        "bob's aged token (with a live queue in bob's partition) must be preserved"
+    );
+    drop(tokens);
+    drop(writer);
+    handler.event_queue_manager.destroy_key(&bob_key).await;
 }
 
 // ── Send-path decision helpers ────────────────────────────────────────
@@ -2190,6 +2281,7 @@ fn second_send_blocked_iff_token_live() {
         turn: std::sync::Arc::default(),
         token: tokio_util::sync::CancellationToken::new(),
         created_at: Instant::now(),
+        partition: String::new(),
         tenant: String::new(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2205,6 +2297,7 @@ fn second_send_blocked_iff_token_live() {
         turn: std::sync::Arc::default(),
         token,
         created_at: Instant::now(),
+        partition: String::new(),
         tenant: String::new(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2257,6 +2350,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         turn: std::sync::Arc::default(),
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
+        partition: String::new(),
         tenant: String::new(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2271,6 +2365,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         turn: std::sync::Arc::default(),
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
+        partition: String::new(),
         tenant: String::new(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -2288,6 +2383,7 @@ fn token_still_evictable_spares_fresh_live_token() {
         turn: std::sync::Arc::default(),
         token: tokio_util::sync::CancellationToken::new(),
         created_at: now,
+        partition: String::new(),
         tenant: String::new(),
         caller: None,
         lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),
@@ -3149,15 +3245,24 @@ async fn a_send_dropped_mid_commit_releases_what_it_took() {
 
     // Whatever releases a dropped send's resources may be spawned; give it
     // a bounded moment rather than a fixed sleep.
+    let id_key = crate::store::tenant::PartitionedTaskKey::new("", id.clone());
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    while (handler.cancellation_tokens.read().await.contains_key(&id)
+    while (handler
+        .cancellation_tokens
+        .read()
+        .await
+        .contains_key(&id_key)
         || handler.event_queue_manager.active_count().await > 0)
         && tokio::time::Instant::now() < deadline
     {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(
-        !handler.cancellation_tokens.read().await.contains_key(&id),
+        !handler
+            .cancellation_tokens
+            .read()
+            .await
+            .contains_key(&id_key),
         "a dropped send left its cancellation token registered"
     );
     assert_eq!(
@@ -3203,11 +3308,12 @@ fn gated_handler(
 async fn a_send_dropped_while_waiting_leaves_the_running_turn_cancelable() {
     let (_store, handler) = gated_handler(std::time::Duration::from_secs(3600));
     let id = park(&handler, "ctx-wait-drop").await;
+    let id_key = crate::store::tenant::PartitionedTaskKey::new("", id.clone());
     let running = handler
         .cancellation_tokens
         .read()
         .await
-        .get(&id)
+        .get(&id_key)
         .map(|e| std::sync::Arc::clone(&e.turn))
         .expect("the parked turn's executor is still running");
 
@@ -3227,7 +3333,7 @@ async fn a_send_dropped_while_waiting_leaves_the_running_turn_cancelable() {
         .cancellation_tokens
         .read()
         .await
-        .get(&id)
+        .get(&id_key)
         .map(|e| std::sync::Arc::clone(&e.turn));
     assert!(
         still.is_some_and(|t| std::sync::Arc::ptr_eq(&t, &running)),

@@ -85,7 +85,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use a2a_protocol_types::agent_card::AgentCard;
-use a2a_protocol_types::task::TaskId;
 
 use crate::error::ServerResult;
 use crate::executor::AgentExecutor;
@@ -93,6 +92,7 @@ use crate::interceptor::ServerInterceptorChain;
 use crate::metrics::Metrics;
 use crate::push::{PushConfigStore, PushSender};
 use crate::store::TaskStore;
+use crate::store::tenant::PartitionedTaskKey;
 use crate::streaming::{EventQueueManager, InMemoryQueueReader};
 use crate::tenant_config::PerTenantConfig;
 use crate::tenant_resolver::TenantResolver;
@@ -201,8 +201,10 @@ pub struct RequestHandler {
     /// URIs of all agent-card extensions (for computing the activated set
     /// echoed back on HTTP responses).
     pub(crate) declared_extensions: Vec<String>,
-    /// Cancellation tokens for in-flight tasks (keyed by [`TaskId`]).
-    pub(crate) cancellation_tokens: Arc<tokio::sync::RwLock<HashMap<TaskId, CancellationEntry>>>,
+    /// Cancellation tokens for in-flight tasks, keyed by
+    /// `(TenantContext::partition(), TaskId)` ([`PartitionedTaskKey`]).
+    pub(crate) cancellation_tokens:
+        Arc<tokio::sync::RwLock<HashMap<PartitionedTaskKey, CancellationEntry>>>,
     /// Sharded, tenant-scoped per-key locks that serialise check-then-act
     /// sequences for the messaging and push-config paths. See
     /// [`locks`](self::locks) for striping, automatic drop reclamation, and
@@ -263,6 +265,9 @@ pub(crate) struct CancellationEntry {
     /// finished. Admission reads it to tell a continuation racing the end of
     /// a turn from a send into a task that is genuinely still working (N21).
     pub(crate) turn: Arc<ExecutorTurn>,
+    /// The full storage partition (`TenantContext::partition()`) the task
+    /// belongs to: tenant, plus caller when callers are isolated.
+    pub(crate) partition: String,
     /// The tenant the task belongs to (`""` without one), so a
     /// [`halt`](RequestHandler::halt) of one tenant finds its tasks.
     pub(crate) tenant: String,

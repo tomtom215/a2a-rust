@@ -15,7 +15,10 @@ use sqlx::{Postgres, Transaction};
 
 use super::super::super::{ClaimedAbandoned, ClaimedTasks};
 use super::super::{PostgresTurnClaims, failed, millis};
-use super::{TAKE_ABANDONED_PLAIN_SQL, TAKE_ABANDONED_TENANT_SQL};
+use super::{
+    TAKE_ABANDONED_PLAIN_SCOPED_SQL, TAKE_ABANDONED_PLAIN_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL,
+    TAKE_ABANDONED_TENANT_SQL,
+};
 
 /// Locked claim row shape shared by [`take_abandoned_batch`] and [`sweep_claims`].
 type LockedClaim = (String, String, String, bool, bool);
@@ -301,6 +304,37 @@ async fn take_over_conflicted(
         .collect())
 }
 
+async fn finish_abandoned_batch(
+    mut tx: Transaction<'_, Postgres>,
+    rows: Vec<(String, String, Option<String>)>,
+    owner: &str,
+    ttl_ms: i64,
+    batch_nonce: &str,
+) -> A2aResult<Vec<ClaimedAbandoned>> {
+    let mut claimed = Vec::with_capacity(rows.len());
+    let mut conflicted = Vec::new();
+    for (scope, task_id, token) in rows {
+        match token {
+            Some(token) => claimed.push(ClaimedAbandoned {
+                scope,
+                task_id,
+                token,
+            }),
+            None => conflicted.push((scope, task_id)),
+        }
+    }
+    if !conflicted.is_empty() {
+        let taken = take_over_conflicted(&mut tx, &conflicted, owner, ttl_ms, batch_nonce)
+            .await
+            .map_err(|e| failed("take_abandoned_batch", &e))?;
+        claimed.extend(taken);
+    }
+    tx.commit()
+        .await
+        .map_err(|e| failed("take_abandoned_batch", &e))?;
+    Ok(claimed)
+}
+
 /// Atomically selects and claims up to `limit` abandoned tasks using
 /// `FOR UPDATE OF t SKIP LOCKED` so concurrent replicas never double-reap.
 pub(in crate::store::claim::postgres) async fn take_abandoned_batch(
@@ -338,26 +372,47 @@ pub(in crate::store::claim::postgres) async fn take_abandoned_batch(
         .fetch_all(&mut *tx)
         .await
         .map_err(|e| failed("take_abandoned_batch", &e))?;
-    let mut claimed = Vec::with_capacity(rows.len());
-    let mut conflicted = Vec::new();
-    for (scope, task_id, token) in rows {
-        match token {
-            Some(token) => claimed.push(ClaimedAbandoned {
-                scope,
-                task_id,
-                token,
-            }),
-            None => conflicted.push((scope, task_id)),
-        }
-    }
-    if !conflicted.is_empty() {
-        let taken = take_over_conflicted(&mut tx, &conflicted, owner, ttl_ms, &batch_nonce)
-            .await
-            .map_err(|e| failed("take_abandoned_batch", &e))?;
-        claimed.extend(taken);
-    }
-    tx.commit()
+    finish_abandoned_batch(tx, rows, owner, ttl_ms, &batch_nonce).await
+}
+
+/// Partition-scoped counterpart to [`take_abandoned_batch`]: excludes
+/// `(scope, task_id)` pairs so an active local turn in one partition never
+/// blocks reaping an abandoned colliding `task_id` in another partition.
+pub(in crate::store::claim::postgres) async fn take_abandoned_batch_scoped(
+    store: &PostgresTurnClaims,
+    owner: &str,
+    ttl: Duration,
+    quiet: Duration,
+    hand_off_window: Duration,
+    exclude_scoped: &[(String, String)],
+    limit: usize,
+) -> A2aResult<Vec<ClaimedAbandoned>> {
+    let Some(tasks) = store.tasks else {
+        return Ok(Vec::new());
+    };
+    let sql = match tasks {
+        ClaimedTasks::Plain => TAKE_ABANDONED_PLAIN_SCOPED_SQL,
+        ClaimedTasks::Tenant => TAKE_ABANDONED_TENANT_SCOPED_SQL,
+    };
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let batch_nonce = uuid::Uuid::new_v4().to_string();
+    let ttl_ms = millis(ttl);
+    let excluded_partitions: Vec<&str> = exclude_scoped.iter().map(|(s, _)| s.as_str()).collect();
+    let excluded_task_ids: Vec<&str> = exclude_scoped.iter().map(|(_, id)| id.as_str()).collect();
+    let mut tx = crate::store::pg_retry::checked(store.pool.begin())
         .await
-        .map_err(|e| failed("take_abandoned_batch", &e))?;
-    Ok(claimed)
+        .map_err(|e| failed("take_abandoned_batch_scoped", &e))?;
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(sql)
+        .bind(millis(quiet))
+        .bind(limit)
+        .bind(millis(hand_off_window))
+        .bind(owner)
+        .bind(ttl_ms)
+        .bind(&excluded_partitions)
+        .bind(&excluded_task_ids)
+        .bind(&batch_nonce)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| failed("take_abandoned_batch_scoped", &e))?;
+    finish_abandoned_batch(tx, rows, owner, ttl_ms, &batch_nonce).await
 }

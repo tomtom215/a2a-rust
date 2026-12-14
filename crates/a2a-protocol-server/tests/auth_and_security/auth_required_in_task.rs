@@ -425,16 +425,29 @@ async fn cross_tenant_continuation_does_not_wake_other_tenants_parked_turn() {
         .await
         .expect("seed beta task");
     let mut beta_msg = Message::user_text("m-beta", "cross-tenant probe");
-    beta_msg.task_id = Some(task_id);
+    beta_msg.task_id = Some(task_id.clone());
     let mut beta_params = MessageSendParams::new(beta_msg);
     beta_params.tenant = Some("beta".into());
-    let _ = handler.on_send_message(beta_params, false, None).await;
+    // With partition-keyed live task maps (W1-01), tenant `beta`'s continuation
+    // on its own colliding `task_id` succeeds independently instead of being
+    // blocked by `acme`'s in-flight turn, and still does not wake `acme`.
+    let SendMessageResult::Response(SendMessageResponse::Task(beta_done)) = handler
+        .on_send_message(beta_params, false, None)
+        .await
+        .expect("beta continuation on its own colliding task_id must succeed")
+    else {
+        panic!("expected Task response for beta continuation");
+    };
+    assert_eq!(beta_done.id, task_id);
+    assert_eq!(beta_done.status.state, TaskState::Completed);
 
-    // Tenant `acme`'s parked executor must still be alive waiting on `credential`.
+    // Tenant `acme`'s parked executor must still be alive waiting on `credential`
+    // (if `beta` had woken it via `ContinuationRequested`, it would have exited
+    // without emitting `Completed` and `wait_until_completed` would return false).
     credential.notify_one();
     assert!(
         wait_until_completed(&mut stream).await,
         "beta continuation must not prematurely wake acme's parked AUTH_REQUIRED turn"
     );
-    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

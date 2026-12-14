@@ -19,7 +19,7 @@ use sqlx::postgres::PgPool;
 use super::postgres_steering as steering;
 use super::{ClaimedAbandoned, Fut, Handed, HeldClaim, PendingSteering, TurnClaimStore};
 #[cfg(test)]
-pub(super) use reap::ABANDONED_TENANT_SQL;
+pub(super) use reap::{ABANDONED_TENANT_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL};
 pub use reap::{
     ADD_HAND_OFF_PLAIN_SQL, ADD_HAND_OFF_TENANT_SQL, ADD_HEARTBEAT_MANAGED_SQL,
     CREATE_EXPIRES_INDEX_SQL, CREATE_HAND_OFF_PLAIN_INDEX_SQL, CREATE_HAND_OFF_TENANT_INDEX_SQL,
@@ -442,6 +442,26 @@ impl TurnClaimStore for PostgresTurnClaims {
             quiet,
             hand_off_window,
             exclude_task_ids,
+            limit,
+        ))
+    }
+
+    fn take_abandoned_batch_scoped<'a>(
+        &'a self,
+        owner: &'a str,
+        ttl: Duration,
+        quiet: Duration,
+        hand_off_window: Duration,
+        exclude_scoped: &'a [(String, String)],
+        limit: usize,
+    ) -> Fut<'a, Vec<ClaimedAbandoned>> {
+        Box::pin(reap::take_abandoned_batch_scoped(
+            self,
+            owner,
+            ttl,
+            quiet,
+            hand_off_window,
+            exclude_scoped,
             limit,
         ))
     }

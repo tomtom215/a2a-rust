@@ -47,7 +47,7 @@ use super::super::ExecutorTurn;
 use super::super::locks::KeyLockGuard;
 use crate::push::PushConfigStore;
 use crate::store::TaskStore;
-use crate::store::tenant::{CapturedTenant, TenantContext};
+use crate::store::tenant::{CapturedTenant, PartitionedTaskKey, TenantContext};
 use crate::streaming::EventQueueManager;
 
 use super::execute::CancellationTokens;
@@ -55,6 +55,7 @@ use super::execute::CancellationTokens;
 /// What one send has taken so far, released on drop unless disarmed.
 pub(super) struct CommitGuard {
     task_id: TaskId,
+    partition_key: PartitionedTaskKey,
     queues: EventQueueManager,
     tokens: CancellationTokens,
     store: Arc<dyn TaskStore>,
@@ -89,15 +90,18 @@ impl CommitGuard {
         key: Option<String>,
         context: Option<KeyLockGuard>,
     ) -> Self {
+        let captured = TenantContext::capture();
+        let partition_key = PartitionedTaskKey::new(captured.partition(), task_id.clone());
         Self {
             task_id,
+            partition_key,
             queues,
             tokens,
             store,
             push_store,
             key,
             context,
-            tenant: Some(TenantContext::capture()),
+            tenant: Some(captured),
             created_row: false,
             leased: false,
             turn: None,
@@ -132,6 +136,7 @@ impl Drop for CommitGuard {
             return;
         }
         let task_id = self.task_id.clone();
+        let partition_key = self.partition_key.clone();
         let queues = self.queues.clone();
         let tokens = Arc::clone(&self.tokens);
         let store = Arc::clone(&self.store);
@@ -162,15 +167,15 @@ impl Drop for CommitGuard {
                 let _ = store.delete(&task_id).await;
             }
             if leased {
-                queues.destroy(&task_id).await;
+                queues.destroy_key(&partition_key).await;
             }
             if let Some(turn) = turn {
                 let mut map = tokens.write().await;
                 if map
-                    .get(&task_id)
+                    .get(&partition_key)
                     .is_some_and(|e| Arc::ptr_eq(&e.turn, &turn))
                 {
-                    map.remove(&task_id);
+                    map.remove(&partition_key);
                 }
             }
             if let Some(key) = key {

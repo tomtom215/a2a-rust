@@ -226,8 +226,8 @@ impl Reaper {
         lease: &LapsedLease,
         generation: Option<u64>,
     ) {
-        // A turn here runs the task: its watcher stops it.
-        if claims.holds_task(&lease.task_id) {
+        // A turn here runs the task in this partition: its watcher stops it.
+        if claims.holds_task(&lease.tenant, &lease.task_id) {
             return;
         }
         match self.end_parked(claims, leases, lease, generation).await {

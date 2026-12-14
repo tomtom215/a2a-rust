@@ -356,11 +356,12 @@ async fn the_poll_that_reads_a_halt_stops_what_it_covers() {
     for tenant in ["acme", "globex"] {
         let token = tokio_util::sync::CancellationToken::new();
         tokens.write().await.insert(
-            TaskId::new(tenant),
+            crate::store::tenant::PartitionedTaskKey::new(tenant, TaskId::new(tenant)),
             CancellationEntry {
                 token: token.clone(),
                 created_at: std::time::Instant::now(),
                 turn: Arc::new(ExecutorTurn::default()),
+                partition: tenant.to_owned(),
                 tenant: tenant.to_owned(),
                 caller: None,
                 lineage: a2a_protocol_extensions::lineage::Lineage::origin(""),

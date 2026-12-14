@@ -40,6 +40,6 @@
 mod context;
 mod store;
 
-pub(crate) use context::CALLER_SEPARATOR;
+pub(crate) use context::{CALLER_SEPARATOR, PartitionedTaskKey, PartitionedTaskKeyRef};
 pub use context::{CapturedTenant, TenantContext};
 pub use store::{TenantAwareInMemoryTaskStore, TenantStoreConfig};

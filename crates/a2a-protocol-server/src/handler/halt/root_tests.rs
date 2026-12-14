@@ -301,11 +301,16 @@ async fn only_the_poll_that_first_reads_a_halt_stops_what_it_covers() {
             token: token.clone(),
             created_at: std::time::Instant::now(),
             turn: Arc::new(ExecutorTurn::default()),
+            partition: tenant.to_owned(),
             tenant: tenant.to_owned(),
             caller: None,
             lineage: Lineage::origin(root),
         };
-        (TaskId::new(id), entry, token)
+        (
+            crate::store::tenant::PartitionedTaskKey::new(tenant, TaskId::new(id)),
+            entry,
+            token,
+        )
     };
     let mut fired = Vec::new();
     for (id, tenant, root) in [("a", "x", "job"), ("b", "x", "other"), ("c", "y", "job")] {
@@ -366,11 +371,12 @@ async fn running_in_root_lists_the_live_turns_of_one_job_in_id_order() {
         let mut lineage = job.clone();
         lineage.root = root.to_owned();
         h.cancellation_tokens.write().await.insert(
-            TaskId::new(id),
+            crate::store::tenant::PartitionedTaskKey::new(tenant, TaskId::new(id)),
             CancellationEntry {
                 token,
                 created_at: std::time::Instant::now(),
                 turn: Arc::new(ExecutorTurn::default()),
+                partition: tenant.to_owned(),
                 tenant: tenant.to_owned(),
                 caller: None,
                 lineage,

@@ -50,7 +50,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{ServerError, ServerResult};
 use crate::store::TurnClaimStore;
-use crate::store::tenant::TenantContext;
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 
 use super::{ExecutorTurn, RequestHandler};
 
@@ -290,7 +290,10 @@ impl RequestHandler {
             {
                 break;
             }
-            let runs_here = self.cancellation_tokens.read().await.contains_key(task_id);
+            let runs_here = {
+                let tokens = self.cancellation_tokens.read().await;
+                tokens.contains_key(PartitionedTaskKeyRef::new(&scope, task_id).as_lookup())
+            };
             let now = tokio::time::Instant::now();
             if runs_here || now >= deadline {
                 return Err(busy(task_id));
