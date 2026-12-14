@@ -264,7 +264,7 @@ pub async fn run(
         return Ok(());
     }
     println!("Done. The three agents are still serving — probe them with curl or");
-    println!("the TCK (cargo run -p a2a-tck -- --url {triage_url}),");
+    println!("the CLI (cargo run -p a2a-cli -- card {triage_url}),");
     println!("or press Ctrl+C (or send SIGTERM) to stop.");
     a2a_protocol_server::shutdown_signal().await;
     Ok(())

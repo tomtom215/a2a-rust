@@ -44,7 +44,6 @@ The A2A protocol was originally developed by Google and [donated to the Linux Fo
 |---|---|
 | **A2A v1.0.1 wire types** | The spec's structs, enums, and fields with serde annotations matched to the wire format, plus strictly parsed `ProtocolVersion` (`1.0` default; `V1_0`/`V1_1` negotiation via `with_supported_versions`) |
 | **Quad transport** | JSON-RPC 2.0, REST, WebSocket (`websocket`; a custom binding this project defines), and gRPC (`grpc`) — client and server |
-| **SLIMRPC binding** | A2A over the [AGNTCY SLIM](https://github.com/agntcy/slim) fabric via [`a2a-protocol-slimrpc`](bindings/a2a-protocol-slimrpc) — all eleven methods plus multicast. Community-contributed binding, **not** part of the ratified v1.0 spec, and outside the TCK conformance claim |
 | **SSE streaming** | Real-time `SendStreamingMessage` / `SubscribeToTask` with broadcast multi-subscriber event streams |
 | **Push notifications** | Pluggable `PushSender` trait with HTTP webhook implementation |
 | **Agent card discovery** | `/.well-known/agent-card.json` serving + client-side resolution; hot-reload via file polling or SIGHUP (Unix) |
@@ -132,9 +131,9 @@ The three bundled dashboards under 15 minutes of load from the repository's test
 | | |
 |---|---|
 | **Mutation-tested** | `cargo-mutants` runs on a pull request labelled `mutation-test`, on the lines it changes (`--in-diff`), and fails the gate if any mutant goes undetected by the test suite or times out; an unlabelled pull request's gate fails, saying it has not run (a skipped required check would pass). A full sweep runs weekly and on demand |
-| **No `unsafe`** | `#![forbid(unsafe_code)]` at the root of all eight workspace library crates (the seven publishable crates plus `a2a-protocol-discovery`), `tools/a2a-cli`, `benches/src`, and `tck/src`; zero `unsafe` in runtime library code. Outside `src/`, `unsafe` is confined to five protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses (`GlobalAlloc`), and env-mutating integration tests under `crates/*/tests/`. The out-of-workspace `a2a-protocol-slimrpc` binding contains no `unsafe` |
+| **No `unsafe`** | `#![forbid(unsafe_code)]` at the root of all eight workspace library crates (the seven publishable crates plus `a2a-protocol-discovery`), `tools/a2a-cli`, and `benches/src`; zero `unsafe` in runtime library code. Outside `src/`, `unsafe` is confined to protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses (`GlobalAlloc`), and env-mutating integration tests under `crates/*/tests/` |
 | **Regression-gated benchmarks** | Pull requests run `transport_throughput` and `protocol_overhead` twice (base branch vs PR) and fail when the 95 %-CI lower bound of a benchmark's median regression exceeds 50 % (default; `from_str/16384` is excluded from the gate outright, with the measurements that justified it in `benchmarks.yml`, because a 75 % override was tried and was not enough) — only statistically confident, substantial regressions trip the gate. See [`book/src/reference/regression-gate.md`](book/src/reference/regression-gate.md) for the threshold's derivation and the runner-noise limitations behind it |
-| **Conformance-gated** | The in-repo conformance runner grades all four bindings — JSON-RPC, REST, WebSocket, and gRPC — plus cross-binding equivalence, on every push to `main` and every pull request. Measurement against the A2A project's *official* TCK is reported separately under [Project Status](#project-status), including what that suite does not cover |
+| **Conformance-gated** | Graded on every push to `main` and every pull request against the A2A project's official `a2aproject/a2a-tck` suite and official Go `a2aproject/a2a-inspector`, plus in-repo 4-binding equivalence & raw WebSocket wire tests (`binding_equivalence`) and `a2aproject/a2a-itk` ACTS conformance. Full results and scope are reported under [Project Status](#project-status) |
 
 ## Crate Structure
 
@@ -148,18 +147,10 @@ The three bundled dashboards under 15 minutes of load from the repository's test
 | [`a2a-protocol-server`](crates/a2a-protocol-server) | Server framework, pluggable stores, dispatchers, admin control plane, audit, tool loop | Building an agent that handles A2A requests |
 | [`a2a-protocol-sdk`](crates/a2a-protocol-sdk) | Umbrella re-export (`types`, `extensions`, `client`, `server`) + `prelude` | Quick-start / full-stack usage |
 | [`a2a-protocol-discovery`](crates/a2a-protocol-discovery) | Local-network mDNS / DNS-SD agent announcement and discovery (currently `publish = false`) | LAN discovery during development or local clusters |
-| [`a2a-protocol-slimrpc`](bindings/a2a-protocol-slimrpc) | A2A over the AGNTCY SLIM fabric (out of workspace, independent lockfile) | Your agents already live on SLIM |
 
 `a2a-protocol-client` and `a2a-protocol-server` are **siblings** — neither depends on the other. Use only the crates you need.
 
-`a2a-protocol-slimrpc` sits outside the workspace with its own lockfile because
-`agntcy-slim-rpc` brings 387 transitive dependencies (including a native C
-crypto build) compared to 11 for `a2a-protocol-types`. None of that reaches the
-workspace crates above, which do not depend on it. It is versioned independently
-on the `0.7` line —
-[`bindings/a2a-protocol-slimrpc/Cargo.toml`](bindings/a2a-protocol-slimrpc/Cargo.toml)
-is authoritative for its exact version — see
-[the book chapter](https://a2a-rust.com/bindings/slimrpc.html) for details.
+> **SLIMRPC note:** The experimental `a2a-protocol-slimrpc` crate has been retired from this repository; see [the book chapter](https://a2a-rust.com/bindings/slimrpc.html) for details and migration to the A2A project's first-party [`a2a-slimrpc`](https://crates.io/crates/a2a-slimrpc).
 
 ## Quick Start
 
@@ -370,18 +361,19 @@ binding, prints whether the model answered, and exits; an answer given without
 a model is labelled as a mechanical fallback, never passed off as the model's.
 Set `A2A_BIND_ADDR` to serve instead, where a provider error fails the task.
 
-### Technology Compatibility Kit (TCK)
+### Conformance & Interoperability Suites
 
-A standalone conformance test runner that grades an A2A server over any of
-the four bindings — JSON-RPC, REST, WebSocket and gRPC — and `tck.yml` runs
-it against this repository's server on all four:
+Conformance is graded against the Linux Foundation / AAIF official suites (`a2aproject/a2a-tck`, Go `a2aproject/a2a-inspector`, and `a2aproject/a2a-itk` ACTS) alongside in-repo 4-binding equivalence & raw WebSocket wire tests:
 
 ```bash
-# Test a local server
-cargo run -p a2a-tck -- --url http://localhost:8080 --binding jsonrpc
+# Run 4-binding equivalence (JSON-RPC, HTTP+JSON, gRPC, WebSocket) & WS wire tests
+cargo test -p a2a-protocol-sdk --all-features --test binding_equivalence
 
-# Run the full cross-language ITK (requires Docker)
-docker compose -f itk/docker-compose.yml up --build --abort-on-container-exit
+# Start the official TCK / a2a-inspector SUT (JSON-RPC + HTTP+JSON on :9999, gRPC on :9998)
+SUT_HOST=127.0.0.1:9999 SUT_GRPC_HOST=127.0.0.1:9998 cargo run --release -p a2a-tck-sut
+
+# Run official ACTS conformance via a2aproject/a2a-itk (requires Docker)
+A2A_ITK_REVISION=604239c697f03f9b1c012c918caf3bb543c8e4ed ITK_ACTS_RUN=1 bash itk/run_itk.sh
 ```
 
 Every example, with its run command and what it needs: [examples/README.md](examples/README.md).
@@ -504,13 +496,13 @@ Published as `0.x`. All 11 A2A methods are implemented across the four transport
 
 ### Conformance Summary
 
-Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37c`), **87 of 115 MUST requirements pass and 0 fail** on the full profile (5 skipped, 7 manual, 16 not tested by the upstream suite; capability-negotiation requirements `CORE-CAP-*` are graded by CI's minimal and required-extension profiles). The 22 MUST requirements left ungraded by the upstream suite are mapped requirement-by-requirement to in-repo tests (including 4-binding equivalence tests for `BIND-EQUIV-*`) in [`tck/untested-musts.toml`](tck/untested-musts.toml), gated in CI so no cited test can drift or be ignored.
+Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37c`), **87 of 115 MUST requirements pass and 0 fail** on the full profile (5 skipped, 7 manual, 16 not tested by the upstream suite; capability-negotiation requirements `CORE-CAP-*` are graded by CI's minimal and required-extension profiles). In addition, `official-tck.yml` validates the live SUT across JSON-RPC, HTTP+JSON, and gRPC using the official Go `a2aproject/a2a-inspector` binary (`v1.0.0-alpha.2`, SHA-256 verified), and `crates/a2a-protocol-sdk/tests/binding_equivalence/` verifies 4-binding equivalence (`BIND-EQUIV-*`) and outside-in raw WebSocket wire conformance.
 
 | Suite | Scope | Latest Result | Evidence |
 |---|---|---|---|
-| **Official TCK** (`a2a-tck`) | Full profile + minimal/extension profiles | 87 / 115 MUST pass, **0 fail** (28 ungraded upstream) | [`docs/official-tck-findings.md`](docs/official-tck-findings.md), [`tck/untested-musts.toml`](tck/untested-musts.toml) |
-| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`acts/reports/2026-10-08/`](acts/reports/2026-10-08/) |
-| **In-Repo TCK** (`a2a-tck`) | JSON-RPC, REST, WebSocket, gRPC + cross-binding equivalence | Gated on every push and pull request | [`.github/workflows/tck.yml`](.github/workflows/tck.yml) |
+| **Official TCK** (`a2a-tck`) + **Go `a2a-inspector`** | Full + minimal/extension profiles & live inspector checks (JSON-RPC, HTTP+JSON, gRPC) | 87 / 115 MUST pass, **0 fail**; inspector 0 findings across all 3 bindings | [`docs/official-tck-findings.md`](docs/official-tck-findings.md), [`.github/workflows/official-tck.yml`](.github/workflows/official-tck.yml) |
+| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`acts/reports/2026-10-08/`](acts/reports/2026-10-08/), [`.github/workflows/acts.yml`](.github/workflows/acts.yml) |
+| **4-Binding Equivalence & Interop** | JSON-RPC, REST, WebSocket, gRPC equivalence + official Python/Go SDK interop | Gated on every push and pull request | [`crates/a2a-protocol-sdk/tests/binding_equivalence/`](crates/a2a-protocol-sdk/tests/binding_equivalence/), [`.github/workflows/tck.yml`](.github/workflows/tck.yml) |
 
 [ROADMAP.md](ROADMAP.md) is the honest counterpart to this section: it tracks verification gaps, open design decisions, and items remaining before `1.0`.
 
@@ -518,7 +510,7 @@ Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37
 
 All crates follow [Semantic Versioning 2.0.0](https://semver.org/). During `0.x`, breaking changes follow [STABILITY.md](STABILITY.md): deprecate for at least one minor release before removing, batch breaking changes into at most one minor release per month, document migrations under `### Breaking Changes` and observable shifts under `### Behaviour Changes`, and verify API compatibility with `cargo-semver-checks` on every pull request.
 
-All public extension-point traits in `a2a-protocol-server` — including `AgentExecutor`, `TaskStore`, `PushConfigStore`, `PushSender`, `PushOutbox`, `ServerInterceptor`, `TenantResolver`, `Metrics`, `Dispatcher`, `AgentCardProducer`, `ExtendedCardProvider`, `PushConfigCipher`, `ContentCipher` (`encryption`), `RateLimitCounter`, `QuotaBackend`, `LeaseStore`, `TurnClaimStore`, `HaltStore`, `AuditStore` (`audit`), `Tool`/`ToolModel`/`StepJournal`/`ToolPolicy` (`tool-loop`), and the event-queue traits — are **unsealed and will stay that way**: they are the seams where deployments plug in custom infrastructure, and the out-of-workspace [`a2a-protocol-slimrpc`](bindings/a2a-protocol-slimrpc) binding builds directly on them. New trait methods are always added with defaults so external implementations keep compiling ([CONTRIBUTING.md](CONTRIBUTING.md#extending-a-public-trait)). Protocol enums and key structs that can grow with the specification are marked `#[non_exhaustive]` (with three closed JSON-RPC/OpenAPI exceptions: `ApiKeyLocation`, `JsonRpcResponse`, and `JsonRpcRequestId`).
+All public extension-point traits in `a2a-protocol-server` — including `AgentExecutor`, `TaskStore`, `PushConfigStore`, `PushSender`, `PushOutbox`, `ServerInterceptor`, `TenantResolver`, `Metrics`, `Dispatcher`, `AgentCardProducer`, `ExtendedCardProvider`, `PushConfigCipher`, `ContentCipher` (`encryption`), `RateLimitCounter`, `QuotaBackend`, `LeaseStore`, `TurnClaimStore`, `HaltStore`, `AuditStore` (`audit`), `Tool`/`ToolModel`/`StepJournal`/`ToolPolicy` (`tool-loop`), and the event-queue traits — are **unsealed and will stay that way**: they are the seams where deployments plug in custom infrastructure and out-of-tree custom protocol bindings. New trait methods are always added with defaults so external implementations keep compiling ([CONTRIBUTING.md](CONTRIBUTING.md#extending-a-public-trait)). Protocol enums and key structs that can grow with the specification are marked `#[non_exhaustive]` (with three closed JSON-RPC/OpenAPI exceptions: `ApiKeyLocation`, `JsonRpcResponse`, and `JsonRpcRequestId`).
 
 ## Minimum Supported Rust Version
 

@@ -33,11 +33,6 @@ See PROVENANCE.md for the fuller account of each.
   - Vendored verbatim from the A2A Integration Testing Kit.
   - Source: https://github.com/a2aproject/a2a-itk
 
-* The validate_agent_card ruleset reimplemented in
-  itk/interop/inspector_card_check.py
-  - Derived from a2a-inspector's backend/validators.py.
-  - Source: https://github.com/a2aproject/a2a-inspector
-
 * scripts/cargo-mutants/27.1.0-result-aliases-and-boxed-futures.patch
   - A modification of cargo-mutants 27.1.0, used only to build the
     mutation-testing tool CI runs; not part of any published crate.

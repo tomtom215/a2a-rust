@@ -47,11 +47,13 @@ permissions:
   contents: read
 
 env:
-  # a2aproject/a2a-itk main on 2026-10-23 (`bcce1a1`, a2a-itk#85). Moved from
-  # `82458ce` (2026-10-08, the revision acts/reports/2026-10-08 used); the five
-  # commits between change the harness's streaming Accept header and SSE
-  # detection (#79, #81) and add external-SUT runner flags (#84, #85).
-  A2A_ITK_REVISION: bcce1a15fdce343e2d816ee7e7119f68147385de
+  # a2aproject/a2a-itk main on 2026-11-19 (`604239c6`, a2a-itk#92). Moved from
+  # `bcce1a15` (2026-10-23, a2a-itk#85); the eight commits between exclude .NET
+  # v0.3 push-notification peers (#86), pin .NET SDK/runtime (#88), refresh
+  # Python/dashboard locks (#90), add optional SELinux mount labels (#91), drop
+  # the deprecated launcher cache from ACTS CI (#94), and evict stale cached
+  # peer trees after completed runs (#92).
+  A2A_ITK_REVISION: 604239c697f03f9b1c012c918caf3bb543c8e4ed
 
 jobs:
   acts:

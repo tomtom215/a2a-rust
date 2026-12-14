@@ -15,9 +15,8 @@
 #
 #   * BOTH servers run the same echo contract — `Echo: <text>` returned as a
 #     completed task artifact — one from examples/echo-agent (this SDK), one
-#     from itk/agents/python-sdk/agent.py (the official `a2a-sdk`). Those two
-#     agents already exist for interoperability testing; neither was written
-#     for this benchmark.
+#     from benches/scripts/cross_language_python_agent.py (the official
+#     `a2a-sdk`).
 #
 #   * The Python server runs uvicorn's FAST path. `uvicorn[standard]` pulls in
 #     uvloop and httptools, and uvicorn's default loop/http setting is "auto",
@@ -120,7 +119,7 @@ run_config() {
     PIDS+=("$rust_pid")
     # shellcheck disable=SC2086
     PORT="$py_port" $py_pin "$VENV_DIR/bin/python" \
-        "$REPO_ROOT/itk/agents/python-sdk/agent.py" >/dev/null 2>&1 &
+        "$SCRIPT_DIR/cross_language_python_agent.py" >/dev/null 2>&1 &
     local py_pid=$!
     PIDS+=("$py_pid")
 

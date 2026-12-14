@@ -114,8 +114,8 @@ In a container, bind every address and say where callers reach it:
 card advertises `A2A_PUBLIC_URL`; unset, it names the bound address, and
 `http://localhost:<port>` for a bind to every address (audit NEW-a-l-5).
 
-It serves JSON-RPC and HTTP+JSON on that one address, the shape this
-repository's TCK (`tck/`, `cargo run -p a2a-tck`) drives. Optional:
+It serves JSON-RPC and HTTP+JSON on that one address, the shape the
+official Python/Go SDK interop harnesses (`itk/interop/`) drive. Optional:
 
 | Variable | Effect |
 |---|---|

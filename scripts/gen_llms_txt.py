@@ -297,9 +297,9 @@ def render_llms_txt(root: Path = ROOT) -> str:
     version, msrv, publishable, has_discovery = workspace_meta(root)
     crate_list = ", ".join(f"`{c}`" for c in publishable)
     extras = (
-        " (+ local `a2a-protocol-discovery` and out-of-workspace `a2a-protocol-slimrpc`)"
+        " (+ local `a2a-protocol-discovery`)"
         if has_discovery
-        else " (+ out-of-workspace `a2a-protocol-slimrpc`)"
+        else ""
     )
     sections = parse_summary(book_src / "SUMMARY.md")
     lines = [
@@ -307,7 +307,7 @@ def render_llms_txt(root: Path = ROOT) -> str:
         "",
         (
             "> Rust SDK for the Agent2Agent (A2A) protocol v1.0.1 — type-safe, async Rust "
-            "across JSON-RPC 2.0, HTTP+JSON (REST), WebSocket, gRPC, and SLIMRPC transports, "
+            "across JSON-RPC 2.0, HTTP+JSON (REST), WebSocket, and gRPC transports, "
             "with multi-agent delegation, hierarchical leases, fail-closed security, "
             "PostgreSQL horizontal scaling, OpenTelemetry observability, and compliance audit trails."
         ),

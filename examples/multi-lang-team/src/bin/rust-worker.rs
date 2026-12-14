@@ -3,7 +3,8 @@
 
 //! The Rust worker agent, as a process the coordinator can dial.
 //!
-//! Starts next to the four `itk/agents/` workers and answers the same way:
+//! Starts next to any external A2A v1.0 workers on `:9100`–`:9103` and answers
+//! the same way:
 //!
 //! ```bash
 //! cargo run -p multi-lang-team --bin rust-worker &

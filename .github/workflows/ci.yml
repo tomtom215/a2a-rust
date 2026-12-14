@@ -79,7 +79,7 @@ jobs:
         with:
           persist-credentials: false
       # The lint and packaging jobs (this one's rustfmt, `clippy`, `features`,
-      # `doc`, `semver`, `package`, `slimrpc-binding`) run the toolchain
+      # `doc`, `semver`, `package`) run the toolchain
       # `.github/ci-stable.txt` names, not whatever `stable` is that day: a lint's
       # verdict is its version's, and `scripts/preflight.sh` refuses to run under
       # another, so a session and CI judge with one rustfmt and one clippy (FND-06,
@@ -780,7 +780,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Package all publishable crates
         run: |
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml", "rb"))["package"]["version"])')
           (cd "${CARGO_TARGET_DIR:-target}/package" && sha256sum a2a-protocol-*-"$version".crate > SHA256SUMS)
 
@@ -875,173 +875,6 @@ jobs:
   # Proven able to fail, 2026-08-11: dropping the `ListTasks` recording from
   # the shared sweep, with every call still succeeding, exits 2 and names all
   # four cells.
-  slimrpc-binding:
-    name: SLIMRPC binding (out-of-workspace)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # `bindings/a2a-protocol-slimrpc` is deliberately not a workspace member —
-    # `agntcy-slim-rpc` brings 379 transitive dependencies including
-    # `aws-lc-sys`, a native C crypto build, and none of that belongs in the
-    # lockfile or audit surface of the four published crates. The cost of that
-    # isolation is that every other job in this file skips it, so it needs a job
-    # of its own or it rots silently while the workspace stays green.
-    #
-    # It exercises the extension points from outside, which is the only thing
-    # that can catch them regressing: `Transport`, `with_custom_transport`,
-    # `RequestHandler`'s `on_*` methods, and `EventStream::from_event_channel`.
-    # Its end-to-end tests run a real SLIM datapath in-process, so no fabric
-    # node or network is needed here.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Read the lint toolchain pin
-        id: pin
-        shell: bash
-        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
-      # The binding's clippy and rustfmt verdicts are mandatory: the pinned
-      # lint toolchain gives them, as it gives the workspace's.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: ${{ steps.pin.outputs.version }}
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: bindings/a2a-protocol-slimrpc
-          shared-key: ci-slimrpc-${{ steps.pin.outputs.version }}-ubuntu
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Format
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo fmt --check
-      - name: Clippy
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Build the slim-node binary
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo build --bin slim-node
-
-      # The root `deny.toml` is resolved against the workspace manifest, so
-      # until this step existed the binding's 379 transitive dependencies —
-      # `aws-lc-sys` and its C toolchain among them — were audited by nothing,
-      # in the one crate here that ships a native build to users.
-      #
-      # The action's image fixes the cargo-deny version (v2.1.5: 0.22.2). It
-      # must not go below 0.22.1: 0.18.x aborted loading the advisory database
-      # on any CVSS 4.0 entry rather than skipping it, and before 0.22.1 an
-      # unsound or unmaintained advisory on a later version of a crate went
-      # unreported when an earlier version's was out of scope. Either way an
-      # older binary reports a clean run it did not perform.
-      - name: cargo-deny (the binding's own dependency tree)
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check
-          manifest-path: bindings/a2a-protocol-slimrpc/Cargo.toml
-          # `--config` is a top-level option since cargo-deny 0.20, so it goes
-          # before `check` (`arguments`), not after it (`command-arguments`);
-          # `--all-features` is the input's default, kept.
-          arguments: "--all-features --config bindings/a2a-protocol-slimrpc/deny.toml"
-
-      # `cargo package --workspace` in the `package` job cannot see this crate
-      # either, so nothing checked that a `publish = true` crate actually
-      # packages. It is excluded from the manifest list on purpose (`exclude`
-      # in its Cargo.toml keeps the test fixtures out of the tarball), which is
-      # exactly the kind of thing that breaks silently between releases.
-      #
-      # The wrapper runs `cargo package --allow-dirty` with a config-level
-      # `[patch]` that supplies the three SDK pins from `crates/`, so the
-      # tarball is built and verified against the same crates the Build and
-      # Test steps use. Without it, packaging strips the `path` from
-      # `version = "0.11", path = "../../crates/..."` and verification resolves
-      # the SDK from crates.io — the *last released* version, which fails on
-      # any API added in the same change — and during a release the pinned
-      # version is not on the index at all, so one commit per cycle could not
-      # pass in either direction (B23). Until 2026-09-10 that was answered
-      # with `--no-verify` plus a `cargo package --list` fallback for the
-      # window; the patch answers both, because a patch may name a version
-      # the index does not have. Measured: a consumer pinned to an
-      # unpublished 0.99.0 fails plain `cargo package` and verifies with it.
-      #
-      # What the wrapper still decides itself: a pin that does not name the
-      # in-tree version is refused before cargo runs — cargo would leave the
-      # patch unused, warn, and verify against the published crate — and an
-      # unused-patch warning after the fact fails the step. Both rules are
-      # self-tested on every run.
-      - name: Package validation
-        run: ./scripts/package_binding.py
-      # Six topologies: in-process, multicast group, one node over TCP, that
-      # node with verified TLS, two peered nodes, and a node in its own OS
-      # process. The last four bind loopback ports and spawn a child process,
-      # so they run single-threaded to keep port reservation and process
-      # readiness deterministic on a shared runner.
-      - name: Test (unit, end-to-end, and doc)
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo test -- --test-threads=1
-
-      # The README's "Example" section, runnable: an agent and a client on one
-      # in-process datapath, one blocking and one streaming call, exit 0. It
-      # goes through `ClientBuilder::with_custom_transport` and the typed
-      # client methods rather than the raw `Transport` trait the tests use, so
-      # it is the one place the documented client path is executed.
-      - name: Example (in-process agent and client)
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo run --example in_process
-
-      # `otlp` is on by default since 2026-10-23, so every step above builds
-      # and runs it, the TLS node suites included. This builds the opt-out:
-      # `default-features = false`, with no `Telemetry` and no OTLP exporters.
-      - name: Clippy without default features
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: cargo clippy --all-targets --no-default-features -- -D warnings
-
-      # The SPIFFE suite runs against a real spire-server and spire-agent, not
-      # a stub — SPIFFE identity means nothing unless the credential comes from
-      # a real attesting authority. Those tests are #[ignore]d so a contributor
-      # without SPIRE is not blocked, which means CI has to ask for them by
-      # name or they would never run anywhere.
-      #
-      # The testbed panics rather than skipping when the binaries are missing,
-      # so this step cannot silently report coverage it does not have.
-      - name: Install SPIRE
-        run: |
-          set -euo pipefail
-          version=1.11.2
-          # SHA-256 of the tarball below, downloaded twice on 2026-11-11 with the
-          # same result (the release publishes no checksum file). Change a
-          # version and its digest together.
-          sha256=ac53853d478175f15cec8a3757d71638d0821126c0d69583ed4141399e01c49f
-          scripts/ci/fetch_verified.sh \
-            "https://github.com/spiffe/spire/releases/download/v${version}/spire-${version}-linux-amd64-musl.tar.gz" \
-            "$sha256" /tmp/spire.tar.gz
-          tar xzf /tmp/spire.tar.gz -C /tmp
-          echo "SPIRE_BIN_DIR=/tmp/spire-${version}/bin" >> "$GITHUB_ENV"
-
-      # Three suites, all against real SPIRE: identity, federation between two
-      # trust domains, and credential rotation. The rotation one waits for
-      # wall-clock expiry of 40-second SVIDs, so it is slow by construction —
-      # that is the cost of testing the failure mode a long-lived deployment
-      # actually hits.
-      #
-      # Same silent-denominator hazard as the Postgres rate-limit step: `cargo
-      # test` exits 0 when `--ignored` selects nothing, so un-`#[ignore]`ing
-      # these suites, or renaming one of the three test files, would leave this
-      # green having run no SPIFFE test against the SPIRE it just installed.
-      - name: Test (SPIFFE, against real SPIRE)
-        working-directory: bindings/a2a-protocol-slimrpc
-        run: |
-          log=$(mktemp)
-          # Redirect, not `| tee` — see the Postgres rate-limit step above.
-          if ! cargo test --test spiffe --test spiffe_federation --test spiffe_rotation \
-            -- --ignored --test-threads=1 >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          if [ "$ran" -eq 0 ]; then
-            echo "::error::the three SPIFFE suites selected 0 tests, so this step measured nothing against the SPIRE it installed. A test file was renamed, or the suites are no longer #[ignore]d and so are no longer selected by --ignored."
-            exit 1
-          fi
-          echo "SPIFFE suites: $ran test(s) ran"
 
   example-surface:
     name: Example surface coverage (all methods x all bindings)
@@ -1175,15 +1008,10 @@ jobs:
       - name: swarm — fan-out, retry by failure class, cancel through two A2A hops
         run: cargo run -p swarm --profile ci
 
-  # The official Go SDK (a2a-go, pinned in itk/agents/go-sdk/go.mod and
-  # itk/interop/go-sdk-client/go.mod) against this SDK in both directions,
-  # over JSON-RPC, HTTP+JSON and gRPC. tck.yml runs a2a-go as a server only,
-  # driven by the in-repo TCK, which does not use a2a-protocol-client; so the
-  # client a Rust coordinator calls Go agents with, the server a Go client
-  # calls, and every gRPC path between them had never met in CI. The
-  # 2026-09-22 audit found six defects each side's own tests passed.
+  # The official Go SDK (a2a-go, pinned in itk/interop/go-sdk-client/go.mod)
+  # against this SDK in both directions, over JSON-RPC, HTTP+JSON and gRPC.
   # `scripts/go_sdk_interop.sh` holds the plumbing and says what each leg
-  # asserts; `scripts/prove_gates_fail.sh` proves this step can go red.
+  # asserts.
   go-sdk-interop:
     name: Go SDK interop (both directions, three bindings)
     runs-on: ubuntu-latest

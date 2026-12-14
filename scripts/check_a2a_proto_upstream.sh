@@ -4,13 +4,12 @@
 #
 # Detects drift between the vendored A2A proto and the A2A releases upstream.
 #
-# Why this exists. `check_proto_copies.sh` keeps the six vendored copies of
+# Why this exists. `check_proto_copies.sh` keeps the vendored copies of
 # `a2a.proto` identical to each other. It could not say whether they were
 # identical to the specification. They were not: A2A v1.0.1 (2026-05-28)
 # rewrote the `tenant` comments, the normative text "clients MUST include this
 # value in the `tenant` field of all request messages", and every copy here
-# stayed on v1.0.0 until 2026-10-10. The SLIMRPC spec had this check
-# (`check_slimrpc_spec.sh`) and the proto every binding compiles from did not.
+# stayed on v1.0.0 until 2026-10-10.
 #
 # What it checks, against `proto/UPSTREAM`:
 #   1. the pinned tag still resolves to the pinned commit (a moved tag is drift);
@@ -23,9 +22,9 @@
 # `main` is where unreleased edits wait, and a check that went red on every
 # unreleased comment would be red permanently.
 #
-# Network. This needs it, which is why it runs in `official-tck.yml` beside
-# `check_slimrpc_spec.sh`. With no network it exits 3, "could not check",
-# rather than reporting agreement it did not verify.
+# Network. This needs it, which is why it runs on the nightly schedule and
+# manual dispatch in `official-tck.yml`. With no network it exits 3, "could not
+# check", rather than reporting agreement it did not verify.
 #
 # Exit codes:
 #   0  the vendored proto is the latest release's proto

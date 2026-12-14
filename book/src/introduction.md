@@ -45,14 +45,14 @@ The protocol defines:
 ## Why Rust?
 
 - **Predictable latency and footprint** — compiled native binaries with no garbage collector or external runtime beyond `tokio`, keeping per-call overhead low and tail latencies steady. Extension points use object-safe traits (`Arc<dyn AgentExecutor>`, boxed futures) so handlers and dispatchers stay non-generic; [Benchmarks](./reference/benchmarks.md) measures the dispatch cost.
-- **Memory safety without `unsafe`** — `#![forbid(unsafe_code)]` is enforced at the root of all eight workspace library crates (plus `tools/a2a-cli`, `benches/src`, and `tck/src`), keeping runtime library code free of `unsafe`. Outside `src/`, `unsafe` is confined to protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses, and env-mutating integration tests.
+- **Memory safety without `unsafe`** — `#![forbid(unsafe_code)]` is enforced at the root of all eight workspace library crates (plus `tools/a2a-cli` and `benches/src`), keeping runtime library code free of `unsafe`. Outside `src/`, `unsafe` is confined to protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses, and env-mutating integration tests.
 - **Compile-time thread safety** — the borrow checker and `Send + Sync` bounds catch data races across async tasks and multi-threaded executors before code ships, with explicit `Send + Sync` assertions on the core wire and error types.
 - **Forward-compatible wire types** — protocol enums and key structs such as `TaskState` and `StreamResponse` are `#[non_exhaustive]`, allowing future spec additions in patch releases without breaking matches that carry a wildcard arm ([Stability](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md) §4).
 - **Errors, not panics** — fallible paths return `Result`, and CI's `scripts/check_panic_paths.py` freezes runtime library code at `0 unwrap`, `5 expect`, `0 panic!`, and `0 todo!` (plus 3 `unwrap` and 3 `expect` in protobuf `build.rs` scripts; see `scripts/panic_paths_baseline.txt`). The five runtime `expect` calls guard proven internal invariants: a non-zero v4 UUID, the `ring` TLS provider supporting rustls defaults, a DER length-encoding byte, and a span future not polled after completion.
 
 ## Architecture at a Glance
 
-a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`) and an out-of-workspace SLIMRPC binding with its own lockfile:
+a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`):
 
 <figure class="diagram">
 <a href="images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
@@ -72,14 +72,13 @@ a2a-rust is organized into **eight workspace library crates** (seven publishable
 | **`a2a-protocol-server`** | Server framework for *building* A2A agents: pluggable stores, interceptors, dispatchers, admin control plane, audit log, and tool loop. |
 | **`a2a-protocol-sdk`** | Umbrella crate re-exporting `types`, `extensions`, `client`, and `server` with a convenient `prelude` module. |
 | **`a2a-protocol-discovery`** | Local-network mDNS / DNS-SD agent announcement and discovery (currently `publish = false`). |
-| **`a2a-protocol-slimrpc`** | Community [SLIMRPC binding](./bindings/slimrpc.md) over AGNTCY SLIM. Outside the workspace, not part of the A2A specification, and unpublished. |
 
 ## Key Features
 
 ### Protocol & Transports
 
 - **v1.0.1 wire types & version negotiation** — every A2A wire type in JSON and protobuf (`proto`), checked against golden-byte fixtures and the official TCK/ACTS suites, plus strictly parsed `ProtocolVersion` (`1.0` default; `V1_0`/`V1_1` negotiation via `with_supported_versions`).
-- **Quad transport + SLIMRPC** — JSON-RPC 2.0, HTTP+JSON (REST), and gRPC (`grpc`) from the specification, plus WebSocket (`websocket`, custom spec §12 binding), for both client and server, alongside out-of-workspace [SLIMRPC](./bindings/slimrpc.md).
+- **Quad transport** — JSON-RPC 2.0, HTTP+JSON (REST), and gRPC (`grpc`) from the specification, plus WebSocket (`websocket`, custom spec §12 binding), for both client and server (the experimental [SLIMRPC](./bindings/slimrpc.md) binding has been retired).
 - **Forward-compatible SSE streaming** — real-time `SendStreamingMessage` and `SubscribeToTask` with multi-subscriber broadcast, replay cursors (`Last-Event-ID`), and fail-open `EventStream` that skips unrecognized future payload kinds (counted via `skipped_frames()`).
 - **Agent cards & push notifications** — static, dynamic, and hot-reloading card handlers with HTTP caching (`ETag`, `Last-Modified`, `304`), RFC 8785 JWS signing (`signing`), local mDNS discovery, and SSRF-hardened webhook push delivery.
 

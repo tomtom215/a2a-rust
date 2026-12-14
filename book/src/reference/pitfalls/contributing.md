@@ -11,9 +11,9 @@ Part of [Pitfalls & Lessons Learned](../pitfalls.md). These concern working in t
 
 The `fuzz/` directory contains its own `Cargo.toml` with `[workspace]` to prevent cargo-fuzz from conflicting with the main workspace. The fuzz crate references `a2a-protocol-types`, `a2a-protocol-client`, and `a2a-protocol-server` via relative path dependencies across 18 fuzz targets.
 
-### Standalone examples and bindings outside the root workspace
+### Standalone examples outside the root workspace
 
-`examples/deploy-agent`, `examples/genai-agent`, `examples/incident-response`, and `bindings/a2a-protocol-slimrpc` declare their own `[workspace]` manifests and are excluded from the root `Cargo.toml`. Keeping them separate prevents their extra dependencies or feature flags (such as `serde_json/preserve_order`, `aws-lc-sys`, or native allocator build tooling) from unifying across the main SDK workspace. Because they are not root workspace members, `cargo run -p ...` or `cargo test -p ...` from the repository root will fail; pass `--manifest-path <dir>/Cargo.toml` (or run from inside their directory) instead.
+`examples/deploy-agent`, `examples/genai-agent`, and `examples/incident-response` declare their own `[workspace]` manifests and are excluded from the root `Cargo.toml`. Keeping them separate prevents their extra dependencies or feature flags (such as `serde_json/preserve_order` or native allocator build tooling) from unifying across the main SDK workspace. Because they are not root workspace members, `cargo run -p ...` or `cargo test -p ...` from the repository root will fail; pass `--manifest-path <dir>/Cargo.toml` (or run from inside their directory) instead.
 
 ### Feature unification across workspace
 

@@ -13,7 +13,6 @@
 //! In-process the signed bytes are visible, so each is checked directly:
 //! the signature is verified here with `ring` over a JWS signing input this
 //! test builds itself, which pins exactly which payload was signed.
-//! `tck/untested-musts.toml` maps both requirements to these tests.
 
 #![cfg(feature = "signing")]
 

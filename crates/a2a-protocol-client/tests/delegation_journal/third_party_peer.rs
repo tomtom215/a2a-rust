@@ -3,7 +3,7 @@
 
 //! D-1 against a third-party peer: the official Python `a2a-sdk`, whose
 //! executor stores the task, starts work and then raises `InvalidParamsError`
-//! (`itk/agents/python-sdk/refuses_after_accept.py`). The SDK answers with
+//! (`itk/interop/python_refusing_peer.py`). The SDK answers with
 //! that error's code although the task exists, so the delegation keeps its
 //! grant and its record, and the peer lists the task it stored.
 

@@ -253,8 +253,8 @@ How it keeps the comparison fair (details in the header of
   client is used.
 - **The same echo contract on both servers**: this SDK's
   `examples/echo-agent` and the official `a2a-sdk` server in
-  `itk/agents/python-sdk/agent.py`, the latter on uvicorn's fast path
-  (`uvicorn[standard]`, i.e. uvloop + httptools).
+  `benches/scripts/cross_language_python_agent.py`, the latter on uvicorn's
+  fast path (`uvicorn[standard]`, i.e. uvloop + httptools).
 - **CPU consumed per request**, not just latency, because latency cannot
   distinguish work from waiting.
 - **Two CPU configurations**: `pinned` (each server on one distinct core) and

@@ -1,23 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Official A2A conformance suite — a2aproject/a2a-tck.
+# Official A2A conformance suite — a2aproject/a2a-tck + a2aproject/a2a-inspector.
 #
 # This is the A2A project's own Technology Compatibility Kit: language- and
 # transport-agnostic, graded by RFC 2119 level (MUST / SHOULD / MAY). It
 # discovers the agent card over HTTP and drives whichever bindings the card
-# advertises.
-#
-# Why this job exists alongside the in-repo `tck.yml`: conformance graded by
-# the project that owns the specification is worth more than conformance
-# graded by the implementation being tested. The in-repo TCK still earns its
-# keep — it runs this SDK's client against agents built on the official
-# Python/JS/Go/Java SDKs, which the official TCK does not do — but where the
-# two overlap, this one is authoritative.
+# advertises. This workflow also validates the live SUT across JSON-RPC,
+# HTTP+JSON, and gRPC using the official Go `a2aproject/a2a-inspector` release
+# binary (SHA-256 verified).
 #
 # The SUT is `tck/sut`, which implements the messageId-keyed behaviour
-# contract the TCK asserts (see that crate's module docs and
-# `docs/official-tck-findings.md`).
+# contract the TCK asserts (see that crate's module docs).
 
 name: Official TCK
 
@@ -119,6 +113,7 @@ jobs:
           uv pip install -e .
 
       - name: Start the SUT
+        id: start_sut
         run: |
           # The SUT serves JSON-RPC and HTTP+JSON on :9999 and gRPC on :9998,
           # and advertises all three in its agent card. The TCK builds one
@@ -423,13 +418,37 @@ jobs:
             --baseline tck/conformance-baseline.json \
             --require-pass CORE-CAP-004
 
-      # Upstream drift alarms (SLIMRPC spec and A2A proto releases). Gated to
-      # nightly schedule and manual dispatch so external upstream branches,
-      # releases, or GitHub outages never block PR merges.
-      - name: Vendored SLIMRPC spec still matches upstream
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-        run: ./scripts/check_slimrpc_spec.sh
+      # Official Go a2a-inspector validation against the live SUT across
+      # JSON-RPC, HTTP+JSON, and gRPC (card schema/semantics + live exchanges).
+      # Hard gate (no continue-on-error); archive is verified against the
+      # upstream v1.0.0-alpha.2 checksums.txt digest. Runs whenever the full SUT
+      # started so nightly drift runs report both a2a-tck and a2a-inspector.
+      - name: Install official Go a2a-inspector
+        if: ${{ !cancelled() && steps.start_sut.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          version=1.0.0-alpha.2
+          # SHA-256 from a2aproject/a2a-inspector v1.0.0-alpha.2 checksums.txt
+          # (verified 2026-12-14). Change version and digest together.
+          sha256=3d6bb13740ecb20aea34352290d60533ce003bbeff673e296deacaea8120e2ef
+          scripts/ci/fetch_verified.sh \
+            "https://github.com/a2aproject/a2a-inspector/releases/download/v${version}/a2a-inspector_${version}_linux_amd64.tar.gz" \
+            "$sha256" /tmp/a2a-inspector.tar.gz
+          mkdir -p /tmp/a2a-inspector
+          tar xzf /tmp/a2a-inspector.tar.gz -C /tmp/a2a-inspector
 
+      - name: Validate live SUT with Go a2a-inspector (JSON-RPC, HTTP+JSON, gRPC)
+        if: ${{ !cancelled() && steps.start_sut.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 tck/scripts/check_a2a_inspector.py \
+            --inspector /tmp/a2a-inspector/a2a-inspector \
+            --sut-url http://127.0.0.1:9999 \
+            2>&1 | tee /tmp/a2a-inspector-check.log
+
+      # Upstream drift alarm for canonical A2A proto releases. Gated to nightly
+      # schedule and manual dispatch so external upstream branches, releases, or
+      # GitHub outages never block PR merges.
       - name: Vendored A2A proto is the latest release's
         if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: ./scripts/check_a2a_proto_upstream.sh
@@ -445,6 +464,7 @@ jobs:
             /tmp/tck-gate.log
             /tmp/tck-minimal.log
             /tmp/tck-extension.log
+            /tmp/a2a-inspector-check.log
             /tmp/full-compatibility.json
             /tmp/minimal-compatibility.json
             /tmp/extension-compatibility.json

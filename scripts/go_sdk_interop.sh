@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Runs this SDK against the official Go SDK (a2a-go, pinned in the two go.mod
-# files below) in BOTH directions, over JSON-RPC, HTTP+JSON and gRPC:
+# Runs this SDK against the official Go SDK (a2a-go, pinned in
+# itk/interop/go-sdk-client/go.mod) in BOTH directions, over JSON-RPC,
+# HTTP+JSON and gRPC:
 #
 #   1. a2a-go CLIENT  -> this repo's SERVER  (itk/interop/go-sdk-client
 #                                              against examples/echo-agent;
@@ -11,7 +12,7 @@
 #                                              a card with
 #                                              securityRequirements)
 #   2. this repo's CLIENT -> a2a-go SERVER   (the harness's go_sdk_interop
-#                                              against itk/agents/go-sdk)
+#                                              against itk/interop/go-sdk-client/cmd/server)
 #
 # Why this exists: before it, CI ran a2a-go only as a server, driven by the
 # in-repo TCK, which deliberately does not use a2a-protocol-client. The
@@ -77,8 +78,7 @@ await_card() {
 
 echo "── build ───────────────────────────────────────────────────────────────"
 cargo build ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} -p echo-agent -p a2a-example-harness --bin echo-agent --bin go_sdk_interop
-( cd itk/interop/go-sdk-client && go build -o "$WORK/go-sdk-client" . )
-( cd itk/agents/go-sdk && go build -o "$WORK/go-sdk-agent" . )
+( cd itk/interop/go-sdk-client && go build -o "$WORK/go-sdk-client" . && go build -o "$WORK/go-sdk-agent" ./cmd/server )
 
 verdict=0
 

@@ -29,7 +29,6 @@ members = [
     "examples/langfuse-agent",
     "benches",
     "book-tests",
-    "tck",
     "tck/sut",
     "tools/a2a-cli",
 ]

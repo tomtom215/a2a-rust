@@ -8,9 +8,9 @@ Demonstrates a Rust coordinator agent that delegates work to worker agents imple
 The package has two binaries. The coordinator (`src/main.rs`) is the **client**
 side of this SDK: it builds a client per worker, fans out, and parses replies.
 The Rust worker (`src/bin/rust-worker.rs`, agent in `src/worker.rs`) is the
-**server** side: the same echo agent the four `itk/agents/` workers are, in
-about forty lines of this SDK, so a reader who wants to see what a worker looks
-like in Rust has one to run.
+**server** side: a minimal echo agent in about forty lines of this SDK, so a
+reader who wants to see what a worker looks like in Rust has one to run
+alongside any external A2A v1.0 workers listening on ports `9100`–`9103`.
 
 ## Architecture
 
@@ -36,28 +36,24 @@ The coordinator:
 
 ### 1. Start the worker agents
 
-Each worker is a standalone A2A agent in its respective language:
+Each worker is a standalone A2A v1.0 agent listening on `127.0.0.1:9100`–`9104`:
 
 ```bash
-# Python worker (port 9100):
-cd itk/agents/python && pip install -r requirements.txt && python agent.py &
-
-# JavaScript worker (port 9101):
-cd itk/agents/js-agent && npm ci && node index.js &
-
-# Go worker (port 9102):
-cd itk/agents/go-agent && go run . &
-
-# Java worker (port 9103):
-cd itk/agents/java-agent && mvn compile exec:java &
-
 # Rust worker (port 9104; RUST_WORKER_ADDR=host:port to move it):
 cargo run -p multi-lang-team --bin rust-worker &
+
+# Optional: official Go SDK echo worker on port 9102:
+( cd itk/interop/go-sdk-client && PORT=9102 go run ./cmd/server ) &
+
+# Optional: official Python SDK echo worker on port 9100 (requires a2a-sdk):
+PORT=9100 python benches/scripts/cross_language_python_agent.py &
 ```
 
-Any subset is fine — the coordinator probes each one at startup and says
-which it found. The Rust worker needs nothing but this repository, so it is
-the one to start first if the other toolchains are not installed.
+Any subset of A2A v1.0 agents listening on `127.0.0.1:9100`–`9104` (Python `:9100`,
+JavaScript `:9101`, Go `:9102`, Java `:9103`, Rust `:9104`) is fine — the
+coordinator probes each one at startup and says which it found. The Rust worker
+needs nothing but this repository, so it is the one to start first if the other
+toolchains are not installed.
 
 ### 2. Start the Rust coordinator
 
@@ -133,8 +129,8 @@ says the delegation was **not** exercised.
 ## Prerequisites
 
 - Rust 1.94+ (MSRV)
-- Worker agents from `itk/agents/` (Python, Node.js, Go, Java) — optional;
-  the Rust worker needs only `cargo`
+- Optional external A2A v1.0 worker agents on `127.0.0.1:9100`–`9103` (Python,
+  Node.js, Go, Java); the bundled Rust worker needs only `cargo`
 
 ## License
 

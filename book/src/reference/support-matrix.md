@@ -14,7 +14,7 @@ so it can be checked again. Where something is outside the guarantee, this page 
 |---|---|---|---|
 | `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, `a2a-protocol-telemetry`, `a2a-protocol-client`, `a2a-protocol-server`, `a2a-protocol-sdk` | 0.17.0 | Supported, under `STABILITY.md`'s guarantee; `a2a-protocol-extensions`, `a2a-protocol-net`, and `a2a-protocol-telemetry` are first published with 0.17.0 | each crate's `Cargo.toml` |
 | `a2a-protocol-discovery` (mDNS discovery) | 0.17.0 | **Not published** (`publish = false`); local-link mDNS discovery crate, outside the published stability guarantee | `crates/a2a-protocol-discovery/Cargo.toml` |
-| `a2a-protocol-slimrpc` (SLIMRPC binding) | 0.7.0 | **Preview.** Versioned on its own and outside the stability guarantee; excluded from 0.17.0 publication | `bindings/a2a-protocol-slimrpc/Cargo.toml`, `STABILITY.md` §6 |
+| `a2a-protocol-slimrpc` (SLIMRPC binding) | — | **Retired.** Never published; see [SLIMRPC retirement](../bindings/slimrpc.md) (use official `a2a-slimrpc` in `a2aproject/a2a-rs`) | [SLIMRPC chapter](../bindings/slimrpc.md) |
 | `a2a` CLI (`tools/a2a-cli`) | 0.17.0 | **Preview.** Not a published crate; client-only footprint (`a2a-protocol-client` + `a2a-protocol-telemetry`, zero `a2a-protocol-server` dependency), including admin control-plane subcommands (`a2a halt`, `a2a resume`, `a2a leases`); release binaries are built only when `PUBLISH_CLI_BINARIES` is enabled | `tools/a2a-cli/Cargo.toml`, `packaging/README.md` |
 | Examples, benchmarks, `tck/`, `itk/`, `book-tests/` | — | Not products | `STABILITY.md` §6 |
 
@@ -23,11 +23,11 @@ so it can be checked again. Where something is outside the guarantee, this page 
 | | Supported | Graded by |
 |---|---|---|
 | A2A specification | v1.0.1; `ProtocolVersion::V1_0` default, opt-in `V1_1` dual-version routing foundation, fail-open unknown stream frames | [Conformance Statement](./conformance-statement.md) |
-| JSON-RPC 2.0 over HTTP (§9) | Yes | Official TCK, ACTS, in-repo `a2a-tck` |
-| gRPC (§10), feature `grpc` | Yes | Official TCK, ACTS, in-repo `a2a-tck` |
-| HTTP+JSON (§11) | Yes | Official TCK, ACTS, in-repo `a2a-tck` |
-| WebSocket (this SDK's custom binding), feature `websocket` | Yes | In-repo `a2a-tck` and cross-binding equivalence only |
-| SLIMRPC | Preview (above) | Its own tests |
+| JSON-RPC 2.0 over HTTP (§9) | Yes | Official TCK, Go `a2a-inspector`, ACTS, 4-binding equivalence |
+| gRPC (§10), feature `grpc` | Yes | Official TCK, Go `a2a-inspector`, ACTS, 4-binding equivalence |
+| HTTP+JSON (§11) | Yes | Official TCK, Go `a2a-inspector`, ACTS, 4-binding equivalence |
+| WebSocket (this SDK's custom binding), feature `websocket` | Yes | 4-binding equivalence and raw WebSocket wire tests (`binding_equivalence`) |
+| SLIMRPC | Retired | See [SLIMRPC retirement](../bindings/slimrpc.md) |
 
 ## Rust
 

@@ -28,8 +28,7 @@ fails the check, with the advisory, the affected range and the patched
 floor. Informational advisories (`unsound`, `unmaintained`) count too: an
 unsound release is worth a floor as much as a vulnerable one.
 
-Dev-dependencies are out of scope, since no consumer compiles them, and so
-is `bindings/a2a-protocol-slimrpc`, which has never been published.
+Dev-dependencies are out of scope, since no consumer compiles them.
 
 Inputs: the RustSec database (cloned fresh unless `--db` names a checkout),
 and the crates.io API for the list of published versions. Both are live, so

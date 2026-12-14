@@ -30,14 +30,10 @@ REFERENCE="crates/a2a-protocol-types/proto"
 # Every other tree that must match it, and why it exists.
 #   crates/a2a-protocol-client/proto — tonic client stubs (feature `grpc`)
 #   crates/a2a-protocol-server/proto — tonic server stubs (feature `grpc`)
-#   tck/proto                        — the TCK's own independent codegen, so a
-#                                      conformance verdict does not depend on
-#                                      the implementation's conversion layer
 #   proto                            — repo-root copy kept for external readers
 COPIES=(
     "crates/a2a-protocol-client/proto"
     "crates/a2a-protocol-server/proto"
-    "tck/proto"
     "proto"
 )
 

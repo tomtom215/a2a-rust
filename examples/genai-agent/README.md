@@ -156,9 +156,8 @@ curl -X POST http://127.0.0.1:8080 -H 'Content-Type: application/json' -H 'A2A-V
              "parts": [{"text": "What is 2+2?"}]}}
 }'
 
-# Full conformance suite — 21/21 graded, 1 N/A on this binding, gated by
-# tck.yml's tck-example-agents job. The command below reproduces it locally.
-cargo run -p a2a-tck -- --url http://127.0.0.1:8080 --binding jsonrpc
+# Inspect the agent card and exercise live calls via the CLI or official a2a-inspector
+cargo run -p a2a-cli -- card http://127.0.0.1:8080
 ```
 
 ## Prerequisites

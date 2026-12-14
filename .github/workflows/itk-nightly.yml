@@ -99,16 +99,6 @@ jobs:
           cache-from: type=gha,scope=itk_service
           cache-to: type=gha,mode=max,scope=itk_service
 
-      # Peer SDK checkouts and their build outputs, which the launcher keeps
-      # under ~/.cache/a2a-itk-launcher on the host.
-      - name: Cache peer SDK checkouts and build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/a2a-itk-launcher
-          key: itk-launcher-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            itk-launcher-${{ runner.os }}-
-
       - name: Run the shared nightly scenario set
         run: bash run_itk.sh
         working-directory: itk

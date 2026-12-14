@@ -1,6 +1,6 @@
 # Project Structure
 
-a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`) and an out-of-workspace SLIMRPC binding, each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
+a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`), each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
 
 ## Workspace Layout
 
@@ -18,16 +18,14 @@ a2a-rust/
 │   ├── a2a-protocol-server/        # Server: handler, dispatchers, stores, admin, audit, push, tool loop
 │   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports (types, extensions, client, server) + prelude
 │   └── a2a-protocol-discovery/     # Local-network mDNS / DNS-SD discovery (publish = false)
-├── bindings/
-│   └── a2a-protocol-slimrpc/       # SLIMRPC binding (outside the workspace, own lockfile)
 ├── examples/                       # Runnable examples (deploy-agent, genai-agent, incident-response are standalone manifests)
 ├── tools/                          # a2a-cli (the `a2a` CLI; links client + telemetry, no server), a2a-codegen
 ├── proto/                          # a2a_v1/a2a.proto, the specification's proto
 ├── book/                           # This book
 ├── book-tests/                     # Compiles the book's Rust blocks as doctests
 ├── benches/                        # Criterion benchmarks
-├── tck/                            # In-repo conformance runner (the official TCK is a2aproject/a2a-tck)
-├── itk/                            # Interoperability tests against the other SDKs
+├── tck/                            # Official TCK SUT (`tck/sut`), baseline, inspector script, gRPC fixtures
+├── itk/                            # Official `a2a-itk` current-mount agent and SDK interop scripts
 ├── fuzz/                           # Fuzz testing targets
 ├── deploy/observability/           # Local OpenTelemetry, Prometheus, and Grafana stack
 └── docs/                           # Architecture Decision Records (adr/), compliance records, reviews
@@ -99,7 +97,6 @@ The SDK takes the client and server with `default-features = false` and forwards
 - **`a2a-protocol-server`** depends on `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, optional `a2a-protocol-telemetry` (`otlp`), and the same HTTP stack
 - **`a2a-protocol-sdk`** depends on `types`, `extensions`, `client`, and `server`, adding only the unified `prelude`
 - **`a2a-protocol-discovery`** (`publish = false`) depends on `a2a-protocol-types`, `a2a-protocol-client`, and `mdns-sd`
-- **`a2a-protocol-slimrpc`** lives outside the workspace with its own lockfile
 
 ## Choosing Your Dependency
 

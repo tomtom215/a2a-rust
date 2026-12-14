@@ -123,6 +123,11 @@ rustls       = { version = ">=0.23.46, <0.24", default-features = false, feature
 hyper          = { workspace = true }
 hyper-util     = { workspace = true, features = ["server"] }
 http-body-util = { workspace = true }
+# `binding_equivalence/websocket_wire.rs`: outside-in raw WebSocket frame checks
+# without going through `a2a-protocol-client`. Both are already in the graph
+# through the client and server `websocket` features.
+tokio-tungstenite = { version = ">=0.30, <0.31" }
+futures-util      = { version = ">=0.3.30, <0.4", default-features = false, features = ["sink"] }
 # `observability_e2e.rs` (ADR 0013's gate): spans reach an in-memory exporter
 # through `tracing-opentelemetry` 0.34, the release built on the workspace's
 # opentelemetry 0.33 (crates.io index: `opentelemetry = "^0.33.0"`), and

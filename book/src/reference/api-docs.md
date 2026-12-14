@@ -32,15 +32,8 @@ from the code, so unlike a hand-written page it cannot drift.
 The `/dev/api/` build runs with `-D warnings`, meaning a broken intra-doc link
 fails the deploy rather than shipping a dead link.
 
-## `a2a-protocol-slimrpc`
+## `a2a-protocol-slimrpc` (Retired)
 
-Not included here. The SLIMRPC binding sits outside the workspace with its own
-lockfile — see [its chapter](../bindings/slimrpc.md) — and documenting it would
-pull in a large dependency tree: 387 transitive dependencies on 2026-10-25
-(normal edges, at the binding's locked `agntcy-slim-rpc` 3.4.6, as
-`cargo tree --edges normal` counts them). Build it locally
-with:
-
-```sh
-cd bindings/a2a-protocol-slimrpc && cargo doc --open
-```
+`bindings/a2a-protocol-slimrpc` has been retired from this repository — see
+[its chapter](../bindings/slimrpc.md) for details and migration to the A2A
+project's first-party `a2a-slimrpc` crate.

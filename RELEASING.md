@@ -252,7 +252,7 @@ cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 # Verify packaging (mirror the exclude list in ci.yml / release.yml exactly)
-cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
+cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
 ```
 
 ### 2. Merge to main
@@ -415,204 +415,16 @@ The publishable workspace crates (`a2a-protocol-types`, `-net`, `-extensions`,
 `-telemetry`, `-server`, `-client`, `-sdk`) share the same version number and
 are always released together; `a2a-protocol-discovery` is `publish = false`. The example crates (`hello-agent`, `echo-agent`, `agent-team`,
 `multi-lang-team`, `rig-a2a-agent`, `genai-a2a-agent`), the `a2a-book-tests`
-crate and the `a2a-tck` binary are `publish = false` and are never published.
+crate, and the `a2a-tck-sut` binary are `publish = false` and are never published.
 
-### `a2a-protocol-slimrpc` releases separately
+### Retired `a2a-protocol-slimrpc` binding
 
-The SLIMRPC binding is publishable but is **not** part of the tagged release
-above, and `release.yml` does not touch it. It lives outside the workspace with
-its own `Cargo.lock`, so it needs its own `cargo package` and `cargo publish`
-run from `bindings/a2a-protocol-slimrpc/`.
-
-It is versioned independently — currently `0.7.0` against the SDK's `0.16.0`. Numbering it
-to match would claim API stability it has not earned and force a bump on every
-SDK release even when nothing in it changed.
-
-Independence covers the numbers, not the schedule, and this is the part that is
-easy to get wrong:
-
-> `SlimRpcServer::builder` takes `Arc<RequestHandler>` and `agent_interface()`
-> returns an `AgentInterface`, so `a2a-protocol-server` and
-> `a2a-protocol-types` are **public dependencies**. Its requirement on them is
-> therefore a tight `0.13`, not a range — allow two and cargo links both, and
-> callers get `expected RequestHandler, found RequestHandler`.
-
-So **every SDK minor release requires a follow-up release of the binding**:
-
-1. Publish the SDK crates as normal.
-2. Bump the binding's `a2a-protocol-*` requirements to the new minor.
-3. Bump the binding's own version (minor, since its supported SDK changed).
-4. From the repository root, package and verify the binding with the script
-   that exists for it — **not** plain `cargo package`:
-
-   ```sh
-   python3 scripts/package_binding.py --for-publish
-   ```
-
-   `--for-publish` also refuses while the binding's `osv-scanner.toml`
-   waives a vulnerability (an advisory whose reason does not say "not a
-   vulnerability") that `bindings/a2a-protocol-slimrpc/accepted-advisories.toml`
-   does not accept, with `accepted_by`, `date` and an `evidence` file that
-   exists. On 2026-11-29 it refuses for RUSTSEC-2026-0459 (`libsqlite3-sys`
-   0.35 through SLIM's dependencies): remediate it, or record an
-   evidence-based acceptance, before publishing (DOC-03).
-
-   It packages with a config-level `[patch]` supplying the SDK crates from
-   the tree, so the tarball is *built*, not merely listed, and it refuses a
-   pin that does not name the in-tree version. See "The window between step 1
-   and step 2" below for why the plain command cannot work here. Then, from
-   `bindings/a2a-protocol-slimrpc/`, `cargo publish`.
-
-Skipping step 4 leaves the newest binding on crates.io pinned to a superseded
-SDK, which is the failure mode this note exists to prevent.
-
-> **The first publish has to be manual and token-authenticated.** The SDK
-> crates are published by `release.yml` using a crates.io token obtained
-> through Trusted Publishing, and the obvious instinct is to extend that job
-> to the binding. It cannot cover the *first* publish: a trusted publisher is
-> configured per crate, on that crate's own settings page on crates.io, which
-> presupposes the crate exists and is owned — and this one does not exist on
-> the index at all (re-observed 2026-10-26, see the note below). So version one
-> goes up by hand with `CARGO_REGISTRY_TOKEN`, and only after that can a trusted
-> publisher be configured and the step automated. **The Trusted Publishing half
-> is not confirmed against crates.io's own documentation** — confirm it before
-> acting on it. On 2026-10-26 the crates.io API answered from the sandbox this
-> file was edited in (earlier notes recorded HTTP 403), and said
-> ``crate `a2a-protocol-slimrpc` does not exist``.
-
-> **Step 4 has never actually been run.** As of 2026-09-01 the crate does not
-> exist on crates.io at all:
->
-> ```sh
-> curl -s https://crates.io/api/v1/crates/a2a-protocol-slimrpc
-> # {"errors":[{"detail":"crate `a2a-protocol-slimrpc` does not exist"}]}
-> ```
->
-> Steps 1–3 have been kept up: the four SDK crates are published at `0.12.1`
-> with `0.13.0` prepared, the binding's requirements read `0.13`, and its own
-> version has moved `0.1.0` → `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` alongside
-> them. Only the publish has never happened, through five SDK releases — the
-> binding's `a2a-protocol-server` requirement has tracked `0.9` → `0.10` →
-> `0.11` → `0.12` → `0.13`, which is where that count comes from.
->
-> Note that on a *minor* the binding's requirement cannot lag behind: it
-> depends on the workspace by `path` as well as by version, so a requirement
-> of `0.12` stops resolving the moment the crates read `0.13.0`. Step 2 is
-> therefore done in the release-prep commit, before publishing, and only
-> step 4 waits for the SDK crates to reach crates.io. A *patch* moves
-> neither, since `version = "0.12"` means `^0.12`.
->
-> Every number in this section was refreshed on 2026-09-12 against the
-> manifests, because they had rotted: the section said `0.3.0` against
-> `0.11.0` and quoted the requirement as `0.10` while the tree held `0.4.0`,
-> `0.12.0` and `0.12`. That has happened at each of the last four bumps — the
-> prose ran a minor behind the manifest every time. Nothing checks it, which
-> is the whole reason it rots; a check comparing these four numbers to the
-> manifests would end it. The crates.io observation above was **not** re-run
-> on that date (crates.io is unreachable from the sandbox this was edited in,
-> HTTP 403 via its proxy), so it stands as dated: 2026-09-01.
->
-> This is recorded here rather than only in
-> `docs/v0.9.0-post-release-review.md`, where it was first observed at 0.9.0
-> and where a release checklist reader would never see it. The failure mode the
-> note above describes — "the newest binding on crates.io pinned to a
-> superseded SDK" — understates it: there is no binding on crates.io to be
-> pinned to anything, so nobody outside this repository can depend on it, and
-> the `0.4.0` in its manifest is a number no consumer has ever seen.
->
-> Two things to settle before the first publish, neither of which blocks it:
->
-> * **The crate's `rust-version` is declared but unmeasured.** It is a
->   literal, since the crate is its own workspace and inherits nothing from
->   the root: `rust-version = "1.94"` on 2026-10-26, matching the four SDK
->   crates (it read `1.88` until the MSRV moved on 2026-10-23). Verify with
->   `grep -n 'rust-version' bindings/a2a-protocol-slimrpc/Cargo.toml`.
->
->   What has *not* changed is the substance of the note: the `slimrpc-binding`
->   job in `ci.yml` builds it on `stable` only, so nothing has built this
->   crate against 1.94 to confirm it. Its true MSRV is at least what
->   `a2a-protocol-server` needs and may be higher, because the
->   `agntcy-slim-*` dependencies have their own floors. A declared MSRV that
->   has not been built against is a claim, not a fact — and a declared one is
->   worse than an absent one, because it looks checked.
-> * **It has no changelog of its own**, though the comment in its manifest
->   about independent versioning assumes one. The root `CHANGELOG.md` covers
->   the four SDK crates.
-
-#### The window between step 1 and step 2, and why CI stays green across it
-
-The version bump that must precede the tag is the same commit that puts the
-binding out of registry resolution. Without a fix there is no pin value the
-binding can hold between the release-prep commit and publication:
-
-| pin | in-tree | build / clippy / test | plain `cargo package` |
-| --- | --- | --- | --- |
-| `0.13` | 0.13.0 | pass | fails — 0.13.0 not on the index yet |
-| `0.12` | 0.13.0 | **fails** — didn't match 0.13.0 | fails |
-
-Locally the `path` wins, so the binding builds and tests against the in-tree
-crates either way; plain `cargo package` strips the path, and the requirement
-then resolves against crates.io. Reverting the pin does not rescue it — it
-breaks the build instead — and a range is refused for the public-dependency
-reason above.
-
-**`ci.yml` therefore runs `scripts/package_binding.py` rather than
-`cargo package` directly, and that script closes the window with Cargo's
-`[patch]`, applied at the config level so the manifest is untouched:**
-
-```sh
-cargo package --allow-dirty \
-  --config 'patch.crates-io.a2a-protocol-types.path="/abs/crates/a2a-protocol-types"' \
-  --config 'patch.crates-io.a2a-protocol-client.path="…"' \
-  --config 'patch.crates-io.a2a-protocol-server.path="…"'
-```
-
-A patch supplies a version of a crates.io crate from a path, *including a
-version the index does not have* — Cargo's own "prepublishing a breaking
-change" case. So the tarball is verified by building it against the in-tree
-SDK, exactly what Build and Test compile against, and **the release window
-stops being a state at all**: the pin names the in-tree version, the patch
-supplies it, and the index is never asked. There is no skip and no warning;
-the row above marked "fails" is what the *unpatched* command does, not what
-the gate does.
-
-What the patch does not do, and the script still must:
-
-* **Refuse a pin that does not name the in-tree version, before cargo runs.**
-  A patch is used only when its version satisfies the requirement, so a stale
-  `0.12` against an in-tree `0.13.0` leaves the patch unused; cargo merely
-  *warns*, resolves `0.12.x` from crates.io, and verification then builds
-  against the published SDK — passing or failing on the wrong crate either
-  way.
-* **Treat an unused patch as a failure, not a warning**, so a mismatch the
-  script's own semver arithmetic did not predict is red rather than a line in
-  the log.
-
-Check the rules without touching cargo:
-
-```sh
-python3 scripts/package_binding.py --self-test
-# package_binding --self-test: 11 caret cases, 7 pin cases, the patch
-# arguments and the unused-patch warning all pass
-```
-
-> **Superseded, recorded so it is not reinvented.** Until 2026-09-10 this
-> section described a different mechanism: the script "skipped registry
-> resolution alone" when every pin named the in-tree version and that version
-> was absent from the index, proved the rest with `cargo package --list`, and
-> annotated the skip as a warning on the job. That skip, its
-> `--list --no-verify` fallback and the crates.io index query behind it were
-> all **removed** on 2026-09-10 (see the module docstring of
-> `scripts/package_binding.py`, and `docs/v0.9.0-post-release-review.md` B23
-> and §2.5). They existed to tell a release window from a broken manifest
-> when the window could not be verified; with the patch it can be, so nothing
-> was left for them to cover. The cost of the old shape was that during the
-> window the tarball was listed but never *built*, so any API the binding
-> used from the same change went unchecked until the release shipped.
-
-Nothing about this changes the order: step 2 still follows step 1. What it
-changes is that the release-prep commit is now a commit CI can pass, and that
-the gate's pass means the tarball compiled — not that a check was skipped.
+The out-of-workspace `bindings/a2a-protocol-slimrpc` crate was never published to
+crates.io and has been retired from this repository (`agntcy-slim-rpc` 3.5.1/3.5.2
+still drops A2A §12.4 wire error details and pulls `curve25519-dalek ^4` under
+`RUSTSEC-2026-0620`). Deployments needing SLIMRPC should use the A2A project's
+first-party [`a2a-slimrpc`](https://crates.io/crates/a2a-slimrpc) crate in
+[`a2aproject/a2a-rs`](https://github.com/a2aproject/a2a-rs).
 
 ## Path to 1.0.0
 
