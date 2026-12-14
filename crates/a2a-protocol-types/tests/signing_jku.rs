@@ -7,7 +7,7 @@
 //! `jku` until 2026-10-14; `sign_card_*_with_jku` put one in the protected
 //! header, where the signature covers it.
 
-#![cfg(feature = "signing")]
+#![cfg(any(feature = "signing", feature = "signing-ring"))]
 
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::signing::{

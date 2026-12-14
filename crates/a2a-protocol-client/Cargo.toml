@@ -23,14 +23,31 @@ categories             = ["network-programming", "web-programming"]
 ## failure paths — a trace header the WebSocket binding cannot carry, a refused
 ## stream event — report only through it. `otel` adds the OpenTelemetry API,
 ## so a process that installs a provider gets the client's spans and its
-## `rpc.client.call.duration` (decided 2026-10-14). `webhook` adds only `ring`, which `tls-rustls` already links.
+## `rpc.client.call.duration` (decided 2026-10-14). `webhook` adds only `aws-lc-rs`, which `tls-rustls` already links.
 ## Opt out of all four with `default-features = false` for a
-## plaintext-HTTP-only build with no rustls or ring dependency and no logging.
+## plaintext-HTTP-only build with no rustls or crypto dependency and no logging.
 default = ["tls-rustls", "tracing", "otel", "webhook"]
+## Select `aws-lc-rs` with post-quantum TLS 1.3 (`X25519MLKEM768`) preferred
+## as the cryptographic backend (enabled by default via TLS/webhook features).
+crypto-aws-lc-rs = [
+    "dep:aws-lc-rs",
+    "a2a-protocol-net/crypto-aws-lc-rs",
+    "rustls?/aws_lc_rs",
+    "rustls?/prefer-post-quantum",
+    "hyper-rustls?/aws-lc-rs",
+]
+## Opt-in fallback selecting `ring` as the cryptographic backend for targets
+## where `aws-lc-rs` is unavailable.
+crypto-ring = [
+    "dep:ring",
+    "a2a-protocol-net/crypto-ring",
+    "rustls?/ring",
+    "hyper-rustls?/ring",
+]
 ## Enable HTTPS support via rustls (no OpenSSL system dependency), and
 ## `wss://` for the `websocket` transport. tokio-tungstenite's `__rustls-tls`
 ## is the feature that compiles its rustls connector in without a root store
-## of its own: the transport hands it this crate's `ring`-backed config and
+## of its own: the transport hands it this crate's rustls config and
 ## Mozilla roots, so the public `rustls-tls-*` features would only add a
 ## second root-store crate. The version range below pins the feature name.
 ##
@@ -41,7 +58,7 @@ default = ["tls-rustls", "tracing", "otel", "webhook"]
 ## them (`hyper-util`'s matcher, already in the graph for OTLP export). The
 ## rules, the connector and the root store are `a2a-protocol-net`'s, which the
 ## server crate shares.
-tls-rustls = ["a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki", "dep:ring"]
+tls-rustls = ["crypto-aws-lc-rs", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "hyper-util/client-proxy", "rustls-pki-types/std", "tokio-tungstenite?/__rustls-tls", "dep:rustls-webpki"]
 ## Make `a2a_protocol_types::signing` available (JWS, RFC 8785 canonicalization),
 ## and let card discovery verify signatures.
 ##
@@ -69,15 +86,15 @@ grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:to
 ## gRPC over TLS. `grpc` alone has no TLS connector — tonic's is a feature —
 ## so an `https://` endpoint, or a bare `host:port` the default policy
 ## dials securely, is refused with a message naming this feature. Verifies
-## against the same bundled Mozilla roots (`webpki-roots`, via ring) the
+## against the same bundled Mozilla roots (`webpki-roots`, via `aws-lc-rs`) the
 ## HTTP transports use, or a `ClientTlsConfig` you supply for a private CA.
-grpc-tls = ["grpc", "tonic?/tls-ring", "tonic?/tls-webpki-roots", "dep:rustls-webpki", "dep:rustls", "dep:ring"]
+grpc-tls = ["grpc", "crypto-aws-lc-rs", "tonic?/tls-aws-lc", "tonic?/tls-webpki-roots", "dep:rustls-webpki", "dep:rustls"]
 ## `webhook::WebhookReceiver`: the receiving side of push notifications
 ## (spec §4.3.3, §13.2) — token and `Authorization` checks, task-id check,
 ## duplicate suppression and an optional rate limit, framework-agnostic over
-## `http::HeaderMap` and the body bytes. Needs `ring` for SHA-256, which the
-## default `tls-rustls` build already links; on by default.
-webhook = ["dep:ring", "dep:subtle"]
+## `http::HeaderMap` and the body bytes. Uses `aws-lc-rs` for SHA-256 (shared
+## with `tls-rustls`); on by default.
+webhook = ["crypto-aws-lc-rs", "dep:subtle"]
 ## `testing::ScriptedPeer`: a loopback A2A peer that stalls, cuts off,
 ## mis-frames or refuses every call on purpose, on each binding this build
 ## speaks, for testing code that calls agents. Adds no dependencies; not for
@@ -111,8 +128,8 @@ uuid           = { workspace = true }
 # hyper and http-body-util; no new crate.
 futures-core   = { version = ">=0.3.30, <0.4", default-features = false }
 bytes          = { version = ">=1.11.1, <2", default-features = false }  # RUSTSEC-2026-0007 (hyper compiles it in every configuration)
-# SHA-256 for the webhook receiver's token index and duplicate cache. The same
-# `ring` rustls links in the default build; no new crate.
+# SHA-256 and AES-256-GCM via `aws-lc-rs` (default) or opt-in `ring`.
+aws-lc-rs      = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring           = { version = "0.17.12", optional = true }
 # The constant-time comparison of a push-notification token (audit SEC-18):
 # the vetted crate rustls and RustCrypto use, rather than a loop of our own that
@@ -124,8 +141,8 @@ opentelemetry  = { version = "0.33", optional = true, default-features = false, 
 tracing-opentelemetry = { version = ">=0.34, <0.35", optional = true, default-features = false }
 tokio-tungstenite = { version = ">=0.30, <0.31", optional = true }
 futures-util      = { version = ">=0.3.30, <0.4", optional = true, default-features = false, features = ["sink"] }
-hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["ring", "http1", "http2", "webpki-tokio"] }
-rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12", "ring"] }
+hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["http1", "http2", "webpki-tokio"] }
+rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12"] }
 rustls-pki-types = { version = ">=1.7, <2", optional = true }
 # The resolver and connectors of `transport`; already in the graph through hyper.
 tower-service  = { version = ">=0.3.3, <0.4" }
@@ -170,8 +187,8 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 criterion = { workspace = true }
 bytes = "1.11.1"
 rcgen = "0.14"
-tokio-rustls = { version = ">=0.26, <0.27", default-features = false, features = ["ring"] }
-rustls = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "ring"] }
+tokio-rustls = { version = ">=0.26, <0.27", default-features = false, features = ["tls12"] }
+rustls = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
 rustls-pki-types = { version = ">=1.7, <2" }
 hyper = { workspace = true }
 http-body-util = { workspace = true }

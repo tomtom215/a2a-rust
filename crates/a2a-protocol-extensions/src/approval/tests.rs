@@ -92,7 +92,7 @@ fn approve_and_deny_echo_the_request() {
 /// The digest matches an independent computation: Python's
 /// `hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")))`,
 /// which is RFC 8785 for this input (ASCII strings, an integer).
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 #[test]
 fn the_action_digest_is_sha256_over_canonical_json() {
     let action = serde_json::json!({ "tool": "refund", "order": 1182, "amount": "40.00" });

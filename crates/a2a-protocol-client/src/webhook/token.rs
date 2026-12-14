@@ -143,7 +143,7 @@ pub(super) fn authorization_matches(
 /// SHA-256 of `parts`, each length-prefixed so that no two different
 /// sequences hash the same input.
 pub(super) fn digest(parts: &[&[u8]]) -> [u8; 32] {
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut ctx = crate::crypto::digest::Context::new(&crate::crypto::digest::SHA256);
     for part in parts {
         ctx.update(&(part.len() as u64).to_le_bytes());
         ctx.update(part);

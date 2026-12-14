@@ -32,9 +32,9 @@
 //! (a store or a URL it chose); `x5c` validates the full presented chain's
 //! integrity, constraints, and validity window.
 
+use crate::crypto::signature;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ring::signature;
 use x509_parser::asn1_rs::{Class, Tag};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::ParsedExtension;
@@ -209,7 +209,8 @@ fn link_valid(
 }
 
 /// Verifies `child`'s signature over its raw `tbsCertificate` DER bytes using
-/// `issuer_spki` and `ring::signature`. Weak (SHA-1) and unknown algorithms fail closed.
+/// `issuer_spki` and the active signature backend. Weak (SHA-1) and unknown
+/// algorithms fail closed.
 fn verify_cert_signature(
     child: &X509Certificate<'_>,
     issuer_spki: &SubjectPublicKeyInfo<'_>,

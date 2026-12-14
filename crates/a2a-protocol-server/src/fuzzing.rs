@@ -186,8 +186,12 @@ mod tests {
             URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256"}"#),
             URL_SAFE_NO_PAD.encode(br#"{"sub":"s","exp":4102444800}"#)
         );
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, super::FUZZ_HS256_SECRET);
-        let sig = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(
+            crate::crypto::hmac::HMAC_SHA256,
+            super::FUZZ_HS256_SECRET,
+        );
+        let sig =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         assert!(jwt_validate(&format!("{input}.{sig}")));
         assert!(!jwt_validate(&format!("{input}.{sig}x")));
         assert!(!jwt_validate("a.b"));

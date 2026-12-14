@@ -67,7 +67,11 @@ pub fn warnings_in(f: impl FnOnce()) -> usize {
 
 /// The DEBUG events this thread emits while `f` runs; its one caller is
 /// `roots`'s, so it exists where that module does.
-#[cfg(feature = "tls-rustls")]
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
 pub fn debugs_in(f: impl FnOnce()) -> usize {
     install();
     DEBUGS.with(|c| c.set(Some(0)));

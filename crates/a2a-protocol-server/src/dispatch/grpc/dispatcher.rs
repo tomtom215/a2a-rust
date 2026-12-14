@@ -46,6 +46,13 @@ pub struct GrpcDispatcher {
     tls: Option<tonic::transport::ServerTlsConfig>,
     #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
     pub(super) rustls: Option<crate::tls::Tls>,
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    post_quantum_policy: crate::tls::PostQuantumTlsPolicy,
+    /// Policy that `rustls` was built with via `with_tls_pem` /
+    /// `with_tls_pem_with_policy`, used to fail closed if
+    /// `with_post_quantum_policy` is called *after* `with_tls_pem`.
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    rustls_policy: Option<crate::tls::PostQuantumTlsPolicy>,
 }
 
 impl GrpcDispatcher {
@@ -67,6 +74,10 @@ impl GrpcDispatcher {
             tls: None,
             #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
             rustls: None,
+            #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+            post_quantum_policy: crate::tls::PostQuantumTlsPolicy::HybridPreferred,
+            #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+            rustls_policy: None,
         }
     }
 
@@ -108,7 +119,8 @@ impl GrpcDispatcher {
     /// tonic builds the acceptor from the process-level rustls crypto
     /// provider. If none is installed when the listener is built — the case
     /// for a binary that links both `ring` and `aws-lc-rs`, which this
-    /// workspace's `--all-features` build does — `ring` is installed as the
+    /// workspace's `--all-features` build does — `aws-lc-rs` (with
+    /// post-quantum hybrid key exchange preferred) is installed as the
     /// default, once, rather than letting rustls panic. An application that
     /// wants a different provider installs it before serving.
     ///
@@ -120,8 +132,13 @@ impl GrpcDispatcher {
     /// stalled clients cannot tie up accept slots indefinitely.
     ///
     /// tonic's configuration holds the certificate as bytes and cannot rotate
-    /// it; [`with_rustls`](Self::with_rustls) can. The later of the two calls
-    /// is the one used.
+    /// it or enforce a strict per-listener
+    /// [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy)
+    /// (`HybridRequired` / `Cnsa20`); [`with_rustls`](Self::with_rustls) and
+    /// [`with_tls_pem_with_policy`](Self::with_tls_pem_with_policy) can.
+    /// Calling `with_tls` together with a strict post-quantum policy fails
+    /// closed when the listener is built. The later of `with_tls` and
+    /// `with_rustls` is the one used.
     #[cfg(feature = "grpc-tls")]
     #[must_use]
     pub fn with_tls(mut self, tls: tonic::transport::ServerTlsConfig) -> Self {
@@ -129,6 +146,7 @@ impl GrpcDispatcher {
         #[cfg(feature = "tls-rustls")]
         {
             self.rustls = None;
+            self.rustls_policy = None;
         }
         self
     }
@@ -149,7 +167,29 @@ impl GrpcDispatcher {
     #[must_use]
     pub fn with_rustls(mut self, config: rustls::ServerConfig) -> Self {
         self.rustls = Some(crate::tls::Tls::new(config, &[b"h2", b"http/1.1"]));
+        self.rustls_policy = None;
         self.tls = None;
+        self
+    }
+
+    /// Sets the [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy)
+    /// enforced when building the listener's TLS configuration via
+    /// [`with_tls_pem`](Self::with_tls_pem).
+    ///
+    /// Default: [`PostQuantumTlsPolicy::HybridPreferred`](crate::tls::PostQuantumTlsPolicy::HybridPreferred).
+    /// Call before [`with_tls_pem`](Self::with_tls_pem), or pass the policy
+    /// directly to [`with_tls_pem_with_policy`](Self::with_tls_pem_with_policy).
+    /// Calling this with a different policy *after* `with_tls_pem` or
+    /// combining a strict policy with [`with_tls`](Self::with_tls) fails
+    /// closed when the listener is built so a strict policy is never silently
+    /// downgraded.
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    #[must_use]
+    pub const fn with_post_quantum_policy(
+        mut self,
+        policy: crate::tls::PostQuantumTlsPolicy,
+    ) -> Self {
+        self.post_quantum_policy = policy;
         self
     }
 
@@ -158,16 +198,44 @@ impl GrpcDispatcher {
     /// HTTP/2 gRPC clients and HTTP/1.1 `/.well-known/agent-card.json` fetchers
     /// connect over TLS on the same port.
     ///
+    /// Enforces whichever [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy)
+    /// was configured via [`with_post_quantum_policy`](Self::with_post_quantum_policy)
+    /// (defaulting to `HybridPreferred`).
+    ///
     /// Mirrors [`Server::with_tls_pem`](crate::serve::Server::with_tls_pem) and
     /// `WebSocketDispatcher::with_tls_pem`.
     ///
     /// # Errors
     ///
-    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable or
-    /// the key does not match the leaf certificate.
+    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable, the
+    /// key does not match the leaf certificate, or the active crypto provider
+    /// cannot satisfy the selected post-quantum TLS policy.
     #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
     pub fn with_tls_pem(self, cert_chain: &[u8], key: &[u8]) -> std::io::Result<Self> {
-        Ok(self.with_rustls(crate::tls::config_from_pem(cert_chain, key)?))
+        let policy = self.post_quantum_policy;
+        self.with_tls_pem_with_policy(cert_chain, key, policy)
+    }
+
+    /// [`with_tls_pem`](Self::with_tls_pem) enforcing an explicit
+    /// [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy).
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable, the
+    /// key does not match the leaf certificate, or the active crypto provider
+    /// cannot satisfy `policy`.
+    #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+    pub fn with_tls_pem_with_policy(
+        mut self,
+        cert_chain: &[u8],
+        key: &[u8],
+        policy: crate::tls::PostQuantumTlsPolicy,
+    ) -> std::io::Result<Self> {
+        self.post_quantum_policy = policy;
+        let config = crate::tls::config_from_pem_with_policy(cert_chain, key, policy)?;
+        let mut this = self.with_rustls(config);
+        this.rustls_policy = Some(policy);
+        Ok(this)
     }
 
     /// Sends an HTTP/2 PING every `interval` on an idle connection and closes
@@ -274,8 +342,34 @@ impl GrpcDispatcher {
         if let Some(age) = self.max_connection_age {
             server = server.max_connection_age(age);
         }
+        #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+        if let Some(built_policy) = self.rustls_policy
+            && built_policy != self.post_quantum_policy
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "GrpcDispatcher::with_post_quantum_policy({:?}) was called after \
+                     with_tls_pem (which built TLS with {:?}); call with_post_quantum_policy \
+                     before with_tls_pem or use with_tls_pem_with_policy",
+                    self.post_quantum_policy, built_policy
+                ),
+            ));
+        }
         #[cfg(feature = "grpc-tls")]
         if let Some(tls) = &self.tls {
+            #[cfg(feature = "tls-rustls")]
+            if self.post_quantum_policy != crate::tls::PostQuantumTlsPolicy::HybridPreferred {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "GrpcDispatcher::with_tls (tonic ServerTlsConfig) cannot enforce strict \
+                         post-quantum TLS policy {:?}; use with_tls_pem / \
+                         with_tls_pem_with_policy / with_rustls instead",
+                        self.post_quantum_policy
+                    ),
+                ));
+            }
             ensure_crypto_provider();
             server = server.tls_config(tls.clone()).map_err(|e| {
                 std::io::Error::other(format!("gRPC TLS configuration rejected: {e}"))
@@ -321,26 +415,30 @@ impl GrpcDispatcher {
     }
 }
 
-/// Installs `ring` as the process-level rustls provider if nothing is
-/// installed yet.
+/// Installs the default rustls crypto provider (`aws-lc-rs` with post-quantum
+/// hybrid key exchange preferred, or `ring` when only `crypto-ring` is enabled)
+/// if nothing is installed yet.
 ///
 /// tonic's server acceptor calls `rustls::ServerConfig::builder()`, which
 /// panics when no default is installed and more than one provider is linked.
-/// A build with only `ring` never reaches the branch; a build that also links
-/// `aws-lc-rs` (this workspace's `--all-features`) would otherwise panic on
-/// the first TLS listener. Installing when nothing is installed is exactly
-/// what a single-provider build does implicitly, so no application that
-/// chose a provider is overridden. A race with a concurrent install elsewhere
-/// is harmless: the loser's `Err` is ignored and the winner's provider stays.
+/// Installing when nothing is installed is what a single-provider build does
+/// implicitly, so no application that chose a provider is overridden. A race
+/// with a concurrent install elsewhere is harmless: the loser's `Err` is
+/// ignored and the winner's provider stays.
 #[cfg(feature = "grpc-tls")]
 fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         #[cfg(feature = "tls-rustls")]
         let _ = a2a_protocol_net::roots::default_crypto_provider().install_default();
         #[cfg(not(feature = "tls-rustls"))]
-        #[allow(deprecated)]
-        // rustls 0.23.48 deprecates ring::default_provider; fallback when net/tls-rustls is off
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        {
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            #[cfg(all(not(feature = "crypto-aws-lc-rs"), feature = "crypto-ring"))]
+            #[allow(deprecated)]
+            // opt-in ring fallback when crypto-aws-lc-rs is disabled
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
     }
 }
 

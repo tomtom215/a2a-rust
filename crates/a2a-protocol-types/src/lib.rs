@@ -121,6 +121,9 @@ pub const A2A_EXTENSIONS_HEADER: &str = "A2A-Extensions";
 pub mod agent_card;
 pub mod artifact;
 pub mod auth_rejection;
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+#[allow(unused_imports)]
+mod crypto;
 pub mod error;
 pub mod events;
 pub mod extensions;
@@ -136,7 +139,7 @@ pub mod required;
 pub mod responses;
 pub mod security;
 pub mod serde_helpers;
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 pub mod signing;
 pub mod task;
 pub mod trace_context;

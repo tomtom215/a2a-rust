@@ -21,9 +21,9 @@ fn es256_without_kid(card: &AgentCard, pkcs8: &[u8]) -> crate::extensions::Agent
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let protected = URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","typ":"JOSE"}"#);
     let payload = URL_SAFE_NO_PAD.encode(crate::signing::canonicalize_card(card).unwrap());
-    let rng = ring::rand::SystemRandom::new();
-    let key = ring::signature::EcdsaKeyPair::from_pkcs8(
-        &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+    let rng = crate::crypto::rand::SystemRandom::new();
+    let key = crate::crypto::ecdsa_key_pair_from_pkcs8(
+        &crate::crypto::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
         pkcs8,
         &rng,
     )
@@ -121,19 +121,20 @@ fn a_key_is_never_tried_under_another_algorithm() {
 /// primitive failing on bytes that were never a signature.
 #[test]
 fn a_genuine_signature_is_refused_under_another_algorithms_name() {
-    let rng = ring::rand::SystemRandom::new();
+    let rng = crate::crypto::rand::SystemRandom::new();
     let input = b"the signing input";
-    let p256_sig = ring::signature::EcdsaKeyPair::from_pkcs8(
-        &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+    let p256_sig = crate::crypto::ecdsa_key_pair_from_pkcs8(
+        &crate::crypto::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
         &hex(P256_PKCS8),
         &rng,
     )
     .unwrap()
     .sign(&rng, input)
     .unwrap();
-    let ed25519_sig = ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(&hex(ED_PKCS8))
-        .unwrap()
-        .sign(input);
+    let ed25519_sig =
+        crate::crypto::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(&hex(ED_PKCS8))
+            .unwrap()
+            .sign(input);
     let p256_key = VerifyingKey::from_bytes("ES256", &hex(P256_SPKI)).unwrap();
     let ed25519_key = VerifyingKey::from_bytes("EdDSA", &hex(ED_SPKI)).unwrap();
 
@@ -404,8 +405,8 @@ fn jwk_enforces_rfc7517_key_ops() {
 /// JWS verification supports RS256, PS256, and ES384 (raw/PKCS#1, SPKI, and JWKS).
 #[test]
 fn rs256_ps256_and_es384_verify_via_raw_spki_and_jwks() {
-    use ring::rand::SystemRandom;
-    use ring::signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair};
+    use crate::crypto::rand::SystemRandom;
+    use crate::crypto::signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair};
 
     let rng = SystemRandom::new();
     let card = card();
@@ -429,7 +430,7 @@ fn rs256_ps256_and_es384_verify_via_raw_spki_and_jwks() {
         let protected =
             URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"{alg}","typ":"JOSE","kid":"rsa-1"}}"#));
         let input = format!("{protected}.{payload_b64}");
-        let mut sig_bytes = vec![0_u8; rsa_pair.public().modulus_len()];
+        let mut sig_bytes = vec![0_u8; crate::crypto::rsa_modulus_len(&rsa_pair)];
         rsa_pair
             .sign(padding, &rng, input.as_bytes(), &mut sig_bytes)
             .unwrap();
@@ -460,7 +461,7 @@ fn rs256_ps256_and_es384_verify_via_raw_spki_and_jwks() {
     // 2. ES384
     let p384_pkcs8 =
         EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P384_SHA384_FIXED_SIGNING, &rng).unwrap();
-    let p384_pair = EcdsaKeyPair::from_pkcs8(
+    let p384_pair = crate::crypto::ecdsa_key_pair_from_pkcs8(
         &signature::ECDSA_P384_SHA384_FIXED_SIGNING,
         p384_pkcs8.as_ref(),
         &rng,

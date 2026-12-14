@@ -314,8 +314,8 @@ mod tests {
 
     #[test]
     fn streaming_verifier_matches_verify_chain_for_and_handles_large_chains() {
-        let rng = ring::rand::SystemRandom::new();
-        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let rng = crate::crypto::rand::SystemRandom::new();
+        let pkcs8 = crate::crypto::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
         let signer =
             CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "s1", pkcs8.as_ref()).expect("signer");
         let keys = vec![signer.public_key()];
@@ -363,8 +363,8 @@ mod tests {
 
     #[test]
     fn batch_and_stream_verifiers_reject_invalid_checkpoint_kind_schema_and_blank_record_kind() {
-        let rng = ring::rand::SystemRandom::new();
-        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let rng = crate::crypto::rand::SystemRandom::new();
+        let pkcs8 = crate::crypto::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
         let signer =
             CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "s1", pkcs8.as_ref()).expect("signer");
         let keys = vec![signer.public_key()];

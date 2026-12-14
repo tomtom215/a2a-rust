@@ -5,7 +5,7 @@
 
 //! Checking content against a protected record's keyed digests.
 
-use ring::hmac;
+use crate::crypto::hmac;
 
 use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};

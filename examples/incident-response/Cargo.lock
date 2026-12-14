@@ -21,6 +21,7 @@ dependencies = [
  "a2a-protocol-net",
  "a2a-protocol-types",
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bumpalo",
  "bytes",
@@ -37,7 +38,6 @@ dependencies = [
  "prost",
  "protoc-bin-vendored",
  "pulldown-cmark",
- "ring",
  "rustix",
  "rustls",
  "rustls-pki-types",
@@ -64,8 +64,8 @@ name = "a2a-protocol-extensions"
 version = "0.17.0"
 dependencies = [
  "a2a-protocol-types",
+ "aws-lc-rs",
  "base64 0.23.1",
- "ring",
  "serde",
  "serde_json",
 ]
@@ -81,7 +81,6 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "pin-project-lite",
- "ring",
  "rustls",
  "rustls-pki-types",
  "rustls-webpki",
@@ -100,6 +99,7 @@ dependencies = [
  "a2a-protocol-telemetry",
  "a2a-protocol-types",
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bumpalo",
  "bytes",
@@ -122,7 +122,6 @@ dependencies = [
  "protoc-bin-vendored",
  "pulldown-cmark",
  "rand 0.9.5",
- "ring",
  "rustix",
  "rustls",
  "rustls-pki-types",
@@ -173,7 +172,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "rand 0.9.5",
- "ring",
  "rustls",
  "rustls-pki-types",
  "rustls-webpki",
@@ -193,6 +191,7 @@ name = "a2a-protocol-types"
 version = "0.17.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "hashbrown 0.15.5",
@@ -200,7 +199,6 @@ dependencies = [
  "prost-build",
  "prost-types",
  "protoc-bin-vendored",
- "ring",
  "rustix",
  "serde",
  "serde_json",

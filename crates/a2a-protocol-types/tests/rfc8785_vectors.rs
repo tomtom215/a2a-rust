@@ -19,7 +19,7 @@
 //!   arrives as text, and a parser that reads a double one ULP off makes the
 //!   canonical bytes, and so the signature, disagree with the signer's.
 
-#![cfg(feature = "signing")]
+#![cfg(any(feature = "signing", feature = "signing-ring"))]
 
 use a2a_protocol_types::signing::canonicalize;
 use serde_json::{Number, Value};

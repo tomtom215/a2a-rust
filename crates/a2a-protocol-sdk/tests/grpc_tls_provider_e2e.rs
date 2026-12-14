@@ -9,12 +9,12 @@
 //! A binary that links rustls with both `ring` and `aws-lc-rs` — this
 //! workspace's own `--all-features` build is one, through the examples' HTTP
 //! clients — has no automatic default provider, and anything that reaches
-//! for `ClientConfig::builder()` panics. tonic under `tls-ring` does not: it
-//! uses an installed default if there is one and otherwise builds with `ring`
-//! explicitly. So an `https://` connect in such a binary is an ordinary
-//! connection error, and the client has no business installing a default on
-//! the application's behalf — that is process state, and an application that
-//! wants `aws-lc-rs` installs it itself.
+//! for `ClientConfig::builder()` panics. tonic under `tls-aws-lc` does not: it
+//! uses an installed default if there is one and otherwise builds with
+//! `aws-lc-rs` explicitly. So an `https://` connect in such a binary is an
+//! ordinary connection error, and the client has no business installing a
+//! default on the application's behalf — that is process state, and an
+//! application that wants a custom provider installs it itself.
 //!
 //! This lives in its own test binary on purpose: `grpc_address_e2e.rs`
 //! installs a provider for its TLS *server* fixture, so a test there could

@@ -14,7 +14,7 @@
 //! the signature is verified here with `ring` over a JWS signing input this
 //! test builds itself, which pins exactly which payload was signed.
 
-#![cfg(feature = "signing")]
+#![cfg(any(feature = "signing", feature = "signing-ring"))]
 
 use a2a_protocol_types::agent_card::AgentCard;
 use a2a_protocol_types::extensions::AgentCardSignature;

@@ -88,7 +88,7 @@ fn bench_serialize_message(c: &mut Criterion) {
     });
 }
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 fn bench_jcs_canonicalize_floats(c: &mut Criterion) {
     let payload = serde_json::json!({
         "a": 0.3,
@@ -104,7 +104,7 @@ fn bench_jcs_canonicalize_floats(c: &mut Criterion) {
     });
 }
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 criterion_group!(
     benches,
     bench_serialize_agent_card,
@@ -115,7 +115,7 @@ criterion_group!(
     bench_jcs_canonicalize_floats,
 );
 
-#[cfg(not(feature = "signing"))]
+#[cfg(not(any(feature = "signing", feature = "signing-ring")))]
 criterion_group!(
     benches,
     bench_serialize_agent_card,

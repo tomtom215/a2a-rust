@@ -7,7 +7,11 @@
 
 /// Emits a DEBUG-level event when the `tracing` feature is enabled. Only the
 /// root store (`tls-rustls`) has one to say.
-#[cfg(feature = "tls-rustls")]
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
 macro_rules! trace_debug {
     ($($arg:tt)*) => {
         #[cfg(feature = "tracing")]
@@ -25,7 +29,11 @@ macro_rules! trace_warn {
     };
 }
 
-#[cfg(feature = "tls-rustls")]
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
 #[allow(unused_imports)]
 pub(crate) use trace_debug;
 #[allow(unused_imports)]

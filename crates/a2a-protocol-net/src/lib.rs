@@ -39,12 +39,36 @@ struct ReadmeDoctests;
 #[macro_use]
 mod trace;
 
-#[cfg(feature = "tls-rustls")]
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
 pub mod connector;
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
+pub mod pq_tls;
 pub mod proxy;
-#[cfg(feature = "tls-rustls")]
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
 pub mod roots;
 pub mod ssrf;
+
+#[cfg(any(
+    feature = "tls-rustls",
+    feature = "tls-rustls-ring",
+    feature = "tls-rustls-custom"
+))]
+pub use pq_tls::{
+    PostQuantumTlsPolicy, TlsNegotiationReport, TlsPolicyError, is_post_quantum_kx_group,
+    observe_tls_negotiation, protocol_versions_for_policy, provider_for_policy, require_fips,
+};
 
 #[cfg(test)]
 mod test_tracing;

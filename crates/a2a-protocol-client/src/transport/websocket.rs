@@ -438,7 +438,8 @@ impl WebSocketTransportConfig {
     ///
     /// Without one the transport uses
     /// [`default_tls_config`](crate::tls::default_tls_config), Mozilla's roots
-    /// verified with `ring`, as the HTTP transports do. For a private CA pass
+    /// verified with the active crypto provider (`aws-lc-rs` by default), as
+    /// the HTTP transports do. For a private CA pass
     /// [`tls_config_with_extra_roots`](crate::tls::tls_config_with_extra_roots).
     /// Its ALPN list, if it has one, must not offer `h2`: the upgrade is an
     /// HTTP/1.1 request, and a server that picks `h2` cannot answer it.

@@ -21,11 +21,11 @@ pub(in crate::audit) use reveal::record_names_any_sid;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::crypto::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use crate::crypto::rand::{SecureRandom, SystemRandom};
+use crate::crypto::{hkdf, hmac};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::rand::{SecureRandom, SystemRandom};
-use ring::{hkdf, hmac};
 use zeroize::{Zeroize, Zeroizing};
 
 use a2a_protocol_extensions::audit::AuditRecord;

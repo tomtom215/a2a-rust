@@ -60,7 +60,7 @@ fn nothing_re_enters_submitted() {
     }
 }
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 mod keys {
     use crate::signing::keys::{ed25519_key, p256_point};
 

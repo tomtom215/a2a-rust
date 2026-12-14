@@ -88,7 +88,8 @@ pub mod server {
 ///   `RetryBudget`, `resolve_agent_card`, and the token providers and bearer interceptor
 ///   (`TokenProvider`, `StaticTokenProvider`, `OAuth2ClientCredentials`,
 ///   `BearerAuthInterceptor`), and, with feature `tls-rustls` (on by default),
-///   `HttpPool` and `HttpPoolBuilder` for sharing HTTP connections between clients
+///   `HttpPool`, `HttpPoolBuilder`, and `PostQuantumTlsPolicy` for sharing
+///   HTTP connections and configuring post-quantum TLS 1.3 policies
 /// - **Webhooks** (feature `webhook`, on by default): `WebhookReceiver`,
 ///   `WebhookOutcome`, for receiving push notifications
 /// - **Server**: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`,
@@ -133,7 +134,7 @@ pub mod prelude {
     };
 
     #[cfg(feature = "tls-rustls")]
-    pub use a2a_protocol_client::{HttpPool, HttpPoolBuilder};
+    pub use a2a_protocol_client::{HttpPool, HttpPoolBuilder, PostQuantumTlsPolicy};
 
     #[cfg(feature = "webhook")]
     pub use a2a_protocol_client::{WebhookOutcome, WebhookReceiver};

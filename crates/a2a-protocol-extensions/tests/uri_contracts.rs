@@ -166,7 +166,7 @@ fn signature_contract() -> Value {
     })
 }
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 #[test]
 fn the_signature_contract_is_what_the_code_signs() {
     use a2a_protocol_extensions::provenance::{ContentSigner, sign_content};
@@ -430,7 +430,7 @@ const DIGEST_SAMPLE: &str =
 /// Checked against `action_digest` by `the_digest_format_is_what_the_code_writes`.
 const DIGEST_FORMAT: &str = "sha256:<64 lowercase hex> over the RFC 8785 JCS of the action";
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 #[test]
 fn the_digest_format_is_what_the_code_writes() {
     let digest =

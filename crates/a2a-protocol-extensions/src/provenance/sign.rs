@@ -7,8 +7,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::rand::SystemRandom;
-use ring::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
+
+use crate::crypto::ecdsa_key_pair_from_pkcs8;
+use crate::crypto::rand::SystemRandom;
+use crate::crypto::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 
 use super::{Content, ContentSignature, Provenance, provenance_of, set};
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -42,7 +44,7 @@ impl ContentSigner {
     ///
     /// Returns an error when the key is not PKCS#8 P-256.
     pub fn es256(kid: impl Into<String>, pkcs8: &[u8]) -> A2aResult<Self> {
-        let key = EcdsaKeyPair::from_pkcs8(
+        let key = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8,
             &SystemRandom::new(),

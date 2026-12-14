@@ -40,10 +40,13 @@ struct ReadmeDoctests;
 pub mod acceptance;
 pub mod admin;
 pub mod approval;
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub mod audit;
 pub mod budget;
 pub mod cancel_cause;
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+#[allow(unused_imports)]
+mod crypto;
 pub mod delegation_journal;
 mod extension_value;
 pub mod failure;

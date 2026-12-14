@@ -65,8 +65,14 @@ async fn serving_tls_installs_a_default_provider_when_none_is_installed() {
         .expect("a TLS listener with no provider pre-installed must not fail");
     assert_eq!(report.refused, None, "{report:?}");
 
-    assert!(
-        rustls::crypto::CryptoProvider::get_default().is_some(),
-        "the dispatcher must install a default provider when none exists"
+    let installed = rustls::crypto::CryptoProvider::get_default()
+        .expect("the dispatcher must install a default provider when none exists");
+    #[cfg(feature = "crypto-aws-lc-rs")]
+    assert_eq!(
+        installed.kx_groups[0].name(),
+        rustls::NamedGroup::X25519MLKEM768,
+        "installed default provider must prefer X25519MLKEM768"
     );
+    #[cfg(not(feature = "crypto-aws-lc-rs"))]
+    let _ = installed;
 }

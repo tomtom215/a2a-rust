@@ -228,6 +228,12 @@ where
                 let mut direct = self.direct.clone();
                 Box::pin(async move {
                     let inner = direct.call(dst).await?;
+                    if let hyper_rustls::MaybeHttpsStream::Https(ref tls) = inner {
+                        let _ = crate::pq_tls::observe_tls_negotiation(
+                            tls.inner().get_ref().1,
+                            "client",
+                        );
+                    }
                     Ok(Conn::Stream { inner })
                 })
             }
@@ -235,6 +241,12 @@ where
                 let mut through = self.tunnelled_tls(&proxy);
                 Box::pin(async move {
                     let inner = through.call(dst).await?;
+                    if let hyper_rustls::MaybeHttpsStream::Https(ref tls) = inner {
+                        let _ = crate::pq_tls::observe_tls_negotiation(
+                            tls.inner().get_ref().1,
+                            "client",
+                        );
+                    }
                     Ok(Conn::Stream { inner })
                 })
             }

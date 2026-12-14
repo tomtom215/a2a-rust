@@ -158,10 +158,12 @@ pub mod tenant_config;
 pub mod tenant_resolver;
 // An error written with its causes, for the outbound HTTP callers.
 mod causes;
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+mod crypto;
 #[cfg(feature = "tls-rustls")]
-mod tls;
+pub mod tls;
 #[cfg(feature = "tls-rustls")]
-pub use tls::ReloadingCertResolver;
+pub use tls::{PostQuantumTlsPolicy, ReloadingCertResolver, TlsNegotiationReport, TlsPolicyError};
 // Outbound HTTP shared by push delivery, JWKS and OIDC discovery, the tool
 // loop's model client and OTLP export: proxies, trusted roots, pool tuning.
 mod net;

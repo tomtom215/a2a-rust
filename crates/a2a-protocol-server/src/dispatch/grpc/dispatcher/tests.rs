@@ -194,3 +194,72 @@ fn with_serve_config_replaces_the_settings() {
     assert!(d.serve.production);
     assert_eq!(d.serve.drain_delay, Duration::from_secs(2));
 }
+
+#[cfg(all(
+    feature = "grpc-tls",
+    feature = "tls-rustls",
+    feature = "crypto-aws-lc-rs"
+))]
+#[test]
+fn with_post_quantum_policy_configures_tls_pem_listener() {
+    let handler = Arc::new(
+        crate::builder::RequestHandlerBuilder::new(Noop)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let dispatcher = GrpcDispatcher::new(handler, GrpcConfig::default())
+        .with_post_quantum_policy(crate::tls::PostQuantumTlsPolicy::Cnsa20)
+        .with_tls_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+        .expect("CNSA 2.0 gRPC TLS PEM config");
+    assert!(dispatcher.serves_tls());
+    assert_eq!(
+        dispatcher.post_quantum_policy,
+        crate::tls::PostQuantumTlsPolicy::Cnsa20
+    );
+    assert!(dispatcher.rustls.is_some());
+    assert!(
+        dispatcher.build_router().is_ok(),
+        "consistent policy + with_tls_pem builds router cleanly"
+    );
+
+    // Calling with_post_quantum_policy AFTER with_tls_pem must fail closed in
+    // build_router() rather than silently serving HybridPreferred.
+    let handler_order = Arc::new(
+        crate::builder::RequestHandlerBuilder::new(Noop)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let mismatched = GrpcDispatcher::new(handler_order, GrpcConfig::default())
+        .with_tls_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+        .expect("default pem")
+        .with_post_quantum_policy(crate::tls::PostQuantumTlsPolicy::Cnsa20);
+    let err = mismatched
+        .build_router()
+        .expect_err("with_post_quantum_policy after with_tls_pem must fail closed");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+    // Combining a strict policy with tonic's ServerTlsConfig (`with_tls`) must
+    // fail closed rather than silently downgrading to tonic's default provider.
+    let handler_tonic = Arc::new(
+        crate::builder::RequestHandlerBuilder::new(Noop)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let downgraded = GrpcDispatcher::new(handler_tonic, GrpcConfig::default())
+        .with_post_quantum_policy(crate::tls::PostQuantumTlsPolicy::HybridRequired)
+        .with_tls(tonic::transport::ServerTlsConfig::new().identity(
+            tonic::transport::Identity::from_pem(cert.pem(), key.serialize_pem()),
+        ));
+    let err = downgraded
+        .build_router()
+        .expect_err("strict policy with tonic ServerTlsConfig must fail closed");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+}

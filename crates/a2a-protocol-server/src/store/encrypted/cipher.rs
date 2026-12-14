@@ -13,9 +13,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::crypto::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use crate::crypto::rand::{SecureRandom, SystemRandom};
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::rand::{SecureRandom, SystemRandom};
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -49,9 +49,8 @@ pub trait ContentCipher: Send + Sync + 'static {
     fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a>;
 }
 
-/// AES-256-GCM (NIST SP 800-38D) through `ring`, over a keyring: one active
-/// key seals, every key in the ring opens, so a key can be rotated without
-/// re-encrypting what is stored.
+/// AES-256-GCM (NIST SP 800-38D) over a keyring, backed by `aws-lc-rs` (or
+/// opt-in `ring`): one active key seals and every key in the keyring opens.
 ///
 /// A sealed value is the key id's length (one byte), the key id, a 96-bit
 /// nonce and the ciphertext with its 128-bit tag. The key id is not secret
@@ -87,10 +86,10 @@ pub trait ContentCipher: Send + Sync + 'static {
 /// # Key material
 ///
 /// [`new`](Self::new) and [`with_key`](Self::with_key) zero the copy of the
-/// key they are handed once `ring` has expanded it. `[u8; 32]` is `Copy`,
-/// so the caller's own copy is the caller's to zero (hold it in
+/// key they are handed once the crypto backend has expanded it. `[u8; 32]` is
+/// `Copy`, so the caller's own copy is the caller's to zero (hold it in
 /// `zeroize::Zeroizing`), and a move may leave copies on the stack this
-/// type cannot reach. `ring` holds the expanded key for as long as the
+/// type cannot reach. The backend holds the expanded key for as long as the
 /// cipher lives, and this type cannot zero that either.
 pub struct Aes256GcmCipher {
     active: String,

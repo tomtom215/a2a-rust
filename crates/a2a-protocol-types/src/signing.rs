@@ -16,16 +16,17 @@
 //! Signing supports `ES256` (ECDSA with P-256 and SHA-256) and `EdDSA`
 //! (Ed25519, RFC 8037). Verification supports `ES256`, `ES384` (ECDSA with
 //! P-384 and SHA-384), `EdDSA`, `RS256` (RSASSA-PKCS1-v1_5 SHA-256), and
-//! `PS256` (RSASSA-PSS SHA-256), all through `ring`. Keys are accepted raw /
+//! `PS256` (RSASSA-PSS SHA-256). Keys are accepted raw /
 //! PKCS#1 DER, as `SubjectPublicKeyInfo` DER, or as a JWK from a JWK Set
 //! ([`Jwks`]), selected by the signature's `kid`.
 
+use crate::crypto::ecdsa_key_pair_from_pkcs8;
+use crate::crypto::rand::SystemRandom;
+use crate::crypto::signature;
+#[cfg(test)]
+use crate::crypto::signature::{EcdsaKeyPair, KeyPair};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::rand::SystemRandom;
-#[cfg(test)]
-use ring::signature::KeyPair;
-use ring::signature::{self, EcdsaKeyPair};
 
 use crate::agent_card::AgentCard;
 use crate::error::{A2aError, A2aResult};
@@ -325,7 +326,7 @@ fn sign_es256(
 
     let rng = SystemRandom::new();
     let key_pair =
-        EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8_key, &rng)
+        ecdsa_key_pair_from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8_key, &rng)
             .map_err(|e| A2aError::internal(format!("invalid key: {e}")))?;
 
     let sig = key_pair
@@ -953,7 +954,7 @@ mod tests {
         assert_ne!(sig.signature, "");
 
         // Extract public key.
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1005,7 +1006,7 @@ mod tests {
             .unwrap();
         let sig = sign_card_es256(&card, pkcs8.as_ref(), "test-key").unwrap();
 
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1033,7 +1034,7 @@ mod tests {
         // Tamper with the card.
         card.name = "Tampered Agent".into();
 
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1062,7 +1063,7 @@ mod tests {
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .unwrap();
 
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1116,7 +1117,7 @@ mod tests {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .unwrap();
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1372,7 +1373,7 @@ mod tests {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .unwrap();
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,
@@ -1459,7 +1460,7 @@ mod tests {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .unwrap();
-        let key_pair = EcdsaKeyPair::from_pkcs8(
+        let key_pair = ecdsa_key_pair_from_pkcs8(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             pkcs8.as_ref(),
             &rng,

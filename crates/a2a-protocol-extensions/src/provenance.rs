@@ -178,10 +178,10 @@ fn set<C: Content>(content: &mut C, provenance: &Provenance) {
     }
 }
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 mod sign;
 
-#[cfg(feature = "signing")]
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
 pub use sign::{ContentSigner, sign_content, verify_content};
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use ring::digest;
+use crate::crypto::digest;
 
 use super::ToolLoop;
 use super::idempotency::canonical;

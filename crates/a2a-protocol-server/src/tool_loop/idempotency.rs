@@ -16,7 +16,7 @@
 
 use std::fmt::Write as _;
 
-use ring::hmac;
+use crate::crypto::hmac;
 use serde_json::Value;
 
 /// The secret keys are derived under, 32 bytes.

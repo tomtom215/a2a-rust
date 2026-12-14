@@ -78,7 +78,7 @@ pub fn mtls(name: &str) -> String {
 #[must_use]
 pub fn certificate_fingerprint(der: &[u8]) -> String {
     use std::fmt::Write as _;
-    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let digest = crate::crypto::digest::digest(&crate::crypto::digest::SHA256, der);
     let mut out = String::with_capacity(7 + 64);
     out.push_str("sha256:");
     for byte in digest.as_ref() {

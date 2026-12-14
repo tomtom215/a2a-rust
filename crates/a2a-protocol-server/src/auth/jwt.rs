@@ -6,7 +6,8 @@
 //! JWT bearer-token authentication (HS256 / RS256 / ES256).
 //!
 //! [`JwtAuthInterceptor`] verifies the `Authorization: Bearer <jwt>` on every
-//! request against a [`JwtValidator`]: it checks the signature (using `ring`),
+//! request against a [`JwtValidator`]: it checks the signature (using
+//! `aws-lc-rs` by default, or opt-in `ring`),
 //! then the `exp`/`nbf` times and the expected issuer and audience. Verifying
 //! keys come from a static [`Jwks`], a shared HS256 secret, or a remote JWKS
 //! endpoint (fetched, cached, and refetched on key rotation).
@@ -42,9 +43,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::crypto::signature;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature;
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
@@ -399,8 +400,8 @@ pub struct JwtValidator {
     /// The `typ` header every token must carry, compared as a media type;
     /// see [`JwtValidator::with_required_typ`]. `None`: `typ` is not looked at.
     required_typ: Option<String>,
-    /// Wiped on drop. `ring` copies it into each HMAC key it builds, and
-    /// those copies are not; the long-lived one is.
+    /// Wiped on drop. The crypto backend copies it into each HMAC key it
+    /// builds, and those copies are not; the long-lived one is.
     hs256_secret: Option<Arc<zeroize::Zeroizing<Vec<u8>>>>,
 }
 
@@ -661,8 +662,8 @@ impl JwtValidator {
                     .hs256_secret
                     .as_ref()
                     .ok_or(ValidateOutcome::Rejected)?;
-                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
-                ring::hmac::verify(&key, signing_input.as_bytes(), &signature)
+                let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, secret);
+                crate::crypto::hmac::verify(&key, signing_input.as_bytes(), &signature)
                     .map_err(|_| ValidateOutcome::Rejected)?;
                 None
             }
@@ -2194,8 +2195,9 @@ mod tests {
             r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"s","exp":{exp}}}"#
         ));
         let input = format!("{header}.{claims}");
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
-        let sig = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, secret);
+        let sig =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         format!("{input}.{sig}")
     }
 
@@ -2793,8 +2795,9 @@ mod tests {
             r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"s","exp":{exp}}}"#
         ));
         let input = format!("{header}.{claims}");
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
-        let sig = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, secret);
+        let sig =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         format!("{input}.{sig}")
     }
 
@@ -2892,8 +2895,9 @@ mod tests {
             r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"alice","exp":{exp},{extra}}}"#
         ));
         let input = format!("{header}.{claims}");
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
-        let sig = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, secret);
+        let sig =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         format!("{input}.{sig}")
     }
 
@@ -3272,8 +3276,8 @@ mod tests {
             let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
             let body = URL_SAFE_NO_PAD.encode(claims_json);
             let input = format!("{hdr}.{body}");
-            let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret);
-            let sig = ring::hmac::sign(&key, input.as_bytes());
+            let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &secret);
+            let sig = crate::crypto::hmac::sign(&key, input.as_bytes());
             format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()))
         };
 
@@ -3367,8 +3371,8 @@ mod tests {
                 r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u","exp":{future}}}"#
             ));
             let input = format!("{hdr}.{body}");
-            let mac = ring::hmac::sign(
-                &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret),
+            let mac = crate::crypto::hmac::sign(
+                &crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &secret),
                 input.as_bytes(),
             );
             let tok_with_sig = format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()));
@@ -3391,8 +3395,8 @@ mod tests {
             r#"{{"iss":"https://issuer.test","aud":"a2a-agent","sub":"u","exp":{future}}}"#
         ));
         let confused_in = format!("{confused_hdr}.{confused_body}");
-        let confused_mac = ring::hmac::sign(
-            &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &rsa_pub_der),
+        let confused_mac = crate::crypto::hmac::sign(
+            &crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &rsa_pub_der),
             confused_in.as_bytes(),
         );
         let confused_tok = format!(
@@ -3471,27 +3475,27 @@ mod tests {
         );
 
         // ── §3.8: key belongs to issuer (cross-issuer key confusion) ────────
-        let rng = ring::rand::SystemRandom::new();
+        let rng = crate::crypto::rand::SystemRandom::new();
         let make_ec_key = || {
-            let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(
-                &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            let pkcs8 = crate::crypto::signature::EcdsaKeyPair::generate_pkcs8(
+                &crate::crypto::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
                 &rng,
             )
             .unwrap();
-            let pair = ring::signature::EcdsaKeyPair::from_pkcs8(
-                &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            let pair = crate::crypto::ecdsa_key_pair_from_pkcs8(
+                &crate::crypto::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
                 pkcs8.as_ref(),
                 &rng,
             )
             .unwrap();
-            let pub_bytes = ring::signature::KeyPair::public_key(&pair)
+            let pub_bytes = crate::crypto::signature::KeyPair::public_key(&pair)
                 .as_ref()
                 .to_vec();
             let x = URL_SAFE_NO_PAD.encode(&pub_bytes[1..33]);
             let y = URL_SAFE_NO_PAD.encode(&pub_bytes[33..65]);
             (pair, x, y)
         };
-        let sign_ec = |pair: &ring::signature::EcdsaKeyPair, kid: &str, iss: &str| {
+        let sign_ec = |pair: &crate::crypto::signature::EcdsaKeyPair, kid: &str, iss: &str| {
             let hdr =
                 URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"ES256","typ":"JWT","kid":"{kid}"}}"#));
             let body = URL_SAFE_NO_PAD.encode(format!(
@@ -3546,8 +3550,8 @@ mod tests {
             let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
             let body = URL_SAFE_NO_PAD.encode(claims_json);
             let input = format!("{hdr}.{body}");
-            let mac = ring::hmac::sign(
-                &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret),
+            let mac = crate::crypto::hmac::sign(
+                &crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &secret),
                 input.as_bytes(),
             );
             format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()))

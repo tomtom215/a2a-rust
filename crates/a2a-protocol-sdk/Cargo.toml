@@ -28,6 +28,22 @@ categories             = ["network-programming", "web-programming", "api-binding
 ## nothing `tls-rustls` does not already link. Opt out with
 ## `default-features = false`.
 default = ["tls-rustls", "tracing", "otel", "webhook"]
+## Select `aws-lc-rs` with post-quantum TLS 1.3 (`X25519MLKEM768`) preferred
+## across all SDK crates (enabled by default via TLS/crypto features).
+crypto-aws-lc-rs = [
+    "a2a-protocol-types/crypto-aws-lc-rs",
+    "a2a-protocol-extensions/crypto-aws-lc-rs",
+    "a2a-protocol-client/crypto-aws-lc-rs",
+    "a2a-protocol-server/crypto-aws-lc-rs",
+]
+## Opt-in fallback enabling the `ring` cryptographic backend across all SDK
+## crates for targets where `aws-lc-rs` is unavailable.
+crypto-ring = [
+    "a2a-protocol-types/crypto-ring",
+    "a2a-protocol-extensions/crypto-ring",
+    "a2a-protocol-client/crypto-ring",
+    "a2a-protocol-server/crypto-ring",
+]
 ## Make `a2a_protocol_types::signing` and `a2a_protocol_extensions` signing
 ## helpers available across the crates.
 signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "a2a-protocol-server/signing", "a2a-protocol-client/signing"]
@@ -117,7 +133,7 @@ prost       = { workspace = true }
 tonic        = { workspace = true }
 tokio-stream = { workspace = true, features = ["net"] }
 rcgen        = "0.14"
-rustls       = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "ring"] }
+rustls       = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
 # `webhook_receiver_e2e.rs`: the webhook the bundled push sender delivers
 # to. All three are already in the graph through the client and server.
 hyper          = { workspace = true }

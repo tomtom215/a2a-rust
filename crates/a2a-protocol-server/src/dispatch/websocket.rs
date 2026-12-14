@@ -257,8 +257,9 @@ impl WebSocketDispatcher {
     }
 
     /// [`with_tls`](Self::with_tls) with a server certificate chain (leaf
-    /// first) and its private key (PKCS#8, PKCS#1 or SEC1), both PEM, under
-    /// rustls' safe defaults on the `ring` provider, as
+    /// first) and its private key (PKCS#8, PKCS#1 or SEC1), both PEM, applying
+    /// [`PostQuantumTlsPolicy::HybridPreferred`](crate::tls::PostQuantumTlsPolicy::HybridPreferred)
+    /// on the active crypto provider (`aws-lc-rs` by default), as
     /// [`Server::with_tls_pem`](crate::serve::Server::with_tls_pem) builds
     /// them.
     ///
@@ -270,6 +271,26 @@ impl WebSocketDispatcher {
     #[cfg(feature = "tls-rustls")]
     pub fn with_tls_pem(self, cert_chain: &[u8], key: &[u8]) -> std::io::Result<Self> {
         Ok(self.with_tls(crate::tls::config_from_pem(cert_chain, key)?))
+    }
+
+    /// [`with_tls_pem`](Self::with_tls_pem) enforcing an explicit
+    /// [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy).
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::ErrorKind::InvalidInput`] when either PEM is unparsable, the
+    /// key does not match the leaf certificate, or the active crypto provider
+    /// cannot satisfy `policy`.
+    #[cfg(feature = "tls-rustls")]
+    pub fn with_tls_pem_with_policy(
+        self,
+        cert_chain: &[u8],
+        key: &[u8],
+        policy: crate::tls::PostQuantumTlsPolicy,
+    ) -> std::io::Result<Self> {
+        Ok(self.with_tls(crate::tls::config_from_pem_with_policy(
+            cert_chain, key, policy,
+        )?))
     }
 
     /// Accepts an upgrade whose `Origin` header is one of `origins`, and

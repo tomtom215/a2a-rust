@@ -7,7 +7,7 @@
 //! signer signs every field it serves; `AgentCard` drops one this SDK does
 //! not model, so verifying the typed card refuses a correctly signed one.
 
-#![cfg(feature = "signing")]
+#![cfg(any(feature = "signing", feature = "signing-ring"))]
 
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 

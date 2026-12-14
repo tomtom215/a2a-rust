@@ -285,9 +285,10 @@ mod production_tests {
 
     #[cfg(feature = "signing")]
     fn signer() -> a2a_protocol_extensions::provenance::ContentSigner {
-        let pkcs8 =
-            ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-                .expect("a key");
+        let pkcs8 = crate::crypto::signature::Ed25519KeyPair::generate_pkcs8(
+            &crate::crypto::rand::SystemRandom::new(),
+        )
+        .expect("a key");
         a2a_protocol_extensions::provenance::ContentSigner::ed25519("k", pkcs8.as_ref())
             .expect("a signer")
     }
@@ -363,8 +364,8 @@ mod tests {
     agent_executor!(Idle, |_ctx, _q| async { Ok(()) });
 
     fn signer() -> a2a_protocol_extensions::audit::CheckpointSigner {
-        let rng = ring::rand::SystemRandom::new();
-        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let rng = crate::crypto::rand::SystemRandom::new();
+        let pkcs8 = crate::crypto::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         a2a_protocol_extensions::audit::CheckpointSigner::from_pkcs8(
             a2a_protocol_extensions::audit::SigningAlg::EdDsa,
             "audit-1",

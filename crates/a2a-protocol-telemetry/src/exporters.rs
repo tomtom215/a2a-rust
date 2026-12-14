@@ -137,9 +137,9 @@ impl Target {
     /// The rustls configuration for OTLP/HTTP and for OTLP/gRPC over TLS:
     /// the roots every other outbound client trusts (Mozilla's, plus those
     /// `SSL_CERT_FILE` and `SSL_CERT_DIR` name), plus the extra CAs, and the
-    /// client certificate when there is one, with `ring` chosen explicitly so a
-    /// process that links a second provider does not make rustls panic
-    /// choosing one.
+    /// client certificate when there is one, applying
+    /// [`a2a_protocol_net::pq_tls::PostQuantumTlsPolicy::HybridPreferred`]
+    /// over the active crypto provider (preferring `X25519MLKEM768` by default).
     ///
     /// Until 0.16.0 this trusted Mozilla's roots and the extra CAs alone, so a
     /// collector behind the private CA a container's `SSL_CERT_FILE` names was
@@ -151,11 +151,18 @@ impl Target {
                 .add(cert)
                 .map_err(|e| TelemetryError::Tls(format!("extra CA certificate refused: {e}")))?;
         }
-        let builder =
-            rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::crypto_provider())
-                .with_safe_default_protocol_versions()
-                .map_err(|e| TelemetryError::Tls(e.to_string()))?
-                .with_root_certificates(roots);
+        let policy = a2a_protocol_net::pq_tls::PostQuantumTlsPolicy::HybridPreferred;
+        let provider = a2a_protocol_net::pq_tls::provider_for_policy(
+            a2a_protocol_net::roots::crypto_provider(),
+            policy,
+        )
+        .map_err(|e| TelemetryError::Tls(e.to_string()))?;
+        let builder = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(a2a_protocol_net::pq_tls::protocol_versions_for_policy(
+                policy,
+            ))
+            .map_err(|e| TelemetryError::Tls(e.to_string()))?
+            .with_root_certificates(roots);
         match &self.client_identity {
             None => Ok(builder.with_no_client_auth()),
             Some(identity) => {

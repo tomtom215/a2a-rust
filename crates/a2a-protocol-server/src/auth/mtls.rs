@@ -191,7 +191,7 @@ mod tests {
     async fn the_fingerprint_names_the_caller() {
         let ctx = CallContext::new("SendMessage").with_peer_certificate(DER);
         run(&MutualTlsAuthInterceptor::new(), &ctx).await.unwrap();
-        let hex = ring::digest::digest(&ring::digest::SHA256, DER)
+        let hex = crate::crypto::digest::digest(&crate::crypto::digest::SHA256, DER)
             .as_ref()
             .iter()
             .fold(String::new(), |mut out, b| {

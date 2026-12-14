@@ -5,12 +5,13 @@
 
 //! Public keys for verifying agent-card signatures: raw, SPKI DER, or a JWK
 //! from a JWK Set (RFC 7517), for `ES256` (P-256), `ES384` (P-384), `EdDSA`
-//! (Ed25519, RFC 8037), `RS256`, and `PS256`. Verification is `ring`'s;
-//! nothing here is a primitive.
+//! (Ed25519, RFC 8037), `RS256`, and `PS256`. Verification is delegated to the
+//! active cryptographic backend (`aws-lc-rs` by default, or `ring`); nothing
+//! here is a custom primitive.
 
+use crate::crypto::signature;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature;
 use serde::{Deserialize, Serialize};
 use x509_parser::asn1_rs::{Class, Tag};
 use x509_parser::oid_registry::OID_PKCS1_RSAENCRYPTION;

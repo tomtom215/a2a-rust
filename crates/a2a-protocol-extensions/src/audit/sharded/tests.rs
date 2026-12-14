@@ -11,8 +11,8 @@ use super::*;
 use crate::audit::{CheckpointSigner, SigningAlg, kind, verify_checkpoint};
 
 fn test_signer() -> CheckpointSigner {
-    let rng = ring::rand::SystemRandom::new();
-    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+    let rng = crate::crypto::rand::SystemRandom::new();
+    let pkcs8 = crate::crypto::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
     CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "k1", pkcs8.as_ref()).expect("signer")
 }
 

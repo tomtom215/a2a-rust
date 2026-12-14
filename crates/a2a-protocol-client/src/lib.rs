@@ -104,6 +104,8 @@ mod call_metric;
 mod call_span;
 mod content;
 mod credential_preflight;
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+mod crypto;
 mod deadline;
 mod declared;
 mod extensions;
@@ -174,6 +176,8 @@ pub use otel_baggage::{BaggagePolicy, Propagators};
 pub use pool::{HttpPool, HttpPoolBuilder};
 pub use retry::{RetryBudget, RetryPolicy};
 pub use streaming::EventStream;
+#[cfg(feature = "tls-rustls")]
+pub use tls::{PostQuantumTlsPolicy, TlsConfigBuilder, TlsNegotiationReport, TlsPolicyError};
 pub use token_provider::{
     BearerAuthInterceptor, OAuth2ClientCredentials, StaticTokenProvider, TokenProvider,
 };

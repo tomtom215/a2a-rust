@@ -3,9 +3,9 @@
 
 //! Isolated binary verifying that an application-installed process-default
 //! [`rustls::crypto::CryptoProvider`] is honoured by `a2a_protocol_net::roots`
-//! instead of being silently overridden by `ring`.
+//! instead of being silently overridden by the crate's built-in provider.
 
-#![cfg(feature = "tls-rustls")]
+#![cfg(any(feature = "tls-rustls", feature = "tls-rustls-ring"))]
 
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use rustls::crypto::CryptoProvider;
 fn installed_process_default_crypto_provider_is_honored() {
     let mut custom = a2a_protocol_net::roots::default_crypto_provider();
     // Keep a single TLS 1.3 suite so the custom provider is unmistakably
-    // distinct from `ring::default_provider()`.
+    // distinct from `default_crypto_provider()`.
     custom.cipher_suites.truncate(1);
     assert_eq!(custom.cipher_suites.len(), 1);
     custom
@@ -27,7 +27,7 @@ fn installed_process_default_crypto_provider_is_honored() {
     let cfg = a2a_protocol_net::roots::config_with_roots(rustls::RootCertStore::empty());
     assert!(
         Arc::ptr_eq(cfg.crypto_provider(), installed),
-        "config_with_roots must honor CryptoProvider::get_default() instead of allocating a fresh ring provider"
+        "config_with_roots must honor CryptoProvider::get_default() instead of allocating a fresh provider"
     );
     assert_eq!(
         cfg.crypto_provider().cipher_suites.len(),

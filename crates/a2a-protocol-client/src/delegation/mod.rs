@@ -60,7 +60,7 @@ mod drain;
 mod drop;
 mod group;
 mod journal;
-#[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 mod journal_cipher;
 mod keys;
 mod lease_group;
@@ -85,7 +85,7 @@ pub use group::{
     DEFAULT_DRAIN_TIMEOUT, DEFAULT_GROUP_CONCURRENCY, DelegationGroup, DelegationSpec,
     GroupMemberOutcome, GroupOutcome, GroupPolicy, MemberResult,
 };
-#[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 pub use journal_cipher::{
     AES_256_KEY_LEN, Aes256GcmJournalCipher, DEFAULT_SEAL_LIMIT, MAX_KEY_ID_LEN,
 };

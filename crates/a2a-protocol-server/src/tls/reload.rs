@@ -69,8 +69,9 @@ impl std::fmt::Debug for ReloadingCertResolver {
 impl ReloadingCertResolver {
     /// Reads the certificate chain (leaf first) at `cert_path` and its private
     /// key (PKCS#8, PKCS#1 or SEC1) at `key_path`, both PEM, using the
-    /// process-default rustls crypto provider (falling back to `ring` when none
-    /// is installed).
+    /// process-default rustls crypto provider (falling back to the default
+    /// `aws-lc-rs` provider, or `ring` under `crypto-ring`, when none is
+    /// installed).
     ///
     /// # Errors
     ///
@@ -136,21 +137,36 @@ impl ReloadingCertResolver {
     }
 
     /// A server configuration that takes its certificate from `self`:
-    /// rustls' safe defaults (TLS 1.2 and 1.3) on this resolver's provider,
-    /// and no client certificate.
+    /// [`PostQuantumTlsPolicy::HybridPreferred`](crate::tls::PostQuantumTlsPolicy::HybridPreferred)
+    /// (TLS 1.3 and TLS 1.2) on this resolver's provider, and no client
+    /// certificate.
     ///
     /// # Errors
     ///
     /// [`std::io::ErrorKind::InvalidInput`] when the provider supports none
     /// of the safe default protocol versions.
     pub fn server_config(self: &Arc<Self>) -> std::io::Result<rustls::ServerConfig> {
-        Ok(
-            rustls::ServerConfig::builder_with_provider(Arc::clone(&self.provider))
-                .with_safe_default_protocol_versions()
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-                .with_no_client_auth()
-                .with_cert_resolver(Arc::clone(self) as Arc<dyn ResolvesServerCert>),
-        )
+        self.server_config_with_policy(crate::tls::PostQuantumTlsPolicy::HybridPreferred)
+    }
+
+    /// A server configuration taking its certificate from `self` and enforcing
+    /// an explicit [`PostQuantumTlsPolicy`](crate::tls::PostQuantumTlsPolicy).
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::ErrorKind::InvalidInput`] when this resolver's provider
+    /// cannot satisfy `policy` or its protocol versions.
+    pub fn server_config_with_policy(
+        self: &Arc<Self>,
+        policy: crate::tls::PostQuantumTlsPolicy,
+    ) -> std::io::Result<rustls::ServerConfig> {
+        let provider = crate::tls::provider_for_policy(Arc::clone(&self.provider), policy)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        Ok(rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(crate::tls::protocol_versions_for_policy(policy))
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::clone(self) as Arc<dyn ResolvesServerCert>))
     }
 
     /// Re-reads the files every `every` on a task of its own, logging each

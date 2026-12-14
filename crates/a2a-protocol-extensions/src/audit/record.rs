@@ -346,7 +346,7 @@ pub fn digest_of<T: Serialize>(value: &T) -> A2aResult<String> {
 /// `"sha256:<hex>"` over raw bytes.
 #[must_use]
 pub fn digest_bytes(bytes: &[u8]) -> String {
-    let d = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let d = crate::crypto::digest::digest(&crate::crypto::digest::SHA256, bytes);
     let mut out = String::with_capacity(7 + 64);
     out.push_str("sha256:");
     for b in d.as_ref() {

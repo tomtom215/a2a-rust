@@ -6,7 +6,7 @@
 //! Integration tests for `a2a_protocol_types::signing` — JSON canonicalization,
 //! agent card signing, and signature verification.
 
-#![cfg(feature = "signing")]
+#![cfg(any(feature = "signing", feature = "signing-ring"))]
 
 use a2a_protocol_types::agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::extensions::AgentCardSignature;

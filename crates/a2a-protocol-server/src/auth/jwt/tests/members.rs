@@ -26,8 +26,8 @@ fn token(header: &str, claims: &str) -> String {
         URL_SAFE_NO_PAD.encode(header),
         URL_SAFE_NO_PAD.encode(claims)
     );
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &SECRET);
-    let mac = ring::hmac::sign(&key, input.as_bytes());
+    let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &SECRET);
+    let mac = crate::crypto::hmac::sign(&key, input.as_bytes());
     format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()))
 }
 

@@ -205,8 +205,9 @@ fn none_is_refused_in_every_spelling_and_with_any_signature() -> Fallible {
     for alg in ["none", "None", "NONE", "nOnE", " none", "none ", ""] {
         let header = URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"{alg}","typ":"JWT"}}"#));
         let input = format!("{header}.{claims}");
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &SECRET);
-        let genuine_mac = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &SECRET);
+        let genuine_mac =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         for signature in ["", "AAAA", genuine_mac.as_str()] {
             let token = format!("{input}.{signature}");
             for (what, v, keys) in &validators {

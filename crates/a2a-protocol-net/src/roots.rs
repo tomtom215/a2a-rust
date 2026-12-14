@@ -22,30 +22,70 @@ use rustls::ClientConfig;
 use rustls::crypto::CryptoProvider;
 use rustls_pki_types::CertificateDer;
 
-/// Returns the `ring`-backed [`CryptoProvider`] every TLS handshake here uses.
+use crate::pq_tls::{
+    PostQuantumTlsPolicy, TlsPolicyError, protocol_versions_for_policy, provider_for_policy,
+};
+
+/// Returns the default [`CryptoProvider`] for TLS handshakes.
 ///
-/// Centralized here so `rustls` 0.23.48's deprecation of the `ring` provider
-/// (in favour of post-quantum-capable providers such as `aws-lc-rs`) is
-/// isolated to one explicit compatibility seam while the workspace keeps its
-/// pure-Rust/no-`aws-lc-sys` root dependency graph.
+/// When `crypto-aws-lc-rs` is enabled (the default), this returns an
+/// `aws-lc-rs`-backed provider with post-quantum and hybrid key exchange
+/// groups (`X25519MLKEM768`, `secp256r1MLKEM768`, `MLKEM1024`, `MLKEM768`)
+/// ordered ahead of classical groups (preserving FIPS filtering when
+/// `aws-lc-rs` is compiled in FIPS mode). When only `crypto-ring` is enabled,
+/// it falls back to `ring`.
+///
+/// # Panics
+///
+/// Only when built with `tls-rustls-custom` (neither `crypto-aws-lc-rs` nor
+/// `crypto-ring` enabled) and no process-default [`CryptoProvider`] has been
+/// installed via [`CryptoProvider::install_default`].
 #[must_use]
-#[allow(deprecated)] // rustls 0.23.48 deprecates ring::default_provider; centralized compatibility seam
 pub fn default_crypto_provider() -> CryptoProvider {
-    rustls::crypto::ring::default_provider()
+    #[cfg(feature = "crypto-aws-lc-rs")]
+    {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        let fips_only = provider.fips();
+        let mut kx_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup> =
+            rustls::crypto::aws_lc_rs::ALL_KX_GROUPS
+                .iter()
+                .copied()
+                .filter(|g| !fips_only || g.fips())
+                .collect();
+        kx_groups.sort_by_key(|g| crate::pq_tls::pq_kx_preference_rank(g.name()));
+        provider.kx_groups = kx_groups;
+        provider
+    }
+    #[cfg(all(not(feature = "crypto-aws-lc-rs"), feature = "crypto-ring"))]
+    {
+        #[allow(deprecated)] // opt-in ring fallback when crypto-aws-lc-rs is disabled
+        rustls::crypto::ring::default_provider()
+    }
+    #[cfg(not(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")))]
+    {
+        CryptoProvider::get_default()
+            .expect(
+                "no rustls CryptoProvider installed; call CryptoProvider::install_default() \
+                 or enable the `crypto-aws-lc-rs` or `crypto-ring` feature",
+            )
+            .as_ref()
+            .clone()
+    }
 }
 
-/// Returns an [`Arc`] to the `ring`-backed [`CryptoProvider`] every TLS
-/// handshake here uses.
+/// Returns an [`Arc`] to the default [`CryptoProvider`] returned by
+/// [`default_crypto_provider`].
 ///
-/// Why this exists: starting in rustls 0.23, when *more than one* crypto
-/// provider is compiled into the process (for example, `ring` from our own
-/// Cargo.toml plus `aws-lc-rs` pulled in transitively through
-/// `rustls-platform-verifier` used by downstream crates), calling
-/// [`ClientConfig::builder`] panics with a
-/// `Could not automatically determine the process-level CryptoProvider`
-/// error because rustls refuses to pick one for you. Passing the provider
-/// explicitly via [`ClientConfig::builder_with_provider`] makes the
-/// configuration deterministic regardless of what else is in the graph.
+/// Kept as a backwards-compatible helper name for callers migrating from the
+/// pre-post-quantum `ring` default; returns `aws-lc-rs` when
+/// `crypto-aws-lc-rs` is enabled (the default), or `ring` when only
+/// `crypto-ring` is enabled.
+///
+/// Why this exists: starting in rustls 0.23, when more than one crypto
+/// provider is compiled into the process, calling [`ClientConfig::builder`]
+/// panics because rustls refuses to pick one implicitly. Passing the provider
+/// explicitly via [`ClientConfig::builder_with_provider`] keeps configuration
+/// deterministic regardless of what else is in the dependency graph.
 #[must_use]
 pub fn ring_provider() -> Arc<CryptoProvider> {
     Arc::new(default_crypto_provider())
@@ -53,13 +93,12 @@ pub fn ring_provider() -> Arc<CryptoProvider> {
 
 /// Returns the process-default rustls [`CryptoProvider`] when one has been
 /// installed via [`CryptoProvider::install_default`], falling back to
-/// [`ring_provider`] otherwise.
+/// [`default_crypto_provider`] otherwise.
 ///
 /// Honoring an installed process-default provider lets applications supply
-/// FIPS 140-3 or post-quantum (`X25519MLKEM768`) providers once at startup
-/// without having every SDK TLS config silently overridden by `ring`, while
-/// remaining deterministic (never panicking) when multiple providers are linked
-/// and none was installed as the default.
+/// FIPS 140-3 or custom post-quantum providers once at startup without having
+/// SDK TLS configs override them, while remaining deterministic (never
+/// panicking) when multiple providers are linked and none was installed.
 #[must_use]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
     CryptoProvider::get_default()
@@ -67,10 +106,33 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
         .unwrap_or_else(ring_provider)
 }
 
-/// A config with `store` as its roots and no client certificate.
+/// Builds a [`ClientConfig`] with `store` as its roots, no client certificate,
+/// and the given [`PostQuantumTlsPolicy`].
 ///
 /// Uses [`crypto_provider`], honoring any process-default [`CryptoProvider`]
-/// installed by the host application and falling back to `ring`.
+/// installed by the host application.
+///
+/// # Errors
+///
+/// Returns [`TlsPolicyError`] if the active [`CryptoProvider`] cannot satisfy
+/// `policy` (for example, [`PostQuantumTlsPolicy::HybridRequired`] or
+/// [`PostQuantumTlsPolicy::Cnsa20`] with a classical-only provider).
+pub fn config_with_roots_and_policy(
+    store: rustls::RootCertStore,
+    policy: PostQuantumTlsPolicy,
+) -> Result<ClientConfig, TlsPolicyError> {
+    let provider = provider_for_policy(crypto_provider(), policy)?;
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(protocol_versions_for_policy(policy))
+        .map_err(|e| TlsPolicyError::Rustls(e.to_string()))?;
+    Ok(builder.with_root_certificates(store).with_no_client_auth())
+}
+
+/// A config with `store` as its roots and no client certificate, applying
+/// [`PostQuantumTlsPolicy::HybridPreferred`].
+///
+/// Uses [`crypto_provider`], honoring any process-default [`CryptoProvider`]
+/// installed by the host application.
 ///
 /// # Panics
 ///
@@ -78,11 +140,8 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
 /// protocol versions (TLS 1.2 and 1.3).
 #[must_use]
 pub fn config_with_roots(store: rustls::RootCertStore) -> ClientConfig {
-    ClientConfig::builder_with_provider(crypto_provider())
-        .with_safe_default_protocol_versions()
+    config_with_roots_and_policy(store, PostQuantumTlsPolicy::HybridPreferred)
         .expect("crypto provider supports the rustls default protocol versions")
-        .with_root_certificates(store)
-        .with_no_client_auth()
 }
 
 /// A [`ClientConfig`] trusting [`root_cert_store`]: TLS 1.2 and 1.3 on the

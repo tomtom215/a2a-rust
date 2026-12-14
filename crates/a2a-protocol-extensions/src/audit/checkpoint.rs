@@ -18,16 +18,19 @@
 //!
 //! Signatures are JWS (RFC 7515) in the same shape as agent-card signatures:
 //! a protected header `{"alg", "kid"}` over the RFC 8785 canonical JSON of
-//! the checkpoint's body. ES256 (P-256) and `EdDSA` (Ed25519), both through
-//! `ring`; no primitive is implemented here.
+//! the checkpoint's body. ES256 (P-256) and `EdDSA` (Ed25519) are delegated to
+//! the active cryptographic backend (`aws-lc-rs` by default, or `ring`); no
+//! custom primitive is implemented here.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::rand::SystemRandom;
-use ring::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
+
+use crate::crypto::ecdsa_key_pair_from_pkcs8;
+use crate::crypto::rand::SystemRandom;
+use crate::crypto::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 
 /// The schema identifier every checkpoint of this version carries.
 pub const CHECKPOINT_SCHEMA: &str = "a2a-audit-checkpoint/1";
@@ -182,7 +185,7 @@ impl CheckpointSigner {
     pub fn from_pkcs8(alg: SigningAlg, kid: impl Into<String>, pkcs8: &[u8]) -> A2aResult<Self> {
         let key = match alg {
             SigningAlg::Es256 => SignerKey::Es256(
-                EcdsaKeyPair::from_pkcs8(
+                ecdsa_key_pair_from_pkcs8(
                     &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
                     pkcs8,
                     &SystemRandom::new(),
