@@ -19,7 +19,7 @@ use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::task::{Task, TaskState};
 
-use crate::harness::HOLD;
+use super::harness::HOLD;
 
 /// Outer guard on a stream read: only a hang reaches it.
 pub const GUARD: Duration = Duration::from_secs(10);

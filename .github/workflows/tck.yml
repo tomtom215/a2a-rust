@@ -70,8 +70,8 @@ jobs:
         env:
           A2A_TEST_PYTHON_REFUSING_PEER_URL: http://127.0.0.1:9311
         run: >
-          cargo nextest run --profile ci -p a2a-protocol-client --test delegation_journal
-          --run-ignored only -E 'test(=third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)'
+          cargo nextest run --profile ci -p a2a-protocol-client --test transports_and_delegation
+          --run-ignored only -E 'test(=delegation_journal::third_party_peer::an_a2a_error_from_a_third_party_peer_after_it_stored_the_task_keeps_the_grant)'
 
   official-client-vs-rust-server:
     name: Official Python SDK client vs our server
@@ -184,7 +184,7 @@ jobs:
       # converts them to the expected domain values. Also emits Rust-encoded
       # bytes for the reverse check below.
       - name: Rust decodes official-SDK bytes (and emits its own)
-        run: cargo test -p a2a-protocol-types --features proto --test proto_golden_fixtures
+        run: cargo test -p a2a-protocol-types --features proto --test proto_suite proto_golden_fixtures
 
       # Reverse direction: the official SDK parses what prost encoded and
       # must see exactly the corpus-expected messages.

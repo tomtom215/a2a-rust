@@ -399,3 +399,31 @@ fn rest_transport_with_timeout_rejects_invalid_url() {
     let result = RestTransport::with_timeout("ftp://bad", Duration::from_secs(10));
     assert!(result.is_err(), "invalid URL should be rejected");
 }
+
+#[test]
+fn builder_rejects_empty_and_invalid_urls() {
+    assert!(ClientBuilder::new("").build().is_err());
+    assert!(ClientBuilder::new("not-a-url").build().is_err());
+}
+
+#[test]
+fn client_from_card_propagates_interface_tenant() {
+    use a2a_protocol_client::A2aClient;
+    use a2a_protocol_types::*;
+
+    let card = AgentCard::new(
+        "Test",
+        "1.0.0",
+        AgentInterface::new("http://localhost:8080", "JSONRPC")
+            .with_protocol_version("1.0.0")
+            .with_tenant("acme"),
+    )
+    .with_description("Test agent")
+    .with_input_modes(vec!["text/plain"])
+    .with_output_modes(vec!["text/plain"])
+    .with_skill(AgentSkill::new("s1", "skill", "A skill"))
+    .with_capabilities(AgentCapabilities::none());
+
+    let client = A2aClient::from_card(&card).expect("from_card should succeed with valid card");
+    assert_eq!(client.config().tenant.as_deref(), Some("acme"));
+}

@@ -109,16 +109,10 @@ jobs:
       - name: Run the workspace tests under instrumentation
         run: cargo llvm-cov --workspace --all-features --no-report
       - name: Run the PostgreSQL integration suite under instrumentation
-        run: cargo llvm-cov --no-report -p a2a-protocol-server --features postgres --test postgres_store_tests -- --ignored
+        run: cargo llvm-cov --no-report -p a2a-protocol-server --all-features --test postgres -- --ignored --test-threads=1
         env:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-      # `--test-threads=1` for the same reason as in ci.yml: each test creates
-      # and drops a scratch database and the rate-limit tests count
-      # admissions against a shared counter.
-      - name: Run the multi-replica suite under instrumentation
-        run: cargo llvm-cov --no-report -p a2a-protocol-server --features postgres --test multi_replica -- --ignored --test-threads=1
-        env:
-          A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+          PGSSLMODE: disable
       - name: Generate coverage report
         run: cargo llvm-cov report --lcov --output-path lcov.info
 

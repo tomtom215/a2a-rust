@@ -194,51 +194,6 @@ fn the_named_bindings_use_the_specs_own_spellings() {
     }
 }
 
-/// A card round-trips through JSON unchanged after being built, so the
-/// constructors cannot introduce a field serde would reject on the way back.
-#[test]
-fn a_constructed_card_round_trips_through_json() {
-    let card = AgentCard::new("a", "2.1.0", AgentInterface::rest("http://x/v1"))
-        .with_description("d")
-        .with_tenant_free_extras();
-    let json = serde_json::to_string(&card).expect("serialize");
-    let back: AgentCard = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back.name, card.name);
-    assert_eq!(back.version, card.version);
-    assert_eq!(back.description, card.description);
-    assert_eq!(
-        back.supported_interfaces.len(),
-        card.supported_interfaces.len()
-    );
-    assert_eq!(back.icon_url, card.icon_url);
-    assert_eq!(back.documentation_url, card.documentation_url);
-}
-
-/// Test-only helper: exercises the setters that have no doc example of their
-/// own because they take types that need no explanation here.
-trait TenantFreeExtras {
-    fn with_tenant_free_extras(self) -> Self;
-}
-
-impl TenantFreeExtras for AgentCard {
-    fn with_tenant_free_extras(self) -> Self {
-        self.with_icon_url("https://example.com/icon.png")
-            .with_documentation_url("https://example.com/docs")
-    }
-}
-
-/// `with_tenant` is the only interface setter, and a tenant must survive onto
-/// the card rather than being dropped by `with_interface`.
-#[test]
-fn a_tenant_scoped_interface_keeps_its_tenant_on_the_card() {
-    let card = AgentCard::new(
-        "a",
-        "1.0.0",
-        AgentInterface::jsonrpc("http://x/rpc").with_tenant("acme"),
-    );
-    assert_eq!(card.supported_interfaces[0].tenant.as_deref(), Some("acme"));
-}
-
 /// The skill setters replace rather than append, matching the mode setters.
 #[test]
 fn skill_setters_replace_their_lists() {

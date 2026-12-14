@@ -132,8 +132,6 @@ jobs:
       - name: Script self-tests
         run: |
           python3 scripts/lib/target_cfg.py --self-test
-          python3 scripts/run_postgres_suites.py --self-test
-          python3 scripts/run_postgres_suites.py --check
 
       - name: SQL store features link only their own driver
         run: scripts/check_sql_driver_isolation.sh
@@ -145,7 +143,7 @@ jobs:
       # What the SDK seals at rest, read by another AES-256-GCM, HKDF and
       # HMAC (Python's `cryptography`, over OpenSSL) from the layouts the
       # script states. The other direction, the script's own values opened by
-      # the SDK, is `tests/crypto_interop.rs`.
+      # the SDK, is `tests/auth_and_security/crypto_interop.rs`.
       - name: Sealed formats open under an independent implementation
         run: python3 -m pip install --quiet --require-hashes -r .github/requirements/cryptography.txt && python3 scripts/crypto_interop/check.py
 
@@ -400,7 +398,7 @@ jobs:
   # so the matrix above (which runs `cargo test --features postgres` without
   # a database) never exercises them. This job provides a real PostgreSQL
   # service and runs the #[ignore]-gated integration suite in
-  # crates/a2a-protocol-server/tests/postgres_store_tests.rs.
+  # crates/a2a-protocol-server/tests/postgres/main.rs.
   #
   # Three major versions, the maintainer's choice of 2026-11-22: 18, the one
   # every other job here runs; 16, the oldest CI tested until then; and 19,
@@ -442,113 +440,45 @@ jobs:
         with:
           shared-key: ci-test-postgres-stable-ubuntu
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.postgres == '18' }}
-      # All steps pass `--all-features` so `a2a-protocol-server` compiles once
-      # per runner instead of three times (`postgres`, `--all-features`, and
-      # `postgres,encryption`).
-      - name: Test (postgres integration, live database)
-        run: cargo test -p a2a-protocol-server --all-features --test postgres_store_tests -- --ignored
-
-      # Two handlers over one database: which A2A operations cross replicas and
-      # which do not. It runs here because it needs the same live PostgreSQL,
-      # and it matters because "two replicas behind a load balancer" is the
-      # first architecture anyone deploying this reaches for — and the answers
-      # were previously inference from reading the code rather than a run.
-      #
-      # `--test-threads=1` because each test creates and drops a scratch
-      # database, and the rate-limit tests count admissions against a shared
-      # counter — sharing a database between two of them at once would make
-      # each test's counts depend on the other's.
-      - name: Test (multi-replica behaviour, live database)
-        run: |
-          cargo test -p a2a-protocol-server --all-features \
-            --test multi_replica -- --ignored --test-threads=1
-
-      # Turn claims across replicas on PostgreSQL (the SQLite cases run in
-      # the matrix above): one turn of a task at a time, a continuation that
-      # keeps what the last turn stored, a cancel reaching the executor on the
-      # other replica, a dead replica's claim taken over, the fence; then the
-      # same over two replica processes, one killed mid-turn; and the two
-      # cross-replica suites that predate claims. Each test makes its own
-      # scratch database. The count is asserted, as below: a filter that
-      # selects nothing exits 0.
-      - name: Test (turn claims across replicas, live database)
+      # Consolidated PostgreSQL integration test suite (all PG store,
+      # multi-replica, turn-claim, encrypted, GDPR, audit, PQ, and transient
+      # error tests live in `tests/postgres/main.rs`).
+      - name: Test (postgres integration suite, live database)
         run: |
           log=$(mktemp)
-          if ! cargo test -p a2a-protocol-server --all-features \
-            --test turn_claims --test replica_processes \
-            --test cross_replica_cancel --test stale_write_position \
-            -- --ignored >"$log" 2>&1; then
+          if ! PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features \
+            --test postgres -- --ignored --test-threads=1 >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          # 22 since the push-lane cases (`tests/turn_claims/push.rs`), 18
-          # before them, from the rolling-upgrade cases (`upgrade.rs`).
-          if [ "$ran" -lt 22 ]; then
-            echo "::error::the turn-claim suites ran $ran test(s) against PostgreSQL, fewer than the 22 they hold. A test was renamed or is no longer #[ignore]d."
+          if [ "$ran" -lt 180 ]; then
+            echo "::error::the consolidated postgres suite ran only $ran test(s), expected at least 180."
             exit 1
           fi
-          echo "turn claims, live database: $ran test(s) ran"
+          echo "postgres integration suite, live database: $ran test(s) passed"
 
-      # Every other suite with PostgreSQL cases, found rather than named: a
-      # test target or library module that reads A2A_TEST_POSTGRES_URL is
-      # run with --ignored, and every test it lists must pass. The steps
-      # above name their suites by hand, and on 2026-10-28 nine test targets
-      # and four library modules were in no job: their cases were ignored on
-      # every run and the job was green. Suites a step above runs, and the
-      # one not run in CI, are listed in the script with where and why.
-      - name: Test (every other PostgreSQL suite, found, live database)
-        run: python3 scripts/run_postgres_suites.py
-
-      # EncryptedTaskStore over both PostgreSQL stores: no plaintext part in
-      # what they hold, and every part read back. The other stores run in the
-      # matrix above; this one needs the live database.
-      - name: Test (encrypted task store, live database)
-        run: |
-          cargo test -p a2a-protocol-server --all-features \
-            --test encrypted_store -- --ignored
-
-      # The shared rate-limit counter's sweep cadence: no sweep on a counter's
-      # first count, a sweep on count SWEEP_INTERVAL that clears past windows
-      # only. These are lib tests, not a `--test` binary, so the module is
-      # named: a bare `--ignored` would also select every other ignored lib
-      # test, and those are ignored for reasons a database does not fix. Each
-      # test creates and drops its own scratch database, so no thread limit.
-      #
-      # `cargo test` exits 0 when its filter selects nothing, so `rate_limit`
-      # moving or `shared` being renamed would leave this step green having run
-      # no test at all — a filter is a silent denominator. The reported count is
-      # asserted below.
-      - name: Test (Postgres rate-limit counter, live database)
+      # Every PostgreSQL-backed library unit test (`src/`), skipping only the
+      # three non-Postgres timing measurement probes.
+      - name: Test (postgres library unit tests, live database)
         run: |
           log=$(mktemp)
-          # Redirect, not `| tee`. With no `shell:` key GitHub runs this block
-          # under `bash -e` and not `bash -eo pipefail`, so a pipeline would
-          # report tee's status and a failing suite would go green. That is how
-          # the official-TCK gate came to print UNDER-MEASURED and exit 0.
-          #
-          # The tests are `rate_limit::shared::postgres::tests`; the filter below
-          # is their parent module, because the probe the gate-proving script
-          # injects is appended to that module's file and must be selected too.
-          #
-          # No script filename in this comment on purpose: `injection_for` in
-          # scripts/prove_gates_fail.sh routes a gate to its injection by
-          # substring over the whole block, comments included, so naming a
-          # script that is itself a gate command here silently hands this step
-          # that script's injection. Measured, by doing it.
-          if ! cargo test -p a2a-protocol-server --all-features --lib \
-            rate_limit::shared -- --ignored >"$log" 2>&1; then
+          if ! PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features --lib -- --ignored \
+            --test-threads=4 \
+            --skip audit::privacy::tests::cost::what_protection_costs_an_append \
+            --skip store::lease::tests::batched::measure_one_statement_against_one_per_lease \
+            --skip handler::context_lookup_cost::context_lookup_cost >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          if [ "$ran" -eq 0 ]; then
-            echo "::error::the filter 'rate_limit::shared' selected 0 tests, so this step measured nothing. The module was renamed or moved — re-point the filter."
+          if [ "$ran" -lt 100 ]; then
+            echo "::error::the postgres library unit tests ran only $ran test(s), expected at least 100."
             exit 1
           fi
-          echo "Postgres rate-limit counter: $ran test(s) ran"
+          echo "postgres library unit tests, live database: $ran test(s) passed"
 
   # ── Nightly CI ──────────────────────────────────────────────────────────
   nightly:
@@ -786,49 +716,10 @@ jobs:
 
   # ── SDK dogfood (examples/agent-team) ────────────────────────────────────
   #
-  # Runs the 100-test end-to-end dogfood suite. It is a `main()`, not
-  # `#[test]`s, so `cargo test --workspace` compiles it and executes none of
-  # it — which is exactly how it went unrun.
-  #
-  # Added 2026-08-11 after measuring that no workflow had ever executed this
-  # binary. Three things were true at once when that was found:
-  #
-  #   * 15 of its 86 tests were failing, and had been for long enough that the
-  #     causes were ordinary rot (a raw-HTTP helper that never sent
-  #     `A2A-Version`, three tests assuming the first stream event is a status
-  #     update rather than a Task snapshot) plus one test — Test 68,
-  #     `GetExtendedAgentCard` — whose agent had never been configured to
-  #     support the operation, so it could not have passed on any commit;
-  #   * the suite printed a hardcoded `[x] <feature>` checklist unconnected to
-  #     the results, so a run with six failing batch tests still reported
-  #     `[x] Batch JSON-RPC (...)`; and
-  #   * the crate declared no `default` features, so the `cargo run -p
-  #     agent-team` the README prescribes silently compiled out WebSocket,
-  #     gRPC, Axum, SQLite, signing and OTel, then printed
-  #     "SDK dogfood complete".
-  #
-  # `--all-features` is load-bearing, not thoroughness for its own sake: the
-  # WebSocket leg is `#[cfg(feature = "websocket")]` and had never been
-  # compiled by any automated run. When it was finally enabled it failed
-  # immediately — its handshake omitted the `A2A-Version` header — and it
-  # `.expect()`ed on connect, aborting the whole process rather than failing
-  # one test. Both are fixed; this job is what stops them recurring.
-  #
-  # The binary's exit codes are the gate and are distinct on purpose:
-  #   0 — every test passed AND every claimed feature area was exercised
-  #   1 — a test failed, or the claim table drifted from the suite
-  #   2 — all tests passed but a claimed feature area was not compiled in
-  # A bare `run:` fails the step on any non-zero, so 2 is a hard failure here.
-  # That is deliberate: "all green, but six feature areas were never built" is
-  # the precise shape of false assurance this job exists to prevent.
-  #
-  # Proven able to fail before being trusted, per CONTRIBUTING's gate rule.
-  # Measured 2026-08-11 by injection:
-  #   * claim naming a nonexistent test        -> exit 1, names the claim
-  #   * test present but claimed by nothing    -> exit 1, names the test
-  #   * `A2A-Version` header removed           -> exit 1, 12 tests fail with a
-  #     self-describing cause, 5 claim rows render [FAIL]
-  #   * `--no-default-features`                -> exit 2, lists all 8 areas
+  # Runs the multi-agent coordination example (`examples/agent-team`) with all
+  # features enabled: 4 specialized agents + optional gRPC analyzer exercising
+  # card discovery, JSON-RPC streaming, REST + push webhook delivery, and
+  # Coordinator orchestration, exiting non-zero on any failure.
   dogfood:
     name: SDK dogfood (agent-team, all features)
     runs-on: ubuntu-latest

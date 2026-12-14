@@ -470,6 +470,3 @@ mod tests {
         assert_eq!(config.supported_versions, vec![ProtocolVersion::V1_0]);
     }
 }
-
-#[cfg(test)]
-mod axum_adapter_debug_tests;

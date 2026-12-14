@@ -104,8 +104,8 @@ jobs:
         env:
           A2A_SOAK_SECS: ${{ steps.duration.outputs.seconds }}
         run: |
-          cargo nextest run -p a2a-protocol-server --release --profile obligation --test soak \
-            --run-ignored only --no-capture
+          cargo nextest run -p a2a-protocol-server --release --profile obligation --test soak_suite \
+            --run-ignored only --no-capture soak::
 
       # The two-replica run answers what the single-process one cannot: whether
       # the shared rate-limit counter's table stays bounded across many windows,
@@ -117,4 +117,4 @@ jobs:
           A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: |
           cargo nextest run -p a2a-protocol-server --features postgres --release --profile obligation \
-            --test soak_multi_replica --run-ignored only --no-capture
+            --test soak_suite --run-ignored only --no-capture soak_multi_replica::

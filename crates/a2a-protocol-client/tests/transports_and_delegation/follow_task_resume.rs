@@ -9,21 +9,16 @@
 //! new ones (`block`), as a rollout or an L4 reset does to a long-lived SSE
 //! stream. Each test asserts what the follow reported and how it got there.
 
-// The harness is shared with `delegation_resume`, which uses all of it.
-#[allow(dead_code)]
-#[path = "../delegation_resume/harness.rs"]
-mod harness;
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use super::delegation_resume::harness::*;
 use a2a_protocol_client::ClientBuilder;
 use a2a_protocol_client::delegation::ResumePolicy;
 use a2a_protocol_client::methods::follow::TaskFollow;
 use a2a_protocol_types::TaskState;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::responses::SendMessageResponse;
-use harness::*;
 
 /// Starts a task that holds until `text`'s gate opens, without waiting for it.
 async fn start(upstream: SocketAddr, text: &str) -> String {

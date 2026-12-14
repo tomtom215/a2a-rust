@@ -427,12 +427,15 @@ jobs:
           toolchain: ${{ steps.pin.outputs.version }}
       # Cold build (no Swatinem/rust-cache): release verification must never
       # restore cached artifacts from routine CI runs.
-      - name: Test (postgres integration, live database)
-        run: cargo test -p a2a-protocol-server --features postgres --test postgres_store_tests -- --ignored
-      - name: Test (multi-replica behaviour, live database)
-        run: cargo test -p a2a-protocol-server --features postgres --test multi_replica -- --ignored --test-threads=1
-      - name: Test (every other PostgreSQL suite, live database)
-        run: python3 scripts/run_postgres_suites.py
+      - name: Test (postgres integration suite, live database)
+        run: PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features --test postgres -- --ignored --test-threads=1
+      - name: Test (postgres library unit tests, live database)
+        run: >
+          PGSSLMODE=disable cargo test -p a2a-protocol-server --all-features --lib -- --ignored
+          --test-threads=4
+          --skip audit::privacy::tests::cost::what_protection_costs_an_append
+          --skip store::lease::tests::batched::measure_one_statement_against_one_per_lease
+          --skip handler::context_lookup_cost::context_lookup_cost
 
 # ── Job 3: Security audit ─────────────────────────────────────────────────────
   security:

@@ -9,7 +9,7 @@
 #![cfg(any(feature = "tls-rustls", feature = "tls-rustls-ring"))]
 
 use std::sync::Arc;
-#[cfg(feature = "crypto-aws-lc-rs")]
+#[cfg(all(feature = "crypto-aws-lc-rs", feature = "tracing"))]
 use std::sync::Mutex;
 
 #[cfg(feature = "crypto-aws-lc-rs")]
@@ -369,6 +369,7 @@ async fn hybrid_preferred_accepts_classical_peer_and_flags_non_pq_telemetry() {
     let classical = classical_only_provider();
 
     // Capture WARN logs during the classical fallback handshake.
+    #[cfg(feature = "tracing")]
     let captured: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let outcome = {
         #[cfg(feature = "tracing")]
