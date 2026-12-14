@@ -162,7 +162,10 @@ mod window;
 pub(crate) use config::untrusted_hops_warning;
 pub use config::{DEFAULT_MAX_BUCKETS, RateLimitConfig, RateLimitFailureMode};
 pub use forwarded::ForwardedHeader;
-pub use quota::{InMemoryQuotaBackend, QuotaBackend, QuotaDecision, QuotaGuard, QuotaPermit};
+pub use quota::{
+    DEFAULT_MAX_QUOTA_SCOPES, InMemoryQuotaBackend, QuotaBackend, QuotaDecision, QuotaGuard,
+    QuotaPermit,
+};
 #[cfg(feature = "postgres")]
 pub use shared::PostgresRateLimitCounter;
 pub use shared::RateLimitCounter;

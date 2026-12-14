@@ -488,3 +488,130 @@ async fn the_deprecated_entry_point_keeps_the_ceiling() {
         preface_answered(addr, std::time::Duration::from_millis(500)).await;
     assert!(!second_served, "the second waits for the only permit");
 }
+
+#[cfg(feature = "grpc-tls")]
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_with_tls_times_out_stalled_handshake() {
+    use a2a_protocol_server::dispatch::grpc::{Identity, ServerTlsConfig};
+    use tokio::io::AsyncReadExt as _;
+
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "localhost");
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let identity = Identity::from_pem(cert.pem(), key.serialize_pem());
+
+    let addr = serving(
+        GrpcDispatcher::new(build_handler(), GrpcConfig::default())
+            .with_serve_config(
+                a2a_protocol_server::serve::ServeConfig::new().with_max_connections(1),
+            )
+            .with_tls(ServerTlsConfig::new().identity(identity)),
+        loopback().await,
+    );
+
+    // Slowloris client opens TCP connection and sends nothing (never starts TLS handshake).
+    let mut silent = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut buf = [0u8; 16];
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(13), silent.read(&mut buf))
+        .await
+        .expect("GrpcDispatcher::with_tls must close stalled TLS handshake within HANDSHAKE_TIMEOUT (10s)");
+    assert!(
+        matches!(closed, Ok(0) | Err(_)),
+        "stalled TLS connection must be closed by server, got {closed:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zero_grpc_stream_channel_capacity_and_concurrency_limit_do_not_panic_or_hang() {
+    use a2a_protocol_types::proto as apb;
+
+    // 1. Setter zero config on GrpcConfig must clamp to >= 1, and even direct
+    //    field mutation to 0 must NOT deadlock concurrency_limit or panic on
+    //    mpsc::channel(0).
+    let mut zero_cfg = GrpcConfig::default()
+        .with_concurrency_limit(0)
+        .with_stream_channel_capacity(0);
+    assert_eq!(zero_cfg.concurrency_limit, 1);
+    assert_eq!(zero_cfg.stream_channel_capacity, 1);
+    zero_cfg.concurrency_limit = 0;
+    zero_cfg.stream_channel_capacity = 0;
+
+    struct CompletingExecutor;
+    impl AgentExecutor for CompletingExecutor {
+        fn execute<'a>(
+            &'a self,
+            ctx: &'a RequestContext,
+            queue: &'a dyn EventQueueWriter,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(async move {
+                a2a_protocol_server::EventEmitter::new(ctx, queue)
+                    .status(a2a_protocol_types::TaskState::Completed)
+                    .await
+            })
+        }
+    }
+
+    let streaming_card =
+        minimal_agent_card().with_capabilities(AgentCapabilities::none().with_streaming(true));
+    let streaming_handler = Arc::new(
+        RequestHandlerBuilder::new(CompletingExecutor)
+            .with_agent_card(streaming_card)
+            .build()
+            .expect("build streaming handler"),
+    );
+
+    let addr = serving(
+        GrpcDispatcher::new(streaming_handler, zero_cfg),
+        loopback().await,
+    );
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}"))
+        .expect("endpoint")
+        .connect()
+        .await
+        .expect("connect");
+    let mut grpc = tonic::client::Grpc::new(channel);
+    grpc.ready().await.expect("ready");
+
+    // Send a streaming RPC with a2a-version header: must neither hang on
+    // concurrency_limit=0 nor panic on mpsc::channel(0).
+    let mut req = tonic::Request::new(apb::SendMessageRequest {
+        message: Some(apb::Message {
+            message_id: "m-zero".into(),
+            context_id: "c-zero".into(),
+            task_id: String::new(),
+            role: apb::Role::User as i32,
+            parts: vec![apb::Part {
+                content: Some(apb::part::Content::Text("hi".into())),
+                metadata: None,
+                filename: String::new(),
+                media_type: String::new(),
+            }],
+            metadata: None,
+            extensions: vec![],
+            reference_task_ids: vec![],
+        }),
+        configuration: None,
+        metadata: None,
+        tenant: String::new(),
+    });
+    req.metadata_mut()
+        .insert("a2a-version", "1.0".parse().unwrap());
+    let resp: tonic::Response<tonic::Streaming<apb::StreamResponse>> = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        grpc.server_streaming(
+            req,
+            http::uri::PathAndQuery::from_static("/lf.a2a.v1.A2AService/SendStreamingMessage"),
+            tonic_prost::ProstCodec::default(),
+        ),
+    )
+    .await
+    .expect("concurrency_limit=0 must not hang gRPC request")
+    .expect("stream_channel_capacity=0 must not panic gRPC streaming");
+    let mut stream = resp.into_inner();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), stream.message())
+        .await
+        .expect("stream must yield or finish promptly");
+}

@@ -116,13 +116,16 @@ impl GrpcDispatcher {
     /// certificate, an unparsable PEM) is reported by the `serve*` call as an
     /// `std::io::Error`, not a panic.
     ///
+    /// The listener enforces a default 10-second TLS handshake timeout so
+    /// stalled clients cannot tie up accept slots indefinitely.
+    ///
     /// tonic's configuration holds the certificate as bytes and cannot rotate
     /// it; [`with_rustls`](Self::with_rustls) can. The later of the two calls
     /// is the one used.
     #[cfg(feature = "grpc-tls")]
     #[must_use]
     pub fn with_tls(mut self, tls: tonic::transport::ServerTlsConfig) -> Self {
-        self.tls = Some(tls);
+        self.tls = Some(tls.timeout(super::serving::HANDSHAKE_TIMEOUT));
         #[cfg(feature = "tls-rustls")]
         {
             self.rustls = None;
@@ -261,7 +264,7 @@ impl GrpcDispatcher {
         let card =
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
         let mut server = tonic::transport::Server::builder()
-            .concurrency_limit_per_connection(self.config.concurrency_limit)
+            .concurrency_limit_per_connection(self.config.concurrency_limit.max(1))
             .accept_http1(card.is_some() || self.admin.is_some());
         if let Some((interval, timeout)) = self.keepalive {
             server = server

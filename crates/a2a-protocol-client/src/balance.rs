@@ -53,6 +53,10 @@ pub(crate) use transport::BalancedTransport;
 /// How often [`DnsEndpoints`] resolves its name again, by default.
 pub const DEFAULT_DNS_REFRESH: Duration = Duration::from_secs(30);
 
+/// Maximum time [`DnsEndpoints`] waits for a single DNS lookup before failing
+/// with [`ClientError::Timeout`], by default.
+pub const DEFAULT_DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// One endpoint of an agent: a URL, optionally pinned to a socket address.
 ///
 /// A pinned endpoint is still named by its URL (the `Host` header, TLS
@@ -204,6 +208,7 @@ pub struct DnsEndpoints {
     host: String,
     port: u16,
     refresh: Duration,
+    lookup_timeout: Duration,
 }
 
 impl DnsEndpoints {
@@ -211,33 +216,40 @@ impl DnsEndpoints {
     ///
     /// # Errors
     ///
-    /// [`ClientError::InvalidEndpoint`] when `url` has no host.
+    /// [`ClientError::InvalidEndpoint`] when `url` is not a valid `http` or
+    /// `https` URL or has no host.
     pub fn new(url: impl Into<String>) -> ClientResult<Self> {
         let url = url.into();
         let uri: hyper::Uri = url
             .parse()
             .map_err(|e| ClientError::InvalidEndpoint(format!("{url}: {e}")))?;
+        let is_https = match uri.scheme_str() {
+            Some(s) if s.eq_ignore_ascii_case("https") => true,
+            Some(s) if s.eq_ignore_ascii_case("http") => false,
+            Some(other) => {
+                return Err(ClientError::InvalidEndpoint(format!(
+                    "unsupported scheme `{other}`: only `http` and `https` are supported"
+                )));
+            }
+            None => {
+                return Err(ClientError::InvalidEndpoint(
+                    "endpoint URL must include an `http` or `https` scheme".to_owned(),
+                ));
+            }
+        };
         let host = uri
             .host()
+            .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
+            .filter(|h| !h.is_empty())
             .ok_or_else(|| ClientError::InvalidEndpoint(format!("{url} has no host")))?
-            .trim_start_matches('[')
-            .trim_end_matches(']')
             .to_owned();
-        let port = uri.port_u16().unwrap_or_else(|| {
-            if uri
-                .scheme_str()
-                .is_some_and(|s| s.eq_ignore_ascii_case("https"))
-            {
-                443
-            } else {
-                80
-            }
-        });
+        let port = uri.port_u16().unwrap_or(if is_https { 443 } else { 80 });
         Ok(Self {
             url,
             host,
             port,
             refresh: DEFAULT_DNS_REFRESH,
+            lookup_timeout: DEFAULT_DNS_LOOKUP_TIMEOUT,
         })
     }
 
@@ -248,6 +260,20 @@ impl DnsEndpoints {
         self.refresh = every;
         self
     }
+
+    /// Maximum time a single DNS lookup may take before failing with
+    /// [`ClientError::Timeout`]. Default: [`DEFAULT_DNS_LOOKUP_TIMEOUT`].
+    #[must_use]
+    pub const fn with_lookup_timeout(mut self, timeout: Duration) -> Self {
+        self.lookup_timeout = timeout;
+        self
+    }
+
+    /// Configured DNS lookup timeout.
+    #[must_use]
+    pub const fn lookup_timeout(&self) -> Duration {
+        self.lookup_timeout
+    }
 }
 
 impl EndpointSource for DnsEndpoints {
@@ -256,9 +282,18 @@ impl EndpointSource for DnsEndpoints {
             if self.host.parse::<std::net::IpAddr>().is_ok() {
                 return Ok(vec![Endpoint::new(self.url.clone())]);
             }
-            let addrs = tokio::net::lookup_host((self.host.as_str(), self.port))
-                .await
-                .map_err(|e| ClientError::HttpClient(format!("resolving {}: {e}", self.host)))?;
+            let addrs = tokio::time::timeout(
+                self.lookup_timeout,
+                tokio::net::lookup_host((self.host.as_str(), self.port)),
+            )
+            .await
+            .map_err(|_| {
+                ClientError::Timeout(format!(
+                    "DNS lookup for {} timed out after {:?}",
+                    self.host, self.lookup_timeout
+                ))
+            })?
+            .map_err(|e| ClientError::HttpClient(format!("resolving {}: {e}", self.host)))?;
             // A repeated address is one member of the set: the set drops
             // repeated endpoints.
             Ok(addrs

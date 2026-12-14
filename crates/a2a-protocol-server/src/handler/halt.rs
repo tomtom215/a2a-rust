@@ -175,13 +175,27 @@ impl RequestHandler {
         Ok(was)
     }
 
+    /// Spawns the background halt-store poller once when a halt store is
+    /// configured, independent of whether the initial store load succeeds.
+    pub(crate) fn start_halt_poller(&self) {
+        let Some(sync) = &self.halt_sync else {
+            return;
+        };
+        sync::spawn_poller(
+            Arc::clone(sync),
+            Arc::downgrade(&self.halts),
+            Arc::downgrade(&self.cancellation_tokens),
+        );
+    }
+
     /// With a halt store, reads it into this process once, before the first
-    /// send is admitted, and starts the poller; then nothing. Fails, and is
-    /// tried again on the next call, while the store cannot be read.
+    /// send is admitted, and ensures the background poller is running. Fails,
+    /// and is tried again on the next call, while the store cannot be read.
     pub(crate) async fn sync_halts(&self) -> ServerResult<()> {
         let Some(sync) = &self.halt_sync else {
             return Ok(());
         };
+        self.start_halt_poller();
         sync.synced
             .get_or_try_init(|| async {
                 let _held = sync.lock.lock().await;
@@ -198,11 +212,6 @@ impl RequestHandler {
                         // JSON-RPC (audit NEW-h-designs-7).
                         ServerError::Overloaded(format!("the halt store could not be read: {e}"))
                     })?;
-                sync::spawn_poller(
-                    Arc::clone(sync),
-                    Arc::downgrade(&self.halts),
-                    Arc::downgrade(&self.cancellation_tokens),
-                );
                 Ok::<(), ServerError>(())
             })
             .await?;

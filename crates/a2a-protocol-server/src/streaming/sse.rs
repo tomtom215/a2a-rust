@@ -363,7 +363,9 @@ pub fn build_sse_response(
 ) -> hyper::Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
     trace_info!("building SSE response stream");
     let interval = keep_alive_interval.unwrap_or(DEFAULT_KEEP_ALIVE);
-    let cap = channel_capacity.unwrap_or(DEFAULT_SSE_CHANNEL_CAPACITY);
+    let cap = channel_capacity
+        .unwrap_or(DEFAULT_SSE_CHANNEL_CAPACITY)
+        .max(1);
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(cap);
 
     let body_writer = SseBodyWriter {
@@ -1093,5 +1095,21 @@ mod tests {
             detail,
             &serde_json::json!({"@type": STRUCT_DETAIL_TYPE, "value": {"streamLagged": 6}})
         );
+    }
+
+    #[tokio::test]
+    async fn zero_sse_channel_capacity_does_not_panic() {
+        let cfg = crate::dispatch::DispatchConfig::default().with_sse_channel_capacity(0);
+        assert!(
+            cfg.sse_channel_capacity >= 1,
+            "with_sse_channel_capacity(0) must clamp to >= 1"
+        );
+        let mgr = crate::streaming::EventQueueManager::new();
+        let (_writer, reader) = mgr
+            .get_or_create(&a2a_protocol_types::task::TaskId::new("t-zero-sse"))
+            .await;
+        // Direct Some(0) passed to build_sse_response must also clamp instead of panicking.
+        let resp = build_sse_response(reader.expect("reader"), None, Some(0), None);
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
     }
 }

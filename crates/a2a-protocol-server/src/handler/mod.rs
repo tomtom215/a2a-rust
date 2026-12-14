@@ -362,6 +362,7 @@ impl RequestHandler {
         call_ctx: &crate::call_context::CallContext,
     ) -> ServerResult<()> {
         self.start_reaper();
+        self.start_halt_poller();
         call.before().await?;
         self.enter_caller_partition(call_ctx)
     }

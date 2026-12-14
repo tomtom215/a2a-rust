@@ -1822,6 +1822,7 @@ impl RequestHandlerBuilder {
         // first request, where one is certain.
         if tokio::runtime::Handle::try_current().is_ok() {
             handler.start_reaper();
+            handler.start_halt_poller();
         }
         Ok(handler)
     }

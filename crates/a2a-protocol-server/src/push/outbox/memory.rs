@@ -350,6 +350,36 @@ impl PushOutbox for InMemoryPushOutbox {
         })
     }
 
+    fn renew_seqs<'a>(
+        &'a self,
+        owner: &'a str,
+        seqs: &'a [i64],
+        lease: Duration,
+    ) -> OutboxFuture<'a, usize> {
+        Box::pin(async move {
+            if seqs.is_empty() {
+                return Ok(0);
+            }
+            let now = Instant::now();
+            let until = now.checked_add(lease).unwrap_or(now);
+            let unique: HashSet<i64> = seqs.iter().copied().collect();
+            let mut state = self.lock();
+            let mut renewed = 0;
+            for seq in unique {
+                if let Some(row) = state.rows.get_mut(&seq)
+                    && row.leased(now)
+                    && let Some((held, end)) = row.lease.as_mut()
+                    && held == owner
+                {
+                    *end = until;
+                    renewed += 1;
+                }
+            }
+            drop(state);
+            Ok(renewed)
+        })
+    }
+
     fn held(&self, limit: usize) -> OutboxFuture<'_, Vec<Held>> {
         Box::pin(async move {
             let now = Instant::now();
@@ -386,15 +416,27 @@ impl PushOutbox for InMemoryPushOutbox {
         lease: Duration,
     ) -> OutboxFuture<'a, Vec<ClaimedDelivery>> {
         Box::pin(async move {
+            if max == 0 {
+                return Ok(Vec::new());
+            }
             let now = Instant::now();
             let until = now.checked_add(lease).unwrap_or(now);
             let mut state = self.lock();
-            let mut earlier: HashSet<Webhook> = HashSet::new();
-            let mut claimed = Vec::new();
-            for (seq, row) in &mut state.rows {
-                if claimed.len() >= max {
-                    break;
+            let mut active_by_tenant: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for row in state.rows.values() {
+                if row.leased(now) {
+                    active_by_tenant
+                        .entry(row.delivery.tenant.clone())
+                        .and_modify(|n| *n += 1)
+                        .or_insert(1);
                 }
+            }
+            let mut earlier: HashSet<Webhook> = HashSet::new();
+            let mut per_tenant_rank: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            let mut eligible: Vec<(usize, i64)> = Vec::new();
+            for (seq, row) in &state.rows {
                 // The first row of each webhook is the only one that can be
                 // claimed; a later one waits for it.
                 if !earlier.insert(webhook(&row.delivery)) {
@@ -404,13 +446,34 @@ impl PushOutbox for InMemoryPushOutbox {
                 if row.due > now || row.leased(now) || row.unarmed() {
                     continue;
                 }
-                row.lease = Some((owner.to_owned(), until));
-                claimed.push(ClaimedDelivery {
-                    seq: *seq,
-                    delivery: row.delivery.clone(),
-                    attempts: row.attempts,
-                    age: now.saturating_duration_since(row.recorded),
-                });
+                let active = active_by_tenant
+                    .get(&row.delivery.tenant)
+                    .copied()
+                    .unwrap_or(0);
+                let rank = per_tenant_rank
+                    .entry(row.delivery.tenant.clone())
+                    .and_modify(|n| *n += 1)
+                    .or_insert(1);
+                eligible.push((active.saturating_add(*rank), *seq));
+            }
+            // Interleave tenants fairly by active leases + per-tenant rank
+            // before record order so a noisy tenant cannot starve others even
+            // across continuous single-slot refills.
+            eligible.sort_unstable();
+            let mut selected: Vec<i64> =
+                eligible.into_iter().take(max).map(|(_, seq)| seq).collect();
+            selected.sort_unstable();
+            let mut claimed = Vec::with_capacity(selected.len());
+            for seq in selected {
+                if let Some(row) = state.rows.get_mut(&seq) {
+                    row.lease = Some((owner.to_owned(), until));
+                    claimed.push(ClaimedDelivery {
+                        seq,
+                        delivery: row.delivery.clone(),
+                        attempts: row.attempts,
+                        age: now.saturating_duration_since(row.recorded),
+                    });
+                }
             }
             drop(state);
             Ok(claimed)

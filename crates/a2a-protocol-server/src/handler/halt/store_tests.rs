@@ -495,3 +495,101 @@ async fn a_resume_reports_a_halt_this_replica_has_not_polled_yet() {
     assert!(b.resume(HaltScope::All, "oncall").await.unwrap());
     sees(&a, false).await;
 }
+
+/// Even when `HaltStore::load()` fails at startup and neither `/ready` nor any
+/// send is ever called, `HaltSync`'s background poller must still be spawned so
+/// an unpersisted halt flushes cleanly once the store recovers.
+#[tokio::test]
+async fn unpersisted_halt_flushes_after_startup_store_outage_without_readiness_probe() {
+    let store = Arc::new(Flaky::default());
+    store.fail_reads.store(true, Ordering::SeqCst);
+    store.fail_writes.store(true, Ordering::SeqCst);
+
+    let h = replica(Arc::clone(&store));
+    // Directly halt via admin / in-process API without calling `/ready` or `on_send_message`.
+    let report = h.halt(HaltScope::All, "oncall", "startup outage").await;
+    assert_eq!(report.persisted, Some(false));
+
+    // Store recovers; no `/ready` or `on_send_message` is invoked.
+    store.fail_reads.store(false, Ordering::SeqCst);
+    store.fail_writes.store(false, Ordering::SeqCst);
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while store.inner.load().await.unwrap().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("unpersisted halt must be flushed by background poller once store recovers");
+    let loaded = store.inner.load().await.unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].reason, "startup outage");
+}
+
+/// Same guarantee when `RequestHandlerBuilder::build()` ran outside a Tokio
+/// runtime (so `start_halt_poller` could not spawn in `build()`): the first
+/// async `halt()` call must still spawn the poller even when `load()` fails.
+#[tokio::test]
+async fn unpersisted_halt_flushes_even_when_handler_built_outside_runtime() {
+    let store = Arc::new(Flaky::default());
+    store.fail_reads.store(true, Ordering::SeqCst);
+    store.fail_writes.store(true, Ordering::SeqCst);
+
+    let store_for_build = Arc::clone(&store);
+    let h = std::thread::spawn(move || replica(store_for_build))
+        .join()
+        .expect("build outside runtime");
+
+    let report = h.halt(HaltScope::All, "oncall", "built-sync outage").await;
+    assert_eq!(report.persisted, Some(false));
+
+    store.fail_reads.store(false, Ordering::SeqCst);
+    store.fail_writes.store(false, Ordering::SeqCst);
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while store.inner.load().await.unwrap().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("poller spawned during halt() must flush unpersisted halt once store recovers");
+    let loaded = store.inner.load().await.unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].reason, "built-sync outage");
+}
+
+/// When a handler is built outside a Tokio runtime and serves a non-send RPC
+/// (e.g. `ListTasks`) without ever calling `halt()`, `SendMessage`, or `/ready`,
+/// `RequestHandler::admit` must still spawn the background halt poller, and
+/// calling `start_halt_poller()` outside a runtime must neither panic nor
+/// suppress spawning once a runtime is active.
+#[tokio::test]
+async fn poller_starts_on_non_send_admitted_request_after_sync_build() {
+    let store = InMemoryHaltStore::new();
+    let store_for_build = store.clone();
+    let h = std::thread::spawn(move || {
+        let handler = replica(store_for_build);
+        // Calling start_halt_poller outside any Tokio runtime must be a safe no-op.
+        handler.start_halt_poller();
+        handler
+    })
+    .join()
+    .expect("build and start_halt_poller outside runtime must not panic");
+
+    // Admit a read-only RPC (`ListTasks`) without calling SendMessage, halt, or /ready.
+    let _ = h
+        .on_list_tasks(a2a_protocol_types::params::ListTasksParams::default(), None)
+        .await
+        .expect("list tasks");
+
+    store
+        .put(&StoredHalt::new(
+            HaltScope::All,
+            "remote-halt",
+            "other-replica",
+        ))
+        .await
+        .unwrap();
+    sees(&h, true).await;
+    assert_eq!(h.halt_reason("").as_deref(), Some("remote-halt"));
+}

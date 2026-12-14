@@ -495,3 +495,167 @@ async fn a_positional_array_is_a_batch_and_not_one_request() {
     assert_eq!(nitems.len(), 1, "{nested}");
     assert_eq!(nitems[0]["error"]["code"], -32600, "{nested}");
 }
+
+/// A JSON-RPC batch must enforce a cumulative response byte cap so a tiny
+/// request batch cannot amplify response memory past the configured bound.
+#[tokio::test]
+async fn jsonrpc_batch_enforces_cumulative_response_byte_cap() {
+    use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+    use a2a_protocol_types::artifact::{Artifact, ArtifactId};
+    use a2a_protocol_types::message::Part;
+    use a2a_protocol_types::task::Task;
+
+    let store = InMemoryTaskStore::new();
+    let mut big_task = Task::new("big-task", "ctx-big", TaskStatus::new(TaskState::Completed));
+    big_task.artifacts = Some(vec![Artifact::new(
+        ArtifactId::new("a1"),
+        vec![Part::text("x".repeat(400 * 1024))],
+    )]);
+    store.save(&big_task).await.expect("save big task");
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(EchoExecutor)
+            .without_agent_card()
+            .with_task_store(store)
+            .build()
+            .expect("handler"),
+    );
+    let dispatcher = Arc::new(JsonRpcDispatcher::new(handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            let io = hyper_util::rt::TokioIo::new(stream);
+            let service = hyper::service::service_fn(move |req| {
+                let d = Arc::clone(&dispatcher);
+                async move { Ok::<_, std::convert::Infallible>(d.dispatch(req).await) }
+            });
+            let _ =
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                    .serve_connection(io, service)
+                    .await;
+        }
+    });
+
+    // 50 x ~400 KiB = ~20 MiB > default 16 MiB cumulative batch response cap.
+    let items: Vec<serde_json::Value> = (0..50)
+        .map(|i| {
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "GetTask",
+                "params": { "id": "big-task" }
+            })
+        })
+        .collect();
+    let body = serde_json::to_string(&items).unwrap();
+    let (status, resp) = post_jsonrpc(addr, &body).await;
+    assert_eq!(status, 200);
+    assert!(
+        resp.len() < 4096,
+        "cumulative response byte cap must reject 20 MiB batch amplification (got {} bytes)",
+        resp.len()
+    );
+    let v: serde_json::Value = serde_json::from_str(&resp).expect("error json");
+    assert!(
+        v.get("error").is_some(),
+        "expected JSON-RPC error, got {resp}"
+    );
+}
+
+/// A JSON-RPC batch must enforce an overall batch deadline so a sequence of
+/// slow items cannot run unboundedly past `DispatchConfig::batch_timeout`.
+#[tokio::test]
+async fn jsonrpc_batch_enforces_overall_deadline() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    struct SlowExecutor(Arc<AtomicUsize>);
+    impl AgentExecutor for SlowExecutor {
+        fn execute<'a>(
+            &'a self,
+            ctx: &'a RequestContext,
+            queue: &'a dyn EventQueueWriter,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            let calls = Arc::clone(&self.0);
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                queue
+                    .write(StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+                        ctx.task_id.clone(),
+                        ctx.context_id.clone(),
+                        TaskStatus::with_timestamp(TaskState::Completed),
+                    )))
+                    .await?;
+                Ok(())
+            })
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(SlowExecutor(Arc::clone(&calls)))
+            .without_agent_card()
+            .build()
+            .expect("handler"),
+    );
+    let dispatcher = Arc::new(JsonRpcDispatcher::with_config(
+        handler,
+        a2a_protocol_server::dispatch::DispatchConfig::default()
+            .with_batch_timeout(Duration::from_millis(120)),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            let io = hyper_util::rt::TokioIo::new(stream);
+            let service = hyper::service::service_fn(move |req| {
+                let d = Arc::clone(&dispatcher);
+                async move { Ok::<_, std::convert::Infallible>(d.dispatch(req).await) }
+            });
+            let _ =
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                    .serve_connection(io, service)
+                    .await;
+        }
+    });
+
+    // 10 items x 80ms each = 800ms total, far exceeding 120ms overall batch deadline.
+    let items: Vec<serde_json::Value> = (0..10)
+        .map(|i| {
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "messageId": format!("m-{i}"),
+                        "role": "ROLE_USER",
+                        "parts": [{ "text": "slow" }]
+                    }
+                }
+            })
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let (status, resp) = post_jsonrpc(addr, &serde_json::to_string(&items).unwrap()).await;
+    let elapsed = started.elapsed();
+    assert_eq!(status, 200);
+    assert!(
+        elapsed < Duration::from_millis(600),
+        "batch must terminate near 120ms deadline instead of running all 10 items (elapsed {elapsed:?})"
+    );
+    let v: serde_json::Value = serde_json::from_str(&resp).expect("timeout error json");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("timed out")),
+        "expected batch timeout error, got {resp}"
+    );
+    assert!(
+        calls.load(Ordering::SeqCst) < 5,
+        "remaining batch items must not be started after batch deadline elapsed (ran {} items)",
+        calls.load(Ordering::SeqCst)
+    );
+}

@@ -706,3 +706,391 @@ async fn post_start_recovery_worker_panic_does_not_fence_out_drain_and_multi_bat
     ids.sort_unstable();
     assert_eq!(ids, vec!["r-0", "r-3"]);
 }
+
+/// `SupervisorRecovery` must clamp `claim_open` limit to
+/// `max_concurrency - active.len()`, release claimed records on non-panic
+/// error, and refill slots continuously without waiting for a full batch barrier.
+#[tokio::test(start_paused = true)]
+async fn supervisor_recovery_clamps_claim_releases_errors_and_refills_continuously() {
+    use a2a_protocol_extensions::delegation_journal::{
+        ClaimOpenRequest, JournalFence, TenantFilter,
+    };
+
+    type JFut<'a, T> = std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::A2aResult<T>> + Send + 'a>,
+    >;
+
+    struct SpyJournal {
+        inner: InMemoryDelegationJournal,
+        limits: std::sync::Mutex<Vec<usize>>,
+    }
+    impl DelegationJournal for SpyJournal {
+        fn begin<'a>(&'a self, record: &'a DelegationRecord) -> JFut<'a, ()> {
+            self.inner.begin(record)
+        }
+        fn progress<'a>(
+            &'a self,
+            id: &'a str,
+            task_id: Option<&'a str>,
+            last_event_id: Option<&'a str>,
+            now_ms: i64,
+        ) -> JFut<'a, ()> {
+            self.inner.progress(id, task_id, last_event_id, now_ms)
+        }
+        fn settle<'a>(&'a self, id: &'a str, outcome: &'a str, now_ms: i64) -> JFut<'a, ()> {
+            self.inner.settle(id, outcome, now_ms)
+        }
+        fn open<'a>(&'a self, owner: &'a str) -> JFut<'a, Vec<DelegationRecord>> {
+            self.inner.open(owner)
+        }
+        fn purge_settled(&self, settled_before_ms: i64) -> JFut<'_, u64> {
+            self.inner.purge_settled(settled_before_ms)
+        }
+        fn supports_fencing(&self) -> bool {
+            true
+        }
+        fn claim_open<'a>(&'a self, req: &'a ClaimOpenRequest) -> JFut<'a, Vec<DelegationRecord>> {
+            self.limits.lock().unwrap().push(req.limit);
+            self.inner.claim_open(req)
+        }
+        fn renew_claim<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            now_ms: i64,
+            ttl_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.renew_claim(id, fence, now_ms, ttl_ms)
+        }
+        fn progress_fenced<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            task_id: Option<&'a str>,
+            last_event_id: Option<&'a str>,
+            budget_blob: Option<&'a [u8]>,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner
+                .progress_fenced(id, fence, task_id, last_event_id, budget_blob, now_ms)
+        }
+        fn settle_fenced<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            outcome: &'a str,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.settle_fenced(id, fence, outcome, now_ms)
+        }
+        fn release_claim<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.release_claim(id, fence, now_ms)
+        }
+        fn open_page<'a>(
+            &'a self,
+            owner: &'a str,
+            tenant: &'a TenantFilter,
+            after_started_at_ms: Option<i64>,
+            after_id: Option<&'a str>,
+            limit: usize,
+        ) -> JFut<'a, Vec<DelegationRecord>> {
+            self.inner
+                .open_page(owner, tenant, after_started_at_ms, after_id, limit)
+        }
+    }
+
+    // Part 1: Clamp claim_open limit to max_concurrency - active.len() AND release claim on non-panic Err.
+    let spy = Arc::new(SpyJournal {
+        inner: InMemoryDelegationJournal::new(),
+        limits: std::sync::Mutex::new(Vec::new()),
+    });
+    let journal: Arc<dyn DelegationJournal> = Arc::clone(&spy) as _;
+    let t0 = 1_700_000_000_000_i64;
+    for i in 0..5 {
+        let mut r = DelegationRecord::new(format!("rec-{i}"), "sup", "bad-agent", t0 + i);
+        r.task_id = Some(format!("task-{i}"));
+        journal.begin(&r).await.unwrap();
+    }
+    let err_resolver: Arc<dyn ClientResolver> =
+        Arc::new(FnClientResolver::new(|_: &str, _: Option<&str>| {
+            Err(crate::error::ClientError::Config("unknown agent".into()))
+        }));
+    let recovery = SupervisorRecovery::new(Arc::clone(&journal), "sup", "replica-a", err_resolver)
+        .with_config(
+            SupervisorRecoveryConfig::new()
+                .with_batch_size(16)
+                .with_max_concurrency(2)
+                .with_claim_lease_ttl(Duration::from_secs(60))
+                .with_clock(Arc::new(move || t0 + 1_000)),
+        );
+    let outcomes = recovery
+        .recover_once(std::future::pending())
+        .await
+        .expect("recover_once");
+    assert_eq!(outcomes.len(), 5);
+    assert!(outcomes.iter().all(|o| o.result.is_err()));
+    let observed_limits = spy.limits.lock().unwrap().clone();
+    assert!(
+        !observed_limits.is_empty() && observed_limits.iter().all(|&lim| lim <= 2),
+        "claim_open limit must be clamped to max_concurrency (2), got {observed_limits:?}"
+    );
+    // Errored records must have their claims released immediately so replica-b can reclaim them.
+    let reclaimed = journal
+        .claim_open(&ClaimOpenRequest::new(
+            "sup",
+            "replica-b",
+            t0 + 1_000,
+            60_000,
+            10,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        reclaimed.len(),
+        5,
+        "non-panic errored records must release their claims immediately"
+    );
+
+    // Part 2: Continuous slot refill — 1 slow record must NOT block a second page from starting.
+    let cont_journal: Arc<dyn DelegationJournal> = Arc::new(InMemoryDelegationJournal::new());
+    let slow_worker = ChaosWorker::new(true); // blocks until finish_tx fires
+    let fast_worker = ChaosWorker::new(false); // completes immediately
+    for (idx, agent) in ["slow-agent", "fast-agent", "fast-agent"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut r = DelegationRecord::new(
+            format!("c-{idx}"),
+            "sup",
+            agent,
+            t0 + i64::try_from(idx).unwrap(),
+        );
+        r.task_id = Some(format!("ctask-{idx}"));
+        cont_journal.begin(&r).await.unwrap();
+    }
+    let slow_client = slow_worker.client();
+    let fast_client = fast_worker.client();
+    let resolver: Arc<dyn ClientResolver> = Arc::new(FnClientResolver::new(
+        move |agent: &str, _: Option<&str>| {
+            if agent == "slow-agent" {
+                Ok(Arc::clone(&slow_client))
+            } else {
+                Ok(Arc::clone(&fast_client))
+            }
+        },
+    ));
+    let cont_recovery =
+        SupervisorRecovery::new(Arc::clone(&cont_journal), "sup", "replica-c", resolver)
+            .with_config(
+                SupervisorRecoveryConfig::new()
+                    .with_batch_size(2)
+                    .with_max_concurrency(2)
+                    .with_clock(Arc::new(move || t0 + 1_000)),
+            );
+    let task =
+        tokio::spawn(async move { cont_recovery.recover_once(std::future::pending()).await });
+
+    // Wait for BOTH fast records (c-1 AND c-2 from the next claim!) to subscribe and finish
+    // WHILE c-0 is still blocked on slow_worker.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let subs = fast_worker.subscribes.lock().unwrap().len();
+            if subs >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("slot freed by c-1 must continuously refill and run c-2 while c-0 is still blocked");
+
+    let _ = slow_worker.finish_tx.send(true);
+    let cont_outcomes = task.await.unwrap().expect("continuous pass");
+    assert_eq!(cont_outcomes.len(), 3);
+    assert!(cont_outcomes.iter().all(|o| o.result.is_ok()));
+}
+
+/// If a custom journal ignores `req.limit` and returns more records than
+/// `max_concurrency`, AND a subsequent `claim_open` fails mid-pass while an
+/// active recovery task panics, both the excess claimed records and the
+/// panicked record must be released cleanly before `recover_once` returns `Err`.
+#[tokio::test(start_paused = true)]
+async fn excess_claims_and_panics_release_on_mid_pass_claim_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use a2a_protocol_extensions::delegation_journal::{
+        ClaimOpenRequest, JournalFence, TenantFilter,
+    };
+
+    type JFut<'a, T> = std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::A2aResult<T>> + Send + 'a>,
+    >;
+
+    struct OverClaimThenFailJournal {
+        inner: InMemoryDelegationJournal,
+        calls: AtomicUsize,
+    }
+    impl DelegationJournal for OverClaimThenFailJournal {
+        fn begin<'a>(&'a self, record: &'a DelegationRecord) -> JFut<'a, ()> {
+            self.inner.begin(record)
+        }
+        fn progress<'a>(
+            &'a self,
+            id: &'a str,
+            task_id: Option<&'a str>,
+            last_event_id: Option<&'a str>,
+            now_ms: i64,
+        ) -> JFut<'a, ()> {
+            self.inner.progress(id, task_id, last_event_id, now_ms)
+        }
+        fn settle<'a>(&'a self, id: &'a str, outcome: &'a str, now_ms: i64) -> JFut<'a, ()> {
+            self.inner.settle(id, outcome, now_ms)
+        }
+        fn open<'a>(&'a self, owner: &'a str) -> JFut<'a, Vec<DelegationRecord>> {
+            self.inner.open(owner)
+        }
+        fn purge_settled(&self, settled_before_ms: i64) -> JFut<'_, u64> {
+            self.inner.purge_settled(settled_before_ms)
+        }
+        fn supports_fencing(&self) -> bool {
+            true
+        }
+        fn claim_open<'a>(&'a self, req: &'a ClaimOpenRequest) -> JFut<'a, Vec<DelegationRecord>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // Ignore req.limit (2) and claim all 3 open records at once.
+                let over = ClaimOpenRequest::new(
+                    req.owner.clone(),
+                    req.holder_id.clone(),
+                    req.now_ms,
+                    req.lease_ttl_ms,
+                    10,
+                );
+                Box::pin(async move { self.inner.claim_open(&over).await })
+            } else {
+                Box::pin(async {
+                    Err(a2a_protocol_types::A2aError::internal(
+                        "mid-pass claim_open failed",
+                    ))
+                })
+            }
+        }
+        fn renew_claim<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            now_ms: i64,
+            ttl_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.renew_claim(id, fence, now_ms, ttl_ms)
+        }
+        fn progress_fenced<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            task_id: Option<&'a str>,
+            last_event_id: Option<&'a str>,
+            budget_blob: Option<&'a [u8]>,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner
+                .progress_fenced(id, fence, task_id, last_event_id, budget_blob, now_ms)
+        }
+        fn settle_fenced<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            outcome: &'a str,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.settle_fenced(id, fence, outcome, now_ms)
+        }
+        fn release_claim<'a>(
+            &'a self,
+            id: &'a str,
+            fence: &'a JournalFence,
+            now_ms: i64,
+        ) -> JFut<'a, bool> {
+            self.inner.release_claim(id, fence, now_ms)
+        }
+        fn open_page<'a>(
+            &'a self,
+            owner: &'a str,
+            tenant: &'a TenantFilter,
+            after_started_at_ms: Option<i64>,
+            after_id: Option<&'a str>,
+            limit: usize,
+        ) -> JFut<'a, Vec<DelegationRecord>> {
+            self.inner
+                .open_page(owner, tenant, after_started_at_ms, after_id, limit)
+        }
+    }
+
+    let j = Arc::new(OverClaimThenFailJournal {
+        inner: InMemoryDelegationJournal::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let journal: Arc<dyn DelegationJournal> = Arc::clone(&j) as _;
+    let t0 = 1_700_000_000_000_i64;
+    for (idx, agent) in ["panic-agent", "slow-agent", "excess-agent"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut r = DelegationRecord::new(
+            format!("e-{idx}"),
+            "sup",
+            agent,
+            t0 + i64::try_from(idx).unwrap(),
+        );
+        r.task_id = Some(format!("etask-{idx}"));
+        journal.begin(&r).await.unwrap();
+    }
+
+    let slow_worker = ChaosWorker::new(true);
+    let slow_client = slow_worker.client();
+    let resolver: Arc<dyn ClientResolver> = Arc::new(FnClientResolver::new(
+        move |agent: &str, _: Option<&str>| {
+            assert_ne!(agent, "panic-agent", "simulated worker panic");
+            Ok(Arc::clone(&slow_client))
+        },
+    ));
+    let recovery = SupervisorRecovery::new(Arc::clone(&journal), "sup", "replica-x", resolver)
+        .with_config(
+            SupervisorRecoveryConfig::new()
+                .with_batch_size(2)
+                .with_max_concurrency(2)
+                .with_claim_lease_ttl(Duration::from_secs(600))
+                .with_clock(Arc::new(move || t0 + 1_000)),
+        );
+
+    let err = recovery
+        .recover_once(std::future::pending())
+        .await
+        .expect_err("mid-pass claim_open failure must propagate error");
+    assert!(err.to_string().contains("mid-pass claim_open failed"));
+
+    // All 3 records (panicked e-0, handed-off e-1, and excess e-2) must now be
+    // claimable immediately by another replica without waiting 600s for lease expiry.
+    let reclaimed = j
+        .inner
+        .claim_open(&ClaimOpenRequest::new(
+            "sup",
+            "replica-y",
+            t0 + 2_000,
+            60_000,
+            10,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        reclaimed.len(),
+        3,
+        "all 3 records (panicked, handed-off, excess) must be released cleanly; got {:?}",
+        reclaimed.iter().map(|r| &r.id).collect::<Vec<_>>()
+    );
+}

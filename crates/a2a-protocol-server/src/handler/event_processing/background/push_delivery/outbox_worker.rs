@@ -14,13 +14,12 @@
 //! lanes are gone; what it held is released, and what it could not release
 //! is claimed again once its lease runs out.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::TaskId;
-use futures_util::StreamExt as _;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -295,95 +294,186 @@ fn rows_with_ids(
 }
 
 /// Delivers what the outbox holds until `shutdown`, or until the lanes are
-/// gone.
+/// gone, continuously refilling available concurrency slots as deliveries
+/// complete so one slow webhook cannot stall other tenants.
+#[allow(clippy::too_many_lines)]
 pub async fn run(lanes: Weak<Lanes>, shutdown: CancellationToken) {
     let mut next_settle = tokio::time::Instant::now();
+    let mut deliveries: tokio::task::JoinSet<i64> = tokio::task::JoinSet::new();
+    let mut in_flight: HashMap<tokio::task::Id, i64> = HashMap::new();
+    let mut in_flight_seqs: HashSet<i64> = HashSet::new();
+    let mut renewals = tokio::time::interval(RENEW_EVERY);
+    renewals.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    renewals.tick().await;
+    let mut should_claim = true;
+    let mut renewal_healthy = true;
+
     loop {
+        if shutdown.is_cancelled() {
+            break;
+        }
         let Some(strong) = lanes.upgrade() else {
-            return;
+            break;
         };
         let Some(outboxed) = strong.outbox.as_ref() else {
-            return;
+            break;
         };
+
         if tokio::time::Instant::now() >= next_settle {
             next_settle = crate::deadline::tokio_from_now(super::settling::SETTLE_EVERY);
             tokio::select! {
-                () = shutdown.cancelled() => return,
+                () = shutdown.cancelled() => break,
                 () = super::settling::settle_held(&strong, outboxed) => {}
             }
         }
+
         let lease = claim_lease(&*outboxed.outbox, strong.limits.push_delivery_timeout);
-        let claimed = tokio::select! {
-            () = shutdown.cancelled() => return,
-            claimed = outboxed.outbox.claim(&outboxed.owner, BATCH, lease) => claimed,
-        };
-        let claimed = claimed.unwrap_or_else(|_err| {
-            trace_warn!(error = %_err, "the push outbox could not be read; trying again");
-            Vec::new()
-        });
-        if claimed.is_empty() {
-            tokio::select! {
-                () = shutdown.cancelled() => return,
-                () = outboxed.wake.notified() => {}
-                () = tokio::time::sleep(POLL) => {}
+        let heartbeat = outboxed.outbox.supports_renewal();
+
+        let free_slots = BATCH.saturating_sub(in_flight.len());
+        if renewal_healthy && should_claim && free_slots > 0 {
+            let claimed = tokio::select! {
+                () = shutdown.cancelled() => break,
+                claimed = outboxed.outbox.claim(&outboxed.owner, free_slots, lease) => claimed,
+            };
+            match claimed {
+                Ok(rows) => {
+                    let was_empty = in_flight.is_empty();
+                    should_claim = rows.len() >= free_slots;
+                    for row in rows {
+                        let seq = row.seq;
+                        if !in_flight_seqs.insert(seq) {
+                            trace_warn!(
+                                seq,
+                                "push outbox returned a row already in flight on this worker; releasing duplicate claim"
+                            );
+                            let _ = outboxed
+                                .outbox
+                                .retry_after(seq, &outboxed.owner, Duration::ZERO)
+                                .await;
+                            should_claim = false;
+                            continue;
+                        }
+                        let task_lanes = Arc::clone(&strong);
+                        let abort = deliveries.spawn(async move {
+                            if let Some(outboxed) = task_lanes.outbox.as_ref() {
+                                deliver_claimed(&task_lanes, outboxed, row).await
+                            } else {
+                                seq
+                            }
+                        });
+                        in_flight.insert(abort.id(), seq);
+                    }
+                    if was_empty && !in_flight.is_empty() {
+                        renewals.reset();
+                    }
+                }
+                Err(_err) => {
+                    trace_warn!(error = %_err, "the push outbox could not be read; trying again");
+                    should_claim = false;
+                }
             }
-            continue;
         }
-        if !deliver_batch(&strong, outboxed, claimed, &shutdown, lease).await {
-            return;
+
+        let has_free_slots = renewal_healthy && in_flight.len() < BATCH;
+        let has_running = !in_flight.is_empty();
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            _ = renewals.tick(), if heartbeat && has_running => {
+                while let Some(joined) = deliveries.try_join_next_with_id() {
+                    handle_joined(joined, outboxed, &mut in_flight, &mut in_flight_seqs).await;
+                    should_claim = true;
+                }
+                if in_flight.is_empty() {
+                    renewal_healthy = true;
+                    continue;
+                }
+                let active_seqs: Vec<i64> = in_flight.values().copied().collect();
+                match outboxed
+                    .outbox
+                    .renew_seqs(&outboxed.owner, &active_seqs, lease)
+                    .await
+                {
+                    Ok(0) => {
+                        renewal_healthy = false;
+                        trace_warn!("the push outbox heartbeat renewed zero active leases; pausing new claims");
+                    }
+                    Ok(_) => {
+                        if !renewal_healthy {
+                            renewal_healthy = true;
+                            should_claim = true;
+                        }
+                    }
+                    Err(_err) => {
+                        renewal_healthy = false;
+                        trace_warn!(error = %_err, "the push outbox did not renew this worker's leases");
+                    }
+                }
+            }
+            Some(joined) = deliveries.join_next_with_id(), if has_running => {
+                handle_joined(joined, outboxed, &mut in_flight, &mut in_flight_seqs).await;
+                while let Some(more) = deliveries.try_join_next_with_id() {
+                    handle_joined(more, outboxed, &mut in_flight, &mut in_flight_seqs).await;
+                }
+                if in_flight.is_empty() {
+                    renewal_healthy = true;
+                }
+                should_claim = true;
+            }
+            () = outboxed.wake.notified(), if has_free_slots => {
+                should_claim = true;
+            }
+            () = tokio::time::sleep(POLL), if has_free_slots => {
+                should_claim = true;
+            }
+        }
+    }
+
+    // Upgrade BEFORE aborting `deliveries`: if the outer `PushLanes` was
+    // dropped, the spawned delivery tasks may hold the last `Arc<Lanes>`.
+    let shutdown_lanes = lanes.upgrade();
+    deliveries.abort_all();
+    while let Some(joined) = deliveries.join_next_with_id().await {
+        if let Ok((task_id, _seq)) = joined {
+            in_flight.remove(&task_id);
+        }
+    }
+    if !in_flight.is_empty()
+        && let Some(strong) = shutdown_lanes
+        && let Some(outboxed) = strong.outbox.as_ref()
+    {
+        for seq in in_flight.into_values() {
+            let _ = outboxed
+                .outbox
+                .retry_after(seq, &outboxed.owner, Duration::ZERO)
+                .await;
         }
     }
 }
 
-/// Delivers `claimed`, at once (the gate bounds them); `false` when shutdown
-/// cut it short, after releasing the rows still running.
-async fn deliver_batch(
-    lanes: &Lanes,
+async fn handle_joined(
+    joined: Result<(tokio::task::Id, i64), tokio::task::JoinError>,
     outboxed: &Outboxed,
-    claimed: Vec<ClaimedDelivery>,
-    shutdown: &CancellationToken,
-    lease: Duration,
-) -> bool {
-    let running = Mutex::new(claimed.iter().map(|c| c.seq).collect::<HashSet<i64>>());
-    let mut deliveries: futures_util::stream::FuturesUnordered<_> = claimed
-        .into_iter()
-        .map(|c| deliver_claimed(lanes, outboxed, c))
-        .collect();
-    // The heartbeat: while deliveries run, the lease on what this worker holds
-    // is renewed, so a lease that runs out is one whose worker is gone.
-    let heartbeat = outboxed.outbox.supports_renewal();
-    let mut renewals = tokio::time::interval(RENEW_EVERY);
-    renewals.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    renewals.tick().await;
-    loop {
-        tokio::select! {
-            () = shutdown.cancelled() => break,
-            _ = renewals.tick(), if heartbeat => {
-                if let Err(_err) = outboxed.outbox.renew(&outboxed.owner, lease).await {
-                    trace_warn!(error = %_err, "the push outbox did not renew this worker's leases");
-                }
+    in_flight: &mut HashMap<tokio::task::Id, i64>,
+    in_flight_seqs: &mut HashSet<i64>,
+) {
+    match joined {
+        Ok((task_id, _seq)) => {
+            if let Some(seq) = in_flight.remove(&task_id) {
+                in_flight_seqs.remove(&seq);
             }
-            done = deliveries.next() => match done {
-                Some(seq) => {
-                    running.lock().unwrap_or_else(PoisonError::into_inner).remove(&seq);
-                }
-                None => return true,
-            },
+        }
+        Err(join_err) => {
+            if let Some(seq) = in_flight.remove(&join_err.id()) {
+                in_flight_seqs.remove(&seq);
+                trace_warn!(seq, error = %join_err, "push delivery task failed; releasing row");
+                let _ = outboxed
+                    .outbox
+                    .retry_after(seq, &outboxed.owner, Duration::ZERO)
+                    .await;
+            }
         }
     }
-    drop(deliveries);
-    let left: Vec<i64> = running
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner)
-        .into_iter()
-        .collect();
-    for seq in left {
-        let _ = outboxed
-            .outbox
-            .retry_after(seq, &outboxed.owner, Duration::ZERO)
-            .await;
-    }
-    false
 }
 
 /// One claimed row, delivered in the tenant and caller it was recorded in;

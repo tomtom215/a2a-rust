@@ -292,7 +292,8 @@ impl EventStream {
     /// fails and it can stop. An event is held to the stream's
     /// [`with_max_event_size`](Self::with_max_event_size) limit, counted as
     /// the length of its JSON in a JSON-RPC result envelope, as when it was
-    /// re-framed; one over it is refused and skipped, as on every binding.
+    /// re-framed; one over it is refused and finishes the stream, as on every
+    /// binding.
     ///
     /// # Example
     ///

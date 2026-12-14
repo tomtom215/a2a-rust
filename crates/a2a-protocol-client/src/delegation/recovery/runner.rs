@@ -6,7 +6,7 @@
 //! Execution engine for [`SupervisorRecovery`]: paginated claiming, bounded
 //! concurrency, and cut-point dispatch (`F-007`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -80,6 +80,7 @@ impl RecoveryShared {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn run_pass<H>(
     driver: &SupervisorRecovery,
     hand_off: H,
@@ -97,90 +98,109 @@ where
     let (hand_off_tx, hand_off_rx) = watch::channel(false);
     tokio::pin!(hand_off);
     let mut hand_off_fired = false;
+    let mut exhausted = false;
+    let mut claim_err: Option<ClientError> = None;
     let mut all_outcomes = Vec::new();
-    // Defer releasing claims of panicked workers until after the pagination
-    // loop finishes so `claim_next_batch` does not immediately re-claim and
-    // spin on the same panicking record within the same pass.
-    let mut panicked_claims: Vec<(String, JournalFence)> = Vec::new();
+    // Defer releasing claims of errored or panicked workers until after the
+    // pass finishes (and after `CancellationDrain` completes) so:
+    // 1. `claim_next_batch` does not immediately re-claim and spin on the same
+    //    failing record within the same pass, and
+    // 2. any handle dropped on unwind into `CancellationDrain` can complete
+    //    `settle_fenced` without being fenced out by a premature `release_claim`.
+    let mut deferred_releases: Vec<(String, JournalFence)> = Vec::new();
+    let max_conc = driver.config.max_concurrency.max(1);
+    let mut active: JoinSet<RecoveredOutcome> = JoinSet::new();
+    let mut in_flight: HashMap<TaskId, DelegationRecord> = HashMap::new();
 
     loop {
-        if hand_off_fired {
-            break;
-        }
-        let batch = match claim_next_batch(driver).await {
-            Ok(batch) => batch,
-            Err(err) => {
-                let _ = shared.drain.drain(driver.drain_timeout).await;
-                release_panicked_claims(&shared, &mut panicked_claims).await;
-                return Err(err);
-            }
-        };
-        if batch.is_empty() {
-            break;
-        }
-        let mut queue: VecDeque<DelegationRecord> = batch.into();
-        let mut active: JoinSet<RecoveredOutcome> = JoinSet::new();
-        let mut in_flight: HashMap<TaskId, DelegationRecord> = HashMap::new();
-        let max_conc = driver.config.max_concurrency.max(1);
-        fill_recovery_slots(
-            &mut queue,
-            &mut active,
-            &mut in_flight,
-            max_conc,
-            &shared,
-            &hand_off_rx,
-        );
-
-        while !active.is_empty() {
-            tokio::select! {
+        while !hand_off_fired && !exhausted && claim_err.is_none() && active.len() < max_conc {
+            let free = max_conc - active.len();
+            let batch_res = tokio::select! {
                 biased;
                 () = &mut hand_off, if !hand_off_fired => {
                     hand_off_fired = true;
                     let _ = hand_off_tx.send(true);
-                    release_queued(&shared, &mut queue).await;
+                    break;
                 }
-                Some(joined) = active.join_next_with_id() => {
-                    match joined {
-                        Ok((task_id, outcome)) => {
-                            in_flight.remove(&task_id);
-                            all_outcomes.push(outcome);
-                        }
-                        Err(join_err) => {
-                            let task_id = join_err.id();
-                            let detail = format_recovery_join_error(&join_err);
-                            if let Some(record) = in_flight.remove(&task_id) {
-                                if let Some(fence) = fence_of(&record) {
-                                    panicked_claims.push((record.id.clone(), fence));
-                                }
-                                all_outcomes.push(RecoveredOutcome {
-                                    record,
-                                    result: Err(ClientError::Protocol(A2aError::internal(detail))),
-                                });
-                            }
+                res = claim_next_batch(driver, free) => res,
+            };
+            match batch_res {
+                Ok(batch) if batch.is_empty() => {
+                    exhausted = true;
+                }
+                Ok(batch) => {
+                    for record in batch {
+                        if active.len() < max_conc {
+                            let meta = record.clone();
+                            let shared_task = Arc::clone(&shared);
+                            let rx = hand_off_rx.clone();
+                            let abort = active.spawn(async move {
+                                Box::pin(recover_one(record, &shared_task, rx)).await
+                            });
+                            in_flight.insert(abort.id(), meta);
+                        } else if let Some(fence) = fence_of(&record) {
+                            deferred_releases.push((record.id, fence));
                         }
                     }
-                    if !hand_off_fired {
-                        fill_recovery_slots(
-                            &mut queue,
-                            &mut active,
-                            &mut in_flight,
-                            max_conc,
-                            &shared,
-                            &hand_off_rx,
-                        );
+                }
+                Err(err) => {
+                    claim_err = Some(err);
+                    hand_off_fired = true;
+                    let _ = hand_off_tx.send(true);
+                    break;
+                }
+            }
+        }
+
+        if active.is_empty() {
+            break;
+        }
+
+        tokio::select! {
+            biased;
+            () = &mut hand_off, if !hand_off_fired => {
+                hand_off_fired = true;
+                let _ = hand_off_tx.send(true);
+            }
+            Some(joined) = active.join_next_with_id() => {
+                match joined {
+                    Ok((task_id, outcome)) => {
+                        in_flight.remove(&task_id);
+                        if outcome.result.is_err()
+                            && let Some(fence) = fence_of(&outcome.record)
+                        {
+                            deferred_releases.push((outcome.record.id.clone(), fence));
+                        }
+                        all_outcomes.push(outcome);
+                    }
+                    Err(join_err) => {
+                        let task_id = join_err.id();
+                        let detail = format_recovery_join_error(&join_err);
+                        if let Some(record) = in_flight.remove(&task_id) {
+                            if let Some(fence) = fence_of(&record) {
+                                deferred_releases.push((record.id.clone(), fence));
+                            }
+                            all_outcomes.push(RecoveredOutcome {
+                                record,
+                                result: Err(ClientError::Protocol(A2aError::internal(detail))),
+                            });
+                        }
                     }
                 }
             }
         }
     }
 
-    // Drain pending child cancellations BEFORE releasing panicked claims so
+    // Drain pending child cancellations BEFORE releasing deferred claims so
     // any handle dropped on unwind into `CancellationDrain` can complete
     // `settle_fenced` without being fenced out by a premature `release_claim`.
     // Already-settled records are no-ops in `release_claim`; pre-construction
-    // panics and timed-out drain entries still get their claims released here.
+    // errors/panics and timed-out drain entries still get their claims released here.
     let drain_report = shared.drain.drain(driver.drain_timeout).await;
-    release_panicked_claims(&shared, &mut panicked_claims).await;
+    release_deferred_claims(&shared, &mut deferred_releases).await;
+    if let Some(err) = claim_err {
+        return Err(err);
+    }
     Ok(RecoveryPassReport {
         outcomes: all_outcomes,
         drain_report,
@@ -218,15 +238,19 @@ where
     }
 }
 
-async fn claim_next_batch(driver: &SupervisorRecovery) -> ClientResult<Vec<DelegationRecord>> {
+async fn claim_next_batch(
+    driver: &SupervisorRecovery,
+    available_slots: usize,
+) -> ClientResult<Vec<DelegationRecord>> {
     let cfg: &SupervisorRecoveryConfig = &driver.config;
     let ttl_ms = i64::try_from(cfg.claim_lease_ttl.as_millis()).unwrap_or(i64::MAX);
+    let limit = cfg.batch_size.max(1).min(available_slots.max(1));
     let req = ClaimOpenRequest::new(
         driver.owner.clone(),
         driver.holder_id.clone(),
         cfg.now_ms(),
         ttl_ms,
-        cfg.batch_size.max(1),
+        limit,
     )
     .with_tenant_filter(cfg.tenant_filter.clone());
     driver
@@ -234,26 +258,6 @@ async fn claim_next_batch(driver: &SupervisorRecovery) -> ClientResult<Vec<Deleg
         .claim_open(&req)
         .await
         .map_err(ClientError::Protocol)
-}
-
-fn fill_recovery_slots(
-    queue: &mut VecDeque<DelegationRecord>,
-    active: &mut JoinSet<RecoveredOutcome>,
-    in_flight: &mut HashMap<TaskId, DelegationRecord>,
-    max_concurrency: usize,
-    shared: &Arc<RecoveryShared>,
-    hand_off_rx: &watch::Receiver<bool>,
-) {
-    while active.len() < max_concurrency {
-        let Some(record) = queue.pop_front() else {
-            break;
-        };
-        let meta = record.clone();
-        let shared = Arc::clone(shared);
-        let rx = hand_off_rx.clone();
-        let abort = active.spawn(async move { Box::pin(recover_one(record, &shared, rx)).await });
-        in_flight.insert(abort.id(), meta);
-    }
 }
 
 fn format_recovery_join_error(err: &JoinError) -> String {
@@ -266,31 +270,17 @@ fn format_recovery_join_error(err: &JoinError) -> String {
     }
 }
 
-async fn release_panicked_claims(
+async fn release_deferred_claims(
     shared: &RecoveryShared,
-    panicked_claims: &mut Vec<(String, JournalFence)>,
+    deferred_releases: &mut Vec<(String, JournalFence)>,
 ) {
     let now = shared.now_ms();
-    for (record_id, fence) in panicked_claims.drain(..) {
+    for (record_id, fence) in deferred_releases.drain(..) {
         let _ = tokio::time::timeout(
             crate::delegation::journal::WRITE_BOUND,
             shared.journal.release_claim(&record_id, &fence, now),
         )
         .await;
-    }
-}
-
-async fn release_queued(shared: &RecoveryShared, queue: &mut VecDeque<DelegationRecord>) {
-    while let Some(rec) = queue.pop_front() {
-        if let Some(fence) = fence_of(&rec) {
-            let _ = tokio::time::timeout(
-                crate::delegation::journal::WRITE_BOUND,
-                shared
-                    .journal
-                    .release_claim(&rec.id, &fence, shared.now_ms()),
-            )
-            .await;
-        }
     }
 }
 

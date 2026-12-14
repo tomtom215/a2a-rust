@@ -96,6 +96,18 @@ pub struct DispatchConfig {
     /// Batches exceeding this limit, like an empty one, are answered Invalid
     /// Request (-32600) before any individual request is dispatched.
     pub max_batch_size: usize,
+    /// Overall wall-clock deadline for executing a JSON-RPC batch request.
+    /// Default: 60 seconds.
+    ///
+    /// Once this budget elapses, any remaining items in the batch are not
+    /// executed and the batch is terminated with an overload error.
+    pub batch_timeout: std::time::Duration,
+    /// Maximum cumulative serialized response size in bytes for a JSON-RPC
+    /// batch. Default: 16 MiB.
+    ///
+    /// Prevents a small request batch from amplifying server memory usage
+    /// across many large responses.
+    pub max_batch_response_bytes: usize,
     /// Whether data-plane requests must carry an `A2A-Version` header.
     /// Default: `true`.
     ///
@@ -129,6 +141,12 @@ pub struct DispatchConfig {
 /// dispatchers, and `with_agent_card_max_age` on the WebSocket and gRPC ones.
 pub(crate) const DEFAULT_AGENT_CARD_MAX_AGE: u32 = 3600;
 
+/// Default overall execution deadline for a JSON-RPC batch request: 60 seconds.
+pub const DEFAULT_BATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Default cumulative response byte cap for a JSON-RPC batch: 16 MiB.
+pub const DEFAULT_MAX_BATCH_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
 impl Default for DispatchConfig {
     fn default() -> Self {
         Self {
@@ -138,6 +156,8 @@ impl Default for DispatchConfig {
             sse_keep_alive_interval: std::time::Duration::from_secs(30),
             sse_channel_capacity: 64,
             max_batch_size: 100,
+            batch_timeout: DEFAULT_BATCH_TIMEOUT,
+            max_batch_response_bytes: DEFAULT_MAX_BATCH_RESPONSE_BYTES,
             require_version_header: true,
             agent_card_max_age: DEFAULT_AGENT_CARD_MAX_AGE,
             base_path: None,
@@ -175,10 +195,10 @@ impl DispatchConfig {
         self
     }
 
-    /// Sets the SSE response body channel capacity.
+    /// Sets the SSE response body channel capacity (clamped to at least 1).
     #[must_use]
     pub const fn with_sse_channel_capacity(mut self, capacity: usize) -> Self {
-        self.sse_channel_capacity = capacity;
+        self.sse_channel_capacity = if capacity == 0 { 1 } else { capacity };
         self
     }
 
@@ -186,6 +206,20 @@ impl DispatchConfig {
     #[must_use]
     pub const fn with_max_batch_size(mut self, size: usize) -> Self {
         self.max_batch_size = size;
+        self
+    }
+
+    /// Sets the overall execution deadline for a JSON-RPC batch request.
+    #[must_use]
+    pub const fn with_batch_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.batch_timeout = timeout;
+        self
+    }
+
+    /// Sets the maximum cumulative response size in bytes for a JSON-RPC batch.
+    #[must_use]
+    pub const fn with_max_batch_response_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_batch_response_bytes = max_bytes;
         self
     }
 

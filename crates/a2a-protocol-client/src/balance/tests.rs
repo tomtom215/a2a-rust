@@ -416,3 +416,46 @@ fn an_endpoint_source_holds_its_answer_for_ever_unless_it_says_otherwise() {
     }
     assert_eq!(super::EndpointSource::refresh_every(&Plain), None);
 }
+
+#[test]
+fn dns_endpoints_rejects_non_http_schemes() {
+    use super::DnsEndpoints;
+    for bad in [
+        "ftp://agent.example/rpc",
+        "ws://agent.example/rpc",
+        "wss://agent.example/rpc",
+        "file:///etc/passwd",
+        "gopher://agent.example/",
+        "agent.example:8080",
+        "http://[]/a2a",
+        "https://[]/a2a",
+    ] {
+        let err = DnsEndpoints::new(bad).expect_err(&format!(
+            "DnsEndpoints::new must reject non-http(s) URL `{bad}`"
+        ));
+        assert!(
+            matches!(err, crate::error::ClientError::InvalidEndpoint(_)),
+            "expected InvalidEndpoint for `{bad}`, got {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dns_endpoints_enforces_lookup_timeout() {
+    use super::{DEFAULT_DNS_LOOKUP_TIMEOUT, DnsEndpoints, EndpointSource};
+
+    let default_dns = DnsEndpoints::new("https://example.invalid/rpc").unwrap();
+    assert_eq!(default_dns.lookup_timeout(), DEFAULT_DNS_LOOKUP_TIMEOUT);
+
+    // Zero timeout on a hostname lookup must fail promptly with ClientError::Timeout
+    // rather than blocking on system DNS.
+    let timed = default_dns.with_lookup_timeout(Duration::ZERO);
+    let err = timed
+        .endpoints()
+        .await
+        .expect_err("zero DNS lookup timeout must fail with Timeout");
+    assert!(
+        matches!(err, crate::error::ClientError::Timeout(_)),
+        "expected Timeout, got {err:?}"
+    );
+}

@@ -200,3 +200,123 @@ async fn a_plain_outbox_keeps_no_reservations_and_does_not_renew() {
         outbox.renew("me", Duration::from_secs(1)).await.is_err(),
     );
 }
+
+#[tokio::test]
+async fn per_tenant_claim_fairness_prevents_noisy_tenant_starvation() {
+    let outbox = InMemoryPushOutbox::new();
+    let mut rows = Vec::new();
+    for i in 0..40 {
+        rows.push(delivery(
+            "noisy-tenant",
+            &format!("c{i}"),
+            TaskState::Working,
+        ));
+    }
+    for i in 0..5 {
+        rows.push(delivery(
+            "quiet-tenant",
+            &format!("q{i}"),
+            TaskState::Working,
+        ));
+    }
+    outbox.record(rows, 10).await.unwrap();
+
+    let claimed = outbox
+        .claim("worker-1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 10);
+    let quiet_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "quiet-tenant")
+        .count();
+    let noisy_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "noisy-tenant")
+        .count();
+    assert_eq!(
+        quiet_count, 5,
+        "quiet tenant must not be starved by noisy tenant backlog (got quiet={quiet_count}, noisy={noisy_count})"
+    );
+    assert_eq!(noisy_count, 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn renew_seqs_renews_only_specified_active_rows() {
+    let outbox = InMemoryPushOutbox::new();
+    outbox
+        .record(
+            vec![
+                delivery("t", "a", TaskState::Working),
+                delivery("t", "b", TaskState::Working),
+            ],
+            10,
+        )
+        .await
+        .unwrap();
+    let claimed = outbox
+        .claim("w1", 10, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 2);
+    let (active_seq, dropped_seq) = (claimed[0].seq, claimed[1].seq);
+
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        0
+    );
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[active_seq, active_seq], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        1
+    );
+    // Advance past the original 10s lease: dropped_seq must expire while active_seq stays leased.
+    tokio::time::advance(Duration::from_secs(6)).await;
+    let reclaimed = outbox
+        .claim("w2", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].seq, dropped_seq);
+}
+
+#[tokio::test]
+async fn single_slot_refill_prefers_tenant_with_fewer_active_leases() {
+    let outbox = InMemoryPushOutbox::new();
+    let noisy: Vec<_> = (0..20)
+        .map(|i| delivery("noisy-tenant", &format!("n{i}"), TaskState::Working))
+        .collect();
+    outbox.record(noisy, 10).await.unwrap();
+
+    // Noisy tenant holds 10 active leases while 10 more noisy rows wait at lower seqs.
+    let initial = outbox
+        .claim("worker-1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(initial.len(), 10);
+
+    // Quiet tenant arrives later (strictly higher seqs) with 0 active leases.
+    let quiet: Vec<_> = (0..3)
+        .map(|i| delivery("quiet-tenant", &format!("q{i}"), TaskState::Working))
+        .collect();
+    outbox.record(quiet, 10).await.unwrap();
+
+    // Continuous 1-slot refills must pick quiet-tenant instead of noisy-tenant.
+    for step in 0..3 {
+        let refill = outbox
+            .claim("worker-1", 1, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(refill.len(), 1);
+        assert_eq!(
+            refill[0].delivery.tenant, "quiet-tenant",
+            "refill {step} must prefer tenant with fewer active leases over earlier-seq noisy tenant"
+        );
+    }
+}

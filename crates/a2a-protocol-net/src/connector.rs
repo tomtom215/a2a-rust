@@ -206,9 +206,10 @@ where
         match (intercept(&self.rules, &dst), https) {
             (None, _) => {
                 if let Some(scheme) = unsupported(&self.rules, &dst) {
+                    let safe_dst = redact_uri(&dst);
                     if !self.allow_direct_on_unsupported_proxy {
                         let msg = format!(
-                            "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+                            "the proxy for {safe_dst} uses unsupported scheme `{scheme}://` \
                              (only `http://` proxies are supported); refusing to bypass proxy"
                         );
                         return Box::pin(std::future::ready(Err(std::io::Error::new(
@@ -219,7 +220,7 @@ where
                     }
                     if !self.said_unsupported.swap(true, Ordering::Relaxed) {
                         trace_warn!(
-                            "the proxy for {dst} is `{scheme}://`, which is not supported \
+                            "the proxy for {safe_dst} is `{scheme}://`, which is not supported \
                              (only `http://` proxies are); connecting directly"
                         );
                     }
@@ -247,6 +248,29 @@ where
             }
         }
     }
+}
+
+/// Formats `uri` without userinfo or query string so credentials in URLs never
+/// leak into error messages or logs.
+fn redact_uri(uri: &http::Uri) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    if let Some(scheme) = uri.scheme_str() {
+        out.push_str(scheme);
+        out.push_str("://");
+    }
+    if let Some(authority) = uri.authority() {
+        out.push_str(authority.host());
+        if let Some(port) = authority.port_u16() {
+            let _ = write!(out, ":{port}");
+        }
+    }
+    let path = uri.path();
+    if !path.is_empty() {
+        out.push_str(path);
+    }
+    out
 }
 
 impl<R> std::fmt::Debug for ProxyConnector<R> {

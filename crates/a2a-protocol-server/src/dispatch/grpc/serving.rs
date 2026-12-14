@@ -21,7 +21,7 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-#[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+#[cfg(feature = "grpc-tls")]
 use std::time::Duration;
 
 #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -69,10 +69,10 @@ impl GrpcDispatcher {
 }
 
 /// How long a TLS handshake on the gRPC listener may take: the WebSocket
-/// listener's handshake bound. tonic's own handshake has none unless
-/// `ServerTlsConfig::timeout` is set (tonic 0.14.6), so a peer that opens a
-/// socket and sends nothing would otherwise hold its permit for good.
-#[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
+/// listener's handshake bound. Applied by both `with_rustls` and `with_tls`
+/// so a peer that opens a socket and sends nothing cannot hold its permit
+/// indefinitely.
+#[cfg(feature = "grpc-tls")]
 pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Completed handshakes buffered for tonic. Each holds a connection permit,

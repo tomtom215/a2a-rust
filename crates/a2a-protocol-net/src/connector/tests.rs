@@ -289,3 +289,97 @@ fn an_unsupported_proxy_is_named_on_the_first_connection_and_only_then() {
     let said = warnings.0.lock().expect("lock").clone();
     assert_eq!(said.len(), 1, "said again: {said:?}");
 }
+
+#[tokio::test]
+async fn unsupported_proxy_error_and_warning_redact_userinfo_and_query() {
+    let secret_uri =
+        uri("https://alice:supersecretpass@agent.example:8443/v1/rpc?api_key=sk_live_999&tok=xyz");
+
+    // 1. Fail-closed error must redact userinfo and query string.
+    let tls = crate::roots::config_with_roots(rustls::RootCertStore::empty());
+    let mut connector = ProxyConnector::new(
+        tls,
+        rules(&[("HTTPS_PROXY", "socks5://proxy:1080")]),
+        system_tcp(),
+    );
+    let err = connector
+        .call(secret_uri.clone())
+        .await
+        .err()
+        .expect("unsupported proxy must fail closed");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("https://agent.example:8443/v1/rpc"),
+        "error should retain redacted host and path: {msg}"
+    );
+    for forbidden in [
+        "alice",
+        "supersecretpass",
+        "api_key",
+        "sk_live_999",
+        "tok=xyz",
+    ] {
+        assert!(
+            !msg.contains(forbidden),
+            "error message leaked sensitive URI part `{forbidden}`: {msg}"
+        );
+    }
+
+    // IPv6 literal with userinfo and query must preserve bracketed host:port without leaking secrets.
+    let ipv6_secret = uri("https://bob:topsecret@[2001:db8::1]:8443/v1/rpc?token=secret_v6");
+    let v6_err = connector
+        .call(ipv6_secret)
+        .await
+        .err()
+        .expect("unsupported proxy must fail closed for ipv6");
+    let v6_msg = v6_err.to_string();
+    assert!(
+        v6_msg.contains("https://[2001:db8::1]:8443/v1/rpc"),
+        "IPv6 redacted URI should preserve bracketed host and port: {v6_msg}"
+    );
+    for forbidden in ["bob", "topsecret", "secret_v6"] {
+        assert!(
+            !v6_msg.contains(forbidden),
+            "IPv6 error leaked `{forbidden}`: {v6_msg}"
+        );
+    }
+
+    // 2. Opt-in warning log must also redact userinfo and query string.
+    #[cfg(feature = "tracing")]
+    {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        crate::test_tracing::install();
+        let warnings = Warnings::default();
+        let _guard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
+        let tls = crate::roots::config_with_roots(rustls::RootCertStore::empty());
+        let mut fallback_connector = ProxyConnector::new(
+            tls,
+            rules(&[("HTTPS_PROXY", "socks5://proxy:1080")]),
+            system_tcp(),
+        )
+        .allow_direct_on_unsupported_proxy();
+        drop(fallback_connector.call(secret_uri));
+        let said = warnings.0.lock().expect("lock").clone();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("https://agent.example:8443/v1/rpc"),
+            "warning should retain redacted host and path: {:?}",
+            said[0]
+        );
+        for forbidden in [
+            "alice",
+            "supersecretpass",
+            "api_key",
+            "sk_live_999",
+            "tok=xyz",
+        ] {
+            assert!(
+                !said[0].contains(forbidden),
+                "warning leaked sensitive URI part `{forbidden}`: {:?}",
+                said[0]
+            );
+        }
+    }
+}

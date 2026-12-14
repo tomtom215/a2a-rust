@@ -65,17 +65,17 @@ impl GrpcConfig {
         self
     }
 
-    /// Sets the maximum number of concurrent gRPC requests.
+    /// Sets the maximum number of concurrent gRPC requests (clamped to at least 1).
     #[must_use]
     pub const fn with_concurrency_limit(mut self, limit: usize) -> Self {
-        self.concurrency_limit = limit;
+        self.concurrency_limit = if limit == 0 { 1 } else { limit };
         self
     }
 
-    /// Sets the channel capacity for streaming responses.
+    /// Sets the channel capacity for streaming responses (clamped to at least 1).
     #[must_use]
     pub const fn with_stream_channel_capacity(mut self, capacity: usize) -> Self {
-        self.stream_channel_capacity = capacity;
+        self.stream_channel_capacity = if capacity == 0 { 1 } else { capacity };
         self
     }
 

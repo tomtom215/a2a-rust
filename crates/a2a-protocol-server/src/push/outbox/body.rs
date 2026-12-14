@@ -50,8 +50,8 @@ pub enum DecodeError {
     /// unsealed outbox, or plain row read by a sealing outbox). Left
     /// unquarantined so a misconfigured replica cannot wipe valid fleet rows.
     ConfigMismatch(A2aError),
-    /// Transient cipher/KMS unavailability (`err.is_unavailable()`). Left
-    /// leased to retry once the cipher recovers.
+    /// Transient cipher/KMS unavailability (`err.is_unavailable()`). Released
+    /// immediately so the row can be retried once the cipher recovers.
     Transient(A2aError),
 }
 

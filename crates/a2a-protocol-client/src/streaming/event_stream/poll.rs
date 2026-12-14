@@ -108,10 +108,14 @@ impl EventStream {
                             Err(e) => Err(e),
                         }
                     }
-                    Err(e) => Err(ClientError::Transport(e.to_string())),
+                    Err(e) => {
+                        self.phase = Phase::Finished;
+                        Err(ClientError::Transport(e.to_string()))
+                    }
                 };
-                // A terminal event or an error frame finished the stream:
-                // nothing buffered behind it is delivered.
+                // A terminal event, error frame, or SSE parse error finished
+                // the stream: nothing buffered behind it is delivered and the
+                // underlying reader/channel is released immediately.
                 if self.phase == Phase::Finished {
                     self.release();
                 }
@@ -122,7 +126,9 @@ impl EventStream {
                 Phase::Finished => return Poll::Ready(None),
                 Phase::BodyEnded => {
                     self.phase = Phase::Finished;
-                    return Poll::Ready(self.judge_end().map(Err));
+                    let end = self.judge_end().map(Err);
+                    self.release();
+                    return Poll::Ready(end);
                 }
                 Phase::Open => {}
             }
@@ -153,6 +159,7 @@ impl EventStream {
                 }
                 Some(Err(e)) => {
                     self.phase = Phase::Finished;
+                    self.release();
                     return Poll::Ready(Some(Err(e)));
                 }
                 Some(Ok(bytes)) => {
@@ -174,6 +181,7 @@ impl EventStream {
             Ok(event) => event,
             Err(e) => {
                 self.phase = Phase::Finished;
+                self.release();
                 return Err(e);
             }
         };
@@ -184,6 +192,7 @@ impl EventStream {
             Ok(size) => size,
             Err(e) => {
                 self.phase = Phase::Finished;
+                self.release();
                 return Err(ClientError::Serialization(e));
             }
         };
@@ -192,6 +201,8 @@ impl EventStream {
                 limit,
                 actual: size,
             };
+            self.phase = Phase::Finished;
+            self.release();
             return Err(ClientError::Transport(refused.to_string()));
         }
         self.record(&event);
@@ -204,17 +215,19 @@ impl EventStream {
 
     /// Once the stream has finished on an event, an error or a silence
     /// bound: drops what the parser holds, so no frame behind it is
-    /// delivered; stops the body reader, so the connection is released now
-    /// rather than when the consumer drops the stream; and closes a typed
-    /// source's channel, so its sender's next `send` fails.
+    /// delivered; closes the input channel and stops the body reader, so the
+    /// connection is released now rather than when the consumer drops the
+    /// stream; and drops any transport/origin permits parked via `holding`.
     pub(super) fn release(&mut self) {
         self.parser = SseParser::new();
-        if let Source::Typed(rx) = &mut self.rx {
-            rx.close();
+        match &mut self.rx {
+            Source::Sse(rx) => rx.close(),
+            Source::Typed(rx) => rx.close(),
         }
         if let Some(handle) = self.abort_handle.take() {
             handle.abort();
         }
+        drop(self.held.take());
     }
 
     /// While no chunk is ready: pending until the deadline of the bound in

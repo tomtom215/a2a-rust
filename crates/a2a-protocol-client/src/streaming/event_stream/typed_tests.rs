@@ -212,8 +212,8 @@ async fn an_event_missing_a_required_field_is_refused() {
 }
 
 /// The size limit, at its edge: an event whose JSON-RPC frame value is
-/// exactly the limit is taken, one byte over is refused with the same
-/// error, and the stream carries on, as on the JSON-RPC binding.
+/// exactly the limit is taken, while one byte over is refused with the same
+/// error and finishes the stream on both typed and JSON-RPC bindings.
 #[tokio::test]
 async fn the_size_limit_matches_the_json_rpc_frame_at_its_edge() {
     let big = padded(4096);
@@ -227,11 +227,13 @@ async fn the_size_limit_matches_the_json_rpc_frame_at_its_edge() {
         let typed = run(Binding::Typed, &steps, true, Some(limit)).await;
         let jsonrpc = run(Binding::JsonRpc, &steps, true, Some(limit)).await;
         assert_eq!(typed, jsonrpc, "limit {limit}");
-        assert_eq!(typed.len(), 3, "{typed:?}");
         let refused = typed[1].starts_with("error Transport");
         assert_eq!(refused, limit < value, "limit {limit}: {typed:?}");
         if refused {
+            assert_eq!(typed.len(), 2, "oversized event finishes stream: {typed:?}");
             assert!(typed[1].contains(&format!("{value}")), "{typed:?}");
+        } else {
+            assert_eq!(typed.len(), 3, "{typed:?}");
         }
     }
 }
@@ -291,6 +293,136 @@ async fn the_idle_bound_holds_on_a_typed_source() {
     assert!(
         matches!(&silent, Some(Err(ClientError::Timeout(m))) if m.contains("idle")),
         "{silent:?}"
+    );
+    assert!(stream.next().await.is_none());
+}
+
+#[tokio::test]
+async fn sse_parse_error_finishes_stream_and_releases_reader() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let (tx, rx) = mpsc::channel(4);
+    let reader = tokio::spawn(async move {
+        let big = format!("data: {{\"pad\":\"{}\"}}\n\n", "x".repeat(512));
+        let trailing = rest_frame(&status("t1", TaskState::Completed));
+        let mut combined = big.into_bytes();
+        combined.extend_from_slice(&trailing);
+        let _ = tx.send(Ok(Bytes::from(combined))).await;
+        std::future::pending::<()>().await;
+    });
+    let permit_released = Arc::new(AtomicBool::new(false));
+    let mut stream = EventStream::with_abort_handle(rx, reader.abort_handle())
+        .with_jsonrpc_envelope(false)
+        .with_max_event_size(128)
+        .holding(DropFlag(Arc::clone(&permit_released)));
+
+    let first = stream.next().await;
+    assert!(
+        matches!(first, Some(Err(ClientError::Transport(ref m))) if m.contains("too large")),
+        "expected oversized SSE parse error, got {first:?}"
+    );
+    assert!(
+        permit_released.load(Ordering::SeqCst),
+        "SSE parse error must immediately drop held stream/origin permits before EventStream is dropped"
+    );
+    assert!(
+        stream.next().await.is_none(),
+        "SSE parse error must finish the stream so subsequent polls return None"
+    );
+    let joined = reader.await;
+    assert!(
+        joined.is_err_and(|e| e.is_cancelled()),
+        "SSE parse error must immediately release/abort the body reader"
+    );
+
+    // Also verify WebSocket-shaped SSE stream (no abort_handle, Source::Sse + holding).
+    let (ws_tx, ws_rx) = mpsc::channel(4);
+    let ws_permit_released = Arc::new(AtomicBool::new(false));
+    let mut ws_stream = EventStream::new(ws_rx)
+        .with_jsonrpc_envelope(false)
+        .with_max_event_size(128)
+        .holding(DropFlag(Arc::clone(&ws_permit_released)));
+    let big = format!("data: {{\"pad\":\"{}\"}}\n\n", "x".repeat(512));
+    ws_tx.send(Ok(Bytes::from(big))).await.unwrap();
+    let err = ws_stream.next().await;
+    assert!(matches!(err, Some(Err(ClientError::Transport(_)))));
+    assert!(
+        ws_tx.is_closed(),
+        "SSE parse error must close Source::Sse receiver immediately"
+    );
+    assert!(
+        ws_permit_released.load(Ordering::SeqCst),
+        "SSE parse error must drop held transport guard immediately"
+    );
+    assert!(ws_stream.next().await.is_none());
+}
+
+#[tokio::test]
+async fn take_typed_errors_and_oversized_events_finish_stream_and_close_channel() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    // 1. Oversized typed event must set Phase::Finished, close channel, and drop held permit.
+    let (tx, rx) = mpsc::channel(4);
+    let permit_released = Arc::new(AtomicBool::new(false));
+    let mut stream = EventStream::from_event_channel(rx)
+        .with_max_event_size(128)
+        .holding(DropFlag(Arc::clone(&permit_released)));
+    tx.send(Ok(padded(512))).await.unwrap();
+    tx.send(Ok(status("t1", TaskState::Completed)))
+        .await
+        .unwrap();
+
+    let first = stream.next().await;
+    assert!(
+        matches!(first, Some(Err(ClientError::Transport(ref m))) if m.contains("too large")),
+        "expected oversized typed event error, got {first:?}"
+    );
+    assert!(
+        tx.is_closed(),
+        "oversized typed event must immediately release/close the channel"
+    );
+    assert!(
+        permit_released.load(Ordering::SeqCst),
+        "oversized typed event must immediately drop held permits"
+    );
+    assert!(
+        stream.next().await.is_none(),
+        "oversized typed event must finish the stream"
+    );
+
+    // 2. Typed channel error must also immediately call release() / close channel / drop permit.
+    let (tx, rx) = mpsc::channel(4);
+    let err_permit_released = Arc::new(AtomicBool::new(false));
+    let mut stream =
+        EventStream::from_event_channel(rx).holding(DropFlag(Arc::clone(&err_permit_released)));
+    tx.send(Err(ClientError::Transport("stream broken".into())))
+        .await
+        .unwrap();
+    let err = stream.next().await;
+    assert!(matches!(err, Some(Err(ClientError::Transport(_)))));
+    assert!(
+        tx.is_closed(),
+        "typed channel error must immediately release/close the channel"
+    );
+    assert!(
+        err_permit_released.load(Ordering::SeqCst),
+        "typed channel error must immediately drop held permits"
     );
     assert!(stream.next().await.is_none());
 }

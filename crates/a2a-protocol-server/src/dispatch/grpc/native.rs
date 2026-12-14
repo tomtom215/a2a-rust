@@ -109,7 +109,7 @@ fn reader_to_native_stream(
     capacity: usize,
 ) -> NativeStream {
     use crate::streaming::EventQueueReader;
-    let (tx, rx) = mpsc::channel(capacity);
+    let (tx, rx) = mpsc::channel(capacity.max(1));
     let subscriber = crate::streaming::subscribers::Subscriber::new(reader.protocol_version(), tx);
     tokio::spawn(crate::rpc_span::spanning_stream(async move {
         loop {

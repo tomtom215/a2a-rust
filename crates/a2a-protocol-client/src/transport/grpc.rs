@@ -240,10 +240,10 @@ impl GrpcTransportConfig {
         self
     }
 
-    /// Sets the channel capacity for streaming responses.
+    /// Sets the channel capacity for streaming responses (clamped to at least 1).
     #[must_use]
     pub const fn with_stream_channel_capacity(mut self, capacity: usize) -> Self {
-        self.stream_channel_capacity = capacity;
+        self.stream_channel_capacity = if capacity == 0 { 1 } else { capacity };
         self
     }
 
@@ -995,7 +995,7 @@ impl GrpcTransport {
             ClientError::Timeout("gRPC stream connect timed out".into())
         })??;
 
-        let cap = self.inner.config.stream_channel_capacity;
+        let cap = self.inner.config.stream_channel_capacity.max(1);
         let (tx, rx) = mpsc::channel(cap);
 
         let task_handle = tokio::spawn(async move {
@@ -2014,5 +2014,14 @@ mod tests {
         assert_eq!(ta.endpoint(), a);
         assert_eq!(tb.endpoint(), b);
         assert_ne!(ta.endpoint(), tb.endpoint());
+    }
+
+    #[test]
+    fn zero_client_grpc_stream_channel_capacity_clamps_to_one() {
+        let cfg = GrpcTransportConfig::default().with_stream_channel_capacity(0);
+        assert_eq!(
+            cfg.stream_channel_capacity, 1,
+            "with_stream_channel_capacity(0) must clamp to 1 to prevent mpsc::channel(0) panic"
+        );
     }
 }

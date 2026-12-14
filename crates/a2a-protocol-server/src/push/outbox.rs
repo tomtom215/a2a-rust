@@ -170,6 +170,31 @@ pub trait PushOutbox: Send + Sync + 'static {
         })
     }
 
+    /// Extends to `lease` from now the unexpired leases that `owner` holds on
+    /// the rows listed in `seqs`, returning how many rows were renewed.
+    ///
+    /// Scoping renewal to the rows the worker is actively delivering prevents
+    /// heartbeats from keeping untracked leases alive indefinitely.
+    ///
+    /// The default implementation returns `Ok(0)` when `seqs` is empty and
+    /// otherwise delegates to [`renew`](Self::renew) so existing
+    /// implementations remain compatible.
+    ///
+    /// # Errors
+    ///
+    /// The outbox cannot be written, or does not renew.
+    fn renew_seqs<'a>(
+        &'a self,
+        owner: &'a str,
+        seqs: &'a [i64],
+        lease: Duration,
+    ) -> OutboxFuture<'a, usize> {
+        if seqs.is_empty() {
+            return Box::pin(async { Ok(0) });
+        }
+        self.renew(owner, lease)
+    }
+
     /// Whether this outbox keeps reservations ([`reserve`](Self::reserve)).
     /// One that does not (the default) is recorded in only after an event is
     /// stored, and a crash between the two loses that event's deliveries.

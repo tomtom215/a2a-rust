@@ -18,8 +18,8 @@ use common::{LAST_CHUNK, SSE_HEAD, chunk, jsonrpc_status_frame, params, serve, w
 
 const GUARD: Duration = Duration::from_secs(20);
 
-/// An event over the configured limit is refused by name, and the stream
-/// carries on to the next one.
+/// An event over the configured limit is refused by name and finishes the
+/// stream cleanly so subsequent polls return `None`.
 #[tokio::test]
 async fn the_configured_event_limit_applies_to_client_streams() {
     let big = format!(
@@ -58,7 +58,10 @@ async fn the_configured_event_limit_applies_to_client_streams() {
     let second = tokio::time::timeout(GUARD, stream.next())
         .await
         .expect("guard");
-    assert!(matches!(second, Some(Ok(_))), "the next event: {second:?}");
+    assert!(
+        second.is_none(),
+        "stream must finish after oversized SSE parse error, got {second:?}"
+    );
 }
 
 /// A peer that sends bytes with no newline is refused once the line

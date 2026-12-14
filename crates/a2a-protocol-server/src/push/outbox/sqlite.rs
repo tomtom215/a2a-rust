@@ -324,6 +324,48 @@ impl PushOutbox for SqlitePushOutbox {
         })
     }
 
+    fn renew_seqs<'a>(
+        &'a self,
+        owner: &'a str,
+        seqs: &'a [i64],
+        lease: Duration,
+    ) -> OutboxFuture<'a, usize> {
+        Box::pin(async move {
+            if seqs.is_empty() {
+                return Ok(0);
+            }
+            let mut unique = seqs.to_vec();
+            unique.sort_unstable();
+            unique.dedup();
+            let lease_ms = millis(lease);
+            let mut renewed = 0usize;
+            for chunk in unique.chunks(500) {
+                let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(concat!(
+                    "UPDATE a2a_push_outbox SET lease_ms = ",
+                    now_ms!(),
+                    " + "
+                ));
+                qb.push_bind(lease_ms);
+                qb.push(" WHERE owner = ");
+                qb.push_bind(owner);
+                qb.push(concat!(" AND lease_ms > ", now_ms!(), " AND seq IN ("));
+                let mut sep = qb.separated(", ");
+                for seq in chunk {
+                    sep.push_bind(*seq);
+                }
+                sep.push_unseparated(")");
+                let done = qb
+                    .build()
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?
+                    .rows_affected();
+                renewed = renewed.saturating_add(usize::try_from(done).unwrap_or(usize::MAX));
+            }
+            Ok(renewed)
+        })
+    }
+
     fn claim<'a>(
         &'a self,
         owner: &'a str,
@@ -331,12 +373,25 @@ impl PushOutbox for SqlitePushOutbox {
         lease: Duration,
     ) -> OutboxFuture<'a, Vec<ClaimedDelivery>> {
         Box::pin(async move {
+            if max == 0 {
+                return Ok(Vec::new());
+            }
             let rows = sqlx::query(concat!(
-                "UPDATE a2a_push_outbox SET owner = ?1, lease_ms = ",
+                "WITH active AS (
+                    SELECT tenant, COUNT(*) AS cnt
+                    FROM a2a_push_outbox
+                    WHERE dead_lettered_ms IS NULL
+                      AND lease_ms > ",
                 now_ms!(),
-                " + ?2
-                 WHERE seq IN (
-                    SELECT seq FROM a2a_push_outbox o
+                "
+                    GROUP BY tenant
+                 ),
+                 eligible AS (
+                    SELECT o.seq,
+                           COALESCE(a.cnt, 0)
+                             + ROW_NUMBER() OVER (PARTITION BY o.tenant ORDER BY o.seq) AS rn
+                    FROM a2a_push_outbox o
+                    LEFT JOIN active a ON a.tenant = o.tenant
                     WHERE o.due_ms <= ",
                 now_ms!(),
                 "
@@ -351,7 +406,14 @@ impl PushOutbox for SqlitePushOutbox {
                           AND e.task_id = o.task_id AND e.config_id = o.config_id
                           AND e.dead_lettered_ms IS NULL
                           AND e.seq < o.seq)
-                    ORDER BY o.seq LIMIT ?3)
+                 )
+                 UPDATE a2a_push_outbox SET owner = ?1, lease_ms = ",
+                now_ms!(),
+                " + ?2
+                 WHERE seq IN (
+                    SELECT seq FROM eligible
+                    ORDER BY rn, seq
+                    LIMIT ?3)
                  RETURNING seq, delivery_id, tenant, caller, task_id, config_id, event,
                            ends_turn, attempts, ",
                 now_ms!(),
@@ -365,7 +427,7 @@ impl PushOutbox for SqlitePushOutbox {
             .map_err(|e| to_a2a_error(&e))?;
             let mut claimed = Vec::with_capacity(rows.len());
             for row in &rows {
-                if let Some(read) = self.read(row).await {
+                if let Some(read) = self.read(row, owner).await {
                     claimed.push(read);
                 }
             }

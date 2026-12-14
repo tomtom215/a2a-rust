@@ -28,6 +28,7 @@
 //! tick stays behind the push, so a lost signal costs at most an interval.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
@@ -54,8 +55,10 @@ pub struct HaltSync {
     pub unpersisted: Mutex<HashMap<HaltScope, StoredHalt>>,
     /// Serialises the store round trips of polls, halts and resumes.
     pub lock: tokio::sync::Mutex<()>,
-    /// Set once the first load has succeeded and the poller is running.
+    /// Set once the first successful load from the halt store has been applied.
     pub synced: tokio::sync::OnceCell<()>,
+    /// Guards one-shot spawn of the background poller task.
+    poller_started: AtomicBool,
 }
 
 impl HaltSync {
@@ -66,6 +69,7 @@ impl HaltSync {
             unpersisted: Mutex::default(),
             lock: tokio::sync::Mutex::new(()),
             synced: tokio::sync::OnceCell::new(),
+            poller_started: AtomicBool::new(false),
         }
     }
 
@@ -147,11 +151,18 @@ impl HaltSync {
 /// pushed signal, until the handler that owns `halts` and `tokens` is
 /// dropped.
 pub fn spawn_poller(sync: Arc<HaltSync>, halts: Weak<RwLock<Halts>>, tokens: Weak<Tokens>) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    if sync.poller_started.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let mut signals = sync.store.signals();
-    tokio::spawn(async move {
+    handle.spawn(async move {
         let mut tick = tokio::time::interval(sync.interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // The first tick is immediate, and the first load has just run.
+        // Skip the immediate tick; synchronous callers read on demand and
+        // background polling runs on each subsequent interval or signal.
         tick.tick().await;
         loop {
             let cancel = tokio::select! {
@@ -165,9 +176,17 @@ pub fn spawn_poller(sync: Arc<HaltSync>, halts: Weak<RwLock<Halts>>, tokens: Wea
                 cancel_here(&tokens, &tenant, &task).await;
                 continue;
             }
-            let _held = sync.lock.lock().await;
-            if let Err(_e) = sync.apply(&halts, &tokens).await {
-                trace_warn!(error = %_e, "halt store poll failed; keeping the halts last read");
+            let applied = {
+                let _held = sync.lock.lock().await;
+                sync.apply(&halts, &tokens).await
+            };
+            match applied {
+                Ok(()) => {
+                    let _ = sync.synced.set(());
+                }
+                Err(_e) => {
+                    trace_warn!(error = %_e, "halt store poll failed; keeping the halts last read");
+                }
             }
         }
     });

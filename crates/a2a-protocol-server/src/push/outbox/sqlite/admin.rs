@@ -42,12 +42,33 @@ const EXPORT_CALLER_PAGE_SQL: &str = "WITH by_caller AS (
     ORDER BY o.seq ASC";
 
 impl SqlitePushOutbox {
+    async fn release_claim(&self, seq: i64, owner: &str, _task_id: &str) {
+        let res = sqlx::query(
+            "UPDATE a2a_push_outbox
+             SET owner = NULL, lease_ms = NULL
+             WHERE seq = ?1 AND owner = ?2",
+        )
+        .bind(seq)
+        .bind(owner)
+        .execute(&self.pool)
+        .await;
+        if let Err(_err) = res {
+            trace_warn!(
+                seq,
+                task_id = %_task_id,
+                error = %_err,
+                "push outbox: failed to release lease on unreadable row"
+            );
+        }
+    }
+
     pub(super) async fn decode_or_quarantine(
         &self,
         seq: i64,
         raw: &str,
         ctx: &[u8],
         task_id: &str,
+        release_owner: Option<&str>,
     ) -> Option<a2a_protocol_types::events::StreamResponse> {
         match self.body.decode(raw, ctx).await {
             Ok(event) => Some(event),
@@ -55,12 +76,15 @@ impl SqlitePushOutbox {
                 self.quarantine(seq, task_id, &err.to_string()).await;
                 None
             }
-            Err(_err) => {
+            Err(DecodeError::ConfigMismatch(_err) | DecodeError::Transient(_err)) => {
                 trace_warn!(
                     task_id = %task_id,
                     error = %_err,
-                    "push outbox: a row's event could not be read; it is skipped"
+                    "push outbox: a row's event could not be read; releasing lease"
                 );
+                if let Some(owner) = release_owner {
+                    self.release_claim(seq, owner, task_id).await;
+                }
                 None
             }
         }
@@ -77,7 +101,7 @@ impl SqlitePushOutbox {
             );
             let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
             let Some(event) = self
-                .decode_or_quarantine(row.get("seq"), row.get("event"), &ctx, &task_id)
+                .decode_or_quarantine(row.get("seq"), row.get("event"), &ctx, &task_id, None)
                 .await
             else {
                 continue;
@@ -94,7 +118,11 @@ impl SqlitePushOutbox {
         held
     }
 
-    pub(super) async fn read(&self, row: &sqlx::sqlite::SqliteRow) -> Option<ClaimedDelivery> {
+    pub(super) async fn read(
+        &self,
+        row: &sqlx::sqlite::SqliteRow,
+        owner: &str,
+    ) -> Option<ClaimedDelivery> {
         let (tenant, caller, task_id, delivery_id): (String, Option<String>, String, String) = (
             row.get("tenant"),
             row.get("caller"),
@@ -104,7 +132,7 @@ impl SqlitePushOutbox {
         let ctx = context(&tenant, caller.as_deref(), &task_id, &delivery_id);
         let seq: i64 = row.get("seq");
         let event = self
-            .decode_or_quarantine(seq, row.get("event"), &ctx, &task_id)
+            .decode_or_quarantine(seq, row.get("event"), &ctx, &task_id, Some(owner))
             .await?;
         Some(ClaimedDelivery {
             seq,

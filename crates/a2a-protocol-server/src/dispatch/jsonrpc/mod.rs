@@ -226,7 +226,9 @@ impl JsonRpcDispatcher {
     }
 
     /// Dispatches a JSON-RPC 2.0 batch array without materializing intermediate
-    /// `serde_json::Value` DOMs for either request items or response payloads.
+    /// `serde_json::Value` DOMs for either request items or response payloads,
+    /// enforcing an overall batch deadline, cumulative response byte cap, and
+    /// single-buffer serialization.
     async fn dispatch_batch(
         &self,
         started: std::time::Instant,
@@ -246,40 +248,78 @@ impl JsonRpcDispatcher {
                 ),
             );
         }
-        let mut responses: Vec<Vec<u8>> = Vec::with_capacity(items.len());
-        let mut total_bytes: usize = 2;
+        let deadline = crate::deadline::tokio_from_now(self.config.batch_timeout);
+        let max_resp_bytes = self.config.max_batch_response_bytes;
+        let mut out = Vec::new();
+        out.push(b'[');
+        let mut response_count = 0usize;
+
         for item in items {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                drop(out);
+                return self.refuse(
+                    started,
+                    &ServerError::Overloaded("batch execution timed out".into()),
+                );
+            }
             let mut deduped = None;
             let rpc_req = match response::parse_batch_item(item.get(), &mut deduped) {
                 Ok(r) => r,
                 Err(e) => {
                     self.record_unrouted(started, ErrorCode::InvalidRequest);
-                    if let Some(bytes) = response::invalid_batch_item_bytes(&e) {
-                        total_bytes = total_bytes.saturating_add(bytes.len() + 1);
-                        responses.push(bytes);
+                    if let Some(bytes) = response::invalid_batch_item_bytes(&e)
+                        && !append_batch_item(&mut out, &mut response_count, &bytes, max_resp_bytes)
+                    {
+                        drop(out);
+                        return self.refuse(
+                            started,
+                            &ServerError::Internal(format!(
+                                "batch response size exceeds {max_resp_bytes} byte limit"
+                            )),
+                        );
                     }
                     continue;
                 }
             };
             let item_headers = batch_trace::overlay_item_trace(headers, rpc_req.params);
             if rpc_req.id.is_absent() {
-                self.notify(&rpc_req, &item_headers).await;
+                if tokio::time::timeout(remaining, self.notify(&rpc_req, &item_headers))
+                    .await
+                    .is_err()
+                {
+                    drop(out);
+                    return self.refuse(
+                        started,
+                        &ServerError::Overloaded("batch execution timed out".into()),
+                    );
+                }
                 continue;
             }
-            let resp_body = self.dispatch_single_request(&rpc_req, &item_headers).await;
-            total_bytes = total_bytes.saturating_add(resp_body.len() + 1);
-            responses.push(resp_body);
-        }
-        if responses.is_empty() {
-            return notification::no_content();
-        }
-        let mut out = Vec::with_capacity(total_bytes);
-        out.push(b'[');
-        for (i, item) in responses.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
+            let Ok(resp_body) = tokio::time::timeout(
+                remaining,
+                self.dispatch_single_request(&rpc_req, &item_headers),
+            )
+            .await
+            else {
+                drop(out);
+                return self.refuse(
+                    started,
+                    &ServerError::Overloaded("batch execution timed out".into()),
+                );
+            };
+            if !append_batch_item(&mut out, &mut response_count, &resp_body, max_resp_bytes) {
+                drop(out);
+                return self.refuse(
+                    started,
+                    &ServerError::Internal(format!(
+                        "batch response size exceeds {max_resp_bytes} byte limit"
+                    )),
+                );
             }
-            out.extend_from_slice(item);
+        }
+        if response_count == 0 {
+            return notification::no_content();
         }
         out.push(b']');
         json_response(200, out)
@@ -468,6 +508,34 @@ impl std::fmt::Debug for JsonRpcDispatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JsonRpcDispatcher").finish()
     }
+}
+
+/// Appends one serialized JSON-RPC item into the single batch output buffer
+/// if the resulting JSON array (including separator and closing `]`) fits
+/// within `max_bytes`; returns `false` without mutating `out` if it would
+/// exceed the cap.
+fn append_batch_item(
+    out: &mut Vec<u8>,
+    response_count: &mut usize,
+    item: &[u8],
+    max_bytes: usize,
+) -> bool {
+    let sep = usize::from(*response_count > 0);
+    // Reserve space for the separator, item bytes, and the closing `]`.
+    let projected = out
+        .len()
+        .saturating_add(sep)
+        .saturating_add(item.len())
+        .saturating_add(1);
+    if projected > max_bytes {
+        return false;
+    }
+    if *response_count > 0 {
+        out.push(b',');
+    }
+    out.extend_from_slice(item);
+    *response_count += 1;
+    true
 }
 
 // ── Dispatcher impl ──────────────────────────────────────────────────────────

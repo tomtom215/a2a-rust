@@ -214,6 +214,9 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
     two_replicas_settle_one_reservation(&url).await;
     an_older_table_is_upgraded(&url).await;
     a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries(&url).await;
+    transient_and_config_mismatch_decode_errors_release_lease_immediately(&url).await;
+    per_tenant_claim_fairness_prevents_noisy_tenant_starvation(&url).await;
+    renew_seqs_renews_only_specified_active_rows(&url).await;
     contract::quota::run_all(|q| {
         let url = url.clone();
         async move { emptied(&url).await.with_quota(q) }
@@ -284,4 +287,209 @@ async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveri
     assert_eq!(outbox.pending().await.unwrap(), 0);
     assert_eq!(outbox.dead_lettered().await.unwrap(), 1);
     assert_eq!(metrics.0.load(Ordering::Relaxed), 1);
+}
+
+async fn transient_and_config_mismatch_decode_errors_release_lease_immediately(url: &str) {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use a2a_protocol_types::error::{A2aError, A2aResult};
+
+    use crate::push::PushConfigCipher;
+
+    struct ToggleKms {
+        fail_open: AtomicBool,
+    }
+    impl PushConfigCipher for ToggleKms {
+        fn seal<'a>(
+            &'a self,
+            plain: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async move { Ok(plain) })
+        }
+        fn open<'a>(
+            &'a self,
+            sealed: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            let fail = self.fail_open.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if fail {
+                    Err(A2aError::unavailable("kms temporarily unavailable"))
+                } else {
+                    Ok(sealed)
+                }
+            })
+        }
+    }
+
+    let kms = Arc::new(ToggleKms {
+        fail_open: AtomicBool::new(true),
+    });
+    let outbox = emptied(url)
+        .await
+        .with_cipher(Arc::clone(&kms) as Arc<dyn PushConfigCipher>);
+    let d1 = delivery("t1", "wh-kms", TaskState::Working);
+    let id1 = d1.delivery_id.clone();
+    outbox.record(vec![d1], 10).await.unwrap();
+
+    assert!(
+        outbox
+            .claim("w1", 10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    kms.fail_open.store(false, Ordering::SeqCst);
+    let reclaimed = outbox
+        .claim("w2", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(
+        reclaimed.len(),
+        1,
+        "PG18: Transient decode error must immediately release lease"
+    );
+    assert_eq!(reclaimed[0].delivery.delivery_id, id1);
+    outbox.complete(reclaimed[0].seq).await.unwrap();
+
+    let d2 = delivery("t1", "wh-mismatch", TaskState::Completed);
+    let id2 = d2.delivery_id.clone();
+    outbox.record(vec![d2], 10).await.unwrap();
+    let misconfigured = PostgresPushOutbox::from_pool(outbox.pool.clone())
+        .await
+        .unwrap();
+    assert!(
+        misconfigured
+            .claim("bad-replica", 10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let healthy = outbox
+        .claim("good-replica", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(
+        healthy.len(),
+        1,
+        "PG18: ConfigMismatch decode error must immediately release lease"
+    );
+    assert_eq!(healthy[0].delivery.delivery_id, id2);
+}
+
+async fn per_tenant_claim_fairness_prevents_noisy_tenant_starvation(url: &str) {
+    let outbox = emptied(url).await;
+    let mut rows = Vec::new();
+    for i in 0..40 {
+        rows.push(delivery(
+            "noisy-tenant",
+            &format!("c{i}"),
+            TaskState::Working,
+        ));
+    }
+    for i in 0..5 {
+        rows.push(delivery(
+            "quiet-tenant",
+            &format!("q{i}"),
+            TaskState::Working,
+        ));
+    }
+    outbox.record(rows, 10).await.unwrap();
+
+    let claimed = outbox
+        .claim("worker-1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 10);
+    let quiet_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "quiet-tenant")
+        .count();
+    let noisy_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "noisy-tenant")
+        .count();
+    assert_eq!(
+        quiet_count, 5,
+        "PG18: quiet tenant must not be starved by noisy tenant backlog (got quiet={quiet_count}, noisy={noisy_count})"
+    );
+    assert_eq!(noisy_count, 5);
+
+    // Continuous 1-slot refill fairness: when noisy-tenant already holds active
+    // leases and earlier-seq rows wait, a newly arriving quiet-tenant with 0
+    // active leases must win single-slot refills.
+    let outbox = emptied(url).await;
+    let noisy: Vec<_> = (0..20)
+        .map(|i| delivery("noisy-tenant", &format!("n{i}"), TaskState::Working))
+        .collect();
+    outbox.record(noisy, 10).await.unwrap();
+    assert_eq!(
+        outbox
+            .claim("worker-1", 10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .len(),
+        10
+    );
+    let quiet: Vec<_> = (0..3)
+        .map(|i| delivery("quiet-tenant", &format!("q{i}"), TaskState::Working))
+        .collect();
+    outbox.record(quiet, 10).await.unwrap();
+    for step in 0..3 {
+        let refill = outbox
+            .claim("worker-1", 1, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(refill.len(), 1);
+        assert_eq!(
+            refill[0].delivery.tenant, "quiet-tenant",
+            "PG18 refill {step} must prefer tenant with fewer active leases"
+        );
+    }
+}
+
+async fn renew_seqs_renews_only_specified_active_rows(url: &str) {
+    let outbox = emptied(url).await;
+    outbox
+        .record(
+            vec![
+                delivery("t", "a", TaskState::Working),
+                delivery("t", "b", TaskState::Working),
+            ],
+            10,
+        )
+        .await
+        .unwrap();
+    let claimed = outbox
+        .claim("w1", 10, Duration::from_millis(200))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 2);
+    let (active_seq, dropped_seq) = (claimed[0].seq, claimed[1].seq);
+
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[active_seq, active_seq], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        1
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reclaimed = outbox
+        .claim("w2", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(reclaimed.len(), 1, "PG18: only dropped_seq should expire");
+    assert_eq!(reclaimed[0].seq, dropped_seq);
 }

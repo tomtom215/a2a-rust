@@ -154,9 +154,33 @@ impl PostgresPushOutbox {
         held
     }
 
+    /// Releases a newly claimed row's lease immediately when decoding failed
+    /// with a transient error or configuration mismatch.
+    async fn release_claim(&self, seq: i64, owner: &str, _task_id: &str) {
+        let res = pg_retry::retry(self.metrics.as_ref(), || {
+            sqlx::query(
+                "UPDATE a2a_push_outbox
+                 SET owner = NULL, lease_until = NULL
+                 WHERE seq = $1 AND owner = $2",
+            )
+            .bind(seq)
+            .bind(owner)
+            .execute(&self.pool)
+        })
+        .await;
+        if let Err(_err) = res {
+            trace_warn!(
+                seq,
+                task_id = %_task_id,
+                error = %_err,
+                "push outbox: failed to release lease on unreadable row"
+            );
+        }
+    }
+
     /// One claimed row, read; `None`, said so, for a row whose event does
     /// not open.
-    async fn read(&self, row: &sqlx::postgres::PgRow) -> Option<ClaimedDelivery> {
+    async fn read(&self, row: &sqlx::postgres::PgRow, owner: &str) -> Option<ClaimedDelivery> {
         let (tenant, caller, task_id, delivery_id): (String, Option<String>, String, String) = (
             row.get("tenant"),
             row.get("caller"),
@@ -171,12 +195,16 @@ impl PostgresPushOutbox {
                 self.quarantine(seq, &task_id, &err.to_string()).await;
                 return None;
             }
-            Err(_err) => {
+            Err(
+                super::body::DecodeError::ConfigMismatch(_err)
+                | super::body::DecodeError::Transient(_err),
+            ) => {
                 trace_warn!(
                     task_id = %task_id,
                     error = %_err,
-                    "push outbox: a row's event could not be read; it is skipped"
+                    "push outbox: a row's event could not be read; releasing lease"
                 );
+                self.release_claim(seq, owner, &task_id).await;
                 return None;
             }
         };
@@ -356,6 +384,34 @@ impl PushOutbox for PostgresPushOutbox {
         })
     }
 
+    fn renew_seqs<'a>(
+        &'a self,
+        owner: &'a str,
+        seqs: &'a [i64],
+        lease: Duration,
+    ) -> OutboxFuture<'a, usize> {
+        Box::pin(async move {
+            if seqs.is_empty() {
+                return Ok(0);
+            }
+            let renewed = pg_retry::retry(self.metrics.as_ref(), || {
+                sqlx::query(
+                    "UPDATE a2a_push_outbox
+                     SET lease_until = now() + make_interval(secs => $2)
+                     WHERE owner = $1 AND seq = ANY($3) AND lease_until > now()",
+                )
+                .bind(owner)
+                .bind(seconds(lease))
+                .bind(seqs)
+                .execute(&self.pool)
+            })
+            .await
+            .map_err(|e| to_a2a_error(&e))?
+            .rows_affected();
+            Ok(usize::try_from(renewed).unwrap_or(usize::MAX))
+        })
+    }
+
     fn claim<'a>(
         &'a self,
         owner: &'a str,
@@ -363,12 +419,24 @@ impl PushOutbox for PostgresPushOutbox {
         lease: Duration,
     ) -> OutboxFuture<'a, Vec<ClaimedDelivery>> {
         Box::pin(async move {
+            if max == 0 {
+                return Ok(Vec::new());
+            }
             let rows = pg_retry::checked(
                 sqlx::query(
-                    "UPDATE a2a_push_outbox
-                     SET owner = $1, lease_until = now() + make_interval(secs => $2)
-                     WHERE seq IN (
-                        SELECT seq FROM a2a_push_outbox o
+                    "WITH active AS (
+                        SELECT tenant, COUNT(*) AS cnt
+                        FROM a2a_push_outbox
+                        WHERE dead_lettered_at IS NULL
+                          AND lease_until > now()
+                        GROUP BY tenant
+                     ),
+                     eligible AS MATERIALIZED (
+                        SELECT o.seq,
+                               COALESCE(a.cnt, 0)
+                                 + ROW_NUMBER() OVER (PARTITION BY o.tenant ORDER BY o.seq) AS rn
+                        FROM a2a_push_outbox o
+                        LEFT JOIN active a ON a.tenant = o.tenant
                         WHERE o.due_at <= now() AND o.armed
                           AND o.dead_lettered_at IS NULL
                           AND (o.lease_until IS NULL OR o.lease_until <= now())
@@ -379,10 +447,24 @@ impl PushOutbox for PostgresPushOutbox {
                               AND e.task_id = o.task_id AND e.config_id = o.config_id
                               AND e.dead_lettered_at IS NULL
                               AND e.seq < o.seq)
-                        ORDER BY o.seq LIMIT $3
-                        FOR UPDATE SKIP LOCKED)
-                     RETURNING seq, delivery_id, tenant, caller, task_id, config_id, event,
-                               ends_turn, attempts,
+                     ),
+                     picked AS (
+                        SELECT t.seq
+                        FROM a2a_push_outbox t
+                        JOIN eligible e ON e.seq = t.seq
+                        WHERE t.due_at <= now() AND t.armed
+                          AND t.dead_lettered_at IS NULL
+                          AND (t.lease_until IS NULL OR t.lease_until <= now())
+                        ORDER BY e.rn, t.seq
+                        LIMIT $3
+                        FOR UPDATE OF t SKIP LOCKED
+                     )
+                     UPDATE a2a_push_outbox
+                     SET owner = $1, lease_until = now() + make_interval(secs => $2)
+                     FROM picked
+                     WHERE a2a_push_outbox.seq = picked.seq
+                     RETURNING a2a_push_outbox.seq, delivery_id, tenant, caller, task_id,
+                               config_id, event, ends_turn, attempts,
                                EXTRACT(EPOCH FROM now() - recorded_at)::float8 AS age_secs",
                 )
                 .bind(owner)
@@ -394,7 +476,7 @@ impl PushOutbox for PostgresPushOutbox {
             .map_err(|e| to_a2a_error(&e))?;
             let mut claimed = Vec::with_capacity(rows.len());
             for row in &rows {
-                if let Some(read) = self.read(row).await {
+                if let Some(read) = self.read(row, owner).await {
                     claimed.push(read);
                 }
             }
