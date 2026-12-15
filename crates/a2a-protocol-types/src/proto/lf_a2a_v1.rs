@@ -109,7 +109,7 @@ pub mod part {
         Text(::prost::alloc::string::String),
         /// The `raw` byte content of a file. In JSON serialization, this is encoded as a base64 string.
         #[prost(bytes, tag = "2")]
-        Raw(::prost::alloc::vec::Vec<u8>),
+        Raw(::prost::bytes::Bytes),
         /// A `url` pointing to the file's content.
         #[prost(string, tag = "3")]
         Url(::prost::alloc::string::String),

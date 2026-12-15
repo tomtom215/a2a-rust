@@ -131,20 +131,23 @@ impl Guard {
         });
     }
 
-    /// The name of the first header or parameter in `req` that carries a
-    /// credential.
-    fn credential_in<'r>(&self, req: &'r ClientRequest) -> Option<&'r str> {
+    /// The name of the first header or parameter that carries a credential.
+    fn credential_in_parts<'r>(
+        &self,
+        extra_headers: &'r std::collections::HashMap<String, String>,
+        query_params: &'r [(String, String)],
+    ) -> Option<&'r str> {
         let is_credential = |name: &str| {
             CREDENTIAL_HEADERS
                 .iter()
                 .any(|c| name.eq_ignore_ascii_case(c))
                 || self.headers.iter().any(|h| name.eq_ignore_ascii_case(h))
         };
-        req.extra_headers
+        extra_headers
             .keys()
             .find(|name| is_credential(name))
             .or_else(|| {
-                req.query_params
+                query_params
                     .iter()
                     .map(|(name, _)| name)
                     .find(|name| self.params.contains(name))
@@ -159,10 +162,25 @@ impl Guard {
     /// [`ClientError::InsecureTransport`] when `req` carries a credential to
     /// a plaintext remote endpoint and the client refuses that.
     pub fn check(&self, req: &ClientRequest) -> ClientResult<()> {
+        self.check_parts(&req.extra_headers, &req.query_params)
+    }
+
+    /// Checks `extra_headers` and `query_params` after header-only `before`
+    /// hooks have run.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::InsecureTransport`] when the request carries a credential
+    /// to a plaintext remote endpoint and the client refuses that.
+    pub fn check_parts(
+        &self,
+        extra_headers: &std::collections::HashMap<String, String>,
+        query_params: &[(String, String)],
+    ) -> ClientResult<()> {
         let Some(peer) = &self.peer else {
             return Ok(());
         };
-        let Some(name) = self.credential_in(req) else {
+        let Some(name) = self.credential_in_parts(extra_headers, query_params) else {
             return Ok(());
         };
         if self.refuse {

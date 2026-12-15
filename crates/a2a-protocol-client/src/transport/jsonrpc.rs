@@ -58,6 +58,7 @@ struct Inner {
     stream_connect_timeout: Duration,
     max_response_size: usize,
     load_origin: Option<Arc<crate::origin::OriginState>>,
+    compression: super::compression::CompressionSlot,
 }
 
 impl JsonRpcTransport {
@@ -132,6 +133,7 @@ impl JsonRpcTransport {
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 load_origin: None,
+                compression: super::compression::default_compression(),
             }),
         })
     }
@@ -154,6 +156,7 @@ impl JsonRpcTransport {
                 max_response_size: super::DEFAULT_MAX_RESPONSE_SIZE,
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 load_origin: None,
+                compression: super::compression::default_compression(),
             }),
         })
     }
@@ -175,6 +178,16 @@ impl JsonRpcTransport {
     #[must_use]
     pub fn with_max_response_size(mut self, max_bytes: usize) -> Self {
         Arc::make_mut(&mut self.inner).max_response_size = max_bytes;
+        self
+    }
+
+    /// Enables opt-in HTTP wire compression (`gzip`, `zstd`, `br`) for
+    /// outgoing requests and non-SSE responses with bounded streaming
+    /// decompression capped at `max_response_size`.
+    #[cfg(feature = "compression")]
+    #[must_use]
+    pub fn with_compression(mut self, compression: super::HttpClientCompressionConfig) -> Self {
+        Arc::make_mut(&mut self.inner).compression = Some(compression);
         self
     }
 
@@ -229,6 +242,8 @@ impl JsonRpcTransport {
             params,
         };
         let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
+        let (body_bytes, content_encoding) =
+            super::compression::maybe_compress_request(body_bytes, &self.inner.compression)?;
         let id = serde_json::Value::String(id_str);
         #[cfg(feature = "tracing")]
         crate::call_span::note_request_id(&id);
@@ -248,6 +263,14 @@ impl JsonRpcTransport {
                 a2a_protocol_types::A2A_VERSION,
             )
             .header(header::ACCEPT, accept);
+        if let Some(ce) = content_encoding {
+            builder = builder.header(header::CONTENT_ENCODING, ce);
+        }
+        if let Some(ae) =
+            super::compression::accept_encoding_header(&self.inner.compression, accept_sse)
+        {
+            builder = builder.header(header::ACCEPT_ENCODING, ae);
+        }
 
         for (k, v) in extra_headers {
             builder = builder.header(k.as_str(), v.as_str());
@@ -257,6 +280,179 @@ impl JsonRpcTransport {
             .body(Full::new(Bytes::from(body_bytes)))
             .map_err(|e| ClientError::Transport(e.to_string()))?;
         Ok((id, req))
+    }
+
+    /// Builds a JSON-RPC HTTP request directly from a [`super::TypedRequest`]
+    /// without intermediate [`serde_json::Value`] serialization.
+    fn build_typed_request(
+        &self,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        accept_sse: bool,
+        query: &[(String, String)],
+    ) -> ClientResult<(serde_json::Value, hyper::Request<Full<Bytes>>)> {
+        let id_str = Uuid::new_v4().to_string();
+        let body_bytes = request.encode_json_rpc_body(&id_str)?;
+        let (body_bytes, content_encoding) =
+            super::compression::maybe_compress_request(body_bytes, &self.inner.compression)?;
+        let id = serde_json::Value::String(id_str);
+        #[cfg(feature = "tracing")]
+        crate::call_span::note_request_id(&id);
+
+        let accept = if accept_sse {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+
+        let mut builder = hyper::Request::builder()
+            .method(hyper::Method::POST)
+            .uri(super::with_query(&self.inner.endpoint, query))
+            .header(header::CONTENT_TYPE, a2a_protocol_types::JSON_CONTENT_TYPE)
+            .header(
+                a2a_protocol_types::A2A_VERSION_HEADER,
+                a2a_protocol_types::A2A_VERSION,
+            )
+            .header(header::ACCEPT, accept);
+        if let Some(ce) = content_encoding {
+            builder = builder.header(header::CONTENT_ENCODING, ce);
+        }
+        if let Some(ae) =
+            super::compression::accept_encoding_header(&self.inner.compression, accept_sse)
+        {
+            builder = builder.header(header::ACCEPT_ENCODING, ae);
+        }
+
+        for (k, v) in extra_headers {
+            builder = builder.header(k.as_str(), v.as_str());
+        }
+
+        let req = builder
+            .body(Full::new(Bytes::from(body_bytes)))
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Ok((id, req))
+    }
+
+    async fn execute_typed_request_with_query(
+        &self,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<super::TypedResponse> {
+        use super::{TypedRequest, TypedResponse};
+
+        let method = request.method_name();
+        trace_debug!(method, endpoint = %self.inner.endpoint, "sending typed JSON-RPC request");
+
+        let waits = request.waits_for_turn();
+        let budget = if waits {
+            self.inner.send_timeout
+        } else {
+            self.inner.request_timeout
+        };
+        let (request_id, req) = self.build_typed_request(request, extra_headers, false, query)?;
+
+        let deadline = crate::deadline::tokio_from_now(budget);
+        let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
+            .await
+            .map_err(|_| {
+                trace_error!(method, "request timed out");
+                super::timed_out(waits, budget)
+            })?
+            .map_err(|e| {
+                trace_error!(method, error = %e, "HTTP client error");
+                ClientError::HttpClient(crate::error::chain(&e))
+            })?;
+
+        let status = resp.status();
+        trace_debug!(method, %status, "received response");
+        self.record_load(resp.headers());
+
+        let retry_after = crate::error::parse_retry_after(resp.headers());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let body_bytes = match super::collect_and_decompress_response_limited(
+            resp,
+            self.inner.max_response_size,
+            remaining,
+            &self.inner.compression,
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                trace_error!(method, error = %e, "response body read failed");
+                return Err(e);
+            }
+        };
+
+        if !status.is_success() {
+            let body_str = String::from_utf8_lossy(&body_bytes);
+            trace_warn!(method, %status, "unexpected HTTP status");
+            return Err(ClientError::UnexpectedStatus {
+                status: status.as_u16(),
+                body: super::truncate_body(&body_str),
+                retry_after,
+            });
+        }
+
+        match request {
+            TypedRequest::SendMessage(_) => {
+                decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)
+                    .map(|r| TypedResponse::SendMessage(Box::new(r)))
+            }
+            TypedRequest::GetTask(_) | TypedRequest::CancelTask(_) => {
+                decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)
+                    .map(|t| TypedResponse::Task(Box::new(t)))
+            }
+            TypedRequest::ListTasks(_) => {
+                decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)
+                    .map(|l| TypedResponse::TaskList(Box::new(l)))
+            }
+            TypedRequest::CreateTaskPushNotificationConfig(_)
+            | TypedRequest::GetTaskPushNotificationConfig(_) => {
+                decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)
+                    .map(|c| TypedResponse::PushConfig(Box::new(c)))
+            }
+            TypedRequest::ListTaskPushNotificationConfigs(_) => {
+                decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)
+                    .map(|l| TypedResponse::PushConfigList(Box::new(l)))
+            }
+            TypedRequest::DeleteTaskPushNotificationConfig(_) => {
+                if let Some(res) =
+                    super::empty_result::jsonrpc_empty_success(method, &body_bytes, &request_id)
+                {
+                    return res.map(|_| TypedResponse::Empty);
+                }
+                let _: serde::de::IgnoredAny =
+                    decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)?;
+                Ok(TypedResponse::Empty)
+            }
+            TypedRequest::GetExtendedAgentCard(_) => {
+                let mut value: serde_json::Value =
+                    decode_jsonrpc_typed_envelope(method, &body_bytes, &request_id)?;
+                crate::legacy_card::read_as_current(&mut value);
+                serde_json::from_value(value)
+                    .map(|c| TypedResponse::ExtendedAgentCard(Box::new(c)))
+                    .map_err(ClientError::Serialization)
+            }
+            TypedRequest::SendStreamingMessage(_) | TypedRequest::SubscribeToTask(_) => Err(
+                ClientError::Transport(format!("{method} is a streaming method")),
+            ),
+        }
+    }
+
+    async fn execute_typed_streaming_request_with_query(
+        &self,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let method = request.method_name();
+        trace_debug!(method, endpoint = %self.inner.endpoint, "opening typed SSE stream");
+
+        let (request_id, req) = self.build_typed_request(request, extra_headers, true, query)?;
+        self.send_streaming_http_request(method, request_id, req)
+            .await
     }
 
     #[allow(clippy::too_many_lines)]
@@ -314,16 +510,20 @@ impl JsonRpcTransport {
         let retry_after = crate::error::parse_retry_after(resp.headers());
 
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let body_bytes =
-            match super::collect_response_limited(resp, self.inner.max_response_size, remaining)
-                .await
-            {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    trace_error!(method, error = %e, "response body read failed");
-                    return Err(e);
-                }
-            };
+        let body_bytes = match super::collect_and_decompress_response_limited(
+            resp,
+            self.inner.max_response_size,
+            remaining,
+            &self.inner.compression,
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                trace_error!(method, error = %e, "response body read failed");
+                return Err(e);
+            }
+        };
 
         if !status.is_success() {
             let body_str = String::from_utf8_lossy(&body_bytes);
@@ -417,7 +617,16 @@ impl JsonRpcTransport {
         trace_debug!(method, endpoint = %self.inner.endpoint, "opening SSE stream");
 
         let (request_id, req) = self.build_request(method, params, extra_headers, true, query)?;
+        self.send_streaming_http_request(method, request_id, req)
+            .await
+    }
 
+    async fn send_streaming_http_request(
+        &self,
+        _method: &str,
+        request_id: serde_json::Value,
+        req: hyper::Request<Full<Bytes>>,
+    ) -> ClientResult<EventStream> {
         // `stream_connect_timeout` bounds establishing the stream: headers,
         // and — when the answer is not a stream — the error body too, from
         // one deadline. A fresh timeout on the body read would let a server
@@ -427,11 +636,11 @@ impl JsonRpcTransport {
         let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
             .await
             .map_err(|_| {
-                trace_error!(method, "stream connect timed out");
+                trace_error!(method = _method, "stream connect timed out");
                 ClientError::Timeout("stream connect timed out".into())
             })?
             .map_err(|e| {
-                trace_error!(method, error = %e, "HTTP client error");
+                trace_error!(method = _method, error = %e, "HTTP client error");
                 ClientError::HttpClient(crate::error::chain(&e))
             })?;
 
@@ -442,10 +651,11 @@ impl JsonRpcTransport {
             // unary path — a rate-limited stream start must honor the
             // server-directed backoff, not the client's own jitter.
             let retry_after = crate::error::parse_retry_after(resp.headers());
-            let body_bytes = super::collect_response_limited(
+            let body_bytes = super::collect_and_decompress_response_limited(
                 resp,
                 self.inner.max_response_size,
                 deadline.saturating_duration_since(tokio::time::Instant::now()),
+                &self.inner.compression,
             )
             .await?;
             let body_str = String::from_utf8_lossy(&body_bytes);
@@ -467,14 +677,16 @@ impl JsonRpcTransport {
             .unwrap_or("")
             .to_ascii_lowercase();
         if !content_type.starts_with("text/event-stream") {
-            let body_bytes = super::collect_response_limited(
+            let body_bytes = super::collect_and_decompress_response_limited(
                 resp,
                 self.inner.max_response_size,
                 deadline.saturating_duration_since(tokio::time::Instant::now()),
+                &self.inner.compression,
             )
             .await?;
             return Err(non_sse_stream_response_error(&content_type, &body_bytes));
         }
+        super::compression::reject_compressed_sse(resp.headers())?;
 
         let actual_status = status.as_u16();
         let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(64);
@@ -603,6 +815,28 @@ impl Transport for JsonRpcTransport {
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
     }
+
+    fn supports_typed(&self) -> bool {
+        true
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<super::TypedResponse>> + Send + 'a>> {
+        Box::pin(self.execute_typed_request_with_query(request, extra_headers, query))
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(self.execute_typed_streaming_request_with_query(request, extra_headers, query))
+    }
 }
 
 // ── Body reader task ──────────────────────────────────────────────────────────
@@ -646,6 +880,60 @@ async fn body_reader_task(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Single-pass typed JSON-RPC 2.0 response envelope decoder.
+fn decode_jsonrpc_typed_envelope<T: serde::de::DeserializeOwned>(
+    _method: &str,
+    body_bytes: &[u8],
+    request_id: &serde_json::Value,
+) -> ClientResult<T> {
+    let envelope: JsonRpcResponse<T> = serde_json::from_slice(body_bytes).map_err(|e| {
+        let preview = String::from_utf8_lossy(&body_bytes[..body_bytes.len().min(200)]);
+        if preview.contains("jsonrpc") {
+            ClientError::Serialization(e)
+        } else {
+            ClientError::ProtocolBindingMismatch(format!(
+                "response is not JSON-RPC ({e}); the server may use REST transport",
+            ))
+        }
+    })?;
+
+    match envelope {
+        JsonRpcResponse::Success(ok) => {
+            if !response_id_matches(ok.id.as_ref(), request_id) {
+                trace_warn!(
+                    method = _method,
+                    "JSON-RPC response id mismatch (expected {request_id}, got {:?})",
+                    ok.id
+                );
+                return Err(ClientError::Transport(
+                    "JSON-RPC response id does not match request id".into(),
+                ));
+            }
+            trace_debug!(method = _method, "request succeeded");
+            Ok(ok.result)
+        }
+        JsonRpcResponse::Error(err) => {
+            if !error_response_id_valid(err.id.as_ref(), request_id) {
+                trace_warn!(
+                    method = _method,
+                    "JSON-RPC error response id mismatch (expected {request_id}, got {:?})",
+                    err.id
+                );
+                return Err(ClientError::Transport(
+                    "JSON-RPC error response id does not match request id".into(),
+                ));
+            }
+            trace_warn!(
+                method = _method,
+                code = err.error.code,
+                "JSON-RPC error response"
+            );
+            let a2a = super::map_jsonrpc_error(err.error.code, err.error.message, err.error.data);
+            Err(ClientError::Protocol(a2a))
+        }
+    }
+}
 
 /// Returns `true` when the JSON-RPC response `id` matches the request `id`.
 ///

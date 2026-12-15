@@ -17,7 +17,7 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, Part, PartContent};
 use a2a_protocol_types::task::TaskStatus;
 
-use crate::portable::{inexact_number, standard_base64};
+use crate::portable::inexact_number;
 
 /// Refuses `event` when a REQUIRED field is unset: a message's `message_id`,
 /// `role` or `parts`, an artifact's `artifact_id` or `parts` (an appended
@@ -69,11 +69,11 @@ fn check_provenance<C: a2a_protocol_extensions::provenance::Content>(content: &C
 }
 
 /// Refuses `event` when it holds what the gRPC binding cannot carry (spec §4:
-/// every binding MUST represent the same thing): a part's `raw` that is not
-/// base64, an integer beyond ±2^53, or a `metadata` that is not a JSON
-/// object. A `raw` that is base64 is kept in the standard padded form a gRPC
-/// read gives. A client's message is held to the same rules when it arrives
-/// (audit register R64: an executor's events were not).
+/// every binding MUST represent the same thing): an integer beyond ±2^53, or
+/// a `metadata` that is not a JSON object. (`PartContent::Raw(Bytes)` enforces
+/// valid binary bytes and canonical padded base64 JSON serialization at the
+/// type boundary.) A client's message is held to the same rules when it
+/// arrives (audit register R64: an executor's events were not).
 ///
 /// # Errors
 ///
@@ -156,14 +156,8 @@ fn portable_parts(parts: &mut [Part], at: &str) -> A2aResult<()> {
         portable_metadata(part.metadata.as_ref(), &format!("{field}.metadata"))?;
         unset_if_empty(&mut part.filename);
         unset_if_empty(&mut part.media_type);
-        match &mut part.content {
-            PartContent::Raw(raw) => {
-                *raw = standard_base64(raw).map_err(|e| {
-                    A2aError::invalid_params(format!("{field}.raw is not base64: {e}"))
-                })?;
-            }
-            PartContent::Data(data) => exact(data, &format!("{field}.data"))?,
-            _ => {}
+        if let PartContent::Data(data) = &part.content {
+            exact(data, &format!("{field}.data"))?;
         }
     }
     Ok(())

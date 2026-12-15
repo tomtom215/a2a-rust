@@ -900,5 +900,6 @@ In JSON, the member name determines the variant:
 - `"data"` → structured JSON data"""
 
 [messages.Part.oneofs.content.variants.raw]
-type = "String"
-why = "proto bytes are base64 text in ProtoJSON, and kept as that text"
+type = "bytes::Bytes"
+serde = ["with = \"crate::message::raw_base64\""]
+why = "proto bytes stay raw bytes in memory and are base64-encoded only at the JSON boundary"

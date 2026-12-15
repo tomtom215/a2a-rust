@@ -182,9 +182,13 @@ pub use token_provider::{
     BearerAuthInterceptor, OAuth2ClientCredentials, StaticTokenProvider, TokenProvider,
 };
 pub use trace_propagation::{CurrentTrace, TracePropagationInterceptor};
+#[cfg(feature = "compression")]
+pub use transport::{ContentEncoding, HttpClientCompressionConfig};
 #[cfg(feature = "grpc")]
-pub use transport::GrpcTransport;
-pub use transport::{JsonRpcTransport, RestTransport, SubscribeMethod, Transport};
+pub use transport::{GrpcCompression, GrpcTransport};
+pub use transport::{
+    JsonRpcTransport, RestTransport, SubscribeMethod, Transport, TypedRequest, TypedResponse,
+};
 #[cfg(feature = "websocket")]
 pub use transport::{WebSocketTransport, WebSocketTransportConfig};
 #[cfg(feature = "webhook")]

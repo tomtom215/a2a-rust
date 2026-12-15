@@ -61,6 +61,9 @@ tls-rustls = ["a2a-protocol-client/tls-rustls", "a2a-protocol-server/tls-rustls"
 webhook = ["a2a-protocol-client/webhook"]
 ## Enable gRPC transport via tonic.
 grpc = ["a2a-protocol-client/grpc", "a2a-protocol-server/grpc"]
+## Enable opt-in HTTP wire compression (`gzip`, `zstd`, `br`) with bounded
+## streaming decompression on HTTP clients and dispatchers.
+compression = ["a2a-protocol-client/compression", "a2a-protocol-server/compression"]
 ## gRPC over TLS on both sides: the client dials `https://` (see the client
 ## crate's entry) and the server's own gRPC listener can serve TLS through
 ## `GrpcDispatcher::with_tls` (see the server crate's entry).
@@ -123,6 +126,7 @@ a2a-protocol-client     = { version = "0.17.0", path = "../a2a-protocol-client",
 a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
 
 [dev-dependencies]
+a2a-protocol-net = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 tokio       = { workspace = true, features = ["rt-multi-thread", "macros"] }
 serde_json  = { workspace = true }
 tonic-prost = { workspace = true }

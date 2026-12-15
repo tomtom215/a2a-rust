@@ -55,6 +55,36 @@ use crate::transport::Transport;
 #[cfg(feature = "grpc-tls")]
 pub use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 
+/// Wire compression algorithm for gRPC messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GrpcCompression {
+    /// `gzip` compression (RFC 1952).
+    Gzip,
+    /// `zstd` compression (RFC 8878).
+    Zstd,
+}
+
+impl GrpcCompression {
+    #[must_use]
+    pub(crate) const fn to_tonic(self) -> tonic::codec::CompressionEncoding {
+        match self {
+            Self::Gzip => tonic::codec::CompressionEncoding::Gzip,
+            Self::Zstd => tonic::codec::CompressionEncoding::Zstd,
+        }
+    }
+}
+
+fn dedup_compression(encodings: impl IntoIterator<Item = GrpcCompression>) -> Vec<GrpcCompression> {
+    let mut out = Vec::new();
+    for enc in encodings {
+        if !out.contains(&enc) {
+            out.push(enc);
+        }
+    }
+    out
+}
+
 // Committed tonic client glue for `lf.a2a.v1.A2AService`.
 // Message types live in `a2a_protocol_types::proto` via `extern_path`.
 mod lf_a2a_v1;
@@ -173,6 +203,13 @@ pub struct GrpcTransportConfig {
     /// pin a private CA or a client certificate.
     #[cfg(feature = "grpc-tls")]
     pub tls_config: Option<tonic::transport::ClientTlsConfig>,
+    /// Optional wire compression algorithm applied to outbound gRPC requests.
+    /// Default: `None` (uncompressed).
+    pub send_compression: Option<GrpcCompression>,
+    /// Inbound gRPC response compression encodings advertised via
+    /// `grpc-accept-encoding`. Decompressed frames remain bounded by
+    /// [`max_message_size`](Self::max_message_size). Default: empty (off).
+    pub accept_compression: Vec<GrpcCompression>,
 }
 
 impl Default for GrpcTransportConfig {
@@ -188,6 +225,8 @@ impl Default for GrpcTransportConfig {
             bare_address_scheme: GrpcBareAddressScheme::default(),
             #[cfg(feature = "grpc-tls")]
             tls_config: None,
+            send_compression: None,
+            accept_compression: Vec::new(),
         }
     }
 }
@@ -250,6 +289,25 @@ impl GrpcTransportConfig {
     #[must_use]
     pub fn with_tls_config(mut self, tls: tonic::transport::ClientTlsConfig) -> Self {
         self.tls_config = Some(tls);
+        self
+    }
+
+    /// Compresses outbound gRPC request frames using `encoding`.
+    #[must_use]
+    pub const fn with_send_compression(mut self, encoding: GrpcCompression) -> Self {
+        self.send_compression = Some(encoding);
+        self
+    }
+
+    /// Advertises `encodings` in `grpc-accept-encoding` for compressed gRPC
+    /// responses (deduplicated preserving order). Decompressed responses remain
+    /// strictly bounded by [`max_message_size`](Self::max_message_size).
+    #[must_use]
+    pub fn with_accept_compression(
+        mut self,
+        encodings: impl IntoIterator<Item = GrpcCompression>,
+    ) -> Self {
+        self.accept_compression = dedup_compression(encodings);
         self
     }
 }
@@ -380,6 +438,7 @@ impl GrpcTransport {
         let endpoint = tonic::transport::Channel::from_shared(endpoint_str.clone())
             .map_err(|e| ClientError::InvalidEndpoint(format!("invalid gRPC endpoint: {e}")))?
             .connect_timeout(config.connect_timeout)
+            .tcp_nodelay(true)
             // No `Endpoint::timeout`: tonic applies the shorter of it and a
             // request's own `grpc-timeout`, so a channel-wide request timeout
             // capped a blocking send at 30 s whatever deadline it sent (audit
@@ -522,9 +581,16 @@ impl GrpcTransport {
         // FIX(C1): Clone the tonic channel instead of locking a Mutex. Tonic
         // channels are internally multiplexed and cheaply cloneable, so this
         // enables full concurrent throughput without serialization.
-        A2aServiceClient::new(self.inner.channel.clone())
+        let mut client = A2aServiceClient::new(self.inner.channel.clone())
             .max_decoding_message_size(self.inner.config.max_message_size)
-            .max_encoding_message_size(self.inner.config.max_message_size)
+            .max_encoding_message_size(self.inner.config.max_message_size);
+        if let Some(enc) = self.inner.config.send_compression {
+            client = client.send_compressed(enc.to_tonic());
+        }
+        for &enc in &self.inner.config.accept_compression {
+            client = client.accept_compressed(enc.to_tonic());
+        }
+        client
     }
 
     fn request<T>(
@@ -753,6 +819,222 @@ impl GrpcTransport {
                 ))
             }
         }
+    }
+
+    async fn execute_typed_unary(
+        &self,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<super::TypedResponse> {
+        let _method = request.method_name();
+        trace_info!(
+            method = _method,
+            endpoint = %self.inner.endpoint,
+            "sending typed gRPC request"
+        );
+
+        let mut client = self.client();
+        let waits = request.waits_for_turn();
+        let budget = if waits {
+            self.inner.config.send_timeout
+        } else {
+            self.inner.config.timeout
+        };
+        tokio::time::timeout(
+            budget,
+            self.dispatch_typed_unary(&mut client, request, extra_headers),
+        )
+        .await
+        .map_err(|_| {
+            trace_error!(method = _method, "gRPC request timed out");
+            super::timed_out(waits, budget)
+        })?
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn dispatch_typed_unary(
+        &self,
+        client: &mut A2aServiceClient<Channel>,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<super::TypedResponse> {
+        use super::{TypedRequest, TypedResponse};
+
+        let method = request.method_name();
+        match request {
+            TypedRequest::SendMessage(p) => {
+                let waits = request.waits_for_turn();
+                let req =
+                    apb::SendMessageRequest::try_from(p.as_ref().clone()).map_err(convert_error)?;
+                let mut req = self.request(req, extra_headers, true)?;
+                if waits {
+                    req.set_timeout(
+                        self.inner
+                            .config
+                            .send_timeout
+                            .saturating_add(DEADLINE_GRACE),
+                    );
+                }
+                let resp = client
+                    .send_message(req)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::responses::SendMessageResponse = resp
+                    .into_inner()
+                    .try_into()
+                    .map_err(|e| invalid_response(method, &e))?;
+                Ok(TypedResponse::SendMessage(Box::new(domain)))
+            }
+            TypedRequest::GetTask(p) => {
+                let req = apb::GetTaskRequest::try_from(p.clone()).map_err(convert_error)?;
+                let resp = client
+                    .get_task(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::task::Task = resp
+                    .into_inner()
+                    .try_into()
+                    .map_err(|e| invalid_response(method, &e))?;
+                Ok(TypedResponse::Task(Box::new(domain)))
+            }
+            TypedRequest::ListTasks(p) => {
+                let req = apb::ListTasksRequest::try_from(p.clone()).map_err(convert_error)?;
+                let resp = client
+                    .list_tasks(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::responses::TaskListResponse = resp
+                    .into_inner()
+                    .try_into()
+                    .map_err(|e| invalid_response(method, &e))?;
+                Ok(TypedResponse::TaskList(Box::new(domain)))
+            }
+            TypedRequest::CancelTask(p) => {
+                let req = apb::CancelTaskRequest::try_from(p.clone()).map_err(convert_error)?;
+                let resp = client
+                    .cancel_task(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::task::Task = resp
+                    .into_inner()
+                    .try_into()
+                    .map_err(|e| invalid_response(method, &e))?;
+                Ok(TypedResponse::Task(Box::new(domain)))
+            }
+            TypedRequest::CreateTaskPushNotificationConfig(p) => {
+                let req = apb::TaskPushNotificationConfig::from(p.as_ref().clone());
+                let resp = client
+                    .create_task_push_notification_config(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
+                    resp.into_inner().into();
+                Ok(TypedResponse::PushConfig(Box::new(domain)))
+            }
+            TypedRequest::GetTaskPushNotificationConfig(p) => {
+                let req = apb::GetTaskPushNotificationConfigRequest::from(p.clone());
+                let resp = client
+                    .get_task_push_notification_config(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
+                    resp.into_inner().into();
+                Ok(TypedResponse::PushConfig(Box::new(domain)))
+            }
+            TypedRequest::ListTaskPushNotificationConfigs(p) => {
+                let req = apb::ListTaskPushNotificationConfigsRequest::try_from(p.clone())
+                    .map_err(convert_error)?;
+                let resp = client
+                    .list_task_push_notification_configs(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::responses::ListPushConfigsResponse =
+                    resp.into_inner().into();
+                Ok(TypedResponse::PushConfigList(Box::new(domain)))
+            }
+            TypedRequest::DeleteTaskPushNotificationConfig(p) => {
+                let req = apb::DeleteTaskPushNotificationConfigRequest::from(p.clone());
+                client
+                    .delete_task_push_notification_config(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                Ok(TypedResponse::Empty)
+            }
+            TypedRequest::GetExtendedAgentCard(p) => {
+                let req = apb::GetExtendedAgentCardRequest::from(p.clone());
+                let resp = client
+                    .get_extended_agent_card(self.request(req, extra_headers, true)?)
+                    .await
+                    .map_err(|s| Self::status_to_error(&s))?;
+                let domain: a2a_protocol_types::agent_card::AgentCard = resp
+                    .into_inner()
+                    .try_into()
+                    .map_err(|e| invalid_response(method, &e))?;
+                Ok(TypedResponse::ExtendedAgentCard(Box::new(domain)))
+            }
+            TypedRequest::SendStreamingMessage(_) | TypedRequest::SubscribeToTask(_) => Err(
+                ClientError::Transport(format!("{method} is a streaming method")),
+            ),
+        }
+    }
+
+    async fn execute_typed_streaming(
+        &self,
+        request: &super::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<EventStream> {
+        use super::TypedRequest;
+
+        let method = request.method_name();
+        trace_info!(
+            method,
+            endpoint = %self.inner.endpoint,
+            "opening typed gRPC stream"
+        );
+
+        let mut client = self.client();
+        let stream = tokio::time::timeout(self.stream_open_bound(), async {
+            match request {
+                TypedRequest::SendStreamingMessage(p) => {
+                    let req = apb::SendMessageRequest::try_from(p.as_ref().clone())
+                        .map_err(convert_error)?;
+                    client
+                        .send_streaming_message(self.request(req, extra_headers, false)?)
+                        .await
+                        .map(tonic::Response::into_inner)
+                        .map_err(|s| Self::status_to_error(&s))
+                }
+                TypedRequest::SubscribeToTask(p) => {
+                    let req = apb::SubscribeToTaskRequest::from(p.clone());
+                    client
+                        .subscribe_to_task(self.request(req, extra_headers, false)?)
+                        .await
+                        .map(tonic::Response::into_inner)
+                        .map_err(|s| Self::status_to_error(&s))
+                }
+                _ => Err(ClientError::Protocol(a2a_protocol_types::A2aError::new(
+                    a2a_protocol_types::ErrorCode::MethodNotFound,
+                    format!("unknown streaming gRPC method: {method}"),
+                ))),
+            }
+        })
+        .await
+        .map_err(|_| {
+            trace_error!(method, "gRPC stream connect timed out");
+            ClientError::Timeout("gRPC stream connect timed out".into())
+        })??;
+
+        let cap = self.inner.config.stream_channel_capacity.max(1);
+        let (tx, rx) = mpsc::channel(cap);
+
+        let task_handle = tokio::spawn(async move {
+            grpc_stream_reader_task(stream, tx).await;
+        });
+
+        Ok(
+            EventStream::from_typed(rx, Some(task_handle.abort_handle()), 200)
+                .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
+        )
     }
 
     async fn execute_unary(
@@ -1043,6 +1325,34 @@ impl Transport for GrpcTransport {
         extra_headers: &'a HashMap<String, String>,
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_streaming(method, params, extra_headers))
+    }
+
+    fn supports_typed(&self) -> bool {
+        true
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<super::TypedResponse>> + Send + 'a>> {
+        if !query.is_empty() {
+            return Box::pin(async { Err(super::query_unsupported()) });
+        }
+        Box::pin(self.execute_typed_unary(request, extra_headers))
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        if !query.is_empty() {
+            return Box::pin(async { Err(super::query_unsupported()) });
+        }
+        Box::pin(self.execute_typed_streaming(request, extra_headers))
     }
 }
 

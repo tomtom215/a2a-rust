@@ -7,8 +7,8 @@
 //! streaming events, and the send/stream response unions.
 
 use super::{
-    ConvertError, base64_to_bytes, bytes_to_base64, metadata_from_proto, metadata_to_proto,
-    none_if_empty, none_if_false, required, rfc3339_to_timestamp, timestamp_to_rfc3339,
+    ConvertError, metadata_from_proto, metadata_to_proto, none_if_empty, none_if_false, required,
+    rfc3339_to_timestamp, timestamp_to_rfc3339,
 };
 use crate::artifact::{Artifact, ArtifactId};
 use crate::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
@@ -115,7 +115,7 @@ impl TryFrom<pb::Part> for Part {
             )
         })? {
             pb::part::Content::Text(s) => PartContent::Text(s),
-            pb::part::Content::Raw(bytes) => PartContent::Raw(bytes_to_base64(&bytes)),
+            pb::part::Content::Raw(bytes) => PartContent::Raw(bytes),
             pb::part::Content::Url(s) => PartContent::Url(s),
             pb::part::Content::Data(v) => {
                 PartContent::Data(super::proto_value_to_json(v, "part.data")?)
@@ -136,7 +136,7 @@ impl TryFrom<Part> for pb::Part {
     fn try_from(value: Part) -> Result<Self, Self::Error> {
         let content = match value.content {
             PartContent::Text(s) => pb::part::Content::Text(s),
-            PartContent::Raw(b64) => pb::part::Content::Raw(base64_to_bytes(&b64, "part.raw")?),
+            PartContent::Raw(bytes) => pb::part::Content::Raw(bytes),
             PartContent::Url(s) => pb::part::Content::Url(s),
             PartContent::Data(v) => {
                 pb::part::Content::Data(super::json_to_proto_value(v, "part.data")?)
@@ -518,7 +518,7 @@ mod tests {
                 name: Some("out".into()),
                 description: None,
                 parts: vec![Part {
-                    content: PartContent::Raw(bytes_to_base64(b"\x00\x01\x02")),
+                    content: PartContent::Raw(bytes::Bytes::from_static(b"\x00\x01\x02")),
                     metadata: None,
                     filename: Some("out.bin".into()),
                     media_type: Some("application/octet-stream".into()),
@@ -587,34 +587,33 @@ mod tests {
     }
 
     #[test]
-    fn part_raw_converts_base64_to_real_bytes() {
+    fn part_raw_roundtrips_zero_copy_bytes() {
+        let payload = bytes::Bytes::from_static(&[0xde, 0xad]);
+        let ptr = payload.as_ptr();
         let part = Part {
-            content: PartContent::Raw(bytes_to_base64(&[0xde, 0xad])),
+            content: PartContent::Raw(payload),
             metadata: None,
             filename: Some("f.bin".into()),
             media_type: Some("application/octet-stream".into()),
         };
         let proto: pb::Part = part.clone().try_into().unwrap();
-        // On the protobuf wire the content must be REAL bytes, not base64
-        // text — that is the wire-compat contract with other SDKs.
-        assert_eq!(
-            proto.content,
-            Some(pb::part::Content::Raw(vec![0xde, 0xad]))
-        );
+        // On the protobuf wire the content must be REAL bytes transferred
+        // zero-copy without base64 round-tripping.
+        match &proto.content {
+            Some(pb::part::Content::Raw(raw)) => {
+                assert_eq!(raw.as_ref(), &[0xde, 0xad]);
+                assert_eq!(raw.as_ptr(), ptr, "domain -> proto must be zero-copy");
+            }
+            other => panic!("expected Raw bytes, got {other:?}"),
+        }
         let back: Part = proto.try_into().unwrap();
         assert_eq!(back, part);
-    }
-
-    #[test]
-    fn part_raw_rejects_invalid_base64() {
-        let part = Part {
-            content: PartContent::Raw("!!!not-base64!!!".into()),
-            metadata: None,
-            filename: None,
-            media_type: None,
-        };
-        let err = pb::Part::try_from(part).unwrap_err();
-        assert_eq!(err.field, "part.raw");
+        match &back.content {
+            PartContent::Raw(raw) => {
+                assert_eq!(raw.as_ptr(), ptr, "proto -> domain must be zero-copy");
+            }
+            other => panic!("expected Raw bytes, got {other:?}"),
+        }
     }
 
     #[test]

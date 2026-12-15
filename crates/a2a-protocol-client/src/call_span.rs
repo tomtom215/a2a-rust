@@ -66,37 +66,7 @@ impl CallSpan {
     /// Opens the span for `method` and reads what the request says about
     /// its message, task and context.
     pub(crate) fn open(method: &str, peer: &Peer, params: &serde_json::Value) -> Self {
-        let qualified = qualified(method);
-        // `docs/rpc/rpc-spans.md`: a span whose `rpc.method` is `_OTHER` is
-        // named `{rpc.system.name}`, and carries the method as sent.
-        let other = qualified == "_OTHER";
-        let span = tracing::info_span!(
-            target: "a2a_protocol_client::rpc",
-            "a2a.rpc.client",
-            otel.name = if other { peer.system.unwrap_or(qualified) } else { qualified },
-            otel.kind = "client",
-            otel.status_code = tracing::field::Empty,
-            rpc.system.name = peer.system,
-            rpc.method = qualified,
-            // On JSON-RPC the method as sent (`SendMessage`) always differs
-            // from `rpc.method`, so it is Conditionally Required there.
-            rpc.method_original = (other || peer.system == Some("jsonrpc")).then_some(method),
-            jsonrpc.protocol.version = (peer.system == Some("jsonrpc")).then_some("2.0"),
-            jsonrpc.request.id = tracing::field::Empty,
-            a2a.method.name = method,
-            a2a.protocol.version = a2a_protocol_types::A2A_VERSION,
-            server.address = peer.address.as_deref(),
-            server.port = peer.port,
-            rpc.status_code = tracing::field::Empty,
-            error.type = tracing::field::Empty,
-            a2a.message.id = tracing::field::Empty,
-            a2a.task.id = tracing::field::Empty,
-            a2a.task.state = tracing::field::Empty,
-            gen_ai.conversation.id = tracing::field::Empty,
-            gen_ai.agent.name = tracing::field::Empty,
-            gen_ai.agent.description = tracing::field::Empty,
-            gen_ai.agent.version = tracing::field::Empty,
-        );
+        let span = Self::new_span(method, peer);
         // With nothing recording, read nothing: a default build pays the
         // level check and no more.
         if span.is_disabled() {
@@ -134,6 +104,104 @@ impl CallSpan {
                 str_at(Some(params), "id")
             },
             context_id: str_at(message, "contextId"),
+        }
+    }
+
+    /// Opens the span for a typed request without constructing a
+    /// [`serde_json::Value`].
+    pub(crate) fn open_typed(peer: &Peer, req: &crate::transport::TypedRequest) -> Self {
+        use crate::transport::TypedRequest;
+
+        let span = Self::new_span(req.method_name(), peer);
+        if span.is_disabled() {
+            return Self {
+                span,
+                system: peer.system,
+                task_id: None,
+                context_id: None,
+            };
+        }
+        record_agent(&span, peer);
+        let (task_id, context_id) = match req {
+            TypedRequest::SendMessage(p) | TypedRequest::SendStreamingMessage(p) => {
+                span.record("a2a.message.id", p.message.id.as_ref());
+                (
+                    p.message.task_id.as_ref().map(|t| t.as_ref().to_owned()),
+                    p.message.context_id.as_ref().map(|c| c.as_ref().to_owned()),
+                )
+            }
+            TypedRequest::GetTask(p) => (Some(p.id.clone()), None),
+            TypedRequest::CancelTask(p) => (Some(p.id.clone()), None),
+            TypedRequest::SubscribeToTask(p) => (Some(p.id.clone()), None),
+            TypedRequest::CreateTaskPushNotificationConfig(p) => (p.task_id.clone(), None),
+            TypedRequest::GetTaskPushNotificationConfig(p) => (Some(p.task_id.clone()), None),
+            TypedRequest::ListTaskPushNotificationConfigs(p) => (Some(p.task_id.clone()), None),
+            TypedRequest::DeleteTaskPushNotificationConfig(p) => (Some(p.task_id.clone()), None),
+            TypedRequest::ListTasks(_) | TypedRequest::GetExtendedAgentCard(_) => (None, None),
+        };
+        Self {
+            span,
+            system: peer.system,
+            task_id,
+            context_id,
+        }
+    }
+
+    fn new_span(method: &str, peer: &Peer) -> tracing::Span {
+        let qualified = qualified(method);
+        // `docs/rpc/rpc-spans.md`: a span whose `rpc.method` is `_OTHER` is
+        // named `{rpc.system.name}`, and carries the method as sent.
+        let other = qualified == "_OTHER";
+        tracing::info_span!(
+            target: "a2a_protocol_client::rpc",
+            "a2a.rpc.client",
+            otel.name = if other { peer.system.unwrap_or(qualified) } else { qualified },
+            otel.kind = "client",
+            otel.status_code = tracing::field::Empty,
+            rpc.system.name = peer.system,
+            rpc.method = qualified,
+            // On JSON-RPC the method as sent (`SendMessage`) always differs
+            // from `rpc.method`, so it is Conditionally Required there.
+            rpc.method_original = (other || peer.system == Some("jsonrpc")).then_some(method),
+            jsonrpc.protocol.version = (peer.system == Some("jsonrpc")).then_some("2.0"),
+            jsonrpc.request.id = tracing::field::Empty,
+            a2a.method.name = method,
+            a2a.protocol.version = a2a_protocol_types::A2A_VERSION,
+            server.address = peer.address.as_deref(),
+            server.port = peer.port,
+            rpc.status_code = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            a2a.message.id = tracing::field::Empty,
+            a2a.task.id = tracing::field::Empty,
+            a2a.task.state = tracing::field::Empty,
+            gen_ai.conversation.id = tracing::field::Empty,
+            gen_ai.agent.name = tracing::field::Empty,
+            gen_ai.agent.description = tracing::field::Empty,
+            gen_ai.agent.version = tracing::field::Empty,
+        )
+    }
+
+    /// Records what the agent's typed response says of its task.
+    pub(crate) fn response_typed(&mut self, resp: &crate::transport::TypedResponse) {
+        use crate::transport::TypedResponse;
+        use a2a_protocol_types::responses::SendMessageResponse;
+
+        if self.span.is_disabled() {
+            return;
+        }
+        let task = match resp {
+            TypedResponse::Task(t) => Some(t.as_ref()),
+            TypedResponse::SendMessage(r) => match r.as_ref() {
+                SendMessageResponse::Task(t) => Some(t),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(task) = task {
+            self.task_id = Some(task.id.as_ref().to_owned());
+            self.context_id = Some(task.context_id.as_ref().to_owned());
+            self.span
+                .record("a2a.task.state", task_state_wire_name(task.status.state));
         }
     }
 
@@ -288,6 +356,24 @@ impl Status {
             error: Some(code.clone().unwrap_or_else(|| error_type(error))),
             code,
         }
+    }
+}
+
+/// Maps a [`TaskState`](a2a_protocol_types::task::TaskState) to its wire
+/// `ProtoJSON` enum name without allocating.
+#[cfg(feature = "tracing")]
+const fn task_state_wire_name(state: a2a_protocol_types::task::TaskState) -> &'static str {
+    use a2a_protocol_types::task::TaskState;
+    match state {
+        TaskState::Submitted => "TASK_STATE_SUBMITTED",
+        TaskState::Working => "TASK_STATE_WORKING",
+        TaskState::InputRequired => "TASK_STATE_INPUT_REQUIRED",
+        TaskState::AuthRequired => "TASK_STATE_AUTH_REQUIRED",
+        TaskState::Completed => "TASK_STATE_COMPLETED",
+        TaskState::Failed => "TASK_STATE_FAILED",
+        TaskState::Canceled => "TASK_STATE_CANCELED",
+        TaskState::Rejected => "TASK_STATE_REJECTED",
+        _ => "TASK_STATE_UNSPECIFIED",
     }
 }
 

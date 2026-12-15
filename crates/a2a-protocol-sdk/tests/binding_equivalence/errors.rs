@@ -53,7 +53,11 @@ async fn faults(client: &A2aClient, done: &str) -> Vec<(&'static str, Result<Err
     );
     let unsupported_part = MessageSendParams::new(Message::user(
         crate::functionality::uuid_like(),
-        vec![Part::raw("iVBORw0KGgo=").with_media_type("image/png")],
+        vec![
+            Part::from_base64("iVBORw0KGgo=")
+                .expect("valid base64")
+                .with_media_type("image/png"),
+        ],
     ));
     vec![
         (

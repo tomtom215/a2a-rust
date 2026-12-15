@@ -100,26 +100,40 @@ impl A2aClient {
         const METHOD: &str = "GetTask";
 
         params.tenant = self.tenant_or_default(params.tenant.take())?;
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            merge_extensions_header(&mut extra_headers, extensions);
+            let typed_req = crate::transport::TypedRequest::GetTask(params);
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::Task(task) => {
+                            let task = *task;
+                            crate::received::task(METHOD, &task)?;
+                            self.content.task(&task)?;
+                            Ok(task)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
 
         let mut req = ClientRequest::new(METHOD, params_value);
         self.interceptors.run_before(&mut req).await?;
-        for &lease in extensions {
-            // The header an interceptor set, in whatever case it used.
-            let key = req
-                .extra_headers
-                .keys()
-                .find(|k| k.eq_ignore_ascii_case(crate::extensions::HEADER))
-                .cloned()
-                .unwrap_or_else(|| crate::extensions::HEADER.to_owned());
-            let asked = req.extra_headers.entry(key).or_default();
-            if !asked.split(',').any(|uri| uri.trim() == lease) {
-                if !asked.trim().is_empty() {
-                    asked.push_str(", ");
-                }
-                asked.push_str(lease);
-            }
-        }
+        merge_extensions_header(&mut req.extra_headers, extensions);
 
         self.send_decoded(METHOD, &mut req, |result| {
             let task =
@@ -129,5 +143,26 @@ impl A2aClient {
             Ok(task)
         })
         .await
+    }
+}
+
+fn merge_extensions_header(
+    extra_headers: &mut std::collections::HashMap<String, String>,
+    extensions: &[&str],
+) {
+    for &lease in extensions {
+        // The header an interceptor set, in whatever case it used.
+        let key = extra_headers
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(crate::extensions::HEADER))
+            .cloned()
+            .unwrap_or_else(|| crate::extensions::HEADER.to_owned());
+        let asked = extra_headers.entry(key).or_default();
+        if !asked.split(',').any(|uri| uri.trim() == lease) {
+            if !asked.trim().is_empty() {
+                asked.push_str(", ");
+            }
+            asked.push_str(lease);
+        }
     }
 }

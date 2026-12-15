@@ -98,6 +98,66 @@ impl RestTransport {
         Ok(resp)
     }
 
+    async fn open_typed_stream_response(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+        deadline: tokio::time::Instant,
+    ) -> ClientResult<hyper::Response<hyper::body::Incoming>> {
+        let method = request.method_name();
+        let subscribe = matches!(request, crate::transport::TypedRequest::SubscribeToTask(_));
+        let initial_override = (subscribe
+            && self.inner.subscribe_method == super::SubscribeMethod::GetOnly)
+            .then_some(super::routing::HttpMethod::Get);
+        let req = self.build_typed_request_with_method_override(
+            request,
+            extra_headers,
+            true,
+            query,
+            initial_override,
+        )?;
+        let resp = self.send_stream_request(req, deadline, method).await?;
+
+        if subscribe
+            && self.inner.subscribe_method == super::SubscribeMethod::PostWithGetFallback
+            && resp.status() == hyper::StatusCode::METHOD_NOT_ALLOWED
+        {
+            trace_debug!(
+                method,
+                "SubscribeToTask POST answered 405 Method Not Allowed; retrying once with GET"
+            );
+            drop(resp);
+            let fallback_req = self.build_typed_request_with_method_override(
+                request,
+                extra_headers,
+                true,
+                query,
+                Some(super::routing::HttpMethod::Get),
+            )?;
+            return self
+                .send_stream_request(fallback_req, deadline, method)
+                .await;
+        }
+        Ok(resp)
+    }
+
+    pub(super) async fn execute_typed_streaming_request_with_query(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let _method = request.method_name();
+        trace_debug!(method = _method, base_url = %self.inner.base_url, "opening typed REST SSE stream");
+
+        let deadline = crate::deadline::tokio_from_now(self.inner.stream_connect_timeout);
+        let resp = self
+            .open_typed_stream_response(request, extra_headers, query, deadline)
+            .await?;
+        self.finish_stream_response(resp, deadline).await
+    }
+
     pub(super) async fn execute_streaming_request_with_query(
         &self,
         method: &str,
@@ -113,7 +173,14 @@ impl RestTransport {
         let resp = self
             .open_stream_response(method, params, extra_headers, query, deadline)
             .await?;
+        self.finish_stream_response(resp, deadline).await
+    }
 
+    async fn finish_stream_response(
+        &self,
+        resp: hyper::Response<hyper::body::Incoming>,
+        deadline: tokio::time::Instant,
+    ) -> ClientResult<EventStream> {
         let status = resp.status();
         self.record_load(resp.headers());
         if !status.is_success() {
@@ -132,10 +199,11 @@ impl RestTransport {
             .unwrap_or("")
             .to_ascii_lowercase();
         if !content_type.starts_with("text/event-stream") {
-            let body_bytes = super::super::collect_response_limited(
+            let body_bytes = super::super::collect_and_decompress_response_limited(
                 resp,
                 self.inner.max_response_size,
                 deadline.saturating_duration_since(tokio::time::Instant::now()),
+                &self.inner.compression,
             )
             .await?;
             return Err(super::super::jsonrpc::non_sse_stream_response_error(
@@ -143,6 +211,7 @@ impl RestTransport {
                 &body_bytes,
             ));
         }
+        super::super::compression::reject_compressed_sse(resp.headers())?;
 
         let actual_status = status.as_u16();
         let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(64);
@@ -181,10 +250,11 @@ impl RestTransport {
         remaining: std::time::Duration,
     ) -> ClientError {
         let retry_after = crate::error::parse_retry_after(resp.headers());
-        let body_bytes = match super::super::collect_response_limited(
+        let body_bytes = match super::super::collect_and_decompress_response_limited(
             resp,
             self.inner.max_response_size,
             remaining,
+            &self.inner.compression,
         )
         .await
         {

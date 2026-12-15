@@ -10,6 +10,7 @@ pub mod admin;
 #[cfg(feature = "axum")]
 pub mod axum_adapter;
 pub mod combined;
+pub(crate) mod compression;
 #[cfg(any(feature = "websocket", feature = "grpc"))]
 pub(crate) mod connection_limit;
 pub mod cors;
@@ -28,10 +29,12 @@ mod well_known;
 
 pub use admin::{AdminControlPlane, AdminDispatcher};
 pub use combined::CombinedDispatcher;
+#[cfg(feature = "compression")]
+pub use compression::{ContentEncoding, HttpCompressionConfig};
 pub use cors::CorsConfig;
 pub(crate) use forwarded::{check_forwarded_headers, is_forwarded_header};
 #[cfg(feature = "grpc")]
-pub use grpc::{GrpcConfig, GrpcDispatcher};
+pub use grpc::{GrpcCompression, GrpcConfig, GrpcDispatcher};
 pub use hsts::Hsts;
 pub use jsonrpc::JsonRpcDispatcher;
 pub(crate) use peer::{
@@ -134,6 +137,11 @@ pub struct DispatchConfig {
     /// (`F-019`). Default: `[ProtocolVersion::V1_0]` (strict A2A v1.0.x
     /// conformance).
     pub supported_versions: Vec<a2a_protocol_types::ProtocolVersion>,
+    /// Opt-in HTTP wire compression (`gzip`, `zstd`, `br`) for incoming
+    /// requests and non-SSE responses (`compression` feature). Default: `None`
+    /// (disabled).
+    #[cfg(feature = "compression")]
+    pub compression: Option<HttpCompressionConfig>,
 }
 
 /// The default `max-age`, in seconds, of the agent card's `Cache-Control`
@@ -162,6 +170,8 @@ impl Default for DispatchConfig {
             agent_card_max_age: DEFAULT_AGENT_CARD_MAX_AGE,
             base_path: None,
             supported_versions: vec![a2a_protocol_types::ProtocolVersion::V1_0],
+            #[cfg(feature = "compression")]
+            compression: None,
         }
     }
 }
@@ -264,6 +274,20 @@ impl DispatchConfig {
         versions: impl IntoIterator<Item = a2a_protocol_types::ProtocolVersion>,
     ) -> Self {
         self.supported_versions = normalize_supported_versions(versions);
+        self
+    }
+
+    /// Configures opt-in HTTP wire compression (`gzip`, `zstd`, `br`) for
+    /// incoming request decompression and non-SSE response compression.
+    ///
+    /// Incoming compressed bodies are decompressed using streaming bounded
+    /// reads capped at [`max_request_body_size`](Self::max_request_body_size),
+    /// rejecting decompression bombs with HTTP `413 Payload Too Large` and
+    /// unsupported or stacked encodings with HTTP `415 Unsupported Media Type`.
+    #[cfg(feature = "compression")]
+    #[must_use]
+    pub fn with_compression(mut self, config: HttpCompressionConfig) -> Self {
+        self.compression = Some(config);
         self
     }
 }

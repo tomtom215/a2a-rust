@@ -23,6 +23,7 @@
 //! [`JsonRpcTransport`]: jsonrpc::JsonRpcTransport
 //! [`RestTransport`]: rest::RestTransport
 
+pub(crate) mod compression;
 pub(crate) mod connector;
 pub(crate) mod dns;
 mod empty_result;
@@ -32,13 +33,17 @@ pub(crate) mod in_flight;
 pub mod jsonrpc;
 pub(crate) mod resolver;
 pub mod rest;
+pub mod typed;
 #[cfg(feature = "websocket")]
 pub mod websocket;
 
+#[cfg(feature = "compression")]
+pub use compression::{ContentEncoding, HttpClientCompressionConfig};
 #[cfg(feature = "grpc")]
-pub use grpc::GrpcTransport;
+pub use grpc::{GrpcCompression, GrpcTransport};
 pub use jsonrpc::JsonRpcTransport;
 pub use rest::SubscribeMethod;
+pub use typed::{TypedRequest, TypedResponse};
 
 /// The HTTP client the JSON-RPC and HTTP+JSON transports share.
 #[cfg(feature = "tls-rustls")]
@@ -194,6 +199,19 @@ pub(crate) async fn collect_response_limited(
             }
         }
     }
+}
+
+/// Collects a buffered HTTP response body enforcing `max_size` on both the
+/// compressed wire body and the streaming decompressed payload.
+pub(crate) async fn collect_and_decompress_response_limited(
+    resp: hyper::Response<hyper::body::Incoming>,
+    max_size: usize,
+    read_timeout: std::time::Duration,
+    compression: &compression::CompressionSlot,
+) -> crate::error::ClientResult<hyper::body::Bytes> {
+    let encoding = compression::parse_response_encoding(resp.headers(), compression)?;
+    let raw = collect_response_limited(resp, max_size, read_timeout).await?;
+    compression::decompress_response_body(raw, encoding, max_size)
 }
 
 /// A JSON-RPC error as the [`ClientError`] a caller acts on.
@@ -418,6 +436,59 @@ pub trait Transport: Send + Sync + 'static {
         self.send_streaming_request_with_query(method, params.clone(), extra_headers, query)
     }
 
+    /// Returns `true` when this transport natively handles [`TypedRequest`]
+    /// and [`TypedResponse`] without intermediate [`serde_json::Value`]
+    /// serialization or deserialization.
+    fn supports_typed(&self) -> bool {
+        false
+    }
+
+    /// Sends a typed non-streaming request, bypassing [`serde_json::Value`]
+    /// roundtrips when supported.
+    ///
+    /// The default implementation converts `request` to JSON via
+    /// [`TypedRequest::to_json_value`], delegates to
+    /// [`send_request_with_query`](Self::send_request_with_query), and decodes
+    /// the response with [`TypedRequest::decode_json_response`].
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<TypedResponse>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = request.to_json_value()?;
+            let value = self
+                .send_request_with_query(request.method_name(), params, extra_headers, query)
+                .await?;
+            request.decode_json_response(value)
+        })
+    }
+
+    /// Sends a typed streaming request, bypassing [`serde_json::Value`]
+    /// roundtrips when supported.
+    ///
+    /// The default implementation converts `request` to JSON via
+    /// [`TypedRequest::to_json_value`] and delegates to
+    /// [`send_streaming_request_with_query`](Self::send_streaming_request_with_query).
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = request.to_json_value()?;
+            self.send_streaming_request_with_query(
+                request.method_name(),
+                params,
+                extra_headers,
+                query,
+            )
+            .await
+        })
+    }
+
     /// The `rpc.system.name` of this transport's calls, which each call's
     /// `CLIENT` span carries when the transport was given to
     /// [`ClientBuilder::with_custom_transport`](crate::ClientBuilder::with_custom_transport)
@@ -454,7 +525,7 @@ pub trait Transport: Send + Sync + 'static {
 }
 
 /// The refusal of a transport that cannot put parameters in a query string.
-fn query_unsupported() -> crate::error::ClientError {
+pub(crate) fn query_unsupported() -> crate::error::ClientError {
     crate::error::ClientError::InvalidAuthScheme(
         "this transport cannot send query parameters; an API key that goes in the query \
          string needs the JSON-RPC or HTTP+JSON transport"

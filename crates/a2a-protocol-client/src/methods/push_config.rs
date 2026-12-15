@@ -79,6 +79,34 @@ impl A2aClient {
         self.check_webhook_url(&config.url)?;
 
         config.tenant = self.tenant_or_default(config.tenant.take())?;
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req =
+                crate::transport::TypedRequest::CreateTaskPushNotificationConfig(Box::new(config));
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::PushConfig(config) => {
+                            let config = *config;
+                            crate::received::push_config(METHOD, &config)?;
+                            Ok(config)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&config).map_err(ClientError::Serialization)?;
 
         let mut req = ClientRequest::new(METHOD, params_value);
@@ -131,6 +159,33 @@ impl A2aClient {
             built.tenant = self.tenant_or_default(None)?;
             built
         };
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req = crate::transport::TypedRequest::GetTaskPushNotificationConfig(params);
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::PushConfig(config) => {
+                            let config = *config;
+                            crate::received::push_config(METHOD, &config)?;
+                            Ok(config)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
 
         let mut req = ClientRequest::new(METHOD, params_value);
@@ -160,6 +215,35 @@ impl A2aClient {
         self.require_declared(crate::declared::Capability::PushNotifications, METHOD)?;
 
         params.tenant = self.tenant_or_default(params.tenant.take())?;
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req = crate::transport::TypedRequest::ListTaskPushNotificationConfigs(params);
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::PushConfigList(page) => {
+                            let page = *page;
+                            page.configs.iter().try_for_each(|config| {
+                                crate::received::push_config(METHOD, config)
+                            })?;
+                            Ok(page)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
         let mut req = ClientRequest::new(METHOD, params_value);
         self.interceptors.run_before(&mut req).await?;
@@ -200,6 +284,30 @@ impl A2aClient {
             built.tenant = self.tenant_or_default(None)?;
             built
         };
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req =
+                crate::transport::TypedRequest::DeleteTaskPushNotificationConfig(params);
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::Empty => Ok(()),
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
 
         let mut req = ClientRequest::new(METHOD, params_value);

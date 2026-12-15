@@ -20,7 +20,7 @@ use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::{EventEmitter, RequestHandler, agent_executor};
 use a2a_protocol_types::error::ErrorCode;
-use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part, PartContent};
+use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
 use a2a_protocol_types::responses::SendMessageResponse;
 use a2a_protocol_types::task::{Task, TaskState};
@@ -70,31 +70,38 @@ async fn send(
     }
 }
 
-fn first_raw(task: &Task) -> String {
+fn first_raw_json(task: &Task) -> String {
     let history = task.history.as_ref().expect("history");
-    match &history[0].parts[0].content {
-        PartContent::Raw(raw) => raw.clone(),
-        other => panic!("{other:?}"),
-    }
+    let v = serde_json::to_value(&history[0].parts[0]).expect("serialize part");
+    v["raw"].as_str().expect("raw base64 string").to_owned()
 }
 
 #[tokio::test]
 async fn a_raw_part_that_is_not_base64_is_refused() {
-    let err = send(vec![Part::raw("@@not-base64")], None, None)
-        .await
-        .expect_err("refused");
-    assert!(err.contains("message.parts[0].raw"), "{err}");
+    // With `PartContent::Raw(Bytes)`, invalid base64 is refused at the JSON
+    // deserialization boundary (and by `Part::from_base64`), making non-base64
+    // raw parts unrepresentable in memory.
+    assert!(Part::from_base64("@@not-base64").is_err());
+    let payload = json!({
+        "message": {
+            "messageId": "m-1",
+            "role": "ROLE_USER",
+            "parts": [{"raw": "@@not-base64"}]
+        }
+    });
+    let err = serde_json::from_value::<MessageSendParams>(payload).expect_err("refused");
+    assert!(err.to_string().contains("invalid base64"), "{err}");
 }
 
-/// URL-safe and unpadded base64 are read, as the gRPC conversion reads
-/// them, and stored in the standard padded form a gRPC read would give.
+/// URL-safe and unpadded base64 are read at the JSON boundary and stored as
+/// raw bytes, so re-serializing to JSON always emits standard padded base64.
 #[tokio::test]
 async fn a_raw_part_is_kept_in_standard_base64() {
     for given in ["+/8=", "+/8", "-_8=", "-_8"] {
-        let task = send(vec![Part::raw(given)], None, None)
-            .await
-            .expect("accepted");
-        assert_eq!(first_raw(&task), "+/8=", "{given}");
+        let part: Part = serde_json::from_value(json!({"raw": given})).expect("valid base64");
+        assert_eq!(part.raw_bytes(), Some(&[0xfb_u8, 0xff][..]), "{given}");
+        let task = send(vec![part], None, None).await.expect("accepted");
+        assert_eq!(first_raw_json(&task), "+/8=", "{given}");
     }
 }
 
@@ -150,7 +157,10 @@ async fn an_accepted_message_converts_to_protobuf() {
     use a2a_protocol_types::proto as pb;
     let edge = json!({"max": 9_007_199_254_740_992_u64, "nested": [{"x": -1}]});
     let task = send(
-        vec![Part::raw("-_8"), Part::data(edge.clone())],
+        vec![
+            Part::from_base64("-_8").expect("valid url-safe base64"),
+            Part::data(edge.clone()),
+        ],
         Some(edge),
         None,
     )
@@ -158,13 +168,7 @@ async fn an_accepted_message_converts_to_protobuf() {
     .expect("accepted");
     pb::Task::try_from(task).expect("representable in protobuf");
 
-    // What the refusals keep out: the conversion fails on either.
-    let raw = Message::new(
-        MessageId::new("m"),
-        MessageRole::User,
-        vec![Part::raw("@@not-base64")],
-    );
-    assert!(pb::Message::try_from(raw).is_err());
+    // Inexact integers are still refused on protobuf conversion.
     let big = Message::new(
         MessageId::new("m"),
         MessageRole::User,

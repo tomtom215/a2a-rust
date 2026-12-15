@@ -269,6 +269,75 @@ impl A2aClient {
         declared.is_some_and(|declared| declared.declares(capability))
     }
 
+    /// Returns `true` when this client can dispatch requests directly as typed
+    /// protocol values without intermediate [`serde_json::Value`] trees.
+    pub(crate) fn uses_typed_path(&self) -> bool {
+        self.transport.supports_typed() && !self.interceptors.inspects_params()
+    }
+
+    /// Dispatches a typed unary request through the transport without
+    /// intermediate [`serde_json::Value`] roundtrips, running header-only
+    /// `after` / `on_error` hooks and recording the call span/metric.
+    pub(crate) async fn send_typed<T>(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &mut std::collections::HashMap<String, String>,
+        query_params: &[(String, String)],
+        validate: impl FnOnce(crate::transport::TypedResponse) -> ClientResult<T>,
+    ) -> ClientResult<T> {
+        let method = request.method_name();
+        let mut call = crate::call_span::InFlight::open_typed(self, request);
+        call.propagate(extra_headers);
+        let send =
+            self.transport
+                .send_typed_request_with_query(request, extra_headers, query_params);
+        let result = match call.send(send).await {
+            Ok(result) => result,
+            Err(e) => {
+                call.end(Some(&e));
+                self.interceptors
+                    .run_on_error_headers(method, extra_headers, query_params, &e)
+                    .await;
+                return Err(e);
+            }
+        };
+        call.response_typed(&result);
+        let validated = match self.interceptors.run_after_status(method, 200).await {
+            Ok(()) => validate(result),
+            Err(e) => Err(e),
+        };
+        call.end(validated.as_ref().err());
+        validated
+    }
+
+    /// Dispatches a typed streaming request through the transport without
+    /// intermediate [`serde_json::Value`] roundtrips.
+    pub(crate) async fn send_streaming_typed(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &mut std::collections::HashMap<String, String>,
+        query_params: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let method = request.method_name();
+        let call = crate::call_span::InFlight::open_typed(self, request);
+        call.propagate(extra_headers);
+        let send = self.transport.send_typed_streaming_request_with_query(
+            request,
+            extra_headers,
+            query_params,
+        );
+        match call.send(send).await {
+            Ok(stream) => Ok(call.attach(stream)),
+            Err(e) => {
+                call.end(Some(&e));
+                self.interceptors
+                    .run_on_error_headers(method, extra_headers, query_params, &e)
+                    .await;
+                Err(e)
+            }
+        }
+    }
+
     /// Sends an intercepted request, runs the interceptors' `after` hooks on
     /// the answer, and `decode`s it into the call's typed result.
     ///

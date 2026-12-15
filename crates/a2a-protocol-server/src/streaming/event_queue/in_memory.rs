@@ -574,14 +574,13 @@ impl InMemoryQueueWriter {
     /// Refuses an event whose serialized size exceeds `max_event_size`, to
     /// prevent OOM from oversized events.
     ///
-    /// Uses a zero-allocation `CountingWriter` instead of `to_string()` to
-    /// avoid allocating a full String just for size measurement — the event
-    /// will be serialized again in the SSE layer.
-    fn check_event_size(&self, event: &StreamResponse) -> A2aResult<usize> {
-        let mut counter = CountingWriter(0);
-        serde_json::to_writer(&mut counter, event)
-            .map_err(|e| A2aError::internal(format!("event serialization failed: {e}")))?;
-        let serialized_size = counter.0;
+    /// Uses a zero-allocation `CountingWriter` instead of `to_string()` and
+    /// computes the exact RFC 4648 base64 length (`len.div_ceil(3) * 4`) of
+    /// `PartContent::Raw` payloads directly without running base64 encoding
+    /// (so binary transports like gRPC never pay base64 CPU/alloc cost during
+    /// event admission).
+    fn check_event_size(&self, event: &mut StreamResponse) -> A2aResult<usize> {
+        let serialized_size = exact_event_json_size(event)?;
         if serialized_size > self.max_event_size {
             return Err(A2aError::internal(format!(
                 "event size {serialized_size} bytes exceeds maximum {} bytes",
@@ -590,6 +589,94 @@ impl InMemoryQueueWriter {
         }
         Ok(serialized_size)
     }
+}
+
+/// Visits every `PartContent::Raw` byte buffer inside `event` in a fixed,
+/// deterministic traversal order.
+fn for_each_raw_bytes_mut(event: &mut StreamResponse, mut f: impl FnMut(&mut bytes::Bytes)) {
+    let mut visit_parts = |parts: &mut [a2a_protocol_types::message::Part]| {
+        for part in parts {
+            if let a2a_protocol_types::message::PartContent::Raw(b) = &mut part.content {
+                f(b);
+            }
+        }
+    };
+    match event {
+        StreamResponse::Message(msg) => visit_parts(&mut msg.parts),
+        StreamResponse::StatusUpdate(u) => {
+            if let Some(msg) = &mut u.status.message {
+                visit_parts(&mut msg.parts);
+            }
+        }
+        StreamResponse::ArtifactUpdate(a) => visit_parts(&mut a.artifact.parts),
+        StreamResponse::Task(t) => {
+            if let Some(msg) = &mut t.status.message {
+                visit_parts(&mut msg.parts);
+            }
+            if let Some(history) = &mut t.history {
+                for msg in history {
+                    visit_parts(&mut msg.parts);
+                }
+            }
+            if let Some(artifacts) = &mut t.artifacts {
+                for artifact in artifacts {
+                    visit_parts(&mut artifact.parts);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Computes the exact JSON serialized byte length of `event` without running
+/// base64 encoding on `PartContent::Raw(Bytes)` payloads.
+fn exact_event_json_size(event: &mut StreamResponse) -> A2aResult<usize> {
+    struct RawSwapGuard<'a> {
+        event: &'a mut StreamResponse,
+        first: Option<bytes::Bytes>,
+        rest: Vec<bytes::Bytes>,
+        extra_b64_bytes: usize,
+    }
+
+    impl Drop for RawSwapGuard<'_> {
+        fn drop(&mut self) {
+            let mut idx = 0usize;
+            for_each_raw_bytes_mut(self.event, |b| {
+                if idx == 0 {
+                    if let Some(orig) = self.first.take() {
+                        *b = orig;
+                    }
+                } else if let Some(slot) = self.rest.get_mut(idx - 1) {
+                    *b = std::mem::take(slot);
+                }
+                idx += 1;
+            });
+        }
+    }
+
+    let mut guard = RawSwapGuard {
+        event,
+        first: None,
+        rest: Vec::new(),
+        extra_b64_bytes: 0,
+    };
+    let mut seen = 0usize;
+    for_each_raw_bytes_mut(guard.event, |b| {
+        let taken = std::mem::take(b);
+        let b64_len = taken.len().div_ceil(3).saturating_mul(4);
+        guard.extra_b64_bytes = guard.extra_b64_bytes.saturating_add(b64_len);
+        if seen == 0 {
+            guard.first = Some(taken);
+        } else {
+            guard.rest.push(taken);
+        }
+        seen += 1;
+    });
+
+    let mut counter = CountingWriter(0);
+    serde_json::to_writer(&mut counter, &*guard.event)
+        .map_err(|e| A2aError::internal(format!("event serialization failed: {e}")))?;
+    Ok(counter.0.saturating_add(guard.extra_b64_bytes))
 }
 
 impl InMemoryQueueWriter {
@@ -780,7 +867,7 @@ impl InMemoryQueueWriter {
         {
             return Box::pin(std::future::ready(Err(e)));
         }
-        let size = match self.check_event_size(&event) {
+        let size = match self.check_event_size(&mut event) {
             Ok(size) => size,
             Err(e) => return Box::pin(std::future::ready(Err(e))),
         };
@@ -2200,6 +2287,73 @@ mod tests {
             writer.write(event).await.is_err(),
             "one byte over the limit must still be rejected"
         );
+    }
+
+    #[test]
+    fn exact_event_json_size_matches_serde_for_all_variants_with_raw_parts() {
+        use a2a_protocol_types::artifact::Artifact;
+        use a2a_protocol_types::events::TaskArtifactUpdateEvent;
+        use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
+        use a2a_protocol_types::task::Task;
+
+        let make_msg = |id: &str| {
+            Message::new(
+                MessageId::new(id),
+                MessageRole::Agent,
+                vec![
+                    Part::raw(bytes::Bytes::new()),
+                    Part::raw(bytes::Bytes::from_static(b"a")),
+                    Part::raw(bytes::Bytes::from_static(b"ab")),
+                    Part::raw(bytes::Bytes::from_static(b"abc")),
+                    Part::raw(bytes::Bytes::from(vec![0xab_u8; 4097])),
+                    Part::text("sibling text"),
+                ],
+            )
+        };
+
+        let mut task = Task::new(
+            TaskId::new("t-raw"),
+            ContextId::new("c-raw"),
+            TaskStatus::with_timestamp(TaskState::Completed).with_message(make_msg("m-status")),
+        );
+        task.history = Some(vec![make_msg("m-hist-1"), make_msg("m-hist-2")]);
+        task.artifacts = Some(vec![Artifact::new(
+            "a-1",
+            vec![Part::raw(bytes::Bytes::from(vec![0xff_u8; 1025]))],
+        )]);
+
+        let events = vec![
+            StreamResponse::Message(make_msg("m-only")),
+            StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+                TaskId::new("t-s"),
+                ContextId::new("c-s"),
+                TaskStatus::with_timestamp(TaskState::Working).with_message(make_msg("m-upd")),
+            )),
+            StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent::new(
+                TaskId::new("t-a"),
+                ContextId::new("c-a"),
+                Artifact::new(
+                    "a-upd",
+                    vec![
+                        Part::raw(bytes::Bytes::from(vec![0x00_u8; 65_536])),
+                        Part::raw(bytes::Bytes::from_static(b"tail")),
+                    ],
+                ),
+            )),
+            StreamResponse::Task(task),
+        ];
+
+        for mut ev in events {
+            let expected = serde_json::to_vec(&ev).expect("serialize").len();
+            let before = serde_json::to_vec(&ev).expect("serialize before");
+            let measured = exact_event_json_size(&mut ev).expect("exact size");
+            let after = serde_json::to_vec(&ev).expect("serialize after");
+            assert_eq!(measured, expected, "exact_event_json_size drifted");
+            assert_eq!(
+                after, before,
+                "exact_event_json_size must restore all raw bytes identically"
+            );
+        }
     }
 
     /// The writer's `Debug` is hand-written to elide the channel and report

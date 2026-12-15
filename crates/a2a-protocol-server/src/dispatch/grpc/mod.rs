@@ -82,7 +82,7 @@ pub(crate) mod lf_a2a_v1;
 
 pub(crate) use lf_a2a_v1 as pb;
 
-pub use config::GrpcConfig;
+pub use config::{GrpcCompression, GrpcConfig};
 pub use dispatcher::{
     DEFAULT_GRPC_KEEPALIVE_INTERVAL, DEFAULT_GRPC_KEEPALIVE_TIMEOUT, GrpcDispatcher,
 };

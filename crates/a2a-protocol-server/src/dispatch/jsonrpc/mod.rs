@@ -120,6 +120,8 @@ impl JsonRpcDispatcher {
             .get(hyper::header::ORIGIN)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
+        let negotiated_encoding =
+            super::compression::negotiate_response_encoding(req.headers(), &self.config);
 
         // Boxed on clippy's own recommendation: the dispatch future is ~16 KiB,
         // and moving that much state around on the stack per request costs
@@ -137,7 +139,7 @@ impl JsonRpcDispatcher {
         if let Some(ref cors) = self.cors {
             cors.apply_headers_for(&mut resp, request_origin.as_deref());
         }
-        resp
+        super::compression::compress_response(resp, negotiated_encoding, &self.config).await
     }
 
     /// Inner dispatch logic (separated to allow CORS wrapping).
@@ -174,6 +176,19 @@ impl JsonRpcDispatcher {
         }
         let protocol_version = negotiated.unwrap_or_default();
 
+        // Validate Content-Encoding before reading or decompressing the body.
+        let request_encoding =
+            match super::compression::check_request_encoding(req.headers(), &self.config) {
+                Ok(enc) => enc,
+                Err((status, msg)) => {
+                    self.record_unrouted(started, ErrorCode::InvalidRequest);
+                    let body = error_response_bytes(None, &ServerError::InvalidParams(msg));
+                    let mut resp = json_response(status, body);
+                    super::stamp_response_version(resp.headers_mut(), protocol_version);
+                    return resp;
+                }
+            };
+
         // Extract HTTP headers BEFORE consuming the body.
         let mut headers = super::header_fields(req.headers());
         // What `PathSegmentTenantResolver` reads; a real header cannot carry
@@ -184,7 +199,7 @@ impl JsonRpcDispatcher {
         super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
         // Read body with size limit (default 4 MiB).
-        let body_bytes = match read_body_limited(
+        let raw_body_bytes = match read_body_limited(
             req.into_body(),
             self.config.max_request_body_size,
             self.config.body_read_timeout,
@@ -194,6 +209,22 @@ impl JsonRpcDispatcher {
             Ok(bytes) => bytes,
             Err(msg) => {
                 let mut resp = self.refuse_unparsed(started, &msg);
+                super::stamp_response_version(resp.headers_mut(), protocol_version);
+                return resp;
+            }
+        };
+
+        // Decompress bounded by `max_request_body_size` (aborts bombs at cap + 1 with 413).
+        let body_bytes = match super::compression::decompress_request_body(
+            raw_body_bytes,
+            request_encoding,
+            self.config.max_request_body_size,
+        ) {
+            Ok(bytes) => bytes,
+            Err((status, msg)) => {
+                self.record_unrouted(started, ErrorCode::InvalidRequest);
+                let body = error_response_bytes(None, &ServerError::InvalidParams(msg));
+                let mut resp = json_response(status, body);
                 super::stamp_response_version(resp.headers_mut(), protocol_version);
                 return resp;
             }

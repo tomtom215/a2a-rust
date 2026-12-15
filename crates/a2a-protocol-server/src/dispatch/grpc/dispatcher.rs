@@ -308,9 +308,16 @@ impl GrpcDispatcher {
             handler: Arc::clone(&self.handler),
             config: self.config.clone(),
         };
-        A2aServiceServer::new(inner)
+        let mut svc = A2aServiceServer::new(inner)
             .max_decoding_message_size(self.config.max_message_size)
-            .max_encoding_message_size(self.config.max_message_size)
+            .max_encoding_message_size(self.config.max_message_size);
+        for &enc in &self.config.accept_compression {
+            svc = svc.accept_compressed(enc.to_tonic());
+        }
+        for &enc in &self.config.send_compression {
+            svc = svc.send_compressed(enc.to_tonic());
+        }
+        svc
     }
 
     /// Builds the tonic router with every enabled service registered.
@@ -332,6 +339,7 @@ impl GrpcDispatcher {
         let card =
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
         let mut server = tonic::transport::Server::builder()
+            .tcp_nodelay(true)
             .concurrency_limit_per_connection(self.config.concurrency_limit.max(1))
             .http2_max_header_list_size(64 * 1024)
             .accept_http1(card.is_some() || self.admin.is_some());

@@ -8,19 +8,6 @@
 //! held to it on arrival (`handler/messaging/validation.rs`), an executor's
 //! events when they are written (`streaming/event_queue/content.rs`).
 
-/// `raw` decoded as the gRPC conversion decodes it, and encoded again as
-/// standard padded base64.
-pub fn standard_base64(raw: &str) -> Result<String, base64::DecodeError> {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-    let bytes = STANDARD
-        .decode(raw)
-        .or_else(|_| STANDARD_NO_PAD.decode(raw))
-        .or_else(|_| URL_SAFE.decode(raw))
-        .or_else(|_| URL_SAFE_NO_PAD.decode(raw))?;
-    Ok(STANDARD.encode(bytes))
-}
-
 /// The first integer in `value` that a protobuf double cannot hold exactly:
 /// one beyond ±2^53, the bound the gRPC conversion applies. A number that
 /// is not an `i64` is a float, which is exact, or an integer above

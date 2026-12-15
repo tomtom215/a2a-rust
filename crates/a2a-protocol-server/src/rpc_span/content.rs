@@ -136,11 +136,11 @@ fn part_json(part: &Part, content: Option<&str>) -> Value {
         }),
         // Bytes are not content anyone reads in a trace, and an inline file
         // would dwarf every other attribute.
-        PartContent::Raw(base64) => json!({
+        PartContent::Raw(bytes) => json!({
             "type": "a2a.raw",
             "mime_type": media,
             "filename": part.filename,
-            "base64_length": base64.len(),
+            "base64_length": bytes.len().div_ceil(3) * 4,
         }),
         PartContent::Data(value) => json!({ "type": "a2a.data", "content": value }),
         _ => json!({ "type": "a2a.unknown" }),
@@ -207,7 +207,7 @@ mod tests {
         let parts = vec![
             Part::text("hi"),
             Part::url("https://x/y.png").with_media_type("image/png"),
-            Part::raw("AAAA").with_media_type("application/pdf"),
+            Part::raw(&[0u8; 3][..]).with_media_type("application/pdf"),
             Part::data(json!({"k": 1})),
         ];
         let mut budget = Budget::new(64 * 1024);
@@ -231,7 +231,7 @@ mod tests {
     /// name, and the comma after it.
     #[test]
     fn a_part_is_charged_for_every_byte_it_serialises_to() {
-        let part = Part::raw("AAAA")
+        let part = Part::raw(&[0u8; 3][..])
             .with_media_type("application/pdf")
             .with_filename("report.pdf");
         let mut budget = Budget::new(1_000);
@@ -284,7 +284,7 @@ mod tests {
                 let parts = vec![
                     Part::text(text.repeat(20)),
                     Part::url(format!("https://x/{}", text.repeat(5))),
-                    Part::raw("AAAA").with_filename(text.repeat(3)),
+                    Part::raw(&[0u8; 3][..]).with_filename(text.repeat(3)),
                     Part::data(json!({ "v": text.repeat(4) })),
                     Part::text(text),
                 ];
@@ -393,7 +393,7 @@ mod tests {
     fn a_raw_part_that_does_not_fit_is_left_out() {
         let mut budget = Budget::new(10);
         assert_eq!(
-            parts_json(&[Part::raw("AAAA")], &mut budget),
+            parts_json(&[Part::raw(&[0u8; 3][..])], &mut budget),
             Vec::<Value>::new()
         );
         assert_eq!(

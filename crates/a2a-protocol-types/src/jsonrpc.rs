@@ -270,42 +270,137 @@ impl<'de, T> Deserialize<'de> for JsonRpcResponse<T>
 where
     T: serde::de::DeserializeOwned,
 {
+    #[allow(clippy::too_many_lines)]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        use serde::de::Error as _;
+        use serde::de::{self, MapAccess, Visitor};
 
-        // Buffer the whole response so presence of `result`/`error` can be
-        // inspected before committing to a variant.
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let obj = value
-            .as_object()
-            .ok_or_else(|| D::Error::custom("JSON-RPC response must be a JSON object"))?;
-        if !obj.contains_key("id") {
-            return Err(D::Error::custom(
-                "JSON-RPC 2.0 response is missing required `id` member",
-            ));
+        enum Field {
+            JsonRpc,
+            Id,
+            Result,
+            Error,
+            Unknown,
         }
-        let has_result = obj.contains_key("result");
-        let has_error = obj.contains_key("error");
 
-        match (has_result, has_error) {
-            (true, false) => serde_json::from_value(value)
-                .map(Self::Success)
-                // Propagate the real `result` typing error (e.g. "result.id:
-                // invalid type") rather than swallowing it.
-                .map_err(D::Error::custom),
-            (false, true) => serde_json::from_value(value)
-                .map(Self::Error)
-                .map_err(D::Error::custom),
-            (true, true) => Err(D::Error::custom(
-                "JSON-RPC 2.0 response carries both `result` and `error`; §5 requires exactly one",
-            )),
-            (false, false) => Err(D::Error::custom(
-                "JSON-RPC 2.0 response carries neither `result` nor `error`; §5 requires exactly one",
-            )),
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct FieldVisitor;
+
+                impl Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("a JSON-RPC 2.0 response field")
+                    }
+
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Field, E> {
+                        Ok(match v {
+                            "jsonrpc" => Field::JsonRpc,
+                            "id" => Field::Id,
+                            "result" => Field::Result,
+                            "error" => Field::Error,
+                            _ => Field::Unknown,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_identifier(FieldVisitor)
+            }
         }
+
+        struct ResponseVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: serde::de::DeserializeOwned> Visitor<'de> for ResponseVisitor<T> {
+            type Value = JsonRpcResponse<T>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON-RPC 2.0 response object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut jsonrpc: Option<JsonRpcVersion> = None;
+                let mut id: Option<JsonRpcId> = None;
+                let mut result: Option<T> = None;
+                let mut error: Option<JsonRpcError> = None;
+
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::JsonRpc => {
+                            if jsonrpc.is_some() {
+                                return Err(de::Error::duplicate_field("jsonrpc"));
+                            }
+                            jsonrpc = Some(map.next_value()?);
+                        }
+                        Field::Id => {
+                            if id.is_some() {
+                                return Err(de::Error::duplicate_field("id"));
+                            }
+                            id = Some(map.next_value()?);
+                        }
+                        Field::Result => {
+                            if result.is_some() {
+                                return Err(de::Error::duplicate_field("result"));
+                            }
+                            if error.is_some() {
+                                return Err(de::Error::custom(
+                                    "JSON-RPC 2.0 response carries both `result` and `error`; §5 requires exactly one",
+                                ));
+                            }
+                            result = Some(map.next_value()?);
+                        }
+                        Field::Error => {
+                            if error.is_some() {
+                                return Err(de::Error::duplicate_field("error"));
+                            }
+                            if result.is_some() {
+                                return Err(de::Error::custom(
+                                    "JSON-RPC 2.0 response carries both `result` and `error`; §5 requires exactly one",
+                                ));
+                            }
+                            error = Some(map.next_value()?);
+                        }
+                        Field::Unknown => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let jsonrpc = jsonrpc.ok_or_else(|| de::Error::missing_field("jsonrpc"))?;
+                let id = id.ok_or_else(|| {
+                    de::Error::custom("JSON-RPC 2.0 response is missing required `id` member")
+                })?;
+
+                match (result, error) {
+                    (Some(result), None) => Ok(JsonRpcResponse::Success(JsonRpcSuccessResponse {
+                        jsonrpc,
+                        id,
+                        result,
+                    })),
+                    (None, Some(error)) => Ok(JsonRpcResponse::Error(JsonRpcErrorResponse {
+                        jsonrpc,
+                        id,
+                        error,
+                    })),
+                    (Some(_), Some(_)) => Err(de::Error::custom(
+                        "JSON-RPC 2.0 response carries both `result` and `error`; §5 requires exactly one",
+                    )),
+                    (None, None) => Err(de::Error::custom(
+                        "JSON-RPC 2.0 response carries neither `result` nor `error`; §5 requires exactly one",
+                    )),
+                }
+            }
+        }
+
+        deserializer.deserialize_map(ResponseVisitor(std::marker::PhantomData))
     }
 }
 

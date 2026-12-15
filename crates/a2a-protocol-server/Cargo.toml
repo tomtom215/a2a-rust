@@ -84,7 +84,10 @@ postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
 ## (protobuf-native, wire-compatible with the official Go/Python/Java A2A SDKs).
-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "a2a-protocol-types/proto"]
+grpc = ["dep:tonic", "tonic?/gzip", "tonic?/zstd", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "a2a-protocol-types/proto"]
+## Enable opt-in HTTP wire compression (`gzip`, `zstd`, `br`) with bounded
+## streaming decompression on the JSON-RPC and REST dispatchers.
+compression = ["a2a-protocol-net/compression"]
 ## TLS on the server's own gRPC listener. `GrpcDispatcher::with_tls` takes a
 ## `tonic::transport::ServerTlsConfig` — the server certificate and key, and
 ## optionally a client CA for mutual TLS — re-exported from `dispatch::grpc`

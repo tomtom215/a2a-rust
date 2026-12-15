@@ -140,6 +140,8 @@ impl RestDispatcher {
             .get(hyper::header::ORIGIN)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
+        let negotiated_encoding =
+            super::compression::negotiate_response_encoding(req.headers(), &self.config);
         let negotiable = !is_options && media_type::is_negotiable_path(req.uri().path());
         let mut resp = self.dispatch_unlabelled(req).await;
         record_if_refused(&*self.handler, RpcSystem::HttpJson, started, &mut resp);
@@ -153,6 +155,10 @@ impl RestDispatcher {
             } else {
                 cors.apply_headers_for(&mut resp, request_origin.as_deref());
             }
+        }
+        if !is_admin {
+            resp = super::compression::compress_response(resp, negotiated_encoding, &self.config)
+                .await;
         }
         // RFC 9110 §9.3.2: a HEAD response MUST NOT contain a message body,
         // while preserving headers (including exact Content-Length).
@@ -242,7 +248,7 @@ impl RestDispatcher {
                 .card_handler
                 .as_ref()
                 .map_or_else(not_found_response, |h| {
-                    h.handle(&req).map(http_body_util::BodyExt::boxed)
+                    h.handle_with_body(&req).map(http_body_util::BodyExt::boxed)
                 });
             call.finish(&resp);
             return resp;
@@ -257,6 +263,13 @@ impl RestDispatcher {
             return refused(server_error_to_response(
                 &crate::error::ServerError::Protocol(err),
             ));
+        }
+
+        // Validate Content-Encoding before routing or reading any body.
+        if let Err((status, msg)) =
+            super::compression::check_request_encoding(req.headers(), &self.config)
+        {
+            return refused(error_json_response(status, &msg));
         }
 
         // Validate the A2A-Version header per spec §3.6.2: absent or empty

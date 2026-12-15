@@ -40,8 +40,8 @@ pub(super) fn build_http_transport(
     client: impl FnOnce() -> ClientResult<crate::transport::HttpClient>,
 ) -> ClientResult<Box<dyn Transport>> {
     match canonical_binding(binding) {
-        Some(BINDING_JSONRPC) => Ok(Box::new(
-            JsonRpcTransport::from_client(
+        Some(BINDING_JSONRPC) => {
+            let transport = JsonRpcTransport::from_client(
                 endpoint,
                 client()?,
                 config.request_timeout,
@@ -49,10 +49,16 @@ pub(super) fn build_http_transport(
             )?
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
-            .with_load_origin(load_origin),
-        )),
-        Some(BINDING_HTTP_JSON) => Ok(Box::new(
-            RestTransport::from_client(
+            .with_load_origin(load_origin);
+            #[cfg(feature = "compression")]
+            let transport = match &config.http_compression {
+                Some(comp) => transport.with_compression(comp.clone()),
+                None => transport,
+            };
+            Ok(Box::new(transport))
+        }
+        Some(BINDING_HTTP_JSON) => {
+            let transport = RestTransport::from_client(
                 endpoint,
                 client()?,
                 config.request_timeout,
@@ -61,8 +67,14 @@ pub(super) fn build_http_transport(
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
             .with_subscribe_method(config.subscribe_method)
-            .with_load_origin(load_origin),
-        )),
+            .with_load_origin(load_origin);
+            #[cfg(feature = "compression")]
+            let transport = match &config.http_compression {
+                Some(comp) => transport.with_compression(comp.clone()),
+                None => transport,
+            };
+            Ok(Box::new(transport))
+        }
         Some(BINDING_GRPC) => Err(ClientError::Config(GRPC_NOT_SYNC.into())),
         Some(ws) if ws == WEBSOCKET_BINDING_URI => Err(ClientError::Config(WS_NOT_SYNC.into())),
         _ => Err(ClientError::Config(format!(

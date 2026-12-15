@@ -133,7 +133,8 @@ fn upper_bound_len(message: &Message) -> usize {
 fn part_bound(part: &a2a_protocol_types::message::Part) -> usize {
     use a2a_protocol_types::message::PartContent;
     let content = match &part.content {
-        PartContent::Text(s) | PartContent::Raw(s) | PartContent::Url(s) => str_bound(s),
+        PartContent::Text(s) | PartContent::Url(s) => str_bound(s),
+        PartContent::Raw(b) => bytes_bound(b),
         PartContent::Data(v) => value_bound(v),
         // A variant added later is measured exactly rather than guessed at.
         other => serde_json::to_vec(other).map_or(usize::MAX, |v| v.len()),
@@ -147,6 +148,10 @@ fn part_bound(part: &a2a_protocol_types::message::Part) -> usize {
 
 const fn str_bound(s: &str) -> usize {
     s.len().saturating_mul(6).saturating_add(2)
+}
+
+const fn bytes_bound(b: &[u8]) -> usize {
+    b.len().div_ceil(3).saturating_mul(4).saturating_add(2)
 }
 
 fn value_bound(value: &serde_json::Value) -> usize {
@@ -348,7 +353,7 @@ mod tests {
             let mut part = Part::text("");
             part.content = match self.below(4) {
                 0 => PartContent::Text(self.string()),
-                1 => PartContent::Raw(self.string()),
+                1 => PartContent::Raw(self.string().into_bytes().into()),
                 2 => PartContent::Url(self.string()),
                 _ => PartContent::Data(self.value(0)),
             };

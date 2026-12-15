@@ -157,6 +157,7 @@ Shared configuration for JSON-RPC, REST, and Axum dispatchers. Pass to
 | `agent_card_max_age` | `u32` | 3600 | `Cache-Control: max-age`, in seconds, for the public agent card; set it to how often the card changes (spec §8.6.1) |
 | `base_path` | `Option<String>` | none | `with_base_path("/agents/billing")`: a path prefix a reverse proxy keeps, taken off a request's path before routing (the card is then under the prefix, a tenant segment after it); a request outside it is routed as before |
 | `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
+| `compression` | `Option<HttpCompressionConfig>` | None (off) | `compression` feature: opt-in HTTP `gzip`/`zstd`/`br` request decompression (bounded to `max_request_body_size`; bombs return 413, unsupported/stacked encodings return 415) and non-SSE response compression (`with_compression`) |
 
 ### GrpcConfig
 
@@ -169,6 +170,8 @@ Configuration for the gRPC dispatcher (requires `grpc` feature).
 | `stream_channel_capacity` | `usize` | 64 | Bounded channel for streaming responses |
 | `require_version_header` | `bool` | true | Reject a call with no `a2a-version` metadata as `VersionNotSupported` |
 | `supported_versions` | `Vec<ProtocolVersion>` | `[V1_0]` | A2A protocol versions this gRPC dispatcher accepts and threads into `CallContext::protocol_version` (`with_supported_versions`); deduplicated in order, empty falls back to `[V1_0]` |
+| `accept_compression` | `Vec<GrpcCompression>` | `[]` | Inbound gRPC frame compression encodings accepted (`Gzip`, `Zstd`, via `with_accept_compression`); decompressed frames remain bounded by `max_message_size` |
+| `send_compression` | `Vec<GrpcCompression>` | `[]` | Outbound gRPC frame compression encodings offered on responses when the client advertises support (`with_send_compression`) |
 
 ### PushRetryPolicy
 
@@ -315,6 +318,9 @@ Prefer `ClientBuilder::connect(url).await?` when starting from an agent URL: it 
 | `with_grpc_keep_alive` | `(Duration, Duration)` | None (off) | `(interval, timeout)` for HTTP/2 PING keep-alive on `build_grpc` connections |
 | `with_tls_config` | `rustls::ClientConfig` | Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR` | `tls-rustls` feature: the TLS the JSON-RPC and HTTP+JSON bindings use — a private CA, a pinned self-signed certificate, or a client certificate (`tls::tls_config_from_pem` builds one from PEM). Proxies come from `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`, for every binding: WebSocket and gRPC through a `CONNECT` tunnel |
 | `with_grpc_tls_config` | `ClientTlsConfig` | Mozilla roots plus `SSL_CERT_FILE` / `SSL_CERT_DIR`; one you give is exact (`transport::grpc::tls_config_from_pem` keeps the defaults) | `grpc-tls` feature: the TLS settings `build_grpc` uses for an `https://` endpoint, explicit or policy-chosen — a private CA, a client certificate, or a server name that differs from the host |
+| `with_grpc_send_compression` | `GrpcCompression` | None (off) | `grpc` feature: compress outbound gRPC request frames (`Gzip` or `Zstd`) on channels built by `build_grpc` / `build_async` |
+| `with_grpc_accept_compression` | `impl IntoIterator<Item = GrpcCompression>` | `[]` | `grpc` feature: advertise accepted gRPC response compression encodings (`Gzip`, `Zstd`) on channels built by `build_grpc` / `build_async` |
+| `with_http_compression` | `HttpClientCompressionConfig` | None (off) | `compression` feature: opt-in HTTP wire compression (`gzip`, `zstd`, `br`) on JSON-RPC and HTTP+JSON transports with streaming decompression capped at `max_response_size` (SSE requests never advertise `Accept-Encoding`) |
 | `with_interceptor` | `impl CallInterceptor` | Empty chain | Client middleware |
 | `with_max_response_size` | `usize` | 32 MiB | Largest buffered (non-streaming) response body; JSON-RPC and REST enforce it and gRPC takes it as its `max_message_size`. Not applied to a transport given to `with_custom_transport` (`WebSocketTransport` has its own `max_message_size`) |
 | `with_custom_transport` | `impl Transport` | None | Use this transport instead of the one built from the endpoint and binding |
@@ -349,6 +355,8 @@ and the `with_*` setters.
 | `http2_keep_alive_timeout` | `Duration` | 20s | How long to wait for the answer to such a PING before the connection is dropped; read only with the interval |
 | `bare_address_scheme` | `GrpcBareAddressScheme` | `HttpsExceptLoopback` | Scheme used for a bare `host:port` target (an `http://`/`https://` URL is used as-is) |
 | `tls_config` | `Option<ClientTlsConfig>` | None (bundled Mozilla roots) | `grpc-tls` feature: pin a private CA or present a client certificate for `https://` endpoints |
+| `send_compression` | `Option<GrpcCompression>` | None (off) | Compress outbound gRPC requests (`Gzip` or `Zstd`, via `with_send_compression`) |
+| `accept_compression` | `Vec<GrpcCompression>` | `[]` | Advertise accepted gRPC response compression encodings (`Gzip`, `Zstd`, via `with_accept_compression`); decompressed frames remain bounded by `max_message_size` |
 
 ### RetryPolicy
 

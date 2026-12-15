@@ -66,6 +66,7 @@ pub fn emit(
     {
         let tmp = TempDir::new("types")?;
         let mut cfg = prost_build::Config::new();
+        cfg.bytes([".lf.a2a.v1.Part.raw"]);
         cfg.out_dir(tmp.path());
         cfg.compile_fds(fds.clone())
             .map_err(|e| format!("prost-build (types): {e}"))?;
@@ -245,6 +246,7 @@ mod tests {
 
         let types = files.get(TYPES_PROTO_PATH).expect("types module");
         assert!(types.contains("pub struct Task {"));
+        assert!(types.contains("Raw(::prost::bytes::Bytes)"));
         assert!(types.contains("rustdoc::bare_urls"));
         assert!(!types.contains("pub mod a2a_service_client"));
         assert!(!types.contains("pub mod a2a_service_server"));

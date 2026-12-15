@@ -32,10 +32,10 @@ crypto-ring = ["dep:ring"]
 # audit T2).
 # `x509-parser` reads the certificate a JWK's `x5c` carries, so a key whose
 # certificate has expired is not used to verify (spec §8.4.3).
-signing = ["dep:base64", "crypto-aws-lc-rs", "dep:x509-parser", "serde_json/float_roundtrip", "dep:zeroize"]
+signing = ["crypto-aws-lc-rs", "dep:x509-parser", "serde_json/float_roundtrip", "dep:zeroize"]
 ## Enable agent card signing (JWS, RFC 8785 canonicalization) using the opt-in
 ## `ring` cryptographic backend with no `aws-lc-rs` dependency.
-signing-ring = ["dep:base64", "crypto-ring", "dep:x509-parser", "serde_json/float_roundtrip", "dep:zeroize"]
+signing-ring = ["crypto-ring", "dep:x509-parser", "serde_json/float_roundtrip", "dep:zeroize"]
 ## Enable the canonical A2A protobuf message types (`lf.a2a.v1`, prost-generated)
 ## and lossless conversions to/from the serde domain types. Wire-compatible with
 ## the official Go/Python/Java A2A SDKs. Pure data — still no I/O; the gRPC
@@ -43,14 +43,14 @@ signing-ring = ["dep:base64", "crypto-ring", "dep:x509-parser", "serde_json/floa
 proto = [
     "dep:prost",
     "dep:prost-types",
-    "dep:base64",
     "dep:time",
 ]
 
 [dependencies]
 serde       = { workspace = true }
 serde_json  = { workspace = true }
-base64      = { version = "0.23", optional = true }
+bytes       = "1.11.1"
+base64      = "0.23"
 aws-lc-rs   = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring        = { version = "0.17.12", optional = true }
 x509-parser = { version = ">=0.18, <0.19", optional = true, default-features = false }
@@ -67,7 +67,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 proptest  = "1"
 criterion = { workspace = true }
 ring      = "0.17.12"
-base64    = "0.23"
 # Mints the X.509 certificates the `x5c` tests verify against.
 rcgen     = "0.14"
 zeroize   = { version = ">=1.8, <2", default-features = false, features = ["alloc"] }

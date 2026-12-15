@@ -71,6 +71,11 @@ tracing = { version = ">=0.1.40, <0.2" }
 # Test-only: capture emitted tracing events so log-only branches are assertable.
 tracing-subscriber = { version = ">=0.3.18, <0.4", default-features = false, features = ["fmt", "std"] }
 
+# Wire compression (optional — behind `compression` feature flag)
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+zstd   = { version = "0.14" }
+brotli = { version = "9.1" }
+
 # gRPC (optional — behind `grpc` feature flag)
 tonic        = { version = "0.14" }
 prost        = { version = "0.14" }

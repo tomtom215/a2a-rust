@@ -237,7 +237,7 @@ fn tck_part_type_discriminator() {
     let raw_part: Part = serde_json::from_value(raw_golden.clone()).unwrap();
     match &raw_part.content {
         PartContent::Raw(raw) => {
-            assert_eq!(raw, "SGVsbG8=");
+            assert_eq!(raw.as_ref(), b"Hello");
         }
         _ => panic!("expected Raw variant"),
     }

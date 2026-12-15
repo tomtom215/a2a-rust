@@ -152,7 +152,7 @@ async fn part_constructors() {
         "Part::text should produce PartContent::Text"
     );
 
-    let raw = Part::raw("base64data");
+    let raw = Part::raw(b"rawbytes".as_slice());
     assert!(
         matches!(raw.content, PartContent::Raw(..)),
         "Part::raw should produce PartContent::Raw"

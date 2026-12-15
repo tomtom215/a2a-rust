@@ -81,7 +81,15 @@ impl ClientBuilder {
             Some(tls) => grpc_config.with_tls_config(tls),
             None => grpc_config,
         };
-        grpc_config
+        let grpc_config = match self.grpc_send_compression {
+            Some(enc) => grpc_config.with_send_compression(enc),
+            None => grpc_config,
+        };
+        if self.grpc_accept_compression.is_empty() {
+            grpc_config
+        } else {
+            grpc_config.with_accept_compression(self.grpc_accept_compression.iter().copied())
+        }
     }
 
     /// A cap of zero would refuse every call: refused here, before anything

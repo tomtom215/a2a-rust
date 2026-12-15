@@ -172,7 +172,7 @@ mod tests {
     /// decision rather than a drift.
     #[tokio::test]
     async fn a_textless_message_echoes_a_placeholder_rather_than_failing() {
-        let (result, events) = drive(&ctx_with(vec![Part::raw("aGk=")])).await;
+        let (result, events) = drive(&ctx_with(vec![Part::raw(b"hi".as_slice())])).await;
         assert!(result.is_ok(), "echo does not refuse a textless message");
         assert_eq!(artifacts(&events)[0].1, "Echo: <no text>");
     }

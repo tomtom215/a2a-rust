@@ -337,6 +337,11 @@ pub struct ClientConfig {
     /// which sends `POST` and automatically retries once with `GET` on HTTP
     /// `405 Method Not Allowed`.
     pub subscribe_method: crate::transport::SubscribeMethod,
+
+    /// Opt-in HTTP wire compression settings (`compression` feature).
+    /// Default: `None` (disabled).
+    #[cfg(feature = "compression")]
+    pub http_compression: Option<crate::transport::HttpClientCompressionConfig>,
 }
 
 impl ClientConfig {
@@ -389,6 +394,8 @@ impl ClientConfig {
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
             subscribe_method: crate::transport::SubscribeMethod::default(),
+            #[cfg(feature = "compression")]
+            http_compression: None,
         }
     }
 }
@@ -419,6 +426,8 @@ impl Default for ClientConfig {
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
             subscribe_method: crate::transport::SubscribeMethod::default(),
+            #[cfg(feature = "compression")]
+            http_compression: None,
         }
     }
 }

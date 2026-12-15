@@ -202,7 +202,7 @@ fn groups() -> Vec<(Value, Vec<Part>)> {
             vec![
                 Part::text("first"),
                 Part::url("https://example.com/x").with_media_type("text/plain"),
-                Part::raw("AAECAw=="),
+                Part::raw(&[0u8, 1, 2, 3][..]),
             ],
         ),
         (

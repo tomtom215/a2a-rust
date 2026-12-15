@@ -40,10 +40,44 @@ impl A2aClient {
         const METHOD: &str = "GetExtendedAgentCard";
         self.require_declared(crate::declared::Capability::ExtendedAgentCard, METHOD)?;
 
+        let tenant = self.tenant_or_default(None)?;
+
+        if self.uses_typed_path() && !self.content.has_card_keys() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let params = tenant.map_or_else(
+                a2a_protocol_types::params::GetExtendedAgentCardParams::new,
+                |t| a2a_protocol_types::params::GetExtendedAgentCardParams::new().with_tenant(t),
+            );
+            let typed_req = crate::transport::TypedRequest::GetExtendedAgentCard(params);
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::ExtendedAgentCard(card) => {
+                            let card = *card;
+                            crate::received::card(METHOD, &card)?;
+                            self.adopt_capabilities(&card);
+                            self.interceptors.adopt_security(&card);
+                            Ok(card)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         // `GetExtendedAgentCardRequest` has exactly one field, `tenant`
         // (§8.3.2 rule 4 applies to it like any other request). Parameterless
         // stays `null` so the wire is unchanged for single-tenant agents.
-        let params = self.tenant_or_default(None)?.map_or(
+        let params = tenant.map_or(
             serde_json::Value::Null,
             |tenant| serde_json::json!({ "tenant": tenant }),
         );

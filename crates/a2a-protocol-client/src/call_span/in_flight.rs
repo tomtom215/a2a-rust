@@ -104,6 +104,27 @@ impl<'a> InFlight<'a> {
         }
     }
 
+    /// Opens the span of a typed call without constructing a JSON `Value`.
+    pub fn open_typed(client: &'a A2aClient, req: &crate::transport::TypedRequest) -> Self {
+        #[cfg(feature = "tracing")]
+        {
+            let started = Instant::now();
+            Self {
+                client,
+                method: req.method_name(),
+                call: CallSpan::open_typed(&client.peer, req),
+                started,
+                ended: false,
+            }
+        }
+        #[cfg(not(feature = "tracing"))]
+        {
+            Self {
+                _borrowed: std::marker::PhantomData,
+            }
+        }
+    }
+
     /// Writes this call's trace context into `headers` (`call_span::propagate`).
     pub fn propagate(&self, headers: &mut HashMap<String, String>) {
         #[cfg(feature = "otel")]
@@ -146,6 +167,12 @@ impl<'a> InFlight<'a> {
     pub fn response(&mut self, result: &serde_json::Value) {
         #[cfg(feature = "tracing")]
         self.call.response(Some(result));
+    }
+
+    /// The agent answered with a typed `result`: records what it says of its task.
+    pub fn response_typed(&mut self, result: &crate::transport::TypedResponse) {
+        #[cfg(feature = "tracing")]
+        self.call.response_typed(result);
     }
 
     /// The call is over: it failed with `error`, or succeeded.

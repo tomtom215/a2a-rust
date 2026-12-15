@@ -157,6 +157,7 @@ mod kani_proofs;
 pub use agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill};
 pub use artifact::{Artifact, ArtifactId};
 pub use auth_rejection::{AuthRejection, AuthRejectionKind};
+pub use bytes::Bytes;
 pub use error::{A2aError, A2aResult, ErrorCode};
 pub use events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
 pub use extensions::{AgentCardSignature, AgentExtension};

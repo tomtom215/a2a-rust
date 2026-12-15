@@ -5,6 +5,37 @@
 
 //! Configuration for the gRPC dispatcher.
 
+/// Wire compression algorithm for gRPC messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GrpcCompression {
+    /// `gzip` compression (RFC 1952).
+    Gzip,
+    /// `zstd` compression (RFC 8878).
+    Zstd,
+}
+
+impl GrpcCompression {
+    /// Converts to tonic's compression encoding enum.
+    #[must_use]
+    pub(crate) const fn to_tonic(self) -> tonic::codec::CompressionEncoding {
+        match self {
+            Self::Gzip => tonic::codec::CompressionEncoding::Gzip,
+            Self::Zstd => tonic::codec::CompressionEncoding::Zstd,
+        }
+    }
+}
+
+fn dedup_compression(encodings: impl IntoIterator<Item = GrpcCompression>) -> Vec<GrpcCompression> {
+    let mut out = Vec::new();
+    for enc in encodings {
+        if !out.contains(&enc) {
+            out.push(enc);
+        }
+    }
+    out
+}
+
 /// Configuration for the gRPC dispatcher.
 ///
 /// Controls message size limits, compression, and concurrency settings.
@@ -43,6 +74,14 @@ pub struct GrpcConfig {
     /// (`F-019`). Default: `[ProtocolVersion::V1_0]` (strict A2A v1.0.x
     /// conformance).
     pub supported_versions: Vec<a2a_protocol_types::ProtocolVersion>,
+    /// Inbound gRPC compression encodings accepted by the server.
+    ///
+    /// Decompressed frames remain strictly bounded by
+    /// [`max_message_size`](Self::max_message_size). Default: empty (off).
+    pub accept_compression: Vec<GrpcCompression>,
+    /// Outbound gRPC compression encodings the server may use when the client
+    /// advertises support via `grpc-accept-encoding`. Default: empty (off).
+    pub send_compression: Vec<GrpcCompression>,
 }
 
 impl Default for GrpcConfig {
@@ -53,6 +92,8 @@ impl Default for GrpcConfig {
             stream_channel_capacity: 64,
             require_version_header: true,
             supported_versions: vec![a2a_protocol_types::ProtocolVersion::V1_0],
+            accept_compression: Vec::new(),
+            send_compression: Vec::new(),
         }
     }
 }
@@ -96,6 +137,32 @@ impl GrpcConfig {
         versions: impl IntoIterator<Item = a2a_protocol_types::ProtocolVersion>,
     ) -> Self {
         self.supported_versions = crate::dispatch::normalize_supported_versions(versions);
+        self
+    }
+
+    /// Sets the inbound gRPC compression encodings accepted by the server.
+    ///
+    /// Deduplicates while preserving order. Decompressed frames remain capped
+    /// by [`max_message_size`](Self::max_message_size).
+    #[must_use]
+    pub fn with_accept_compression(
+        mut self,
+        encodings: impl IntoIterator<Item = GrpcCompression>,
+    ) -> Self {
+        self.accept_compression = dedup_compression(encodings);
+        self
+    }
+
+    /// Sets the outbound gRPC compression encodings offered on responses when
+    /// the client advertises support.
+    ///
+    /// Deduplicates while preserving order.
+    #[must_use]
+    pub fn with_send_compression(
+        mut self,
+        encodings: impl IntoIterator<Item = GrpcCompression>,
+    ) -> Self {
+        self.send_compression = dedup_compression(encodings);
         self
     }
 }

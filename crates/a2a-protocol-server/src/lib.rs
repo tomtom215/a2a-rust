@@ -221,8 +221,10 @@ pub use dispatch::{
     DispatchConfig, JsonRpcDispatcher, RestDispatcher, negotiate_version_metadata,
     validate_version_metadata,
 };
+#[cfg(feature = "compression")]
+pub use dispatch::{ContentEncoding, HttpCompressionConfig};
 #[cfg(feature = "grpc")]
-pub use dispatch::{GrpcConfig, GrpcDispatcher};
+pub use dispatch::{GrpcCompression, GrpcConfig, GrpcDispatcher};
 #[cfg(feature = "websocket")]
 pub use dispatch::{WebSocketDispatcher, WebSocketUpgrades};
 pub use error::{A2A_RUST_ERROR_DOMAIN, HALTED_REASON, ServerError, ServerResult};

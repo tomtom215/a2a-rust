@@ -73,7 +73,7 @@ fn arb_text_part() -> impl Strategy<Value = Part> {
 }
 
 fn arb_raw_part() -> impl Strategy<Value = Part> {
-    "[a-zA-Z0-9+/=]{0,100}".prop_map(Part::raw)
+    proptest::collection::vec(any::<u8>(), 0..=100).prop_map(Part::raw)
 }
 
 fn arb_url_part() -> impl Strategy<Value = Part> {

@@ -39,6 +39,8 @@ struct ReadmeDoctests;
 #[macro_use]
 mod trace;
 
+#[cfg(feature = "compression")]
+pub mod compression;
 #[cfg(any(
     feature = "tls-rustls",
     feature = "tls-rustls-ring",

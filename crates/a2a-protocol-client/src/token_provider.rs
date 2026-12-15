@@ -239,6 +239,10 @@ impl fmt::Debug for BearerAuthInterceptor {
 }
 
 impl CallInterceptor for BearerAuthInterceptor {
+    fn inspects_params(&self) -> bool {
+        false
+    }
+
     #[allow(clippy::manual_async_fn)]
     fn before<'a>(
         &'a self,
@@ -253,11 +257,34 @@ impl CallInterceptor for BearerAuthInterceptor {
     }
 
     #[allow(clippy::manual_async_fn)]
+    fn before_headers<'a>(
+        &'a self,
+        _method: &'a str,
+        extra_headers: &'a mut std::collections::HashMap<String, String>,
+        _query_params: &'a mut Vec<(String, String)>,
+    ) -> impl Future<Output = ClientResult<()>> + Send + 'a {
+        async move {
+            let token = self.provider.access_token().await?;
+            extra_headers.insert("authorization".to_owned(), format!("Bearer {token}"));
+            Ok(())
+        }
+    }
+
+    #[allow(clippy::manual_async_fn)]
     fn after<'a>(
         &'a self,
         _resp: &'a ClientResponse,
     ) -> impl Future<Output = ClientResult<()>> + Send + 'a {
         async move { Ok(()) }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn after_status<'a>(
+        &'a self,
+        _method: &'a str,
+        _status_code: u16,
+    ) -> impl Future<Output = ClientResult<()>> + Send + 'a {
+        async { Ok(()) }
     }
 
     /// A `401` from the agent means the token this interceptor attached was
@@ -269,15 +296,35 @@ impl CallInterceptor for BearerAuthInterceptor {
         req: &'a ClientRequest,
         err: &'a ClientError,
     ) -> impl Future<Output = ()> + Send + 'a {
+        self.invalidate_on_401(&req.extra_headers, err);
+        std::future::ready(())
+    }
+
+    fn on_error_headers<'a>(
+        &'a self,
+        _method: &'a str,
+        extra_headers: &'a std::collections::HashMap<String, String>,
+        _query_params: &'a [(String, String)],
+        err: &'a ClientError,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.invalidate_on_401(extra_headers, err);
+        std::future::ready(())
+    }
+}
+
+impl BearerAuthInterceptor {
+    fn invalidate_on_401(
+        &self,
+        extra_headers: &std::collections::HashMap<String, String>,
+        err: &ClientError,
+    ) {
         if matches!(err, ClientError::UnexpectedStatus { status: 401, .. })
-            && let Some(token) = req
-                .extra_headers
+            && let Some(token) = extra_headers
                 .get("authorization")
                 .and_then(|v| v.strip_prefix("Bearer "))
         {
             self.provider.invalidate(token);
         }
-        std::future::ready(())
     }
 }
 

@@ -17,9 +17,9 @@ use crate::streaming::EventStream;
 use crate::transport::Transport;
 
 /// Runs a unary call under `guard` and records its outcome.
-pub async fn unary<F>(mut guard: CallGuard, call: F) -> ClientResult<serde_json::Value>
+pub async fn unary<T, F>(mut guard: CallGuard, call: F) -> ClientResult<T>
 where
-    F: Future<Output = ClientResult<serde_json::Value>>,
+    F: Future<Output = ClientResult<T>>,
 {
     let result = call.await;
     guard.record(outcome_of(&result));
@@ -152,6 +152,45 @@ impl Transport for OriginTransport {
                     extra_headers,
                     query,
                 ),
+            )
+            .await
+        })
+    }
+
+    fn supports_typed(&self) -> bool {
+        self.inner.supports_typed()
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::transport::TypedResponse>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let guard = self.admit()?;
+            unary(
+                guard,
+                self.inner
+                    .send_typed_request_with_query(request, extra_headers, query),
+            )
+            .await
+        })
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let guard = self.admit()?;
+            stream(
+                guard,
+                self.inner
+                    .send_typed_streaming_request_with_query(request, extra_headers, query),
             )
             .await
         })

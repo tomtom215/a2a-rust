@@ -7,7 +7,7 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Full, combinators::BoxBody};
 use hyper::body::Incoming;
 
 use super::JsonRpcDispatcher;
@@ -41,26 +41,29 @@ impl JsonRpcDispatcher {
                 req,
                 super::super::card_connection(req.extensions()),
             );
+            let is_head = *req.method() == hyper::Method::HEAD;
+            let negotiated =
+                super::super::compression::negotiate_response_encoding(req.headers(), &self.config);
             let mut resp = self.card_handler.as_ref().map_or_else(
                 || {
                     const MISSING_CARD_BODY: &[u8] = br#"{"error":"agent card not configured"}"#;
-                    let is_head = *req.method() == hyper::Method::HEAD;
-                    let body = if is_head {
-                        Vec::new()
-                    } else {
-                        MISSING_CARD_BODY.to_vec()
-                    };
-                    let mut resp = json_response(404, body);
+                    let mut resp = json_response(404, MISSING_CARD_BODY.to_vec());
                     resp.headers_mut().insert(
                         hyper::header::CONTENT_LENGTH,
                         hyper::header::HeaderValue::from(MISSING_CARD_BODY.len()),
                     );
                     resp
                 },
-                |h| h.handle(req).map(http_body_util::BodyExt::boxed),
+                |h| h.handle_with_body(req).map(http_body_util::BodyExt::boxed),
             );
             if let Some(ref cors) = self.cors {
                 cors.apply_headers_for(&mut resp, request_origin);
+            }
+            resp =
+                super::super::compression::compress_response(resp, negotiated, &self.config).await;
+            if is_head {
+                let (parts, _body) = resp.into_parts();
+                resp = hyper::Response::from_parts(parts, Full::new(Bytes::new()).boxed());
             }
             call.finish(&resp);
             return Some(resp);

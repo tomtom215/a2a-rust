@@ -29,7 +29,7 @@ pub(super) fn wrapped(cipher: Aes256GcmCipher) -> (EncryptedTaskStore, Arc<InMem
 /// Every place a part can sit, each carrying the secret in a different
 /// field of the part.
 pub(super) fn task(id: &str) -> Task {
-    let raw = Part::raw("U0VDUkVU")
+    let raw = Part::raw(SECRET.as_bytes().to_vec())
         .with_filename(format!("{SECRET}.pdf"))
         .with_media_type("application/pdf");
     let noted = Part::text("x").with_metadata(serde_json::json!({ "note": SECRET }));

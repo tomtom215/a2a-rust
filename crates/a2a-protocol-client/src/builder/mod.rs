@@ -144,6 +144,12 @@ pub struct ClientBuilder {
     /// [`build_grpc`]: ClientBuilder::build_grpc
     #[cfg(feature = "grpc-tls")]
     pub(super) grpc_tls_config: Option<crate::transport::grpc::ClientTlsConfig>,
+    /// Optional outbound gRPC compression for [`build_grpc`](Self::build_grpc).
+    #[cfg(feature = "grpc")]
+    pub(super) grpc_send_compression: Option<crate::transport::grpc::GrpcCompression>,
+    /// Inbound gRPC response compression encodings advertised by [`build_grpc`](Self::build_grpc).
+    #[cfg(feature = "grpc")]
+    pub(super) grpc_accept_compression: Vec<crate::transport::grpc::GrpcCompression>,
     /// The card's agent, for the client's spans; `None` unless the builder
     /// came from a card.
     pub(super) agent: Option<std::sync::Arc<(String, String, String)>>,
@@ -197,6 +203,10 @@ impl ClientBuilder {
             grpc_keep_alive: None,
             #[cfg(feature = "grpc-tls")]
             grpc_tls_config: None,
+            #[cfg(feature = "grpc")]
+            grpc_send_compression: None,
+            #[cfg(feature = "grpc")]
+            grpc_accept_compression: Vec::new(),
             card_interfaces: Vec::new(),
             fallback_interfaces: Vec::new(),
             tenant_set: false,
@@ -342,6 +352,10 @@ impl ClientBuilder {
             grpc_keep_alive: None,
             #[cfg(feature = "grpc-tls")]
             grpc_tls_config: None,
+            #[cfg(feature = "grpc")]
+            grpc_send_compression: None,
+            #[cfg(feature = "grpc")]
+            grpc_accept_compression: Vec::new(),
             card_interfaces: card.supported_interfaces.clone(),
             fallback_interfaces: candidates.collect(),
             tenant_set: false,
@@ -641,6 +655,47 @@ impl ClientBuilder {
     #[must_use]
     pub fn with_grpc_tls_config(mut self, tls: crate::transport::grpc::ClientTlsConfig) -> Self {
         self.grpc_tls_config = Some(tls);
+        self
+    }
+
+    /// Compresses outbound gRPC requests built by `build_grpc` / `build_async`
+    /// using `encoding` (`grpc` feature).
+    #[cfg(feature = "grpc")]
+    #[must_use]
+    pub const fn with_grpc_send_compression(
+        mut self,
+        encoding: crate::transport::grpc::GrpcCompression,
+    ) -> Self {
+        self.grpc_send_compression = Some(encoding);
+        self
+    }
+
+    /// Advertises `encodings` for compressed gRPC responses on channels built
+    /// by `build_grpc` / `build_async` (`grpc` feature).
+    #[cfg(feature = "grpc")]
+    #[must_use]
+    pub fn with_grpc_accept_compression(
+        mut self,
+        encodings: impl IntoIterator<Item = crate::transport::grpc::GrpcCompression>,
+    ) -> Self {
+        self.grpc_accept_compression = encodings.into_iter().collect();
+        self
+    }
+
+    /// Enables opt-in HTTP wire compression (`gzip`, `zstd`, `br`) on
+    /// JSON-RPC and HTTP+JSON transports (`compression` feature).
+    ///
+    /// Outgoing request bodies are compressed when `send_encoding` is set and
+    /// the body meets `min_request_bytes`. Non-SSE responses advertise
+    /// `Accept-Encoding` and decompress with streaming byte bounds capped at
+    /// `max_response_size`. SSE requests never advertise `Accept-Encoding`.
+    #[cfg(feature = "compression")]
+    #[must_use]
+    pub fn with_http_compression(
+        mut self,
+        compression: crate::transport::HttpClientCompressionConfig,
+    ) -> Self {
+        self.config.http_compression = Some(compression);
         self
     }
 

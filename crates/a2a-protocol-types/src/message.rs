@@ -17,9 +17,113 @@
 //! - `{"url": "https://...", "filename": "f.png", "mediaType": "image/png"}`
 //! - `{"data": {...}}`
 
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
+use crate::error::{A2aError, A2aResult};
 use crate::task::{ContextId, TaskId};
+
+/// JSON base64 serde boundary for [`PartContent::Raw`].
+///
+/// In memory, raw file parts stay as [`Bytes`] so protobuf/gRPC paths are
+/// zero-copy and zero-base64; JSON serialization encodes standard padded
+/// base64 (`ProtoJSON`) and JSON deserialization decodes standard or URL-safe
+/// base64 (with or without padding), strictly rejecting invalid base64.
+pub(crate) mod raw_base64 {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    use bytes::Bytes;
+    use serde::{Deserializer, Serializer, de};
+
+    /// Encodes `bytes` as RFC 4648 standard base64 with padding (`ProtoJSON`)
+    /// without allocating an intermediate `String` for large payloads.
+    pub fn serialize<S>(bytes: &Bytes, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        struct Base64Display<'a>(&'a [u8]);
+
+        impl std::fmt::Display for Base64Display<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                // Chunk size MUST be a multiple of 3 bytes so intermediate
+                // chunks emit no padding and concatenate to the exact RFC 4648
+                // output of the whole slice.
+                const CHUNK_IN: usize = 3 * 256;
+                let mut buf = [0u8; 4 * 256];
+                for chunk in self.0.chunks(CHUNK_IN) {
+                    let n = STANDARD
+                        .encode_slice(chunk, &mut buf)
+                        .map_err(|_| std::fmt::Error)?;
+                    let s = std::str::from_utf8(&buf[..n]).map_err(|_| std::fmt::Error)?;
+                    f.write_str(s)?;
+                }
+                Ok(())
+            }
+        }
+
+        // Fast path for small payloads: encode once on the stack.
+        if bytes.len() <= 3 * 256 {
+            let mut buf = [0u8; 4 * 256];
+            if let Ok(n) = STANDARD.encode_slice(bytes, &mut buf)
+                && let Ok(s) = std::str::from_utf8(&buf[..n])
+            {
+                return serializer.serialize_str(s);
+            }
+        }
+        // Stream 1 KiB stack chunks directly into serializers like `serde_json`
+        // without allocating a full 4/3× intermediate `String`.
+        serializer.collect_str(&Base64Display(bytes))
+    }
+
+    /// Decodes a base64 string into raw bytes, accepting standard and URL-safe
+    /// alphabets with or without padding (`ProtoJSON`) and rejecting invalid
+    /// base64.
+    pub(crate) fn decode(s: &str) -> Result<Bytes, base64::DecodeError> {
+        STANDARD
+            .decode(s)
+            .or_else(|_| STANDARD_NO_PAD.decode(s))
+            .or_else(|_| URL_SAFE.decode(s))
+            .or_else(|_| URL_SAFE_NO_PAD.decode(s))
+            .map(Bytes::from)
+    }
+
+    /// Single-pass `Deserialize` decoding directly from a borrowed `&str`
+    /// without allocating an intermediate `String` for unescaped JSON strings.
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Bytes, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawBase64Visitor;
+
+        impl de::Visitor<'_> for RawBase64Visitor {
+            type Value = Bytes;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a base64-encoded string")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Bytes, E> {
+                decode(v).map_err(|e| E::custom(format!("invalid base64: {e}")))
+            }
+        }
+
+        deserializer.deserialize_str(RawBase64Visitor)
+    }
+
+    /// Helper newtype used by [`super::Part`]'s hand-rolled single-pass
+    /// deserializer to invoke [`deserialize`] without intermediate `String`
+    /// buffering.
+    pub(super) struct RawField(pub(super) Bytes);
+
+    impl<'de> serde::Deserialize<'de> for RawField {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            deserialize(deserializer).map(Self)
+        }
+    }
+}
 
 // ── MessageId ─────────────────────────────────────────────────────────────────
 
@@ -369,7 +473,7 @@ impl<'de> serde::Deserialize<'de> for Part {
                 A: MapAccess<'de>,
             {
                 let mut text: Option<String> = None;
-                let mut raw: Option<String> = None;
+                let mut raw: Option<Bytes> = None;
                 let mut url: Option<String> = None;
                 let mut data: Option<serde_json::Value> = None;
                 let mut metadata: Option<serde_json::Value> = None;
@@ -388,7 +492,8 @@ impl<'de> serde::Deserialize<'de> for Part {
                             if raw.is_some() {
                                 return Err(de::Error::duplicate_field("raw"));
                             }
-                            raw = Some(map.next_value()?);
+                            let decoded: raw_base64::RawField = map.next_value()?;
+                            raw = Some(decoded.0);
                         }
                         Field::Url => {
                             if url.is_some() {
@@ -478,15 +583,33 @@ impl Part {
         }
     }
 
-    /// Creates a raw bytes [`Part`] (base64-encoded).
+    /// Creates a raw bytes [`Part`].
+    ///
+    /// Bytes are stored verbatim in memory (avoiding redundant base64 work on
+    /// binary transports such as gRPC) and base64-encoded at the JSON wire
+    /// boundary.
     #[must_use]
-    pub fn raw(raw: impl Into<String>) -> Self {
+    pub fn raw(raw: impl Into<Bytes>) -> Self {
         Self {
             content: PartContent::Raw(raw.into()),
             metadata: None,
             filename: None,
             media_type: None,
         }
+    }
+
+    /// Creates a raw bytes [`Part`] by decoding a base64-encoded string.
+    ///
+    /// Accepts standard and URL-safe base64 alphabets with or without padding.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError`] with [`crate::ErrorCode::InvalidParams`] if
+    /// `encoded` is not valid base64.
+    pub fn from_base64(encoded: &str) -> A2aResult<Self> {
+        let bytes = raw_base64::decode(encoded)
+            .map_err(|e| A2aError::invalid_params(format!("invalid base64: {e}")))?;
+        Ok(Self::raw(bytes))
     }
 
     /// Creates a URL [`Part`].
@@ -541,13 +664,22 @@ impl Part {
         }
     }
 
+    /// Returns the raw byte content of this part, or `None` if it is not a raw part.
+    #[must_use]
+    pub fn raw_bytes(&self) -> Option<&[u8]> {
+        match &self.content {
+            PartContent::Raw(bytes) => Some(bytes.as_ref()),
+            _ => None,
+        }
+    }
+
     // ── Backward-compatible constructors ─────────────────────────────────
 
-    /// Creates a file [`Part`] from raw bytes (base64-encoded).
+    /// Creates a file [`Part`] from raw bytes.
     ///
     /// **Deprecated:** Use [`Part::raw`] instead.
     #[must_use]
-    pub fn file_bytes(bytes: impl Into<String>) -> Self {
+    pub fn file_bytes(bytes: impl Into<Bytes>) -> Self {
         Self::raw(bytes)
     }
 
@@ -561,16 +693,21 @@ impl Part {
 
     /// Creates a file [`Part`] from a legacy [`FileContent`] struct.
     ///
+    /// When `file.bytes` is set, decodes it as base64 (matching v0.3 wire
+    /// semantics); if the string is not valid base64, falls back to storing
+    /// its raw UTF-8 bytes.
+    ///
     /// **Deprecated:** Use [`Part::raw`] or [`Part::url`] with builder methods.
     #[must_use]
     pub fn file(file: FileContent) -> Self {
-        let mut part = if let Some(bytes) = file.bytes {
+        let mut part = if let Some(b64) = file.bytes {
+            let bytes = raw_base64::decode(&b64).unwrap_or_else(|_| Bytes::from(b64));
             Self::raw(bytes)
         } else if let Some(uri) = file.uri {
             Self::url(uri)
         } else {
             // Neither bytes nor uri set — create an empty raw part.
-            Self::raw("")
+            Self::raw(Bytes::new())
         };
         part.filename = file.name;
         part.media_type = file.mime_type;
@@ -682,7 +819,7 @@ mod tests {
         // Negative half: a message of only non-text parts has no text.
         let no_text = message_with(vec![
             Part::url("https://example.com/f.pdf"),
-            Part::raw("YmFzZTY0"),
+            Part::raw(Bytes::from_static(b"base64")),
         ]);
         assert_eq!(no_text.text(), None, "no text part means no text");
 
@@ -691,7 +828,7 @@ mod tests {
         // always returned `None` would pass.
         let with_text = message_with(vec![
             Part::url("https://example.com/f.pdf"),
-            Part::raw("YmFzZTY0"),
+            Part::raw(Bytes::from_static(b"base64")),
             Part::text("hello"),
         ]);
         assert_eq!(
@@ -779,18 +916,51 @@ mod tests {
 
     #[test]
     fn raw_part_v1_format() {
-        let part = Part::raw("aGVsbG8=")
+        let part = Part::raw(Bytes::from_static(b"hello"))
             .with_filename("test.png")
             .with_media_type("image/png");
+        assert_eq!(part.raw_bytes(), Some(&b"hello"[..]));
         let json = serde_json::to_string(&part).expect("serialize");
         assert!(json.contains("\"raw\":\"aGVsbG8=\""));
         assert!(json.contains("\"filename\":\"test.png\""));
         assert!(json.contains("\"mediaType\":\"image/png\""));
         assert!(!json.contains("\"type\""));
         let back: Part = serde_json::from_str(&json).expect("deserialize");
-        assert!(matches!(back.content, PartContent::Raw(ref r) if r == "aGVsbG8="));
+        assert!(matches!(back.content, PartContent::Raw(ref r) if r.as_ref() == b"hello"));
         assert_eq!(back.filename.as_deref(), Some("test.png"));
         assert_eq!(back.media_type.as_deref(), Some("image/png"));
+    }
+
+    #[test]
+    fn raw_part_rejects_invalid_base64_on_json_input() {
+        for bad in [
+            r#"{"raw":"@@not-base64"}"#,
+            r#"{"raw":"!!!not-base64!!!"}"#,
+            r#"{"raw":"a"}"#,
+            r#"{"raw":"aGVs\nbG8="}"#,
+            r#"{"raw":123}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Part>(bad).is_err(),
+                "Part must reject invalid base64: {bad}"
+            );
+            assert!(
+                serde_json::from_str::<PartContent>(bad).is_err(),
+                "PartContent must reject invalid base64: {bad}"
+            );
+        }
+        assert!(Part::from_base64("@@not-base64").is_err());
+        let ok = Part::from_base64("aGVsbG8=").expect("valid base64");
+        assert_eq!(ok.raw_bytes(), Some(&b"hello"[..]));
+    }
+
+    #[test]
+    fn raw_part_large_payload_roundtrips_through_json() {
+        let payload: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
+        let part = Part::raw(payload.clone());
+        let json = serde_json::to_string(&part).expect("serialize large raw part");
+        let back: Part = serde_json::from_str(&json).expect("deserialize large raw part");
+        assert_eq!(back.raw_bytes(), Some(payload.as_slice()));
     }
 
     #[test]
@@ -870,8 +1040,8 @@ mod tests {
 
     #[test]
     fn backward_compat_file_bytes_constructor() {
-        let part = Part::file_bytes("aGVsbG8=");
-        assert!(matches!(part.content, PartContent::Raw(_)));
+        let part = Part::file_bytes(Bytes::from_static(b"hello"));
+        assert_eq!(part.raw_bytes(), Some(&b"hello"[..]));
     }
 
     #[test]
@@ -886,7 +1056,7 @@ mod tests {
             .with_name("test.png")
             .with_mime_type("image/png");
         let part = Part::file(fc);
-        assert!(matches!(part.content, PartContent::Raw(ref r) if r == "aGVsbG8="));
+        assert!(matches!(part.content, PartContent::Raw(ref r) if r.as_ref() == b"hello"));
         assert_eq!(part.filename.as_deref(), Some("test.png"));
         assert_eq!(part.media_type.as_deref(), Some("image/png"));
     }
@@ -1167,5 +1337,30 @@ mod tests {
             .with_metadata(serde_json::json!({ "k": "v" }));
         let json = serde_json::to_string(&msg).expect("ser");
         assert_eq!(serde_json::from_str::<Message>(&json).expect("de"), msg);
+    }
+
+    #[test]
+    fn raw_base64_streaming_serializer_matches_standard_encode_across_chunk_boundaries() {
+        use base64::Engine as _;
+        for len in [
+            0usize, 1, 2, 3, 4, 767, 768, 769, 770, 771, 1535, 1536, 1537, 65_536,
+        ] {
+            let raw: Vec<u8> = (0..len)
+                .map(|i| u8::try_from(i.wrapping_mul(31) & 0xff).expect("masked to u8"))
+                .collect();
+            let expected_b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+            let part = Part::raw(Bytes::from(raw.clone()));
+            let json = serde_json::to_string(&part).expect("serialize part");
+            assert_eq!(
+                json,
+                format!(r#"{{"raw":"{expected_b64}"}}"#),
+                "length {len}: JSON base64 output mismatch"
+            );
+            let roundtripped: Part = serde_json::from_str(&json).expect("deserialize part");
+            assert_eq!(roundtripped.raw_bytes(), Some(raw.as_slice()), "len {len}");
+            // Also verify `serde_json::to_value` path.
+            let val = serde_json::to_value(&part).expect("to_value");
+            assert_eq!(val["raw"].as_str(), Some(expected_b64.as_str()));
+        }
     }
 }

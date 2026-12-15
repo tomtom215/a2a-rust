@@ -75,10 +75,8 @@ fn arb_metadata() -> impl Strategy<Value = serde_json::Value> {
 fn arb_part() -> impl Strategy<Value = Part> {
     let content = prop_oneof![
         ".{0,40}".prop_map(PartContent::Text),
-        proptest::collection::vec(any::<u8>(), 0..64).prop_map(|bytes| {
-            use base64::Engine as _;
-            PartContent::Raw(base64::engine::general_purpose::STANDARD.encode(bytes))
-        }),
+        proptest::collection::vec(any::<u8>(), 0..64)
+            .prop_map(|bytes| PartContent::Raw(bytes.into())),
         "https://[a-z]{1,10}\\.example\\.com/[a-z]{0,10}".prop_map(PartContent::Url),
         arb_metadata().prop_map(PartContent::Data),
     ];

@@ -17,8 +17,6 @@
 
 use std::time::Duration;
 
-use base64::Engine as _;
-
 use a2a_protocol_server::RequestContext;
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_types::artifact::Artifact;
@@ -212,8 +210,7 @@ pub(crate) async fn run(
             status(ctx, queue, Completed, "artifact produced").await
         }
         "tck-artifact-file" => {
-            let bytes = base64::engine::general_purpose::STANDARD.encode("document content");
-            let part = Part::raw(bytes)
+            let part = Part::raw(b"document content".as_slice())
                 .with_filename("document.txt")
                 .with_media_type("text/plain");
             artifact(ctx, queue, "file", part, false, true).await?;

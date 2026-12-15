@@ -136,6 +136,33 @@ impl A2aClient {
         params.tenant = self.tenant_or_default(params.tenant.take())?;
         apply_client_config(&mut params, &self.config);
 
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req = crate::transport::TypedRequest::SendMessage(Box::new(params));
+            return self
+                .send_typed(
+                    &typed_req,
+                    &mut extra_headers,
+                    &query_params,
+                    |resp| match resp {
+                        crate::transport::TypedResponse::SendMessage(response) => {
+                            let response = *response;
+                            crate::received::response(&response)?;
+                            self.content.response(&response)?;
+                            Ok(response)
+                        }
+                        other => Err(ClientError::Transport(format!(
+                            "unexpected typed response for {METHOD}: {other:?}"
+                        ))),
+                    },
+                )
+                .await;
+        }
+
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
 
         let mut req = ClientRequest::new(METHOD, params_value);
@@ -168,6 +195,28 @@ impl A2aClient {
 
         params.tenant = self.tenant_or_default(params.tenant.take())?;
         apply_client_config(&mut params, &self.config);
+
+        if self.uses_typed_path() {
+            let mut extra_headers = std::collections::HashMap::new();
+            let mut query_params = Vec::new();
+            self.interceptors
+                .run_before_headers(METHOD, &mut extra_headers, &mut query_params)
+                .await?;
+            let typed_req = crate::transport::TypedRequest::SendStreamingMessage(Box::new(params));
+            let stream = self
+                .send_streaming_typed(&typed_req, &mut extra_headers, &query_params)
+                .await?;
+            let mut stream = self.configure_stream(stream);
+            if let Err(e) = self
+                .interceptors
+                .run_after_status(METHOD, stream.status_code())
+                .await
+            {
+                stream.fail_call(&e);
+                return Err(e);
+            }
+            return Ok(stream);
+        }
 
         let params_value = serde_json::to_value(&params).map_err(ClientError::Serialization)?;
 

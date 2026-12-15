@@ -123,10 +123,15 @@ impl tokio_stream::Stream for BoundedIncoming {
                 this.permit = Some(permit);
                 Poll::Ready(Some(Err(e)))
             }
-            Poll::Ready(Ok((inner, _peer))) => Poll::Ready(Some(Ok(Permitted {
-                inner,
-                _permit: permit,
-            }))),
+            Poll::Ready(Ok((inner, _peer))) => {
+                // Disable Nagle's algorithm so small/medium HTTP/2 frames are
+                // flushed immediately rather than waiting on delayed ACKs.
+                let _ = inner.set_nodelay(true);
+                Poll::Ready(Some(Ok(Permitted {
+                    inner,
+                    _permit: permit,
+                })))
+            }
         }
     }
 }

@@ -341,6 +341,26 @@ pub(crate) fn warn_if_unhonoured_idempotency_key(
     }
 }
 
+pub(crate) fn warn_if_unhonoured_idempotency_key_typed(
+    request: &crate::transport::TypedRequest,
+    peer_honours_idempotency: bool,
+    warned: &std::sync::atomic::AtomicBool,
+) {
+    if !peer_honours_idempotency
+        && request.has_valid_idempotency_key()
+        && !warned.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        let _method = request.method_name();
+        trace_warn!(
+            method = _method,
+            "idempotency key is present on send, but peer_honours_idempotency is false so \
+             ambiguous retries/hedges are disabled; construct the client via \
+             ClientBuilder::connect(url) / from_card(&card) or call \
+             with_peer_honouring_idempotency()"
+        );
+    }
+}
+
 /// Returns `true` if a retryable `error` is safe to retry even for a
 /// **non-idempotent** method: the error proves the request was not accepted,
 /// so re-sending cannot duplicate work ([`ClientError::proves_not_accepted`],
@@ -542,6 +562,58 @@ impl Transport for RetryTransport {
         self.inner.supports_borrowed_params()
     }
 
+    fn supports_typed(&self) -> bool {
+        self.inner.supports_typed()
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::transport::TypedResponse>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            warn_if_unhonoured_idempotency_key_typed(
+                request,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
+                    .inner
+                    .send_typed_request_with_query(request, extra_headers, query)
+                    .await;
+            }
+            self.run_typed_unary(request, extra_headers, query).await
+        })
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            warn_if_unhonoured_idempotency_key_typed(
+                request,
+                self.peer_honours_idempotency,
+                &self.warned_unhonoured_key,
+            );
+            if self.policy.max_retries == 0 {
+                self.call_made();
+                return self
+                    .inner
+                    .send_typed_streaming_request_with_query(request, extra_headers, query)
+                    .await;
+            }
+            self.run_typed_streaming(request, extra_headers, query)
+                .await
+        })
+    }
+
     fn send_borrowed_request_with_query<'a>(
         &'a self,
         method: &'a str,
@@ -666,6 +738,103 @@ impl Transport for RetryTransport {
 }
 
 impl RetryTransport {
+    async fn run_typed_unary(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<crate::transport::TypedResponse> {
+        let method = request.method_name();
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || (self.peer_honours_idempotency && request.has_valid_idempotency_key());
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
+
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .inner
+                .send_typed_request_with_query(request, extra_headers, query)
+                .await
+            {
+                Ok(result) => return Ok(result),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
+                    };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
+                    trace_info!(method, attempt, ?delay, "retrying after backoff");
+                    tokio::time::sleep(delay).await;
+                    backoff = cap_backoff(
+                        backoff,
+                        self.policy.backoff_multiplier,
+                        self.policy.max_backoff,
+                    );
+                }
+                Err(e) => return Err(history.ended(e)),
+            }
+        }
+    }
+
+    async fn run_typed_streaming(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<EventStream> {
+        let method = request.method_name();
+        let mut backoff = self.policy.initial_backoff;
+        let idempotent = is_idempotent_method(method)
+            || (self.peer_honours_idempotency && request.has_valid_idempotency_key());
+        let started = Instant::now();
+        let mut history = History::new(method, self.refusal_trust);
+        self.call_made();
+
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .inner
+                .send_typed_streaming_request_with_query(request, extra_headers, query)
+                .await
+            {
+                Ok(stream) => return Ok(stream),
+                Err(e)
+                    if attempt < self.policy.max_retries
+                        && e.is_retryable()
+                        && (idempotent || safe_to_retry_non_idempotent(&e, self.refusal_trust)) =>
+                {
+                    let Some(delay) = self.retry_in(started, backoff, Some(&e)) else {
+                        return Err(history.ended(e));
+                    };
+                    trace_warn!(method, attempt, error = %e, "transient error, will retry");
+                    history.retrying_after(&e);
+                    attempt += 1;
+                    trace_info!(
+                        method,
+                        attempt,
+                        ?delay,
+                        "retrying stream connect after backoff"
+                    );
+                    tokio::time::sleep(delay).await;
+                    backoff = cap_backoff(
+                        backoff,
+                        self.policy.backoff_multiplier,
+                        self.policy.max_backoff,
+                    );
+                }
+                Err(e) => return Err(history.ended(e)),
+            }
+        }
+    }
+
     async fn run_borrowed_unary(
         &self,
         method: &str,

@@ -105,6 +105,20 @@ impl ContentKeys {
         )
     }
 
+    /// Returns `true` when this client verifies extended agent card signatures
+    /// against a raw JSON payload before deserializing fields.
+    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_self))]
+    pub(crate) const fn has_card_keys(&self) -> bool {
+        #[cfg(feature = "signing")]
+        {
+            self.card.is_some()
+        }
+        #[cfg(not(feature = "signing"))]
+        {
+            false
+        }
+    }
+
     /// Refusing unsigned content as well.
     #[cfg(feature = "signing")]
     pub const fn requiring_signatures(mut self) -> Self {

@@ -70,7 +70,8 @@ pub enum PartContent {
     /// The string content of the `text` part.
     Text(String),
     /// The `raw` byte content of a file. In JSON serialization, this is encoded as a base64 string.
-    Raw(String),
+    #[serde(with = "crate::message::raw_base64")]
+    Raw(bytes::Bytes),
     /// A `url` pointing to the file's content.
     Url(String),
     /// Arbitrary structured `data` as a JSON value (object, array, string, number, boolean, or null).

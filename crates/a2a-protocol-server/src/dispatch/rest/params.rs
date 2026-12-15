@@ -139,12 +139,21 @@ impl RestDispatcher {
         path_id: Option<&str>,
         headers: &HashMap<String, String>,
     ) -> Result<T, HttpResponse> {
-        let body_bytes = read_body_limited(
+        let encoding =
+            crate::dispatch::compression::check_request_encoding(req.headers(), &self.config)
+                .map_err(|(status, msg)| error_json_response(status, &msg))?;
+        let raw_bytes = read_body_limited(
             req.into_body(),
             self.config.max_request_body_size,
             self.config.body_read_timeout,
         )
         .await
+        .map_err(|(status, msg)| error_json_response(status, &msg))?;
+        let body_bytes = crate::dispatch::compression::decompress_request_body(
+            raw_bytes,
+            encoding,
+            self.config.max_request_body_size,
+        )
         .map_err(|(status, msg)| error_json_response(status, &msg))?;
         let parsed = T::from_rest_body(&body_bytes, tenant, path_id);
         match parsed {

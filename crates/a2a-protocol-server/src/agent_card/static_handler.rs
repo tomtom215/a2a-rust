@@ -114,14 +114,34 @@ impl StaticAgentCardHandler {
         &self,
         req: &hyper::Request<impl hyper::body::Body>,
     ) -> hyper::Response<Full<Bytes>> {
+        self.handle_inner(req, *req.method() == hyper::Method::HEAD)
+    }
+
+    /// Like [`handle`](Self::handle), but retains the response body on `HEAD`
+    /// so HTTP dispatchers can apply content negotiation and response
+    /// compression before stripping the `HEAD` body, keeping `GET` and `HEAD`
+    /// headers (`Content-Encoding`, `Content-Length`, `ETag`, `Vary`) identical
+    /// per RFC 9110 §9.3.2.
+    #[must_use]
+    pub(crate) fn handle_with_body(
+        &self,
+        req: &hyper::Request<impl hyper::body::Body>,
+    ) -> hyper::Response<Full<Bytes>> {
+        self.handle_inner(req, false)
+    }
+
+    fn handle_inner(
+        &self,
+        req: &hyper::Request<impl hyper::body::Body>,
+        strip_body: bool,
+    ) -> hyper::Response<Full<Bytes>> {
         if !super::performs(req.method()) {
             return super::method_not_allowed();
         }
-        let is_head = *req.method() == hyper::Method::HEAD;
         let result = check_conditional(req, &self.etag, &self.last_modified);
         match result {
             ConditionalResult::NotModified => self.not_modified_response(),
-            ConditionalResult::SendFull => self.full_response(is_head),
+            ConditionalResult::SendFull => self.full_response(strip_body),
         }
     }
 

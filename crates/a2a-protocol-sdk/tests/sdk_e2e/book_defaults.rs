@@ -16,7 +16,7 @@
 //! struct field with no row: a table that silently drops the knob someone was
 //! looking for is the same defect as one that misstates it.
 
-#![cfg(all(feature = "grpc", feature = "grpc-tls"))]
+#![cfg(all(feature = "grpc", feature = "grpc-tls", feature = "compression"))]
 
 use std::collections::BTreeMap;
 

@@ -94,6 +94,84 @@ impl Transport for InFlightTransport {
                 .await
         })
     }
+
+    fn supports_borrowed_params(&self) -> bool {
+        self.inner.supports_borrowed_params()
+    }
+
+    fn send_borrowed_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<serde_json::Value>> + Send + 'a>> {
+        Box::pin(async move {
+            let _permit = self.permits.try_acquire().map_err(|_| self.refused())?;
+            self.inner
+                .send_borrowed_request_with_query(method, params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn send_borrowed_streaming_request_with_query<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a serde_json::Value,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let _permit = self.permits.try_acquire().map_err(|_| self.refused())?;
+            self.inner
+                .send_borrowed_streaming_request_with_query(method, params, extra_headers, query)
+                .await
+        })
+    }
+
+    fn supports_typed(&self) -> bool {
+        self.inner.supports_typed()
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<super::TypedResponse>> + Send + 'a>> {
+        Box::pin(async move {
+            let _permit = self.permits.try_acquire().map_err(|_| self.refused())?;
+            self.inner
+                .send_typed_request_with_query(request, extra_headers, query)
+                .await
+        })
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a super::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let _permit = self.permits.try_acquire().map_err(|_| self.refused())?;
+            self.inner
+                .send_typed_streaming_request_with_query(request, extra_headers, query)
+                .await
+        })
+    }
+
+    fn rpc_system(&self) -> Option<&'static str> {
+        self.inner.rpc_system()
+    }
+
+    fn server_url(&self) -> Option<&str> {
+        self.inner.server_url()
+    }
+
+    fn propagates_trace_context(&self) -> bool {
+        self.inner.propagates_trace_context()
+    }
 }
 
 #[cfg(test)]

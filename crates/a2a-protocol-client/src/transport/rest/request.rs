@@ -98,6 +98,29 @@ impl Transport for RestTransport {
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
     }
+
+    fn supports_typed(&self) -> bool {
+        true
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::transport::TypedResponse>> + Send + 'a>>
+    {
+        Box::pin(self.execute_typed_request_with_query(request, extra_headers, query))
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(self.execute_typed_streaming_request_with_query(request, extra_headers, query))
+    }
 }
 
 /// The first path segments the REST binding's routes begin with (and the
@@ -262,18 +285,31 @@ impl RestTransport {
         };
 
         let has_body = route.http_method == HttpMethod::Post;
-        let body = if has_body {
+        let (body, content_encoding) = if has_body {
             let bytes = serde_json::to_vec(&body_params).map_err(ClientError::Serialization)?;
-            Full::new(Bytes::from(bytes))
+            let (bytes, ce) = crate::transport::compression::maybe_compress_request(
+                bytes,
+                &self.inner.compression,
+            )?;
+            (Full::new(Bytes::from(bytes)), ce)
         } else {
             // For GET/DELETE, body is empty; params were in the path.
-            Full::new(Bytes::new())
+            (Full::new(Bytes::new()), None)
         };
 
         let mut builder = hyper::Request::builder().method(hyper_method).uri(uri);
         // A request with no body has no content to label.
         if has_body {
             builder = builder.header(header::CONTENT_TYPE, a2a_protocol_types::A2A_CONTENT_TYPE);
+        }
+        if let Some(ce) = content_encoding {
+            builder = builder.header(header::CONTENT_ENCODING, ce);
+        }
+        if let Some(ae) = crate::transport::compression::accept_encoding_header(
+            &self.inner.compression,
+            streaming,
+        ) {
+            builder = builder.header(header::ACCEPT_ENCODING, ae);
         }
         builder = builder
             .header(
@@ -341,10 +377,11 @@ impl RestTransport {
         let retry_after = crate::error::parse_retry_after(resp.headers());
 
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let body_bytes = match crate::transport::collect_response_limited(
+        let body_bytes = match crate::transport::collect_and_decompress_response_limited(
             resp,
             self.inner.max_response_size,
             remaining,
+            &self.inner.compression,
         )
         .await
         {
@@ -372,6 +409,470 @@ impl RestTransport {
         }
 
         decode_success_body(method, &body_bytes)
+    }
+
+    /// Builds an HTTP request directly from a [`TypedRequest`](crate::transport::TypedRequest)
+    /// without intermediate [`serde_json::Value`] allocations.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn build_typed_request_with_method_override(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        streaming: bool,
+        query: &[(String, String)],
+        method_override: Option<HttpMethod>,
+    ) -> ClientResult<hyper::Request<Full<Bytes>>> {
+        use crate::transport::TypedRequest;
+
+        let (http_method, uri, body_bytes) = match request {
+            TypedRequest::SendMessage(p) => {
+                let uri = self.typed_uri(p.tenant.as_deref(), "/message:send", true, "");
+                let body = serde_json::to_vec(p.as_ref()).map_err(ClientError::Serialization)?;
+                (HttpMethod::Post, uri, Some(body))
+            }
+            TypedRequest::SendStreamingMessage(p) => {
+                let uri = self.typed_uri(p.tenant.as_deref(), "/message:stream", true, "");
+                let body = serde_json::to_vec(p.as_ref()).map_err(ClientError::Serialization)?;
+                (HttpMethod::Post, uri, Some(body))
+            }
+            TypedRequest::GetTask(p) => {
+                let id = require_non_empty_path_param("id", &p.id)?;
+                let mut qs = String::new();
+                if let Some(hl) = p.history_length {
+                    push_query_pair(&mut qs, "historyLength", &hl.to_string());
+                }
+                let uri = self.typed_uri(p.tenant.as_deref(), &format!("/tasks/{id}"), false, &qs);
+                (HttpMethod::Get, uri, None)
+            }
+            TypedRequest::ListTasks(p) => {
+                let mut qs = String::new();
+                if let Some(cid) = &p.context_id {
+                    push_query_pair(&mut qs, "contextId", cid);
+                }
+                if let Some(status) = p.status {
+                    push_query_pair(&mut qs, "status", &status.to_string());
+                }
+                if let Some(ps) = p.page_size {
+                    push_query_pair(&mut qs, "pageSize", &ps.to_string());
+                }
+                if let Some(pt) = &p.page_token {
+                    push_query_pair(&mut qs, "pageToken", pt);
+                }
+                if let Some(hl) = p.history_length {
+                    push_query_pair(&mut qs, "historyLength", &hl.to_string());
+                }
+                if let Some(ts) = &p.status_timestamp_after {
+                    push_query_pair(&mut qs, "statusTimestampAfter", ts);
+                }
+                if let Some(inc) = p.include_artifacts {
+                    push_query_pair(
+                        &mut qs,
+                        "includeArtifacts",
+                        if inc { "true" } else { "false" },
+                    );
+                }
+                let uri = self.typed_uri(p.tenant.as_deref(), "/tasks", false, &qs);
+                (HttpMethod::Get, uri, None)
+            }
+            TypedRequest::CancelTask(p) => {
+                #[derive(serde::Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct CancelBody<'a> {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    tenant: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    metadata: Option<&'a serde_json::Value>,
+                }
+
+                let id = require_non_empty_path_param("id", &p.id)?;
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{id}:cancel"),
+                    true,
+                    "",
+                );
+                let body = serde_json::to_vec(&CancelBody {
+                    tenant: p.tenant.as_deref(),
+                    metadata: p.metadata.as_ref(),
+                })
+                .map_err(ClientError::Serialization)?;
+                (HttpMethod::Post, uri, Some(body))
+            }
+            TypedRequest::SubscribeToTask(p) => {
+                #[derive(serde::Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct SubscribeBody<'a> {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    tenant: Option<&'a str>,
+                }
+
+                let id = require_non_empty_path_param("id", &p.id)?;
+                let verb = method_override.unwrap_or(HttpMethod::Post);
+                let is_post = verb == HttpMethod::Post;
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{id}:subscribe"),
+                    is_post,
+                    "",
+                );
+                let body = if is_post {
+                    Some(
+                        serde_json::to_vec(&SubscribeBody {
+                            tenant: p.tenant.as_deref(),
+                        })
+                        .map_err(ClientError::Serialization)?,
+                    )
+                } else {
+                    None
+                };
+                (verb, uri, body)
+            }
+            TypedRequest::CreateTaskPushNotificationConfig(p) => {
+                #[derive(serde::Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct PushBody<'a> {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    tenant: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    id: Option<&'a str>,
+                    url: &'a str,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    token: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    authentication: Option<&'a a2a_protocol_types::push::AuthenticationInfo>,
+                }
+
+                let raw_task_id = p.task_id.as_deref().ok_or_else(|| {
+                    ClientError::Transport("missing path parameter: taskId".into())
+                })?;
+                let task_id = require_non_empty_path_param("taskId", raw_task_id)?;
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{task_id}/pushNotificationConfigs"),
+                    true,
+                    "",
+                );
+                let body = serde_json::to_vec(&PushBody {
+                    tenant: p.tenant.as_deref(),
+                    id: p.id.as_deref(),
+                    url: &p.url,
+                    token: p.token.as_deref(),
+                    authentication: p.authentication.as_ref(),
+                })
+                .map_err(ClientError::Serialization)?;
+                (HttpMethod::Post, uri, Some(body))
+            }
+            TypedRequest::GetTaskPushNotificationConfig(p) => {
+                let task_id = require_non_empty_path_param("taskId", &p.task_id)?;
+                let id = require_non_empty_path_param("id", &p.id)?;
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{task_id}/pushNotificationConfigs/{id}"),
+                    false,
+                    "",
+                );
+                (HttpMethod::Get, uri, None)
+            }
+            TypedRequest::ListTaskPushNotificationConfigs(p) => {
+                let task_id = require_non_empty_path_param("taskId", &p.task_id)?;
+                let mut qs = String::new();
+                if let Some(ps) = p.page_size {
+                    push_query_pair(&mut qs, "pageSize", &ps.to_string());
+                }
+                if let Some(pt) = &p.page_token {
+                    push_query_pair(&mut qs, "pageToken", pt);
+                }
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{task_id}/pushNotificationConfigs"),
+                    false,
+                    &qs,
+                );
+                (HttpMethod::Get, uri, None)
+            }
+            TypedRequest::DeleteTaskPushNotificationConfig(p) => {
+                let task_id = require_non_empty_path_param("taskId", &p.task_id)?;
+                let id = require_non_empty_path_param("id", &p.id)?;
+                let uri = self.typed_uri(
+                    p.tenant.as_deref(),
+                    &format!("/tasks/{task_id}/pushNotificationConfigs/{id}"),
+                    false,
+                    "",
+                );
+                (HttpMethod::Delete, uri, None)
+            }
+            TypedRequest::GetExtendedAgentCard(p) => {
+                let uri = self.typed_uri(p.tenant.as_deref(), "/extendedAgentCard", false, "");
+                (HttpMethod::Get, uri, None)
+            }
+        };
+
+        let uri = crate::transport::with_query(&uri, query);
+        let accept = if streaming {
+            "text/event-stream"
+        } else {
+            "application/a2a+json, application/json"
+        };
+
+        let hyper_method = match http_method {
+            HttpMethod::Get => hyper::Method::GET,
+            HttpMethod::Post => hyper::Method::POST,
+            HttpMethod::Delete => hyper::Method::DELETE,
+        };
+
+        let has_body = body_bytes.is_some();
+        let (body, content_encoding) = match body_bytes {
+            Some(bytes) => {
+                let (bytes, ce) = crate::transport::compression::maybe_compress_request(
+                    bytes,
+                    &self.inner.compression,
+                )?;
+                (Full::new(Bytes::from(bytes)), ce)
+            }
+            None => (Full::new(Bytes::new()), None),
+        };
+
+        let mut builder = hyper::Request::builder().method(hyper_method).uri(uri);
+        if has_body {
+            builder = builder.header(header::CONTENT_TYPE, a2a_protocol_types::A2A_CONTENT_TYPE);
+        }
+        if let Some(ce) = content_encoding {
+            builder = builder.header(header::CONTENT_ENCODING, ce);
+        }
+        if let Some(ae) = crate::transport::compression::accept_encoding_header(
+            &self.inner.compression,
+            streaming,
+        ) {
+            builder = builder.header(header::ACCEPT_ENCODING, ae);
+        }
+        builder = builder
+            .header(
+                a2a_protocol_types::A2A_VERSION_HEADER,
+                a2a_protocol_types::A2A_VERSION,
+            )
+            .header(header::ACCEPT, accept);
+
+        for (k, v) in extra_headers {
+            builder = builder.header(k.as_str(), v.as_str());
+        }
+
+        builder
+            .body(body)
+            .map_err(|e| ClientError::Transport(e.to_string()))
+    }
+
+    fn typed_uri(&self, tenant: Option<&str>, path: &str, is_post: bool, extra_qs: &str) -> String {
+        let tenant = tenant.filter(|t| !t.is_empty());
+        let mut uri =
+            String::with_capacity(self.inner.base_url.len() + path.len() + extra_qs.len() + 32);
+        uri.push_str(&self.inner.base_url);
+        let mut tenant_in_query = None;
+        if let Some(t) = tenant {
+            if is_route_name(t) {
+                tenant_in_query = Some(encode_query_value(t));
+            } else {
+                uri.push('/');
+                uri.push_str(&encode_query_value(t));
+            }
+        }
+        uri.push_str(path);
+
+        if is_post {
+            if let Some(t) = tenant_in_query {
+                uri.push_str("?tenant=");
+                uri.push_str(&t);
+            }
+        } else {
+            let mut has_q = false;
+            if let Some(t) = tenant_in_query {
+                uri.push_str("?tenant=");
+                uri.push_str(&t);
+                has_q = true;
+            }
+            if !extra_qs.is_empty() {
+                uri.push(if has_q { '&' } else { '?' });
+                uri.push_str(extra_qs);
+            }
+        }
+        uri
+    }
+
+    pub(super) async fn execute_typed_request_with_query(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<crate::transport::TypedResponse> {
+        let _method = request.method_name();
+        trace_debug!(method = _method, base_url = %self.inner.base_url, "sending typed REST request");
+
+        let req = self.build_typed_request_with_method_override(
+            request,
+            extra_headers,
+            false,
+            query,
+            None,
+        )?;
+        let waits = request.waits_for_turn();
+        let budget = if waits {
+            self.inner.send_timeout
+        } else {
+            self.inner.request_timeout
+        };
+        let deadline = crate::deadline::tokio_from_now(budget);
+
+        let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
+            .await
+            .map_err(|_| {
+                trace_error!(method = _method, "request timed out");
+                crate::transport::timed_out(waits, budget)
+            })?
+            .map_err(|e| {
+                trace_error!(method = _method, error = %e, "HTTP client error");
+                ClientError::HttpClient(crate::error::chain(&e))
+            })?;
+
+        let status = resp.status();
+        trace_debug!(method = _method, %status, "received response");
+        self.record_load(resp.headers());
+
+        let retry_after = crate::error::parse_retry_after(resp.headers());
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let body_bytes = match crate::transport::collect_and_decompress_response_limited(
+            resp,
+            self.inner.max_response_size,
+            remaining,
+            &self.inner.compression,
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                trace_error!(method = _method, error = %e, "response body read failed");
+                return Err(e);
+            }
+        };
+
+        if !status.is_success() {
+            if let Some(a2a) = parse_aip193_error(&body_bytes) {
+                return Err(ClientError::Protocol(a2a));
+            }
+            let body_str = String::from_utf8_lossy(&body_bytes);
+            return Err(ClientError::UnexpectedStatus {
+                status: status.as_u16(),
+                body: super::super::truncate_body(&body_str),
+                retry_after,
+            });
+        }
+
+        decode_typed_success_body(request, &body_bytes)
+    }
+}
+
+fn require_non_empty_path_param(name: &str, value: &str) -> ClientResult<String> {
+    if value.trim().is_empty() {
+        return Err(ClientError::Protocol(
+            a2a_protocol_types::A2aError::invalid_params(format!("{name} must not be empty")),
+        ));
+    }
+    Ok(encode_query_value(value))
+}
+
+fn push_query_pair(qs: &mut String, key: &str, raw_value: &str) {
+    if !qs.is_empty() {
+        qs.push('&');
+    }
+    qs.push_str(&encode_query_value(key));
+    qs.push('=');
+    qs.push_str(&encode_query_value(raw_value));
+}
+
+fn decode_rest_direct_or_jsonrpc<T: serde::de::DeserializeOwned>(
+    body_bytes: &[u8],
+) -> ClientResult<T> {
+    match serde_json::from_slice::<T>(body_bytes) {
+        Ok(val) => Ok(val),
+        Err(direct_err) => {
+            if let Ok(envelope) = serde_json::from_slice::<JsonRpcResponse<T>>(body_bytes) {
+                return match envelope {
+                    JsonRpcResponse::Success(ok) => Ok(ok.result),
+                    JsonRpcResponse::Error(err) => {
+                        let a2a = crate::transport::map_jsonrpc_error(
+                            err.error.code,
+                            err.error.message,
+                            err.error.data,
+                        );
+                        Err(ClientError::Protocol(a2a))
+                    }
+                };
+            }
+            Err(ClientError::Serialization(direct_err))
+        }
+    }
+}
+
+fn decode_rest_jsonrpc_first_or_direct<T: serde::de::DeserializeOwned>(
+    body_bytes: &[u8],
+) -> ClientResult<T> {
+    if body_bytes.windows(9).any(|w| w == b"\"jsonrpc\"")
+        && let Ok(envelope) = serde_json::from_slice::<JsonRpcResponse<T>>(body_bytes)
+    {
+        return match envelope {
+            JsonRpcResponse::Success(ok) => Ok(ok.result),
+            JsonRpcResponse::Error(err) => {
+                let a2a = crate::transport::map_jsonrpc_error(
+                    err.error.code,
+                    err.error.message,
+                    err.error.data,
+                );
+                Err(ClientError::Protocol(a2a))
+            }
+        };
+    }
+    serde_json::from_slice::<T>(body_bytes).map_err(ClientError::Serialization)
+}
+
+fn decode_typed_success_body(
+    request: &crate::transport::TypedRequest,
+    body_bytes: &[u8],
+) -> ClientResult<crate::transport::TypedResponse> {
+    use crate::transport::{TypedRequest, TypedResponse};
+
+    let method = request.method_name();
+    match request {
+        TypedRequest::SendMessage(_) => decode_rest_direct_or_jsonrpc(body_bytes)
+            .map(|r| TypedResponse::SendMessage(Box::new(r))),
+        TypedRequest::GetTask(_) | TypedRequest::CancelTask(_) => {
+            decode_rest_direct_or_jsonrpc(body_bytes).map(|t| TypedResponse::Task(Box::new(t)))
+        }
+        TypedRequest::ListTasks(_) => decode_rest_jsonrpc_first_or_direct(body_bytes)
+            .map(|l| TypedResponse::TaskList(Box::new(l))),
+        TypedRequest::CreateTaskPushNotificationConfig(_)
+        | TypedRequest::GetTaskPushNotificationConfig(_) => {
+            decode_rest_direct_or_jsonrpc(body_bytes)
+                .map(|c| TypedResponse::PushConfig(Box::new(c)))
+        }
+        TypedRequest::ListTaskPushNotificationConfigs(_) => {
+            decode_rest_jsonrpc_first_or_direct(body_bytes)
+                .map(|l| TypedResponse::PushConfigList(Box::new(l)))
+        }
+        TypedRequest::DeleteTaskPushNotificationConfig(_) => {
+            if crate::transport::empty_result::rest_empty_success(method, body_bytes) {
+                return Ok(TypedResponse::Empty);
+            }
+            let _: serde::de::IgnoredAny = decode_rest_jsonrpc_first_or_direct(body_bytes)?;
+            Ok(TypedResponse::Empty)
+        }
+        TypedRequest::GetExtendedAgentCard(_) => {
+            let mut value = decode_success_body(method, body_bytes)?;
+            crate::legacy_card::read_as_current(&mut value);
+            serde_json::from_value(value)
+                .map(|c| TypedResponse::ExtendedAgentCard(Box::new(c)))
+                .map_err(ClientError::Serialization)
+        }
+        TypedRequest::SendStreamingMessage(_) | TypedRequest::SubscribeToTask(_) => Err(
+            ClientError::Transport(format!("{method} is a streaming method")),
+        ),
     }
 }
 

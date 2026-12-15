@@ -223,8 +223,15 @@ fn enum_body<'a>(
             let since = vc.deprecated_since.as_deref().unwrap_or_default();
             let _ = writeln!(out, "    #[deprecated(since = {since:?}, note = {note:?})]");
         }
+        let mut serde_attrs = Vec::new();
         if serde && serde_camel(&variant) != f.json_name {
-            let _ = writeln!(out, "    #[serde(rename = {:?})]", f.json_name);
+            serde_attrs.push(format!("rename = {:?}", f.json_name));
+        }
+        if serde {
+            serde_attrs.extend(vc.serde.iter().cloned());
+        }
+        if !serde_attrs.is_empty() {
+            let _ = writeln!(out, "    #[serde({})]", serde_attrs.join(", "));
         }
         let _ = writeln!(out, "    {variant}({ty}),");
         let proto = if f.name == f.json_name {

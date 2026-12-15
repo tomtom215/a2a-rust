@@ -146,6 +146,8 @@ dependencies = [
 name = "a2a-protocol-types"
 version = "0.17.0"
 dependencies = [
+ "base64 0.23.1",
+ "bytes",
  "serde",
  "serde_json",
 ]

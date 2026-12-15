@@ -15,7 +15,7 @@ use super::super::RequestHandler;
 use super::super::helpers::{unset_if_empty, validate_id, validate_metadata_object};
 use super::decisions::json_byte_len;
 use crate::error::{ServerError, ServerResult};
-use crate::portable::{inexact_number, standard_base64};
+use crate::portable::inexact_number;
 
 /// Refuses a NUL character (U+0000) in any string of the request, in an
 /// object key as well as a value. A `jsonb` column cannot hold one, so a
@@ -27,23 +27,76 @@ use crate::portable::{inexact_number, standard_base64};
 /// not a NUL, and is not refused. The error names no field and repeats no
 /// value.
 fn refuse_nul(params: &MessageSendParams) -> ServerResult<()> {
-    fn has_nul(value: &serde_json::Value) -> bool {
+    fn str_has_nul(s: &str) -> bool {
+        s.as_bytes().contains(&0)
+    }
+
+    fn opt_str_has_nul(s: Option<&str>) -> bool {
+        s.is_some_and(str_has_nul)
+    }
+
+    fn value_has_nul(value: &serde_json::Value) -> bool {
         match value {
-            serde_json::Value::String(s) => s.contains('\0'),
-            serde_json::Value::Array(items) => items.iter().any(has_nul),
+            serde_json::Value::String(s) => str_has_nul(s),
+            serde_json::Value::Array(items) => items.iter().any(value_has_nul),
             serde_json::Value::Object(map) => map
                 .iter()
-                .any(|(key, item)| key.contains('\0') || has_nul(item)),
+                .any(|(key, item)| str_has_nul(key) || value_has_nul(item)),
             _ => false,
         }
     }
-    // The wire form is what is stored, so it is what is checked: every text
-    // part, filename, URL, media type, extension, `data` value and metadata
-    // string at once. A request that cannot be serialized has no NUL to find;
-    // the store refuses it as before.
-    if let Ok(wire) = serde_json::to_value(params)
-        && has_nul(&wire)
-    {
+
+    fn opt_value_has_nul(value: Option<&serde_json::Value>) -> bool {
+        value.is_some_and(value_has_nul)
+    }
+
+    fn push_has_nul(push: &a2a_protocol_types::push::TaskPushNotificationConfig) -> bool {
+        opt_str_has_nul(push.tenant.as_deref())
+            || opt_str_has_nul(push.id.as_deref())
+            || opt_str_has_nul(push.task_id.as_deref())
+            || str_has_nul(&push.url)
+            || opt_str_has_nul(push.token.as_deref())
+            || push.authentication.as_ref().is_some_and(|auth| {
+                str_has_nul(&auth.scheme) || opt_str_has_nul(auth.credentials.as_deref())
+            })
+    }
+
+    fn part_has_nul(part: &a2a_protocol_types::message::Part) -> bool {
+        opt_str_has_nul(part.filename.as_deref())
+            || opt_str_has_nul(part.media_type.as_deref())
+            || opt_value_has_nul(part.metadata.as_ref())
+            || match &part.content {
+                PartContent::Text(s) | PartContent::Url(s) => str_has_nul(s),
+                PartContent::Data(v) => value_has_nul(v),
+                // Base64 output is strictly ASCII and never contains U+0000;
+                // raw binary payloads legitimately contain NUL bytes.
+                _ => false,
+            }
+    }
+
+    let msg = &params.message;
+    let found = opt_str_has_nul(params.tenant.as_deref())
+        || opt_value_has_nul(params.metadata.as_ref())
+        || params.configuration.as_ref().is_some_and(|cfg| {
+            cfg.accepted_output_modes.iter().any(|m| str_has_nul(m))
+                || cfg
+                    .task_push_notification_config
+                    .as_ref()
+                    .is_some_and(push_has_nul)
+        })
+        || str_has_nul(&msg.id.0)
+        || opt_str_has_nul(msg.context_id.as_ref().map(|c| c.0.as_str()))
+        || opt_str_has_nul(msg.task_id.as_ref().map(|t| t.0.as_str()))
+        || msg
+            .reference_task_ids
+            .iter()
+            .flatten()
+            .any(|id| str_has_nul(&id.0))
+        || msg.extensions.iter().flatten().any(|ext| str_has_nul(ext))
+        || opt_value_has_nul(msg.metadata.as_ref())
+        || msg.parts.iter().any(part_has_nul);
+
+    if found {
         return Err(ServerError::InvalidField {
             field: "message".into(),
             message: "the request must not contain a NUL character (U+0000) in any field".into(),
@@ -138,11 +191,13 @@ impl RequestHandler {
         )?;
         validate_metadata_object(params.metadata.as_ref(), "request", "metadata")?;
         for (i, part) in params.message.parts.iter().enumerate() {
-            validate_metadata_object(
-                part.metadata.as_ref(),
-                &format!("message part {i}"),
-                &format!("message.parts[{i}].metadata"),
-            )?;
+            if part.metadata.is_some() {
+                validate_metadata_object(
+                    part.metadata.as_ref(),
+                    &format!("message part {i}"),
+                    &format!("message.parts[{i}].metadata"),
+                )?;
+            }
         }
         make_portable(params)?;
 
@@ -229,7 +284,7 @@ impl RequestHandler {
 /// round. Until 2026-10-13 any `raw` string and any integer were stored,
 /// and the task holding them could not be read over gRPC: `GetTask`, every
 /// `ListTasks` page with it and `SubscribeToTask` answered `INTERNAL`.
-fn make_portable(params: &mut MessageSendParams) -> ServerResult<()> {
+fn make_portable(params: &MessageSendParams) -> ServerResult<()> {
     let inexact = |value: Option<&serde_json::Value>, field: &dyn Fn() -> String| {
         value.and_then(inexact_number).map_or(Ok(()), |n| {
             let field = field();
@@ -245,19 +300,12 @@ fn make_portable(params: &mut MessageSendParams) -> ServerResult<()> {
     inexact(params.message.metadata.as_ref(), &|| {
         "message.metadata".to_owned()
     })?;
-    for (i, part) in params.message.parts.iter_mut().enumerate() {
+    for (i, part) in params.message.parts.iter().enumerate() {
         inexact(part.metadata.as_ref(), &|| {
             format!("message.parts[{i}].metadata")
         })?;
-        match &mut part.content {
-            PartContent::Raw(raw) => {
-                *raw = standard_base64(raw).map_err(|e| ServerError::InvalidField {
-                    field: format!("message.parts[{i}].raw"),
-                    message: format!("message.parts[{i}].raw is not base64: {e}"),
-                })?;
-            }
-            PartContent::Data(data) => inexact(Some(data), &|| format!("message.parts[{i}].data"))?,
-            _ => {}
+        if let PartContent::Data(data) = &part.content {
+            inexact(Some(data), &|| format!("message.parts[{i}].data"))?;
         }
     }
     Ok(())
@@ -324,5 +372,217 @@ fn unset_proto3_defaults(params: &mut MessageSendParams) {
         .and_then(|c| c.task_push_notification_config.as_mut())
     {
         super::super::push_config::unset_proto3_defaults(config);
+    }
+}
+
+#[cfg(test)]
+mod refuse_nul_tests {
+    use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
+    use a2a_protocol_types::params::{MessageSendParams, SendMessageConfiguration};
+    use a2a_protocol_types::push::{AuthenticationInfo, TaskPushNotificationConfig};
+    use a2a_protocol_types::task::{ContextId, TaskId};
+    use serde_json::json;
+
+    use super::refuse_nul;
+    use crate::error::ServerError;
+
+    fn clean_params() -> MessageSendParams {
+        let mut msg = Message::new(
+            MessageId::new("msg-1"),
+            MessageRole::User,
+            vec![
+                Part::text("hello"),
+                Part::url("https://example.com/a.pdf")
+                    .with_filename("a.pdf")
+                    .with_media_type("application/pdf")
+                    .with_metadata(json!({"k": "v"})),
+                Part::data(json!({"nested": ["ok", {"inner": "fine"}]})),
+                // Raw binary bytes legitimately contain NUL (0x00) bytes and
+                // serialize as ASCII base64, so they must never be refused.
+                Part::raw(bytes::Bytes::from_static(b"\x00\x01\x00\xff")),
+            ],
+        );
+        msg.context_id = Some(ContextId::new("ctx-1"));
+        msg.task_id = Some(TaskId::new("task-1"));
+        msg.reference_task_ids = Some(vec![TaskId::new("ref-1")]);
+        msg.extensions = Some(vec!["https://example.com/ext/v1".to_owned()]);
+        msg.metadata = Some(json!({"mk": "mv"}));
+
+        let mut push = TaskPushNotificationConfig::new("task-1", "https://hooks.example.com/cb");
+        push.tenant = Some("acme".to_owned());
+        push.id = Some("cfg-1".to_owned());
+        push.token = Some("tok-1".to_owned());
+        push.authentication =
+            Some(AuthenticationInfo::new("Bearer").with_credentials("secret-token"));
+
+        let cfg = SendMessageConfiguration::new()
+            .with_accepted_output_modes(vec!["text/plain".to_owned()])
+            .with_task_push_notification_config(push);
+
+        let mut params = MessageSendParams::new(msg).with_configuration(cfg);
+        params.tenant = Some("acme".to_owned());
+        params.metadata = Some(json!({"rk": "rv"}));
+        params
+    }
+
+    fn assert_rejected(label: &str, params: &MessageSendParams) {
+        match refuse_nul(params) {
+            Err(ServerError::InvalidField { field, message }) => {
+                assert_eq!(field, "message", "{label}: unexpected field");
+                assert!(message.contains("NUL"), "{label}: {message}");
+            }
+            other => panic!("{label}: expected InvalidField(message), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn clean_params_including_nul_in_raw_bytes_are_accepted() {
+        let params = clean_params();
+        assert!(refuse_nul(&params).is_ok());
+    }
+
+    #[test]
+    fn rejects_nul_in_every_string_and_json_key_field() {
+        let mut cases: Vec<(&str, MessageSendParams)> = Vec::new();
+
+        macro_rules! case {
+            ($label:expr, |$p:ident| $body:block) => {{
+                let mut $p = clean_params();
+                $body
+                cases.push(($label, $p));
+            }};
+        }
+
+        case!("params.tenant", |p| {
+            p.tenant = Some("ac\0me".to_owned());
+        });
+        case!("params.metadata value", |p| {
+            p.metadata = Some(json!({"rk": "v\0"}));
+        });
+        case!("params.metadata key", |p| {
+            p.metadata = Some(json!({"k\0": "v"}));
+        });
+        case!("configuration.accepted_output_modes", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .accepted_output_modes
+                .push("text/\0plain".to_owned());
+        });
+        case!("push.tenant", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .tenant = Some("t\0".to_owned());
+        });
+        case!("push.id", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .id = Some("id\0".to_owned());
+        });
+        case!("push.task_id", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .task_id = Some("tid\0".to_owned());
+        });
+        case!("push.url", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .url = "https://hooks.example.com/\0".to_owned();
+        });
+        case!("push.token", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .token = Some("tok\0".to_owned());
+        });
+        case!("push.authentication.scheme", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .authentication
+                .as_mut()
+                .unwrap()
+                .scheme = "Bea\0rer".to_owned();
+        });
+        case!("push.authentication.credentials", |p| {
+            p.configuration
+                .as_mut()
+                .unwrap()
+                .task_push_notification_config
+                .as_mut()
+                .unwrap()
+                .authentication
+                .as_mut()
+                .unwrap()
+                .credentials = Some("sec\0ret".to_owned());
+        });
+        case!("message.id", |p| {
+            p.message.id = MessageId::new("m\0a");
+        });
+        case!("message.context_id", |p| {
+            p.message.context_id = Some(ContextId::new("c\0a"));
+        });
+        case!("message.task_id", |p| {
+            p.message.task_id = Some(TaskId::new("t\0a"));
+        });
+        case!("message.reference_task_ids", |p| {
+            p.message.reference_task_ids = Some(vec![TaskId::new("r\0a")]);
+        });
+        case!("message.extensions", |p| {
+            p.message.extensions = Some(vec!["https://example.com/\0".to_owned()]);
+        });
+        case!("message.metadata key", |p| {
+            p.message.metadata = Some(json!({"nested": [{"bad\0key": 1}]}));
+        });
+        case!("message.metadata value", |p| {
+            p.message.metadata = Some(json!({"nested": ["bad\0val"]}));
+        });
+        case!("part.filename", |p| {
+            p.message.parts[0].filename = Some("f\0.txt".to_owned());
+        });
+        case!("part.media_type", |p| {
+            p.message.parts[0].media_type = Some("text/\0plain".to_owned());
+        });
+        case!("part.metadata", |p| {
+            p.message.parts[0].metadata = Some(json!({"pm": "x\0y"}));
+        });
+        case!("part.content::Text", |p| {
+            p.message.parts[0] = Part::text("hi\0there");
+        });
+        case!("part.content::Url", |p| {
+            p.message.parts[1] = Part::url("https://example.com/\0");
+        });
+        case!("part.content::Data value", |p| {
+            p.message.parts[2] = Part::data(json!({"deep": [{"k": "v\0"}]}));
+        });
+        case!("part.content::Data key", |p| {
+            p.message.parts[2] = Part::data(json!({"deep": [{"k\0": 1}]}));
+        });
+
+        for (label, params) in &cases {
+            assert_rejected(label, params);
+        }
     }
 }

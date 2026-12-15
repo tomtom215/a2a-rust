@@ -8,8 +8,10 @@
 //! metadata that is not an object is refused, because gRPC cannot carry it;
 //! an executor's events were not checked, so a task an executor wrote that
 //! way was served over JSON and answered `INTERNAL` over gRPC (audit
-//! register R64). The queue writer holds them to the same rules now, and
-//! keeps `raw` in standard padded base64 as a gRPC read gives it.
+//! register R64). With `PartContent::Raw(Bytes)`, non-base64 `raw` parts are
+//! refused at the JSON deserialization boundary and unrepresentable in memory;
+//! the queue writer holds executor events to the remaining rules and JSON
+//! serialization emits `raw` in standard padded base64 as a gRPC read gives it.
 
 use std::sync::Arc;
 
@@ -41,13 +43,31 @@ fn agent_message(parts: serde_json::Value) -> serde_json::Value {
     json!({"messageId": "m-1", "role": "ROLE_AGENT", "parts": parts})
 }
 
-fn non_portable() -> Vec<(&'static str, StreamResponse)> {
-    let text = json!([{"text": "x"}]);
+/// Payloads with non-base64 `raw` parts: refused at JSON deserialization
+/// before an executor can even construct a `StreamResponse`.
+fn non_base64_raw_payloads() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         (
             "raw that is not base64",
-            artifact_update(json!({"artifactId": "a-1", "parts": [{"raw": "not base64!"}]})),
+            json!({"artifactUpdate": {"taskId": "", "contextId": "", "artifact": {"artifactId": "a-1", "parts": [{"raw": "not base64!"}]}}}),
         ),
+        (
+            "message raw not base64",
+            json!({"message": agent_message(json!([{"raw": "%%%"}]))}),
+        ),
+        (
+            "snapshot artifact raw not base64",
+            json!({"task": {
+                "id": "", "contextId": "", "status": {"state": "TASK_STATE_WORKING"},
+                "artifacts": [{"artifactId": "a-6", "parts": [{"raw": "!!"}]}]
+            }}),
+        ),
+    ]
+}
+
+fn non_portable() -> Vec<(&'static str, StreamResponse)> {
+    let text = json!([{"text": "x"}]);
+    vec![
         (
             "data integer too big",
             artifact_update(json!({"artifactId": "a-2", "parts": [{"data": {"n": TOO_BIG}}]})),
@@ -67,10 +87,6 @@ fn non_portable() -> Vec<(&'static str, StreamResponse)> {
             event(json!({"artifactUpdate": {
                 "taskId": "", "contextId": "", "artifact": {"artifactId": "a-5", "parts": text}, "metadata": {"n": TOO_BIG}
             }})),
-        ),
-        (
-            "message raw not base64",
-            event(json!({"message": agent_message(json!([{"raw": "%%%"}]))})),
         ),
         (
             "message metadata not an object",
@@ -94,13 +110,6 @@ fn non_portable() -> Vec<(&'static str, StreamResponse)> {
             "snapshot metadata too big",
             event(json!({"task": {
                 "id": "", "contextId": "", "status": {"state": "TASK_STATE_WORKING"}, "metadata": {"n": TOO_BIG}
-            }})),
-        ),
-        (
-            "snapshot artifact raw not base64",
-            event(json!({"task": {
-                "id": "", "contextId": "", "status": {"state": "TASK_STATE_WORKING"},
-                "artifacts": [{"artifactId": "a-6", "parts": [{"raw": "!!"}]}]
             }})),
         ),
         (
@@ -137,6 +146,15 @@ agent_executor!(NonPortable, |_ctx, queue| async {
 
 #[tokio::test]
 async fn an_executor_event_grpc_cannot_carry_is_refused() {
+    for (name, payload) in non_base64_raw_payloads() {
+        let err = serde_json::from_value::<StreamResponse>(payload)
+            .expect_err("non-base64 raw must be refused at JSON deserialization");
+        assert!(
+            err.to_string().contains("base64"),
+            "{name}: unexpected error {err}"
+        );
+    }
+
     let handler = Arc::new(
         RequestHandlerBuilder::new(NonPortable)
             .without_agent_card()
@@ -160,6 +178,7 @@ async fn an_executor_event_grpc_cannot_carry_is_refused() {
         }
     }
     let refused = REFUSED.lock().await.clone();
+    assert_eq!(refused.len(), 9, "all 9 non-portable events must be tested");
     let accepted: Vec<_> = refused
         .iter()
         .filter(|(_, error)| error.is_none())
@@ -169,7 +188,7 @@ async fn an_executor_event_grpc_cannot_carry_is_refused() {
     for (name, error) in &refused {
         let error = error.as_deref().unwrap_or_default();
         assert!(
-            error.contains("base64") || error.contains("2^53") || error.contains("JSON object"),
+            error.contains("2^53") || error.contains("JSON object"),
             "{name}: {error}"
         );
     }

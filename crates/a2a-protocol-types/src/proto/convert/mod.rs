@@ -12,8 +12,8 @@
 //!   (a `oneof` or message field the domain models as non-optional), a
 //!   missing field `a2a.proto` marks REQUIRED (below), and invalid
 //!   timestamps.
-//! - domain → proto: invalid base64 in [`PartContent::Raw`](crate::message::PartContent),
-//!   non-object `metadata` values, and unparseable timestamp strings.
+//! - domain → proto: non-object `metadata` values, and unparseable timestamp
+//!   strings.
 //!
 //! # Mapping rules
 //!
@@ -47,17 +47,14 @@
 //!   to JSON integers so common metadata round-trips losslessly.
 //! - `google.protobuf.Timestamp` ⇄ RFC 3339 / ISO 8601 strings (always
 //!   formatted as UTC with a `Z` suffix).
-//! - `bytes` ⇄ base64 strings (standard alphabet with padding on encode;
-//!   standard/URL-safe with or without padding accepted on decode,
-//!   matching `ProtoJSON` parsers).
+//! - `bytes` ⇄ [`bytes::Bytes`] zero-copy (JSON serialization encodes/decodes
+//!   base64 at the serde boundary in [`crate::message`]).
 
 mod card;
 mod messaging;
 mod requests;
 #[cfg(test)]
 mod required_tests;
-
-use base64::Engine as _;
 
 /// Error produced when a value cannot be converted between protobuf and
 /// domain representations.
@@ -159,25 +156,6 @@ pub(crate) fn u32_from_i32(v: i32, field: &'static str) -> Result<u32, ConvertEr
 /// Maps a domain `u32` count into a proto `int32`.
 pub(crate) fn i32_from_u32(v: u32, field: &'static str) -> Result<i32, ConvertError> {
     i32::try_from(v).map_err(|_| ConvertError::new(field, format!("value {v} exceeds int32 range")))
-}
-
-// ── bytes ⇄ base64 ──────────────────────────────────────────────────────────
-
-/// Encodes raw bytes as standard base64 with padding (`ProtoJSON` encoding).
-pub(crate) fn bytes_to_base64(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-/// Decodes a base64 string, accepting standard and URL-safe alphabets with
-/// or without padding — the same leniency `ProtoJSON` parsers apply.
-pub(crate) fn base64_to_bytes(s: &str, field: &'static str) -> Result<Vec<u8>, ConvertError> {
-    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-    STANDARD
-        .decode(s)
-        .or_else(|_| STANDARD_NO_PAD.decode(s))
-        .or_else(|_| URL_SAFE.decode(s))
-        .or_else(|_| URL_SAFE_NO_PAD.decode(s))
-        .map_err(|e| ConvertError::new(field, format!("invalid base64: {e}")))
 }
 
 // ── google.protobuf.Timestamp ⇄ RFC 3339 ────────────────────────────────────
@@ -524,36 +502,6 @@ mod tests {
     fn i32_from_u32_rejects_overflow() {
         assert!(i32_from_u32(u32::MAX, "f").is_err());
         assert_eq!(i32_from_u32(7, "f").unwrap(), 7);
-    }
-
-    // ── base64 ──────────────────────────────────────────────────────────
-
-    #[test]
-    fn base64_roundtrip_standard() {
-        let bytes = vec![0xde, 0xad, 0xbe, 0xef];
-        let encoded = bytes_to_base64(&bytes);
-        assert_eq!(encoded, "3q2+7w==");
-        assert_eq!(base64_to_bytes(&encoded, "f").unwrap(), bytes);
-    }
-
-    #[test]
-    fn base64_accepts_urlsafe_and_unpadded() {
-        // Same bytes, URL-safe alphabet without padding.
-        assert_eq!(
-            base64_to_bytes("3q2-7w", "f").unwrap(),
-            vec![0xde, 0xad, 0xbe, 0xef]
-        );
-        // Standard without padding.
-        assert_eq!(
-            base64_to_bytes("3q2+7w", "f").unwrap(),
-            vec![0xde, 0xad, 0xbe, 0xef]
-        );
-    }
-
-    #[test]
-    fn base64_rejects_garbage() {
-        let err = base64_to_bytes("not base64!!", "part.raw").unwrap_err();
-        assert_eq!(err.field, "part.raw");
     }
 
     // ── timestamps ──────────────────────────────────────────────────────

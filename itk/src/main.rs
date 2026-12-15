@@ -60,9 +60,8 @@ fn extract_instruction(msg: &Message) -> Result<pb::Instruction, String> {
         let is_proto_part = part.media_type.as_deref() == Some("application/x-protobuf")
             || (part.media_type.is_none() && part.filename.as_deref() == Some("instruction.bin"));
         if is_proto_part
-            && let PartContent::Raw(b64) = &part.content
-            && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
-            && let Ok(instruction) = pb::Instruction::decode(bytes.as_slice())
+            && let PartContent::Raw(bytes) = &part.content
+            && let Ok(instruction) = pb::Instruction::decode(bytes.as_ref())
         {
             return Ok(instruction);
         }
@@ -81,8 +80,7 @@ fn extract_instruction(msg: &Message) -> Result<pb::Instruction, String> {
 /// `application/x-protobuf`, exactly like the reference Go agent.
 fn wrap_instruction(inst: &pb::Instruction, message_id: &str) -> Message {
     let bytes = inst.encode_to_vec();
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let part = Part::raw(b64)
+    let part = Part::raw(bytes)
         .with_filename("instruction.bin")
         .with_media_type("application/x-protobuf");
     Message::new(MessageId::new(message_id), MessageRole::User, vec![part])

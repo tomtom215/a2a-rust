@@ -119,7 +119,7 @@ impl TckSutExecutor {
 
     /// A file part with the fixed body, media type, and filename the TCK asserts.
     fn file_part() -> Part {
-        let mut part = Part::raw("dGNr"); // base64("tck")
+        let mut part = Part::raw(b"tck".as_slice());
         part.media_type = Some("text/plain".into());
         part.filename = Some("output.txt".into());
         part

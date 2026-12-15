@@ -75,6 +75,7 @@ pub(super) struct Inner {
     pub(super) max_response_size: usize,
     pub(super) subscribe_method: SubscribeMethod,
     pub(super) load_origin: Option<Arc<crate::origin::OriginState>>,
+    pub(super) compression: super::compression::CompressionSlot,
 }
 
 /// The one place a REST base URL is validated and normalised, for every way a
@@ -175,6 +176,7 @@ impl RestTransport {
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 subscribe_method: SubscribeMethod::default(),
                 load_origin: None,
+                compression: super::compression::default_compression(),
             }),
         })
     }
@@ -196,6 +198,16 @@ impl RestTransport {
     #[must_use]
     pub fn with_max_response_size(mut self, max_bytes: usize) -> Self {
         Arc::make_mut(&mut self.inner).max_response_size = max_bytes;
+        self
+    }
+
+    /// Enables opt-in HTTP wire compression (`gzip`, `zstd`, `br`) for
+    /// outgoing requests and non-SSE responses with bounded streaming
+    /// decompression capped at `max_response_size`.
+    #[cfg(feature = "compression")]
+    #[must_use]
+    pub fn with_compression(mut self, compression: super::HttpClientCompressionConfig) -> Self {
+        Arc::make_mut(&mut self.inner).compression = Some(compression);
         self
     }
 

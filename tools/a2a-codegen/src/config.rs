@@ -109,6 +109,9 @@ pub struct VariantConfig {
     /// The variant's value type, when not the default translation.
     #[serde(rename = "type")]
     pub ty: Option<String>,
+    /// Further `#[serde(...)]` arguments on the variant (`with = "..."`).
+    #[serde(default)]
+    pub serde: Vec<String>,
     pub doc: Option<String>,
     pub doc_append: Option<String>,
     /// The `#[deprecated]` note; set exactly when the proto marks the member
