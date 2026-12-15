@@ -226,7 +226,9 @@ jobs:
           cargo nextest run --profile ci -p a2a-protocol-types --no-default-features --features signing-ring
           cargo nextest run --profile ci -p a2a-protocol-extensions --no-default-features --features audit-ring
           cargo nextest run --profile ci -p a2a-protocol-net --no-default-features --features tls-rustls-ring
-          cargo check -p a2a-protocol-sdk --no-default-features --features crypto-ring
+          cargo nextest run --profile ci -p a2a-audit --no-default-features --features crypto-ring
+          cargo nextest run --profile ci -p a2a-tool-loop --no-default-features --features crypto-ring
+          cargo check -p a2a-protocol-sdk --no-default-features --features crypto-ring,audit-ring,tool-loop
 
   postgres:
     name: PostgreSQL 18

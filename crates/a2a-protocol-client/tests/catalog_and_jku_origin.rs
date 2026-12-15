@@ -348,6 +348,55 @@ fn jku_origin_policy_rejects_adversarial_origins_traversal_downgrade_and_ssrf() 
     );
     assert!(JkuOriginPolicy::allow_listed_origins::<[&str; 0], _>([]).is_err());
     assert!(OriginKey::parse("https://user:pass@agent.example").is_err());
+
+    // Default same_origin() MUST reject loopback HTTPS targets (SSRF guard) unless
+    // loopback is explicitly opted into.
+    for loopback_https in [
+        (
+            "https://127.0.0.1:8443/.well-known/jwks.json",
+            "https://127.0.0.1:8443/a2a",
+        ),
+        (
+            "https://localhost:8443/.well-known/jwks.json",
+            "https://localhost:8443/a2a",
+        ),
+        (
+            "https://[::1]:8443/.well-known/jwks.json",
+            "https://[::1]:8443/a2a",
+        ),
+    ] {
+        assert!(
+            policy
+                .validate(loopback_https.0, Some(loopback_https.1))
+                .is_err(),
+            "default same_origin must reject loopback HTTPS target {}",
+            loopback_https.0
+        );
+    }
+
+    // Canonical origin normalization: trailing root dot and expanded IPv6 forms
+    // must match canonical forms, while zone IDs, obfuscated IPv4, double-encoded
+    // traversal, NUL, and double-slash paths must be rejected.
+    assert_eq!(
+        OriginKey::parse("https://agent.example.com./a2a").unwrap(),
+        OriginKey::parse("https://agent.example.com/a2a").unwrap()
+    );
+    assert_eq!(
+        OriginKey::parse("https://[2001:0db8:0000:0000:0000:0000:0000:0001]:443/a2a").unwrap(),
+        OriginKey::parse("https://[2001:db8::1]/a2a").unwrap()
+    );
+    assert!(OriginKey::parse("https://[fe80::1%25eth0]/a2a").is_err());
+    assert!(OriginKey::parse("https://0x7f000001/a2a").is_err());
+    for extra_bad in [
+        "https://agent.example.com/.well-known/%252e%252e/jwks.json",
+        "https://agent.example.com/.well-known/jwks%00.json",
+        "https://agent.example.com/.well-known//jwks.json",
+    ] {
+        assert!(
+            policy.validate(extra_bad, card_origin).is_err(),
+            "must reject {extra_bad}"
+        );
+    }
 }
 
 #[test]
@@ -533,7 +582,9 @@ mod verified_catalog_tests {
         let mut tampered_card = good_card.clone();
         tampered_card.description = "tampered!".to_owned();
 
-        let policy = JkuOriginPolicy::same_origin().with_required_path_prefix("/.well-known/");
+        let policy = JkuOriginPolicy::same_origin()
+            .with_loopback(true)
+            .with_required_path_prefix("/.well-known/");
         let fetch_opts = CardFetchOptions::default().with_tls_config(client_tls);
         let resolver = OriginPinnedJkuResolver::new(policy.clone())
             .with_fetch_options(fetch_opts.clone())
@@ -637,5 +688,111 @@ mod verified_catalog_tests {
         // `get_agent` still fails closed even with skip_unverified_in_search(true).
         assert!(filtering_catalog.get_agent("tampered").await.is_err());
         assert_eq!(evil_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn origin_pinned_jku_resolver_blocks_cross_jku_unpinned_sig_confusion_and_jku_fanout() {
+        use a2a_protocol_types::extensions::AgentCardSignature;
+        use a2a_protocol_types::signing::sign_card_with_key;
+
+        let (server_tls, client_tls) = test_tls();
+        let key_a = SigningKey::generate_ed25519().unwrap();
+        let key_b = SigningKey::generate_ed25519().unwrap();
+
+        let jwks_a =
+            serde_json::to_string(&Jwks::new(vec![key_a.to_public_jwk(Some("ka"))])).unwrap();
+        let jwks_b =
+            serde_json::to_string(&Jwks::new(vec![key_b.to_public_jwk(Some("kb"))])).unwrap();
+        let (origin_a, hits_a) = serve_jwks_https(jwks_a, Arc::clone(&server_tls)).await;
+        let (origin_b, hits_b) = serve_jwks_https(jwks_b, server_tls).await;
+
+        let jku_a = format!("{origin_a}/.well-known/jwks.json");
+        let jku_b = format!("{origin_b}/.well-known/jwks.json");
+
+        let allowlist = JkuOriginPolicy::allow_listed_origins([&origin_a, &origin_b])
+            .unwrap()
+            .with_required_path_prefix("/.well-known/");
+        let fetch_opts = CardFetchOptions::default().with_tls_config(client_tls);
+        let resolver = OriginPinnedJkuResolver::new(allowlist).with_fetch_options(fetch_opts);
+
+        // Attack 1: sig[0] has bogus signature bytes claiming jku_a; sig[1] has NO jku
+        // at all, signed by key_a. Pooling keys across signatures must NOT let sig[1]
+        // piggyback on sig[0]'s jku!
+        let mut card_no_jku_piggyback = sample_card(
+            "Piggyback",
+            &format!("{origin_a}/a2a"),
+            vec![],
+            false,
+            false,
+            None,
+        );
+        let mut bogus_sig_a =
+            sign_card_with_key_and_jku(&card_no_jku_piggyback, &key_a, "ka", &jku_a).unwrap();
+        bogus_sig_a.signature = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned();
+        let valid_sig_no_jku = sign_card_with_key(&card_no_jku_piggyback, &key_a, "ka").unwrap();
+        card_no_jku_piggyback.signatures = Some(vec![bogus_sig_a, valid_sig_no_jku]);
+
+        assert!(
+            resolver
+                .verify_card(&card_no_jku_piggyback, Some(&origin_a))
+                .await
+                .is_err(),
+            "signature without jku must NOT verify using keys loaded by another signature's jku"
+        );
+
+        // Attack 2: sig[0] declares jku_a (bogus bytes); sig[1] declares jku_b,
+        // but is actually signed by key_a (which only lives on origin_a, NOT origin_b).
+        let mut card_cross_jku = sample_card(
+            "CrossJKU",
+            &format!("{origin_a}/a2a"),
+            vec![],
+            false,
+            false,
+            None,
+        );
+        let mut bogus_a =
+            sign_card_with_key_and_jku(&card_cross_jku, &key_a, "ka", &jku_a).unwrap();
+        bogus_a.signature = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".to_owned();
+        let misattributed_b =
+            sign_card_with_key_and_jku(&card_cross_jku, &key_a, "ka", &jku_b).unwrap();
+        card_cross_jku.signatures = Some(vec![bogus_a, misattributed_b]);
+
+        assert!(
+            resolver
+                .verify_card(&card_cross_jku, Some(&origin_a))
+                .await
+                .is_err(),
+            "signature claiming jku_b must NOT verify against keys fetched from jku_a"
+        );
+
+        // Attack 3: DoS fanout via >16 signatures / >4 unique jkus must fail BEFORE any fetch.
+        let hits_before = hits_a.load(Ordering::SeqCst) + hits_b.load(Ordering::SeqCst);
+        let mut fanout_card = sample_card(
+            "Fanout",
+            &format!("{origin_a}/a2a"),
+            vec![],
+            false,
+            false,
+            None,
+        );
+        let mut many_sigs = Vec::new();
+        for i in 0..20 {
+            let jku_i = format!("{origin_a}/.well-known/jwks-{i}.json");
+            let s = sign_card_with_key_and_jku(&fanout_card, &key_a, "ka", &jku_i).unwrap();
+            many_sigs.push(AgentCardSignature::new(s.protected, s.signature));
+        }
+        fanout_card.signatures = Some(many_sigs);
+        assert!(
+            resolver
+                .verify_card(&fanout_card, Some(&origin_a))
+                .await
+                .is_err(),
+            "card with excessive jku fanout must fail closed"
+        );
+        assert_eq!(
+            hits_a.load(Ordering::SeqCst) + hits_b.load(Ordering::SeqCst),
+            hits_before,
+            "excessive jku fanout must be rejected before making network calls"
+        );
     }
 }

@@ -222,6 +222,7 @@ impl RequestHandler {
                             call_ctx
                                 .task_id()
                                 .map(a2a_protocol_types::task::TaskId::new),
+                            self.interceptors.exposes_internal_errors(),
                         );
                         SendMessageResult::Stream(
                             reader
@@ -232,7 +233,8 @@ impl RequestHandler {
                     SendMessageResult::Response(mut resp) => {
                         if self.plugins.has_content_hooks() {
                             Box::pin(self.inspect_outbound_send_response(&call_ctx, &mut resp))
-                                .await?;
+                                .await
+                                .map_err(crate::error::ServerError::after_acceptance)?;
                         }
                         SendMessageResult::Response(resp)
                     }

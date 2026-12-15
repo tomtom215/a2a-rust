@@ -275,9 +275,18 @@ async fn openai_chat_model_refuses_private_endpoints_by_default() {
 
 #[test]
 fn openai_chat_model_accepts_uppercase_https_and_defaults_port_to_443() {
-    let model = OpenAiChatModel::new("HTTPS://api.example.com/v1", "m")
-        .expect("uppercase HTTPS scheme must be accepted");
-    assert_eq!(model.server(), Some(("api.example.com", 443)));
+    #[cfg(feature = "tls-rustls")]
+    {
+        let model = OpenAiChatModel::new("HTTPS://api.example.com/v1", "m")
+            .expect("uppercase HTTPS scheme must be accepted");
+        assert_eq!(model.server(), Some(("api.example.com", 443)));
+    }
+    #[cfg(not(feature = "tls-rustls"))]
+    {
+        let err = OpenAiChatModel::new("HTTPS://api.example.com/v1", "m")
+            .expect_err("HTTPS requires tls-rustls feature");
+        assert!(matches!(err, ModelError::Config(_)), "{err:?}");
+    }
 
     let plain = OpenAiChatModel::new("HTTP://api.example.com/v1", "m")
         .expect("uppercase HTTP scheme must be accepted");

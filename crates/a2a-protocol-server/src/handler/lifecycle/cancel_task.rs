@@ -184,19 +184,17 @@ impl RequestHandler {
                             ending.withdraw().await;
                         }
 
-                        if self.plugins.has_content_hooks() {
-                            let mut task = final_task;
-                            self.plugins.inspect_outbound_task(&call_ctx, &mut task).await?;
-                            return match hooked {
-                                Err(e) => Err(ServerError::from(e).after_acceptance()),
-                                Ok(()) => Ok(task),
-                            };
-                        }
-
-                        return match hooked {
-                            Err(e) => Err(ServerError::from(e).after_acceptance()),
-                            Ok(()) => Ok(final_task),
+                        let mut task = match hooked {
+                            Err(e) => return Err(ServerError::from(e).after_acceptance()),
+                            Ok(()) => final_task,
                         };
+                        if self.plugins.has_content_hooks() {
+                            self.plugins
+                                .inspect_outbound_task(&call_ctx, &mut task)
+                                .await
+                                .map_err(ServerError::after_acceptance)?;
+                        }
+                        return Ok(task);
                     }
 
                     // No turn runs it here: claim it before anything changes,

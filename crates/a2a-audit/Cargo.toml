@@ -21,11 +21,12 @@ categories             = ["cryptography", "web-programming"]
 default = ["crypto-aws-lc-rs", "tracing"]
 ## Select `aws-lc-rs` as the cryptographic backend (default).
 crypto-aws-lc-rs = [
+    "dep:aws-lc-rs",
     "a2a-protocol-types/crypto-aws-lc-rs",
     "a2a-protocol-extensions/audit",
     "a2a-protocol-server/crypto-aws-lc-rs",
 ]
-## Opt-in `ring` fallback cryptographic backend.
+## Opt-in `ring` fallback cryptographic backend (no `aws-lc-rs` dependency).
 crypto-ring = [
     "dep:ring",
     "a2a-protocol-types/crypto-ring",
@@ -35,7 +36,7 @@ crypto-ring = [
 ## Structured logging via `tracing`.
 tracing = ["dep:tracing", "a2a-protocol-server/tracing"]
 ## Signing helpers (classical + RFC 9964 ML-DSA + async KMS checkpoints).
-signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "a2a-protocol-server/signing"]
+signing = ["crypto-aws-lc-rs", "a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "a2a-protocol-server/signing"]
 ## Envelope encryption for subject privacy / crypto-shredding and encrypted disk WALs.
 encryption = ["crypto-aws-lc-rs", "a2a-protocol-server/encryption"]
 ## SQLite-backed audit store via `sqlx` (links SQLite only).
@@ -45,9 +46,9 @@ postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
-a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions", features = ["audit"] }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
-aws-lc-rs               = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+aws-lc-rs               = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring                    = { version = "0.17.12", optional = true }
 base64                  = "0.23"
 serde                   = { workspace = true }

@@ -438,3 +438,28 @@ fn an_ended_run_leaves_the_registry_exactly_at_its_bound() {
 fn the_in_memory_store_debug_form_names_it() {
     assert!(format!("{:?}", InMemoryAuditStore::new()).starts_with("InMemoryAuditStore"));
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_audit_store_reports_durability_by_connection_form() {
+    let mem = crate::SqliteAuditStore::new("sqlite::memory:")
+        .await
+        .unwrap();
+    assert_eq!(
+        mem.durability(),
+        a2a_protocol_server::store::Durability::Volatile
+    );
+
+    let path =
+        std::env::temp_dir().join(format!("a2a-audit-durability-{}.db", uuid::Uuid::new_v4()));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let file_store = crate::SqliteAuditStore::new(&url).await.unwrap();
+    assert_eq!(
+        file_store.durability(),
+        a2a_protocol_server::store::Durability::Persistent
+    );
+    drop(file_store);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+}

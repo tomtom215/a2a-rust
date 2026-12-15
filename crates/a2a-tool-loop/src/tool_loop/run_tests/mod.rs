@@ -228,9 +228,9 @@ fn results(seen: &[Seen], turn: usize) -> Vec<(String, String)> {
 }
 
 mod answers;
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 mod audited;
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 mod audited_approval;
 mod budget;
 mod cancel;

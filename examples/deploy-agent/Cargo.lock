@@ -211,12 +211,13 @@ dependencies = [
 name = "a2a-tool-loop"
 version = "0.17.0"
 dependencies = [
+ "a2a-audit",
  "a2a-protocol-extensions",
  "a2a-protocol-server",
  "a2a-protocol-types",
- "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
+ "hmac",
  "http-body-util",
  "httpdate",
  "hyper",
@@ -224,6 +225,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tokio-util",

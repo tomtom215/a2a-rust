@@ -778,3 +778,473 @@ async fn multi_agent_router_dispatches_multiple_agents_enforces_id_hygiene_and_t
     let _ = std::any::type_name::<dyn AgentRouter>();
     let _ = std::any::type_name::<RequestHandler>();
 }
+
+// ── Adversarial regression tests for Plugin, ContentInterceptor, StreamFilter & MultiAgentDispatcher ──
+
+#[tokio::test]
+async fn plugin_startup_failure_rolls_back_already_started_plugins() {
+    // 1. Plugin startup rollback: plugin #2 fails on_start -> plugin #1 MUST receive on_shutdown.
+    struct FailingStartPlugin;
+    impl Plugin for FailingStartPlugin {
+        fn name(&self) -> &str {
+            "failing-start"
+        }
+        fn register(&self, _registry: &mut PluginRegistry) -> ServerResult<()> {
+            Ok(())
+        }
+        fn on_start<'a>(&'a self) -> PluginFuture<'a, ServerResult<()>> {
+            Box::pin(async { Err(ServerError::Config("boom".to_owned())) })
+        }
+    }
+
+    let rollback_events = Arc::new(Mutex::new(Vec::new()));
+    let rollback_handler = RequestHandlerBuilder::new(EchoExecutor {
+        label: "rb".into(),
+        seen_inputs: Arc::default(),
+        calls: Arc::default(),
+    })
+    .without_agent_card()
+    .with_plugin(RecordingPlugin {
+        name: "first",
+        events: Arc::clone(&rollback_events),
+    })
+    .with_plugin(FailingStartPlugin)
+    .build()
+    .unwrap();
+    assert!(rollback_handler.start_plugins().await.is_err());
+    assert_eq!(
+        *rollback_events.lock().unwrap(),
+        vec!["register:first", "start:first", "shutdown:first"],
+        "failed plugin startup must roll back already-started plugins in reverse order"
+    );
+}
+
+#[tokio::test]
+async fn content_interceptor_redacts_task_status_message_history_and_withholds_stream_errors() {
+    use a2a_protocol_extensions::acceptance::{is_not_accepted, refused_before_work};
+    use a2a_protocol_types::params::ListTasksParams;
+
+    // 2. ContentInterceptor::on_outbound_message MUST inspect Task.status.message & Task.history
+    //    agent messages on SendMessage, GetTask, ListTasks, CancelTask, and SubscribeToTask,
+    //    BEFORE ContentSigner signs them.
+    struct StatusMsgExecutor;
+    impl AgentExecutor for StatusMsgExecutor {
+        fn execute<'a>(
+            &'a self,
+            ctx: &'a RequestContext,
+            queue: &'a dyn EventQueueWriter,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>>
+        {
+            let prompt = text_of(&ctx.message.parts);
+            let tid = ctx.task_id.clone();
+            let cid = ctx.context_id.clone();
+            Box::pin(async move {
+                let send_status = |state: TaskState, msg: Message| {
+                    let ev = StreamResponse::StatusUpdate(
+                        a2a_protocol_types::events::TaskStatusUpdateEvent::new(
+                            tid.clone(),
+                            cid.clone(),
+                            a2a_protocol_types::task::TaskStatus::new(state).with_message(msg),
+                        ),
+                    );
+                    async move { queue.write(ev).await }
+                };
+                if prompt == "stream-internal-err" {
+                    send_status(
+                        TaskState::Working,
+                        Message::agent_text("m-secret", "TRIGGER-STREAM-INTERNAL"),
+                    )
+                    .await?;
+                    EventEmitter::new(ctx, queue)
+                        .status(TaskState::Completed)
+                        .await?;
+                    return Ok(());
+                }
+                if prompt == "after-accept-overload" {
+                    send_status(
+                        TaskState::Completed,
+                        Message::agent_text("m-over", "TRIGGER-OVERLOAD"),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                send_status(
+                    TaskState::Working,
+                    Message::agent_text("m-hist", "turn-1 SECRET-STATUS-123"),
+                )
+                .await?;
+                send_status(
+                    TaskState::Completed,
+                    Message::agent_text("m-final", "final SECRET-STATUS-123"),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+    }
+
+    struct MessageDlpInterceptor;
+    impl ContentInterceptor for MessageDlpInterceptor {
+        fn name(&self) -> &str {
+            "msg-dlp"
+        }
+        fn on_outbound_message<'a>(
+            &'a self,
+            _ctx: &'a ContentContext,
+            message: &'a mut Message,
+        ) -> PluginFuture<'a, ContentDecision> {
+            let t = text_of(&message.parts);
+            if t.contains("TRIGGER-STREAM-INTERNAL") {
+                return Box::pin(async {
+                    ContentDecision::Reject(ServerError::Protocol(refused_before_work(
+                        A2aError::internal("SENSITIVE-INTERNAL-DB-CREDENTIAL"),
+                    )))
+                });
+            }
+            if t.contains("TRIGGER-OVERLOAD") {
+                return Box::pin(async {
+                    ContentDecision::Reject(ServerError::Overloaded("dlp-engine-busy".to_owned()))
+                });
+            }
+            replace_in_parts(&mut message.parts, "SECRET-STATUS-123", "[MASKED-STATUS]");
+            Box::pin(async { ContentDecision::Allow })
+        }
+    }
+
+    let signing_key = SigningKey::generate_ed25519().unwrap();
+    let jwks = Jwks::new(vec![signing_key.to_public_jwk(Some("prov-msg"))]);
+    let content_signer = ContentSigner::from_signing_key("prov-msg", signing_key);
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(StatusMsgExecutor)
+            .with_agent_card(card_for("StatusMsg", "http://127.0.0.1:0"))
+            .with_content_interceptor(MessageDlpInterceptor)
+            .with_content_signer(content_signer)
+            .build()
+            .unwrap(),
+    );
+
+    // Blocking SendMessage: status.message & agent history redacted AND signed over redacted text.
+    let resp = handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text("u1", "normal")),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let task = match resp {
+        a2a_protocol_server::SendMessageResult::Response(SendMessageResponse::Task(t)) => t,
+        other => panic!("expected blocking Task, got {other:?}"),
+    };
+    let status_msg = task.status.message.as_ref().expect("status.message");
+    assert_eq!(text_of(&status_msg.parts), "final [MASKED-STATUS]");
+    verify_content(status_msg, &jwks)
+        .expect("status.message signature must verify over redacted payload");
+    for msg in task.history.as_deref().unwrap_or(&[]) {
+        assert!(
+            !text_of(&msg.parts).contains("SECRET-STATUS-123"),
+            "task.history leaked raw status secret: {:?}",
+            msg.parts
+        );
+    }
+
+    // GetTask & ListTasks must also redact status.message and agent history.
+    let fetched = handler
+        .on_get_task(TaskQueryParams::new(task.id.0.clone()), None)
+        .await
+        .unwrap();
+    let fetched_msg = fetched.status.message.as_ref().expect("status.message");
+    assert_eq!(text_of(&fetched_msg.parts), "final [MASKED-STATUS]");
+    verify_content(fetched_msg, &jwks)
+        .expect("GetTask status.message signature must verify over redacted payload");
+
+    let listed = handler
+        .on_list_tasks(ListTasksParams::default(), None)
+        .await
+        .unwrap();
+    let listed_msg = listed.tasks[0]
+        .status
+        .message
+        .as_ref()
+        .expect("status.message");
+    assert_eq!(text_of(&listed_msg.parts), "final [MASKED-STATUS]");
+
+    // Blocking SendMessage outbound ContentInterceptor rejection after execution MUST strip
+    // `not_accepted` refusal marker (`after_acceptance`).
+    let err = handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text("u-over", "after-accept-overload")),
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        !is_not_accepted(&err.to_a2a_error()),
+        "post-commit outbound ContentInterceptor rejection must not claim not_accepted: {:?}",
+        err.to_a2a_error()
+    );
+
+    // Streaming ContentInterceptor rejection MUST withhold internal error details AND strip
+    // `not_accepted` when expose_internal_errors is false (default).
+    let stream_res = handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text("u-stream", "stream-internal-err")),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    let mut reader = match stream_res {
+        a2a_protocol_server::SendMessageResult::Stream(r) => r,
+        other => panic!("expected Stream, got {other:?}"),
+    };
+    let mut saw_abort = false;
+    use a2a_protocol_server::streaming::EventQueueReader as _;
+    while let Some(item) = reader.read().await {
+        if let Err(err) = item {
+            saw_abort = true;
+            assert!(
+                !err.message.contains("SENSITIVE-INTERNAL-DB-CREDENTIAL"),
+                "streaming ContentInterceptor leaked internal error detail: {err:?}"
+            );
+            assert!(
+                !is_not_accepted(&err),
+                "streaming ContentInterceptor rejection must not emit not_accepted: {err:?}"
+            );
+        }
+    }
+    assert!(saw_abort, "expected stream abort error");
+}
+
+#[tokio::test]
+async fn stream_filter_emitting_terminal_status_terminates_stream_immediately() {
+    use a2a_protocol_server::streaming::EventQueueReader as _;
+
+    // 3. StreamFilter transforming a non-terminal chunk into a terminal StatusUpdate(Failed)
+    //    must immediately terminate the stream so no later chunks leak out.
+    struct TerminateOnTriggerFilter;
+    impl StreamFilter for TerminateOnTriggerFilter {
+        fn name(&self) -> &str {
+            "terminate-on-trigger"
+        }
+        fn filter_event<'a>(
+            &'a self,
+            _ctx: &'a ContentContext,
+            event: StreamResponse,
+        ) -> PluginFuture<'a, StreamAction> {
+            if let StreamResponse::ArtifactUpdate(ref u) = event
+                && text_of(&u.artifact.parts).contains("DROP-ME")
+            {
+                let term = a2a_protocol_types::events::TaskStatusUpdateEvent::new(
+                    u.task_id.clone(),
+                    u.context_id.clone(),
+                    a2a_protocol_types::task::TaskStatus::new(TaskState::Failed),
+                );
+                return Box::pin(
+                    async move { StreamAction::Emit(StreamResponse::StatusUpdate(term)) },
+                );
+            }
+            Box::pin(async move { StreamAction::Emit(event) })
+        }
+    }
+
+    let term_handler = RequestHandlerBuilder::new(ChunkingExecutor)
+        .without_agent_card()
+        .with_stream_filter(TerminateOnTriggerFilter)
+        .build()
+        .unwrap();
+    let term_stream = term_handler
+        .on_send_message(
+            MessageSendParams::new(Message::user_text("s-term", "normal")),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    let mut term_reader = match term_stream {
+        a2a_protocol_server::SendMessageResult::Stream(r) => r,
+        other => panic!("expected stream, got {other:?}"),
+    };
+    let mut saw_after_terminal = false;
+    let mut saw_failed = false;
+    while let Some(item) = term_reader.read().await {
+        let ev = item.expect("valid event").event;
+        if saw_failed {
+            saw_after_terminal = true;
+        }
+        if let StreamResponse::StatusUpdate(u) = ev
+            && u.status.state == TaskState::Failed
+        {
+            saw_failed = true;
+        }
+    }
+    assert!(saw_failed, "filter should emit terminal Failed frame");
+    assert!(
+        !saw_after_terminal,
+        "no frames may be yielded after StreamFilter emits a terminal StatusUpdate"
+    );
+}
+
+#[tokio::test]
+async fn multi_agent_router_preserves_multiline_headers_query_cap_cors_and_prefix_hygiene() {
+    use a2a_protocol_server::dispatch::CorsConfig;
+
+    // 4. MultiAgentDispatcher: RFC 9110 multi-line headers, query length cap, protocol-relative
+    //    `//`, prefix hygiene, and CORS on directory listing & router errors.
+    let captured_headers = Arc::new(Mutex::new(None::<String>));
+    let resolve_calls = Arc::new(AtomicUsize::new(0));
+    struct InspectingRouter {
+        inner: StaticAgentRouter,
+        captured: Arc<Mutex<Option<String>>>,
+        calls: Arc<AtomicUsize>,
+    }
+    impl AgentRouter for InspectingRouter {
+        fn resolve<'a>(
+            &'a self,
+            agent_id: &'a str,
+            ctx: &'a a2a_protocol_server::CallContext,
+        ) -> a2a_protocol_server::dispatch::RouterFuture<'a, Option<Arc<RequestHandler>>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            *self.captured.lock().unwrap() = ctx.http_headers().get("x-multi").cloned();
+            self.inner.resolve(agent_id, ctx)
+        }
+        fn agent_ids(&self) -> a2a_protocol_server::dispatch::RouterFuture<'_, Vec<String>> {
+            self.inner.agent_ids()
+        }
+    }
+
+    let static_r = StaticAgentRouter::new()
+        .with_agent(
+            "alpha",
+            Arc::new(
+                RequestHandlerBuilder::new(EchoExecutor {
+                    label: "A".into(),
+                    seen_inputs: Arc::default(),
+                    calls: Arc::default(),
+                })
+                .with_agent_card(card_for("A", "http://127.0.0.1:0"))
+                .build()
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+
+    // Prefix hygiene rejects traversal, double slashes, percent, and control chars.
+    for bad_prefix in [
+        "/agents/../admin",
+        "/agents//sub",
+        "/agents/\x07bad",
+        "/agents/%2e%2e",
+    ] {
+        assert!(
+            MultiAgentDispatcher::new(static_r.clone())
+                .with_prefix(bad_prefix)
+                .is_err(),
+            "with_prefix must reject {bad_prefix:?}"
+        );
+    }
+
+    let mut multi = MultiAgentDispatcher::new(InspectingRouter {
+        inner: static_r,
+        captured: Arc::clone(&captured_headers),
+        calls: Arc::clone(&resolve_calls),
+    })
+    .with_config(
+        a2a_protocol_server::dispatch::DispatchConfig::default().with_max_query_string_length(32),
+    )
+    .with_cors(CorsConfig::permissive())
+    .with_directory_listing(true);
+
+    // Oversized query string must return 414 BEFORE invoking AgentRouter::resolve.
+    let long_q = format!("/agents/alpha/tasks?{}", "a=1&".repeat(20));
+    let q_resp = multi
+        .call(
+            Request::builder()
+                .method("GET")
+                .uri(&long_q)
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(q_resp.status(), hyper::StatusCode::URI_TOO_LONG);
+    assert_eq!(
+        resolve_calls.load(Ordering::SeqCst),
+        0,
+        "oversized query string must be rejected before AgentRouter::resolve"
+    );
+
+    // Multi-line headers must be joined per RFC 9110 §5.3 in CallContext passed to resolve.
+    let multi_hdr_resp = multi
+        .call(
+            Request::builder()
+                .method("GET")
+                .uri("/agents/alpha/.well-known/agent-card.json")
+                .header("x-multi", "first")
+                .header("x-multi", "second")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(multi_hdr_resp.status(), hyper::StatusCode::OK);
+    assert_eq!(
+        captured_headers.lock().unwrap().as_deref(),
+        Some("first, second"),
+        "repeated HTTP headers must be joined per RFC 9110 §5.3"
+    );
+
+    // Protocol-relative `//` remainder must be rejected with 400.
+    let proto_rel = multi
+        .call(
+            Request::builder()
+                .method("GET")
+                .uri("/agents/alpha//evil.com/tasks")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(proto_rel.status(), hyper::StatusCode::BAD_REQUEST);
+
+    // CORS headers must be applied on directory listing and OPTIONS /agents.
+    let dir_cors = multi
+        .call(
+            Request::builder()
+                .method("GET")
+                .uri("/agents")
+                .header("origin", "https://app.example")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_cors.status(), hyper::StatusCode::OK);
+    assert!(
+        dir_cors
+            .headers()
+            .contains_key("access-control-allow-origin"),
+        "directory listing must carry configured CORS headers"
+    );
+
+    let preflight = multi
+        .call(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/agents")
+                .header("origin", "https://app.example")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), hyper::StatusCode::NO_CONTENT);
+    assert!(
+        preflight
+            .headers()
+            .contains_key("access-control-allow-origin"),
+        "OPTIONS /agents preflight must carry CORS headers"
+    );
+}

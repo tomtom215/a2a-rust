@@ -399,8 +399,40 @@ async fn sweep_and_read_many(store: &PostgresLeaseStore, pool: &sqlx::postgres::
 #[tokio::test]
 async fn sqlite_keeps_the_contract() {
     let store = SqliteLeaseStore::new("sqlite::memory:").await.unwrap();
+    assert!(store.serves_the_reaper());
+    assert_eq!(
+        store.durability(),
+        a2a_protocol_server::store::Durability::Volatile
+    );
     caller_clock_contract(&store).await;
     commit::knows_it_holds_no_pre_partition_lease(&store).await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn the_sqlite_lease_store_serves_the_reaper_and_reports_durability_by_connection_form() {
+    let mem = SqliteLeaseStore::new("sqlite::memory:").await.unwrap();
+    assert!(mem.serves_the_reaper());
+    assert_eq!(
+        mem.durability(),
+        a2a_protocol_server::store::Durability::Volatile
+    );
+
+    let path = std::env::temp_dir().join(format!(
+        "a2a-swarm-lease-durability-{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let file_store = SqliteLeaseStore::new(&url).await.unwrap();
+    assert!(file_store.serves_the_reaper());
+    assert_eq!(
+        file_store.durability(),
+        a2a_protocol_server::store::Durability::Persistent
+    );
+    drop(file_store);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
 }
 
 /// The sweep's margin is the in-memory store's: one lapsed exactly the margin

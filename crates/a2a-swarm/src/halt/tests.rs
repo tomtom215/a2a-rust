@@ -338,6 +338,31 @@ async fn postgres_listener_ends_with_the_last_clone() {
     db.drop_database().await;
 }
 
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_halt_store_reports_durability_by_connection_form() {
+    let mem = SqliteHaltStore::new("sqlite::memory:").await.unwrap();
+    assert_eq!(
+        mem.durability(),
+        a2a_protocol_server::store::Durability::Volatile
+    );
+
+    let path = std::env::temp_dir().join(format!(
+        "a2a-swarm-halt-durability-{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let file_store = SqliteHaltStore::new(&url).await.unwrap();
+    assert_eq!(
+        file_store.durability(),
+        a2a_protocol_server::store::Durability::Persistent
+    );
+    drop(file_store);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+}
+
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 #[test]
 fn scope_keys_round_trip_and_do_not_collide() {

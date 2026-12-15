@@ -5,11 +5,11 @@
 
 //! A2A protocol v1.0 — umbrella SDK crate.
 //!
-//! Re-exports three of the workspace's four library crates (the types, the
-//! client and the server) so users who want those can depend on
-//! `a2a-protocol-sdk` alone. The fourth, `a2a-protocol-discovery` (agents
-//! announced and found on the local network with mDNS), is not re-exported:
-//! depend on it directly.
+//! Re-exports the core protocol crates (`types`, `extensions`, `client`,
+//! `server`, `swarm`) and the opt-in companion crates (`audit`/`gdpr`,
+//! `tool_loop`, `skills`) behind feature flags so adopters can depend on
+//! `a2a-protocol-sdk` alone. Local-network mDNS discovery
+//! (`a2a-protocol-discovery`) is not re-exported: depend on it directly.
 //!
 //! # Quick start
 //!
@@ -85,15 +85,15 @@ pub mod swarm {
 }
 
 /// Tamper-evident hash-chain audit trail, encrypted disk WAL spooling, and
-/// subject crypto-shredding privacy (feature `audit`).
-#[cfg(feature = "audit")]
+/// subject crypto-shredding privacy (feature `audit` or `audit-ring`).
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub mod audit {
     #[allow(unused_imports)]
     pub use a2a_audit::*;
 }
 
-/// Unified GDPR Art. 15 / 17 / 20 data-subject controller (feature `audit`).
-#[cfg(feature = "audit")]
+/// Unified GDPR Art. 15 / 17 / 20 data-subject controller (feature `audit` or `audit-ring`).
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub mod gdpr {
     #[allow(unused_imports)]
     pub use a2a_audit::gdpr::*;

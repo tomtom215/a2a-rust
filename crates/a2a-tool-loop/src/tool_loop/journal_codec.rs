@@ -153,7 +153,7 @@ fn context(key: &str, revision: u64) -> Vec<u8> {
 
 /// Decodes (and opens with `cipher` when sealed) a stored step-journal body for
 /// GDPR data-subject export.
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub async fn decode_checkpoint_body(
     key: &str,
     revision: u64,

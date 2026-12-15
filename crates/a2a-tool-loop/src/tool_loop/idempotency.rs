@@ -16,7 +16,6 @@
 
 use std::fmt::Write as _;
 
-use crate::crypto::hmac;
 use serde_json::Value;
 
 /// The secret keys are derived under, 32 bytes.
@@ -46,13 +45,10 @@ pub(super) fn task_scope(task_id: &str, message_id: &str) -> String {
 pub(super) fn call_key(secret: &Secret, scope: &str, name: &str, arguments: &Value) -> String {
     let mut canonical_arguments = String::new();
     canonical(arguments, &mut canonical_arguments);
-    let mut ctx = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, secret));
-    for field in [scope, name, canonical_arguments.as_str()] {
-        ctx.update(&(field.len() as u64).to_be_bytes());
-        ctx.update(field.as_bytes());
-    }
+    let tag =
+        crate::crypto::hmac_sha256_fields(secret, &[scope, name, canonical_arguments.as_str()]);
     let mut key = String::with_capacity(64);
-    for byte in ctx.sign().as_ref() {
+    for byte in tag {
         let _ = write!(key, "{byte:02x}");
     }
     key

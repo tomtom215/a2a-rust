@@ -76,11 +76,11 @@
 //! ```
 
 mod answer;
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 mod audited;
 mod drafts;
 mod executor;
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 mod gdpr_adapter;
 mod idempotency;
 mod journal;
@@ -105,11 +105,11 @@ mod trace;
 mod turn;
 
 pub use answer::{Answer, FINISH_REASON_LENGTH, FINISH_REASON_METADATA_KEY};
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub use audited::AuditedPolicy;
 pub use drafts::{FLUSH_AFTER, FLUSH_BYTES, draft_artifact_id};
 pub use executor::{ANSWER_ARTIFACT_ID, TRACE_ARTIFACT_ID, ToolLoopExecutor};
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub use gdpr_adapter::GdprStepJournal;
 #[cfg(feature = "postgres")]
 pub use journal::PostgresStepJournal;

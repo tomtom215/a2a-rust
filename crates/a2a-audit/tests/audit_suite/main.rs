@@ -3,6 +3,7 @@
 
 //! Consolidated integration tests for `a2a-audit`.
 
+#![cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

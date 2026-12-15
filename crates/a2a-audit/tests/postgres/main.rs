@@ -3,7 +3,10 @@
 
 //! Consolidated live PostgreSQL 18 integration tests for `a2a-audit`.
 
-#![cfg(feature = "postgres")]
+#![cfg(all(
+    feature = "postgres",
+    any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")
+))]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

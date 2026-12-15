@@ -15,8 +15,12 @@ by the 404 page.
 | `a2a-protocol-extensions` | [/api/a2a_protocol_extensions/](/api/a2a_protocol_extensions/index.html) — optional `a2a-rust.com` control-plane extension types |
 | `a2a-protocol-net` | [/api/a2a_protocol_net/](/api/a2a_protocol_net/index.html) — shared outbound HTTP proxy connector and TLS root store |
 | `a2a-protocol-telemetry` | [/api/a2a_protocol_telemetry/](/api/a2a_protocol_telemetry/index.html) — OpenTelemetry OTLP traces, metrics, and logs exporter |
-| `a2a-protocol-client` | [/api/a2a_protocol_client/](/api/a2a_protocol_client/index.html) — client and transports |
-| `a2a-protocol-server` | [/api/a2a_protocol_server/](/api/a2a_protocol_server/index.html) — handler, dispatchers, stores |
+| `a2a-protocol-client` | [/api/a2a_protocol_client/](/api/a2a_protocol_client/index.html) — client, transports, and `AgentCatalog` |
+| `a2a-protocol-server` | [/api/a2a_protocol_server/](/api/a2a_protocol_server/index.html) — handler, dispatchers, plugins, router, stores |
+| `a2a-audit` | [/api/a2a_audit/](/api/a2a_audit/index.html) — hash-chain audit log, encrypted WAL, privacy, GDPR controller |
+| `a2a-swarm` | [/api/a2a_swarm/](/api/a2a_swarm/index.html) — durable lease/halt/delegation stores and kill-switch conformance |
+| `a2a-tool-loop` | [/api/a2a_tool_loop/](/api/a2a_tool_loop/index.html) — bounded LLM tool loop, OpenAI chat client, step journals |
+| `a2a-skills` | [/api/a2a_skills/](/api/a2a_skills/index.html) — Agent Skills discovery, confined reader, tool-loop integration |
 
 The `/dev/api/` build uses `--all-features`, so feature-gated items appear
 with the flag that enables them; docs.rs builds each crate with all features

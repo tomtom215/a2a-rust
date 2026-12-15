@@ -23,35 +23,39 @@ default = ["crypto-aws-lc-rs", "tls-rustls", "tracing", "otel"]
 crypto-aws-lc-rs = [
     "a2a-protocol-types/crypto-aws-lc-rs",
     "a2a-protocol-server/crypto-aws-lc-rs",
+    "a2a-audit?/crypto-aws-lc-rs",
 ]
-## Opt-in `ring` fallback cryptographic backend.
+## Opt-in `ring` fallback cryptographic backend (no `aws-lc-rs` dependency).
 crypto-ring = [
-    "dep:ring",
     "a2a-protocol-types/crypto-ring",
     "a2a-protocol-server/crypto-ring",
+    "a2a-audit?/crypto-ring",
 ]
 ## Enable HTTPS delivery to chat-completion endpoints via rustls.
 tls-rustls = ["crypto-aws-lc-rs", "dep:rustls", "a2a-protocol-server/tls-rustls"]
 ## Structured logging via `tracing`.
-tracing = ["dep:tracing", "a2a-protocol-server/tracing"]
+tracing = ["dep:tracing", "a2a-protocol-server/tracing", "a2a-audit?/tracing"]
 ## OpenTelemetry GenAI semantic-convention spans and metrics.
 otel = ["tracing", "dep:opentelemetry", "a2a-protocol-server/otel"]
 ## Encryption at rest for persisted step-journal checkpoints.
-encryption = ["crypto-aws-lc-rs", "a2a-protocol-server/encryption"]
-## Audit-trail integration (`AuditedPolicy` and GDPR `CallerStepJournal` adapter).
-audit = ["dep:a2a-audit"]
+encryption = ["crypto-aws-lc-rs", "a2a-protocol-server/encryption", "a2a-audit?/encryption"]
+## Audit-trail integration (`AuditedPolicy` and GDPR `CallerStepJournal` adapter)
+## using the default `aws-lc-rs` backend.
+audit = ["dep:a2a-audit", "a2a-audit/crypto-aws-lc-rs"]
+## Audit-trail integration using the opt-in `ring` backend with no `aws-lc-rs` dependency.
+audit-ring = ["dep:a2a-audit", "a2a-audit/crypto-ring", "crypto-ring"]
 ## SQLite-backed step journal via `sqlx` (links SQLite only).
-sqlite = ["dep:sqlx", "sqlx/sqlite", "a2a-protocol-server/sqlite"]
+sqlite = ["dep:sqlx", "sqlx/sqlite", "a2a-protocol-server/sqlite", "a2a-audit?/sqlite"]
 ## PostgreSQL-backed step journal via `sqlx` (links PostgreSQL only).
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "a2a-protocol-server/postgres"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "a2a-protocol-server/postgres", "a2a-audit?/postgres"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
 a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
 a2a-audit               = { version = "0.17.0", path = "../a2a-audit", default-features = false, optional = true }
-aws-lc-rs               = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
-ring                    = { version = "0.17.12", optional = true }
+hmac                    = "0.13"
+sha2                    = "0.11"
 base64                  = "0.23"
 bytes                   = "1.11.1"
 http-body-util          = { workspace = true }

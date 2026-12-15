@@ -1655,6 +1655,7 @@ impl EventQueueReader for InMemoryQueueReader {
                 if let Some(filter) = &self.stream_filter {
                     match filter.apply(frame.event).await {
                         crate::plugin::StreamAction::Emit(event) => {
+                            self.observe(&event);
                             frame.event = event;
                             break Some(Ok(frame));
                         }
@@ -1667,6 +1668,9 @@ impl EventQueueReader for InMemoryQueueReader {
                         crate::plugin::StreamAction::Abort(err) => {
                             self.finished = true;
                             self.hold = None;
+                            self.pending.clear();
+                            self.provisional = None;
+                            self.owed = None;
                             break Some(Err(err));
                         }
                     }

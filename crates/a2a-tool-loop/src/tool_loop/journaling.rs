@@ -6,8 +6,6 @@
 
 use std::collections::HashMap;
 
-use crate::crypto::digest;
-
 use super::ToolLoop;
 use super::idempotency::canonical;
 use super::journal::{
@@ -26,7 +24,7 @@ use super::run::Progress;
 pub(super) fn sha256_text(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::from("sha256:");
-    for byte in digest::digest(&digest::SHA256, bytes).as_ref() {
+    for byte in crate::crypto::sha256(bytes) {
         let _ = write!(out, "{byte:02x}");
     }
     out

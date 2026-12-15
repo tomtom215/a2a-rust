@@ -26,7 +26,7 @@ use std::sync::Arc;
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::message::Message;
+use a2a_protocol_types::message::{Message, MessageRole};
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
 
 use crate::audit_hook::AuditSink;
@@ -126,8 +126,10 @@ pub trait ContentInterceptor: Send + Sync + 'static {
         Box::pin(async { ContentDecision::Allow })
     }
 
-    /// Inspects or mutates an outbound direct [`Message`] reply returned from
-    /// `SendMessage` or emitted on a message-only stream.
+    /// Inspects or mutates an outbound [`Message`]: direct replies returned
+    /// from `SendMessage` or emitted on a message-only stream, status messages
+    /// inside [`Task::status`](Task) or `TaskStatusUpdateEvent`, and agent
+    /// messages in [`Task::history`](Task).
     fn on_outbound_message<'a>(
         &'a self,
         _ctx: &'a ContentContext,
@@ -311,8 +313,13 @@ impl PluginRuntime {
     }
 
     pub(crate) async fn start_all(&self) -> ServerResult<()> {
-        for plugin in self.plugins.iter() {
-            plugin.on_start().await?;
+        for (idx, plugin) in self.plugins.iter().enumerate() {
+            if let Err(err) = plugin.on_start().await {
+                for started in self.plugins[..idx].iter().rev() {
+                    started.on_shutdown().await;
+                }
+                return Err(err);
+            }
         }
         Ok(())
     }
@@ -403,6 +410,7 @@ impl PluginRuntime {
         &self,
         call: &CallContext,
         task_id: Option<TaskId>,
+        expose_internal_errors: bool,
     ) -> Option<Box<BoundStreamFilter>> {
         if !self.has_stream_hooks() {
             return None;
@@ -418,6 +426,7 @@ impl PluginRuntime {
             ctx,
             content_interceptors: Arc::clone(&self.content_interceptors),
             stream_filters: Arc::clone(&self.stream_filters),
+            expose_internal_errors,
         }))
     }
 }
@@ -428,6 +437,7 @@ pub(crate) struct BoundStreamFilter {
     ctx: ContentContext,
     content_interceptors: Arc<[Arc<dyn ContentInterceptor>]>,
     stream_filters: Arc<[Arc<dyn StreamFilter>]>,
+    expose_internal_errors: bool,
 }
 
 impl fmt::Debug for BoundStreamFilter {
@@ -488,6 +498,12 @@ impl BoundStreamFilter {
                 _ => Ok(()),
             };
             if let Err(err) = content_res {
+                let err = err.after_acceptance();
+                let err = if self.expose_internal_errors {
+                    err
+                } else {
+                    err.withheld()
+                };
                 return StreamAction::Abort(err.to_a2a_error());
             }
         }
@@ -509,6 +525,16 @@ async fn inspect_task_with(
     ctx: &ContentContext,
     task: &mut Task,
 ) -> ServerResult<()> {
+    if let Some(status_msg) = &mut task.status.message {
+        inspect_message_with(interceptors, ctx, status_msg).await?;
+    }
+    if let Some(history) = &mut task.history {
+        for msg in history.iter_mut() {
+            if msg.role == MessageRole::Agent {
+                inspect_message_with(interceptors, ctx, msg).await?;
+            }
+        }
+    }
     if let Some(artifacts) = &mut task.artifacts {
         for artifact in artifacts.iter_mut() {
             inspect_artifact_with(interceptors, ctx, artifact).await?;

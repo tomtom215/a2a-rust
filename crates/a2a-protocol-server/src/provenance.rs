@@ -186,9 +186,9 @@ impl Outbound {
     }
 
     #[cfg(not(feature = "signing"))]
-    #[allow(clippy::unnecessary_wraps, clippy::unused_self, clippy::unused_async)]
-    async fn sign<C>(&self, _content: &mut C) -> A2aResult<()> {
-        Ok(())
+    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
+    fn sign<C>(&self, _content: &mut C) -> impl std::future::Future<Output = A2aResult<()>> {
+        std::future::ready(Ok(()))
     }
 }
 

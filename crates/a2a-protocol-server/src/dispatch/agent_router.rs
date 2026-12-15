@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
@@ -179,13 +179,19 @@ impl AgentRouter for StaticAgentRouter {
     }
 }
 
+/// Maximum number of per-handler [`CombinedDispatcher`] instances retained in
+/// [`MultiAgentDispatcher`]'s cache before dead/excess entries are pruned.
+const MAX_CACHED_DISPATCHERS: usize = 1024;
+
+type DispatcherCache = Arc<RwLock<HashMap<usize, (Weak<RequestHandler>, CombinedDispatcher)>>>;
+
 /// HTTP dispatcher mounting an [`AgentRouter`] at `{prefix}/{agent_id}/...`.
 ///
-/// Each matched request is dispatched to a [`CombinedDispatcher`] (JSON-RPC +
-/// HTTP+JSON REST + `/.well-known/agent-card.json`) for the resolved
-/// [`RequestHandler`]. Both [`Dispatcher`] and [`tower_service::Service`] are
-/// implemented so the router works directly with [`Server`](crate::serve::Server)
-/// or inside a Tower/Axum stack.
+/// Each matched request is dispatched to a cached [`CombinedDispatcher`]
+/// (JSON-RPC + HTTP+JSON REST + `/.well-known/agent-card.json`) for the
+/// resolved [`RequestHandler`]. Both [`Dispatcher`] and
+/// [`tower_service::Service`] are implemented so the router works directly with
+/// [`Server`](crate::serve::Server) or inside a Tower/Axum stack.
 #[derive(Clone)]
 pub struct MultiAgentDispatcher {
     router: Arc<dyn AgentRouter>,
@@ -193,6 +199,7 @@ pub struct MultiAgentDispatcher {
     config: DispatchConfig,
     cors: Option<CorsConfig>,
     directory_listing: bool,
+    dispatchers: DispatcherCache,
 }
 
 impl std::fmt::Debug for MultiAgentDispatcher {
@@ -221,6 +228,7 @@ impl MultiAgentDispatcher {
             config: DispatchConfig::default(),
             cors: None,
             directory_listing: false,
+            dispatchers: Arc::default(),
         }
     }
 
@@ -229,13 +237,20 @@ impl MultiAgentDispatcher {
     /// # Errors
     ///
     /// Returns [`ServerError::InvalidParams`] if `prefix` does not start with
-    /// `'/'`, equals `"/"`, or contains `'?'`, `'#'`, or whitespace.
+    /// `'/'`, equals `"/"`, contains empty or dot segments (`//`, `.`, `..`),
+    /// percent-escapes, backslashes, query/fragment delimiters, whitespace, or
+    /// ASCII control characters.
     pub fn with_prefix(mut self, prefix: impl Into<String>) -> ServerResult<Self> {
         let raw = prefix.into();
         let normalized = raw.trim_end_matches('/').to_owned();
+        let has_bad_segment = normalized
+            .strip_prefix('/')
+            .is_none_or(|rest| rest.split('/').any(|seg| matches!(seg, "" | "." | "..")));
         if normalized.is_empty()
             || !normalized.starts_with('/')
-            || normalized.contains(['?', '#', ' ', '\t', '\r', '\n'])
+            || has_bad_segment
+            || normalized.contains(['?', '#', '%', '\\', ' ', '\t', '\r', '\n'])
+            || normalized.bytes().any(|b| b.is_ascii_control())
         {
             return Err(ServerError::InvalidParams(format!(
                 "multi-agent prefix {raw:?} must be a non-root absolute path such as \"/agents\""
@@ -249,13 +264,16 @@ impl MultiAgentDispatcher {
     #[must_use]
     pub fn with_config(mut self, config: DispatchConfig) -> Self {
         self.config = config;
+        self.dispatchers = Arc::default();
         self
     }
 
-    /// Applies `cors` to every routed agent dispatcher.
+    /// Applies `cors` to every routed agent dispatcher and to router-level
+    /// responses (including directory listing and preflight requests).
     #[must_use]
     pub fn with_cors(mut self, cors: CorsConfig) -> Self {
         self.cors = Some(cors);
+        self.dispatchers = Arc::default();
         self
     }
 
@@ -269,6 +287,99 @@ impl MultiAgentDispatcher {
         self
     }
 
+    fn apply_cors(
+        &self,
+        resp: &mut http::Response<BoxBody<Bytes, Infallible>>,
+        request_origin: Option<&str>,
+        is_preflight: bool,
+    ) {
+        if let Some(cors) = &self.cors {
+            if is_preflight && resp.status() == hyper::StatusCode::NO_CONTENT {
+                cors.apply_preflight_headers_for(resp, request_origin);
+            } else {
+                cors.apply_headers_for(resp, request_origin);
+            }
+        }
+    }
+
+    fn error_response(
+        &self,
+        status: hyper::StatusCode,
+        message: &str,
+        request_origin: Option<&str>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>> {
+        let mut resp = json_error(status, message);
+        self.apply_cors(&mut resp, request_origin, false);
+        resp
+    }
+
+    fn dispatcher_for(&self, handler: &Arc<RequestHandler>) -> CombinedDispatcher {
+        let key = Arc::as_ptr(handler) as usize;
+        if let Some(cached) = self
+            .dispatchers
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .and_then(|(weak, dispatcher)| {
+                weak.upgrade()
+                    .filter(|existing| Arc::ptr_eq(existing, handler))
+                    .map(|_| dispatcher.clone())
+            })
+        {
+            return cached;
+        }
+
+        let mut cfg = self.config.clone();
+        cfg.base_path = None;
+        let mut dispatcher = CombinedDispatcher::with_config(Arc::clone(handler), cfg);
+        if let Some(cors) = &self.cors {
+            dispatcher = dispatcher.with_cors(cors.clone());
+        }
+
+        let mut cache = self
+            .dispatchers
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.len() >= MAX_CACHED_DISPATCHERS {
+            cache.retain(|_, (weak, _)| weak.strong_count() > 0);
+            if cache.len() >= MAX_CACHED_DISPATCHERS {
+                cache.clear();
+            }
+        }
+        cache.insert(key, (Arc::downgrade(handler), dispatcher.clone()));
+        dispatcher
+    }
+
+    fn rewrite_uri<B>(
+        &self,
+        req: &mut http::Request<B>,
+        remainder: &str,
+        request_origin: Option<&str>,
+    ) -> Result<(), http::Response<BoxBody<Bytes, Infallible>>> {
+        let new_path_and_query = match req.uri().query() {
+            Some(q) => format!("{remainder}?{q}"),
+            None => remainder.to_owned(),
+        };
+        let mut parts = req.uri().clone().into_parts();
+        let Ok(pq) = new_path_and_query.parse::<http::uri::PathAndQuery>() else {
+            return Err(self.error_response(
+                hyper::StatusCode::BAD_REQUEST,
+                "invalid rewritten request path",
+                request_origin,
+            ));
+        };
+        parts.path_and_query = Some(pq);
+        let Ok(uri) = http::Uri::from_parts(parts) else {
+            return Err(self.error_response(
+                hyper::StatusCode::BAD_REQUEST,
+                "invalid rewritten request URI",
+                request_origin,
+            ));
+        };
+        *req.uri_mut() = uri;
+        Ok(())
+    }
+
     /// Dispatches an HTTP request to the matched agent handler.
     pub async fn dispatch<B>(
         &self,
@@ -279,44 +390,84 @@ impl MultiAgentDispatcher {
         B::Data: bytes::Buf + Send,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
     {
-        let path = req.uri().path().to_owned();
-        if path == self.prefix || path == format!("{}/", self.prefix) {
-            if self.directory_listing && *req.method() == hyper::Method::GET {
-                return self.serve_directory().await;
-            }
-            return json_error(hyper::StatusCode::NOT_FOUND, "agent route not found");
+        let request_origin = req
+            .headers()
+            .get(hyper::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let origin_ref = request_origin.as_deref();
+
+        if let Some(query) = req.uri().query()
+            && query.len() > self.config.max_query_string_length
+        {
+            return self.error_response(
+                hyper::StatusCode::URI_TOO_LONG,
+                &format!(
+                    "query string too long: {} bytes exceeds {} byte limit",
+                    query.len(),
+                    self.config.max_query_string_length
+                ),
+                origin_ref,
+            );
         }
 
-        let Some(rest) = path
+        let path = req.uri().path().to_owned();
+        if path == self.prefix || path == format!("{}/", self.prefix) {
+            return self
+                .dispatch_directory_route(req.method(), origin_ref)
+                .await;
+        }
+
+        let Some(after_prefix) = path
             .strip_prefix(&self.prefix)
             .and_then(|s| s.strip_prefix('/'))
         else {
-            return json_error(hyper::StatusCode::NOT_FOUND, "agent route not found");
+            return self.error_response(
+                hyper::StatusCode::NOT_FOUND,
+                "agent route not found",
+                origin_ref,
+            );
         };
 
-        let (agent_id, remainder) = match rest.find('/') {
-            Some(idx) => (&rest[..idx], &rest[idx..]),
-            None => (rest, "/"),
+        let (agent_id, remainder) = match after_prefix.find('/') {
+            Some(idx) => (&after_prefix[..idx], &after_prefix[idx..]),
+            None => (after_prefix, "/"),
         };
 
         if !is_valid_agent_id(agent_id) {
-            return json_error(hyper::StatusCode::BAD_REQUEST, "invalid agent identifier");
+            return self.error_response(
+                hyper::StatusCode::BAD_REQUEST,
+                "invalid agent identifier",
+                origin_ref,
+            );
         }
 
-        let headers: HashMap<String, String> = req
-            .headers()
-            .iter()
-            .filter_map(|(k, v)| {
-                v.to_str()
-                    .ok()
-                    .map(|val| (k.as_str().to_ascii_lowercase(), val.to_owned()))
-            })
-            .collect();
+        if remainder.starts_with("//") {
+            return self.error_response(
+                hyper::StatusCode::BAD_REQUEST,
+                "invalid rewritten request path",
+                origin_ref,
+            );
+        }
+
+        if let Err(err) = super::check_forwarded_headers(req.headers()) {
+            return self.error_response(hyper::StatusCode::BAD_REQUEST, &err.message, origin_ref);
+        }
+
+        let mut headers = super::header_fields(req.headers());
+        super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
+        super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
         let ctx = CallContext::new("RouteAgent").with_http_headers(headers);
 
         let handler = match self.router.resolve(agent_id, &ctx).await {
             Ok(Some(h)) => h,
-            Ok(None) => return json_error(hyper::StatusCode::NOT_FOUND, "agent not found"),
+            Ok(None) => {
+                return self.error_response(
+                    hyper::StatusCode::NOT_FOUND,
+                    "agent not found",
+                    origin_ref,
+                );
+            }
             Err(err) => {
                 let status = hyper::StatusCode::from_u16(err.http_status())
                     .unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
@@ -325,44 +476,51 @@ impl MultiAgentDispatcher {
                 } else {
                     err.to_a2a_error().message
                 };
-                return json_error(status, &msg);
+                return self.error_response(status, &msg, origin_ref);
             }
         };
 
-        // Rewrite request URI to the agent-relative subpath (preserving query string).
-        let new_path_and_query = match req.uri().query() {
-            Some(q) => format!("{remainder}?{q}"),
-            None => remainder.to_owned(),
-        };
-        let mut parts = req.uri().clone().into_parts();
-        match new_path_and_query.parse::<http::uri::PathAndQuery>() {
-            Ok(pq) => {
-                parts.path_and_query = Some(pq);
-                match http::Uri::from_parts(parts) {
-                    Ok(uri) => *req.uri_mut() = uri,
-                    Err(_) => {
-                        return json_error(
-                            hyper::StatusCode::BAD_REQUEST,
-                            "invalid rewritten request URI",
-                        );
-                    }
-                }
-            }
-            Err(_) => {
-                return json_error(
-                    hyper::StatusCode::BAD_REQUEST,
-                    "invalid rewritten request path",
-                );
-            }
+        if let Err(resp) = self.rewrite_uri(&mut req, remainder, origin_ref) {
+            return resp;
         }
 
-        let mut cfg = self.config.clone();
-        cfg.base_path = None;
-        let mut dispatcher = CombinedDispatcher::with_config(handler, cfg);
-        if let Some(cors) = &self.cors {
-            dispatcher = dispatcher.with_cors(cors.clone());
+        self.dispatcher_for(&handler).dispatch(req).await
+    }
+
+    async fn dispatch_directory_route(
+        &self,
+        method: &hyper::Method,
+        request_origin: Option<&str>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>> {
+        if self.directory_listing {
+            if *method == hyper::Method::OPTIONS {
+                let mut resp = http::Response::builder()
+                    .status(hyper::StatusCode::NO_CONTENT)
+                    .body(
+                        Full::new(Bytes::new())
+                            .map_err(|never| match never {})
+                            .boxed(),
+                    )
+                    .unwrap_or_else(|_| {
+                        json_error(
+                            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                            "response build error",
+                        )
+                    });
+                self.apply_cors(&mut resp, request_origin, true);
+                return resp;
+            }
+            if *method == hyper::Method::GET {
+                let mut resp = self.serve_directory().await;
+                self.apply_cors(&mut resp, request_origin, false);
+                return resp;
+            }
         }
-        dispatcher.dispatch(req).await
+        self.error_response(
+            hyper::StatusCode::NOT_FOUND,
+            "agent route not found",
+            request_origin,
+        )
     }
 
     async fn serve_directory(&self) -> http::Response<BoxBody<Bytes, Infallible>> {

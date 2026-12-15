@@ -451,6 +451,13 @@ impl AgentCatalog for InMemoryAgentCatalog {
 
 // ── Origin-pinned `jku` policy ────────────────────────────────────────────────
 
+/// Maximum number of JWS signatures inspected on a single [`AgentCard`] by
+/// [`extract_card_jkus`] or `OriginPinnedJkuResolver::verify_card`.
+pub const MAX_CARD_SIGNATURES: usize = 16;
+
+/// Maximum number of distinct `jku` URLs resolved for a single [`AgentCard`].
+pub const MAX_CARD_JKUS: usize = 4;
+
 /// Normalized `(scheme, host, port)` web origin for strict `jku` pinning.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OriginKey {
@@ -461,45 +468,43 @@ pub struct OriginKey {
 
 impl OriginKey {
     /// Parses a URL string into its canonical `(scheme, lowercase host, port)`
-    /// origin, rejecting userinfo, missing hosts, or non-HTTP(S) schemes.
+    /// origin, rejecting userinfo, missing hosts, IPv6 zone IDs, obfuscated
+    /// numeric IPv4 literals, or non-HTTP(S) schemes.
+    ///
+    /// Canonicalizes IPv6 literals (stored bracketed, e.g. `[::1]`) and strips
+    /// at most one DNS root trailing dot so equivalent spellings pin to the
+    /// same origin.
     ///
     /// # Errors
     ///
     /// Returns [`ClientError::InvalidEndpoint`] if the URL is malformed,
-    /// contains userinfo (`user:pass@host`), or is not `http://` / `https://`.
+    /// contains userinfo (`user:pass@host`), uses an obfuscated numeric IPv4
+    /// literal, or is not `http://` / `https://`.
     pub fn parse(url: &str) -> ClientResult<Self> {
-        let uri: hyper::Uri = url.parse().map_err(|e| {
-            ClientError::InvalidEndpoint(format!("invalid origin URL {url:?}: {e}"))
+        if url.bytes().any(|b| b.is_ascii_control()) || url.contains('#') {
+            return Err(ClientError::InvalidEndpoint(format!(
+                "origin URL {url:?} contains forbidden control characters or fragment"
+            )));
+        }
+        let parsed = a2a_protocol_net::ssrf::parse_http_url(url).map_err(|reason| {
+            ClientError::InvalidEndpoint(format!("invalid origin URL {url:?}: {reason}"))
         })?;
-        let scheme = uri
-            .scheme_str()
-            .ok_or_else(|| ClientError::InvalidEndpoint(format!("URL {url:?} missing scheme")))?
-            .to_ascii_lowercase();
-        let default_port = match scheme.as_str() {
-            "https" => 443,
-            "http" => 80,
-            _ => {
+        let host = match parsed.host_kind {
+            a2a_protocol_net::ssrf::HostKind::Ip(std::net::IpAddr::V6(v6)) => format!("[{v6}]"),
+            a2a_protocol_net::ssrf::HostKind::Ip(std::net::IpAddr::V4(v4)) => v4.to_string(),
+            a2a_protocol_net::ssrf::HostKind::Domain(d) => d,
+            a2a_protocol_net::ssrf::HostKind::NumericIpv4(_) => {
                 return Err(ClientError::InvalidEndpoint(format!(
-                    "origin URL {url:?} must use https:// or http://"
+                    "origin URL {url:?} must not use an obfuscated numeric IPv4 host"
                 )));
             }
         };
-        let authority = uri.authority().ok_or_else(|| {
-            ClientError::InvalidEndpoint(format!("URL {url:?} missing authority"))
-        })?;
-        if authority.as_str().contains('@') {
-            return Err(ClientError::InvalidEndpoint(format!(
-                "URL {url:?} must not contain userinfo"
-            )));
-        }
-        let host = authority.host().to_ascii_lowercase();
-        if host.is_empty() {
-            return Err(ClientError::InvalidEndpoint(format!(
-                "URL {url:?} missing host"
-            )));
-        }
-        let port = authority.port_u16().unwrap_or(default_port);
-        Ok(Self { scheme, host, port })
+        let scheme = if parsed.is_https { "https" } else { "http" }.to_owned();
+        Ok(Self {
+            scheme,
+            host,
+            port: parsed.port,
+        })
     }
 
     /// Returns `true` if this origin uses `https`.
@@ -520,17 +525,20 @@ impl OriginKey {
 /// verify an agent card's JWS signature.
 ///
 /// Always fails closed:
-/// - rejects userinfo (`https://trusted@evil/...`),
-/// - rejects non-HTTPS URLs (unless loopback is explicitly enabled for local
-///   development/testing),
+/// - rejects userinfo (`https://trusted@evil/...`), fragments, and control bytes,
+/// - rejects non-HTTPS URLs (unless loopback HTTP is explicitly enabled for
+///   local development/testing),
+/// - rejects loopback targets under [`Self::same_origin`] unless explicitly
+///   opted in via [`Self::with_loopback`] or [`Self::with_http_loopback`],
 /// - rejects SSRF-prohibited hosts via `a2a_protocol_net::ssrf::check_jwks_url`,
-/// - rejects path-traversal segments (`..`) and enforces any configured path
-///   prefix, and
+/// - rejects raw, percent-encoded, and double-encoded path-traversal segments
+///   and enforces any configured path prefix, and
 /// - enforces exact `(scheme, host, port)` origin pinning (no subdomain
 ///   wildcarding or scheme downgrade).
 #[derive(Debug, Clone)]
 pub struct JkuOriginPolicy {
     mode: JkuOriginMode,
+    allow_loopback: bool,
     allow_http_loopback: bool,
     required_path_prefix: Option<String>,
 }
@@ -551,11 +559,14 @@ impl Default for JkuOriginPolicy {
 
 impl JkuOriginPolicy {
     /// Requires every card's `jku` to share the exact `(scheme, host, port)`
-    /// origin of the card's authoritative source URL (HTTPS only).
+    /// origin of the card's authoritative source URL (public HTTPS only by
+    /// default; loopback hosts require [`Self::with_loopback`] or
+    /// [`Self::with_http_loopback`]).
     #[must_use]
     pub const fn same_origin() -> Self {
         Self {
             mode: JkuOriginMode::SameOrigin,
+            allow_loopback: false,
             allow_http_loopback: false,
             required_path_prefix: None,
         }
@@ -584,13 +595,24 @@ impl JkuOriginPolicy {
         }
         Ok(Self {
             mode: JkuOriginMode::AllowListedOrigins(parsed),
+            allow_loopback: false,
             allow_http_loopback: false,
             required_path_prefix: None,
         })
     }
 
-    /// Permits `http://` only for loopback hosts (`localhost`, `127.0.0.1`,
-    /// `[::1]`) during local testing. Default: `false` (HTTPS strictly required).
+    /// Permits `https://` loopback origins (`localhost`, `127.0.0.1`, `[::1]`)
+    /// under [`Self::same_origin`] for local testing. Default: `false` (all
+    /// loopback targets rejected unless explicitly enabled or allow-listed).
+    #[must_use]
+    pub const fn with_loopback(mut self, allow: bool) -> Self {
+        self.allow_loopback = allow;
+        self
+    }
+
+    /// Permits `http://` (and `https://`) for loopback hosts (`localhost`,
+    /// `127.0.0.1`, `[::1]`) during local testing. Default: `false` (public
+    /// HTTPS strictly required).
     #[must_use]
     pub const fn with_http_loopback(mut self, allow: bool) -> Self {
         self.allow_http_loopback = allow;
@@ -620,7 +642,7 @@ impl JkuOriginPolicy {
             )));
         }
 
-        a2a_protocol_net::ssrf::check_jwks_url(jku_url, true).map_err(|reason| {
+        let parsed = a2a_protocol_net::ssrf::check_jwks_url(jku_url, true).map_err(|reason| {
             ClientError::InvalidEndpoint(format!(
                 "jku URL {jku_url:?} rejected by SSRF guard: {reason}"
             ))
@@ -633,9 +655,14 @@ impl JkuOriginPolicy {
         let path_lower = path.to_ascii_lowercase();
         if path.split('/').any(|seg| seg == ".." || seg == ".")
             || path.contains('\\')
+            || path.contains("//")
+            || path_lower.contains("%00")
             || path_lower.contains("%2e")
             || path_lower.contains("%2f")
             || path_lower.contains("%5c")
+            || path_lower.contains("%252e")
+            || path_lower.contains("%252f")
+            || path_lower.contains("%255c")
         {
             return Err(ClientError::InvalidEndpoint(format!(
                 "jku URL {jku_url:?} contains forbidden path traversal"
@@ -651,6 +678,11 @@ impl JkuOriginPolicy {
 
         match &self.mode {
             JkuOriginMode::SameOrigin => {
+                if parsed.targets_loopback() && !(self.allow_loopback || self.allow_http_loopback) {
+                    return Err(ClientError::InvalidEndpoint(format!(
+                        "jku URL {jku_url:?} targets loopback, which is refused by default under same-origin pinning"
+                    )));
+                }
                 let expected_raw = card_origin.ok_or_else(|| {
                     ClientError::InvalidEndpoint(
                         "same-origin jku verification requires an authoritative card source origin"
@@ -683,39 +715,61 @@ impl JkuOriginPolicy {
     }
 }
 
-/// Extracts all unique `jku` header values declared in `card.signatures`
-/// protected JWS headers without performing any network I/O.
-///
-/// Malformed base64url or non-JSON protected headers fail closed with an error.
-///
-/// # Errors
-///
-/// Returns [`ClientError::InvalidEndpoint`] if a signature's protected header
-/// cannot be decoded or declares a non-string `jku`.
-pub fn extract_card_jkus(card: &AgentCard) -> ClientResult<Vec<String>> {
+/// Decodes the protected JWS header of one signature and returns its optional
+/// `jku` string, failing closed on malformed headers or non-string `jku`.
+fn extract_signature_jku(protected: &str) -> ClientResult<Option<String>> {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-    let Some(sigs) = &card.signatures else {
-        return Ok(Vec::new());
-    };
-    let mut jkus = Vec::new();
-    for sig in sigs {
-        let raw = URL_SAFE_NO_PAD.decode(&sig.protected).map_err(|e| {
-            ClientError::InvalidEndpoint(format!("invalid base64url JWS protected header: {e}"))
-        })?;
-        let header: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| {
-            ClientError::InvalidEndpoint(format!("invalid JSON JWS protected header: {e}"))
-        })?;
-        if let Some(jku_val) = header.get("jku") {
+    let raw = URL_SAFE_NO_PAD.decode(protected).map_err(|e| {
+        ClientError::InvalidEndpoint(format!("invalid base64url JWS protected header: {e}"))
+    })?;
+    let header: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| {
+        ClientError::InvalidEndpoint(format!("invalid JSON JWS protected header: {e}"))
+    })?;
+    let obj = header.as_object().ok_or_else(|| {
+        ClientError::InvalidEndpoint("JWS protected header must be a JSON object".to_owned())
+    })?;
+    match obj.get("jku") {
+        None => Ok(None),
+        Some(jku_val) => {
             let jku = jku_val.as_str().ok_or_else(|| {
                 ClientError::InvalidEndpoint(
                     "JWS protected header `jku` must be a string".to_owned(),
                 )
             })?;
-            if !jkus.iter().any(|existing| existing == jku) {
-                jkus.push(jku.to_owned());
-            }
+            Ok(Some(jku.to_owned()))
+        }
+    }
+}
+
+/// Extracts all unique `jku` header values declared in `card.signatures`
+/// protected JWS headers without performing any network I/O.
+///
+/// Malformed base64url or non-JSON protected headers, or cards carrying more
+/// than [`MAX_CARD_SIGNATURES`] signatures, fail closed with an error.
+///
+/// # Errors
+///
+/// Returns [`ClientError::InvalidEndpoint`] if a signature's protected header
+/// cannot be decoded, declares a non-string `jku`, or exceeds
+/// [`MAX_CARD_SIGNATURES`].
+pub fn extract_card_jkus(card: &AgentCard) -> ClientResult<Vec<String>> {
+    let Some(sigs) = &card.signatures else {
+        return Ok(Vec::new());
+    };
+    if sigs.len() > MAX_CARD_SIGNATURES {
+        return Err(ClientError::InvalidEndpoint(format!(
+            "agent card carries {} signatures, exceeding maximum of {MAX_CARD_SIGNATURES}",
+            sigs.len()
+        )));
+    }
+    let mut jkus = Vec::new();
+    for sig in sigs {
+        if let Some(jku) = extract_signature_jku(&sig.protected)?
+            && !jkus.iter().any(|existing| existing == &jku)
+        {
+            jkus.push(jku);
         }
     }
     Ok(jkus)
@@ -731,11 +785,12 @@ mod verified {
     use std::time::{Duration, Instant};
 
     use a2a_protocol_types::AgentCard;
+    use a2a_protocol_types::extensions::AgentCardSignature;
     use a2a_protocol_types::signing::{Jwks, SignaturePolicy, verify_card_with_jwks_and_policy};
 
     use super::{
         AgentCatalog, AgentCatalogEntry, AgentCatalogPage, AgentQuery, CatalogFuture,
-        JkuOriginPolicy, extract_card_jkus,
+        JkuOriginPolicy, MAX_CARD_JKUS, MAX_CARD_SIGNATURES, OriginKey, extract_signature_jku,
     };
     use crate::discovery::CardFetchOptions;
     use crate::error::{ClientError, ClientResult};
@@ -751,6 +806,45 @@ mod verified {
     struct CachedJwks {
         jwks: Jwks,
         expires_at: Instant,
+    }
+
+    /// Canonicalizes a validated `jku` URL into a deterministic cache/flight key
+    /// so equivalent origin spellings (case, explicit default port, trailing
+    /// root dot, IPv6 compression) coalesce onto one cache & single-flight slot.
+    fn canonical_cache_key(jku_url: &str) -> ClientResult<String> {
+        let origin = OriginKey::parse(jku_url)?;
+        let uri: hyper::Uri = jku_url.parse().map_err(|e| {
+            ClientError::InvalidEndpoint(format!("invalid jku URL {jku_url:?}: {e}"))
+        })?;
+        let pq = uri.path_and_query().map_or("/", |p| p.as_str());
+        Ok(format!(
+            "{}://{}:{}{pq}",
+            origin.scheme, origin.host, origin.port
+        ))
+    }
+
+    struct FlightGuard<'a> {
+        flights: &'a RwLock<HashMap<String, Arc<SingleFlight<Jwks>>>>,
+        key: &'a str,
+        flight: Option<Arc<SingleFlight<Jwks>>>,
+    }
+
+    impl Drop for FlightGuard<'_> {
+        fn drop(&mut self) {
+            // Drop our Arc handle first so strong_count drops to 1 if
+            // no other callers share this in-flight slot.
+            self.flight = None;
+            let mut guard = self
+                .flights
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard
+                .get(self.key)
+                .is_some_and(|v| Arc::strong_count(v) == 1)
+            {
+                guard.remove(self.key);
+            }
+        }
     }
 
     /// Resolves and caches JWK Sets from card `jku` headers strictly within a
@@ -828,14 +922,16 @@ mod verified {
             card_origin: Option<&str>,
         ) -> ClientResult<Jwks> {
             self.policy.validate(jku_url, card_origin)?;
+            let cache_key = canonical_cache_key(jku_url)?;
             let now = Instant::now();
-            if let Some(hit) = self
-                .cache
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(jku_url)
-                .filter(|c| c.expires_at > now)
-                .map(|c| c.jwks.clone())
+            if !self.ttl.is_zero()
+                && let Some(hit) = self
+                    .cache
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&cache_key)
+                    .filter(|c| c.expires_at > now)
+                    .map(|c| c.jwks.clone())
             {
                 return Ok(hit);
             }
@@ -850,78 +946,139 @@ mod verified {
                 }
                 Arc::clone(
                     flights
-                        .entry(jku_url.to_owned())
+                        .entry(cache_key.clone())
                         .or_insert_with(|| Arc::new(SingleFlight::default())),
                 )
             };
 
+            let flight_guard = FlightGuard {
+                flights: &self.flights,
+                key: &cache_key,
+                flight: Some(flight),
+            };
             let url_owned = jku_url.to_owned();
             let options = self.fetch_options.clone();
-            let jwks = flight
-                .run(|| {
-                    let url_owned = url_owned.clone();
-                    let options = options.clone();
-                    async move { fetch_jwks(&url_owned, &options).await }
-                })
-                .await?;
-
-            let mut guard = self
-                .cache
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.len() >= self.max_entries {
-                guard.retain(|_, v| v.expires_at > now);
-                if guard.len() >= self.max_entries
-                    && let Some(oldest_key) = guard
-                        .iter()
-                        .min_by_key(|(_, v)| v.expires_at)
-                        .map(|(k, _)| k.clone())
-                {
-                    guard.remove(&oldest_key);
+            let jwks = match &flight_guard.flight {
+                Some(f) => {
+                    f.run(|| {
+                        let url_owned = url_owned.clone();
+                        let options = options.clone();
+                        async move { fetch_jwks(&url_owned, &options).await }
+                    })
+                    .await?
                 }
+                None => return Err(ClientError::Transport("missing flight slot".to_owned())),
+            };
+            drop(flight_guard);
+
+            if !self.ttl.is_zero() {
+                let stored_at = Instant::now();
+                let mut guard = self
+                    .cache
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if guard.len() >= self.max_entries {
+                    guard.retain(|_, v| v.expires_at > stored_at);
+                    if guard.len() >= self.max_entries
+                        && let Some(oldest_key) = guard
+                            .iter()
+                            .min_by_key(|(_, v)| v.expires_at)
+                            .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest_key);
+                    }
+                }
+                guard.insert(
+                    cache_key,
+                    CachedJwks {
+                        jwks: jwks.clone(),
+                        expires_at: stored_at + self.ttl,
+                    },
+                );
             }
-            guard.insert(
-                jku_url.to_owned(),
-                CachedJwks {
-                    jwks: jwks.clone(),
-                    expires_at: now + self.ttl,
-                },
-            );
             Ok(jwks)
         }
 
         /// Verifies `card` by extracting its pinned `jku` header(s), fetching
-        /// the corresponding JWK Set(s), and verifying the card signature(s)
-        /// under [`SignaturePolicy`].
+        /// each corresponding JWK Set, and verifying every signature strictly
+        /// against the JWK Set from its own declared `jku` under
+        /// [`SignaturePolicy`].
+        ///
+        /// Signatures without a `jku` are never verified against keys loaded
+        /// for another signature's `jku`, and every declared `jku` on the card
+        /// is validated against [`JkuOriginPolicy`] before any network request
+        /// is issued.
         ///
         /// # Errors
         ///
-        /// Fails closed if `card` carries no signatures, carries no pinned
-        /// `jku`, points to an unpinned or SSRF-prohibited origin, or fails
-        /// cryptographic verification.
+        /// Fails closed if `card` carries no signatures, exceeds
+        /// [`MAX_CARD_SIGNATURES`] or [`MAX_CARD_JKUS`], carries no pinned
+        /// `jku`, points any signature to an unpinned or SSRF-prohibited
+        /// origin, or fails cryptographic verification.
         pub async fn verify_card(
             &self,
             card: &AgentCard,
             card_origin: Option<&str>,
         ) -> ClientResult<()> {
-            let jkus = extract_card_jkus(card)?;
-            if jkus.is_empty() {
+            let sigs = card.signatures.as_deref().unwrap_or_default();
+            if sigs.is_empty() {
+                return Err(ClientError::InvalidEndpoint(
+                    "signed agent card declares no signatures".to_owned(),
+                ));
+            }
+            if sigs.len() > MAX_CARD_SIGNATURES {
+                return Err(ClientError::InvalidEndpoint(format!(
+                    "agent card carries {} signatures, exceeding maximum of {MAX_CARD_SIGNATURES}",
+                    sigs.len()
+                )));
+            }
+
+            // Parse every protected header and validate EVERY declared `jku`
+            // against the origin policy BEFORE making any network call.
+            let mut groups: Vec<(String, Vec<AgentCardSignature>)> = Vec::new();
+            for sig in sigs {
+                if let Some(jku) = extract_signature_jku(&sig.protected)? {
+                    self.policy.validate(&jku, card_origin)?;
+                    if let Some((_, bucket)) = groups.iter_mut().find(|(u, _)| u == &jku) {
+                        bucket.push(sig.clone());
+                    } else {
+                        if groups.len() >= MAX_CARD_JKUS {
+                            return Err(ClientError::InvalidEndpoint(format!(
+                                "agent card declares more than {MAX_CARD_JKUS} distinct `jku` key URLs"
+                            )));
+                        }
+                        groups.push((jku, vec![sig.clone()]));
+                    }
+                }
+            }
+
+            if groups.is_empty() {
                 return Err(ClientError::InvalidEndpoint(
                     "signed agent card declares no pinned `jku` key URL".to_owned(),
                 ));
             }
-            let mut merged_keys = Vec::new();
-            for jku in &jkus {
-                let set = self.resolve_jwks(jku, card_origin).await?;
-                merged_keys.extend(set.keys);
+
+            // Verify each `jku` group strictly against its own JWK Set so a
+            // signature claiming `jku B` (or no `jku`) can never verify under
+            // keys fetched from `jku A`.
+            let mut last_err: Option<ClientError> = None;
+            for (jku, group_sigs) in groups {
+                let jwks = self.resolve_jwks(&jku, card_origin).await?;
+                let mut scoped = card.clone();
+                scoped.signatures = Some(group_sigs);
+                match verify_card_with_jwks_and_policy(&scoped, &jwks, self.signature_policy) {
+                    Ok(_) => return Ok(()),
+                    Err(e) => {
+                        last_err = Some(ClientError::InvalidEndpoint(format!(
+                            "agent card signature verification failed: {e}"
+                        )));
+                    }
+                }
             }
-            let jwks = Jwks::new(merged_keys);
-            verify_card_with_jwks_and_policy(card, &jwks, self.signature_policy).map_err(|e| {
-                ClientError::InvalidEndpoint(format!(
-                    "agent card signature verification failed: {e}"
-                ))
-            })?;
-            Ok(())
+
+            Err(last_err.unwrap_or_else(|| {
+                ClientError::InvalidEndpoint("agent card signature verification failed".to_owned())
+            }))
         }
     }
 

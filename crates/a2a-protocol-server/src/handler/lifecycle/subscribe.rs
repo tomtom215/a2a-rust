@@ -726,9 +726,11 @@ impl RequestHandler {
                             // snapshot representing the current state (Go #231, JS #323).
                             // A client that was disconnected sends back the `id:` of the
                             // last frame it saw, and resumes from exactly there.
-                            let stream_filter = self
-                                .plugins
-                                .stream_filter_for(&call_ctx, Some(task_id.clone()));
+                            let stream_filter = self.plugins.stream_filter_for(
+                                &call_ctx,
+                                Some(task_id.clone()),
+                                self.interceptors.exposes_internal_errors(),
+                            );
                             self.subscription(&task_id, task, |_| {}, last_event_id(headers))
                                 .await
                                 .map(|reader| {

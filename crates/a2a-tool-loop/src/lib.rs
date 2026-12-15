@@ -20,12 +20,24 @@ struct ReadmeDoctests;
 mod trace;
 
 pub(crate) mod crypto {
-    #[cfg(not(all(feature = "crypto-ring", not(feature = "crypto-aws-lc-rs"))))]
-    #[allow(unused_imports)]
-    pub use aws_lc_rs::{aead, digest, error, hkdf, hmac, rand, signature};
-    #[cfg(all(feature = "crypto-ring", not(feature = "crypto-aws-lc-rs")))]
-    #[allow(unused_imports)]
-    pub use ring::{aead, digest, error, hkdf, hmac, rand, signature};
+    /// Computes SHA-256 over `bytes`.
+    pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(bytes).into()
+    }
+
+    /// Computes HMAC-SHA256 over length-prefixed `fields` under `secret`.
+    pub fn hmac_sha256_fields(secret: &[u8; 32], fields: &[&str]) -> [u8; 32] {
+        use hmac::{Hmac, KeyInit as _, Mac as _};
+        let Ok(mut mac) = Hmac::<sha2::Sha256>::new_from_slice(secret) else {
+            return [0u8; 32];
+        };
+        for field in fields {
+            mac.update(&(field.len() as u64).to_be_bytes());
+            mac.update(field.as_bytes());
+        }
+        mac.finalize().into_bytes().into()
+    }
 }
 
 pub(crate) mod telemetry;
@@ -48,5 +60,5 @@ pub use tool_loop::{
     ToolError, ToolInvocation, ToolLoop, ToolLoopExecutor, ToolModel, ToolPolicy, ToolSet,
     ToolSpec, TraceContent, TrustedIdentity, call_digest, draft_artifact_id,
 };
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "audit-ring"))]
 pub use tool_loop::{AuditedPolicy, GdprStepJournal};

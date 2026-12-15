@@ -73,6 +73,7 @@ tracing = [
 ## Enable HTTPS support via rustls, for both the client and the bundled
 ## server-side push notification sender.
 tls-rustls = [
+    "crypto-aws-lc-rs",
     "a2a-protocol-client/tls-rustls",
     "a2a-protocol-server/tls-rustls",
     "a2a-swarm/tls-rustls",
@@ -145,11 +146,22 @@ skills = ["tool-loop", "dep:a2a-skills", "a2a-skills/tool-loop"]
 ## feature.
 auth-jwt = ["a2a-protocol-server/auth-jwt"]
 ## A tamper-evident audit trail (`a2a_protocol_sdk::audit`, `a2a_protocol_sdk::gdpr`,
-## and `a2a_tool_loop::AuditedPolicy` when `tool-loop` is also enabled).
+## and `a2a_tool_loop::AuditedPolicy` when `tool-loop` is also enabled) using
+## the default `aws-lc-rs` cryptographic backend.
 audit = [
     "a2a-protocol-extensions/audit",
     "dep:a2a-audit",
+    "a2a-audit/crypto-aws-lc-rs",
     "a2a-tool-loop?/audit",
+]
+## A tamper-evident audit trail using the opt-in `ring` backend with no
+## `aws-lc-rs` dependency.
+audit-ring = [
+    "crypto-ring",
+    "a2a-protocol-extensions/audit-ring",
+    "dep:a2a-audit",
+    "a2a-audit/crypto-ring",
+    "a2a-tool-loop?/audit-ring",
 ]
 ## `client::testing::ScriptedPeer`: a loopback fault-injecting A2A peer for
 ## client resilience tests.
