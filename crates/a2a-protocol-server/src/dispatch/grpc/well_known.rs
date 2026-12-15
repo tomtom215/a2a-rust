@@ -39,6 +39,7 @@ use crate::dispatch::well_known;
 #[derive(Clone)]
 pub struct WellKnownCard {
     pub(super) card: Arc<StaticAgentCardHandler>,
+    pub(super) versioned: Option<Arc<well_known::VersionedCardSet>>,
     pub(super) policy: crate::handler::InboundTracePolicy,
     /// Whether the listener serves TLS, so whether this server's TLS
     /// terminated the request's connection.
@@ -53,7 +54,19 @@ impl WellKnownCard {
         policy: crate::handler::InboundTracePolicy,
         tls: bool,
     ) -> Self {
-        Self { card, policy, tls }
+        Self {
+            card,
+            versioned: None,
+            policy,
+            tls,
+        }
+    }
+
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub(super) fn with_versioned(mut self, set: Arc<well_known::VersionedCardSet>) -> Self {
+        self.versioned = Some(set);
+        self
     }
 }
 
@@ -103,7 +116,10 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for WellKnownCar
             tls: self.tls,
         };
         let call = crate::rpc_span::CardCall::start(self.policy, &req, connection);
-        let resp = well_known::respond(Some(&self.card), &req);
+        let resp = match &self.versioned {
+            Some(set) => well_known::respond_versioned(set, &req),
+            None => well_known::respond(Some(&self.card), &req),
+        };
         call.finish(&resp);
         ready(Ok(resp))
     }

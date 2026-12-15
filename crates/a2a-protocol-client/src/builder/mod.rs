@@ -189,6 +189,8 @@ pub struct ClientBuilder {
         Option<std::sync::Arc<dyn crate::auth_required::AuthRequiredHandler>>,
     /// Maximum consecutive `AuthRequired` continuations per `send_message`.
     pub(super) max_auth_required_rounds: usize,
+    /// Protocol versions considered compatible when resolving card interfaces.
+    pub(super) supported_versions: Vec<a2a_protocol_types::ProtocolVersion>,
 }
 
 impl ClientBuilder {
@@ -234,6 +236,7 @@ impl ClientBuilder {
             balancing: None,
             auth_required_handler: None,
             max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
+            supported_versions: selection::default_supported_versions().to_vec(),
         }
     }
 
@@ -340,12 +343,39 @@ impl ClientBuilder {
     // for anyone reading it, until the field is removed.
     #[allow(deprecated)]
     pub fn from_card_preferring(card: &AgentCard, preferences: &[String]) -> ClientResult<Self> {
-        let mut candidates = selection::candidates(card, preferences)?.into_iter();
+        Self::from_card_with_versions(card, selection::default_supported_versions(), preferences)
+    }
+
+    /// Creates a builder from an [`AgentCard`], restricting candidate
+    /// interfaces to `supported_versions` and ranking by highest mutually
+    /// supported [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion) first
+    /// (`1.1 > 1.0 > 0.3 > 0.2 > 0.1`), then `preferences`, then card order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::InvalidEndpoint`] if the card has no interfaces
+    /// matching `supported_versions`.
+    #[allow(deprecated)]
+    pub fn from_card_with_versions(
+        card: &AgentCard,
+        supported_versions: &[a2a_protocol_types::ProtocolVersion],
+        preferences: &[String],
+    ) -> ClientResult<Self> {
+        let supported = if supported_versions.is_empty() {
+            selection::default_supported_versions().to_vec()
+        } else {
+            supported_versions.to_vec()
+        };
+        let mut candidates =
+            selection::candidates_for_versions(card, &supported, preferences)?.into_iter();
         let Some(first) = candidates.next() else {
             return Err(ClientError::InvalidEndpoint(
                 "agent card has no supported interfaces".into(),
             ));
         };
+        let negotiated_version =
+            a2a_protocol_types::ProtocolVersion::parse(&first.protocol_version)
+                .unwrap_or(a2a_protocol_types::ProtocolVersion::V1_0);
         let AgentInterface {
             url: endpoint,
             protocol_binding: binding,
@@ -377,6 +407,7 @@ impl ClientBuilder {
                 // this method exists to fix: a `preferred_bindings` that does
                 // not describe the preference that was applied.
                 preferred_bindings: preferences.to_vec(),
+                protocol_version: negotiated_version,
                 ..ClientConfig::default()
             },
             preferred_binding: Some(binding),
@@ -418,7 +449,27 @@ impl ClientBuilder {
             balancing: None,
             auth_required_handler: None,
             max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
+            supported_versions: supported,
         })
+    }
+
+    /// Sets the A2A wire protocol version explicitly (for example when
+    /// constructing a client with [`ClientBuilder::new`] targeting a `v0.3.0`,
+    /// `v0.2.x`, or `v0.1.0` peer).
+    #[must_use]
+    pub const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.config.protocol_version = version;
+        self
+    }
+
+    /// Returns the A2A wire protocol version currently selected for this
+    /// builder.
+    #[must_use]
+    pub const fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.config.protocol_version
     }
 
     // ── Configuration ─────────────────────────────────────────────────────────
@@ -590,26 +641,39 @@ impl ClientBuilder {
     #[must_use]
     pub fn with_protocol_binding(mut self, binding: impl Into<String>) -> Self {
         let binding = binding.into();
-        // The same selection `from_card` makes: only an interface that speaks
-        // this SDK's protocol major, with `REST` and `HTTP+JSON` one binding.
-        let resolved = selection::compatible_for(&self.card_interfaces, &binding)
-            .map(|i| (i.url.clone(), i.tenant.clone()));
+        // The same selection `from_card` makes: highest supported protocol
+        // version for `binding`, with `REST` and `HTTP+JSON` one binding.
+        let resolved = selection::compatible_for_versions(
+            &self.card_interfaces,
+            &binding,
+            &self.supported_versions,
+        )
+        .map(|i| {
+            (
+                i.url.clone(),
+                i.tenant.clone(),
+                a2a_protocol_types::ProtocolVersion::parse(&i.protocol_version)
+                    .unwrap_or(a2a_protocol_types::ProtocolVersion::V1_0),
+            )
+        });
         self.binding_conflict = None;
-        if let Some((url, tenant)) = resolved {
+        if let Some((url, tenant, version)) = resolved {
             self.endpoint = url;
+            self.config.protocol_version = version;
             if !self.tenant_set {
                 self.config.tenant = tenant;
             }
         } else {
             let offered = selection::offered_for(&self.card_interfaces, &binding);
             if !offered.is_empty() {
+                let expected = selection::format_supported_versions(&self.supported_versions);
                 self.binding_conflict = Some((
                     selection::canonical_binding(&binding)
                         .unwrap_or("")
                         .to_owned(),
                     format!(
                         "the agent card offers {binding} only for {}, and this SDK speaks A2A \
-                         protocol {SUPPORTED_PROTOCOL_MAJOR}.{SUPPORTED_PROTOCOL_MINOR}; choose another binding, or \
+                         protocol {expected}; choose another binding, or \
                          supply your own transport with with_custom_transport",
                         offered.join(", ")
                     ),

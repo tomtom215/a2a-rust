@@ -25,8 +25,7 @@ pub mod rest;
 mod version;
 #[cfg(feature = "websocket")]
 pub mod websocket;
-#[cfg(any(feature = "websocket", feature = "grpc"))]
-mod well_known;
+pub(crate) mod well_known;
 
 pub use admin::{AdminControlPlane, AdminDispatcher};
 pub use agent_router::{
@@ -295,6 +294,25 @@ impl DispatchConfig {
         self.compression = Some(config);
         self
     }
+
+    /// Enables A2A `v0.3.0` backwards compatibility alongside the currently
+    /// configured supported versions (appending [`ProtocolVersion::V0_3`](a2a_protocol_types::ProtocolVersion::V0_3)).
+    ///
+    /// When enabled:
+    /// - Requests omitting `A2A-Version` (spec §3.6.2) or sending
+    ///   `A2A-Version: 0.3` are dispatched through the `v0.3.0` wire
+    ///   translators across JSON-RPC, REST (`/v1/...`), and SSE streaming.
+    /// - `/.well-known/agent-card.json` serves a version-negotiated (or
+    ///   dual-version) Agent Card and `/.well-known/agent.json` serves a
+    ///   `v0.3.0` Agent Card.
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub fn with_v0_compat(mut self) -> Self {
+        let mut versions = self.supported_versions;
+        versions.push(a2a_protocol_types::ProtocolVersion::V0_3);
+        self.supported_versions = normalize_supported_versions(versions);
+        self
+    }
 }
 
 mod base_path;
@@ -439,6 +457,47 @@ pub(crate) fn field_value(headers: &hyper::HeaderMap, name: &str) -> Option<Stri
         .filter_map(|line| line.to_str().ok())
         .collect();
     (!lines.is_empty()).then(|| lines.join(separator))
+}
+
+/// Normalizes A2A `v0.3.0` `X-A2A-Extensions` headers into the canonical
+/// `"a2a-extensions"` header key that [`RequestHandler`](crate::RequestHandler)
+/// inspects, without losing any existing `"a2a-extensions"` values.
+#[cfg(feature = "compat-v0")]
+pub(crate) fn normalize_v0_extension_headers(
+    headers: &mut std::collections::HashMap<String, String>,
+    version: a2a_protocol_types::ProtocolVersion,
+) {
+    if !version.is_v0() {
+        return;
+    }
+    let Some(legacy) = headers.get("x-a2a-extensions").cloned() else {
+        return;
+    };
+    if legacy.trim().is_empty() {
+        return;
+    }
+    match headers.get_mut("a2a-extensions") {
+        Some(existing) if !existing.trim().is_empty() => {
+            existing.push_str(", ");
+            existing.push_str(&legacy);
+        }
+        _ => {
+            headers.insert("a2a-extensions".to_owned(), legacy);
+        }
+    }
+}
+
+/// Returns the HTTP/gRPC extension response header name appropriate for
+/// `version` (`X-A2A-Extensions` for `v0.x`, `A2A-Extensions` for `v1.x`).
+pub(crate) const fn extensions_response_header(
+    version: a2a_protocol_types::ProtocolVersion,
+) -> &'static str {
+    #[cfg(feature = "compat-v0")]
+    if version.is_v0() {
+        return a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER;
+    }
+    let _ = version;
+    a2a_protocol_types::A2A_EXTENSIONS_HEADER
 }
 
 #[cfg(test)]

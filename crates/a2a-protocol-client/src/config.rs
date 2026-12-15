@@ -342,6 +342,13 @@ pub struct ClientConfig {
     /// Default: `None` (disabled).
     #[cfg(feature = "compression")]
     pub http_compression: Option<crate::transport::HttpClientCompressionConfig>,
+
+    /// A2A wire protocol version spoken by this client.
+    ///
+    /// Defaults to [`ProtocolVersion::V1_0`](a2a_protocol_types::ProtocolVersion::V1_0).
+    /// Populated automatically by [`ClientBuilder::from_card`](crate::ClientBuilder::from_card)
+    /// from the selected interface's `protocolVersion`.
+    pub protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 impl ClientConfig {
@@ -363,6 +370,16 @@ impl ClientConfig {
     #[must_use]
     pub const fn with_refusal_trust(mut self, trust: crate::RefusalTrust) -> Self {
         self.refusal_trust = trust;
+        self
+    }
+
+    /// Sets [`protocol_version`](Self::protocol_version).
+    #[must_use]
+    pub const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.protocol_version = version;
         self
     }
 
@@ -396,6 +413,7 @@ impl ClientConfig {
             subscribe_method: crate::transport::SubscribeMethod::default(),
             #[cfg(feature = "compression")]
             http_compression: None,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 }
@@ -428,6 +446,7 @@ impl Default for ClientConfig {
             subscribe_method: crate::transport::SubscribeMethod::default(),
             #[cfg(feature = "compression")]
             http_compression: None,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 }

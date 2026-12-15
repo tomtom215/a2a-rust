@@ -38,6 +38,10 @@ fn proto_dir() -> PathBuf {
     repo_root().join("proto/a2a_v1")
 }
 
+fn proto_v03_dir() -> PathBuf {
+    repo_root().join("proto/a2a_v03")
+}
+
 fn generated_dir() -> PathBuf {
     repo_root().join("crates/a2a-protocol-types/src/generated")
 }
@@ -55,7 +59,15 @@ fn load_config() -> Result<config::Config, String> {
 }
 
 fn proto_sha256() -> Result<String, String> {
-    let proto = std::fs::read(proto_dir().join("a2a.proto")).map_err(|e| e.to_string())?;
+    file_sha256(&proto_dir().join("a2a.proto"))
+}
+
+fn proto_v03_sha256() -> Result<String, String> {
+    file_sha256(&proto_v03_dir().join("a2a.proto"))
+}
+
+fn file_sha256(path: &Path) -> Result<String, String> {
+    let proto = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(Sha256::digest(&proto)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -73,9 +85,13 @@ fn generate_domain(sha: &str) -> Result<BTreeMap<String, String>, String> {
 
 /// What `write` produces for the committed `prost`/`tonic` modules,
 /// as (repo-relative path, contents).
-fn generate_prost(sha: &str) -> Result<BTreeMap<String, String>, String> {
+fn generate_prost(sha: &str, v03_sha: &str) -> Result<BTreeMap<String, String>, String> {
     let dir = proto_dir();
-    prost_gen::emit(&dir.join("a2a.proto"), &[&dir], sha)
+    let v03_dir = proto_v03_dir();
+    let mut files = prost_gen::emit(&dir.join("a2a.proto"), &[&dir], sha)?;
+    let v03_files = prost_gen::emit_v03(&v03_dir.join("a2a.proto"), &[&v03_dir, &dir], v03_sha)?;
+    files.extend(v03_files);
+    Ok(files)
 }
 
 /// Binary protobuf `FileDescriptorSet` files emitted for gRPC reflection.
@@ -107,6 +123,7 @@ fn on_disk() -> Result<BTreeMap<String, String>, String> {
 
 fn write() -> Result<(), String> {
     let sha = proto_sha256()?;
+    let v03_sha = proto_v03_sha256()?;
     let wanted = generate_domain(&sha)?;
     let dir = generated_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -117,7 +134,7 @@ fn write() -> Result<(), String> {
         std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
     }
 
-    let prost_files = generate_prost(&sha)?;
+    let prost_files = generate_prost(&sha, &v03_sha)?;
     let descriptor_files = generate_descriptors()?;
     let root = repo_root();
     for (rel, text) in &prost_files {
@@ -147,6 +164,7 @@ fn write() -> Result<(), String> {
 
 fn check() -> Result<(), String> {
     let sha = proto_sha256()?;
+    let v03_sha = proto_v03_sha256()?;
     let wanted = generate_domain(&sha)?;
     let have = on_disk()?;
     let mut problems = Vec::new();
@@ -170,7 +188,7 @@ fn check() -> Result<(), String> {
         ));
     }
 
-    let prost_files = generate_prost(&sha)?;
+    let prost_files = generate_prost(&sha, &v03_sha)?;
     let descriptor_files = generate_descriptors()?;
     let root = repo_root();
     for (rel, text) in &prost_files {

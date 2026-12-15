@@ -157,8 +157,19 @@ impl JsonRpcDispatcher {
         started: std::time::Instant,
         message: &str,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        self.refuse_invalid_with_id(started, None, message)
+    }
+
+    /// [`refuse_invalid`](Self::refuse_invalid) echoing a valid string/number
+    /// `id` detected on the malformed Request object per JSON-RPC 2.0 §5.
+    pub(super) fn refuse_invalid_with_id(
+        &self,
+        started: std::time::Instant,
+        id: a2a_protocol_types::jsonrpc::JsonRpcId,
+        message: &str,
+    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
         self.record_unrouted(started, ErrorCode::InvalidRequest);
-        invalid_request_response(None, message)
+        invalid_request_response(id, message)
     }
 
     pub(super) fn record_unrouted(&self, started: std::time::Instant, code: ErrorCode) {

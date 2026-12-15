@@ -209,6 +209,9 @@ pub struct EventStream {
     /// until a frame that does not is warned about. Set by the JSON-RPC HTTP
     /// transport only; see [`EventStream::expecting_id`].
     expected_id: Option<serde_json::Value>,
+    /// Negotiated wire protocol version for SSE frame decoding.
+    #[cfg(feature = "compat-v0")]
+    protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 impl EventStream {
@@ -246,6 +249,8 @@ impl EventStream {
             call: None,
             content: crate::content::ContentKeys::default(),
             expected_id: None,
+            #[cfg(feature = "compat-v0")]
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 
@@ -386,6 +391,17 @@ impl EventStream {
 
     pub(crate) const fn with_jsonrpc_envelope(mut self, envelope: bool) -> Self {
         self.jsonrpc_envelope = envelope;
+        self
+    }
+
+    /// Sets the wire protocol version used to decode SSE frames.
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub(crate) const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.protocol_version = version;
         self
     }
 
@@ -648,6 +664,10 @@ impl EventStream {
         data: &str,
         is_error_event: bool,
     ) -> ClientResult<Option<StreamResponse>> {
+        #[cfg(feature = "compat-v0")]
+        if self.protocol_version.is_v0() {
+            return self.decode_v0_jsonrpc_frame(data, is_error_event);
+        }
         // JSON-RPC binding: each `data:` field is a JsonRpcResponse envelope.
         let envelope: JsonRpcResponse<StreamResponse> = match serde_json::from_str(data) {
             Ok(envelope) => envelope,
@@ -679,6 +699,10 @@ impl EventStream {
         data: &str,
         is_error_event: bool,
     ) -> ClientResult<Option<StreamResponse>> {
+        #[cfg(feature = "compat-v0")]
+        if self.protocol_version.is_v0() {
+            return self.decode_v0_rest_frame(data, is_error_event);
+        }
         // REST binding: each `data:` field is a bare StreamResponse
         // (per A2A spec Section 11.7) — or an error the server reports
         // mid-stream, which is tried only once the frame has failed to
@@ -701,6 +725,73 @@ impl EventStream {
                 };
             }
         };
+        self.record(&event);
+        if is_terminal(&event) {
+            self.phase = Phase::Finished;
+        }
+        Ok(Some(event))
+    }
+
+    #[cfg(feature = "compat-v0")]
+    fn decode_v0_jsonrpc_frame(
+        &mut self,
+        data: &str,
+        is_error_event: bool,
+    ) -> ClientResult<Option<StreamResponse>> {
+        let envelope: JsonRpcResponse<serde_json::Value> =
+            serde_json::from_str(data).map_err(ClientError::Serialization)?;
+        match envelope {
+            JsonRpcResponse::Success(ok) => {
+                if is_error_event {
+                    return Err(ClientError::Transport(format!(
+                        "unexpected SSE error event payload: {}",
+                        ok.result
+                    )));
+                }
+                self.warn_unexpected_id(ok.id.as_ref());
+                let event = match self.protocol_version {
+                    a2a_protocol_types::ProtocolVersion::V0_1 => {
+                        a2a_protocol_types::compat::v01::stream_response_from_v01_json(&ok.result)
+                    }
+                    _ => a2a_protocol_types::compat::v03::stream_response_from_v03_json(&ok.result),
+                }
+                .map_err(|e| ClientError::Transport(e.to_string()))?;
+                self.record(&event);
+                if is_terminal(&event) {
+                    self.phase = Phase::Finished;
+                }
+                Ok(Some(event))
+            }
+            JsonRpcResponse::Error(err) => {
+                self.phase = Phase::Finished;
+                Err(crate::transport::jsonrpc_client_error(
+                    err.error.code,
+                    err.error.message,
+                    err.error.data,
+                ))
+            }
+        }
+    }
+
+    #[cfg(feature = "compat-v0")]
+    fn decode_v0_rest_frame(
+        &mut self,
+        data: &str,
+        is_error_event: bool,
+    ) -> ClientResult<Option<StreamResponse>> {
+        if let Some(a2a) = crate::transport::rest::error_frame::decode_stream_error_frame(data) {
+            self.phase = Phase::Finished;
+            return Err(ClientError::Protocol(a2a));
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(data).map_err(ClientError::Serialization)?;
+        if is_error_event {
+            return Err(ClientError::Transport(format!(
+                "unexpected SSE error event payload: {value}"
+            )));
+        }
+        let event = a2a_protocol_types::compat::v03::rest::stream_response_from_rest_json(&value)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
         self.record(&event);
         if is_terminal(&event) {
             self.phase = Phase::Finished;

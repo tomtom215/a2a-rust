@@ -75,6 +75,8 @@ mod serving;
 mod shutdown;
 #[cfg(test)]
 mod undeclared_tests;
+#[cfg(feature = "compat-v0")]
+mod v03;
 mod well_known;
 
 /// Generated tonic glue for the canonical `lf.a2a.v1.A2AService`.
@@ -83,9 +85,15 @@ mod well_known;
 /// only the service trait and server wrapper.
 pub(crate) mod lf_a2a_v1;
 
+/// Generated tonic glue for the A2A `v0.3.0` `a2a.v1.A2AService` (`compat-v0`).
+#[cfg(feature = "compat-v0")]
+pub(crate) mod a2a_v03;
+
 pub(crate) use lf_a2a_v1 as pb;
 
 pub use crate::dispatch::admin::grpc::{AdminGrpcService, AdminHttpService};
+#[cfg(feature = "compat-v0")]
+pub use a2a_v03::a2a_service_server::A2aServiceServer as A2aV03ServiceServer;
 pub use config::{GrpcCompression, GrpcConfig};
 pub use dispatcher::{
     DEFAULT_GRPC_KEEPALIVE_INTERVAL, DEFAULT_GRPC_KEEPALIVE_TIMEOUT, GrpcDispatcher,
@@ -111,4 +119,6 @@ pub use reflection::{
 /// needs no tonic dependency of its own (`grpc-tls` feature).
 #[cfg(feature = "grpc-tls")]
 pub use tonic::transport::{Certificate, Identity, ServerTlsConfig};
+#[cfg(feature = "compat-v0")]
+pub use v03::A2aV03ServiceImpl;
 pub use well_known::WellKnownCard;

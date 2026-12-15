@@ -35,6 +35,8 @@
 //!
 //! [`ClientBuilder::from_card`]: super::ClientBuilder::from_card
 
+use std::cmp::Reverse;
+
 use a2a_protocol_types::{AgentCard, AgentInterface, ProtocolVersion, WEBSOCKET_BINDING_URI};
 
 use super::{SUPPORTED_PROTOCOL_MAJOR, SUPPORTED_PROTOCOL_MINOR};
@@ -44,6 +46,95 @@ use crate::error::{ClientError, ClientResult};
 /// Legacy bare WebSocket binding name accepted alongside
 /// [`WEBSOCKET_BINDING_URI`].
 const BINDING_WEBSOCKET_LEGACY: &str = "WEBSOCKET";
+
+/// Default protocol versions accepted by [`ClientBuilder::from_card`](super::ClientBuilder::from_card).
+///
+/// Without `compat-v0`, only A2A `1.0` is accepted. With `compat-v0`, `1.0`,
+/// `0.3`, `0.2`, and `0.1` are accepted and ranked highest-version-first
+/// (`1.0 > 0.3 > 0.2 > 0.1`).
+#[must_use]
+pub(super) fn default_supported_versions() -> &'static [ProtocolVersion] {
+    #[cfg(feature = "compat-v0")]
+    {
+        &[
+            ProtocolVersion::V1_0,
+            ProtocolVersion::V0_3,
+            ProtocolVersion::V0_2,
+            ProtocolVersion::V0_1,
+        ]
+    }
+    #[cfg(not(feature = "compat-v0"))]
+    {
+        &[ProtocolVersion::V1_0]
+    }
+}
+
+/// Validates that `version` is compiled into this client build.
+///
+/// Without the `compat-v0` Cargo feature, A2A `0.x` protocol versions fail
+/// closed with [`ClientError::Config`] instead of silently emitting `1.0`
+/// payloads.
+#[cfg_attr(feature = "compat-v0", allow(clippy::unnecessary_wraps))]
+pub(crate) fn validate_protocol_version(version: ProtocolVersion) -> ClientResult<()> {
+    #[cfg(not(feature = "compat-v0"))]
+    if version.is_v0() {
+        return Err(ClientError::Config(format!(
+            "A2A protocol version {version} requires the `compat-v0` Cargo feature"
+        )));
+    }
+    let _ = version;
+    Ok(())
+}
+
+/// Validates that `(binding, version)` is a valid transport/version pair in
+/// this client build.
+///
+/// - Without `compat-v0`, any `0.x` version is rejected.
+/// - With `compat-v0`, `0.1` and `0.2` only define JSON-RPC (no HTTP+JSON/REST,
+///   gRPC, or WebSocket bindings), and WebSocket requires `>= 1.0`.
+pub(crate) fn validate_binding_protocol_version(
+    binding: &str,
+    version: ProtocolVersion,
+) -> ClientResult<()> {
+    validate_protocol_version(version)?;
+    if version.is_v0() {
+        match canonical_binding(binding) {
+            Some(BINDING_JSONRPC) => {}
+            Some(BINDING_HTTP_JSON)
+                if matches!(version, ProtocolVersion::V0_1 | ProtocolVersion::V0_2) =>
+            {
+                return Err(ClientError::Config(format!(
+                    "A2A {version} only supports JSON-RPC transport (HTTP+JSON/REST was \
+                     introduced in A2A 0.3)"
+                )));
+            }
+            Some(BINDING_GRPC)
+                if matches!(version, ProtocolVersion::V0_1 | ProtocolVersion::V0_2) =>
+            {
+                return Err(ClientError::Config(format!(
+                    "A2A {version} only supports JSON-RPC transport (gRPC was introduced \
+                     in A2A 0.3)"
+                )));
+            }
+            Some(ws) if ws == WEBSOCKET_BINDING_URI => {
+                return Err(ClientError::Config(format!(
+                    "WebSocket transport is not supported for A2A {version}; use A2A >= 1.0"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Parses `version` and returns it if it appears in `supported`.
+#[must_use]
+pub(super) fn parse_supported(
+    version: &str,
+    supported: &[ProtocolVersion],
+) -> Option<ProtocolVersion> {
+    ProtocolVersion::parse(version).filter(|v| supported.contains(v))
+}
 
 /// Whether an interface advertising `version` speaks this SDK's protocol:
 /// strictly parsed via [`ProtocolVersion::parse`] as `1.0` (any numeric patch).
@@ -86,17 +177,26 @@ pub fn same_binding(a: &str, b: &str) -> bool {
     }
 }
 
-/// The first of `interfaces` for `binding` that speaks this SDK's protocol
-/// major, in the order given. The one selection rule every path uses
-/// (`from_card`, an explicit override, `build_grpc`), so an interface already
-/// rejected for its version cannot be selected by another path.
-pub(super) fn compatible_for<'a>(
+/// The highest-versioned of `interfaces` for `binding` in `supported`,
+/// preserving card order on ties.
+pub(super) fn compatible_for_versions<'a>(
     interfaces: &'a [AgentInterface],
     binding: &str,
+    supported: &[ProtocolVersion],
 ) -> Option<&'a AgentInterface> {
-    interfaces
-        .iter()
-        .find(|i| same_binding(&i.protocol_binding, binding) && is_compatible(&i.protocol_version))
+    let mut best: Option<(ProtocolVersion, &'a AgentInterface)> = None;
+    for iface in interfaces {
+        if !same_binding(&iface.protocol_binding, binding) {
+            continue;
+        }
+        let Some(ver) = parse_supported(&iface.protocol_version, supported) else {
+            continue;
+        };
+        if best.is_none_or(|(cur, _)| ver > cur) {
+            best = Some((ver, iface));
+        }
+    }
+    best.map(|(_, iface)| iface)
 }
 
 /// What `interfaces` offer for `binding`, as `"<version> at <url>"`, for an
@@ -109,14 +209,30 @@ pub(super) fn offered_for(interfaces: &[AgentInterface], binding: &str) -> Vec<S
         .collect()
 }
 
-/// The card's compatible interfaces, in the order to try them.
+/// Formats `supported` for diagnostic messages.
+pub(super) fn format_supported_versions(supported: &[ProtocolVersion]) -> String {
+    if supported.is_empty() {
+        return format!("{SUPPORTED_PROTOCOL_MAJOR}.{SUPPORTED_PROTOCOL_MINOR}");
+    }
+    supported
+        .iter()
+        .copied()
+        .map(ProtocolVersion::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The card's compatible interfaces for `supported`, ordered by highest mutually
+/// supported [`ProtocolVersion`] first (`1.1 > 1.0 > 0.3 > 0.2 > 0.1`), then
+/// binding preference rank, then card order.
 ///
 /// # Errors
 ///
-/// [`ClientError::InvalidEndpoint`] when the card lists no interfaces, or
-/// none for this SDK's protocol major; the message lists what it offers.
-pub(super) fn candidates(
+/// [`ClientError::InvalidEndpoint`] when the card lists no interfaces, or none
+/// matching `supported`; the message lists what it offers.
+pub(super) fn candidates_for_versions(
     card: &AgentCard,
+    supported: &[ProtocolVersion],
     preferences: &[String],
 ) -> ClientResult<Vec<AgentInterface>> {
     if card.supported_interfaces.is_empty() {
@@ -124,16 +240,26 @@ pub(super) fn candidates(
             "agent card has no supported interfaces".into(),
         ));
     }
+    let supported = if supported.is_empty() {
+        default_supported_versions()
+    } else {
+        for &ver in supported {
+            validate_protocol_version(ver)?;
+        }
+        supported
+    };
     let rank = |i: &AgentInterface| {
-        preferences
+        let ver = parse_supported(&i.protocol_version, supported).unwrap_or(ProtocolVersion::V0_1);
+        let pref = preferences
             .iter()
             .position(|p| same_binding(p, &i.protocol_binding))
-            .unwrap_or(preferences.len())
+            .unwrap_or(preferences.len());
+        (Reverse(ver), pref)
     };
     let mut usable: Vec<AgentInterface> = card
         .supported_interfaces
         .iter()
-        .filter(|i| is_compatible(&i.protocol_version))
+        .filter(|i| parse_supported(&i.protocol_version, supported).is_some())
         .cloned()
         .collect();
     if usable.is_empty() {
@@ -142,14 +268,14 @@ pub(super) fn candidates(
             .iter()
             .map(|i| format!("{} {} at {}", i.protocol_binding, i.protocol_version, i.url))
             .collect();
+        let expected = format_supported_versions(supported);
         return Err(ClientError::InvalidEndpoint(format!(
-            "agent card offers no interface for A2A protocol \
-             {SUPPORTED_PROTOCOL_MAJOR}.{SUPPORTED_PROTOCOL_MINOR}; \
+            "agent card offers no interface for A2A protocol {expected}; \
              it offers: {}",
             offered.join(", ")
         )));
     }
-    // Stable, so card order holds within a rank.
+    // Stable, so card order holds within a (version, binding-preference) rank.
     usable.sort_by_key(rank);
     Ok(usable)
 }

@@ -146,6 +146,80 @@ pub(super) fn route_for(method: &str) -> Option<Route> {
     }
 }
 
+/// A2A `v0.3.0` HTTP+JSON / REST (`/v1/...`) route mapping (`compat-v0`).
+#[cfg(feature = "compat-v0")]
+pub(super) fn v03_route_for(method: &str) -> Option<Route> {
+    match method {
+        "SendMessage" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/v1/message:send",
+            path_params: &[],
+            streaming: false,
+        }),
+        "SendStreamingMessage" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/v1/message:stream",
+            path_params: &[],
+            streaming: true,
+        }),
+        "GetTask" => Some(Route {
+            http_method: HttpMethod::Get,
+            path_template: "/v1/tasks/{id}",
+            path_params: &["id"],
+            streaming: false,
+        }),
+        "CancelTask" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/v1/tasks/{id}:cancel",
+            path_params: &["id"],
+            streaming: false,
+        }),
+        "ListTasks" => Some(Route {
+            http_method: HttpMethod::Get,
+            path_template: "/v1/tasks",
+            path_params: &[],
+            streaming: false,
+        }),
+        "SubscribeToTask" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/v1/tasks/{id}:subscribe",
+            path_params: &["id"],
+            streaming: true,
+        }),
+        "CreateTaskPushNotificationConfig" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/v1/tasks/{taskId}/pushNotificationConfigs",
+            path_params: &["taskId"],
+            streaming: false,
+        }),
+        "GetTaskPushNotificationConfig" => Some(Route {
+            http_method: HttpMethod::Get,
+            path_template: "/v1/tasks/{taskId}/pushNotificationConfigs/{id}",
+            path_params: &["taskId", "id"],
+            streaming: false,
+        }),
+        "ListTaskPushNotificationConfigs" => Some(Route {
+            http_method: HttpMethod::Get,
+            path_template: "/v1/tasks/{taskId}/pushNotificationConfigs",
+            path_params: &["taskId"],
+            streaming: false,
+        }),
+        "DeleteTaskPushNotificationConfig" => Some(Route {
+            http_method: HttpMethod::Delete,
+            path_template: "/v1/tasks/{taskId}/pushNotificationConfigs/{id}",
+            path_params: &["taskId", "id"],
+            streaming: false,
+        }),
+        "GetExtendedAgentCard" => Some(Route {
+            http_method: HttpMethod::Get,
+            path_template: "/v1/card",
+            path_params: &[],
+            streaming: false,
+        }),
+        _ => None,
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

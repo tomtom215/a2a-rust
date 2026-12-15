@@ -15,6 +15,8 @@ mod params;
 pub(crate) mod query;
 mod response;
 mod span;
+#[cfg(feature = "compat-v0")]
+mod v03;
 
 // The axum adapter answers errors through these, so the two HTTP+JSON
 // dispatchers send one error shape (audit N37).
@@ -39,8 +41,8 @@ use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 
-use crate::agent_card::StaticAgentCardHandler;
 use crate::dispatch::cors::CorsConfig;
+use crate::dispatch::well_known::VersionedCardSet;
 use crate::handler::{RequestHandler, SendMessageResult};
 use crate::streaming::build_sse_response;
 
@@ -61,7 +63,7 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 #[derive(Clone)]
 pub struct RestDispatcher {
     handler: Arc<RequestHandler>,
-    card_handler: Option<StaticAgentCardHandler>,
+    card_handler: Option<VersionedCardSet>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
     admin: Option<super::AdminControlPlane>,
@@ -78,11 +80,9 @@ impl RestDispatcher {
     /// Creates a new REST dispatcher with the given configuration.
     #[must_use]
     pub fn with_config(handler: Arc<RequestHandler>, config: super::DispatchConfig) -> Self {
-        let card_handler = handler
-            .agent_card
-            .as_ref()
-            .and_then(|card| StaticAgentCardHandler::new(card).ok())
-            .map(|card| card.with_max_age(config.agent_card_max_age));
+        let card_handler = handler.agent_card.as_ref().and_then(|card| {
+            VersionedCardSet::new(card, config.agent_card_max_age, &config.supported_versions)
+        });
         Self {
             handler,
             card_handler,
@@ -152,9 +152,16 @@ impl RestDispatcher {
         let negotiated_encoding =
             super::compression::negotiate_response_encoding(req.headers(), &self.config);
         let negotiable = !is_options && media_type::is_negotiable_path(req.uri().path());
+        #[cfg(feature = "compat-v0")]
+        let negotiable = negotiable && req.uri().path() != super::well_known::LEGACY_PATH;
         let mut resp = self.dispatch_unlabelled(req).await;
         record_if_refused(&*self.handler, RpcSystem::HttpJson, started, &mut resp);
-        if negotiable {
+        let is_v03_response = resp
+            .headers()
+            .get(a2a_protocol_types::A2A_VERSION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == a2a_protocol_types::ProtocolVersion::V0_3.as_str());
+        if negotiable && !is_v03_response {
             media.apply(resp.headers_mut());
         }
         // Apply public CORS policy once on response exit, never on admin routes.
@@ -252,7 +259,7 @@ impl RestDispatcher {
         // every method on it is the card's to answer (`405` for all but GET
         // and HEAD) — routed before Content-Type validation so e.g. `POST`
         // without `application/json` yields `405 Method Not Allowed`.
-        if path == "/.well-known/agent-card.json" {
+        if super::well_known::is_card_path(&path, &self.config.supported_versions) {
             let call = crate::rpc_span::CardCall::start(
                 self.handler.inbound_trace_policy,
                 &req,
@@ -262,7 +269,9 @@ impl RestDispatcher {
                 .card_handler
                 .as_ref()
                 .map_or_else(not_found_response, |h| {
-                    h.handle_with_body(&req).map(http_body_util::BodyExt::boxed)
+                    h.select(&req)
+                        .handle_with_body(&req)
+                        .map(http_body_util::BodyExt::boxed)
                 });
             call.finish(&resp);
             return resp;
@@ -305,6 +314,41 @@ impl RestDispatcher {
             }
         };
 
+        // Extract HTTP headers BEFORE consuming the request body.
+        let mut headers = super::header_fields(req.headers());
+        // What `PathSegmentTenantResolver` reads; a real header cannot carry
+        // this name, so a client cannot supply it (the WebSocket dispatcher
+        // inserts it the same way).
+        headers.insert(":path".to_owned(), path.clone());
+        super::record_protocol_version(&mut headers, protocol_version);
+        #[cfg(feature = "compat-v0")]
+        super::normalize_v0_extension_headers(&mut headers, protocol_version);
+        super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
+        super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
+
+        // A2A v0.3.0 REST (`/v1/...`) routes are dispatched before v1.0 tenant
+        // prefix stripping (so `/v1` is never misread as a tenant segment). Any
+        // non-`/v1/...` path negotiated as `0.3` is rejected with 404 rather
+        // than falling through to v1.0 routes with mismatched wire formats.
+        #[cfg(feature = "compat-v0")]
+        if protocol_version == a2a_protocol_types::ProtocolVersion::V0_3 {
+            let mut resp = if v03::is_v03_rest_path(&path) {
+                Box::pin(self.dispatch_v03_rest(req, method.as_str(), &path, &query, &headers))
+                    .await
+            } else {
+                refused(not_found_response())
+            };
+            super::stamp_response_version(resp.headers_mut(), protocol_version);
+            if let Some(hval) = self.handler.activated_extensions_header_value(
+                headers.get("a2a-extensions").map(String::as_str),
+            ) && let Ok(v) = hyper::header::HeaderValue::from_str(&hval)
+            {
+                resp.headers_mut()
+                    .insert(super::extensions_response_header(protocol_version), v);
+            }
+            return resp;
+        }
+
         // Strip the optional tenant prefix — `/{tenant}/...` from the proto's
         // `additional_bindings`, or this SDK's explicit `/tenants/{tenant}/`.
         // The segment is a path variable, so a client that percent-encodes a
@@ -316,16 +360,6 @@ impl RestDispatcher {
             strip_tenant_prefix_for_mode(method.as_str(), &path, self.legacy_routes);
         let tenant = tenant.map(percent_decode_path);
         let tenant = tenant.as_deref();
-
-        // Extract HTTP headers BEFORE consuming the request body.
-        let mut headers = super::header_fields(req.headers());
-        // What `PathSegmentTenantResolver` reads; a real header cannot carry
-        // this name, so a client cannot supply it (the WebSocket dispatcher
-        // inserts it the same way).
-        headers.insert(":path".to_owned(), path.clone());
-        super::record_protocol_version(&mut headers, protocol_version);
-        super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
-        super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
         // Boxed on clippy's own recommendation: the dispatch future is ~16 KiB,
         // and moving that much state around on the stack per request costs
@@ -344,7 +378,7 @@ impl RestDispatcher {
             && let Ok(v) = hyper::header::HeaderValue::from_str(&hval)
         {
             resp.headers_mut()
-                .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
+                .insert(super::extensions_response_header(protocol_version), v);
         }
         resp
     }

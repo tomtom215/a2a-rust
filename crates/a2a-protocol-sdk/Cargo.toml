@@ -169,6 +169,15 @@ testing = ["a2a-protocol-client/testing"]
 ## `server::conformance` and `swarm::conformance`: harnesses grading executors
 ## and kill-switch deployments against A2A invariants.
 conformance = ["a2a-protocol-server/conformance", "a2a-swarm/conformance"]
+## Opt-in backwards compatibility with A2A `v0.3.0` (client & server across
+## JSON-RPC, REST `/v1/...`, gRPC `a2a.v1.A2AService`, SSE streaming, and
+## dual-version Agent Cards) plus thin `v0.2.x` and `v0.1.0` JSON-RPC client
+## shims and automatic highest-mutually-supported version negotiation.
+compat-v0 = [
+    "a2a-protocol-types/compat-v0",
+    "a2a-protocol-client/compat-v0",
+    "a2a-protocol-server/compat-v0",
+]
 
 [package.metadata.docs.rs]
 all-features = true

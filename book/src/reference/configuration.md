@@ -296,6 +296,7 @@ Prefer `ClientBuilder::connect(url).await?` when starting from an agent URL: it 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `with_protocol_binding` | `impl Into<String>` | `"JSONRPC"` (`new`); the card's first supported interface (`from_card`); the first ranked one the card offers (`from_card_preferring`) | Transport: `"JSONRPC"`, `"HTTP+JSON"` (alias `"REST"`), or `"GRPC"` — the last needs `build_grpc()`; `build()` refuses it |
+| `with_protocol_version` | `ProtocolVersion` | `V1_0` (`new`); highest mutually supported version (`from_card` / `from_card_with_versions`) | A2A wire protocol version spoken by this client (`V1_0` by default; `V0_3` / `V0_2` / `V0_1` with `compat-v0`) |
 | `with_timeout` | `Duration` | 30s | Per-request timeout, except a blocking send (below) |
 | `with_send_timeout` | `Duration` | 600s | Bound on a `SendMessage` that waits for the turn to end (`return_immediately` false, not streaming): the agent's work, not a round trip |
 | `with_connection_timeout` | `Duration` | 10s | TCP connection timeout |
@@ -357,6 +358,7 @@ and the `with_*` setters.
 | `tls_config` | `Option<ClientTlsConfig>` | None (bundled Mozilla roots) | `grpc-tls` feature: pin a private CA or present a client certificate for `https://` endpoints |
 | `send_compression` | `Option<GrpcCompression>` | None (off) | Compress outbound gRPC requests (`Gzip` or `Zstd`, via `with_send_compression`) |
 | `accept_compression` | `Vec<GrpcCompression>` | `[]` | Advertise accepted gRPC response compression encodings (`Gzip`, `Zstd`, via `with_accept_compression`); decompressed frames remain bounded by `max_message_size` |
+| `protocol_version` | `ProtocolVersion` | `V1_0` | A2A wire protocol version spoken by this gRPC transport (`V1_0` = `lf.a2a.v1.A2AService`; `V0_3` with `compat-v0` = `a2a.v1.A2AService`, via `with_protocol_version`) |
 
 ### RetryPolicy
 

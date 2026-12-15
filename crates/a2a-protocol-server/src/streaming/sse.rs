@@ -365,6 +365,47 @@ fn rest_stream_error(err: &a2a_protocol_types::error::A2aError) -> serde_json::V
     serde_json::json!({ "error": status })
 }
 
+/// Builds an SSE `message` frame honoring the subscriber's negotiated
+/// [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion).
+fn build_versioned_sse_frame(
+    protocol_version: a2a_protocol_types::ProtocolVersion,
+    stream_response: &a2a_protocol_types::events::StreamResponse,
+    jsonrpc_envelope_id: Option<&JsonRpcId>,
+    seq: Option<u64>,
+) -> Result<Bytes, serde_json::Error> {
+    #[cfg(feature = "compat-v0")]
+    if protocol_version == a2a_protocol_types::ProtocolVersion::V0_3 {
+        return if let Some(envelope_id) = jsonrpc_envelope_id {
+            let v03_event =
+                a2a_protocol_types::compat::v03::stream_response_to_v03_json(stream_response);
+            let envelope = JsonRpcSuccessResponse {
+                jsonrpc: JsonRpcVersion,
+                id: envelope_id.clone(),
+                result: v03_event,
+            };
+            build_sse_message_frame(&envelope, seq)
+        } else {
+            let v03_event = a2a_protocol_types::compat::v03::rest::stream_response_to_rest_json(
+                stream_response,
+            );
+            build_sse_message_frame(&v03_event, seq)
+        };
+    }
+    let _ = protocol_version;
+    if let Some(envelope_id) = jsonrpc_envelope_id {
+        // §9.4.2: every stream envelope echoes the originating request's id.
+        let envelope = JsonRpcSuccessResponse {
+            jsonrpc: JsonRpcVersion,
+            id: envelope_id.clone(),
+            result: stream_response,
+        };
+        build_sse_message_frame(&envelope, seq)
+    } else {
+        // REST binding: bare StreamResponse per Section 11.7
+        build_sse_message_frame(stream_response, seq)
+    }
+}
+
 // ── build_sse_response ───────────────────────────────────────────────────────
 
 /// Builds an SSE streaming response from an event queue reader.
@@ -440,19 +481,12 @@ pub fn build_sse_response(
                             // frame buffer, avoiding the intermediate String
                             // allocation from serde_json::to_string(). This
                             // reduces per-event allocations from 2 to 1.
-                            let frame_bytes = if let Some(ref envelope_id) = jsonrpc_envelope_id {
-                                // §9.4.2: every stream envelope echoes the
-                                // originating request's id.
-                                let envelope = JsonRpcSuccessResponse {
-                                    jsonrpc: JsonRpcVersion,
-                                    id: envelope_id.clone(),
-                                    result: stream_response,
-                                };
-                                build_sse_message_frame(&envelope, seq)
-                            } else {
-                                // REST binding: bare StreamResponse per Section 11.7
-                                build_sse_message_frame(&stream_response, seq)
-                            };
+                            let frame_bytes = build_versioned_sse_frame(
+                                body_writer.protocol_version(),
+                                &stream_response,
+                                jsonrpc_envelope_id.as_ref(),
+                                seq,
+                            );
                             let frame_bytes = match frame_bytes {
                                 Ok(b) => b,
                                 Err(e) => {

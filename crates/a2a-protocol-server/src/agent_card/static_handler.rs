@@ -29,6 +29,7 @@ pub struct StaticAgentCardHandler {
     etag: String,
     last_modified: String,
     cache_config: CacheConfig,
+    vary: Option<&'static str>,
 }
 
 /// What `Last-Modified` says when the application has not set it: the time the
@@ -82,7 +83,63 @@ impl StaticAgentCardHandler {
             etag,
             last_modified: format_http_date(modified_at(executable_modified(), now)),
             cache_config: CacheConfig::default(),
+            vary: None,
         })
+    }
+
+    /// Creates a new handler serving a strict A2A `v0.3.0` JSON representation
+    /// of `card`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::InvalidParams`](crate::error::ServerError::InvalidParams)
+    /// if the card is not publishable, or a serialization error.
+    #[cfg(feature = "compat-v0")]
+    pub fn new_v03(card: &AgentCard) -> ServerResult<Self> {
+        super::lint::publishable(card).map_err(crate::error::ServerError::InvalidParams)?;
+        let value = a2a_protocol_types::compat::v03::card::agent_card_to_v03_json(card);
+        let (json, etag) = crate::agent_card::caching::value_body_and_etag(&value)?;
+        Ok(Self {
+            card_json: Bytes::from(json),
+            etag,
+            last_modified: format_http_date(modified_at(executable_modified(), SystemTime::now())),
+            cache_config: CacheConfig::default(),
+            vary: None,
+        })
+    }
+
+    /// Creates a new handler serving a dual-version (`v1.0` + `v0.3.0`) JSON
+    /// representation of `card`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::InvalidParams`](crate::error::ServerError::InvalidParams)
+    /// if the card is not publishable, or a serialization error.
+    #[cfg(feature = "compat-v0")]
+    pub fn new_dual(
+        card: &AgentCard,
+        security_format: a2a_protocol_types::compat::v03::card::DualCardSecurityFormat,
+    ) -> ServerResult<Self> {
+        super::lint::publishable(card).map_err(crate::error::ServerError::InvalidParams)?;
+        let value =
+            a2a_protocol_types::compat::v03::card::agent_card_to_dual_json(card, security_format);
+        let (json, etag) = crate::agent_card::caching::value_body_and_etag(&value)?;
+        Ok(Self {
+            card_json: Bytes::from(json),
+            etag,
+            last_modified: format_http_date(modified_at(executable_modified(), SystemTime::now())),
+            cache_config: CacheConfig::default(),
+            vary: None,
+        })
+    }
+
+    /// Adds a static `Vary` header value (e.g. `"A2A-Version"`) to both `200`
+    /// and `304` responses.
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub(crate) const fn with_vary(mut self, vary: &'static str) -> Self {
+        self.vary = Some(vary);
+        self
     }
 
     /// Sets `Last-Modified` to `time` instead of the executable's modification
@@ -157,24 +214,32 @@ impl StaticAgentCardHandler {
         } else {
             self.card_json.clone()
         };
-        hyper::Response::builder()
+        let mut builder = hyper::Response::builder()
             .status(200)
             .header("content-type", "application/json")
             .header("content-length", self.card_json.len())
             .header("access-control-allow-origin", CORS_ALLOW_ALL)
             .header("etag", &self.etag)
             .header("last-modified", &self.last_modified)
-            .header("cache-control", self.cache_config.header_value())
+            .header("cache-control", self.cache_config.header_value());
+        if let Some(vary) = self.vary {
+            builder = builder.header("vary", vary);
+        }
+        builder
             .body(Full::new(body))
             .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new())))
     }
 
     fn not_modified_response(&self) -> hyper::Response<Full<Bytes>> {
-        hyper::Response::builder()
+        let mut builder = hyper::Response::builder()
             .status(304)
             .header("etag", &self.etag)
             .header("last-modified", &self.last_modified)
-            .header("cache-control", self.cache_config.header_value())
+            .header("cache-control", self.cache_config.header_value());
+        if let Some(vary) = self.vary {
+            builder = builder.header("vary", vary);
+        }
+        builder
             .body(Full::new(Bytes::new()))
             .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new())))
     }

@@ -97,6 +97,20 @@ pub(super) fn fallback_single_request(body: &[u8]) -> Result<Vec<u8>, FallbackEr
     Err(FallbackError::Invalid(err))
 }
 
+/// Extracts a valid JSON-RPC 2.0 `id` (string or number) from a parsed JSON
+/// object buffer so Invalid Request (`-32600`) replies echo the request `id`
+/// per JSON-RPC 2.0 §5 while keeping `null` when `id` is missing or invalid.
+pub(super) fn extract_valid_id(body: &[u8]) -> JsonRpcId {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|val| {
+            val.as_object()?
+                .get("id")
+                .filter(|id| id.is_string() || id.is_number())
+                .cloned()
+        })
+}
+
 /// Parses a JSON-RPC batch item without a `Value` DOM on the happy path.
 ///
 /// Rejects non-object JSON values up front so `serde_derive`'s positional

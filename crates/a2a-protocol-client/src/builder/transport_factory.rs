@@ -95,7 +95,8 @@ impl ClientBuilder {
             // a payload that fits the configured cap over JSON-RPC/REST
             // must not be rejected by gRPC's separate decode default.
             .with_max_message_size(self.config.max_response_size)
-            .with_bare_address_scheme(self.grpc_bare_address_scheme);
+            .with_bare_address_scheme(self.grpc_bare_address_scheme)
+            .with_protocol_version(self.config.protocol_version);
         let grpc_config = match self.grpc_keep_alive {
             Some((every, timeout)) => grpc_config.with_http2_keep_alive(every, timeout),
             None => grpc_config,
@@ -160,6 +161,7 @@ impl ClientBuilder {
     /// interface's tenant
     /// ([`with_strict_interface_tenant`](Self::with_strict_interface_tenant)).
     fn validate(&self) -> ClientResult<()> {
+        super::selection::validate_protocol_version(self.config.protocol_version)?;
         if self.config.request_timeout.is_zero() || self.config.send_timeout.is_zero() {
             return Err(ClientError::Config(
                 "request_timeout and send_timeout must be non-zero".into(),
@@ -376,6 +378,10 @@ impl ClientBuilder {
                 Ok((self.guard_origin(t), endpoint.to_owned()))
             }
             Some(BINDING_GRPC) => {
+                super::selection::validate_binding_protocol_version(
+                    BINDING_GRPC,
+                    self.config.protocol_version,
+                )?;
                 #[cfg(feature = "grpc")]
                 {
                     let grpc_config = self.grpc_transport_config();
@@ -398,6 +404,10 @@ impl ClientBuilder {
                 }
             }
             Some(ws) if ws == WEBSOCKET_BINDING_URI => {
+                super::selection::validate_binding_protocol_version(
+                    WEBSOCKET_BINDING_URI,
+                    self.config.protocol_version,
+                )?;
                 #[cfg(feature = "websocket")]
                 {
                     let is_wss = endpoint
@@ -452,6 +462,10 @@ impl ClientBuilder {
         let mut failures = vec![format!("{binding} at {}: {first}", self.endpoint)];
         let tenant_from_card = !self.tenant_set;
         for iface in std::mem::take(&mut self.fallback_interfaces) {
+            let prev_version = self.config.protocol_version;
+            if let Some(ver) = a2a_protocol_types::ProtocolVersion::parse(&iface.protocol_version) {
+                self.config.protocol_version = ver;
+            }
             match self
                 .async_transport(&iface.protocol_binding, &iface.url)
                 .await
@@ -471,6 +485,7 @@ impl ClientBuilder {
                     return Ok(pair);
                 }
                 Err(e) => {
+                    self.config.protocol_version = prev_version;
                     failures.push(format!("{} at {}: {e}", iface.protocol_binding, iface.url));
                 }
             }
@@ -523,6 +538,10 @@ impl ClientBuilder {
         // that came from the failed interface belongs to that interface.
         let tenant_from_card = !self.tenant_set;
         for iface in std::mem::take(&mut self.fallback_interfaces) {
+            let prev_version = self.config.protocol_version;
+            if let Some(ver) = a2a_protocol_types::ProtocolVersion::parse(&iface.protocol_version) {
+                self.config.protocol_version = ver;
+            }
             match http_transport(
                 &self.config,
                 self.pool.as_ref(),
@@ -545,6 +564,7 @@ impl ClientBuilder {
                     return Ok(t);
                 }
                 Err(e) => {
+                    self.config.protocol_version = prev_version;
                     failures.push(format!("{} at {}: {e}", iface.protocol_binding, iface.url));
                 }
             }
@@ -604,22 +624,27 @@ impl ClientBuilder {
         if self.card_interfaces.is_empty() || self.transport_override.is_some() || chose_grpc {
             return Ok(());
         }
-        let Some(grpc) = super::selection::compatible_for(&self.card_interfaces, BINDING_GRPC)
-        else {
+        let Some(grpc) = super::selection::compatible_for_versions(
+            &self.card_interfaces,
+            BINDING_GRPC,
+            &self.supported_versions,
+        ) else {
             let offered: Vec<String> = self
                 .card_interfaces
                 .iter()
                 .map(|i| format!("{} {} at {}", i.protocol_binding, i.protocol_version, i.url))
                 .collect();
+            let expected = super::selection::format_supported_versions(&self.supported_versions);
             return Err(ClientError::Config(format!(
-                "build_grpc needs a gRPC interface for A2A protocol {}.{}, and the agent \
+                "build_grpc needs a gRPC interface for A2A protocol {expected}, and the agent \
                  card offers none; it offers: {}",
-                super::SUPPORTED_PROTOCOL_MAJOR,
-                super::SUPPORTED_PROTOCOL_MINOR,
                 offered.join(", ")
             )));
         };
         self.endpoint = grpc.url.clone();
+        self.config.protocol_version =
+            a2a_protocol_types::ProtocolVersion::parse(&grpc.protocol_version)
+                .unwrap_or(a2a_protocol_types::ProtocolVersion::V1_0);
         if !self.tenant_set {
             self.config.tenant = grpc.tenant.clone();
         }
@@ -654,6 +679,10 @@ impl ClientBuilder {
         }
         self.check_binding_override(true)?;
         self.select_grpc_interface()?;
+        super::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.config.protocol_version,
+        )?;
         // Validated here for the same reason `build()` validates it: this path
         // now uses it. Until 2026-08-19 it did not — `build()` rejected a zero
         // `stream_connect_timeout` and this one silently accepted it, because

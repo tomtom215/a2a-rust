@@ -172,6 +172,13 @@ pub fn negotiate_version_header(
     };
     let v = value.unwrap_or("").trim();
     if v.is_empty() {
+        // Spec §3.6.2: an absent or empty `A2A-Version` MUST be interpreted as
+        // protocol version `0.3`. When `compat-v0` is enabled and this server
+        // serves `0.3`, honor that directly.
+        #[cfg(feature = "compat-v0")]
+        if supported.contains(&ProtocolVersion::V0_3) {
+            return Ok(ProtocolVersion::V0_3);
+        }
         if require {
             if supported == DEFAULT_SUPPORTED_VERSIONS {
                 return Err(A2aError::version_not_supported(
@@ -208,7 +215,16 @@ fn format_supported_versions(supported: &[ProtocolVersion]) -> String {
 /// `Major.Minor` versions in `supported` (spec §3.6: optional numeric patch
 /// segments are ignored).
 fn is_served_version(version: &str, supported: &[ProtocolVersion]) -> Option<ProtocolVersion> {
-    ProtocolVersion::parse(version).filter(|parsed| supported.contains(parsed))
+    let parsed = ProtocolVersion::parse(version)?;
+    #[cfg(not(feature = "compat-v0"))]
+    if parsed.is_v0() {
+        return None;
+    }
+    #[cfg(feature = "compat-v0")]
+    if matches!(parsed, ProtocolVersion::V0_1 | ProtocolVersion::V0_2) {
+        return None;
+    }
+    supported.contains(&parsed).then_some(parsed)
 }
 
 /// Records the dispatcher-negotiated [`ProtocolVersion`] in `headers` under

@@ -76,6 +76,7 @@ pub(super) struct Inner {
     pub(super) subscribe_method: SubscribeMethod,
     pub(super) load_origin: Option<Arc<crate::origin::OriginState>>,
     pub(super) compression: super::compression::CompressionSlot,
+    pub(super) protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 /// The one place a REST base URL is validated and normalised, for every way a
@@ -177,6 +178,7 @@ impl RestTransport {
                 subscribe_method: SubscribeMethod::default(),
                 load_origin: None,
                 compression: super::compression::default_compression(),
+                protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             }),
         })
     }
@@ -208,6 +210,13 @@ impl RestTransport {
     #[must_use]
     pub fn with_compression(mut self, compression: super::HttpClientCompressionConfig) -> Self {
         Arc::make_mut(&mut self.inner).compression = Some(compression);
+        self
+    }
+
+    /// Sets the A2A wire protocol version spoken by this REST transport.
+    #[must_use]
+    pub fn with_protocol_version(mut self, version: a2a_protocol_types::ProtocolVersion) -> Self {
+        Arc::make_mut(&mut self.inner).protocol_version = version;
         self
     }
 

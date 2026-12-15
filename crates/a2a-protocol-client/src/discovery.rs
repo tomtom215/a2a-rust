@@ -44,6 +44,10 @@ use freshness::Freshness;
 /// The standard well-known path for agent card discovery.
 pub const AGENT_CARD_PATH: &str = "/.well-known/agent-card.json";
 
+/// The legacy A2A `v0.1` / `v0.2` / `v0.3` fallback well-known path.
+#[cfg(feature = "compat-v0")]
+pub const LEGACY_AGENT_CARD_PATH: &str = "/.well-known/agent.json";
+
 /// Maximum size (in bytes) of an agent card response body. 2 MiB — more than
 /// enough for legitimate cards and a defensive cap against OOM from a
 /// compromised endpoint.
@@ -406,7 +410,27 @@ pub async fn resolve_agent_card_with_options(
     // carry a key in its query or a login in its userinfo (audit N-C-1).
     trace_info!(url = %card_span::loggable(base_url), "resolving agent card");
     let url = build_card_url(base_url, AGENT_CARD_PATH)?;
-    fetch_card(&url, None, options).await
+    #[cfg(feature = "compat-v0")]
+    {
+        let deadline = crate::deadline::tokio_from_now(options.timeout);
+        match fetch_card(&url, None, options).await {
+            Ok(card) => Ok(card),
+            Err(ClientError::UnexpectedStatus { status: 404, .. }) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(ClientError::Transport(stale::FETCH_TIMED_OUT.into()));
+                }
+                let legacy_url = build_card_url(base_url, LEGACY_AGENT_CARD_PATH)?;
+                let attempt_opts = options.clone().with_timeout(remaining);
+                fetch_card(&legacy_url, None, &attempt_opts).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+    #[cfg(not(feature = "compat-v0"))]
+    {
+        fetch_card(&url, None, options).await
+    }
 }
 
 /// Fetches the [`AgentCard`] from a custom path.

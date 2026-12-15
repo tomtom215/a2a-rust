@@ -113,6 +113,7 @@ fn the_rest_alias_finds_an_http_json_interface_and_the_reverse() {
 /// The card offers the binding only for a protocol this SDK does not speak:
 /// building is refused, naming what the card offers, instead of pairing the
 /// new binding with the old binding's endpoint (or the legacy interface's).
+#[cfg(not(feature = "compat-v0"))]
 #[test]
 fn a_binding_the_card_offers_only_for_another_major_is_a_build_error() {
     let only_legacy_rest = card(vec![
@@ -135,6 +136,53 @@ fn a_binding_the_card_offers_only_for_another_major_is_a_build_error() {
         message.contains("0.3") && message.contains(BINDING_HTTP_JSON),
         "the error names the binding and what the card offers for it: {message}"
     );
+}
+
+#[test]
+fn a_binding_the_card_offers_only_for_unsupported_major_2_is_a_build_error() {
+    let only_v2_rest = card(vec![
+        iface(BINDING_JSONRPC, "1.0", "http://agent.example/rpc", None),
+        iface(
+            BINDING_HTTP_JSON,
+            "2.0",
+            "http://agent.example/v2-rest",
+            None,
+        ),
+    ]);
+    let built = ClientBuilder::from_card(&only_v2_rest)
+        .expect("from_card")
+        .with_protocol_binding(BINDING_HTTP_JSON)
+        .build();
+    let Err(ClientError::InvalidEndpoint(message)) = built else {
+        panic!("expected an InvalidEndpoint error, got {built:?}");
+    };
+    assert!(
+        message.contains("2.0") && message.contains(BINDING_HTTP_JSON),
+        "the error names the binding and what the card offers for it: {message}"
+    );
+}
+
+#[cfg(feature = "compat-v0")]
+#[test]
+fn compat_v0_override_to_v03_binding_switches_endpoint_and_protocol_version() {
+    let v03_rest = card(vec![
+        iface(BINDING_JSONRPC, "1.0", "http://agent.example/rpc", None),
+        iface(
+            BINDING_HTTP_JSON,
+            "0.3",
+            "http://agent.example/v03-rest",
+            None,
+        ),
+    ]);
+    let builder = ClientBuilder::from_card(&v03_rest)
+        .expect("from_card")
+        .with_protocol_binding(BINDING_HTTP_JSON);
+    assert_eq!(builder.endpoint, "http://agent.example/v03-rest");
+    assert_eq!(
+        builder.protocol_version(),
+        a2a_protocol_types::ProtocolVersion::V0_3
+    );
+    assert!(builder.build().is_ok());
 }
 
 /// A transport the builder only holds: `build()` constructs a client and never
@@ -180,16 +228,16 @@ impl crate::transport::Transport for NeverCalled {
 /// the transport's doing and not a leniency of the check.
 #[test]
 fn a_custom_transport_is_not_held_to_the_card_offering_the_binding() {
-    let only_legacy_rest = card(vec![
+    let only_unsupported_rest = card(vec![
         iface(BINDING_JSONRPC, "1.0", "http://agent.example/rpc", None),
         iface(
             BINDING_HTTP_JSON,
-            "0.3",
-            "http://agent.example/legacy-rest",
+            "2.0",
+            "http://agent.example/v2-rest",
             None,
         ),
     ]);
-    let builder = ClientBuilder::from_card(&only_legacy_rest)
+    let builder = ClientBuilder::from_card(&only_unsupported_rest)
         .expect("from_card")
         .with_protocol_binding(BINDING_HTTP_JSON);
     assert!(
@@ -203,16 +251,16 @@ fn a_custom_transport_is_not_held_to_the_card_offering_the_binding() {
 /// A later override that the card does resolve clears an earlier conflict.
 #[test]
 fn a_later_resolvable_override_clears_the_conflict() {
-    let only_legacy_rest = card(vec![
+    let only_unsupported_rest = card(vec![
         iface(BINDING_JSONRPC, "1.0", "http://agent.example/rpc", None),
         iface(
             BINDING_HTTP_JSON,
-            "0.3",
-            "http://agent.example/legacy-rest",
+            "2.0",
+            "http://agent.example/v2-rest",
             None,
         ),
     ]);
-    let built = ClientBuilder::from_card(&only_legacy_rest)
+    let built = ClientBuilder::from_card(&only_unsupported_rest)
         .expect("from_card")
         .with_protocol_binding(BINDING_HTTP_JSON)
         .with_protocol_binding(BINDING_JSONRPC)

@@ -45,6 +45,11 @@ proto = [
     "dep:prost-types",
     "dep:time",
 ]
+## Enable A2A v0.x wire-format compatibility translators (`v0.3.0` JSON-RPC,
+## REST, and `a2a.v1` gRPC protobuf conversions when `proto` is also enabled,
+## plus thin `v0.2.x` and `v0.1.0` client shims and dual-version Agent Card
+## serialization). Pure data — no I/O dependencies.
+compat-v0 = []
 
 [dependencies]
 serde       = { workspace = true }

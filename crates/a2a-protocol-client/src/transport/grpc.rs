@@ -91,7 +91,11 @@ fn dedup_compression(encodings: impl IntoIterator<Item = GrpcCompression>) -> Ve
 
 // Committed tonic client glue for `lf.a2a.v1.A2AService`.
 // Message types live in `a2a_protocol_types::proto` via `extern_path`.
+#[cfg(feature = "compat-v0")]
+mod a2a_v03;
 mod lf_a2a_v1;
+#[cfg(feature = "compat-v0")]
+mod v03;
 
 use lf_a2a_v1::a2a_service_client::A2aServiceClient;
 
@@ -214,6 +218,12 @@ pub struct GrpcTransportConfig {
     /// `grpc-accept-encoding`. Decompressed frames remain bounded by
     /// [`max_message_size`](Self::max_message_size). Default: empty (off).
     pub accept_compression: Vec<GrpcCompression>,
+    /// A2A wire protocol version spoken by this gRPC transport.
+    ///
+    /// Defaults to [`ProtocolVersion::V1_0`](a2a_protocol_types::ProtocolVersion::V1_0)
+    /// (`lf.a2a.v1.A2AService`). Setting `ProtocolVersion::V0_3` with the
+    /// `compat-v0` feature speaks `a2a.v1.A2AService`.
+    pub protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 impl Default for GrpcTransportConfig {
@@ -231,6 +241,7 @@ impl Default for GrpcTransportConfig {
             tls_config: None,
             send_compression: None,
             accept_compression: Vec::new(),
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
         }
     }
 }
@@ -312,6 +323,16 @@ impl GrpcTransportConfig {
         encodings: impl IntoIterator<Item = GrpcCompression>,
     ) -> Self {
         self.accept_compression = dedup_compression(encodings);
+        self
+    }
+
+    /// Sets [`protocol_version`](Self::protocol_version).
+    #[must_use]
+    pub const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.protocol_version = version;
         self
     }
 }
@@ -491,6 +512,10 @@ impl GrpcTransport<Channel> {
         endpoint: impl Into<String>,
         config: GrpcTransportConfig,
     ) -> ClientResult<Self> {
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            config.protocol_version,
+        )?;
         let raw = endpoint.into();
         let endpoint_str = normalize_endpoint(&raw, config.bare_address_scheme)?;
         // A bare target the policy chose to dial with TLS: the usual failure is
@@ -1031,6 +1056,14 @@ where
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<serde_json::Value> {
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.inner.config.protocol_version,
+        )?;
+        #[cfg(feature = "compat-v0")]
+        if self.inner.config.protocol_version.is_v0() {
+            return self.execute_v03_unary(method, params, extra_headers).await;
+        }
         trace_info!(
             method,
             endpoint = %self.inner.endpoint,
@@ -1210,6 +1243,16 @@ where
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.inner.config.protocol_version,
+        )?;
+        #[cfg(feature = "compat-v0")]
+        if self.inner.config.protocol_version.is_v0() {
+            return self
+                .execute_v03_streaming(method, params, extra_headers)
+                .await;
+        }
         trace_info!(
             method,
             endpoint = %self.inner.endpoint,
@@ -1318,7 +1361,14 @@ where
     }
 
     fn supports_typed(&self) -> bool {
-        true
+        #[cfg(feature = "compat-v0")]
+        {
+            !self.inner.config.protocol_version.is_v0()
+        }
+        #[cfg(not(feature = "compat-v0"))]
+        {
+            true
+        }
     }
 
     fn send_typed_request_with_query<'a>(

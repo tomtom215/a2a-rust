@@ -20,9 +20,10 @@ use crate::config::Config;
 /// Paths, relative to the repository root, that may declare those names.
 /// Entries ending in `/` exempt a directory subtree; all other entries exempt
 /// only that exact file.
-const EXEMPT: [&str; 3] = [
+const EXEMPT: [&str; 4] = [
     "crates/a2a-protocol-types/src/generated/",
     "crates/a2a-protocol-types/src/proto/lf_a2a_v1.rs",
+    "crates/a2a-protocol-types/src/compat/v03/a2a_v1.rs",
     "tools/a2a-codegen/",
 ];
 

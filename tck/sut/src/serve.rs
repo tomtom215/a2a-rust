@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
+use a2a_protocol_server::dispatch::{DispatchConfig, JsonRpcDispatcher, RestDispatcher};
 
 /// Serves JSON-RPC and HTTP+JSON on one socket.
 ///
@@ -15,9 +15,16 @@ use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 /// points them at the same host — so a single listener must answer both. The
 /// REST dispatcher owns the routed paths (`/message:send`, `/tasks/…`) and
 /// JSON-RPC owns `POST /`, which is exactly how they partition.
-pub async fn serve(addr: SocketAddr, handler: Arc<a2a_protocol_server::handler::RequestHandler>) {
-    let jsonrpc = Arc::new(JsonRpcDispatcher::new(Arc::clone(&handler)));
-    let rest = Arc::new(RestDispatcher::new(handler));
+pub async fn serve(
+    addr: SocketAddr,
+    handler: Arc<a2a_protocol_server::handler::RequestHandler>,
+    config: DispatchConfig,
+) {
+    let jsonrpc = Arc::new(JsonRpcDispatcher::with_config(
+        Arc::clone(&handler),
+        config.clone(),
+    ));
+    let rest = Arc::new(RestDispatcher::with_config(handler, config));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("bind SUT listener");

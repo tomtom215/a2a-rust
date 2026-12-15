@@ -70,6 +70,7 @@ fn version_filtering_applies_before_binding_preference() {
     );
 }
 
+#[cfg(not(feature = "compat-v0"))]
 #[test]
 fn a_card_with_no_compatible_version_is_refused_with_what_it_offers() {
     let card = card(vec![
@@ -82,6 +83,125 @@ fn a_card_with_no_compatible_version_is_refused_with_what_it_offers() {
     assert!(
         msg.contains("JSONRPC 0.3") && msg.contains("HTTP+JSON 2.0"),
         "{msg}"
+    );
+}
+
+#[cfg(not(feature = "compat-v0"))]
+#[test]
+fn v0_versions_fail_closed_without_compat_v0_feature() {
+    use a2a_protocol_types::ProtocolVersion;
+
+    let card = card(vec![iface(
+        BINDING_JSONRPC,
+        "0.3",
+        "http://localhost:1111/v03",
+    )]);
+    for ver in [
+        ProtocolVersion::V0_1,
+        ProtocolVersion::V0_2,
+        ProtocolVersion::V0_3,
+    ] {
+        let from_card = ClientBuilder::from_card_with_versions(&card, &[ver], &[]);
+        assert!(
+            matches!(from_card, Err(ClientError::Config(ref m)) if m.contains("compat-v0")),
+            "from_card_with_versions({ver}) must fail closed without compat-v0"
+        );
+
+        let built = ClientBuilder::new("http://localhost:1111")
+            .with_protocol_version(ver)
+            .build();
+        assert!(
+            matches!(built, Err(ClientError::Config(ref m)) if m.contains("compat-v0")),
+            "build() with {ver} must fail closed without compat-v0"
+        );
+    }
+}
+
+#[cfg(feature = "compat-v0")]
+#[test]
+fn v01_and_v02_reject_rest_and_grpc_transports() {
+    use a2a_protocol_types::ProtocolVersion;
+
+    for ver in [ProtocolVersion::V0_1, ProtocolVersion::V0_2] {
+        let rest_res = ClientBuilder::new("http://localhost:1111")
+            .with_protocol_binding(BINDING_HTTP_JSON)
+            .with_protocol_version(ver)
+            .build();
+        assert!(
+            matches!(rest_res, Err(ClientError::Config(ref m)) if m.contains("JSON-RPC")),
+            "REST must reject {ver}"
+        );
+        let check_grpc = super::selection::validate_binding_protocol_version(BINDING_GRPC, ver);
+        assert!(
+            matches!(check_grpc, Err(ClientError::Config(ref m)) if m.contains("JSON-RPC")),
+            "gRPC must reject {ver}"
+        );
+    }
+}
+
+#[test]
+fn a_card_with_only_unsupported_future_versions_is_refused_with_what_it_offers() {
+    let card = card(vec![
+        iface(BINDING_JSONRPC, "1.1", "http://localhost:1111/v11"),
+        iface(BINDING_HTTP_JSON, "2.0", "http://localhost:1111/v2"),
+    ]);
+    let Err(ClientError::InvalidEndpoint(msg)) = ClientBuilder::from_card(&card) else {
+        panic!("a card offering only unsupported future versions must be refused");
+    };
+    assert!(
+        msg.contains("JSONRPC 1.1") && msg.contains("HTTP+JSON 2.0"),
+        "{msg}"
+    );
+}
+
+#[cfg(feature = "compat-v0")]
+#[test]
+fn compat_v0_auto_negotiates_highest_mutually_supported_version() {
+    use a2a_protocol_types::ProtocolVersion;
+
+    // 1.0 > 0.3 > 0.2 > 0.1 regardless of card order.
+    let v01_v02_v03 = card(vec![
+        iface(BINDING_JSONRPC, "0.1", "http://localhost:1111/v01"),
+        iface(BINDING_JSONRPC, "0.2.6", "http://localhost:1111/v02"),
+        iface(BINDING_JSONRPC, "0.3.0", "http://localhost:1111/v03"),
+    ]);
+    let builder = ClientBuilder::from_card(&v01_v02_v03).expect("from_card");
+    assert_eq!(builder.endpoint, "http://localhost:1111/v03");
+    assert_eq!(builder.protocol_version(), ProtocolVersion::V0_3);
+
+    // 0.2 > 0.1 when no 1.0 or 0.3 exists.
+    let v01_v02 = card(vec![
+        iface(BINDING_JSONRPC, "0.1", "http://localhost:1111/v01"),
+        iface(BINDING_JSONRPC, "0.2.6", "http://localhost:1111/v02"),
+    ]);
+    let builder = ClientBuilder::from_card(&v01_v02).expect("from_card");
+    assert_eq!(builder.endpoint, "http://localhost:1111/v02");
+    assert_eq!(builder.protocol_version(), ProtocolVersion::V0_2);
+
+    // Explicit supported_versions supports 1.1 > 1.0 > 0.3 > 0.2 > 0.1 and strict v1.0 refusal.
+    let all_five = card(vec![
+        iface(BINDING_JSONRPC, "0.1", "http://localhost:1111/v01"),
+        iface(BINDING_JSONRPC, "1.0", "http://localhost:1111/v10"),
+        iface(BINDING_JSONRPC, "1.1", "http://localhost:1111/v11"),
+    ]);
+    let picked_11 = ClientBuilder::from_card_with_versions(
+        &all_five,
+        &[
+            ProtocolVersion::V1_1,
+            ProtocolVersion::V1_0,
+            ProtocolVersion::V0_3,
+        ],
+        &[],
+    )
+    .expect("from_card_with_versions");
+    assert_eq!(picked_11.endpoint, "http://localhost:1111/v11");
+    assert_eq!(picked_11.protocol_version(), ProtocolVersion::V1_1);
+
+    let strict_v10 =
+        ClientBuilder::from_card_with_versions(&v01_v02_v03, &[ProtocolVersion::V1_0], &[]);
+    assert!(
+        matches!(strict_v10, Err(ClientError::InvalidEndpoint(_))),
+        "strict v1.0 must still reject 0.x-only cards when compat-v0 is enabled"
     );
 }
 

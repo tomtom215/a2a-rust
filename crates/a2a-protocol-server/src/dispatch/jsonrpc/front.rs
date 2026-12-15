@@ -57,10 +57,12 @@ impl JsonRpcDispatcher {
             return BeforeRpcAction::Immediate(resp);
         }
 
-        // Serve the agent card at the well-known discovery path (spec §8.2).
+        // Serve the agent card at the well-known discovery path (spec §8.2),
+        // plus `/.well-known/agent.json` when `compat-v0` is configured.
         // This must be handled before JSON-RPC body parsing: every method on
         // this path is the card's to answer (`405` for all but GET and HEAD).
-        if req.uri().path() == "/.well-known/agent-card.json" {
+        if super::super::well_known::is_card_path(req.uri().path(), &self.config.supported_versions)
+        {
             let call = crate::rpc_span::CardCall::start(
                 self.handler.inbound_trace_policy,
                 req,
@@ -79,7 +81,11 @@ impl JsonRpcDispatcher {
                     );
                     resp
                 },
-                |h| h.handle_with_body(req).map(http_body_util::BodyExt::boxed),
+                |h| {
+                    h.select(req)
+                        .handle_with_body(req)
+                        .map(http_body_util::BodyExt::boxed)
+                },
             );
             if let Some(ref cors) = self.cors {
                 cors.apply_headers_for(&mut resp, request_origin);

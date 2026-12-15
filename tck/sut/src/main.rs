@@ -504,12 +504,30 @@ async fn main() {
     let grpc_host = std::env::var("SUT_GRPC_HOST")
         .unwrap_or_else(|_| format!("{}:{}", addr.ip(), addr.port().saturating_sub(1)));
     let grpc_addr: SocketAddr = grpc_host.parse().expect("SUT_GRPC_HOST must be host:port");
-    // Advertised WITHOUT a scheme: a gRPC target is a name-resolver string
-    // (`host:port`), not a URL. `grpc.insecure_channel("http://127.0.0.1:9998")`
-    // fails with "Misformatted domain name", which the TCK reports as 25
+    // Advertised WITHOUT a scheme in v1.0: a gRPC target is a name-resolver
+    // string (`host:port`), not a URL. `grpc.insecure_channel("http://127.0.0.1:9998")`
+    // fails with "Misformatted domain name", which the v1.0 TCK reports as 25
     // failing MUST requirements that look like binding defects and are not.
-    let grpc_advertised =
-        std::env::var("SUT_GRPC_ADVERTISE_URL").unwrap_or_else(|_| grpc_addr.to_string());
+    // Under strict v0.3 mode (`SUT_COMPAT_V0=strict`), `a2a-tck@0.3.x` expects
+    // every `additionalInterfaces[].url` to carry an `http://`/`https://` scheme.
+    #[cfg(feature = "compat-v0")]
+    let strict_v03 = matches!(
+        std::env::var("SUT_COMPAT_V0")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "strict" | "0.3" | "0.3.0" | "v0.3"
+    );
+    #[cfg(not(feature = "compat-v0"))]
+    let strict_v03 = false;
+    let grpc_advertised = std::env::var("SUT_GRPC_ADVERTISE_URL").unwrap_or_else(|_| {
+        if strict_v03 {
+            format!("http://{grpc_addr}")
+        } else {
+            grpc_addr.to_string()
+        }
+    });
 
     // §12's WebSocket binding needs its own listener too — the dispatcher
     // speaks the HTTP upgrade itself rather than sharing the router below.
@@ -571,10 +589,32 @@ async fn main() {
     }
     let handler = Arc::new(builder.build().expect("build SUT request handler"));
 
-    let grpc = a2a_protocol_server::dispatch::GrpcDispatcher::new(
-        Arc::clone(&handler),
-        a2a_protocol_server::dispatch::GrpcConfig::default(),
-    );
+    #[cfg_attr(not(feature = "compat-v0"), allow(unused_mut))]
+    let mut dispatch_config = a2a_protocol_server::dispatch::DispatchConfig::default();
+    #[cfg_attr(not(feature = "compat-v0"), allow(unused_mut))]
+    let mut grpc_config = a2a_protocol_server::dispatch::GrpcConfig::default();
+    #[cfg(feature = "compat-v0")]
+    if let Ok(mode) = std::env::var("SUT_COMPAT_V0") {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "strict" | "0.3" | "0.3.0" | "v0.3" => {
+                dispatch_config = dispatch_config
+                    .with_supported_versions([a2a_protocol_types::ProtocolVersion::V0_3]);
+                grpc_config = grpc_config
+                    .with_supported_versions([a2a_protocol_types::ProtocolVersion::V0_3]);
+            }
+            "1" | "true" | "yes" | "dual" => {
+                dispatch_config = dispatch_config.with_v0_compat();
+                grpc_config = grpc_config.with_v0_compat();
+            }
+            "" | "0" | "false" | "off" => {}
+            other => panic!(
+                "unknown SUT_COMPAT_V0={other:?}; expected '1'/'dual', 'strict'/'0.3', or '0'"
+            ),
+        }
+    }
+
+    let grpc =
+        a2a_protocol_server::dispatch::GrpcDispatcher::new(Arc::clone(&handler), grpc_config);
     match async {
         let listener = tokio::net::TcpListener::bind(grpc_addr).await?;
         let addr = listener.local_addr()?;
@@ -617,7 +657,7 @@ async fn main() {
 
     // Until SIGTERM or Ctrl+C, so `_telemetry` is dropped, and flushed.
     tokio::select! {
-        () = serve::serve(addr, handler) => {}
+        () = serve::serve(addr, handler, dispatch_config) => {}
         () = a2a_protocol_server::shutdown_signal() => {}
     }
 }

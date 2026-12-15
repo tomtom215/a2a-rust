@@ -40,6 +40,7 @@ pub(super) fn build_http_transport(
     load_origin: Option<Arc<OriginState>>,
     client: impl FnOnce() -> ClientResult<crate::transport::HttpClient>,
 ) -> ClientResult<Box<dyn Transport>> {
+    crate::builder::selection::validate_binding_protocol_version(binding, config.protocol_version)?;
     match canonical_binding(binding) {
         Some(BINDING_JSONRPC) => {
             let transport = JsonRpcTransport::from_client(
@@ -50,6 +51,7 @@ pub(super) fn build_http_transport(
             )?
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
+            .with_protocol_version(config.protocol_version)
             .with_load_origin(load_origin);
             #[cfg(feature = "compression")]
             let transport = match &config.http_compression {
@@ -68,6 +70,7 @@ pub(super) fn build_http_transport(
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
             .with_subscribe_method(config.subscribe_method)
+            .with_protocol_version(config.protocol_version)
             .with_load_origin(load_origin);
             #[cfg(feature = "compression")]
             let transport = match &config.http_compression {

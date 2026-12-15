@@ -47,6 +47,18 @@ pub(crate) fn card_body_and_etag(
     Ok((serde_json::to_vec(card)?, etag))
 }
 
+/// Serializes an already-constructed Agent Card JSON value and computes a
+/// deterministic weak `ETag` over its sorted keys.
+#[cfg(feature = "compat-v0")]
+pub(crate) fn value_body_and_etag(
+    value: &serde_json::Value,
+) -> serde_json::Result<(Vec<u8>, String)> {
+    let sorted = super::sorted_json::sorted(value.clone());
+    let bytes = serde_json::to_vec(&sorted)?;
+    let etag = make_etag(&bytes);
+    Ok((bytes, etag))
+}
+
 /// FNV-1a 64-bit hash (non-cryptographic, fast, good distribution).
 fn fnv1a(data: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

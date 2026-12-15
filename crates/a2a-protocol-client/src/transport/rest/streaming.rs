@@ -221,11 +221,12 @@ impl RestTransport {
         });
         // `stream_connect_timeout` above only bounds header arrival; the
         // first event has its own bound — see the JSON-RPC transport.
-        Ok(
-            EventStream::with_status(rx, task_handle.abort_handle(), actual_status)
-                .with_jsonrpc_envelope(false)
-                .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
-        )
+        let stream = EventStream::with_status(rx, task_handle.abort_handle(), actual_status)
+            .with_jsonrpc_envelope(false)
+            .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT);
+        #[cfg(feature = "compat-v0")]
+        let stream = stream.with_protocol_version(self.inner.protocol_version);
+        Ok(stream)
     }
 
     /// Turns a non-success streaming response into the error it carries.

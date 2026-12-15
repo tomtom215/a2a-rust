@@ -218,6 +218,12 @@ impl A2aClient {
         self.config.refusal_trust
     }
 
+    /// The negotiated A2A wire protocol version for this client.
+    #[must_use]
+    pub const fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
+        self.config.protocol_version
+    }
+
     /// Whether the agent is known to honour an idempotency key
     /// (`a2a_protocol_extensions::idempotency`): its card advertised the
     /// extension ([`ClientBuilder::from_card`]), or the builder was told so

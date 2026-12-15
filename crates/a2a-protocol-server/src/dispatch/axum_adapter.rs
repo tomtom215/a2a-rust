@@ -367,7 +367,16 @@ impl A2aRouter {
                 .route("/admin/v1", axum::routing::any(handle_admin_request))
                 .with_state(admin)
         });
-        let card_handler = card_handler(&self.handler, self.config.agent_card_max_age);
+        let card_handler = card_handler(
+            &self.handler,
+            self.config.agent_card_max_age,
+            &self.config.supported_versions,
+        );
+        #[cfg(feature = "compat-v0")]
+        let serves_v03 = self
+            .config
+            .supported_versions
+            .contains(&a2a_protocol_types::ProtocolVersion::V0_3);
         let state = A2aState {
             handler: Arc::clone(&self.handler),
             config: Arc::new(self.config.clone()),
@@ -391,34 +400,45 @@ impl A2aRouter {
                 disp
             });
 
-        let extra_routes = build_jsonrpc_and_ws_router(
+        #[allow(unused_mut)]
+        let mut extra_routes = build_jsonrpc_and_ws_router(
             jsonrpc_dispatcher,
             &self.jsonrpc_path,
             #[cfg(feature = "websocket")]
             ws_upgrades,
         );
+        #[cfg(feature = "compat-v0")]
+        if serves_v03 && matches!(self.mode, BindingMode::Rest | BindingMode::Combined) {
+            extra_routes = self.mount_v03_rest_routes(extra_routes);
+        }
 
         let core_router = match self.mode {
-            BindingMode::Rest | BindingMode::Combined => a2a_routes()
-                // Not a router-wide `fallback`: that would answer every unknown path of an app
-                // this router is merged into, and axum refuses to merge two routers that both have one.
-                .method_not_allowed_fallback(method_not_allowed)
-                .with_state(state)
-                .merge(admin_router)
-                .layer(axum::extract::DefaultBodyLimit::max(max_body))
-                .layer(axum::middleware::from_fn_with_state(
-                    checks,
-                    validate::validate_a2a_request,
-                ))
-                .layer(axum::middleware::from_fn(negotiate_media_type)),
-            BindingMode::JsonRpc => jsonrpc_aux_routes()
-                .with_state(state)
-                .merge(admin_router)
-                .layer(axum::extract::DefaultBodyLimit::max(max_body))
-                .layer(axum::middleware::from_fn_with_state(
-                    checks,
-                    validate::validate_a2a_request,
-                )),
+            BindingMode::Rest | BindingMode::Combined => {
+                let routes = attach_legacy_card_route(a2a_routes(), &self.config);
+                routes
+                    // Not a router-wide `fallback`: that would answer every unknown path of an app
+                    // this router is merged into, and axum refuses to merge two routers that both have one.
+                    .method_not_allowed_fallback(method_not_allowed)
+                    .with_state(state)
+                    .merge(admin_router)
+                    .layer(axum::extract::DefaultBodyLimit::max(max_body))
+                    .layer(axum::middleware::from_fn_with_state(
+                        checks,
+                        validate::validate_a2a_request,
+                    ))
+                    .layer(axum::middleware::from_fn(negotiate_media_type))
+            }
+            BindingMode::JsonRpc => {
+                let routes = attach_legacy_card_route(jsonrpc_aux_routes(), &self.config);
+                routes
+                    .with_state(state)
+                    .merge(admin_router)
+                    .layer(axum::extract::DefaultBodyLimit::max(max_body))
+                    .layer(axum::middleware::from_fn_with_state(
+                        checks,
+                        validate::validate_a2a_request,
+                    ))
+            }
         };
 
         let router = core_router
@@ -432,6 +452,42 @@ impl A2aRouter {
             None => router,
         }
     }
+
+    /// Mounts `/v1/*` routes forwarding to [`RestDispatcher`](super::RestDispatcher)
+    /// when `compat-v0` serves A2A `0.3`.
+    #[cfg(feature = "compat-v0")]
+    fn mount_v03_rest_routes(&self, router: Router) -> Router {
+        let mut rest_cfg = self.config.clone();
+        rest_cfg.base_path = None;
+        let mut rest_disp = super::RestDispatcher::with_config(Arc::clone(&self.handler), rest_cfg);
+        if let Some(ref cors) = self.cors {
+            rest_disp = rest_disp.with_cors(cors.clone());
+        }
+        router.route(
+            "/v1/{*rest}",
+            axum::routing::any(move |req: axum::extract::Request| {
+                let d = rest_disp.clone();
+                async move { dispatch_axum_rest(d, req).await }
+            }),
+        )
+    }
+}
+
+/// Registers `/.well-known/agent.json` when `compat-v0` is enabled and `0.3`
+/// is in `config.supported_versions`.
+fn attach_legacy_card_route(
+    router: Router<A2aState>,
+    config: &super::DispatchConfig,
+) -> Router<A2aState> {
+    #[cfg(feature = "compat-v0")]
+    if config
+        .supported_versions
+        .contains(&a2a_protocol_types::ProtocolVersion::V0_3)
+    {
+        return router.route(super::well_known::LEGACY_PATH, get(handle_agent_card));
+    }
+    let _ = config;
+    router
 }
 
 /// Builds the JSON-RPC and/or WebSocket sub-router, combining methods on `/`
@@ -495,6 +551,24 @@ fn build_jsonrpc_and_ws_router(
 /// peer addresses as [`PeerAddr`](crate::call_context::PeerAddr).
 async fn dispatch_axum_jsonrpc(
     dispatcher: super::JsonRpcDispatcher,
+    mut req: axum::extract::Request,
+) -> axum::response::Response {
+    if super::peer_of(req.extensions()).is_none()
+        && let Some(info) = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+    {
+        let addr = info.0;
+        req.extensions_mut()
+            .insert(crate::call_context::PeerAddr(addr));
+    }
+    hyper_to_axum(dispatcher.dispatch(req).await)
+}
+
+/// Forwards an Axum `/v1/*` request to [`RestDispatcher::dispatch`] (`compat-v0`).
+#[cfg(feature = "compat-v0")]
+async fn dispatch_axum_rest(
+    dispatcher: super::RestDispatcher,
     mut req: axum::extract::Request,
 ) -> axum::response::Response {
     if super::peer_of(req.extensions()).is_none()
@@ -687,8 +761,15 @@ async fn negotiate_media_type(
     use crate::dispatch::rest::media_type::{ResponseMediaType, is_negotiable_path};
     let media = ResponseMediaType::from_headers(req.headers());
     let negotiable = is_negotiable_path(req.uri().path());
+    #[cfg(feature = "compat-v0")]
+    let negotiable = negotiable && req.uri().path() != super::well_known::LEGACY_PATH;
     let mut resp = next.run(req).await;
-    if negotiable {
+    let is_v03_response = resp
+        .headers()
+        .get(a2a_protocol_types::A2A_VERSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == a2a_protocol_types::ProtocolVersion::V0_3.as_str());
+    if negotiable && !is_v03_response {
         media.apply(resp.headers_mut());
     }
     resp
@@ -752,18 +833,20 @@ struct A2aState {
     config: Arc<super::DispatchConfig>,
     /// The public card with its `ETag`, `Last-Modified` and `Cache-Control`,
     /// as the JSON-RPC and REST dispatchers serve it (spec §8.6).
-    card_handler: Option<Arc<crate::agent_card::StaticAgentCardHandler>>,
+    card_handler: Option<Arc<super::well_known::VersionedCardSet>>,
 }
 
 fn card_handler(
     handler: &RequestHandler,
     max_age: u32,
-) -> Option<Arc<crate::agent_card::StaticAgentCardHandler>> {
+    supported_versions: &[a2a_protocol_types::ProtocolVersion],
+) -> Option<Arc<super::well_known::VersionedCardSet>> {
     handler
         .agent_card
         .as_ref()
-        .and_then(|card| crate::agent_card::StaticAgentCardHandler::new(card).ok())
-        .map(|card| card.with_max_age(max_age))
+        .and_then(|card| {
+            super::well_known::VersionedCardSet::new(card, max_age, supported_versions)
+        })
         .map(Arc::new)
 }
 
@@ -1257,7 +1340,7 @@ async fn handle_agent_card(
         crate::rpc_span::CardCall::start(state.handler.inbound_trace_policy, &req, connection);
     let resp = state.card_handler.as_ref().map_or_else(
         || plain_error(404, "agent card not configured"),
-        |h| h.handle(&req).map(Body::new),
+        |h| h.select(&req).handle(&req).map(Body::new),
     );
     call.finish(&resp);
     resp
@@ -1587,13 +1670,15 @@ mod tests {
             .build()
             .unwrap(),
         );
+        let default_cfg = super::super::DispatchConfig::default();
         A2aState {
             card_handler: card_handler(
                 &handler,
-                super::super::DispatchConfig::default().agent_card_max_age,
+                default_cfg.agent_card_max_age,
+                &default_cfg.supported_versions,
             ),
             handler,
-            config: Arc::new(super::super::DispatchConfig::default()),
+            config: Arc::new(default_cfg),
         }
     }
 

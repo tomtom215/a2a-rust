@@ -103,6 +103,11 @@ webhook = ["crypto-aws-lc-rs", "dep:subtle"]
 ## speaks, for testing code that calls agents. Adds no dependencies; not for
 ## production builds.
 testing = []
+## Opt-in backwards compatibility with A2A `v0.3.0` servers (across JSON-RPC,
+## REST `/v1/...`, and gRPC `a2a.v1.A2AService`) and thin `v0.2.x` / `v0.1.0`
+## JSON-RPC client shims, plus `/.well-known/agent.json` discovery fallback and
+## automatic highest-mutually-supported version negotiation.
+compat-v0 = ["a2a-protocol-types/compat-v0"]
 
 [dependencies]
 a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }

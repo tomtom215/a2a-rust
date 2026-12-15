@@ -396,6 +396,27 @@ impl GrpcDispatcher {
         svc
     }
 
+    /// Builds `a2a.v1.A2AService` (A2A `v0.3.0` gRPC binding) for use with a
+    /// custom `tonic::transport::Server` setup.
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub fn into_v03_service(&self) -> super::A2aV03ServiceServer<super::A2aV03ServiceImpl> {
+        let inner = super::A2aV03ServiceImpl {
+            handler: Arc::clone(&self.handler),
+            config: self.config.clone(),
+        };
+        let mut svc = super::A2aV03ServiceServer::new(inner)
+            .max_decoding_message_size(self.config.max_message_size)
+            .max_encoding_message_size(self.config.max_message_size);
+        for &enc in &self.config.accept_compression {
+            svc = svc.accept_compressed(enc.to_tonic());
+        }
+        for &enc in &self.config.send_compression {
+            svc = svc.send_compressed(enc.to_tonic());
+        }
+        svc
+    }
+
     /// Builds `lf.a2a.v1.A2AService` wrapped in
     /// [`OrcaTrailingMetadataService`](super::OrcaTrailingMetadataService) so
     /// every unary and streaming RPC carries `endpoint-load-metrics-bin` in
@@ -421,11 +442,24 @@ impl GrpcDispatcher {
     pub fn well_known_card_service(&self) -> Option<super::WellKnownCard> {
         let card =
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age)?;
-        Some(super::WellKnownCard::new(
-            card,
-            self.handler.inbound_trace_policy,
-            self.serves_tls(),
-        ))
+        #[cfg_attr(not(feature = "compat-v0"), allow(unused_mut))]
+        let mut wk =
+            super::WellKnownCard::new(card, self.handler.inbound_trace_policy, self.serves_tls());
+        #[cfg(feature = "compat-v0")]
+        if self
+            .config
+            .supported_versions
+            .contains(&a2a_protocol_types::ProtocolVersion::V0_3)
+            && let Some(agent_card) = self.handler.agent_card.as_ref()
+            && let Some(set) = crate::dispatch::well_known::VersionedCardSet::new(
+                agent_card,
+                self.agent_card_max_age,
+                &self.config.supported_versions,
+            )
+        {
+            wk = wk.with_versioned(Arc::new(set));
+        }
+        Some(wk)
     }
 
     /// Builds the `a2a.admin.v1.AdminService` gRPC service if
@@ -461,6 +495,14 @@ impl GrpcDispatcher {
         }
         if self.orca_load_reporting {
             svc = svc.with_service(super::ORCA_SERVICE_NAME);
+        }
+        #[cfg(feature = "compat-v0")]
+        if self
+            .config
+            .supported_versions
+            .contains(&a2a_protocol_types::ProtocolVersion::V0_3)
+        {
+            svc = svc.with_service("a2a.v1.A2AService");
         }
         svc
     }
@@ -511,6 +553,14 @@ impl GrpcDispatcher {
         } else {
             server.add_service(self.into_service())
         };
+        #[cfg(feature = "compat-v0")]
+        if self
+            .config
+            .supported_versions
+            .contains(&a2a_protocol_types::ProtocolVersion::V0_3)
+        {
+            router = router.add_service(self.into_v03_service());
+        }
         if let Some(card) = self.well_known_card_service() {
             router = router.add_service(card);
         }

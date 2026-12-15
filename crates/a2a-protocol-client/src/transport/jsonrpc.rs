@@ -59,6 +59,7 @@ struct Inner {
     max_response_size: usize,
     load_origin: Option<Arc<crate::origin::OriginState>>,
     compression: super::compression::CompressionSlot,
+    protocol_version: a2a_protocol_types::ProtocolVersion,
 }
 
 impl JsonRpcTransport {
@@ -134,6 +135,7 @@ impl JsonRpcTransport {
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 load_origin: None,
                 compression: super::compression::default_compression(),
+                protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             }),
         })
     }
@@ -157,6 +159,7 @@ impl JsonRpcTransport {
                 send_timeout: super::DEFAULT_SEND_TIMEOUT,
                 load_origin: None,
                 compression: super::compression::default_compression(),
+                protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             }),
         })
     }
@@ -188,6 +191,13 @@ impl JsonRpcTransport {
     #[must_use]
     pub fn with_compression(mut self, compression: super::HttpClientCompressionConfig) -> Self {
         Arc::make_mut(&mut self.inner).compression = Some(compression);
+        self
+    }
+
+    /// Sets the A2A wire protocol version spoken by this transport.
+    #[must_use]
+    pub fn with_protocol_version(mut self, version: a2a_protocol_types::ProtocolVersion) -> Self {
+        Arc::make_mut(&mut self.inner).protocol_version = version;
         self
     }
 
@@ -235,11 +245,44 @@ impl JsonRpcTransport {
         }
 
         let id_str = Uuid::new_v4().to_string();
+        crate::builder::selection::validate_protocol_version(self.inner.protocol_version)?;
+        #[cfg(feature = "compat-v0")]
+        let v0_translated = if self.inner.protocol_version.is_v0() {
+            let res = match self.inner.protocol_version {
+                a2a_protocol_types::ProtocolVersion::V0_1 => {
+                    a2a_protocol_types::compat::v01::encode_jsonrpc_request(method, params)
+                }
+                a2a_protocol_types::ProtocolVersion::V0_2 => {
+                    a2a_protocol_types::compat::v02::encode_jsonrpc_request(method, params)
+                }
+                _ => a2a_protocol_types::compat::v03::encode_jsonrpc_request(method, params),
+            };
+            let (wire_method, wire_params) = res.map_err(|e| {
+                if e.field == "method" {
+                    ClientError::Protocol(a2a_protocol_types::A2aError::unsupported_operation(
+                        e.to_string(),
+                    ))
+                } else {
+                    ClientError::Transport(e.to_string())
+                }
+            })?;
+            Some((wire_method, wire_params))
+        } else {
+            None
+        };
+        #[cfg(feature = "compat-v0")]
+        let (wire_method, wire_params): (&str, &serde_json::Value) = match &v0_translated {
+            Some((m, p)) => (m, p),
+            None => (method, params),
+        };
+        #[cfg(not(feature = "compat-v0"))]
+        let (wire_method, wire_params): (&str, &serde_json::Value) = (method, params);
+
         let rpc_req = JsonRpcRequestRef {
             jsonrpc: a2a_protocol_types::jsonrpc::JsonRpcVersion,
             id: &id_str,
-            method,
-            params,
+            method: wire_method,
+            params: wire_params,
         };
         let body_bytes = serde_json::to_vec(&rpc_req).map_err(ClientError::Serialization)?;
         let (body_bytes, content_encoding) =
@@ -258,11 +301,17 @@ impl JsonRpcTransport {
             .method(hyper::Method::POST)
             .uri(super::with_query(&self.inner.endpoint, query))
             .header(header::CONTENT_TYPE, a2a_protocol_types::JSON_CONTENT_TYPE)
-            .header(
+            .header(header::ACCEPT, accept);
+        #[cfg(feature = "compat-v0")]
+        let send_v1_version = !self.inner.protocol_version.is_v0();
+        #[cfg(not(feature = "compat-v0"))]
+        let send_v1_version = true;
+        if send_v1_version {
+            builder = builder.header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
                 a2a_protocol_types::A2A_VERSION,
-            )
-            .header(header::ACCEPT, accept);
+            );
+        }
         if let Some(ce) = content_encoding {
             builder = builder.header(header::CONTENT_ENCODING, ce);
         }
@@ -273,6 +322,14 @@ impl JsonRpcTransport {
         }
 
         for (k, v) in extra_headers {
+            #[cfg(feature = "compat-v0")]
+            if self.inner.protocol_version.is_v0()
+                && k.eq_ignore_ascii_case(a2a_protocol_types::A2A_EXTENSIONS_HEADER)
+            {
+                builder =
+                    builder.header(a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER, v.as_str());
+                continue;
+            }
             builder = builder.header(k.as_str(), v.as_str());
         }
 
@@ -291,6 +348,12 @@ impl JsonRpcTransport {
         accept_sse: bool,
         query: &[(String, String)],
     ) -> ClientResult<(serde_json::Value, hyper::Request<Full<Bytes>>)> {
+        if self.inner.protocol_version.is_v0() {
+            return Err(ClientError::Config(format!(
+                "typed JSON-RPC fast path is only supported for A2A >= 1.0 (got {})",
+                self.inner.protocol_version
+            )));
+        }
         let id_str = Uuid::new_v4().to_string();
         let body_bytes = request.encode_json_rpc_body(&id_str)?;
         let (body_bytes, content_encoding) =
@@ -571,6 +634,25 @@ impl JsonRpcTransport {
                     ));
                 }
                 trace_debug!(method, "request succeeded");
+                #[cfg(feature = "compat-v0")]
+                if self.inner.protocol_version.is_v0() {
+                    let translated = match self.inner.protocol_version {
+                        a2a_protocol_types::ProtocolVersion::V0_1 => {
+                            a2a_protocol_types::compat::v01::decode_jsonrpc_response(
+                                method, &ok.result,
+                            )
+                        }
+                        a2a_protocol_types::ProtocolVersion::V0_2 => {
+                            a2a_protocol_types::compat::v02::decode_jsonrpc_response(
+                                method, &ok.result,
+                            )
+                        }
+                        _ => a2a_protocol_types::compat::v03::decode_jsonrpc_response(
+                            method, &ok.result,
+                        ),
+                    };
+                    return translated.map_err(|e| ClientError::Transport(e.to_string()));
+                }
                 Ok(ok.result)
             }
             JsonRpcResponse::Error(err) => {
@@ -697,11 +779,12 @@ impl JsonRpcTransport {
         // request at once and think before its first event, and reusing the
         // connect timeout here cut such an agent off at 30 seconds.
         // `A2aClient` replaces this with `ClientConfig`'s value.
-        Ok(
-            EventStream::with_status(rx, task_handle.abort_handle(), actual_status)
-                .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT)
-                .expecting_id(request_id),
-        )
+        let stream = EventStream::with_status(rx, task_handle.abort_handle(), actual_status)
+            .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT)
+            .expecting_id(request_id);
+        #[cfg(feature = "compat-v0")]
+        let stream = stream.with_protocol_version(self.inner.protocol_version);
+        Ok(stream)
     }
 }
 
@@ -817,7 +900,14 @@ impl Transport for JsonRpcTransport {
     }
 
     fn supports_typed(&self) -> bool {
-        true
+        #[cfg(feature = "compat-v0")]
+        {
+            !self.inner.protocol_version.is_v0()
+        }
+        #[cfg(not(feature = "compat-v0"))]
+        {
+            true
+        }
     }
 
     fn send_typed_request_with_query<'a>(

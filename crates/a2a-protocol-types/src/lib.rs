@@ -118,6 +118,9 @@ pub const A2A_VERSION_HEADER: &str = "A2A-Version";
 /// rides in-band in `Message::extensions` / metadata.
 pub const A2A_EXTENSIONS_HEADER: &str = "A2A-Extensions";
 
+/// Legacy A2A v0.2/v0.3 HTTP header name for extension activation.
+pub const A2A_LEGACY_EXTENSIONS_HEADER: &str = "X-A2A-Extensions";
+
 /// Formats a `serde_json::Value` for [`std::fmt::Debug`] without revealing any
 /// keys, strings, or nested values.
 pub(crate) struct RedactedJson<'a>(pub(crate) &'a serde_json::Value);
@@ -149,6 +152,9 @@ pub mod agent_card;
 pub mod artifact;
 pub mod auth_rejection;
 pub mod cipher;
+#[cfg(feature = "compat-v0")]
+#[cfg_attr(docsrs, doc(cfg(feature = "compat-v0")))]
+pub mod compat;
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 #[allow(unused_imports)]
 mod crypto;

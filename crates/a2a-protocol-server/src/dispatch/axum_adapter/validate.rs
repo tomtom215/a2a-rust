@@ -33,15 +33,28 @@ pub(super) async fn validate_a2a_request(
     let mut resp = match check_request(&req, &state.config) {
         Err(resp) => refused(*resp),
         Ok(version) => {
+            #[cfg(feature = "compat-v0")]
+            if version == Some(a2a_protocol_types::ProtocolVersion::V0_3) {
+                // `A2aRouter`'s v0.3 REST routes live on `/v1/*` and bypass
+                // this middleware; any non-`/v1/*` path negotiated as `0.3`
+                // must not fall through to v1.0 Axum handlers.
+                let mut resp = refused(super::plain_error(404, "not found"));
+                super::super::stamp_response_version(
+                    resp.headers_mut(),
+                    a2a_protocol_types::ProtocolVersion::V0_3,
+                );
+                record_if_refused(&*state.handler, RpcSystem::HttpJson, started, &mut resp);
+                return resp;
+            }
             if let Some(v) = version {
                 req.extensions_mut().insert(v);
             }
-            let requested_ext = if matches!(
+            let requested_ext = if super::super::well_known::is_card_path(
                 req.uri().path(),
-                "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
-            ) || super::super::AdminControlPlane::matches_path(
-                req.uri().path(),
-            ) {
+                &state.config.supported_versions,
+            ) || matches!(req.uri().path(), "/health" | "/ready" | "/load")
+                || super::super::AdminControlPlane::matches_path(req.uri().path())
+            {
                 None
             } else {
                 super::super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER)
@@ -101,7 +114,7 @@ fn check_request(
     // The card's path is versionless for every method, so a method it does
     // not perform is its `405` with `Allow`, as on the other listeners, not a
     // version or media-type error.
-    let versionless = path == "/.well-known/agent-card.json"
+    let versionless = super::super::well_known::is_card_path(path, &config.supported_versions)
         || matches!(
             *req.method(),
             axum::http::Method::GET | axum::http::Method::HEAD

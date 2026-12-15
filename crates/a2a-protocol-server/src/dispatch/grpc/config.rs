@@ -165,6 +165,19 @@ impl GrpcConfig {
         self.send_compression = dedup_compression(encodings);
         self
     }
+
+    /// Enables A2A `v0.3.0` backwards compatibility (`a2a.v1.A2AService`
+    /// mounted alongside `lf.a2a.v1.A2AService`) by appending
+    /// [`ProtocolVersion::V0_3`](a2a_protocol_types::ProtocolVersion::V0_3) to
+    /// [`supported_versions`](Self::supported_versions).
+    #[cfg(feature = "compat-v0")]
+    #[must_use]
+    pub fn with_v0_compat(mut self) -> Self {
+        let mut versions = self.supported_versions;
+        versions.push(a2a_protocol_types::ProtocolVersion::V0_3);
+        self.supported_versions = crate::dispatch::normalize_supported_versions(versions);
+        self
+    }
 }
 
 #[cfg(test)]

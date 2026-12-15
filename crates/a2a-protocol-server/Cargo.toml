@@ -149,6 +149,10 @@ auth-jwt = ["crypto-aws-lc-rs", "dep:zeroize"]
 ## `TaskStore` wrapper sealing every part with AES-256-GCM (`aws-lc-rs`, or
 ## opt-in `ring`) or a cipher of your own, such as a key-management service.
 encryption = ["crypto-aws-lc-rs", "dep:zeroize"]
+## Opt-in backwards compatibility with A2A `v0.3.0` clients across JSON-RPC,
+## REST (`/v1/...`), gRPC (`a2a.v1.A2AService`), SSE streaming, and dual-version
+## Agent Cards. Disabled by default so v1.0 servers keep strict v1.0 behavior.
+compat-v0 = ["a2a-protocol-types/compat-v0"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }

@@ -52,6 +52,10 @@ pub fn upgrade(card: &mut Value) -> Vec<&'static str> {
     if fold_security(card) {
         found.push("security");
     }
+    #[cfg(feature = "compat-v0")]
+    if fold_v01_fields(card) {
+        found.push("authentication");
+    }
     // v0.3's name, and the one App. A.2.2 gives for the field it moved.
     for legacy in [
         "supportsAuthenticatedExtendedCard",
@@ -86,10 +90,24 @@ fn fold_interfaces(card: &mut Map<String, Value>) -> bool {
     if has_interfaces {
         return false;
     }
+    let default_version = {
+        #[cfg(feature = "compat-v0")]
+        {
+            if card.contains_key("authentication") && !card.contains_key("preferredTransport") {
+                "0.1"
+            } else {
+                V03_VERSION
+            }
+        }
+        #[cfg(not(feature = "compat-v0"))]
+        {
+            V03_VERSION
+        }
+    };
     let version = card
         .get("protocolVersion")
         .and_then(Value::as_str)
-        .unwrap_or(V03_VERSION);
+        .unwrap_or(default_version);
     let preferred = card
         .get("preferredTransport")
         .and_then(Value::as_str)
@@ -177,6 +195,104 @@ fn fold_security_on_object(obj: &mut Map<String, Value>) -> bool {
         }
     }
     obj.insert("securityRequirements".to_owned(), Value::Array(converted));
+    true
+}
+
+/// Folds A2A `v0.1.0` `authentication: { schemes: [...] }` and optional
+/// `description` / `defaultInputModes` / `defaultOutputModes` / skill fields
+/// into their v1.0 equivalents (`compat-v0` feature).
+#[cfg(feature = "compat-v0")]
+fn fold_v01_fields(card: &mut Map<String, Value>) -> bool {
+    let had_auth = card.get("authentication").is_some_and(Value::is_object);
+    if !had_auth {
+        return false;
+    }
+    if card
+        .get("description")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        let fallback = card
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("A2A v0.1 agent")
+            .to_owned();
+        card.insert("description".to_owned(), Value::String(fallback));
+    }
+    for mode_key in ["defaultInputModes", "defaultOutputModes"] {
+        if card
+            .get(mode_key)
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+        {
+            card.insert(mode_key.to_owned(), json!(["text/plain"]));
+        }
+    }
+    if let Some(skills) = card.get_mut("skills").and_then(Value::as_array_mut) {
+        for skill in skills {
+            if let Some(s_obj) = skill.as_object_mut() {
+                if s_obj
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                {
+                    let fallback = s_obj
+                        .get("name")
+                        .or_else(|| s_obj.get("id"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("skill")
+                        .to_owned();
+                    s_obj.insert("description".to_owned(), Value::String(fallback));
+                }
+                if s_obj
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+                {
+                    let tag = s_obj
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("general")
+                        .to_owned();
+                    s_obj.insert("tags".to_owned(), json!([tag]));
+                }
+            }
+        }
+    }
+    if !card.contains_key("securitySchemes")
+        && let Some(auth) = card.get("authentication").and_then(Value::as_object)
+        && let Some(schemes) = auth.get("schemes").and_then(Value::as_array)
+    {
+        let mut sec_schemes = Map::new();
+        let mut sec_reqs = Vec::new();
+        for raw_scheme in schemes {
+            let Some(name) = raw_scheme.as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let key = name.to_ascii_lowercase();
+            let scheme_obj = if key == "apikey" || key == "api_key" || key == "api-key" {
+                json!({
+                    "apiKeySecurityScheme": {
+                        "location": "header",
+                        "name": "X-API-Key"
+                    }
+                })
+            } else {
+                json!({ "httpAuthSecurityScheme": { "scheme": name } })
+            };
+            sec_schemes.insert(key.clone(), scheme_obj);
+            sec_reqs.push(json!({ "schemes": { key: { "list": [] } } }));
+        }
+        if !sec_schemes.is_empty() {
+            card.insert("securitySchemes".to_owned(), Value::Object(sec_schemes));
+            if !card.contains_key("securityRequirements") {
+                card.insert("securityRequirements".to_owned(), Value::Array(sec_reqs));
+            }
+        }
+    }
     true
 }
 

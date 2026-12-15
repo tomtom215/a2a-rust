@@ -100,7 +100,14 @@ impl Transport for RestTransport {
     }
 
     fn supports_typed(&self) -> bool {
-        true
+        #[cfg(feature = "compat-v0")]
+        {
+            !self.inner.protocol_version.is_v0()
+        }
+        #[cfg(not(feature = "compat-v0"))]
+        {
+            true
+        }
     }
 
     fn send_typed_request_with_query<'a>(
@@ -261,8 +268,28 @@ impl RestTransport {
         query: &[(String, String)],
         method_override: Option<HttpMethod>,
     ) -> ClientResult<hyper::Request<Full<Bytes>>> {
-        let mut route = route_for(method)
-            .ok_or_else(|| ClientError::Transport(format!("no REST route for method: {method}")))?;
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_HTTP_JSON,
+            self.inner.protocol_version,
+        )?;
+        #[cfg(feature = "compat-v0")]
+        let is_v0 = self.inner.protocol_version.is_v0();
+        #[cfg(not(feature = "compat-v0"))]
+        let is_v0 = false;
+
+        let mut route = {
+            #[cfg(feature = "compat-v0")]
+            let maybe = if is_v0 {
+                super::routing::v03_route_for(method)
+            } else {
+                route_for(method)
+            };
+            #[cfg(not(feature = "compat-v0"))]
+            let maybe = route_for(method);
+            maybe.ok_or_else(|| {
+                ClientError::Transport(format!("no REST route for method: {method}"))
+            })?
+        };
         if let Some(http_method) = method_override {
             route.http_method = http_method;
         }
@@ -272,8 +299,11 @@ impl RestTransport {
         // §11.1: `application/a2a+json` "SHOULD be used for requests and
         // responses" (audit register R50); `application/json` is still
         // accepted from a server that does not label its answers the A2A way.
+        // v0.3 REST uses plain `application/json`.
         let accept = if streaming {
             "text/event-stream"
+        } else if is_v0 {
+            "application/json"
         } else {
             "application/a2a+json, application/json"
         };
@@ -286,6 +316,30 @@ impl RestTransport {
 
         let has_body = route.http_method == HttpMethod::Post;
         let (body, content_encoding) = if has_body {
+            #[cfg(feature = "compat-v0")]
+            let bytes = if is_v0 {
+                let v03_body = match method {
+                    "SendMessage" | "SendStreamingMessage" => {
+                        let parsed: a2a_protocol_types::params::MessageSendParams =
+                            serde_json::from_value(params.clone())
+                                .map_err(ClientError::Serialization)?;
+                        a2a_protocol_types::compat::v03::rest::send_params_to_rest_json(&parsed)
+                    }
+                    "CreateTaskPushNotificationConfig" => {
+                        let parsed: a2a_protocol_types::push::TaskPushNotificationConfig =
+                            serde_json::from_value(params.clone())
+                                .map_err(ClientError::Serialization)?;
+                        a2a_protocol_types::compat::v03::rest::create_push_config_to_rest_json(
+                            &parsed,
+                        )
+                    }
+                    _ => serde_json::json!({}),
+                };
+                serde_json::to_vec(&v03_body).map_err(ClientError::Serialization)?
+            } else {
+                serde_json::to_vec(&body_params).map_err(ClientError::Serialization)?
+            };
+            #[cfg(not(feature = "compat-v0"))]
             let bytes = serde_json::to_vec(&body_params).map_err(ClientError::Serialization)?;
             let (bytes, ce) = crate::transport::compression::maybe_compress_request(
                 bytes,
@@ -300,7 +354,12 @@ impl RestTransport {
         let mut builder = hyper::Request::builder().method(hyper_method).uri(uri);
         // A request with no body has no content to label.
         if has_body {
-            builder = builder.header(header::CONTENT_TYPE, a2a_protocol_types::A2A_CONTENT_TYPE);
+            let ct = if is_v0 {
+                a2a_protocol_types::JSON_CONTENT_TYPE
+            } else {
+                a2a_protocol_types::A2A_CONTENT_TYPE
+            };
+            builder = builder.header(header::CONTENT_TYPE, ct);
         }
         if let Some(ce) = content_encoding {
             builder = builder.header(header::CONTENT_ENCODING, ce);
@@ -311,14 +370,21 @@ impl RestTransport {
         ) {
             builder = builder.header(header::ACCEPT_ENCODING, ae);
         }
-        builder = builder
-            .header(
+        if !is_v0 {
+            builder = builder.header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
                 a2a_protocol_types::A2A_VERSION,
-            )
-            .header(header::ACCEPT, accept);
+            );
+        }
+        builder = builder.header(header::ACCEPT, accept);
 
         for (k, v) in extra_headers {
+            #[cfg(feature = "compat-v0")]
+            if is_v0 && k.eq_ignore_ascii_case(a2a_protocol_types::A2A_EXTENSIONS_HEADER) {
+                builder =
+                    builder.header(a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER, v.as_str());
+                continue;
+            }
             builder = builder.header(k.as_str(), v.as_str());
         }
 
@@ -408,7 +474,21 @@ impl RestTransport {
             });
         }
 
-        decode_success_body(method, &body_bytes)
+        let decoded = decode_success_body(method, &body_bytes)?;
+        #[cfg(feature = "compat-v0")]
+        if self.inner.protocol_version.is_v0() {
+            let fallback_task_id = params
+                .get("taskId")
+                .or_else(|| params.get("id"))
+                .and_then(serde_json::Value::as_str);
+            return a2a_protocol_types::compat::v03::rest::decode_rest_response(
+                method,
+                &decoded,
+                fallback_task_id,
+            )
+            .map_err(|e| ClientError::Transport(e.to_string()));
+        }
+        Ok(decoded)
     }
 
     /// Builds an HTTP request directly from a [`TypedRequest`](crate::transport::TypedRequest)

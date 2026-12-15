@@ -15,6 +15,8 @@ mod notification;
 mod params;
 mod refusal;
 mod response;
+#[cfg(feature = "compat-v0")]
+mod v03;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -30,8 +32,8 @@ use hyper::body::Incoming;
 use a2a_protocol_types::error::ErrorCode;
 use a2a_protocol_types::jsonrpc::JsonRpcId;
 
-use crate::agent_card::StaticAgentCardHandler;
 use crate::dispatch::cors::CorsConfig;
+use crate::dispatch::well_known::VersionedCardSet;
 use crate::error::ServerError;
 use crate::handler::{RequestHandler, SendMessageResult};
 use crate::serve::Dispatcher;
@@ -52,7 +54,7 @@ use response::{
 #[derive(Clone)]
 pub struct JsonRpcDispatcher {
     handler: Arc<RequestHandler>,
-    card_handler: Option<StaticAgentCardHandler>,
+    card_handler: Option<VersionedCardSet>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
 }
@@ -68,11 +70,9 @@ impl JsonRpcDispatcher {
     /// Creates a new dispatcher with the given configuration.
     #[must_use]
     pub fn with_config(handler: Arc<RequestHandler>, config: super::DispatchConfig) -> Self {
-        let card_handler = handler
-            .agent_card
-            .as_ref()
-            .and_then(|card| StaticAgentCardHandler::new(card).ok())
-            .map(|card| card.with_max_age(config.agent_card_max_age));
+        let card_handler = handler.agent_card.as_ref().and_then(|card| {
+            VersionedCardSet::new(card, config.agent_card_max_age, &config.supported_versions)
+        });
         Self {
             handler,
             card_handler,
@@ -119,12 +119,37 @@ impl JsonRpcDispatcher {
             return resp;
         }
 
-        // Capture the raw A2A-Extensions request header before the request is
-        // consumed, so the activated set can be echoed on the response
-        // (official-SDK convention; lets clients see which requested
-        // extensions the agent honored).
-        let requested_extensions =
-            super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER);
+        // Capture the raw A2A-Extensions (or legacy X-A2A-Extensions) request
+        // header before the request is consumed, so the activated set can be
+        // echoed on the response (official-SDK convention; lets clients see
+        // which requested extensions the agent honored).
+        let requested_extensions = {
+            let v1_ext =
+                super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER);
+            #[cfg(feature = "compat-v0")]
+            {
+                let v0_ext = super::field_value(
+                    req.headers(),
+                    a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER,
+                );
+                match (v1_ext, v0_ext) {
+                    (Some(a), Some(b)) => Some(format!("{a}, {b}")),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }
+            }
+            #[cfg(not(feature = "compat-v0"))]
+            {
+                v1_ext
+            }
+        };
+        let negotiated_version_hint = super::requested_version(req.headers(), req.uri());
+        let negotiated_version = super::negotiate_version_header(
+            negotiated_version_hint.as_deref(),
+            self.config.require_version_header,
+            &self.config.supported_versions,
+        )
+        .unwrap_or_default();
         let request_origin = req
             .headers()
             .get(hyper::header::ORIGIN)
@@ -144,7 +169,7 @@ impl JsonRpcDispatcher {
             && let Ok(v) = hyper::header::HeaderValue::from_str(&hval)
         {
             resp.headers_mut()
-                .insert(a2a_protocol_types::A2A_EXTENSIONS_HEADER, v);
+                .insert(super::extensions_response_header(negotiated_version), v);
         }
         if let Some(ref cors) = self.cors {
             cors.apply_headers_for(&mut resp, request_origin.as_deref());
@@ -210,6 +235,8 @@ impl JsonRpcDispatcher {
         // this name, so a client cannot supply it.
         headers.insert(":path".to_owned(), req.uri().path().to_owned());
         super::record_protocol_version(&mut headers, protocol_version);
+        #[cfg(feature = "compat-v0")]
+        super::normalize_v0_extension_headers(&mut headers, protocol_version);
         super::record_peer_addr(&mut headers, super::peer_of(req.extensions()));
         super::record_peer_certificate(&mut headers, super::certificate_of(req.extensions()));
 
@@ -266,7 +293,10 @@ impl JsonRpcDispatcher {
             match response::fallback_single_request(&body_bytes) {
                 Ok(deduped) => match serde_json::from_slice::<RawJsonRpcRequest<'_>>(&deduped) {
                     Ok(rpc_req) => self.dispatch_single_request_http(&rpc_req, &headers).await,
-                    Err(e) => self.refuse_invalid(started, &e.to_string()),
+                    Err(e) => {
+                        let id = response::extract_valid_id(&deduped);
+                        self.refuse_invalid_with_id(started, id, &e.to_string())
+                    }
                 },
                 Err(response::FallbackError::Parse(msg)) => self.refuse_unparsed(started, &msg),
                 Err(response::FallbackError::Invalid(msg)) => self.refuse_invalid(started, &msg),
@@ -401,6 +431,13 @@ impl JsonRpcDispatcher {
         let id = rpc_req.id.to_response_id();
         trace_debug!(method = %rpc_req.method, "dispatching JSON-RPC request");
 
+        #[cfg(feature = "compat-v0")]
+        if super::protocol_version_from_headers(Some(headers))
+            == a2a_protocol_types::ProtocolVersion::V0_3
+        {
+            return self.dispatch_v03_http(id, rpc_req, headers).await;
+        }
+
         // Streaming methods return SSE, not JSON.
         match rpc_req.method.as_ref() {
             "SendStreamingMessage" => {
@@ -483,6 +520,12 @@ impl JsonRpcDispatcher {
         rpc_req: &RawJsonRpcRequest<'_>,
         headers: &HashMap<String, String>,
     ) -> Result<Vec<u8>, ServerError> {
+        #[cfg(feature = "compat-v0")]
+        if super::protocol_version_from_headers(Some(headers))
+            == a2a_protocol_types::ProtocolVersion::V0_3
+        {
+            return self.call_v03(id, rpc_req, headers).await;
+        }
         let headers = Some(headers);
         match rpc_req.method.as_ref() {
             "SendMessage" => {
